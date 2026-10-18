@@ -41,31 +41,8 @@ public static class EditorBridgeApi
     /// EngineHost_Dispatch / EngineHost_Fetch 的 op 空间内新增
     /// ENGINE_HOST_OP_PICK，并新增一个状态码 PICK_BUSY。
     /// RuntimeResult 仍是 76B 且结构不变。
-    ///
-    /// Slice D / P-1：v1.3 -> v1.4。**仍然没有新增 export / op / status**，
-    /// 只把 `PickResultPacket` 的 `reserved` 正名为 `entity_index`
-    /// （布局不变，仍 32B、offset 28）。因为 v1.3 的契约是"`reserved` 必须为 0"，
-    /// 改用该字段是一次真实契约变更 ⇒ 必须升版本，使 native/managed 混搭
-    /// 被 lockstep 校验抓住，而不是让 v1.4 被静默当作 v1.3。
-    ///
-    /// Slice E：v1.4 -> v1.5。新增 append-only op `SET_VIEWPORT_SIZE = 30`
-    /// （`OP_COUNT` 30 -> 31），并把 presentation 容量常量拆成
-    /// 「默认尺寸 / 最大尺寸 / 分配容量」。**不新增导出、不新增 status、
-    /// 不改任何 packet 结构**。升版本的理由与 P-1 同构：容量常量的语义与数值都变了。
-    ///
-    /// Content v2 M1-A：v1.5 -> v1.6。新增两个导出
-    /// `EditorSession_OpenProjectRooted` / `EngineHost_OpenProjectRooted`
-    /// （显式 ProjectRoot 打开，K4.1）。既有导出/结构/op 不变；升版本使
-    /// v1.5 native 与 v1.6 managed 的混搭在 `Create()` lockstep 处失败，
-    /// 而不是等 rooted 调用在运行期缺符号。
-    ///
-    /// T-6-B：v1.8 -> v1.9。新增导出 `EngineHost_PollEngineLogs` 与两个
-    /// 自然对齐 POD（`EngineLogRecordV1` 2392B / `EngineLogPollStatsV1` 40B）。
-    /// 既有导出、`EV_*`、op、status、`RuntimeResult`（仍 76B）全部不变。
-    /// 升版本使 v1.8/v1.9 混搭在 `Create()` lockstep 处失败，而不是让
-    /// managed 用错误布局解释 native 输出。
     /// </remarks>
-    public const int EngineHostExpectedVersion = (1 << 16) | 31;
+    public const int EngineHostExpectedVersion = (1 << 16) | 3;
 
     public const int EngineHostStatusSuccess = 0;
     public const int EngineHostStatusSkippedNotPlaying = 1;
@@ -144,107 +121,11 @@ public static class EditorBridgeApi
     /// RuntimeResult.OperationId 即后续 packet 的 request_id 配对键。
     /// </summary>
     public const int EngineHostOpPick = 29;
-    /// <summary>Slice E：设置 presentation viewport 尺寸（只登记，下一帧生效）。</summary>
-    public const int EngineHostOpSetViewportSize = 30;
-    public const int EngineHostOpSetCameraInput = 31;
-    /// <summary>B6: committed asset availability (0=available,1=missing,2=path rejected,-1=bad index).</summary>
-    public const int EngineHostOpGetAssetStatus = 32;
-    public const int EngineHostOpGetMaterialJson = 33;
-    public const int EngineHostOpUpdateMaterial = 34;
-    public const int EngineHostOpGetAssetDependencies = 35;
-    public const int EngineHostOpReimportAsset = 36;
-    public const int EngineHostOpGetEntityTransform = 37;
-    public const int EngineHostOpSetEntityTransform = 38;
-    public const int EngineHostOpUndoScene = 39;
-    public const int EngineHostOpRedoScene = 40;
-    public const int EngineHostOpCanUndoScene = 41;
-    public const int EngineHostOpCanRedoScene = 42;
-    public const int EngineHostOpBeginSceneEdit = 43;
-    public const int EngineHostOpCommitSceneEdit = 44;
-    public const int EngineHostOpCancelSceneEdit = 45;
-    public const int EngineHostOpGetEditorViewProjection = 46;
-    public const int EngineHostOpGetEntitySceneId = 47;
-    public const int EngineHostOpGetTotalEntityCount = 48;
-    public const int EngineHostOpGetEntityParentId = 49;
-    public const int EngineHostOpGetEntityChildCount = 50;
-    public const int EngineHostOpGetEntityChildId = 51;
-    public const int EngineHostOpGetEntityNameById = 52;
-    public const int EngineHostOpGetEntityTransformById = 53;
-    public const int EngineHostOpSetEntityTransformById = 54;
-    public const int EngineHostOpSetEntityParent = 55;
-    public const int EngineHostOpDeleteEntityById = 56;
-    public const int EngineHostOpRenameEntityById = 57;
-    public const int EngineHostOpDuplicateEntity = 58;
-    public const int EngineHostOpGetLastDuplicatedEntityId = 59;
-    public const int EngineHostOpCreatePrefabFromEntity = 60;
-    public const int EngineHostOpInstantiatePrefab = 61;
-    public const int EngineHostOpGetLastInstantiatedEntityId = 62;
-    public const int EngineHostOpGetPrefabInstanceJson = 63;
-    public const int EngineHostOpRevertOverride = 64;
-    public const int EngineHostOpApplyPrefabOverrides = 65;
-    public const int EngineHostOpGetPrefabReconciliationStatus = 66;
-    public const int EngineHostOpPreviewPrefabReconciliation = 67;
-    public const int EngineHostOpApplyPrefabReconciliation = 68;
-    public const int EngineHostOpResolveReconciliationConflict = 69;
-    public const int EngineHostOpGetComponentCountById = 70;
-    public const int EngineHostOpGetComponentTypeAtById = 71;
-    public const int EngineHostOpGetComponentPropertyById = 72;
-    public const int EngineHostOpSetComponentPropertyById = 73;
-    public const int EngineHostOpMoveEntitySibling = 74;
-    public const int EngineHostOpFetchViewportRegionPickResult = 75;
-    public const int EngineHostOpSetViewportGrid = 76;
-    public const int EngineHostOpSetViewportOverlays = 77;
-    public const int EngineHostOpSetViewMode = 78;
-    public const int EngineHostOpGetViewMode = 79;
-    public const int EngineHostOpGetDrawCalls = 80;
-    public const int EngineHostOpSetFlySpeed = 81;
-    public const int EngineHostOpGetFlySpeed = 82;
-    /// <summary>v1.27 additive Dispatch: strArg = managed scene projection JSON.</summary>
-    public const int EngineHostOpApplySceneProjection = 83;
-    /// <summary>v1.27 additive Fetch-only: RenderFrameMetadataV1 (64 bytes).</summary>
-    public const int EngineHostOpGetRenderFrameMetadata = 84;
-    /// <summary>v1.27 additive Fetch-only: SceneProjectionStateV1 (40 bytes).</summary>
-    public const int EngineHostOpGetSceneProjectionState = 85;
-    /// <summary>v1.28 additive Dispatch: arg0 = enabled, floatArg[0..1] = size.</summary>
-    public const int EngineHostOpSetGameView = 86;
-    /// <summary>v1.28 additive Fetch-only: the latest Game View frame packet.</summary>
-    public const int EngineHostOpGetGameViewFrame = 87;
-    public const int EngineHostOpGetRuntimeGameCamera = 88;
-    public const int EngineHostOpGetTransportState = 89;
-    public const int EngineHostOpSetPresentationSurface = 90;
-    public const int EngineHostOpGetPresentationSurfaceState = 91;
-    public const int EngineHostOpCount = 92;
-    public const int EngineHostPickArgRegion = 1;
-    public const int EngineHostRegionPickHeaderBytes = 64;
-    public const int EngineHostRegionPickEntityBytes = 8;
-    public const int EngineHostRegionPickMaxEntities = 4096;
-    public const int EngineHostRegionPickCompleted = 0;
-    public const int EngineHostRegionPickStale = 1;
-    public const int EngineHostRegionPickFailed = 2;
-    public const int EngineHostRegionPickOverflow = 3;
-
-    [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    public struct EditorCameraState
-    {
-        public uint StructSize;
-        public uint StateRevision;
-        public int Projection;
-        public float PositionX, PositionY, PositionZ;
-        public float FocusX, FocusY, FocusZ;
-        public float Yaw, Pitch, Distance;
-        public float FieldOfView, OrthographicSize;
-        public float NearPlane, FarPlane;
-    }
+    public const int EngineHostOpCount = 30;
 
     // ── HRC-3 D3：PickResultPacket 静态容量（编译期常量）──
     /// <summary>packet 定长 32B。pick 只需一个像素 readback，不把 ID 表面搬过 ABI。</summary>
     public const int EngineHostPickPacketBytes = 32;
-
-    /// <summary>
-    /// v1.4：<c>entity_index</c> 的"无法解析"哨兵。
-    /// 不用 0 —— 0 是合法的第一个场景索引，用它当哨兵会与"第一个实体"混同。
-    /// </summary>
-    public const uint EngineHostPickIndexNone = 0xFFFFFFFFu;
 
     /// <summary>packet 内的 pick 结局码（native <c>ENGINE_HOST_PICK_*</c>）。</summary>
     public const int EngineHostPickHit = 0;
@@ -260,105 +141,13 @@ public static class EditorBridgeApi
     public const int EngineHostPickFault = 5;
 
     // ── HRC-3 P2：presentation target 尺寸与 packet 静态容量（编译期常量）──
-    /// <summary>
-    /// 默认呈现尺寸（project 打开后、尚未收到 SET_VIEWPORT_SIZE 时的尺寸）。
-    /// 保持 800×600：既有 P1/P2 证据面与非 resize gate 依赖它。
-    /// </summary>
-    public const int EngineHostPresentationDefaultWidth = 800;
-    public const int EngineHostPresentationDefaultHeight = 600;
-
-    /// <summary>协议允许的最大呈现尺寸（超出即拒绝，不截断）。</summary>
-    public const int EngineHostPresentationMaxWidth = 1920;
-    public const int EngineHostPresentationMaxHeight = 1080;
-
-    /// <summary>兼容别名：沿用既有名字，语义是**默认尺寸**。</summary>
-    public const int EngineHostPresentationWidth = EngineHostPresentationDefaultWidth;
-    public const int EngineHostPresentationHeight = EngineHostPresentationDefaultHeight;
-
+    public const int EngineHostPresentationWidth = 800;
+    public const int EngineHostPresentationHeight = 600;
     public const int EngineHostFramePacketHeaderBytes = 16;
-
-    /// <summary>
-    /// 分配容量（按最大尺寸）。调用方**一次分配、逐帧复用**。
-    /// v1.5 起它的语义是"最大容量"，不再是"默认帧的大小"。
-    /// </summary>
     public const int EngineHostFramePacketBytes =
         EngineHostFramePacketHeaderBytes +
-        EngineHostPresentationMaxWidth * EngineHostPresentationMaxHeight * 4;
+        EngineHostPresentationWidth * EngineHostPresentationHeight * 4;
 
-    /// <summary>给定帧尺寸所需的确切字节数（header + w*h*4）。</summary>
-    public static int FramePacketBytesFor(int width, int height)
-        => EngineHostFramePacketHeaderBytes + width * height * 4;
-
-    // ── T-6-B：Engine 日志通道（ABI v1.9，自然对齐）──
-    /// <summary>message 2048B / category 64B / source 256B，UTF-8 字符边界截断。</summary>
-    public const int EngineLogCategoryBytes = 64;
-    public const int EngineLogSourceBytes = 256;
-    public const int EngineLogMessageBytes = 2048;
-    /// <summary>EngineLogRecordV1 定长 2392B（自然对齐，非 Pack=1）。</summary>
-    public const int EngineLogRecordBytes = 2392;
-    /// <summary>单次 poll 最多 32 条。</summary>
-    public const int EngineLogPollBatch = 32;
-    /// <summary>poll 缓冲最小容量 = 32 * 2392 = 76544 字节。</summary>
-    public const int EngineLogPollBufferBytes = EngineLogRecordBytes * EngineLogPollBatch;
-
-    /// <summary>EngineLogRecordV1.flags 位；其他位 v1 保留，必须为 0。</summary>
-    public const byte EngineLogFlagCategoryTruncated = 0x01;
-    public const byte EngineLogFlagSourceTruncated = 0x02;
-    public const byte EngineLogFlagMessageTruncated = 0x04;
-
-    /// <summary>
-    /// T-6-B：单条 Engine 日志记录（镜像 native <c>EngineLogRecordV1</c>）。
-    ///
-    /// native 侧**不使用** <c>#pragma pack(1)</c>，因此镜像使用自然对齐
-    /// （<c>Pack = 8</c>，与默认平台对齐一致）；布局权威证据是
-    /// <c>Marshal.SizeOf</c> / <c>Marshal.OffsetOf</c> 的运行时实测值，
-    /// 由 T6BLoggingAbiTests / native static_assert 双侧冻结：
-    /// size=2392，offset(sequence)=0、timestampUtcUs=8、level=16、flags=17、
-    /// categoryLength=18、sourceLength=20、messageLength=22、
-    /// category=24、source=88、message=344。
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 8)]
-    public struct EngineLogRecordV1
-    {
-        /// <summary>从 1 起单调递增；0 仅作 poll 的 afterSequence sentinel。</summary>
-        public ulong Sequence;
-        /// <summary>源端 Unix epoch UTC 微秒。</summary>
-        public long TimestampUtcUs;
-        /// <summary>0 Trace .. 5 Critical。</summary>
-        public byte Level;
-        /// <summary>EngineLogFlag* 位。</summary>
-        public byte Flags;
-        public ushort CategoryLength;
-        public ushort SourceLength;
-        public ushort MessageLength;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogCategoryBytes)]
-        public byte[] Category;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogSourceBytes)]
-        public byte[] Source;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogMessageBytes)]
-        public byte[] Message;
-    }
-
-    /// <summary>
-    /// T-6-B：<c>EngineHost_PollEngineLogs</c> 输出统计（镜像 native
-    /// <c>EngineLogPollStatsV1</c>）。size=40，offset 0/4/8/16/24/32。
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 8)]
-    public struct EngineLogPollStatsV1
-    {
-        /// <summary>native 填写 sizeof(EngineLogPollStatsV1)；managed 必须校验 == 40。</summary>
-        public uint StructSize;
-        /// <summary>本次写入的记录数（0..32）。</summary>
-        public uint RecordCount;
-        /// <summary>本次返回最后一条的 sequence；无记录时回显 afterSequence。</summary>
-        public ulong NextSequence;
-        /// <summary>进程生命周期累计丢弃数；poll 不清零。</summary>
-        public ulong DroppedTotal;
-        /// <summary>ring 当前最旧可读 sequence；空 ring 为 0。</summary>
-        public ulong OldestSequence;
-        /// <summary>ring 当前最新 sequence；空 ring 为 0。</summary>
-        public ulong NewestSequence;
-    }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct RuntimeResult
@@ -381,35 +170,18 @@ public static class EditorBridgeApi
     }
 
     /// <summary>
-    /// v1.23 Region Pick result header: 64B, followed by sorted stable Scene
-    /// Entity IDs. Fetch is two-stage (header/count, then full delivery).
+    /// HRC-3 D3 typed pick 结果。
+    ///
+    /// native 侧位于 <c>#pragma pack(push, 1)</c> 内，因此镜像同样使用
+    /// <c>Pack = 1</c>（与 <see cref="RuntimeResult"/> 镜像同理）。
+    /// 本布局在 Pack=1 与 Pack=8 下 offset 恰好一致，但**不依赖该巧合**：
+    /// D3-Managed gate 以 <c>Marshal.SizeOf</c> / <c>Marshal.OffsetOf</c>
+    /// 的**运行时实测值**作为权威证据，而不是结构体属性本身。
+    ///
+    /// 期望：size=32，offset(status)=4，offset(frame_id)=8，
+    /// offset(request_id)=16，offset(entity_id)=24，offset(reserved)=28。
     /// </summary>
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    public struct RegionPickResultHeader
-    {
-        public uint StructSize;
-        public uint Version;
-        public ulong RequestSequence;
-        public ulong ViewportId;
-        public ulong FrameId;
-        public ulong SurfaceGeneration;
-        public ulong SceneGeneration;
-        public uint Status;
-        public uint TotalCount;
-        public uint WrittenCount;
-        public uint Reserved;
-    }
-
-    [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    public struct RegionPickEntity
-    {
-        public ulong EntityId;
-    }
-
-    public const int RegionPickResultHeaderBytes = 64;
-    public const int RegionPickEntityBytes = 8;
-    /// <summary>HRC-3 D3 typed pick result packet: fixed 32B.</summary>
-[StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct PickResultPacket
     {
         /// <summary>必须 == sizeof(PickResultPacket) == 32。</summary>
@@ -460,25 +232,12 @@ public static class EditorBridgeApi
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_GetApiVersion();
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EngineHost_GetEditorCameraState(IntPtr host,
-        ref EditorCameraState state);
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EngineHost_SetEditorCameraState(IntPtr host,
-        ref EditorCameraState state);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr EngineHost_Create(ref RuntimeResult result);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_OpenProject(IntPtr host,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string manifestPath,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string scenePath,
-        ref RuntimeResult result);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EngineHost_OpenProjectRooted(IntPtr host,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string projectRoot,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string manifestPath,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string scenePath,
         ref RuntimeResult result);
@@ -498,13 +257,6 @@ public static class EditorBridgeApi
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_PumpOneFrame(IntPtr host,
         float requestedDtSeconds, ref RuntimeResult result);
-
-    // P5-F1: Renderer path selection (additive)
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern void EngineHost_SetProductionUseRenderGraph(IntPtr host, int enabled);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EngineHost_GetProductionUseRenderGraph(IntPtr host);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_CloseProject(IntPtr host,
@@ -582,16 +334,6 @@ public static class EditorBridgeApi
         out int accepted, out int executed, out int failed,
         out int lastExecutedWithContextCurrent, out ulong lastExecutedFrameId);
 
-    /// <summary>
-    /// T-6-B（ABI v1.9）：批量读取 Engine 日志。
-    /// 返回本次写入的记录数（0..32）；0 = 当前无记录（不是错误）；&lt; 0 = 错误。
-    /// <paramref name="outBuffer"/> 必须至少 76544 字节且 8 字节对齐。
-    /// </summary>
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EngineHost_PollEngineLogs(IntPtr host,
-        ulong afterSequence, [Out] byte[] outBuffer, int capacity,
-        ref EngineLogPollStatsV1 stats, ref RuntimeResult result);
-
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr EditorSession_Create();
 
@@ -601,13 +343,6 @@ public static class EditorBridgeApi
     [return: MarshalAs(UnmanagedType.I1)]
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern bool EditorSession_OpenProject(IntPtr session,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string manifestPath,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string scenePath);
-
-    [return: MarshalAs(UnmanagedType.I1)]
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern bool EditorSession_OpenProjectRooted(IntPtr session,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string projectRoot,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string manifestPath,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string scenePath);
 
@@ -644,122 +379,6 @@ public static class EditorBridgeApi
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EditorSession_GetAssetType(IntPtr session,
         int index);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetAssetStatus(IntPtr session,
-        int index);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetMaterialJson(IntPtr session,
-        int assetIndex, IntPtr outBuffer, int capacity);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_UpdateMaterial(IntPtr session,
-        int assetIndex, [MarshalAs(UnmanagedType.LPUTF8Str)] string fieldsJson);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetAssetDependencies(IntPtr session,
-        int assetIndex, IntPtr outBuffer, int capacity);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_ReimportAsset(IntPtr session,
-        int assetIndex, int discardLocalEdits);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetEntityTransform(IntPtr session,
-        int index, IntPtr out9);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_SetEntityTransform(IntPtr session,
-        int index, IntPtr pos3, IntPtr euler3, IntPtr scale3);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern ulong EditorSession_GetEntitySceneId(IntPtr session, int index);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetTotalEntityCount(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern ulong EditorSession_GetEntityParentId(IntPtr session, ulong entityId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetEntityChildCount(IntPtr session, ulong entityId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern ulong EditorSession_GetEntityChildId(IntPtr session, ulong entityId, int childIndex);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetEntityNameById(IntPtr session, ulong entityId, IntPtr outUtf8, int cap);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetEntityTransformById(IntPtr session, ulong entityId, IntPtr out9);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_SetEntityTransformById(IntPtr session, ulong entityId, IntPtr pos3, IntPtr euler3, IntPtr scale3);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_SetEntityParent(IntPtr session, ulong childId, ulong parentId, int mode);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_DeleteEntityById(IntPtr session, ulong entityId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_RenameEntityById(IntPtr session, ulong entityId, [MarshalAs(UnmanagedType.LPUTF8Str)] string newName);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_DuplicateEntity(IntPtr session, ulong entityId,
-        int includeSubtree, out ulong newRootId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_CreatePrefabFromEntity(IntPtr session,
-        ulong entityId, [MarshalAs(UnmanagedType.LPUTF8Str)] string? assetName);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_InstantiatePrefab(IntPtr session,
-        int assetIndex, ulong parentEntityId, out ulong rootEntityId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetPrefabInstanceJson(IntPtr session,
-        ulong entityId, IntPtr outBuffer, int capacity);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_RevertOverride(IntPtr session,
-        ulong rootEntityId, ulong localId,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string component,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string field);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_RevertPrefabInstance(IntPtr session,
-        ulong rootEntityId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_ApplyPrefabOverrides(IntPtr session,
-        ulong rootEntityId);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_BeginSceneEdit(IntPtr session,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string label);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_CommitSceneEdit(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_CancelSceneEdit(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_UndoSceneEdit(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_RedoSceneEdit(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_CanUndoSceneEdit(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_CanRedoSceneEdit(IntPtr session);
-
-    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
-    public static extern int EditorSession_GetEditorViewProjection(IntPtr session, IntPtr out16);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EditorSession_DeleteEntity(IntPtr session,

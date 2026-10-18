@@ -1,175 +1,49 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:auto="using:Avalonia.Automation"
-        xmlns:vp="using:AvaloniaEditor.Viewport"
         x:Class="AvaloniaEditor.MainWindow"
         Title="Avalonia Editor — Phase 1 Shell (P1-A/B/C)"
-        Width="1100" Height="720" MinWidth="900" MinHeight="600"
-        Background="{DynamicResource EditorCanvasBrush}"
-        Foreground="{DynamicResource TextPrimaryBrush}">
+        Width="1100" Height="720">
 
   <DockPanel>
     <!-- Menu -->
     <Menu DockPanel.Dock="Top">
       <MenuItem Header="_File">
-        <MenuItem x:Name="FileOpenItem" Header="_Open Project" Click="OnOpenProject"
-                  auto:AutomationProperties.AutomationId="FileOpenItem"/>
-        <MenuItem x:Name="FileSaveItem" Header="_Save Project" Click="OnSaveProject"
-                  auto:AutomationProperties.AutomationId="FileSaveItem"/>
-        <MenuItem x:Name="FileCloseItem" Header="_Close" Click="OnCloseProject"
-                  auto:AutomationProperties.AutomationId="FileCloseItem"/>
+        <MenuItem x:Name="FileOpenItem" Header="_Open Project" Click="OnOpenProject"/>
+        <MenuItem x:Name="FileSaveItem" Header="_Save Project" Click="OnSaveProject"/>
+        <MenuItem x:Name="FileCloseItem" Header="_Close" Click="OnCloseProject"/>
       </MenuItem>
-      <MenuItem Header="_View">
-        <MenuItem x:Name="FrameSelectedItem" Header="Frame _Selected" Click="OnFrameSelected"/>
-        <MenuItem x:Name="FrameAllItem" Header="Frame _All" Click="OnFrameAll"/>
-        <Separator/>
-        <MenuItem x:Name="PerspectiveItem" Header="_Perspective" Click="OnPerspectiveView"/>
-        <MenuItem x:Name="OrthographicItem" Header="_Orthographic" Click="OnOrthographicView"/>
-        <Separator/>
-        <MenuItem Header="_Front" Tag="Front" Click="OnStandardView"/>
-        <MenuItem Header="_Back" Tag="Back" Click="OnStandardView"/>
-        <MenuItem Header="_Left" Tag="Left" Click="OnStandardView"/>
-        <MenuItem Header="_Right" Tag="Right" Click="OnStandardView"/>
-        <MenuItem Header="_Top" Tag="Top" Click="OnStandardView"/>
-        <MenuItem Header="_Bottom" Tag="Bottom" Click="OnStandardView"/>
-        <MenuItem Header="_Isometric" Tag="Isometric" Click="OnStandardView"/>
-      </MenuItem>    </Menu>
+    </Menu>
 
-    <!-- Toolbar：全局 / 编辑 / 运行三组；运行态由 badge 表达 -->
-    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="8,6"
-                Background="{DynamicResource PanelSurfaceBrush}">
-      <StackPanel x:Name="ToolbarGlobalGroup" Orientation="Horizontal" Spacing="4">
-        <Button x:Name="OpenProjectBtn" Content="Open" Click="OnOpenProject"
-                ToolTip.Tip="Open a project"/>
-        <Button x:Name="SaveProjectBtn" Content="Save" Click="OnSaveProject"
-                auto:AutomationProperties.AutomationId="SaveProjectBtn"
-                ToolTip.Tip="Save the current project"/>
-      </StackPanel>
-
-      <Border Width="1" Height="24" Background="{DynamicResource BorderSubtleBrush}" Margin="4,0"/>
-
-      <StackPanel x:Name="ToolbarEditGroup" Orientation="Horizontal" Spacing="4">
-        <Button x:Name="ToolbarCreateEntityBtn" Content="+ Entity" Click="OnCreateEntity"
-                auto:AutomationProperties.AutomationId="ToolbarCreateEntityBtn"
-                ToolTip.Tip="Create an entity"/>
-        <Button x:Name="UndoSceneBtn" Content="Undo" Click="OnUndoScene"
-                IsEnabled="{Binding CanUndoScene}"
-                auto:AutomationProperties.AutomationId="UndoSceneBtn"/>
-        <Button x:Name="RedoSceneBtn" Content="Redo" Click="OnRedoScene"
-                IsEnabled="{Binding CanRedoScene}"
-                auto:AutomationProperties.AutomationId="RedoSceneBtn"/>
-        <ComboBox x:Name="RendererPathSelector" Width="120" SelectedIndex="0"
-                  SelectionChanged="OnRendererPathChanged"
-                  auto:AutomationProperties.AutomationId="ViewportRendererPathSelector">
-          <ComboBoxItem Content="Direct" Tag="0"/>
-          <ComboBoxItem Content="RenderGraph" Tag="1"/>
-        </ComboBox>
-        <TextBlock x:Name="RendererPathStatus" Text="Direct" VerticalAlignment="Center"
-                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
-                   auto:AutomationProperties.AutomationId="RendererPathStatus"/>
-        <ToggleButton x:Name="GameViewToggle" Content="Game View"
-                      Height="24" Padding="8,0"
-                      IsChecked="{Binding ViewportGameView, Mode=TwoWay}"
-                      auto:AutomationProperties.AutomationId="GameViewToggle"/>
-        <Button x:Name="CameraGizmoToggle" Content="Camera Gizmo"
-                Height="24" Padding="8,0"
-                Click="OnToggleCameraGizmoOverlay"
-                auto:AutomationProperties.AutomationId="CameraGizmoToggle"
-                ToolTip.Tip="Toggle the orientation camera gizmo"/>
-      </StackPanel>
-
-      <Border Width="1" Height="24" Background="{DynamicResource BorderSubtleBrush}" Margin="4,0"/>
-
-      <StackPanel x:Name="ToolbarTransportGroup" Orientation="Horizontal" Spacing="4">
-        <Button x:Name="PlayBtn" Content="Play" Click="OnPlay" Classes="primary"
-                ToolTip.Tip="Play / Stop"/>
-        <Button x:Name="ReloadBtn" Content="Reload Script" Click="OnReloadScript"
-                IsEnabled="{Binding IsRunning}"
-                ToolTip.Tip="Reload the active script"/>
-        <Button x:Name="StopBtn" Content="Stop" Click="OnStop"
-                IsEnabled="{Binding IsRunning}"
-                ToolTip.Tip="Stop the runtime"/>
-      </StackPanel>
-
-      <StackPanel x:Name="CompactPanelSelector" Orientation="Horizontal" Spacing="2"
-                  IsVisible="False" Margin="4,0,0,0">
-        <Button x:Name="CompactHierarchyBtn" Width="30" Height="28" Padding="0"
-                ToolTip.Tip="Hierarchy"
-                Click="OnCompactHierarchy"
-                auto:AutomationProperties.AutomationId="CompactHierarchyBtn">
-          <PathIcon Data="{StaticResource IconHierarchy}" Width="15" Height="15"/>
-        </Button>
-        <Button x:Name="CompactInspectorBtn" Width="30" Height="28" Padding="0"
-                ToolTip.Tip="Inspector"
-                Click="OnCompactInspector"
-                auto:AutomationProperties.AutomationId="CompactInspectorBtn">
-          <PathIcon Data="{StaticResource IconInspector}" Width="15" Height="15"/>
-        </Button>
-        <Button x:Name="CompactAssetsBtn" Width="30" Height="28" Padding="0"
-                ToolTip.Tip="Asset Browser"
-                Click="OnCompactAssets"
-                auto:AutomationProperties.AutomationId="CompactAssetsBtn">
-          <PathIcon Data="{StaticResource IconAssets}" Width="15" Height="15"/>
-        </Button>
-        <Button x:Name="CompactConsoleBtn" Width="30" Height="28" Padding="0"
-                ToolTip.Tip="Console"
-                Click="OnCompactConsole"
-                auto:AutomationProperties.AutomationId="CompactConsoleBtn">
-          <PathIcon Data="{StaticResource IconConsole}" Width="15" Height="15"/>
-        </Button>
-      </StackPanel>
-
-      <Border x:Name="RunningBadge" IsVisible="{Binding IsRunning}"
-              Background="{DynamicResource AccentBrush}" CornerRadius="3" Padding="8,3" Margin="4,0,0,0"
-              VerticalAlignment="Center">
-        <TextBlock Text="PLAYING" Foreground="{DynamicResource WhiteBrush}" FontSize="11" FontWeight="SemiBold"/>
-      </Border>
+    <!-- Toolbar (transport + P3-D Play/Reload/Stop Runtime) -->
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="6,4">
+      <Button x:Name="OpenProjectBtn" Content="Open" Click="OnOpenProject"/>
+      <Button x:Name="SaveProjectBtn" Content="Save" Click="OnSaveProject"/>
+      <Button x:Name="ToolbarCreateEntityBtn" Content="+ Entity" Click="OnCreateEntity"/>
+      <Button x:Name="PlayBtn" Content="Play" Click="OnPlay"/>
+      <Button x:Name="ReloadBtn" Content="Reload Script" Click="OnReloadScript"
+              IsEnabled="{Binding IsRunning}"/>
+      <Button x:Name="StopBtn" Content="Stop" Click="OnStop"
+              IsEnabled="{Binding IsRunning}"/>
+      <TextBlock Text="[P3-D] Save → Play → Edit → Reload (保留 _PERSIST) → Stop"
+                 VerticalAlignment="Center" Opacity="0.55" Margin="12,0,0,0"/>
     </StackPanel>
 
     <!-- StatusBar -->
-    <Border x:Name="StatusBarSurface" DockPanel.Dock="Bottom"
-            Background="{DynamicResource StatusBarBrush}" Padding="8,4">
+    <Border DockPanel.Dock="Bottom" Background="#22000000" Padding="8,4">
       <StackPanel Orientation="Horizontal" Spacing="10">
-        <TextBlock x:Name="StatusBar" Text="no project loaded"
-                   Foreground="{DynamicResource TextSecondaryBrush}"/>
-        <TextBlock x:Name="RunningStatusBadge" Text="● RUNNING" Foreground="{DynamicResource AccentBrush}"
-                   IsVisible="{Binding IsRunning}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-        <TextBlock x:Name="DirtyBadge" Text="● DIRTY" Foreground="{DynamicResource WarningBrush}"
+        <TextBlock x:Name="StatusBar" Text="no project loaded"/>
+        <TextBlock x:Name="DirtyBadge" Text="● DIRTY" Foreground="#FFD060"
                    IsVisible="False" FontWeight="Bold" VerticalAlignment="Center"/>
-        <TextBlock x:Name="HierarchySelectionCountBadge" Text="{Binding HierarchySelectionCount}"
-                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
-                   VerticalAlignment="Center"
-                   auto:AutomationProperties.AutomationId="HierarchySelectionCountBadge"/>
-        <TextBlock x:Name="LayoutModeBadge" Text="Layout: Wide"
-                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
-                   VerticalAlignment="Center"
-                   auto:AutomationProperties.AutomationId="LayoutModeBadge"/>
       </StackPanel>
     </Border>
 
     <!-- 四区 Shell：左 Hierarchy / 中 Viewport / 右 Inspector / 下 Console+Assets -->
-    <Grid x:Name="MainGrid" Margin="4">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="240" MinWidth="190" MaxWidth="340"/>
-        <ColumnDefinition Width="8"/>
-        <ColumnDefinition Width="*" MinWidth="420"/>
-        <ColumnDefinition Width="8"/>
-        <ColumnDefinition Width="280" MinWidth="260" MaxWidth="440"/>
-      </Grid.ColumnDefinitions>
-      <Grid.RowDefinitions>
-        <RowDefinition Height="*" MinHeight="240"/>
-        <RowDefinition Height="8"/>
-        <RowDefinition Height="220" MinHeight="140" MaxHeight="360"/>
-      </Grid.RowDefinitions>
-      <!-- Hierarchy -->
-      <Border x:Name="HierarchyPanel" Grid.Column="0" Grid.RowSpan="3"
-              Background="{DynamicResource PanelSurfaceBrush}"
-              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Padding="8">
+    <Grid ColumnDefinitions="240,8,*,8,280" RowDefinitions="*,8,220" Margin="4">
+
+      <!-- 左：Hierarchy（P2-C2：Rename/Delete/Create 回路）-->
+      <Border Grid.Column="0" Grid.RowSpan="3" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="4">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Hierarchy" FontWeight="Bold" Margin="4,2,0,8"/>
-          <TextBlock DockPanel.Dock="Top" Text="{Binding HierarchyPrefabSummary}"
-                     FontSize="10" Foreground="Orange" TextWrapping="Wrap" Margin="4,0,0,6"
-                     auto:AutomationProperties.AutomationId="HierarchyPrefabStatus"/>
+          <TextBlock DockPanel.Dock="Top" Text="Hierarchy" FontWeight="Bold" Margin="2,2,0,6"/>
           <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,6,0,0">
             <TextBox x:Name="SearchBox" Text="{Binding SearchText, Mode=TwoWay}"
                      Watermark="search entities..."/>
@@ -178,264 +52,63 @@
                        Watermark="new name..."/>
               <Button Grid.Column="1" x:Name="RenameEntityBtn" Content="Rename" Click="OnRenameEntity"/>
             </Grid>
-            <WrapPanel Orientation="Horizontal">
-              <Button x:Name="DeleteEntityBtn" Content="Delete" Click="OnDeleteEntity"
-                      Classes="danger" Margin="0,2,4,2"
-                      auto:AutomationProperties.AutomationId="DeleteEntityBtn"/>
-              <Button x:Name="HierarchyCreateEntityBtn" Content="+ Entity" Click="OnCreateEntity" Margin="0,2,4,2"
-                      auto:AutomationProperties.AutomationId="HierarchyCreateEntityBtn"/>
-              <Button x:Name="HierarchyCreateChildBtn" Content="+ Child" Click="OnCreateChild" Margin="0,2,4,2"
-                      auto:AutomationProperties.AutomationId="HierarchyCreateChildBtn"/>
-              <Button x:Name="HierarchyOutdentBtn" Content="Outdent" Click="OnHierarchyOutdent" Margin="0,2,4,2"
-                      auto:AutomationProperties.AutomationId="HierarchyOutdentBtn"/>
-              <Button x:Name="HierarchyDuplicateEntityBtn" Content="Duplicate" Click="OnDuplicateEntity" Margin="0,2,4,2"
-                      auto:AutomationProperties.AutomationId="HierarchyDuplicateEntityBtn"/>
-              <Button x:Name="HierarchyDuplicateSubtreeBtn" Content="Dup Tree" Click="OnDuplicateSubtree" Margin="0,2,4,2"/>
-            </WrapPanel>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBox x:Name="PrefabNameBox" Text="{Binding PrefabNameInput, Mode=TwoWay}"
-                       Watermark="prefab asset name..."
-                       auto:AutomationProperties.AutomationId="PrefabNameBox"/>
-              <Button Grid.Column="1" x:Name="CreatePrefabBtn" Content="Create Prefab"
-                      Click="OnCreatePrefab"
-                      auto:AutomationProperties.AutomationId="CreatePrefabBtn"/>
-            </Grid>
-            <TextBlock Text="target: assets/prefabs" Opacity="0.7"
-                       auto:AutomationProperties.AutomationId="PrefabTargetPath"/>
-            <TextBlock Text="{Binding PrefabDiagnostic}" Foreground="OrangeRed" TextWrapping="Wrap"
-                       auto:AutomationProperties.AutomationId="PrefabDiagnostic"/>
-            <ComboBox x:Name="ReparentModeBox"
-                      SelectedIndex="{Binding ReparentModeIndex, Mode=TwoWay}"
-                      ItemsSource="{Binding ReparentModes}" HorizontalAlignment="Stretch"/>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Button x:Name="DeleteEntityBtn" Content="Delete" Click="OnDeleteEntity"/>
+              <Button x:Name="HierarchyCreateEntityBtn" Content="+ Entity" Click="OnCreateEntity"/>
+            </StackPanel>
           </StackPanel>
-          <Grid>
-            <ListBox x:Name="HierarchyList" MinHeight="120" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                     auto:AutomationProperties.AutomationId="HierarchyList"
-                     ItemsSource="{Binding HierarchyRows}"
-                     SelectionMode="Multiple"
-                     AutoScrollToSelectedItem="False"
-                     SelectionChanged="OnHierarchySelectionChanged">
-              <ListBox.ContextMenu>
-                <ContextMenu>
-                  <MenuItem Header="Create Child" Click="OnHierarchyCtxCreateChild"/>
-                  <MenuItem Header="Duplicate Tree" Click="OnHierarchyCtxDuplicateTree"/>
-                  <MenuItem Header="Move Up" Click="OnHierarchyCtxMoveUp"/>
-                  <MenuItem Header="Move Down" Click="OnHierarchyCtxMoveDown"/>
-                  <MenuItem Header="Set First Sibling" Click="OnHierarchyCtxFirst"/>
-                  <MenuItem Header="Set Last Sibling" Click="OnHierarchyCtxLast"/>
-                  <Separator/>
-                  <!-- VP7-7：Prefab 操作只对真实实例开放（能力驱动，不放假入口）。 -->
-                  <MenuItem Header="Create Prefab From Selection" Click="OnHierarchyCtxCreatePrefab"/>
-                  <MenuItem Header="Apply Prefab Overrides" Click="OnHierarchyCtxApplyOverrides"
-                            IsEnabled="{Binding IsPrefabInstance}"/>
-                  <MenuItem Header="Revert Prefab Instance" Click="OnHierarchyCtxRevertInstance"
-                            IsEnabled="{Binding IsPrefabInstance}"/>
-                  <Separator/>
-                  <MenuItem Header="Delete Subtree" Click="OnHierarchyCtxDelete"/>
-                </ContextMenu>
-              </ListBox.ContextMenu>
-              <ListBox.ItemTemplate>
-                <DataTemplate>
-                  <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="{Binding Indent}">
-                    <Grid Grid.Column="0" Width="18" Height="18">
-                      <Button Width="18" Height="18" Padding="0" Background="Transparent"
-                              BorderThickness="0" IsVisible="{Binding HasChildren}"
-                              ToolTip.Tip="Expand or collapse subtree"
-                              Click="OnToggleHierarchyNode">
-                        <PathIcon Data="{Binding ExpandIconGeometry}" Width="10" Height="10"/>
-                      </Button>
-                    </Grid>
-                    <PathIcon Grid.Column="1" Data="{Binding IconGeometry}" Width="14" Height="14"
-                              Margin="2,0,4,0" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" Margin="0,0,4,0"/>
-                    <TextBlock Grid.Column="3" Text="{Binding Badge}" IsVisible="{Binding HasBadge}"
-                               FontSize="9" Foreground="{DynamicResource AccentBrush}"
-                               VerticalAlignment="Center"/>
-                  </Grid>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock x:Name="HierarchyEmptyState" Text="(no entities)"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       IsHitTestVisible="False"
-                       IsVisible="{Binding !HasEntities}"/>
-          </Grid>
+          <ListBox x:Name="HierarchyList"
+                   ItemsSource="{Binding FilteredEntities}"
+                   SelectedItem="{Binding SelectedEntity, Mode=OneWay}"
+                   SelectionChanged="OnHierarchySelectionChanged">
+            <ListBox.ItemTemplate>
+              <DataTemplate><TextBlock Text="{Binding Name}"/></DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </DockPanel>
       </Border>
 
       <!-- 中：Viewport + Gizmo 工具栏 -->
-      <Grid x:Name="ViewportHost" Grid.Column="2" Grid.Row="0">
-        <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                Background="{DynamicResource EditorCanvasBrush}">
+      <Grid Grid.Column="2" Grid.RowSpan="3">
+        <Border BorderBrush="#33FFFFFF" BorderThickness="1" Background="#11000000">
           <!-- Viewport 占位：实际纹理互操作需要 NativeControlHost 或自定义渲染 -->
           <!-- Phase 7-A：纹理显示（FBO → Avalonia Image） -->
           <!-- Phase 7-B：输入转发（Pointer/Keyboard → Bridge ABI） -->
           <!-- Phase 7-C：Gizmo 工具栏 -->
           <Grid>
             <!-- 视口内容区 -->
-            <Border Background="{DynamicResource EditorCanvasBrush}" x:Name="ViewportBorder"
-                    ClipToBounds="True"
+            <Border Background="#1E1E1E" x:Name="ViewportBorder"
                     PointerPressed="OnViewportPointerPressed"
                     PointerReleased="OnViewportPointerReleased"
                     PointerMoved="OnViewportPointerMoved"
-                    PointerExited="OnViewportPointerLeave"
                     PointerWheelChanged="OnViewportPointerWheelChanged"
                     KeyDown="OnViewportKeyDown"
                     KeyUp="OnViewportKeyUp"
                     Focusable="True">
               <Panel>
                 <!-- Phase 7-A: Viewport 显示引擎 FBO 纹理 -->
-                <!-- Slice D D-C1/D-C2：帧必须 **1:1 绘制在控件原点**。
-                     Stretch=None + Left/Top 对齐使 `ViewportImage.Bounds` 等于帧尺寸，
-                     因此 `e.GetPosition(ViewportImage)` 直接就是 canonical 像素坐标。
-                     改回默认 Stretch 对齐会让该前提失效（ViewModel 的 mapper 会 fail-closed）。 -->
-                <Image x:Name="ViewportImage" Stretch="None" auto:AutomationProperties.AutomationId="ViewportImage"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                <Canvas x:Name="MarqueeCanvas" IsHitTestVisible="False">
-                  <Rectangle x:Name="MarqueeRectangle" IsVisible="False"
-                             Stroke="#4C8DFF" StrokeThickness="1"
-                             Fill="#204C8DFF"/>
-                </Canvas>                <Canvas x:Name="OrientationCanvas" Width="68" Height="68"
-                        HorizontalAlignment="Right" VerticalAlignment="Top"
-                        Margin="0,44,10,0" ClipToBounds="True"
-                        IsHitTestVisible="True" Background="Transparent"
-                        PointerPressed="OnOrientationGizmoPressed"
-                        auto:AutomationProperties.AutomationId="OrientationGizmo">
-                  <Line x:Name="OrientationXLine" Stroke="#E5484D" StrokeThickness="2"
-                        StartPoint="34,34" EndPoint="34,34"/>
-                  <Line x:Name="OrientationYLine" Stroke="#3DD68C" StrokeThickness="2"
-                        StartPoint="34,34" EndPoint="34,34"/>
-                  <Line x:Name="OrientationZLine" Stroke="#4C8DFF" StrokeThickness="2"
-                        StartPoint="34,34" EndPoint="34,34"/>
-                  <Ellipse Width="6" Height="6" Fill="White" Stroke="#202020"
-                           StrokeThickness="1" Canvas.Left="31" Canvas.Top="31"/>
-                </Canvas>                <Canvas x:Name="GizmoCanvas" ClipToBounds="True" IsHitTestVisible="False"
-                        IsVisible="False">
-                  <vp:ViewportGizmoOverlayControl x:Name="GizmoOverlay"
-                        IsHitTestVisible="False"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Stretch"/>
-                  <TextBlock x:Name="GizmoScreenHints" Opacity="0" FontSize="1"
-                             IsHitTestVisible="False"
-                             auto:AutomationProperties.AutomationId="GizmoScreenHints"/>
-                </Canvas>
-                <TextBlock x:Name="OrientationGizmoHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="OrientationGizmoHints"/>
-                <TextBlock x:Name="ViewportChromeHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportChromeHints"/>
-                <!-- VP7-4：Frame Selected 的证据面（相机焦点/距离是本帧呈现后的投影）。 -->
-                <TextBlock x:Name="ViewportCameraHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportCameraHints"/>
-                <!-- VP8-B：工作区偏好证据面（tool/space/pivot/网格/吸附/显示开关）。 -->
-                <TextBlock x:Name="ViewportWorkspaceHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           Text="{Binding ViewportWorkspaceHints}"
-                           auto:AutomationProperties.AutomationId="ViewportWorkspaceHints"/>
-                <!-- VP8-C：真实测量面（present/pick/hover/outline/gizmo/grid 的 p50/p95/max）。 -->
-                <TextBlock x:Name="ViewportPerfHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportPerfHints"/>
-                <!-- VP8-A：DPI / 呈现几何证据面（真实 framebuffer、bitmap DPI、DIP 尺寸）。 -->
-                <TextBlock x:Name="ViewportDpiHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportDpiHints"/>
-                <!-- VP8-A：pick 结果证据面。让 gate 能区分"映射错了"与"映射对了但请求
-                     被拒/结果过期"。这是诊断面，不是产品状态。 -->
-                <TextBlock x:Name="ViewportPickHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportPickHints"/>
-                <!-- VP8-D：长跑稳定性证据面（管理代次 / pump / GL 生命周期 / 缓冲复用）。
-                     与其它证据面一样是**只读诊断**：没有任何字段参与运行时决策。 -->
-                <TextBlock x:Name="ViewportStabilityHints" Opacity="0" FontSize="1"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportStabilityHints"/>
+                <Image x:Name="ViewportImage" Stretch="None"/>
                 <!-- 占位文本（无纹理时显示） -->
                 <TextBlock Text="VIEWPORT (Phase 7)" HorizontalAlignment="Center"
                            VerticalAlignment="Center" Opacity="0.4" FontSize="20"
                            Name="ViewportPlaceholder"/>
-                <!-- B6: production presentation frame receipt (real FBO pixels). -->
-                <TextBlock x:Name="ViewportFrameStats" Text="frame=0 nonClear=0"
-                           HorizontalAlignment="Left" VerticalAlignment="Top"
-                           Margin="6" FontSize="10" Opacity="0.65"
-                           IsHitTestVisible="False"
-                           auto:AutomationProperties.AutomationId="ViewportFrameStats"/>
               </Panel>
             </Border>
 
             <!-- Gizmo 工具栏（右上角叠加） -->
-            <StackPanel x:Name="ViewportGizmoToolbar" Orientation="Horizontal" Spacing="4" Margin="8"
-                        HorizontalAlignment="Right" VerticalAlignment="Top"
-                        auto:AutomationProperties.AutomationId="ViewportGizmoToolbar">
-              <Button x:Name="GizmoSelectBtn" Content="⌖" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Select (Q)"
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="8"
+                        HorizontalAlignment="Right" VerticalAlignment="Top">
+              <Button Content="Q" Width="28" Height="28" ToolTip.Tip="Select (Q)"
                       Click="OnGizmoSelect"/>
-              <Button x:Name="GizmoTranslateBtn" Content="T" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Translate (W)"
+              <Button Content="W" Width="28" Height="28" ToolTip.Tip="Translate (W)"
                       Click="OnGizmoTranslate"/>
-              <Button x:Name="GizmoRotateBtn" Content="⟳" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Rotate (E)"
+              <Button Content="E" Width="28" Height="28" ToolTip.Tip="Rotate (E)"
                       Click="OnGizmoRotate"/>
-              <Button x:Name="GizmoScaleBtn" Content="⤢" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Scale (R)"
+              <Button Content="R" Width="28" Height="28" ToolTip.Tip="Scale (R)"
                       Click="OnGizmoScale"/>
-              <Button x:Name="GizmoSpaceBtn" Content="W" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="World/Local Space"
-                      auto:AutomationProperties.AutomationId="GizmoSpaceToggle"
-                      Click="OnToggleGizmoSpace"/>
-              <Button x:Name="GizmoPivotBtn" Content="C" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Center/Pivot"
-                      auto:AutomationProperties.AutomationId="GizmoPivotToggle"
-                      Click="OnToggleGizmoPivot"/>
-              <Separator Width="1" Background="{DynamicResource BorderSubtleBrush}" Margin="4,0"/>
-              <ToggleButton x:Name="GizmoGridBtn" Content="▦" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Toggle World Grid"
-                      IsChecked="{Binding ViewportGridVisible, Mode=TwoWay}"
-                      auto:AutomationProperties.AutomationId="ViewportGridToggle"/>
-              <ToggleButton x:Name="TranslateSnapBtn" Content="T" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Translate Snap"
-                      IsChecked="{Binding GizmoSnapEnabled, Mode=TwoWay}"
-                      auto:AutomationProperties.AutomationId="TranslateSnapToggle"/>
-              <ToggleButton x:Name="RotateSnapBtn" Content="R" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Rotate Snap"
-                      IsChecked="{Binding GizmoRotateSnapEnabled, Mode=TwoWay}"
-                      auto:AutomationProperties.AutomationId="RotateSnapToggle"/>
-              <ToggleButton x:Name="ScaleSnapBtn" Content="S" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Scale Snap"
-                      IsChecked="{Binding GizmoScaleSnapEnabled, Mode=TwoWay}"
-                      auto:AutomationProperties.AutomationId="ScaleSnapToggle"/>
-              <Button x:Name="ViewportOverlaysBtn" Content="◉" Classes="gizmo"
-                      Width="28" Height="28" ToolTip.Tip="Editor Overlays"
-                      auto:AutomationProperties.AutomationId="ViewportOverlaysBtn">
-                <Button.Flyout>
-                  <Flyout Placement="BottomEdgeAlignedRight">
-                    <StackPanel Width="190" Spacing="4">
-                      <TextBlock Text="Editor Overlays" FontWeight="SemiBold"/>
-                      <CheckBox Content="World Grid"
-                                IsChecked="{Binding ViewportGridVisible, Mode=TwoWay}"/>
-                      <CheckBox Content="Origin Axes"
-                                IsChecked="{Binding ViewportOriginOverlay, Mode=TwoWay}"/>
-                      <CheckBox Content="Selection / Hover"
-                                IsChecked="{Binding ViewportSelectionOutline, Mode=TwoWay}"/>
-                      <CheckBox Content="Transform Gizmo"
-                                IsChecked="{Binding ViewportTransformGizmo, Mode=TwoWay}"/>
-                      <CheckBox Content="Camera Gizmo"
-                                IsChecked="{Binding ViewportCameraGizmo, Mode=TwoWay}"/>
-                      <CheckBox Content="Mesh Bounds"
-                                IsChecked="{Binding ViewportBoundsOverlay, Mode=TwoWay}"/>
-                      <CheckBox Content="Colliders"
-                                IsChecked="{Binding ViewportColliderOverlay, Mode=TwoWay}"/>
-                      <Separator/>
-                      <CheckBox Content="Game View"
-                                IsChecked="{Binding ViewportGameView, Mode=TwoWay}"/>
-                    </StackPanel>
-                  </Flyout>
-                </Button.Flyout>
-              </Button>
+              <Separator Width="1" Background="#44FFFFFF" Margin="4,0"/>
+              <Button Content="G" Width="28" Height="28" ToolTip.Tip="Toggle Grid (G)"
+                      Click="OnToggleGrid"/>
             </StackPanel>
 
             <!-- 视口统计信息（左下角叠加） -->
@@ -447,85 +120,11 @@
       </Grid>
 
       <!-- 右：Inspector -->
-      <Border x:Name="InspectorPanel" Grid.Column="4" Grid.Row="0"
-              Background="{DynamicResource PanelSurfaceBrush}"
-              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Padding="8">
+      <Border Grid.Column="4" Grid.RowSpan="3" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="6">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Inspector" FontWeight="Bold" Margin="4,2,0,8"/>
-          <ScrollViewer x:Name="InspectorScroll"
-                        auto:AutomationProperties.AutomationId="InspectorScroll"
-                        VerticalScrollBarVisibility="Auto"
-                        HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Inspector" FontWeight="Bold" Margin="2,2,0,6"/>
           <StackPanel IsVisible="{Binding HasSelection}">
-            <TextBlock Text="{Binding SelectedName}" FontWeight="SemiBold" Margin="2,0,0,6"
-                       auto:AutomationProperties.AutomationId="InspectorEntityName"/>
-            <TextBlock IsVisible="{Binding HasMultipleSelection}"
-                       Text="{Binding HierarchySelectionCount, StringFormat='{}Selected: {0} entities'}"
-                       Foreground="{DynamicResource AccentBrush}" Margin="2,0,0,6"
-                       auto:AutomationProperties.AutomationId="InspectorSelectionCount"/>
-            <StackPanel IsVisible="{Binding IsPrefabInstance}" Spacing="2" Margin="2,0,0,6">
-              <TextBlock Text="Prefab Instance" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
-              <TextBlock Text="{Binding PrefabInstanceStatus}" FontSize="11" TextWrapping="Wrap"
-                         auto:AutomationProperties.AutomationId="PrefabInstanceStatus"/>
-              <TextBlock Text="{Binding PrefabReconciliationStatus}" FontSize="11" TextWrapping="Wrap"
-                         Foreground="Orange"
-                         auto:AutomationProperties.AutomationId="PrefabReconciliationStatus"/>
-              <StackPanel Orientation="Horizontal" Spacing="4">
-                <Button x:Name="PreviewReconciliationBtn" Content="Preview Source"
-                        Click="OnPreviewReconciliation"
-                        IsEnabled="{Binding CanPreviewPrefabReconciliation}"
-                        auto:AutomationProperties.AutomationId="PreviewReconciliationBtn"/>
-                <Button x:Name="ApplyReconciliationBtn" Content="Apply Reconciliation"
-                        Click="OnApplyReconciliation"
-                        IsEnabled="{Binding CanApplyPrefabReconciliation}"
-                        auto:AutomationProperties.AutomationId="ApplyReconciliationBtn"/>
-              </StackPanel>
-              <ListBox x:Name="PrefabConflictList" Height="64"
-                        ItemsSource="{Binding PrefabConflicts}"
-                        SelectedItem="{Binding SelectedPrefabConflict, Mode=TwoWay}"
-                        auto:AutomationProperties.AutomationId="PrefabConflictList">
-                <ListBox.ItemTemplate>
-                  <DataTemplate><TextBlock Text="{Binding Display}" TextWrapping="Wrap"/></DataTemplate>
-                </ListBox.ItemTemplate>
-              </ListBox>
-              <TextBox x:Name="PrefabManualConflictValue"
-                       Text="{Binding PrefabManualConflictValue, Mode=TwoWay}"
-                       Watermark="Manual value (JSON)"
-                       auto:AutomationProperties.AutomationId="PrefabManualConflictValue"/>
-              <StackPanel Orientation="Horizontal" Spacing="4">
-                <Button x:Name="TakeSourceConflictBtn" Content="Take Source"
-                        Click="OnTakeSourceConflict"
-                        IsEnabled="{Binding CanResolvePrefabConflict}"
-                        auto:AutomationProperties.AutomationId="TakeSourceConflictBtn"/>
-                <Button x:Name="KeepLocalConflictBtn" Content="Keep Local"
-                        Click="OnKeepLocalConflict"
-                        IsEnabled="{Binding CanResolvePrefabConflict}"
-                        auto:AutomationProperties.AutomationId="KeepLocalConflictBtn"/>
-                <Button x:Name="ManualEditConflictBtn" Content="Manual Edit"
-                        Click="OnManualEditConflict"
-                        IsEnabled="{Binding CanResolvePrefabConflict}"
-                        auto:AutomationProperties.AutomationId="ManualEditConflictBtn"/>
-              </StackPanel>
-              <TextBlock Text="{Binding PrefabOverrideFields}" FontSize="11" TextWrapping="Wrap"
-                         Opacity="0.8"
-                         auto:AutomationProperties.AutomationId="PrefabOverrideFields"/>
-              <ComboBox x:Name="PrefabOverrideList"
-                        ItemsSource="{Binding PrefabOverrides}"
-                        SelectedItem="{Binding SelectedPrefabOverride, Mode=TwoWay}"
-                        auto:AutomationProperties.AutomationId="PrefabOverrideList"/>
-              <StackPanel Orientation="Horizontal" Spacing="4">
-                <Button x:Name="RevertOverrideBtn" Content="Revert Field" Click="OnRevertPrefabOverride"
-                        IsEnabled="{Binding CanRevertPrefabOverride}"
-                        auto:AutomationProperties.AutomationId="RevertOverrideBtn"/>
-                <Button x:Name="RevertInstanceBtn" Content="Revert Instance" Click="OnRevertPrefabInstance"
-                        IsEnabled="{Binding CanRevertPrefabInstance}"
-                        auto:AutomationProperties.AutomationId="RevertInstanceBtn"/>
-                <Button x:Name="ApplyPrefabBtn" Content="Apply Overrides" Click="OnApplyPrefabOverrides"
-                        IsEnabled="{Binding CanApplyPrefabOverrides}"
-                        auto:AutomationProperties.AutomationId="ApplyPrefabBtn"/>
-              </StackPanel>
-            </StackPanel>
+            <TextBlock Text="{Binding SelectedName}" FontWeight="SemiBold" Margin="2,0,0,6"/>
             <TextBlock Text="Sprite" Opacity="0.8" Margin="2,4,0,0"/>
             <TextBlock Text="{Binding SelectedSprite}" Margin="2,0,0,4" TextWrapping="Wrap"/>
             <TextBlock Text="Script" Opacity="0.8" Margin="2,4,0,0"/>
@@ -533,42 +132,23 @@
             <TextBlock Text="Position"/>
             <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="2">
               <TextBlock Grid.Row="0" Grid.Column="0" Text="X" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PosX}" Margin="2" auto:AutomationProperties.AutomationId="PosX"/>
+              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PosX}" Margin="2"/>
               <TextBlock Grid.Row="1" Grid.Column="0" Text="Y" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding PosY}" Margin="2" auto:AutomationProperties.AutomationId="PosY"/>
+              <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding PosY}" Margin="2"/>
               <TextBlock Grid.Row="2" Grid.Column="0" Text="Z" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding PosZ}" Margin="2" auto:AutomationProperties.AutomationId="PosZ"/>
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding PosZ}" Margin="2"/>
             </Grid>
-            <Button x:Name="ApplyTransformBtn" Content="Apply Transform" Click="OnApplyTransform" HorizontalAlignment="Left"
-                    auto:AutomationProperties.AutomationId="ApplyTransformBtn"/>
-            <TextBlock Text="Rotation (degrees)" Margin="2,6,0,0"/>
-            <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="2">
-              <TextBlock Grid.Row="0" Grid.Column="0" Text="X" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding RotX}" Margin="2" auto:AutomationProperties.AutomationId="RotX"/>
-              <TextBlock Grid.Row="1" Grid.Column="0" Text="Y" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding RotY}" Margin="2" auto:AutomationProperties.AutomationId="RotY"/>
-              <TextBlock Grid.Row="2" Grid.Column="0" Text="Z" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding RotZ}" Margin="2" auto:AutomationProperties.AutomationId="RotZ"/>
-            </Grid>
-            <TextBlock Text="Scale" Margin="2,6,0,0"/>
-            <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="2">
-              <TextBlock Grid.Row="0" Grid.Column="0" Text="X" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding ScaleX}" Margin="2" auto:AutomationProperties.AutomationId="ScaleX"/>
-              <TextBlock Grid.Row="1" Grid.Column="0" Text="Y" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ScaleY}" Margin="2" auto:AutomationProperties.AutomationId="ScaleY"/>
-              <TextBlock Grid.Row="2" Grid.Column="0" Text="Z" VerticalAlignment="Center"/>
-              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ScaleZ}" Margin="2" auto:AutomationProperties.AutomationId="ScaleZ"/>
-            </Grid>
+            <Button x:Name="ApplyTransformBtn" Content="Apply Transform" Click="OnApplyTransform" HorizontalAlignment="Left"/>
 
             <!-- F1 (Component Contract)：Camera Inspector（反射元数据驱动）-->
-            <TextBlock Text="Camera" FontWeight="Bold" Margin="4,12,0,4"/>
+            <TextBlock Text="Camera" FontWeight="Bold" Margin="2,10,0,2"/>
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Button x:Name="AddCameraBtn" Content="+ Camera" Click="OnAddCamera"
                       IsEnabled="{Binding !HasCamera}"/>
               <Button x:Name="RemoveCameraBtn" Content="Remove Camera" Click="OnRemoveCamera"
-                      Classes="danger" IsEnabled="{Binding HasCamera}"/>
+                      IsEnabled="{Binding HasCamera}"/>
             </StackPanel>
-            <StackPanel IsVisible="{Binding HasCamera}" Margin="4,8,0,0" Spacing="8">
+            <StackPanel IsVisible="{Binding HasCamera}" Margin="2,6,0,0" Spacing="4">
               <Grid ColumnDefinitions="Auto,*">
                 <TextBlock Text="Enabled" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding CameraEnabled}"/>
@@ -587,260 +167,68 @@
               </Grid>
               <Button x:Name="ApplyCameraBtn" Content="Apply Camera" Click="OnApplyCamera" HorizontalAlignment="Left"/>
             </StackPanel>
-
-            <!-- T-1-E：RigidBody Inspector（通用组件通道）-->
-            <TextBlock Text="RigidBody" FontWeight="Bold" Margin="4,12,0,4"/>
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <Button x:Name="AddRigidBodyBtn" Content="+ RigidBody" Click="OnAddRigidBody"
-                      IsEnabled="{Binding !HasRigidBody}"/>
-              <Button x:Name="RemoveRigidBodyBtn" Content="Remove RigidBody" Click="OnRemoveRigidBody"
-                      Classes="danger" IsEnabled="{Binding HasRigidBody}"/>
-            </StackPanel>
-            <StackPanel IsVisible="{Binding HasRigidBody}" Margin="4,8,0,0" Spacing="8">
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Motion Type" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <ComboBox Grid.Column="1"
-                          ItemsSource="{Binding RigidBodyMotionTypes}"
-                          SelectedItem="{Binding RigidBodyMotionType, Mode=TwoWay}"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Linear Damping" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <TextBox Grid.Column="1" Text="{Binding RigidBodyLinearDamping}"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Angular Damping" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <TextBox Grid.Column="1" Text="{Binding RigidBodyAngularDamping}"/>
-              </Grid>
-              <Button x:Name="ApplyRigidBodyBtn" Content="Apply RigidBody" Click="OnApplyRigidBody"
-                      HorizontalAlignment="Left"/>
-            </StackPanel>
-
-            <!-- B6: MeshComponent (read-only diagnostics) -->
-            <StackPanel IsVisible="{Binding HasMesh}" Margin="4,12,0,0" Spacing="6">
-              <TextBlock Text="Mesh" FontWeight="Bold"/>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Mesh Name" Opacity="0.75"/>
-                <TextBlock Grid.Column="1" Text="{Binding MeshName}"
-                           auto:AutomationProperties.AutomationId="MeshNameValue"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Mesh GUID" Opacity="0.75"/>
-                <TextBlock Grid.Column="1" Text="{Binding MeshGuid}"
-                           FontFamily="Consolas, Courier New" FontSize="11"
-                           auto:AutomationProperties.AutomationId="MeshGuidValue"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Span Count" Opacity="0.75"/>
-                <TextBlock Grid.Column="1" Text="{Binding MeshSpanCount}"
-                           auto:AutomationProperties.AutomationId="MeshSpanCountValue"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Material Slots" Opacity="0.75"/>
-                <TextBlock Grid.Column="1" Text="{Binding MeshMaterialSlotCount}"
-                           auto:AutomationProperties.AutomationId="MeshMaterialSlotCountValue"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Load Status" Opacity="0.75"/>
-                <TextBlock Grid.Column="1" Text="{Binding MeshStatus}"
-                           auto:AutomationProperties.AutomationId="MeshStatusValue"/>
-              </Grid>
-              <Grid ColumnDefinitions="Auto,*">
-                <TextBlock Text="Error" Opacity="0.75"/>
-                <TextBlock Grid.Column="1" Text="{Binding MeshError}" TextWrapping="Wrap"
-                           auto:AutomationProperties.AutomationId="MeshErrorValue"/>
-              </Grid>
-            </StackPanel>
-          </StackPanel>
-          <!-- P7-A: Material Inspector (asset selection) -->
-          <StackPanel IsVisible="{Binding IsMaterialSelected}" Margin="4,12,0,0" Spacing="6">
-            <TextBlock Text="Material" FontWeight="Bold"/>
-            <TextBlock Text="{Binding MaterialAssetPath}" TextWrapping="Wrap" Opacity="0.75"
-                       auto:AutomationProperties.AutomationId="MaterialAssetPathValue"/>
-            <TextBlock Text="Base Color (R G B A)" Opacity="0.75"/>
-            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
-              <TextBox Grid.Row="0" Grid.Column="0" Width="60" Text="{Binding MaterialBaseColorR}" Margin="2" auto:AutomationProperties.AutomationId="MaterialBaseColorR"/>
-              <TextBox Grid.Row="0" Grid.Column="1" Width="60" Text="{Binding MaterialBaseColorG}" Margin="2" auto:AutomationProperties.AutomationId="MaterialBaseColorG"/>
-              <TextBox Grid.Row="1" Grid.Column="0" Width="60" Text="{Binding MaterialBaseColorB}" Margin="2" auto:AutomationProperties.AutomationId="MaterialBaseColorB"/>
-              <TextBox Grid.Row="1" Grid.Column="1" Width="60" Text="{Binding MaterialBaseColorA}" Margin="2" auto:AutomationProperties.AutomationId="MaterialBaseColorA"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*">
-              <TextBlock Text="Metallic" Opacity="0.75"/>
-              <TextBox Grid.Column="1" Text="{Binding MaterialMetallic}" auto:AutomationProperties.AutomationId="MaterialMetallic"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*">
-              <TextBlock Text="Roughness" Opacity="0.75"/>
-              <TextBox Grid.Column="1" Text="{Binding MaterialRoughness}" auto:AutomationProperties.AutomationId="MaterialRoughness"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*">
-              <TextBlock Text="Emissive" Opacity="0.75"/>
-              <TextBox Grid.Column="1" Text="{Binding MaterialEmissive}" auto:AutomationProperties.AutomationId="MaterialEmissive"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*">
-              <TextBlock Text="Alpha Cutoff" Opacity="0.75"/>
-              <TextBox Grid.Column="1" Text="{Binding MaterialAlphaCutoff}" auto:AutomationProperties.AutomationId="MaterialAlphaCutoff"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*">
-              <TextBlock Text="Alpha Mode" Opacity="0.75"/>
-              <TextBox Grid.Column="1" Text="{Binding MaterialAlphaMode}" auto:AutomationProperties.AutomationId="MaterialAlphaMode"/>
-            </Grid>
-            <TextBlock Text="{Binding MaterialDiagnostic}" TextWrapping="Wrap" Foreground="OrangeRed"
-                       auto:AutomationProperties.AutomationId="MaterialDiagnostic"/>
-            <TextBlock Text="Note: only Base Color currently affects the production shader; metallic, roughness, emissive and alpha fields are stored but not rendered yet."
-                       TextWrapping="Wrap" Opacity="0.7" FontSize="11"/>
-            <Button x:Name="SaveMaterialBtn" Content="Save Material" Click="OnSaveMaterial"
-                    HorizontalAlignment="Left"
-                    auto:AutomationProperties.AutomationId="SaveMaterialBtn"/>
           </StackPanel>
           <TextBlock IsVisible="{Binding !HasSelection}" Text="(select an entity)"
                      Opacity="0.5"/>
-            </StackPanel>
-          </ScrollViewer>
         </DockPanel>
       </Border>
 
       <!-- 下：Console + Asset Browser Tab -->
-      <TabControl x:Name="MainTabs" Grid.Column="2" Grid.ColumnSpan="3" Grid.Row="2"
-                  auto:AutomationProperties.AutomationId="MainTabs"
-                  Background="{DynamicResource PanelSurfaceBrush}"
-                  Foreground="{DynamicResource TextPrimaryBrush}">
+      <TabControl x:Name="MainTabs" Grid.Column="2" Grid.ColumnSpan="3" Grid.Row="2">
         <TabItem Header="Console">
-          <Border x:Name="ConsoleTabSurface"
-                  Background="{DynamicResource PanelSurfaceBrush}">
-          <DockPanel>
-            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="8,4">
-              <TextBox x:Name="ConsoleFilterBox"
-                       Text="{Binding ConsoleFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                       Watermark="filter console"
-                       Background="{DynamicResource InputSurfaceBrush}"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       auto:AutomationProperties.AutomationId="ConsoleFilterBox"
-                       Width="220"/>
-              <Button x:Name="ConsoleClearBtn" Content="Clear"
-                      Background="{DynamicResource InputSurfaceBrush}"
-                      Foreground="{DynamicResource TextPrimaryBrush}"
-                      auto:AutomationProperties.AutomationId="ConsoleClearBtn"
-                      Click="OnClearConsole"/>
-            </StackPanel>
-            <Grid>
-              <ListBox x:Name="ConsoleList" Classes="console"
-                       auto:AutomationProperties.AutomationId="ConsoleList"
-                       ItemsSource="{Binding ConsoleView}"/>
-              <TextBlock x:Name="ConsoleEmptyState" Text="(console is empty)"
-                         Foreground="{DynamicResource TextSecondaryBrush}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                         IsHitTestVisible="False"
-                         IsVisible="{Binding !HasConsoleLines}"/>
-            </Grid>
-          </DockPanel>
-          </Border>
+          <ListBox ItemsSource="{Binding ConsoleLines}"/>
         </TabItem>
         <TabItem Header="Asset Browser">
-          <Border x:Name="AssetTabSurface"
-                  Background="{DynamicResource PanelSurfaceBrush}">
           <DockPanel>
-            <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,4">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="4">
               <ComboBox ItemsSource="{Binding AssetTypeOptions}"
                         SelectedItem="{Binding AssetTypeFilter, Mode=TwoWay}"
-                        MinWidth="90" MaxWidth="140"/>
+                        Width="100"/>
               <TextBox Text="{Binding AssetSearchText, Mode=TwoWay}" Watermark="search assets"
-                       auto:AutomationProperties.AutomationId="AssetSearchBox"
-                       MinWidth="160" MaxWidth="240"/>
-              <Button x:Name="ImportAssetBtn" Content="Import..." Click="OnImportAsset"
-                      auto:AutomationProperties.AutomationId="ImportAssetBtn"/>
+                       Width="160"/>
+              <Button x:Name="ImportAssetBtn" Content="Import..." Click="OnImportAsset"/>
               <Button x:Name="RenameAssetBtn" Content="Rename Selected" Click="OnRenameAsset"/>
-              <TextBlock Text="{Binding FilteredAssetCount}" VerticalAlignment="Center" Opacity="0.7"
-                         auto:AutomationProperties.AutomationId="AssetCountText"/>
-            </WrapPanel>
-            <WrapPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="8,4">
-              <Button x:Name="AssignSpriteBtn" Content="Assign Sprite to Selected" Click="OnAssignSprite" Margin="0,2,8,2"/>
-              <Button x:Name="AssignScriptBtn" Content="Assign Script to Selected" Click="OnAssignScript" Margin="0,2,8,2"/>
-              <Button x:Name="AddMeshToSceneBtn" Content="Add Mesh to Scene" Click="OnAddMeshToScene"
-                      auto:AutomationProperties.AutomationId="AddMeshToSceneBtn"
-                      IsEnabled="{Binding CanAddSelectedMeshToScene}" Margin="0,2,8,2"/>
-              <Button x:Name="InstantiatePrefabBtn" Content="Instantiate Prefab" Click="OnInstantiatePrefab"
-                      auto:AutomationProperties.AutomationId="InstantiatePrefabBtn"
-                      IsEnabled="{Binding CanInstantiateSelectedPrefab}" Margin="0,2,8,2"/>
-              <Button x:Name="ShowDependenciesBtn" Content="Show Dependencies" Click="OnShowDependencies"
-                      auto:AutomationProperties.AutomationId="ShowDependenciesBtn" Margin="0,2,8,2"/>
-              <Button x:Name="ReimportSourceBtn" Content="Reimport Source" Click="OnReimportSource"
-                      auto:AutomationProperties.AutomationId="ReimportSourceBtn"
-                      IsEnabled="{Binding CanReimportSelectedMesh}" Margin="0,2,8,2"/>
-              <Button x:Name="ReimportDiscardEditsBtn" Content="Reimport (Discard Edits)"
-                      Click="OnReimportDiscardEdits"
-                      auto:AutomationProperties.AutomationId="ReimportDiscardEditsBtn"
-                      IsEnabled="{Binding CanReimportSelectedMesh}" Margin="0,2,8,2"/>
-            </WrapPanel>
-            <ListBox x:Name="DependencyList" Height="64"
-                     IsVisible="{Binding IsDependencyViewVisible}"
-                     auto:AutomationProperties.AutomationId="DependencyList"
-                     ItemsSource="{Binding Dependencies}"
-                     DockPanel.Dock="Bottom">
+              <TextBlock Text="{Binding FilteredAssetCount}" VerticalAlignment="Center" Opacity="0.7"/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6" Margin="4">
+              <Button x:Name="AssignSpriteBtn" Content="Assign Sprite to Selected" Click="OnAssignSprite"/>
+              <Button x:Name="AssignScriptBtn" Content="Assign Script to Selected" Click="OnAssignScript"/>
+            </StackPanel>
+            <ListBox x:Name="AssetList"
+                     ItemsSource="{Binding FilteredAssets}"
+                     SelectedItem="{Binding SelectedAsset, Mode=TwoWay}"
+                     DoubleTapped="OnAssetDoubleTapped">
               <ListBox.ItemTemplate>
-                <DataTemplate><TextBlock Text="{Binding Display}"/></DataTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="{Binding TypeName}" Width="64" Opacity="0.7"/>
+                    <TextBlock Text="{Binding Path}" Width="200" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Guid}" FontFamily="Consolas, Courier New"
+                               FontSize="10" Opacity="0.5" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
-            <Grid>
-              <ListBox x:Name="AssetList"
-                       auto:AutomationProperties.AutomationId="AssetList"
-                       ItemsSource="{Binding FilteredAssets}"
-                       SelectedItem="{Binding SelectedAsset, Mode=TwoWay}"
-                       DoubleTapped="OnAssetDoubleTapped">
-                <ListBox.ItemTemplate>
-                  <DataTemplate>
-                    <Grid>
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="64"/>
-                        <ColumnDefinition Width="1.4*" MinWidth="80"/>
-                        <ColumnDefinition Width="2*" MinWidth="120"/>
-                        <ColumnDefinition Width="72"/>
-                        <ColumnDefinition Width="*" MinWidth="60" MaxWidth="140"/>
-                      </Grid.ColumnDefinitions>
-                      <TextBlock Grid.Column="0" Text="{Binding TypeName}" Opacity="0.7"
-                                 TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
-                      <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-                                 Margin="0,0,6,0" ToolTip.Tip="{Binding Name}"/>
-                      <TextBlock Grid.Column="2" Text="{Binding Path}" TextTrimming="CharacterEllipsis"
-                                 Margin="0,0,6,0" ToolTip.Tip="{Binding Path}"/>
-                      <TextBlock Grid.Column="3" Text="{Binding StatusName}" Opacity="0.7"
-                                 TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
-                      <TextBlock Grid.Column="4" Text="{Binding Guid}" FontFamily="Consolas, Courier New"
-                                 FontSize="10" Opacity="0.5" TextTrimming="CharacterEllipsis"/>
-                    </Grid>
-                  </DataTemplate>
-                </ListBox.ItemTemplate>
-              </ListBox>
-              <TextBlock x:Name="AssetEmptyState" Text="(no assets)"
-                         Foreground="{DynamicResource TextSecondaryBrush}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                         IsHitTestVisible="False"
-                         IsVisible="{Binding !HasAssets}"/>
-            </Grid>
           </DockPanel>
-          </Border>
         </TabItem>
         <TabItem Header="Script Editor">
           <!-- D1 空态：无选中脚本时显示说明而非空白编辑框 -->
-          <Border x:Name="ScriptTabSurface"
-                  Background="{DynamicResource PanelSurfaceBrush}">
           <Panel>
             <StackPanel IsVisible="{Binding !HasScriptOpen}" VerticalAlignment="Center"
                         HorizontalAlignment="Center" Spacing="8">
-              <TextBlock x:Name="ScriptEmptyTitle" Text="(no script open)" FontWeight="Bold"
-                         Foreground="{DynamicResource TextPrimaryBrush}"
+              <TextBlock Text="(no script open)" FontWeight="Bold"
                          HorizontalAlignment="Center" Opacity="0.7"/>
-              <TextBlock x:Name="ScriptEmptyHint"
-                         Text="Double-click a .lua asset in the Asset Browser to open it."
-                         Foreground="{DynamicResource TextSecondaryBrush}"
-                         Opacity="0.8" HorizontalAlignment="Center"/>
+              <TextBlock Text="Double-click a .lua asset in the Asset Browser to open it."
+                         Opacity="0.5" HorizontalAlignment="Center"/>
             </StackPanel>
             <DockPanel IsVisible="{Binding HasScriptOpen}">
               <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
                 <TextBlock Text="{Binding ScriptTitle}" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                <TextBlock Text="(edited)" Foreground="{DynamicResource WarningBrush}"
-                           IsVisible="{Binding ScriptDirty}" VerticalAlignment="Center"/>
+                <TextBlock Text="(edited)" Foreground="#FFD060" IsVisible="{Binding ScriptDirty}"
+                           VerticalAlignment="Center"/>
                 <Button x:Name="SaveScriptBtn" Content="Save Script" Click="OnSaveScript" HorizontalAlignment="Left"/>
-                <TextBlock Text="{Binding ScriptError}" Foreground="{DynamicResource ErrorBrush}"
-                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+                <TextBlock Text="{Binding ScriptError}" Foreground="#FF8070" VerticalAlignment="Center"
+                           TextWrapping="Wrap" MaxWidth="380"/>
               </StackPanel>
               <TextBox Text="{Binding ScriptText, Mode=TwoWay}"
                        AcceptsReturn="True" AcceptsTab="True"
@@ -850,117 +238,8 @@
                        ScrollViewer.VerticalScrollBarVisibility="Auto"/>
             </DockPanel>
           </Panel>
-          </Border>
-        </TabItem>
-        <TabItem Header="Viewport">
-          <ScrollViewer VerticalScrollBarVisibility="Auto"
-                        auto:AutomationProperties.AutomationId="ViewportToolsScroll">
-            <StackPanel Orientation="Horizontal" Spacing="18" Margin="8,4">
-              <StackPanel Spacing="4" Width="180">
-                <TextBlock Text="World Grid" FontWeight="SemiBold"/>
-                <CheckBox x:Name="GridVisibleCheck"
-                          Content="Show Grid"
-                          IsChecked="{Binding ViewportGridVisible, Mode=TwoWay}"
-                          auto:AutomationProperties.AutomationId="GridVisibleCheck"/>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <TextBlock Text="Cell" VerticalAlignment="Center"/>
-                  <TextBox x:Name="GridSizeValue" Width="70"
-                           Text="{Binding ViewportGridSize, Mode=TwoWay}"
-                           auto:AutomationProperties.AutomationId="GridSizeValue"/>
-                  <TextBlock Text="units" VerticalAlignment="Center" Opacity="0.7"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <TextBlock Text="Opacity" VerticalAlignment="Center"/>
-                  <TextBox x:Name="GridOpacityValue" Width="70"
-                           Text="{Binding ViewportGridOpacity, Mode=TwoWay}"
-                           auto:AutomationProperties.AutomationId="GridOpacityValue"/>
-                </StackPanel>
-                <TextBlock Text="Adaptive spacing follows camera distance."
-                           FontSize="11" Opacity="0.7" TextWrapping="Wrap"/>
-              </StackPanel>
-              <StackPanel Spacing="4" Width="220">
-                <TextBlock Text="Snapping" FontWeight="SemiBold"/>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <CheckBox x:Name="TranslateSnapCheck" Content="Translate"
-                            IsChecked="{Binding GizmoSnapEnabled, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="TranslateSnapCheck"/>
-                  <TextBox x:Name="TranslateSnapStep" Width="60"
-                           Text="{Binding GizmoSnapValue, Mode=TwoWay}"
-                           auto:AutomationProperties.AutomationId="TranslateSnapStep"/>
-                  <TextBlock Text="units" VerticalAlignment="Center" Opacity="0.7"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <CheckBox x:Name="RotateSnapCheck" Content="Rotate"
-                            IsChecked="{Binding GizmoRotateSnapEnabled, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="RotateSnapCheck"/>
-                  <TextBox x:Name="RotateSnapStep" Width="60"
-                           Text="{Binding GizmoRotateSnapValue, Mode=TwoWay}"
-                           auto:AutomationProperties.AutomationId="RotateSnapStep"/>
-                  <TextBlock Text="deg" VerticalAlignment="Center" Opacity="0.7"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <CheckBox x:Name="ScaleSnapCheck" Content="Scale"
-                            IsChecked="{Binding GizmoScaleSnapEnabled, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="ScaleSnapCheck"/>
-                  <TextBox x:Name="ScaleSnapStep" Width="60"
-                           Text="{Binding GizmoScaleSnapValue, Mode=TwoWay}"
-                           auto:AutomationProperties.AutomationId="ScaleSnapStep"/>
-                  <TextBlock Text="ratio" VerticalAlignment="Center" Opacity="0.7"/>
-                </StackPanel>
-              </StackPanel>
-              <StackPanel Spacing="4" Width="500">
-                <TextBlock Text="Display / Overlays" FontWeight="SemiBold"/>
-                <TextBlock Text="View Mode: Lit (production)"
-                           FontSize="11" Opacity="0.7"
-                           auto:AutomationProperties.AutomationId="ViewModeStatus"/>
-                <WrapPanel>
-                  <CheckBox Content="Origin" Width="110"
-                            IsChecked="{Binding ViewportOriginOverlay, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="OriginOverlayCheck"/>
-                  <CheckBox Content="Selection" Width="120"
-                            IsChecked="{Binding ViewportSelectionOutline, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="SelectionOutlineCheck"/>
-                  <CheckBox Content="Transform" Width="120"
-                            IsChecked="{Binding ViewportTransformGizmo, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="TransformGizmoCheck"/>
-                  <CheckBox Content="Camera" Width="110"
-                            IsChecked="{Binding ViewportCameraGizmo, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="CameraGizmoCheck"/>
-                  <CheckBox Content="Bounds" Width="110"
-                            IsChecked="{Binding ViewportBoundsOverlay, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="BoundsOverlayCheck"/>
-                  <CheckBox Content="Colliders" Width="120"
-                            IsChecked="{Binding ViewportColliderOverlay, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="ColliderOverlayCheck"/>
-                  <CheckBox Content="Game View" Width="360"
-                            IsChecked="{Binding ViewportGameView, Mode=TwoWay}"
-                            auto:AutomationProperties.AutomationId="GameViewCheck"/>
-                </WrapPanel>
-              </StackPanel>
-            </StackPanel>
-          </ScrollViewer>
         </TabItem>
       </TabControl>
-
-      <!-- P1-A：可拖动分区（不改变各面板的最小尺寸约束） -->
-      <GridSplitter x:Name="HierarchySplitter"
-                    Grid.Column="1" Grid.RowSpan="3"
-                    auto:AutomationProperties.AutomationId="HierarchySplitter"
-                    ResizeDirection="Columns"
-                    Background="{DynamicResource BorderSubtleBrush}" Opacity="0.2"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-      <GridSplitter x:Name="InspectorSplitter"
-                    Grid.Column="3" Grid.Row="0"
-                    auto:AutomationProperties.AutomationId="InspectorSplitter"
-                    ResizeDirection="Columns"
-                    Background="{DynamicResource BorderSubtleBrush}" Opacity="0.2"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-      <GridSplitter x:Name="ConsoleSplitter"
-                    Grid.Column="2" Grid.ColumnSpan="3" Grid.Row="1"
-                    auto:AutomationProperties.AutomationId="ConsoleSplitter"
-                    ResizeDirection="Rows"
-                    Background="{DynamicResource BorderSubtleBrush}" Opacity="0.2"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
     </Grid>
   </DockPanel>
 </Window>

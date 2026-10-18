@@ -8,14 +8,14 @@ namespace AvaloniaEditor.Services;
 /// <summary>
 /// HRC-3 D3：**D3-Managed request/result mirror** gate（M1 ~ M7 + M8-B）。
 ///
-/// 只证明 managed 侧对 native v1.4 contract（v1.3 + `reserved` -> `entity_index`）的**镜像与解码**。
+/// 只证明 managed 侧对已冻结 native v1.3 contract 的**镜像与解码**。
 /// 明确不做：不调 GL、不新增 pump、不缓存 latest result、不写 UI。
 ///
 /// 分层（与 M8-A 互斥，见 tools/run_d3_managed_gate.ps1）：
 ///   M1 ~ M7 : D3 semantic / ABI evidence
 ///   M8-B    : loaded ABI identity（实际加载的 native DLL 报告的版本）
 ///   M8-A    : artifact prerequisite（**由 runner 做**，SHA256 比对；
-///             未通过时 M1~M7 / M8-B 一律 NOT RUN，不产出"v1.4 broken"的误读）
+///             未通过时 M1~M7 / M8-B 一律 NOT RUN，不产出"v1.3 broken"的误读）
 ///
 /// 关于 M3~M7 的断言口径：这些是**transport** 不变量（配对 / busy / 作废 /
 /// generation / frame 绑定），**不要求** pick 结局为 Hit —— native 的 pick pass
@@ -27,7 +27,7 @@ public static class D3ManagedPickGate
     private const string ManifestRelative = "assets/gp01/manifest.json";
     private const string SceneRelative = "assets/gp01/Main.scene";
 
-    private const int AbiCurrent = (1 << 16) | 31;
+    private const int AbiV1_3 = (1 << 16) | 3;
 
     private static void Check(bool condition, string what)
     {
@@ -56,16 +56,16 @@ public static class D3ManagedPickGate
         }
     }
 
-    /// <summary>M1：managed 声明与 native 实报必须是 v1.4（v1.3 起 reserved -> entity_index 已生效）。</summary>
+    /// <summary>M1：managed 声明与 native 实报必须是 v1.3。</summary>
     private static void M1_VersionLockstep(Action<string> log)
     {
         int expected = EditorBridgeApi.EngineHostExpectedVersion;
-        Check(expected == AbiCurrent,
-              $"managed must declare v1.23, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
+        Check(expected == AbiV1_3,
+              $"managed must declare v1.3, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
         int actual = EditorBridgeApi.EngineHost_GetApiVersion();
         Check(actual == expected,
               $"native reports 0x{actual:X8}, managed expects 0x{expected:X8}");
-        log($"[D3-M1] ABI lockstep OK (native=managed=0x{actual:X8} = v1.23)");
+        log($"[D3-M1] ABI lockstep OK (native=managed=0x{actual:X8} = v1.3)");
     }
 
     /// <summary>
@@ -77,7 +77,7 @@ public static class D3ManagedPickGate
     {
         // 冻结常量
         Check(EditorBridgeApi.EngineHostOpPick == 29, "PICK op must be 29");
-        Check(EditorBridgeApi.EngineHostOpCount == 92, "op count must be 92 under v1.31");
+        Check(EditorBridgeApi.EngineHostOpCount == 30, "op count must be 30");
         Check(EditorBridgeApi.EngineHostOpGetPresentationFrame == 28,
               "P2 op must stay 28 (no renumbering)");
         Check(EditorBridgeApi.EngineHostStatusPickBusy == 12, "PICK_BUSY must be 12");
@@ -98,7 +98,7 @@ public static class D3ManagedPickGate
         Check(EditorBridgeApi.EngineHostPickNotReady == 4, "NOT_READY must be 4");
         Check(EditorBridgeApi.EngineHostPickFault == 5, "FAULT must be 5");
 
-        // * executable ABI assertion：运行时实测 size / offset
+        // ★ executable ABI assertion：运行时实测 size / offset
         int size = Marshal.SizeOf<EditorBridgeApi.PickResultPacket>();
         Check(size == 32, $"Marshal.SizeOf<PickResultPacket>() must be 32, got {size}");
         Check(Marshal.OffsetOf<EditorBridgeApi.PickResultPacket>(nameof(EditorBridgeApi.PickResultPacket.StructSize)).ToInt32() == 0,
@@ -119,42 +119,27 @@ public static class D3ManagedPickGate
               $"RuntimeResult must stay 76B, got {Marshal.SizeOf<EditorBridgeApi.RuntimeResult>()}");
 
         // 解码器拒绝路径（纯 managed，不依赖 native）
-        const uint none = PickResult.IndexNone;
-        var good = BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 7UL, 9UL, 0, none);
+        var good = BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 7UL, 9UL, 0, 0);
         Check(PickResult.TryDecode(good, good.Length, out var d1, out var e1) && d1 is not null,
               "valid packet decodes: " + e1);
         Check(d1!.FrameId == 7UL && d1.RequestId == 9UL, "decoded frame_id/request_id come from offsets 8/16");
         Check(!PickResult.TryDecode(good, good.Length - 1, out var d2, out _) && d2 is null,
               "short packet must be rejected");
-        Check(!PickResult.TryDecode(BuildPacket(31, EditorBridgeApi.EngineHostPickNoHit, 7, 9, 0, none), 32, out var d3, out _) && d3 is null,
+        Check(!PickResult.TryDecode(BuildPacket(31, EditorBridgeApi.EngineHostPickNoHit, 7, 9, 0, 0), 32, out var d3, out _) && d3 is null,
               "wrong struct_size must be rejected");
-        Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 0, 9, 0, none), 32, out var d4, out _) && d4 is null,
+        Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 0, 9, 0, 0), 32, out var d4, out _) && d4 is null,
               "frame_id 0 must be rejected");
-        Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 7, 0, 0, none), 32, out var d5, out _) && d5 is null,
+        Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 7, 0, 0, 0), 32, out var d5, out _) && d5 is null,
               "request_id 0 must be rejected");
-        Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickHit, 7, 9, 0, none), 32, out var d6, out _) && d6 is null,
+        Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickHit, 7, 9, 0, 0), 32, out var d6, out _) && d6 is null,
               "Hit with entity_id 0 must be rejected (D3-C2: valid id >= 1)");
-        // v1.4：偏移 28 是 entity_index，不再是 "必须为 0" 的 reserved。
-        // 非 HIT 却带真实索引 ⇒ 生产方违约 ⇒ 必须 fail-closed。
         Check(!PickResult.TryDecode(BuildPacket(32, EditorBridgeApi.EngineHostPickNoHit, 7, 9, 0, 1), 32, out var d7, out _) && d7 is null,
-              "non-HIT carrying a real entity_index must be rejected");
-        Check(!PickResult.TryDecode(BuildPacket(32, 99, 7, 9, 0, none), 32, out var d8, out _) && d8 is null,
+              "non-zero reserved must be rejected");
+        Check(!PickResult.TryDecode(BuildPacket(32, 99, 7, 9, 0, 0), 32, out var d8, out _) && d8 is null,
               "unknown status must be rejected");
 
-        // v1.4 正路径：HIT 携带真实索引 ⇒ 可解码且可解析；HIT 携带 NONE ⇒ 可解码但不可解析。
-        var resolvedHit = BuildPacket(32, EditorBridgeApi.EngineHostPickHit, 7, 9, 11, 3);
-        Check(PickResult.TryDecode(resolvedHit, 32, out var h1, out _) && h1 is not null,
-              "HIT with a real entity_index must decode");
-        Check(h1!.EntityId == 11 && h1.EntityIndex == 3 && h1.HasResolvedIndex,
-              "entity_id and entity_index come from offsets 24 and 28");
-        var unresolvedHit = BuildPacket(32, EditorBridgeApi.EngineHostPickHit, 7, 9, 11, none);
-        Check(PickResult.TryDecode(unresolvedHit, 32, out var h2, out _) && h2 is not null,
-              "HIT with entity_index = NONE must decode");
-        Check(!h2!.HasResolvedIndex,
-              "entity_index = NONE must not be treated as resolved (FindByID failed)");
-
         log("[D3-M2] op/status/packet mirror OK (PICK=29, opCount=30, PICK_BUSY=12, "
-            + "packet 32B, Marshal offsets 0/4/8/16/24/28, entity_index@28, RuntimeResult 76B)");
+            + "packet 32B, Marshal offsets 0/4/8/16/24/28, RuntimeResult 76B)");
     }
 
     /// <summary>
@@ -164,11 +149,11 @@ public static class D3ManagedPickGate
     private static void M8B_LoadedAbiIdentity(Action<string> log)
     {
         int loaded = EditorBridgeApi.EngineHost_GetApiVersion();
-        Check(loaded == AbiCurrent,
-              $"loaded native must report 0x{AbiCurrent:X8}, reports 0x{loaded:X8}");
+        Check(loaded == AbiV1_3,
+              $"loaded native must report 0x{AbiV1_3:X8}, reports 0x{loaded:X8}");
         Check(EditorBridgeApi.EngineHostExpectedVersion == loaded,
               "loaded native and managed declaration must be the same value");
-        log($"[D3-M8B] loaded ABI identity OK (loaded=0x{loaded:X8} = v1.23)");
+        log($"[D3-M8B] loaded ABI identity OK (loaded=0x{loaded:X8} = v1.3)");
     }
 
     /// <summary>M3：packet.request_id 必须 == Dispatch 返回的 operation_id。</summary>

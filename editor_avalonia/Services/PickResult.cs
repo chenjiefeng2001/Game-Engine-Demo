@@ -25,17 +25,14 @@ public sealed class PickResult
     public const int OffsetFrameId = 8;
     public const int OffsetRequestId = 16;
     public const int OffsetEntityId = 24;
-    /// <summary>v1.4：偏移 28 原为 <c>reserved</c>，现正式定义为 <c>entity_index</c>。</summary>
-    public const int OffsetEntityIndex = 28;
+    public const int OffsetReserved = 28;
 
-    private PickResult(int status, ulong frameId, ulong requestId,
-                       uint entityId, uint entityIndex)
+    private PickResult(int status, ulong frameId, ulong requestId, uint entityId)
     {
         Status = status;
         FrameId = frameId;
         RequestId = requestId;
         EntityId = entityId;
-        EntityIndex = entityIndex;
     }
 
     /// <summary><c>EngineHostPick*</c> 之一。</summary>
@@ -47,24 +44,8 @@ public sealed class PickResult
     /// <summary>配对键，必须 == Dispatch 返回的 OperationId。</summary>
     public ulong RequestId { get; }
 
-    /// <summary>仅当 <see cref="IsHit"/> 时有效，且必须 &gt;= 1。这是 <c>GameObject::ID</c>。</summary>
+    /// <summary>仅当 <see cref="IsHit"/> 时有效，且必须 &gt;= 1。</summary>
     public uint EntityId { get; }
-
-    /// <summary>
-    /// v1.4：命中实体在**产生该结果时**的场景索引（所有 editor op 使用的 <c>entityIndex</c>）。
-    /// 无法解析时为 <see cref="IndexNone"/>。
-    ///
-    /// 它**不是** <see cref="EntityId"/> 的函数：删除/重排会让索引前移而 ID 不变，
-    /// 因此禁止用 <c>EntityId - 1</c> 推导（见 `test_pick_transport` 的身份回归与
-    /// `--prodpick` 的 P8b）。
-    /// </summary>
-    public uint EntityIndex { get; }
-
-    /// <summary><see cref="EntityIndex"/> 的"无法解析"值（native <c>ENGINE_HOST_PICK_INDEX_NONE</c>）。</summary>
-    public const uint IndexNone = 0xFFFFFFFFu;
-
-    /// <summary>命中且索引可解析 —— 只有这种结果才允许改变 UI 选中。</summary>
-    public bool HasResolvedIndex => IsHit && EntityIndex != IndexNone;
 
     public bool IsHit => Status == EditorBridgeApi.EngineHostPickHit;
     public bool IsNoHit => Status == EditorBridgeApi.EngineHostPickNoHit;
@@ -128,19 +109,14 @@ public sealed class PickResult
             return false;
         }
 
-        // v1.4：偏移 28 不再要求为 0，它是 `entity_index`。
-        // 这里只做**结构性**校验（不猜语义）：非 HIT 的索引必须显式是 NONE
-        // 或任意值都不参与解析；HIT 的索引要么可解析、要么是 NONE。
-        uint entityIndex = ReadU32(buffer, OffsetEntityIndex);
-        if (status != EditorBridgeApi.EngineHostPickHit
-            && entityIndex != IndexNone)
+        uint reserved = ReadU32(buffer, OffsetReserved);
+        if (reserved != 0)
         {
-            // 非命中却带着一个索引 ⇒ 生产方违约。fail-closed，不返回半成品。
-            error = $"non-HIT status {status} must carry entity_index = NONE, got {entityIndex}";
+            error = $"reserved must be 0, got {reserved}";
             return false;
         }
 
-        result = new PickResult(status, frameId, requestId, entityId, entityIndex);
+        result = new PickResult(status, frameId, requestId, entityId);
         return true;
     }
 
@@ -153,10 +129,7 @@ public sealed class PickResult
         => ReadU32(b, o) | ((ulong)ReadU32(b, o + 4) << 32);
 
     public override string ToString()
-        => $"PickResult(status={Status}, frameId={FrameId}, requestId={RequestId}, "
-         + $"entityId={EntityId}, "
-         + (EntityIndex == IndexNone ? "entityIndex=NONE" : $"entityIndex={EntityIndex}")
-         + ")";
+        => $"PickResult(status={Status}, frameId={FrameId}, requestId={RequestId}, entityId={EntityId})";
 }
 
 /// <summary>
