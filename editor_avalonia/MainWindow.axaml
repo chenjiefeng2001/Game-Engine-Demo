@@ -400,6 +400,10 @@
                       Width="28" Height="28" ToolTip.Tip="Translate Snap"
                       IsChecked="{Binding GizmoSnapEnabled, Mode=TwoWay}"
                       auto:AutomationProperties.AutomationId="TranslateSnapToggle"/>
+              <TextBox Width="54" Text="{Binding GizmoSnapValue, Mode=TwoWay}"
+                       Watermark="snap"
+                       IsEnabled="{Binding GizmoSnapEnabled, Mode=OneWay}"
+                       VerticalAlignment="Center" ToolTip.Tip="Snap step"/>
               <ToggleButton x:Name="RotateSnapBtn" Content="R" Classes="gizmo"
                       Width="28" Height="28" ToolTip.Tip="Rotate Snap"
                       IsChecked="{Binding GizmoRotateSnapEnabled, Mode=TwoWay}"
@@ -439,7 +443,7 @@
             </StackPanel>
 
             <!-- 视口统计信息（左下角叠加） -->
-            <TextBlock Text="Viewport" HorizontalAlignment="Left"
+            <TextBlock Text="{Binding ViewportStatusText}" HorizontalAlignment="Left"
                        VerticalAlignment="Bottom" Margin="8,0,0,4"
                        Opacity="0.5" FontSize="11"/>
           </Grid>
@@ -457,6 +461,33 @@
                         VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
+          <!-- 视口相机（编辑器视角，非所选实体的 Camera 组件）：位置/缩放/投影 -->
+          <TextBlock Text="Viewport Camera" FontWeight="Bold" Margin="2,10,0,2"/>
+          <Grid ColumnDefinitions="Auto,*" Margin="2">
+            <TextBlock Grid.Column="0" Text="Pos X" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox Grid.Column="1" Text="{Binding ViewportCamX, Mode=TwoWay}"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" Margin="2">
+            <TextBlock Grid.Column="0" Text="Pos Y" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox Grid.Column="1" Text="{Binding ViewportCamY, Mode=TwoWay}"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" Margin="2">
+            <TextBlock Grid.Column="0" Text="Pos Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox Grid.Column="1" Text="{Binding ViewportCamZ, Mode=TwoWay}"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" Margin="2">
+            <TextBlock Grid.Column="0" Text="Zoom" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox Grid.Column="1" Text="{Binding ViewportZoom, Mode=TwoWay}"
+                     Watermark="ortho zoom"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" Margin="2">
+            <TextBlock Grid.Column="0" Text="Projection" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <ComboBox Grid.Column="1" SelectedIndex="{Binding ViewportProjection, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch">
+              <ComboBoxItem Content="Perspective"/>
+              <ComboBoxItem Content="Orthographic"/>
+            </ComboBox>
+          </Grid>
           <StackPanel IsVisible="{Binding HasSelection}">
             <TextBlock Text="{Binding SelectedName}" FontWeight="SemiBold" Margin="2,0,0,6"
                        auto:AutomationProperties.AutomationId="InspectorEntityName"/>

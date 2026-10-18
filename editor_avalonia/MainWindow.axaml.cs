@@ -3047,6 +3047,11 @@ public partial class MainWindow : Window
         {
             using (FrameTelemetry.Measure("present"))
                 _viewportPresenter.PresentLatestFrame(_host);
+            // 左下角叠加信息：复用 presenter 的 LastDisplayed（已拒绝乱序回退帧，
+            // 故 FrameId 必然是真实呈现的那一帧）。
+            if (_viewportPresenter.LastDisplayed is { } shown)
+                Vm.UpdateViewportStatus(shown.DisplayedFrameId, shown.Width,
+                                        shown.Height, shown.NonClearPixels);
             bool restoredCameraSubmitted = false;
             if (_pendingCameraRestore && Vm.SubmitViewportCameraToHost())
             {
