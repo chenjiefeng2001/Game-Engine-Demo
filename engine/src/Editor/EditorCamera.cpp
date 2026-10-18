@@ -21,12 +21,9 @@ namespace Engine {
         m_FocusPoint  = { 0.0f, 0.0f, 0.0f };
         m_Distance    = 10.0f;
         m_SmoothZoom  = m_Distance;
-        m_OrthographicSize = 5.0f;
-        m_SmoothOrthographicSize = m_OrthographicSize;
         m_Yaw         = 45.0f;
         m_Pitch       = -30.0f;
-        m_Roll        = 0.0f;
-        m_FlySpeed    = kDefaultFlySpeed;
+        m_FlySpeed    = 5.0f;
         m_Dirty       = true;
         m_SnapMode    = SnapMode::None;
         m_GridSnapSize = 0.5f;
@@ -48,27 +45,12 @@ namespace Engine {
         return ToEngine(glm::normalize(glm::vec3(std::cos(pr)*std::cos(yr), std::sin(pr), std::cos(pr)*std::sin(yr))));
     }
     Vec3 EditorCamera::GetRightVector() const {
-        glm::vec3 fwd = ToGlm(GetForwardVector());
-        glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0,1,0)));
-        glm::vec3 up = glm::normalize(glm::cross(right, fwd));
-        float32 r = glm::radians(m_Roll);
-        return ToEngine(glm::normalize(right * std::cos(r) + up * std::sin(r)));
+        Vec3 fwd = GetForwardVector();
+        return ToEngine(glm::normalize(glm::cross(ToGlm(fwd), glm::vec3(0,1,0))));
     }
     Vec3 EditorCamera::GetUpVector() const {
-        glm::vec3 fwd = ToGlm(GetForwardVector());
-        glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0,1,0)));
-        glm::vec3 up = glm::normalize(glm::cross(right, fwd));
-        float32 r = glm::radians(m_Roll);
-        return ToEngine(glm::normalize(up * std::cos(r) - right * std::sin(r)));
-    }
-
-    void EditorCamera::SetRoll(float32 roll) {
-        if (!std::isfinite(roll)) return;
-        roll = std::fmod(roll, 360.0f);
-        if (roll > 180.0f) roll -= 360.0f;
-        if (roll < -180.0f) roll += 360.0f;
-        m_Roll = roll;
-        m_Dirty = true;
+        Vec3 fwd = GetForwardVector(), right = GetRightVector();
+        return ToEngine(glm::normalize(glm::cross(ToGlm(right), ToGlm(fwd))));
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -128,27 +110,18 @@ namespace Engine {
             cos(pitchRad) * cos(yawRad),
             sin(pitchRad),
             cos(pitchRad) * sin(yawRad)));
-        glm::vec3 right = ToGlm(GetRightVector());
-        glm::vec3 up = ToGlm(GetUpVector());
+        glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
+        glm::vec3 up = glm::normalize(glm::cross(right, forward));
 
         // ── 1. 滚轮缩放（修改平滑目标值，避免与 Distance 死锁） ──
         if (scroll != 0.0f) {
-            if (m_ProjectionType == CameraProjectionType::Orthographic) {
-                // Orthographic scale is independent of the eye distance; the
-                // old code changed only Distance, so wheel zoom was a no-op.
-                m_SmoothOrthographicSize -=
-                    scroll * m_SmoothOrthographicSize * 0.2f;
-                m_SmoothOrthographicSize =
-                    std::clamp(m_SmoothOrthographicSize, 0.01f, 10000.0f);
-            } else {
-                m_SmoothZoom -= scroll * m_SmoothZoom * 0.2f;
-                m_SmoothZoom = std::clamp(m_SmoothZoom, 0.1f, 10000.0f);
-            }
+            m_SmoothZoom -= scroll * m_SmoothZoom * 0.2f;
+            m_SmoothZoom = std::clamp(m_SmoothZoom, 0.1f, 10000.0f);
             m_Dirty = true;
         }
 
         // ── 2. 中键平移 (Pan) — 移动 FocusPoint ──
-        if (middleDown) {
+        if (middleDown || (altHeld && leftDown)) {
             float panSpeed = m_Distance * 0.0015f;
             glm::vec3 panDelta = -right * (deltaX * panSpeed) + up * (deltaY * panSpeed);
             m_FocusPoint = ToEngine(ToGlm(m_FocusPoint) + panDelta);
@@ -181,7 +154,7 @@ namespace Engine {
         }
 
         // ── 4. Alt + 左键（轨道旋转 Orbit） ──
-        if (altHeld && leftDown) {
+        if (altHeld && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             m_Yaw += deltaX * 0.3f;
             m_Pitch -= deltaY * 0.3f;
             m_Pitch = std::clamp(m_Pitch, -89.0f, 89.0f);
@@ -194,20 +167,12 @@ namespace Engine {
     // ═══════════════════════════════════════════════════════════════
     void EditorCamera::OnUpdate(float32 dt) {
         // ── 缩放阻尼平滑过渡（指数衰减，防止回弹锁死） ──
-        if (m_ProjectionType == CameraProjectionType::Orthographic) {
-            if (std::abs(m_SmoothOrthographicSize - m_OrthographicSize) > 0.0001f) {
-                m_OrthographicSize +=
-                    (m_SmoothOrthographicSize - m_OrthographicSize) *
-                    (1.0f - std::exp(-15.0f * dt));
-                m_Dirty = true;
-            }
-        } else if (std::abs(m_SmoothZoom - m_Distance) > 0.001f) {
+        if (std::abs(m_SmoothZoom - m_Distance) > 0.001f) {
             m_Distance += (m_SmoothZoom - m_Distance) * (1.0f - std::exp(-15.0f * dt));
             m_Dirty = true;
         }
 
         if (m_Dirty) {
-            BumpStateRevision();
             RecalculateMatrices();
             m_Dirty = false;
         }
@@ -221,13 +186,11 @@ namespace Engine {
         float32 aspect = m_ViewportWidth / m_ViewportHeight;
         glm::mat4 proj;
         if (m_ProjectionType == CameraProjectionType::Orthographic) {
-            const float32 halfHeight = m_OrthographicSize;
-            proj = glm::ortho(-halfHeight * aspect, halfHeight * aspect,
-                              -halfHeight, halfHeight,
-                              m_NearPlane, m_FarPlane);
+            float32 zoomLevel = m_Distance * 0.5f;
+            proj = glm::ortho(-zoomLevel * aspect, zoomLevel * aspect,
+                              -zoomLevel, zoomLevel, 0.1f, 1000.0f);
         } else {
-            proj = glm::perspective(glm::radians(m_FieldOfView), aspect,
-                                    m_NearPlane, m_FarPlane);
+            proj = glm::perspective(glm::radians(60.0f), aspect, 0.1f, 1000.0f);
         }
         StoreGlm(proj, m_ProjectionMatrix);
 
@@ -244,8 +207,7 @@ namespace Engine {
         glm::vec3 eye = focus - forward * m_Distance;
 
         m_Position = ToEngine(eye);
-        glm::vec3 up = ToGlm(GetUpVector());
-        glm::mat4 view = glm::lookAt(eye, focus, up);
+        glm::mat4 view = glm::lookAt(eye, focus, glm::vec3(0.0f, 1.0f, 0.0f));
         StoreGlm(view, m_ViewMatrix);
 
         glm::mat4 vp = proj * view;
