@@ -1375,15 +1375,64 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// 触发视口重绘（每帧调用）
     public void ViewportTick(float dt) => _host.ViewportTick(dt);
 
+    private string _viewportStatusText = "viewport: (no frame yet)";
+    /// <summary>
+    /// 视口左下角叠加信息：真实呈现帧的凭据（帧号、尺寸、非清屏像素数）。
+    /// 不显示 FPS：呈现节奏由 DispatcherTimer 决定，回显它只反映定时器频率。
+    /// </summary>
+    public string ViewportStatusText
+    {
+        get => _viewportStatusText;
+        private set => Set(ref _viewportStatusText, value);
+    }
+
+    public void UpdateViewportStatus(ulong frameId, int width, int height, int nonClearPixels)
+    {
+        ViewportStatusText = string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            "frame {0}  {1}x{2}  non-clear {3} px", frameId, width, height, nonClearPixels);
+    }
+
     // ── Viewport Camera ──
 
     private float _viewportCamX = 0f;
     private float _viewportCamY = 0f;
     private float _viewportCamZ = 5f;
 
+    // 三个分量各自独立编辑；ABI 只有整三元组 setter，任意分量变化都推完整三元组。
+    /// 视口相机 X
+    public float ViewportCamX
+    {
+        get => _viewportCamX;
+        set { if (Set(ref _viewportCamX, value)) PushViewportCameraPosition(); }
+    }
+
+    /// 视口相机 Y
+    public float ViewportCamY
+    {
+        get => _viewportCamY;
+        set { if (Set(ref _viewportCamY, value)) PushViewportCameraPosition(); }
+    }
+
+    /// 视口相机 Z
+    public float ViewportCamZ
+    {
+        get => _viewportCamZ;
+        set { if (Set(ref _viewportCamZ, value)) PushViewportCameraPosition(); }
+    }
+
+    private void PushViewportCameraPosition()
+    {
+        _host.SetViewportCameraPosition(_viewportCamX, _viewportCamY, _viewportCamZ);
+    }
+
     /// 设置视口相机位置
     public void SetViewportCameraPosition(float x, float y, float z)
     {
+        // 同步三个可绑定分量，否则 UI 文本框不会跟着这次程序化赋值更新
+        Set(ref _viewportCamX, x);
+        Set(ref _viewportCamY, y);
+        Set(ref _viewportCamZ, z);
         _host.SetViewportCameraPosition(x, y, z);
     }
 
@@ -1675,9 +1724,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (Viewport.CoordinateSpace == space) return;
             Viewport.CoordinateSpace = space;
             Raise(nameof(GizmoSpace));
+            Raise(nameof(GizmoSpaceLocal));
             RaiseWorkspaceHints();
             if (!_host.IsEngineHost) _host.SetGizmoSpace(value);
         }
+    }
+
+    /// Gizmo 空间的布尔视图：XAML ToggleButton 只能绑 bool，而 GizmoSpace 是 int，
+    /// 故显式提供布尔面；写入仍经 GizmoSpace 推 host 一次。
+    public bool GizmoSpaceLocal
+    {
+        get => GizmoSpace == 1;
+        set => GizmoSpace = value ? 1 : 0;
     }
 
     public bool GizmoSnapEnabled
