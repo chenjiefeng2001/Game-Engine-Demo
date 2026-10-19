@@ -497,7 +497,7 @@ private:
     static bool IsKnownOp(int32_t op) noexcept;
     static bool RequiresGraphicsContext(int32_t op) noexcept;
     static bool IsFetchOnlyOp(int32_t op) noexcept;
-    static int32_t FetchCapacityForOp(int32_t op) noexcept;
+    static int32_t MinFetchCapacityForOp(int32_t op) noexcept;
     /// HRC-3 P2：只能经 `EngineHost_Fetch` 使用、不得经 `EngineHost_Dispatch` 的 op。
 
     /// HRC-3 P2：取整个 presentation 帧（Fetch-only）。必须在 runtime 线程执行
