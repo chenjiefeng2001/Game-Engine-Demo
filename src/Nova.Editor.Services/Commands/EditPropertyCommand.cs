@@ -15,6 +15,8 @@ public sealed class EditPropertyCommand : IUndoableCommand
     private readonly string _key;
     private readonly object? _oldValue;
     private readonly object? _newValue;
+    private readonly bool _hadPrefabOverride;
+    private readonly object? _oldPrefabOverride;
     private readonly Action<UiId, string, object?>? _published;
     private readonly Action<Exception>? _projectionFailure;
 
@@ -33,6 +35,10 @@ public sealed class EditPropertyCommand : IUndoableCommand
         _key = key;
         _oldValue = node.GetProperty(key);
         _newValue = newValue;
+        _hadPrefabOverride = node.PrefabOverrides.ContainsKey("property:" + key);
+        _oldPrefabOverride = _hadPrefabOverride
+            ? node.PrefabOverrides["property:" + key]
+            : null;
         _published = published;
         _projectionFailure = projectionFailure;
     }
@@ -53,13 +59,29 @@ public sealed class EditPropertyCommand : IUndoableCommand
     public bool CanUndo()
         => _document.Contains(_node.Id) && _node.HasProperty(_key);
 
-    public void Execute() => Apply(_newValue);
+    public void Execute() => Apply(_newValue, recordOverride: true);
 
-    public void Undo() => Apply(_oldValue);
+    public void Undo() => Apply(_oldValue, recordOverride: false);
 
-    private void Apply(object? value)
+    private void Apply(object? value, bool recordOverride)
     {
         _node.SetProperty(_key, value);
+
+        if (_node.IsPrefabInstance)
+        {
+            if (recordOverride)
+            {
+                _node.SetPrefabOverride("property:" + _key, value);
+            }
+            else if (_hadPrefabOverride)
+            {
+                _node.SetPrefabOverride("property:" + _key, _oldPrefabOverride);
+            }
+            else
+            {
+                _node.RemovePrefabOverride("property:" + _key);
+            }
+        }
 
         if (_published is null) return;
         try

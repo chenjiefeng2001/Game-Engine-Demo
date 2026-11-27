@@ -10,6 +10,9 @@ public sealed class SceneDocument
 {
     private readonly Dictionary<UiId, SceneNode> _index = new();
     private readonly List<SceneNode> _roots = new();
+    private long _revision = 1;
+
+    public event EventHandler? Changed;
 
     public SceneDocument(SceneNode root, Guid? contextId = null)
     {
@@ -22,6 +25,13 @@ public sealed class SceneDocument
 
     /// <summary>Opaque token used to reject commands from another document/workspace.</summary>
     public Guid ContextId { get; }
+    public long Revision => _revision;
+
+    public void MarkChanged()
+    {
+        _revision++;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 
     public SceneNode Root { get; }
     public IReadOnlyList<SceneNode> Roots => _roots;
@@ -53,6 +63,34 @@ public sealed class SceneDocument
 
         node.Parent.RemoveChild(node);
         UnregisterTree(node);
+    }
+
+    /// <summary>
+    /// Reparents or reorders a node. Rejects cycles and moves of the root; the
+    /// node keeps its identity, so undo restores it by moving it back.
+    /// </summary>
+    public void MoveNode(SceneNode node, SceneNode newParent, int index)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        ArgumentNullException.ThrowIfNull(newParent);
+
+        if (ReferenceEquals(node, Root))
+            throw new InvalidOperationException("The document root cannot be moved.");
+        if (!_index.ContainsKey(newParent.Id))
+            throw new InvalidOperationException($"Parent '{newParent.Id}' is not in this document.");
+        if (ReferenceEquals(node, newParent) || node.IsAncestorOf(newParent))
+            throw new InvalidOperationException("A node cannot be moved into its own subtree.");
+        if (node.Parent is null)
+            throw new InvalidOperationException($"Node '{node.Id}' is not attached.");
+
+        var oldParent = node.Parent;
+        var oldIndex = oldParent.IndexOf(node);
+        var targetIndex = index;
+        if (ReferenceEquals(oldParent, newParent) && oldIndex >= 0 && targetIndex > oldIndex)
+            targetIndex--;
+
+        RemoveNode(node);
+        AddNode(newParent, node, targetIndex);
     }
 
     public IEnumerable<SceneNode> AllNodes()

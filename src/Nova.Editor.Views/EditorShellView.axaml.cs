@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -10,6 +11,7 @@ using Nova.UI.Avalonia;
 using Nova.UI.Avalonia.Docking;
 using Nova.UI.Core.Docking;
 using Nova.UI.Core.Layout;
+using Nova.UI.Core.Localization;
 using Nova.UI.Theme;
 
 namespace Nova.Editor.Views;
@@ -46,6 +48,7 @@ public partial class EditorShellView : UserControl
         viewModel.Workspace.LayoutMeasurer = CollectLayout;
         DataContext = viewModel;
 
+        ApplyAutomationMetadata();
         Subscribe(viewModel.Workspace);
         BindState();
         Loaded += OnLoaded;
@@ -95,7 +98,7 @@ public partial class EditorShellView : UserControl
         catch (Exception ex)
         {
             if (ViewModel is not null)
-                ViewModel.StatusText = $"Layout initialization failed: {ex.Message}";
+                ViewModel.StatusText = NovaStrings.Format("layout.init.failed", ex.Message);
         }
     }
 
@@ -129,6 +132,10 @@ public partial class EditorShellView : UserControl
         foreach (var diagnostic in dock.RestoreDiagnostics)
             workspace.Log.Warning(diagnostic);
 
+        // DevTools reads dock health through this seam; the workspace never sees
+        // an Avalonia type.
+        workspace.DiagnosticsSource = dock;
+
         workspace.AttachDockPersistence(
             dock,
             dirty: dock.RestoreFailure is not null || dock.RestoreMergedFloatRoots.Count > 0);
@@ -137,14 +144,14 @@ public partial class EditorShellView : UserControl
 
         if (dock.RestoreFailure is { } failure)
         {
-            workspace.Log.Warning($"Dock restore failed; using defaults: {failure}");
+            workspace.Log.Warning(NovaStrings.Format("dock.restore.failed-log", failure));
             workspace.SuppressPersistence("the dock workspace could not be restored");
-            viewModel.StatusText = $"Dock restore failed: {failure}";
+            viewModel.StatusText = NovaStrings.Format("dock.restore.failed", failure);
         }
         else if (dock.RestoreMergedFloatRoots.Count > 0)
         {
-            workspace.Log.Warning(
-                $"{dock.RestoreMergedFloatRoots.Count} floating panel root(s) were merged into the main workspace during restore.");
+            workspace.Log.Warning(NovaStrings.Format(
+                "dock.restore.merged", dock.RestoreMergedFloatRoots.Count));
         }
 
         UpdateDockState();
@@ -157,6 +164,72 @@ public partial class EditorShellView : UserControl
         workspace.Theme.Changed += OnThemeChanged;
     }
 
+    /// <summary>
+    /// Screen readers need a name for every non-text control and a live region
+    /// for the two status rows. Automation ids are stable and never translated;
+    /// names and help text come from the catalog so they follow the language.
+    /// </summary>
+    private void ApplyAutomationMetadata()
+    {
+        if (ViewModel is null)
+            return;
+
+        AutomationProperties.SetAutomationId(SaveStatusText, "nova.status.message");
+        AutomationProperties.SetLiveSetting(SaveStatusText, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(StatusText, "nova.status.selection");
+        AutomationProperties.SetLiveSetting(StatusText, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(DockDiagnosticText, "nova.status.dock");
+        AutomationProperties.SetLiveSetting(DockDiagnosticText, AutomationLiveSetting.Polite);
+        AutomationProperties.SetName(SaveStatusText, NovaStrings.Get("shell.status.name"));
+        AutomationProperties.SetName(HierarchyCountText, NovaStrings.Get("shell.status.hierarchy"));
+        AutomationProperties.SetAutomationId(DockRoot, "nova.dock.root");
+        AutomationProperties.SetAutomationId(DockRetryButton, "nova.dock.retry");
+        AutomationProperties.SetName(DockRetryButton, NovaStrings.Get("shell.degraded.retry"));
+        AutomationProperties.SetAutomationId(DockDegradedTitle, "nova.dock.degraded.title");
+
+        // Toolbar buttons are content-bearing or icon-only, but the automation
+        // name is what a screen reader announces; keeping it explicit prevents
+        // the "Button" name an icon-only control would otherwise expose.
+        ApplyToolbarAutomation(
+            UndoToolbarButton,
+            NovaStrings.Get("shell.toolbar.undo"),
+            "nova.toolbar.undo");
+        ApplyToolbarAutomation(
+            RedoToolbarButton,
+            NovaStrings.Get("shell.toolbar.redo"),
+            "nova.toolbar.redo");
+        ApplyToolbarAutomation(
+            AddEntityToolbarButton,
+            NovaStrings.Get("shell.toolbar.add-entity"),
+            "nova.toolbar.add-entity");
+        ApplyToolbarAutomation(
+            PlayToolbarButton,
+            NovaStrings.Get("shell.toolbar.play"),
+            "nova.toolbar.play");
+        ApplyToolbarAutomation(
+            PauseToolbarButton,
+            NovaStrings.Get("shell.toolbar.pause"),
+            "nova.toolbar.pause");
+        ApplyToolbarAutomation(
+            StepToolbarButton,
+            NovaStrings.Get("shell.toolbar.step"),
+            "nova.toolbar.step");
+        ApplyToolbarAutomation(
+            StopToolbarButton,
+            NovaStrings.Get("shell.toolbar.stop"),
+            "nova.toolbar.stop");
+        ApplyToolbarAutomation(
+            LayoutMenuButton,
+            NovaStrings.Get("shell.toolbar.layout"),
+            "nova.toolbar.layout");
+    }
+
+    private static void ApplyToolbarAutomation(Button button, string name, string id)
+    {
+        AutomationProperties.SetName(button, name);
+        AutomationProperties.SetAutomationId(button, id);
+    }
+
     private void BindState()
     {
         if (ViewModel is null) return;
@@ -166,6 +239,19 @@ public partial class EditorShellView : UserControl
             StatusText, TextBlock.TextProperty, store, EditorUiIds.SelectionStatus, "text"));
         _stateBindings.Add(NovaUiBinding.Bind(
             HierarchyCountText, TextBlock.TextProperty, store, EditorUiIds.HierarchyCount, "text"));
+
+        ViewModel.DiagnosticsPublished += OnDiagnosticsPublished;
+    }
+
+    private void OnDiagnosticsPublished(object? sender, int lines)
+    {
+        // DevTools is a diagnostic, not a state change: the console already holds
+        // the report, and the status row only says how much was written.
+        if (_detached)
+            return;
+
+        DockDiagnosticText.Text = NovaStrings.Format("devtools.reported", lines);
+        DockDiagnosticText.IsVisible = true;
     }
 
     private void OnThemeChanged(object? sender, ThemeChangedEventArgs e)
@@ -179,6 +265,12 @@ public partial class EditorShellView : UserControl
         if (Dispatcher.UIThread.CheckAccess()) Apply();
         else Dispatcher.UIThread.Post(Apply);
     }
+
+    private void OnSaveLayoutClick(object? sender, RoutedEventArgs e)
+        => ViewModel?.SaveLayoutCommand.Execute(null);
+
+    private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
+        => ViewModel?.ToggleThemeCommand.Execute(null);
 
     private void OnResetLayout(object? sender, RoutedEventArgs e)
     {
@@ -246,15 +338,15 @@ public partial class EditorShellView : UserControl
         {
             var count = dock!.DegradedFloatCount;
             DockDegradedText.Text = count == 1
-                ? "A floating panel could not be rendered. Retry to restore it."
-                : $"{count} floating panels could not be rendered. Retry to restore them.";
+                ? NovaStrings.Get("dock.degraded.float-one")
+                : NovaStrings.Format("dock.degraded.float-many", count);
             return;
         }
 
         var diagnostic = dock!.Current?.Diagnostic;
         DockDegradedText.Text = string.IsNullOrWhiteSpace(diagnostic)
-            ? "The dock layout could not be rendered. Retry to restore the current workspace."
-            : $"The dock layout could not be rendered. {diagnostic}";
+            ? NovaStrings.Get("dock.degraded.main")
+            : NovaStrings.Format("dock.degraded.main-with-diagnostic", diagnostic);
     }
 
     private void UpdateHiddenPanelsMenu(EditorDockWorkspace? dock)
@@ -264,14 +356,14 @@ public partial class EditorShellView : UserControl
 
         if (dock is null || dock.IsDisposed)
         {
-            items.Add(new MenuItem { Header = "No workspace", IsEnabled = false });
+            items.Add(new MenuItem { Header = NovaStrings.Get("dock.menu.no-workspace"), IsEnabled = false });
             return;
         }
 
         var hidden = dock.HiddenPanels;
         if (hidden.Count == 0)
         {
-            items.Add(new MenuItem { Header = "No hidden panels", IsEnabled = false });
+            items.Add(new MenuItem { Header = NovaStrings.Get("dock.menu.no-hidden"), IsEnabled = false });
             return;
         }
 
@@ -304,9 +396,8 @@ public partial class EditorShellView : UserControl
 
         var paused = ViewModel?.Workspace.IsPersistenceSuppressed == true;
         DockDiagnosticText.Text = paused
-            ? $"{unresolved.Count} panel(s) unavailable in this build · "
-              + "autosave paused, use Save Layout"
-            : $"{unresolved.Count} panel(s) unavailable in this build";
+            ? NovaStrings.Format("dock.unresolved.paused", unresolved.Count)
+            : NovaStrings.Format("dock.unresolved", unresolved.Count);
         DockDiagnosticText.IsVisible = true;
     }
 
@@ -331,6 +422,7 @@ public partial class EditorShellView : UserControl
 
         if (ViewModel is not null)
         {
+            ViewModel.DiagnosticsPublished -= OnDiagnosticsPublished;
             ViewModel.Workspace.LayoutSaveCompleted -= OnLayoutSaveCompleted;
             ViewModel.Workspace.DetachDockPersistence();
         }

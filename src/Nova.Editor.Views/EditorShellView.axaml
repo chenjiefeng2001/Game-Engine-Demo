@@ -1,10 +1,15 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:nova="using:Nova.UI.Controls"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:icons="using:Nova.UI.Avalonia.Icons"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
              x:Class="Nova.Editor.Views.EditorShellView"
-             x:CompileBindings="False">
+             x:CompileBindings="True"
+             x:DataType="vm:EditorShellViewModel">
 
   <UserControl.KeyBindings>
+    <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveSceneCommand}" />
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
     <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+N" Command="{Binding AddNodeCommand}" />
@@ -13,70 +18,199 @@
   </UserControl.KeyBindings>
 
   <DockPanel>
-    <Menu DockPanel.Dock="Top">
-      <MenuItem Header="_File">
-        <MenuItem Header="_Save Layout" Command="{Binding SaveLayoutCommand}" />
-        <MenuItem Header="_Reset Layout" Click="OnResetLayout" />
+    <Menu x:Name="ShellMenu" DockPanel.Dock="Top">
+      <MenuItem Header="{loc:Text shell.file}">
+        <MenuItem Header="{loc:Text shell.file.save-scene}" Command="{Binding SaveSceneCommand}" />
+        <MenuItem Header="{loc:Text shell.file.save-layout}" Command="{Binding SaveLayoutCommand}" />
+        <MenuItem Header="{loc:Text shell.file.reset-layout}" Click="OnResetLayout" />
         <Separator />
-        <MenuItem Header="_Close Project" Command="{Binding CloseProjectCommand}" />
-        <MenuItem Header="E_xit" Click="OnExit" />
+        <MenuItem Header="{loc:Text shell.file.close-project}" Command="{Binding CloseProjectCommand}" />
+        <MenuItem Header="{loc:Text shell.file.exit}" Click="OnExit" />
       </MenuItem>
-      <MenuItem Header="_Edit">
-        <MenuItem Header="_Undo" Command="{Binding UndoCommand}" />
-        <MenuItem Header="_Redo" Command="{Binding RedoCommand}" />
+      <MenuItem Header="{loc:Text shell.edit}">
+        <MenuItem Header="{loc:Text shell.edit.undo}" Command="{Binding UndoCommand}" />
+        <MenuItem Header="{loc:Text shell.edit.redo}" Command="{Binding RedoCommand}" />
         <Separator />
-        <MenuItem x:Name="UndoLayoutMenuItem" Header="_Undo Layout" Command="{Binding UndoLayoutCommand}"
+        <MenuItem x:Name="UndoLayoutMenuItem" Header="{loc:Text shell.edit.undo-layout}" Command="{Binding UndoLayoutCommand}"
                   IsEnabled="{Binding CanUndoLayout}" />
-        <MenuItem x:Name="RedoLayoutMenuItem" Header="_Redo Layout" Command="{Binding RedoLayoutCommand}"
+        <MenuItem x:Name="RedoLayoutMenuItem" Header="{loc:Text shell.edit.redo-layout}" Command="{Binding RedoLayoutCommand}"
                   IsEnabled="{Binding CanRedoLayout}" />
         <Separator />
-        <MenuItem Header="Add _Entity" Command="{Binding AddNodeCommand}" />
-        <MenuItem Header="_Delete Entity" Command="{Binding DeleteNodeCommand}" />
+        <MenuItem Header="{loc:Text shell.edit.add-entity}" Command="{Binding AddNodeCommand}" />
+        <MenuItem Header="{loc:Text shell.edit.duplicate-entity}" Command="{Binding DuplicateNodeCommand}" />
+        <MenuItem Header="{loc:Text shell.edit.delete-entity}" Command="{Binding DeleteNodeCommand}" />
       </MenuItem>
-      <MenuItem Header="_Scene">
-        <MenuItem Header="Main Scene" Command="{Binding OpenMainSceneCommand}" />
-        <MenuItem Header="Arena Only" Command="{Binding OpenArenaSceneCommand}" />
+      <MenuItem Header="{loc:Text shell.scene}">
+        <MenuItem Header="{loc:Text shell.scene.main}" Command="{Binding OpenMainSceneCommand}" />
+        <MenuItem Header="{loc:Text shell.scene.arena}" Command="{Binding OpenArenaSceneCommand}" />
       </MenuItem>
-      <MenuItem Header="_View">
-        <MenuItem Header="Toggle _Theme" Command="{Binding ToggleThemeCommand}" />
+      <MenuItem Header="{loc:Text shell.view}">
+        <MenuItem Header="{loc:Text shell.view.game-view-pip}" Command="{Binding ToggleGameViewCommand}" />
+        <MenuItem Header="{loc:Text shell.view.toggle-theme}" Command="{Binding ToggleThemeCommand}" />
         <Separator />
-        <MenuItem x:Name="HiddenPanelsMenu" Header="_Hidden Panels" />
+        <MenuItem x:Name="HiddenPanelsMenu" Header="{loc:Text shell.view.hidden-panels}" />
+        <MenuItem x:Name="DiagnosticsMenuItem"
+                  Header="{loc:Text shell.view.diagnostics}"
+                  Command="{Binding ShowDiagnosticsCommand}" />
       </MenuItem>
-      <MenuItem Header="_Help">
-        <MenuItem Header="Nova UI v0.2 · Editor Foundation" IsEnabled="False" />
+      <MenuItem Header="{loc:Text shell.help}">
+        <MenuItem Header="{loc:Text shell.help.about}" IsEnabled="False" />
       </MenuItem>
     </Menu>
 
-    <Border DockPanel.Dock="Top" Classes="nova-toolbar">
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <nova:NovaButton Content="+ Entity" Command="{Binding AddNodeCommand}" Classes="nova-primary" />
-        <nova:NovaButton Content="Delete" Command="{Binding DeleteNodeCommand}" />
-        <Border Width="1" Height="18" Classes="nova-divider" Margin="4,0" />
-        <nova:NovaButton Content="Undo" Command="{Binding UndoCommand}" />
-        <nova:NovaButton Content="Redo" Command="{Binding RedoCommand}" />
-        <Border Width="1" Height="18" Classes="nova-divider" Margin="4,0" />
-        <nova:NovaButton x:Name="SaveLayoutButton" Content="Save Layout" Command="{Binding SaveLayoutCommand}" />
-        <nova:NovaButton x:Name="ResetLayoutButton" Content="Reset Layout" Click="OnResetLayout" />
-        <Border Width="1" Height="18" Classes="nova-divider" Margin="4,0" />
-        <nova:NovaButton Content="Theme" Command="{Binding ToggleThemeCommand}" />
-        <TextBlock Text="{Binding ActiveTheme}" Classes="nova-muted" VerticalAlignment="Center" Margin="6,0,0,0" />
-        <Border Width="1" Height="18" Classes="nova-divider" Margin="4,0" />
-        <TextBlock Text="{Binding SceneLabel}" Classes="nova-muted" VerticalAlignment="Center" />
-      </StackPanel>
+    <Border x:Name="ShellToolbar" DockPanel.Dock="Top" Classes="nova-toolbar">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,4">
+        <!-- Left: undo/redo icons plus the neutral add control. -->
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="UndoToolbarButton"
+                  Classes="nova-subtle"
+                  Width="24" Height="24"
+                  Padding="0"
+                  Command="{Binding UndoCommand}"
+                  ToolTip.Tip="{loc:Text shell.toolbar.undo}">
+            <icons:NovaPathIcon Kind="Undo" Width="14" Height="14" />
+          </Button>
+          <Button x:Name="RedoToolbarButton"
+                  Classes="nova-subtle"
+                  Width="24" Height="24"
+                  Padding="0"
+                  Command="{Binding RedoCommand}"
+                  ToolTip.Tip="{loc:Text shell.toolbar.redo}">
+            <icons:NovaPathIcon Kind="Redo" Width="14" Height="14" />
+          </Button>
+          <Border Width="1" Height="18" Classes="nova-divider" Margin="2,0" />
+          <Button x:Name="AddEntityToolbarButton"
+                  Classes="nova-subtle"
+                  Padding="8,3"
+                  Command="{Binding AddNodeCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="{loc:Text shell.toolbar.add-entity}"
+                         VerticalAlignment="Center" />
+              <icons:NovaPathIcon Kind="ChevronDown" Width="10" Height="10"
+                                  VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+
+        <!-- Center: playback transport. The engine host owns playback, so the
+             buttons stay visible but capability-gated (disabled with a tooltip). -->
+        <StackPanel Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="2"
+                    HorizontalAlignment="Center">
+          <Button x:Name="PlayToolbarButton"
+                  Classes="nova-subtle"
+                  Width="28" Height="24"
+                  Padding="0"
+                  IsEnabled="{Binding CanPlay}"
+                  Command="{Binding PlayCommand}"
+                  ToolTip.Tip="{Binding TransportReason}"
+                  ToolTip.ShowOnDisabled="True">
+            <icons:NovaPathIcon Kind="Play" Width="14" Height="14" />
+          </Button>
+          <Button x:Name="PauseToolbarButton"
+                  Classes="nova-subtle"
+                  Width="28" Height="24"
+                  Padding="0"
+                  IsEnabled="{Binding CanPause}"
+                  Command="{Binding PauseCommand}"
+                  ToolTip.Tip="{Binding TransportReason}"
+                  ToolTip.ShowOnDisabled="True">
+            <icons:NovaPathIcon Kind="Pause" Width="14" Height="14" />
+          </Button>
+          <Button x:Name="StepToolbarButton"
+                  Classes="nova-subtle"
+                  Width="28" Height="24"
+                  Padding="0"
+                  IsEnabled="{Binding CanStep}"
+                  Command="{Binding StepCommand}"
+                  ToolTip.Tip="{Binding TransportReason}"
+                  ToolTip.ShowOnDisabled="True">
+            <icons:NovaPathIcon Kind="Step" Width="14" Height="14" />
+          </Button>
+          <Button x:Name="StopToolbarButton"
+                  Classes="nova-subtle"
+                  Width="28" Height="24"
+                  Padding="0"
+                  IsEnabled="{Binding CanStop}"
+                  Command="{Binding StopCommand}"
+                  ToolTip.Tip="{loc:Text shell.toolbar.stop}"
+                  ToolTip.ShowOnDisabled="True">
+            <icons:NovaPathIcon Kind="Close" Width="14" Height="14" />
+          </Button>
+        </StackPanel>
+
+        <!-- Right: breadcrumb with the unsaved marker and the compact Layout menu. -->
+        <StackPanel Grid.Column="2"
+                    Orientation="Horizontal"
+                    Spacing="6"
+                    VerticalAlignment="Center">
+          <TextBlock Text="{Binding SceneLabel}"
+                     Classes="nova-muted"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     MaxWidth="280" />
+          <TextBlock x:Name="UnsavedSceneMarker"
+                     Text="{loc:Text shell.toolbar.unsaved-marker}"
+                     Classes="nova-muted"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding HasUnsavedScene}"
+                     ToolTip.Tip="{loc:Text shell.toolbar.unsaved-scene}" />
+          <TextBlock x:Name="UnsavedLayoutMarker"
+                     Text="{loc:Text shell.toolbar.unsaved-marker}"
+                     Classes="nova-muted"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding HasUnsavedLayout}"
+                     ToolTip.Tip="{loc:Text shell.toolbar.unsaved}" />
+          <Border Width="1" Height="18" Classes="nova-divider" />
+          <Button x:Name="LayoutMenuButton"
+                  Classes="nova-subtle"
+                  Padding="8,3"
+                  ToolTip.Tip="{loc:Text shell.toolbar.layout.tip}">
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem x:Name="ToolbarSaveLayoutMenuItem"
+                          Header="{loc:Text shell.toolbar.save-layout}"
+                          Click="OnSaveLayoutClick" />
+                <MenuItem x:Name="ToolbarResetLayoutMenuItem"
+                          Header="{loc:Text shell.toolbar.reset-layout}"
+                          Click="OnResetLayout" />
+                <Separator />
+                <MenuItem Header="{loc:Text shell.toolbar.layout.default}"
+                          Click="OnResetLayout" />
+                <MenuItem Header="{loc:Text shell.toolbar.layout.wide}"
+                          IsEnabled="False" />
+                <Separator />
+                <MenuItem Header="{loc:Text shell.toolbar.theme}"
+                          Click="OnToggleThemeClick" />
+              </MenuFlyout>
+            </Button.Flyout>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="{loc:Text shell.toolbar.layout}"
+                         VerticalAlignment="Center" />
+              <icons:NovaPathIcon Kind="ChevronDown" Width="10" Height="10"
+                                  VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
     </Border>
 
-    <Border DockPanel.Dock="Bottom" Classes="nova-toolbar">
-      <Grid ColumnDefinitions="*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="14">
-          <TextBlock x:Name="SaveStatusText" Text="{Binding StatusText}" />
-          <TextBlock x:Name="StatusText" Text="Starting..." />
-          <TextBlock x:Name="HierarchyCountText" Classes="nova-muted" />
-          <TextBlock x:Name="DockDiagnosticText"
+    <Border DockPanel.Dock="Bottom" Classes="nova-status">
+      <nova:NovaGrid ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource Nova.Number.spacing.md}">
+        <nova:NovaGrid Grid.Column="0"
+                       ColumnDefinitions="Auto,Auto,Auto,Auto"
+                       ColumnSpacing="{DynamicResource Nova.Number.spacing.md}">
+          <TextBlock Grid.Column="0" x:Name="SaveStatusText" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="1" x:Name="StatusText" Text="{loc:Text shell.status.starting}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="2" x:Name="HierarchyCountText" Classes="nova-muted" />
+          <TextBlock Grid.Column="3" x:Name="DockDiagnosticText"
                      Classes="nova-muted"
+                     TextTrimming="CharacterEllipsis"
                      IsVisible="False" />
-        </StackPanel>
-        <TextBlock Grid.Column="1" Text="Nova UI v0.2" Classes="nova-muted" />
-      </Grid>
+        </nova:NovaGrid>
+        <TextBlock Grid.Column="1" Text="{loc:Text shell.status.product}" Classes="nova-muted" />
+      </nova:NovaGrid>
     </Border>
 
     <Grid Margin="4">
@@ -89,16 +223,22 @@
               Margin="24"
               Padding="16"
               MaxWidth="560">
-        <StackPanel Spacing="8">
-          <TextBlock Text="Workspace layout unavailable" Classes="nova-title" />
-          <TextBlock x:Name="DockDegradedText"
+        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto"
+                       RowSpacing="{DynamicResource Nova.Number.spacing.sm}">
+          <TextBlock Grid.Row="0"
+                     x:Name="DockDegradedTitle"
+                     Text="{loc:Text shell.degraded.title}"
+                     Classes="nova-title" />
+          <TextBlock Grid.Row="1"
+                     x:Name="DockDegradedText"
                      Classes="nova-secondary"
                      TextWrapping="Wrap" />
-          <nova:NovaButton x:Name="DockRetryButton"
-                           Content="Retry layout"
+          <nova:NovaButton Grid.Row="2"
+                           x:Name="DockRetryButton"
+                           Content="{loc:Text shell.degraded.retry}"
                            Click="OnRetryDockProjection"
                            HorizontalAlignment="Left" />
-        </StackPanel>
+        </nova:NovaGrid>
       </Border>
     </Grid>
   </DockPanel>

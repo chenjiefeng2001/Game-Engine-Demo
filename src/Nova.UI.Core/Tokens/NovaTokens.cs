@@ -5,25 +5,31 @@ public static class NovaTokens
 {
     public static DesignTokenSet Dark { get; } = Create("nova.dark", new Dictionary<string, string>
     {
-        [TokenKeys.BackgroundCanvas] = "#15171B",
-        [TokenKeys.BackgroundPanel] = "#1D2025",
-        [TokenKeys.BackgroundElevated] = "#252931",
-        [TokenKeys.BackgroundInput] = "#14161A",
+        // Surface hierarchy is three deliberate steps: canvas (recessed
+        // workspace), panel (docked surfaces), elevated (cards, inputs-on-cards,
+        // popups). One step is ~7 RGB points, which reads as a 1px-divider
+        // separation without borders competing with content.
+        [TokenKeys.BackgroundCanvas] = "#111318",
+        [TokenKeys.BackgroundPanel] = "#181B22",
+        [TokenKeys.BackgroundElevated] = "#222630",
+        [TokenKeys.BackgroundInput] = "#111318",
         [TokenKeys.BackgroundHover] = "#2C313A",
         [TokenKeys.BackgroundSelected] = "#314056",
         [TokenKeys.ForegroundPrimary] = "#E7EAF0",
         [TokenKeys.ForegroundSecondary] = "#B1B8C4",
-        [TokenKeys.ForegroundMuted] = "#7E8694",
+        [TokenKeys.ForegroundMuted] = "#8A92A0",
         [TokenKeys.Accent] = "#4C8DFF",
         [TokenKeys.AccentHover] = "#6AA1FF",
-        [TokenKeys.AccentPressed] = "#3C73D4",
+        [TokenKeys.AccentPressed] = "#417FDE",
         [TokenKeys.Border] = "#333841",
         [TokenKeys.BorderStrong] = "#4A515D",
-        [TokenKeys.Danger] = "#E0605E",
+        [TokenKeys.Danger] = "#E56E6C",
         [TokenKeys.Warning] = "#D7A648",
         [TokenKeys.Success] = "#52B788",
         [TokenKeys.Focus] = "#86B4FF",
         [TokenKeys.Overlay] = "#B3000000",
+        [TokenKeys.OnAccent] = "#0E1014",
+        [TokenKeys.OnDanger] = "#0E1014",
     });
 
     public static DesignTokenSet Light { get; } = Create("nova.light", new Dictionary<string, string>
@@ -36,17 +42,19 @@ public static class NovaTokens
         [TokenKeys.BackgroundSelected] = "#D7E5FF",
         [TokenKeys.ForegroundPrimary] = "#1B1F26",
         [TokenKeys.ForegroundSecondary] = "#4B5563",
-        [TokenKeys.ForegroundMuted] = "#7A8494",
-        [TokenKeys.Accent] = "#2F6FDE",
-        [TokenKeys.AccentHover] = "#3F7FF0",
+        [TokenKeys.ForegroundMuted] = "#5A6370",
+        [TokenKeys.Accent] = "#2A66CE",
+        [TokenKeys.AccentHover] = "#2E6CD8",
         [TokenKeys.AccentPressed] = "#245BB8",
         [TokenKeys.Border] = "#D5DAE2",
         [TokenKeys.BorderStrong] = "#B4BCC8",
-        [TokenKeys.Danger] = "#C64545",
-        [TokenKeys.Warning] = "#A87417",
-        [TokenKeys.Success] = "#2E8761",
-        [TokenKeys.Focus] = "#2F6FDE",
+        [TokenKeys.Danger] = "#BA3F3F",
+        [TokenKeys.Warning] = "#8F6110",
+        [TokenKeys.Success] = "#237A56",
+        [TokenKeys.Focus] = "#2A66CE",
         [TokenKeys.Overlay] = "#66000000",
+        [TokenKeys.OnAccent] = "#FFFFFF",
+        [TokenKeys.OnDanger] = "#FFFFFF",
     });
 
     private static DesignTokenSet Create(string id, IReadOnlyDictionary<string, string> colors)
@@ -85,6 +93,8 @@ public static class NovaTokens
         Add(tokens, TokenType.Dimension, TokenKeys.SplitterSize, "6");
         Add(tokens, TokenType.Dimension, TokenKeys.PanelMinWidth, "160");
         Add(tokens, TokenType.Dimension, TokenKeys.PanelMinHeight, "120");
+        Add(tokens, TokenType.Dimension, TokenKeys.FocusRingThickness, "2");
+        Add(tokens, TokenType.Dimension, TokenKeys.OutlinerRowHeight, "24");
 
         Add(tokens, TokenType.Duration, TokenKeys.DurationFast, "120");
         Add(tokens, TokenType.Duration, TokenKeys.DurationNormal, "180");

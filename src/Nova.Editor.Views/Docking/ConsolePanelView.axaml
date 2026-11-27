@@ -1,25 +1,128 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:nova="using:Nova.UI.Controls"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
              x:Class="Nova.Editor.Views.Docking.ConsolePanelView"
-             x:CompileBindings="False">
+             x:CompileBindings="True"
+             x:DataType="vm:EditorShellViewModel">
+  <UserControl.Styles>
+    <Style Selector="Button.nova-chip">
+      <Setter Property="MinHeight" Value="22" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="FontSize" Value="{DynamicResource Nova.Number.font.size.xs}" />
+    </Style>
+    <Style Selector="Button.nova-chip.active">
+      <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.bg.selected}" />
+      <Setter Property="Foreground" Value="{DynamicResource Nova.Brush.color.fg.primary}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Nova.Brush.color.border.strong}" />
+    </Style>
+    <Style Selector="Button.nova-chip:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.bg.hover}" />
+    </Style>
+  </UserControl.Styles>
+
   <Border Classes="nova-panel" Padding="6">
     <DockPanel>
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="2,0,2,4">
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBlock Text="Console" Classes="nova-section-title" />
-          <TextBlock Text="{Binding ConsoleCount}" Classes="nova-muted" FontSize="11" VerticalAlignment="Center" />
-        </StackPanel>
-        <nova:NovaButton Grid.Column="1" Content="Clear" Command="{Binding ClearConsoleCommand}"
-                         Classes="nova-subtle" />
+      <!-- Toolbar: clear / collapse / error pause / search / counted chips. -->
+      <nova:NovaGrid DockPanel.Dock="Top"
+                     ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto"
+                     ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                     Margin="2,0,2,4">
+        <Button Grid.Column="0"
+                x:Name="ClearConsoleButton"
+                Content="{loc:Text console.clear}"
+                Command="{Binding ClearConsoleCommand}"
+                Classes="nova-subtle" />
+        <CheckBox Grid.Column="1"
+                  x:Name="CollapseConsoleToggle"
+                  Content="{loc:Text console.collapse}"
+                  IsChecked="{Binding Console.CollapseRepeats, Mode=TwoWay}" />
+        <CheckBox Grid.Column="2"
+                  x:Name="ErrorPauseToggle"
+                  Content="{loc:Text console.error-pause}"
+                  IsChecked="{Binding Console.ErrorPause, Mode=TwoWay}" />
+        <nova:NovaTextField Grid.Column="3"
+                            x:Name="ConsoleSearchBox"
+                            Watermark="{loc:Text console.search.watermark}"
+                            Text="{Binding Console.SearchText, Mode=TwoWay}" />
+        <Button Grid.Column="4"
+                x:Name="InfoChipButton"
+                Classes="nova-chip"
+                Classes.active="{Binding Console.ShowInfo}"
+                Content="{Binding Console.InfoChip}"
+                Click="OnInfoChipClick" />
+        <Button Grid.Column="5"
+                x:Name="WarningChipButton"
+                Classes="nova-chip"
+                Classes.active="{Binding Console.ShowWarning}"
+                Content="{Binding Console.WarningChip}"
+                Click="OnWarningChipClick" />
+        <Button Grid.Column="6"
+                x:Name="ErrorChipButton"
+                Classes="nova-chip"
+                Classes.active="{Binding Console.ShowError}"
+                Content="{Binding Console.ErrorChip}"
+                Click="OnErrorChipClick" />
+        <Button Grid.Column="7"
+                x:Name="ConsolePausedButton"
+                Classes="nova-chip"
+                Content="{loc:Text console.paused}"
+                IsVisible="{Binding Console.IsPaused}"
+                Click="OnResumeClick" />
+        <Button Grid.Column="8"
+                x:Name="ConsoleDetailToggle"
+                Classes="nova-chip"
+                Classes.active="{Binding Console.ShowDetail}"
+                Content="{loc:Text console.detail}"
+                Click="OnDetailToggleClick" />
+      </nova:NovaGrid>
+
+      <!-- Split list / details. -->
+      <Grid x:Name="ConsoleBody" RowDefinitions="*,Auto,Auto">
+        <nova:NovaListView Grid.Row="0"
+                           x:Name="ConsoleLogList"
+                           ItemsSource="{Binding Console.Visible}"
+                           SelectedItem="{Binding Console.SelectedEntry, Mode=TwoWay}"
+                           SelectionMode="Single"
+                           Padding="0">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <nova:NovaListView.ItemTemplate>
+            <DataTemplate x:DataType="vm:LogEntryViewModel">
+              <TextBlock Text="{Binding DisplayText}"
+                         Classes="nova-mono"
+                         TextWrapping="NoWrap"
+                         TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </nova:NovaListView.ItemTemplate>
+        </nova:NovaListView>
+
+        <Thumb Grid.Row="1"
+               x:Name="ConsoleDetailSplitter"
+               Height="4"
+               HorizontalAlignment="Stretch"
+               IsVisible="{Binding Console.ShowDetail}"
+               Classes="nova-dock-splitter"
+               DragStarted="OnDetailDragStarted"
+               DragDelta="OnDetailDragDelta" />
+
+        <Border Grid.Row="2"
+                x:Name="ConsoleDetailPane"
+                Classes="nova-elevated"
+                Padding="8,3"
+                Height="64"
+                IsVisible="{Binding Console.ShowDetail}">
+          <TextBlock x:Name="ConsoleDetailText"
+                     Text="{Binding Console.DetailText}"
+                     Classes="nova-mono"
+                     TextWrapping="Wrap"
+                     TextTrimming="CharacterEllipsis" />
+        </Border>
       </Grid>
-      <nova:NovaListView ItemsSource="{Binding Logs}" SelectionMode="Single">
-        <nova:NovaListView.ItemTemplate>
-          <DataTemplate>
-            <TextBlock Text="{Binding Text}" Classes="nova-mono" TextWrapping="NoWrap" />
-          </DataTemplate>
-        </nova:NovaListView.ItemTemplate>
-      </nova:NovaListView>
     </DockPanel>
   </Border>
 </UserControl>

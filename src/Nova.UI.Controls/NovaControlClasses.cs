@@ -20,12 +20,15 @@ public static class NovaControlClasses
     public const string Danger = "nova-danger";
     public const string TextField = "nova-text-field";
     public const string NumberField = "nova-number-field";
+    public const string Vector3Field = "nova-vector3-field";
+    public const string ResponsiveGrid = "nova-responsive-grid";
     public const string Invalid = "nova-invalid";
     public const string PropertyRow = "nova-property-row";
     public const string InspectorSection = "nova-inspector-section";
     public const string Surface = "nova-panel";
     public const string Elevated = "nova-elevated";
     public const string Toolbar = "nova-toolbar";
+    public const string Status = "nova-status";
     public const string Divider = "nova-divider";
     public const string Mono = "nova-mono";
     public const string Muted = "nova-muted";

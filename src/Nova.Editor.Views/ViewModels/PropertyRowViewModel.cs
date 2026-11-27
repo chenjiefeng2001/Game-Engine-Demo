@@ -1,6 +1,7 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Model;
 using Nova.UI;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.Views.ViewModels;
 
@@ -34,12 +35,35 @@ public sealed class PropertyRowViewModel : ObservableObject
     public string Label => _definition.Label;
     public string Description => _definition.Kind switch
     {
-        PropertyEditorKind.Number when _definition.Minimum.HasValue || _definition.Maximum.HasValue =>
-            $"range {_definition.Minimum?.ToString() ?? "-∞"} .. {_definition.Maximum?.ToString() ?? "∞"}",
         PropertyEditorKind.Choice when _definition.Options is { Count: > 0 } =>
             string.Join(" / ", _definition.Options),
         _ => string.Empty,
     };
+
+    public object? DefaultValue => _definition.DefaultValue;
+
+    /// <summary>
+    /// Restores the schema default through the normal commit path, so a reset is
+    /// one more undoable edit rather than a silent model write.
+    /// </summary>
+    public void ResetToDefault()
+    {
+        switch (_definition.Kind)
+        {
+            case PropertyEditorKind.Number when DefaultValue is double number:
+                NumberValue = number;
+                break;
+            case PropertyEditorKind.Boolean when DefaultValue is bool flag:
+                BoolValue = flag;
+                break;
+            case PropertyEditorKind.Choice when DefaultValue is string choice:
+                ChoiceValue = choice;
+                break;
+            case PropertyEditorKind.Text when DefaultValue is string text:
+                CommitText(text);
+                break;
+        }
+    }
 
     public bool IsNumber => _definition.Kind == PropertyEditorKind.Number;
     public bool IsText => _definition.Kind == PropertyEditorKind.Text;
@@ -62,6 +86,18 @@ public sealed class PropertyRowViewModel : ObservableObject
     }
 
     public bool HasError => !string.IsNullOrEmpty(Error);
+
+    /// <summary>
+    /// Range copy lives in a tooltip instead of a permanent row description; the
+    /// editor itself marks out-of-range text with the shared invalid border.
+    /// </summary>
+    public string RangeTip
+        => Minimum.HasValue || Maximum.HasValue
+            ? NovaStrings.Format(
+                "inspector.range.tip",
+                Minimum?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "∞",
+                Maximum?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? "∞")
+            : string.Empty;
 
     public double? NumberValue
     {
