@@ -20,7 +20,7 @@
  *      - 将 Jolt 积分后的"真实"位置写入 TransformComponent
  *      - 仅同步活跃（非休眠）物体，提升性能
  *
- *   ★ 渲染插值在渲染系统局部计算，不写回任何 ECS 组件 ★
+ *   * 渲染插值在渲染系统局部计算，不写回任何 ECS 组件 *
  */
 
 #include "Engine/Core/ECS/ECS.fwd.h"

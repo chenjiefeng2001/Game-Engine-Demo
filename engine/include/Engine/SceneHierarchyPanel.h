@@ -16,6 +16,23 @@
 
 namespace Engine {
 
+    class UndoStack;
+    class SceneHierarchyPanel;
+
+    /// <summary>
+    /// One visible outliner row. The panel flattens the tree into this array
+    /// once per frame and feeds it to ImGuiListClipper, so deep or wide scenes
+    /// only pay for the rows that are actually on screen.
+    /// </summary>
+    struct SceneHierarchyRow {
+        GameObject* Object = nullptr;
+        int Depth = 0;
+        bool HasChildren = false;
+        bool Expanded = false;
+        /// <summary>Visible only because it is on the path to a search match.</summary>
+        bool Ghost = false;
+    };
+
     class SceneHierarchyPanel {
     public:
         SceneHierarchyPanel();
@@ -38,20 +55,48 @@ namespace Engine {
         using SelectionCallback = std::function<void(GameObject*)>;
         void SetSelectionCallback(SelectionCallback callback) { m_SelectionCallback = std::move(callback); }
 
+        /// <summary>
+        /// Optional undo stack for the context menu (create/duplicate/delete).
+        /// The panel works without one; it then mutates the scene directly.
+        /// </summary>
+        void SetUndoStack(UndoStack* stack) { m_UndoStack = stack; }
+
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility() { m_Visible = !m_Visible; }
 
+        /// <summary>Rows produced by the last frame's flatten (diagnostics/tests).</summary>
+        const std::vector<SceneHierarchyRow>& GetFlatRows() const { return m_FlatRows; }
+
     private:
         void DrawToolbar();
-        void DrawSceneList();
-        void DrawSceneNode(const std::string& sceneName, Level* level);
-        void DrawEntityNode(const std::shared_ptr<GameObject>& obj);
-        void DrawContextMenu(GameObject* obj);
         void HandleDragDropToRoot();
         void ProcessPendingActions();
 
+        // ── 扁平化 + 虚拟化绘制 ──
+        void RebuildFlatRows();
+        void VisitVisible(GameObject* obj, int depth);
+        void VisitFiltered(GameObject* obj,
+                           int depth,
+                           const std::unordered_set<uint32>& matched,
+                           const std::unordered_set<uint32>& ancestors);
+        void CollectMatches(GameObject* obj,
+                            std::unordered_set<uint32>& matched,
+                            std::unordered_set<uint32>& ancestors);
+        void DrawRow(const SceneHierarchyRow& row);
+        void DrawContextMenuItems(GameObject* obj);
+        void SetSubtreeExpanded(GameObject* obj, bool expanded);
+
+        // ── 上下文菜单动作（UndoStack 联动） ──
+        void CreateEmptyParent(GameObject* obj);
+        void DuplicateObject(GameObject* obj);
+        void DeleteObject(GameObject* obj);
+        bool CanReparent(GameObject* child, GameObject* parent) const;
+        bool Reparent(GameObject* child, GameObject* parent, int index);
+        std::shared_ptr<GameObject> KeepAlive(GameObject* obj) const;
+
         const char* GetEntityIcon(GameObject* obj) const;
+        std::string GetEntityType(GameObject* obj) const;
         bool PassesFilter(GameObject* obj, const std::string& name) const;
         void ParseSearchText();
         bool IsNodeVisible(GameObject* obj) const;
@@ -64,6 +109,7 @@ namespace Engine {
         // ── 重命名状态 ──
         uint32 m_RenamingNodeId = 0;
         char m_RenameBuffer[256] = "";
+        bool m_RenameFocusPending = false;
 
         // ── 事件订阅句柄 ──
         size_t m_SelectionEventId = 0;
@@ -72,8 +118,15 @@ namespace Engine {
         GameObject* m_Selected = nullptr;
         SelectionCallback m_SelectionCallback = nullptr;
         bool m_Visible = true;
+        UndoStack* m_UndoStack = nullptr;
 
         char m_SearchBuffer[256] = {};
+        std::string m_FilterText;
+        std::string m_FilterType;
+        bool m_HasFilter = false;
+
+        std::vector<SceneHierarchyRow> m_FlatRows;
+        std::unordered_set<uint32> m_Expanded;
         std::unordered_map<uint32, uint32> m_NodeData; // id -> colorTag (简化)
         std::unordered_set<uint32> m_HiddenObjects;
         std::unordered_set<uint32> m_LockedObjects;

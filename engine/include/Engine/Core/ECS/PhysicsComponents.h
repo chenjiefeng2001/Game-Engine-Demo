@@ -57,7 +57,7 @@ struct PhysicsRuntimeComponent {
     uint64 runtimeBodyID = 0;     // Jolt BodyID（封装在 uint64 中避免暴露头文件）
 
     // 双缓冲位置（用于渲染插值, 由 PhysicsSyncSystem 维护）
-    // ★ 不写回 TransformComponent，仅供渲染系统读取
+    // * 不写回 TransformComponent，仅供渲染系统读取
     Vec3 prevPosition  = {0, 0, 0};
     Quat prevRotation  = Quat::Identity(); // 四元数，支持 Slerp 插值
 

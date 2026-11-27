@@ -239,18 +239,18 @@ void OpenGLContext::DrawIndexed_RHI(const std::shared_ptr<RHI::IRHIVertexArray>&
 	}
 
 	void OpenGLContext::SetViewMode(ViewMode mode) {
+		const bool wireframe = mode == ViewMode::Wireframe;
 		IRenderContext::SetViewMode(mode);
 
-		if (mode == ViewMode::Wireframe) {
-			m_GL.PolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-		} else {
-			m_GL.PolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-		}
+		m_GL.PolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
 
-		if (mode == ViewMode::Wireframe) {
+		if (wireframe && !m_WireframeActive) {
+			m_WireframeCullWasEnabled = m_GL.IsEnabled(GL_CULL_FACE) != 0;
 			m_GL.Disable(GL_CULL_FACE);
-		} else {
-			m_GL.Enable(GL_CULL_FACE);
+			m_WireframeActive = true;
+		} else if (!wireframe && m_WireframeActive) {
+			if (m_WireframeCullWasEnabled) m_GL.Enable(GL_CULL_FACE);
+			m_WireframeActive = false;
 		}
 	}
 

@@ -34,6 +34,8 @@ file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS
     src/Rendering/DebugDraw/OpenGL/*.cpp
     src/Rendering/DebugDraw/Physics/*.cpp
     src/Scripting/*.cpp
+    src/UI/*.cpp
+    src/UI/Layout/*.cpp
 )
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/D3D12")
     # D3D12 源文件 — 仅在 Windows 平台编译
@@ -70,6 +72,8 @@ file(GLOB ENGINE_HEADERS CONFIGURE_DEPENDS
     include/Engine/Rendering/DebugDraw/OpenGL/*.h
     include/Engine/Rendering/DebugDraw/Physics/*.h
     include/Engine/Scripting/*.h
+    include/Engine/UI/*.h
+    include/Engine/UI/Layout/*.h
     include/Engine/Vulkan/*.h
     include/Engine/Jolt/*.h
 )

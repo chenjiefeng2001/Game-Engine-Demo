@@ -116,14 +116,14 @@ namespace Engine {
         IGraphicsFactory* m_Factory = nullptr;
         GladGLContext*    m_GL = nullptr;
 
-        // ★ MRT FBO (RAII)
+        // * MRT FBO (RAII)
         uint32 m_FBO_ID = 0, m_ColorTexture = 0, m_IdTexture = 0, m_DepthBuffer = 0;
         bool m_NeedsFBOUpdate = false;
 
-        // ── ★ Dirty Rendering（按需重绘：仅 Camera/Scene 变化时渲染） ──
+        // ── * Dirty Rendering（按需重绘：仅 Camera/Scene 变化时渲染） ──
         bool m_RenderDirty = true;
 
-        // ── ★ FBO Resize 防抖 (100ms) ──
+        // ── * FBO Resize 防抖 (100ms) ──
         float m_ResizeTimer = 0.0f;
         uint32 m_PendingWidth = 0, m_PendingHeight = 0;
 

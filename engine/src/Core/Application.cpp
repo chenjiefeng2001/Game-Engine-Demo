@@ -42,13 +42,19 @@
 #include "Engine/Rendering/TransientHeap.h"
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Core/GameObject/ColliderComponent.h"
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include "Engine/Core/RHI/RenderQueue.h"
 #include "Engine/Core/RHI/RenderCommand.h"
+#include "Engine/Editor/ScreenGizmoGeometry.h"
 #include "Engine/Core/Renderer/OrthographicCamera.h"
 #include "Engine/Core/Renderer/SpriteBatch.h"
 #include <thread>
 #include <chrono>
 #include <cmath>
+#include <algorithm>
 
 namespace Engine {
 
@@ -244,7 +250,18 @@ bool Application::InitUI() {
   bool ok = UIManager::Init(std::move(ui),
                              m_Window->GetNativeHandle(),
                              m_Window->GetContext());
-  return ok && UIManager::IsInitialized();
+  if (!ok || !UIManager::IsInitialized()) return false;
+
+  // UI-DPI-1：InitUI 是"窗口已建、UI 刚起"的唯一同步点。
+  // GlfwWindow 的 content-scale 回调在窗口构造期就同步过一次（那时 UIManager
+  // 还没起，只能 no-op），所以这里必须按当前显示器 DPI 再推一次初值，
+  // 否则首帧样式按 1.0x 构建、到用户第一次拖动窗口才跳变。
+  const float scale = m_Window->GetContentScale();
+  if (scale > 0.0f) {
+    UIManager::SetScale(scale);
+    Log::Info("UI content scale initialized to {}", scale);
+  }
+  return true;
 }
 
 // ============================================================
@@ -708,6 +725,17 @@ bool Application::RenderProductionFrame(IRenderContext &context, Scene &scene,
   //
   // 用**自己的** RenderQueue 做统计/包围盒：SceneRenderer::GetRenderQueue() 返回
   // const 引用，且 Render() 内部会自己 Clear + Collect，这里不碰它的队列。
+  // VP3: every pick request starts from a clean Object-ID attachment so a
+  // skipped 2D/3D pass can never return an ID from an older frame. This runs
+  // before the no-2D-commands early return so mesh-only scenes are covered.
+  if (m_ProductionPickPassEnabled && m_GL) {
+    const GLint kNoHitSentinel = -1;
+    const GLenum pickBuffers[2] = {GL_NONE, GL_COLOR_ATTACHMENT1};
+    const GLenum colorBuffers[2] = {GL_COLOR_ATTACHMENT0, GL_NONE};
+    m_GL->DrawBuffers(2, pickBuffers);
+    m_GL->ClearBufferiv(GL_COLOR, 1, const_cast<GLint*>(&kNoHitSentinel));
+    m_GL->DrawBuffers(2, colorBuffers);
+  }
   RenderQueue probeQueue;
   scene.CollectRenderCommands(probeQueue);
   const auto &commands = probeQueue.GetCommands();
@@ -877,7 +905,46 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DMeshRenderer =
       std::make_shared<MeshRenderer>(m_Factory, context);
   m_Production3DMeshRenderer->SetShader(m_Production3DShader);
-  m_Production3DMeshRenderer->SetAmbientColor(Vec3(0.15f, 0.15f, 0.20f));
+  // VP3: 3D mesh Object-ID pass shader (writes attachment 1 only).
+  m_ProductionMeshPickShader = m_Factory.CreateShader(
+      "assets/shaders/mesh_pick.vert", "assets/shaders/pick.frag");
+  m_ProductionMeshPickReady =
+      m_ProductionMeshPickShader && !m_ProductionMeshPickShader->IsFailed() &&
+      m_ProductionMeshPickShader->IsLoaded();
+  if (!m_ProductionMeshPickReady) {
+    Log::Error("[VP3] mesh pick shader failed to build");
+    m_ProductionMeshPickShader.reset();
+  }
+  // VP3-C: screen-space Object-ID highlight shader + fullscreen-triangle VAO.
+  m_ProductionHoverHighlightShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/object_id_highlight.frag");
+  if (!m_ProductionHoverHighlightShader ||
+      m_ProductionHoverHighlightShader->IsFailed() ||
+      !m_ProductionHoverHighlightShader->IsLoaded()) {
+    Log::Warn("[VP3-C] hover highlight shader failed to build; hover visual disabled");
+    m_ProductionHoverHighlightShader.reset();
+  } else if (m_GL && m_HoverHighlightVao == 0) {
+    m_GL->GenVertexArrays(1, &m_HoverHighlightVao);
+  }
+
+  // P8-G9: procedural viewport backdrop (gradient + infinite grid).
+  m_ViewportGridShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/viewport_grid.frag");
+  m_ViewportGridShaderReady =
+      m_ViewportGridShader && !m_ViewportGridShader->IsFailed() &&
+      m_ViewportGridShader->IsLoaded();
+  if (!m_ViewportGridShaderReady) {
+    Log::Warn("[P8-G9] viewport grid shader failed to build; using clear color");
+    m_ViewportGridShader.reset();
+  } else {
+    if (m_GL && m_ViewportGridVao == 0)
+      m_GL->GenVertexArrays(1, &m_ViewportGridVao);
+    Log::Info("[P8-G9] procedural viewport backdrop ready");
+  }
+
+  m_Production3DMeshRenderer->SetAmbientColor(Vec3(0.30f, 0.30f, 0.40f));
   m_Production3DMeshRenderer->AddLight({Vec3(5.0f, 10.0f, 5.0f),
                                        Vec3(1.0f, 1.0f, 1.0f), 1.0f});
 
@@ -896,7 +963,8 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
       m_Production3DCamera->GetPosition());
 
   if (m_GL) {
-    auto renderer = std::make_unique<Engine::Rendering::DebugDraw::OpenGL46DebugDrawRenderer>(*m_GL);
+    auto renderer = std::make_unique<Engine::Rendering::DebugDraw::OpenGL46DebugDrawRenderer>(
+        *m_GL, &context);
     m_ProductionDebugDraw = std::make_unique<Engine::Rendering::DebugDraw::DebugDraw>();
     if (m_ProductionDebugDraw->Initialize(std::move(renderer)) !=
         Engine::Rendering::DebugDraw::Status::Ok) {
@@ -928,9 +996,246 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   return true;
 }
 
+void Application::SetProductionSurfaceGeneration(uint64_t generation) {
+  m_ProductionSurfaceGeneration = generation;
+  if (m_ProductionRenderGraph) {
+    m_ProductionRenderGraph->SetSurfaceIdentity(
+        generation, m_ProductionRenderTargetFbo);
+  }
+}
+
+Rendering::GraphRetirementTicket Application::GetProductionGraphRetirementTicket() const {
+  return m_ProductionRenderGraph
+      ? m_ProductionRenderGraph->GetRetirementTicket()
+      : Rendering::GraphRetirementTicket{};
+}
+void Application::SetProductionGridConfig(bool visible, float baseCellSize,
+                                          float opacity) {
+  m_ProductionGridVisible = visible;
+  m_ProductionGridBaseCellSize =
+      std::clamp(std::isfinite(baseCellSize) ? baseCellSize : 1.0f,
+                 0.01f, 1000.0f);
+  m_ProductionGridOpacity =
+      std::clamp(std::isfinite(opacity) ? opacity : 1.0f, 0.0f, 1.0f);
+}
+
+void Application::RenderProductionGrid(
+    Engine::Rendering::DebugDraw::DebugDraw &draw) {
+  if (!m_ProductionGridVisible || !m_Production3DCamera) return;
+  const float base = m_ProductionGridBaseCellSize;
+  const float distance = std::max(0.01f, m_Production3DCamera->GetDistance());
+  const float target = std::max(base, distance * 0.08f);
+  float cell = base;
+  while (cell < target && cell < 1000.0f) cell *= 2.0f;
+  const float half = distance * 2.0f;
+  const Engine::Vec3 focus = m_Production3DCamera->GetFocusPoint();
+  const float xMin = std::floor((focus.x - half) / cell) * cell;
+  const float xMax = std::ceil((focus.x + half) / cell) * cell;
+  const float zMin = std::floor((focus.z - half) / cell) * cell;
+  const float zMax = std::ceil((focus.z + half) / cell) * cell;
+  const float opacity = m_ProductionGridOpacity;
+
+  const Engine::Vec4 minor{0.30f, 0.30f, 0.34f, opacity * 0.35f};
+  const Engine::Vec4 major{0.46f, 0.46f, 0.52f, opacity * 0.75f};
+  int xIndex = static_cast<int>(std::llround(xMin / cell));
+  for (float x = xMin; x <= xMax + cell * 0.5f; x += cell, ++xIndex) {
+    const Engine::Vec4 &color = (xIndex % 8 == 0) ? major : minor;
+    draw.Line(Engine::Vec3{x, 0.0f, zMin}, Engine::Vec3{x, 0.0f, zMax},
+              color);
+  }
+  int zIndex = static_cast<int>(std::llround(zMin / cell));
+  for (float z = zMin; z <= zMax + cell * 0.5f; z += cell, ++zIndex) {
+    const Engine::Vec4 &color = (zIndex % 8 == 0) ? major : minor;
+    draw.Line(Engine::Vec3{xMin, 0.0f, z}, Engine::Vec3{xMax, 0.0f, z},
+              color);
+  }
+  if (xMin <= 0.0f && xMax >= 0.0f) {
+    draw.Line(Engine::Vec3{xMin, 0.0f, 0.0f}, Engine::Vec3{xMax, 0.0f, 0.0f},
+              Engine::Vec4{0.62f, 0.24f, 0.26f, opacity});
+  }
+  if (zMin <= 0.0f && zMax >= 0.0f) {
+    draw.Line(Engine::Vec3{0.0f, 0.0f, zMin}, Engine::Vec3{0.0f, 0.0f, zMax},
+              Engine::Vec4{0.22f, 0.36f, 0.68f, opacity});
+  }
+}
+
+void Application::RenderProductionOverlays(
+    Engine::Rendering::DebugDraw::DebugDraw &draw,
+    const std::vector<GameObject *> &meshObjects, const Scene &scene) {
+  if ((m_ProductionOverlayMask & 2u) != 0) {
+    const Engine::Vec4 color{0.25f, 0.80f, 1.0f, 0.95f};
+    for (GameObject *obj : meshObjects) {
+      if (!obj) continue;
+      auto *mc = obj->GetComponent<MeshComponent>();
+      if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
+      const auto mesh = mc->GetMesh();
+      if (!mesh || mesh->GetVertices().empty()) continue;
+      float minX = std::numeric_limits<float>::max();
+      float minY = std::numeric_limits<float>::max();
+      float minZ = std::numeric_limits<float>::max();
+      float maxX = std::numeric_limits<float>::lowest();
+      float maxY = std::numeric_limits<float>::lowest();
+      float maxZ = std::numeric_limits<float>::lowest();
+      for (const auto &vertex : mesh->GetVertices()) {
+        minX = std::min(minX, vertex.position.x);
+        minY = std::min(minY, vertex.position.y);
+        minZ = std::min(minZ, vertex.position.z);
+        maxX = std::max(maxX, vertex.position.x);
+        maxY = std::max(maxY, vertex.position.y);
+        maxZ = std::max(maxZ, vertex.position.z);
+      }
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      Engine::Vec3 corners[8];
+      for (int corner = 0; corner < 8; ++corner) {
+        const float lx = (corner & 1) ? maxX : minX;
+        const float ly = (corner & 2) ? maxY : minY;
+        const float lz = (corner & 4) ? maxZ : minZ;
+        corners[corner] = Engine::Vec3{
+            world.data[0] * lx + world.data[4] * ly +
+                world.data[8] * lz + world.data[12],
+            world.data[1] * lx + world.data[5] * ly +
+                world.data[9] * lz + world.data[13],
+            world.data[2] * lx + world.data[6] * ly +
+                world.data[10] * lz + world.data[14]};
+      }
+      static const int edges[12][2] = {
+          {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
+          {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+      for (const auto &edge : edges)
+        draw.Line(corners[edge[0]], corners[edge[1]], color);
+    }
+  }
+  if ((m_ProductionOverlayMask & 4u) != 0) {
+    const Engine::Vec4 color{1.0f, 0.72f, 0.20f, 0.95f};
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *collider = obj->GetComponent<ColliderComponent>();
+      if (!collider || !collider->IsEnabled()) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const float sx = std::sqrt(world.data[0] * world.data[0] +
+                                 world.data[1] * world.data[1] +
+                                 world.data[2] * world.data[2]);
+      const float sy = std::sqrt(world.data[4] * world.data[4] +
+                                 world.data[5] * world.data[5] +
+                                 world.data[6] * world.data[6]);
+      const Engine::Vec3 center{world.data[12], world.data[13],
+                                world.data[14]};
+      if (collider->GetShape() == ColliderShape::Circle) {
+        const int segments = 24;
+        const float radius = collider->GetRadius() * 0.5f * (sx + sy);
+        Engine::Vec3 previous{};
+        for (int i = 0; i <= segments; ++i) {
+          const float angle = 6.28318530718f * i / segments;
+          const Engine::Vec3 point{
+              center.x + std::cos(angle) * radius,
+              center.y + std::sin(angle) * radius, center.z};
+          if (i > 0) draw.Line(previous, point, color);
+          previous = point;
+        }
+      } else {
+        const float hx = collider->GetHalfExtentsX() * sx;
+        const float hy = collider->GetHalfExtentsY() * sy;
+        const Engine::Vec3 p0{center.x - hx, center.y - hy, center.z};
+        const Engine::Vec3 p1{center.x + hx, center.y - hy, center.z};
+        const Engine::Vec3 p2{center.x + hx, center.y + hy, center.z};
+        const Engine::Vec3 p3{center.x - hx, center.y + hy, center.z};
+        draw.Line(p0, p1, color);
+        draw.Line(p1, p2, color);
+        draw.Line(p2, p3, color);
+        draw.Line(p3, p0, color);
+      }
+    }
+  }
+}
+
+void Application::RenderProductionSelectionGizmo(
+    Engine::Rendering::DebugDraw::DebugDraw &draw, const Scene &scene) {
+  if (!m_Production3DCamera)
+    return;
+  // A selected object gets the screen-space handle in the 2D sprite camera;
+  // the 3D triad is the empty-selection origin indicator.
+  if (m_SelectionHighlightCount > 0)
+    return;
+  if ((m_ProductionOverlayMask & 1u) == 0)
+    return;
+
+  const auto *camera = m_Production3DCamera.get();
+  const float viewportHeight = std::max(1.0f, camera->GetViewportHeight());
+  const float fov = std::clamp(camera->GetFieldOfView(), 10.0f, 120.0f);
+  const float halfHeight = camera->GetProjectionType() ==
+                                   CameraProjectionType::Orthographic
+                               ? camera->GetOrthographicSize()
+                               : 0.0f;
+
+  const Engine::Vec4 xColor{0.92f, 0.28f, 0.28f, 1.0f};
+  const Engine::Vec4 yColor{0.30f, 0.86f, 0.46f, 1.0f};
+  const Engine::Vec4 zColor{0.28f, 0.52f, 1.0f, 1.0f};
+  const Engine::Vec4 centerColor{1.0f, 0.72f, 0.18f, 0.95f};
+  const Engine::Quat identity{0.0f, 0.0f, 0.0f, 1.0f};
+
+  (void)scene;
+  {
+    const Engine::Vec3 origin{0.0f, 0.0f, 0.0f};
+    const float distance =
+        std::max(0.05f, Engine::Vec3::Length(origin - camera->GetPosition()));
+    const float worldPerPixel =
+        camera->GetProjectionType() == CameraProjectionType::Orthographic
+            ? (2.0f * halfHeight) / viewportHeight
+            : (2.0f * distance * std::tan(fov * 0.5f * 3.14159265359f / 180.0f)) /
+                  viewportHeight;
+    const float length = std::max(0.05f, worldPerPixel * 82.0f);
+
+    const Engine::Vec3 xAxis{origin.x + length, origin.y, origin.z};
+    const Engine::Vec3 yAxis{origin.x, origin.y + length, origin.z};
+    const Engine::Vec3 zAxis{origin.x, origin.y, origin.z + length};
+    draw.Line(origin, xAxis, xColor, 0.0f, false);
+    draw.Line(origin, yAxis, yColor, 0.0f, false);
+    draw.Line(origin, zAxis, zColor, 0.0f, false);
+
+    const auto arrow = [&](const Engine::Vec3 &tip, const Engine::Vec3 &back,
+                           const Engine::Vec3 &side, const Engine::Vec4 &color) {
+      const Engine::Vec3 base = tip + back * (length * 0.16f);
+      const Engine::Vec3 a = base + side * (length * 0.055f);
+      const Engine::Vec3 b = base - side * (length * 0.055f);
+      const Engine::Vec3 c = base + Engine::Vec3{side.y, side.z, side.x} *
+                                      (length * 0.055f);
+      draw.Line(tip, a, color, 0.0f, false);
+      draw.Line(tip, b, color, 0.0f, false);
+      draw.Line(tip, c, color, 0.0f, false);
+      draw.Line(a, b, color, 0.0f, false);
+      draw.Line(b, c, color, 0.0f, false);
+      draw.Line(c, a, color, 0.0f, false);
+    };
+    arrow(xAxis, Engine::Vec3{-1.0f, 0.0f, 0.0f}, Engine::Vec3{0.0f, 1.0f, 0.0f}, xColor);
+    arrow(yAxis, Engine::Vec3{0.0f, -1.0f, 0.0f}, Engine::Vec3{1.0f, 0.0f, 0.0f}, yColor);
+    arrow(zAxis, Engine::Vec3{0.0f, 0.0f, -1.0f}, Engine::Vec3{1.0f, 0.0f, 0.0f}, zColor);
+
+    // Plane handles: XY, XZ and YZ near the origin.
+    const float plane = length * 0.34f;
+    const Engine::Vec3 px{origin.x + plane, origin.y, origin.z};
+    const Engine::Vec3 py{origin.x, origin.y + plane, origin.z};
+    const Engine::Vec3 pz{origin.x, origin.y, origin.z + plane};
+    const Engine::Vec4 planeColor{0.80f, 0.84f, 0.92f, 0.32f};
+    const Engine::Vec3 xy = origin + Engine::Vec3{plane, plane, 0.0f};
+    draw.Line(px, xy, planeColor, 0.0f, false);
+    draw.Line(py, xy, planeColor, 0.0f, false);
+    const Engine::Vec3 xz = origin + Engine::Vec3{plane, 0.0f, plane};
+    draw.Line(px, xz, planeColor, 0.0f, false);
+    draw.Line(pz, xz, planeColor, 0.0f, false);
+    const Engine::Vec3 yz = origin + Engine::Vec3{0.0f, plane, plane};
+    draw.Line(py, yz, planeColor, 0.0f, false);
+    draw.Line(pz, yz, planeColor, 0.0f, false);
+
+    const Engine::Vec3 half{length * 0.035f, length * 0.035f, length * 0.035f};
+    draw.WireBox(origin, half, identity, centerColor, 0.0f, false);
+  }
+}
+
 bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                          uint32_t targetWidth,
-                                         uint32_t targetHeight) {
+                                         uint32_t targetHeight,
+                                         float32 deltaSeconds,
+                                         bool drawEditorOverlays) {
   m_Production3DRenderableCount = 0;
   m_LastProductionUsedRenderGraph = false;
 
@@ -956,8 +1261,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       static_cast<float>(targetWidth), static_cast<float>(targetHeight));
   m_Production3DCamera->SetExternalInput(m_ProductionCameraInput);
   m_Production3DCamera->SetActive(true);
-  m_Production3DCamera->ProcessInput(0.016f);
-  m_Production3DCamera->OnUpdate(0.016f);
+  m_Production3DCamera->ProcessInput(deltaSeconds);
+  m_Production3DCamera->OnUpdate(deltaSeconds);
   // ????????????????????
   m_ProductionCameraInput.mouseDeltaX = 0.0f;
   m_ProductionCameraInput.mouseDeltaY = 0.0f;
@@ -969,22 +1274,25 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       *reinterpret_cast<const Mat4 *>(m_Production3DCamera->GetProjectionMatrixPtr());
 
   // C5-1: DebugDraw BeginFrame before scene geometry
-  if (m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
+  if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
     Engine::Rendering::DebugDraw::View dbgView{};
     Mat4Multiply(projMat, viewMat, dbgView.viewProjection);
     m_ProductionDebugDraw->BeginFrame(dbgView, 0.016f);
     // C5-2: production coordinate axes via T-5
-    m_ProductionDebugDraw->Axis(Engine::Vec3{0.0f, 0.0f, 0.0f},
-                               Engine::Quat{0.0f, 0.0f, 0.0f, 1.0f}, 2.0f,
-                               0.0f, true);
+    // The procedural backdrop owns the grid when its shader is available;
+    // the DebugDraw grid remains a fail-soft fallback for old contexts.
+    if (!m_ViewportGridShaderReady)
+      RenderProductionGrid(*m_ProductionDebugDraw);
+    RenderProductionOverlays(*m_ProductionDebugDraw, meshObjects, scene);
+    RenderProductionSelectionGizmo(*m_ProductionDebugDraw, scene);
     if (m_ProductionDebugDrawCallback) {
       m_ProductionDebugDrawCallback(*m_ProductionDebugDraw);
     }
   }
 
   if (meshObjects.empty()) {
-    // clear-only ??????? 3D mesh
-    if (m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
+    // clear-only when there is no 3D mesh
+    if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
       m_ProductionDebugDraw->EndFrame();
     }
     m_Production3DRenderableCount = 0;
@@ -1000,6 +1308,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     if (!m_ProductionRenderGraph) {
       m_ProductionRenderGraph = std::make_unique<Rendering::RenderGraph>();
     }
+    m_ProductionRenderGraph->SetSurfaceIdentity(
+        m_ProductionSurfaceGeneration, m_ProductionRenderTargetFbo);
     m_ProductionRenderGraph->Reset();
 
     if (!m_ProductionTransientHeap) {
@@ -1024,7 +1334,11 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
           }
           m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
               m_Production3DCamera->GetPosition());
+          // UI-EC EC-05: the debug view mode is scoped to the visible mesh
+          // pass; the Object-ID pick pass below must stay solid.
+          context.SetViewMode(m_ProductionViewMode);
           m_Production3DMeshRenderer->Render(meshObjects);
+          context.SetViewMode(ViewMode::Normal);
         });
 
     if (m_ProductionRenderGraph->Compile(*m_ProductionTransientHeap)) {
@@ -1054,17 +1368,252 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     }
     m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
         m_Production3DCamera->GetPosition());
+    context.SetViewMode(m_ProductionViewMode);
     m_Production3DMeshRenderer->Render(meshObjects);
+    context.SetViewMode(ViewMode::Normal);
   }
 
   m_LastProductionUsedRenderGraph = usedRenderGraph;
   // C5-1: DebugDraw EndFrame after scene geometry
-  if (m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
+  if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
     m_ProductionDebugDraw->EndFrame();
+  }
+
+  // VP3: production 3D Object-ID narrowphase. The 2D pick pass already wrote
+  // sprite IDs; this pass draws mesh IDs over them where 3D geometry is closer.
+  m_ProductionMeshPickEntityCount = 0;
+  if (drawEditorOverlays && m_Production3DPickEnabled && m_ProductionPickPassEnabled &&
+      m_ProductionMeshPickReady &&
+      m_ProductionMeshPickShader && m_GL && !meshObjects.empty()) {
+    const GLenum pickDrawBuffers[2] = {GL_NONE, GL_COLOR_ATTACHMENT1};
+    const GLenum colorDrawBuffers[2] = {GL_COLOR_ATTACHMENT0, GL_NONE};
+    m_GL->DrawBuffers(2, pickDrawBuffers);
+    m_GL->Disable(GL_BLEND);
+    m_GL->Disable(GL_SCISSOR_TEST);
+    m_GL->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    m_GL->Clear(GL_DEPTH_BUFFER_BIT);
+    m_GL->Enable(GL_DEPTH_TEST);
+    m_GL->DepthFunc(GL_LESS);
+    m_GL->DepthMask(GL_TRUE);
+    m_Production3DMeshRenderer->SetCameraMatrices(
+        viewMat, projMat, m_Production3DCamera->GetPosition());
+    m_ProductionMeshPickEntityCount =
+        m_Production3DMeshRenderer->RenderObjectIds(
+            meshObjects, m_ProductionMeshPickShader);
+    m_GL->DrawBuffers(2, colorDrawBuffers);
   }
 
   m_Production3DRenderableCount = static_cast<uint32_t>(meshObjects.size());
   return true;
+}
+
+void Application::SetSelectionHighlightObjectIds(
+    const std::vector<uint32_t>& objectIds) {
+  m_SelectionHighlightCount =
+      static_cast<uint32_t>(std::min<size_t>(objectIds.size(),
+                                            kMaxSelectionHighlightIds));
+  for (uint32_t i = 0; i < m_SelectionHighlightCount; ++i)
+    m_SelectionHighlightObjectIds[i] = objectIds[i];
+  for (uint32_t i = m_SelectionHighlightCount; i < kMaxSelectionHighlightIds; ++i)
+    m_SelectionHighlightObjectIds[i] = 0;
+  if (m_SelectionHighlightCount == 0)
+    m_ScreenGizmoAnchorValid = false;
+}
+
+void Application::RenderProductionViewportBackground(uint32_t width,
+                                                     uint32_t height) {
+  if (!m_GL || !m_ViewportGridShaderReady || !m_ViewportGridShader ||
+      m_ViewportGridVao == 0 || !m_Production3DCamera || width == 0 ||
+      height == 0) {
+    static bool loggedUnavailable = false;
+    if (!loggedUnavailable) {
+      loggedUnavailable = true;
+      Log::Warn("[P8-G9] backdrop unavailable: shader/camera/vao not ready");
+    }
+    return;
+  }
+
+  auto *shader = m_ViewportGridShader.get();
+  const glm::mat4 viewProjection = glm::make_mat4(
+      m_Production3DCamera->GetViewProjectionMatrixPtr());
+  const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
+  const Engine::Vec3 position = m_Production3DCamera->GetPosition();
+
+  const GLenum colorBuffer[1] = {GL_COLOR_ATTACHMENT0};
+  m_GL->DrawBuffers(1, colorBuffer);
+
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  GLboolean depthMask = GL_TRUE;
+  m_GL->GetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->Disable(GL_BLEND);
+  m_GL->DepthMask(GL_FALSE);
+
+  shader->Bind();
+  shader->SetMat4("u_InvViewProjection", glm::value_ptr(inverseViewProjection));
+  const float cameraPosition[3] = {position.x, position.y, position.z};
+  shader->SetVec3("u_CameraPos", cameraPosition);
+  const float resolution[2] = {static_cast<float>(width),
+                               static_cast<float>(height)};
+  shader->SetVec2("u_Resolution", resolution);
+  shader->SetFloat("u_CellSize", m_ProductionGridBaseCellSize);
+  shader->SetFloat("u_Opacity", m_ProductionGridOpacity);
+  shader->SetInt("u_Visible", m_ProductionGridVisible ? 1 : 0);
+
+  m_GL->BindVertexArray(m_ViewportGridVao);
+  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
+  m_GL->BindVertexArray(0);
+  shader->Unbind();
+
+  m_GL->DepthMask(depthMask);
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+  if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+}
+
+void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
+                                                    uint32_t width,
+                                                    uint32_t height) {
+  if (!m_GL || !m_ProductionHoverHighlightShader || m_HoverHighlightVao == 0 ||
+      (m_HoverHighlightEntityId == 0 && m_SelectionHighlightCount == 0) ||
+      pickTextureId == 0 || width == 0 || height == 0)
+    return;
+
+  auto* shader = m_ProductionHoverHighlightShader.get();
+  shader->Bind();
+  const GLuint program = static_cast<GLuint>(shader->GetNativeHandle());
+
+  // Sampling attachment 1 is undefined while it is also a draw buffer.
+  const GLenum colorDrawBuffers[2] = {GL_COLOR_ATTACHMENT0, GL_NONE};
+  m_GL->DrawBuffers(2, colorDrawBuffers);
+
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  m_GL->Enable(GL_BLEND);
+  m_GL->BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  m_GL->Disable(GL_DEPTH_TEST);
+
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(pickTextureId));
+  GLint location = m_GL->GetUniformLocation(program, "u_PickIds");
+  if (location >= 0) m_GL->Uniform1i(location, 0);
+  location = m_GL->GetUniformLocation(program, "u_HoverId");
+  if (location >= 0)
+    m_GL->Uniform1i(location, static_cast<GLint>(m_HoverHighlightEntityId));
+  location = m_GL->GetUniformLocation(program, "u_TextureSize");
+  if (location >= 0)
+    m_GL->Uniform2i(location, static_cast<GLint>(width), static_cast<GLint>(height));
+  location = m_GL->GetUniformLocation(program, "u_HoverFill");
+  if (location >= 0) m_GL->Uniform4f(location, 0.35f, 0.62f, 1.0f, 0.22f);
+  location = m_GL->GetUniformLocation(program, "u_HoverOutline");
+  if (location >= 0) m_GL->Uniform4f(location, 0.45f, 0.75f, 1.0f, 0.95f);
+  location = m_GL->GetUniformLocation(program, "u_SelectedCount");
+  if (location >= 0)
+    m_GL->Uniform1i(location, static_cast<GLint>(m_SelectionHighlightCount));
+  location = m_GL->GetUniformLocation(program, "u_SelectedIds[0]");
+  if (location >= 0)
+    m_GL->Uniform1iv(location, static_cast<GLsizei>(kMaxSelectionHighlightIds),
+                     reinterpret_cast<const GLint*>(m_SelectionHighlightObjectIds));
+  location = m_GL->GetUniformLocation(program, "u_SelectedFill");
+  if (location >= 0) m_GL->Uniform4f(location, 1.0f, 0.72f, 0.18f, 0.24f);
+  location = m_GL->GetUniformLocation(program, "u_SelectedOutline");
+  if (location >= 0) m_GL->Uniform4f(location, 1.0f, 0.62f, 0.10f, 1.0f);
+
+  m_GL->BindVertexArray(static_cast<GLuint>(m_HoverHighlightVao));
+  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
+  m_GL->BindVertexArray(0);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+  shader->Unbind();
+
+  if (!blendWasEnabled) m_GL->Disable(GL_BLEND);
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+}
+
+void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
+                                              Scene &scene) {
+  // A stale probe must never outlive the frame that produced it.
+  m_ScreenGizmoProbe = ScreenGizmoProbe{};
+  if (!m_GL || !m_Production3DCamera || !m_ProductionDebugDrawReady ||
+      !m_ProductionDebugDraw || m_SelectionHighlightCount == 0 || width == 0 ||
+      height == 0) {
+    return;
+  }
+
+  glm::vec3 pivot{0.0f};
+  int pivotCount = 0;
+  for (uint32_t index = 0; index < m_SelectionHighlightCount; ++index) {
+    auto *object = scene.FindByID(m_SelectionHighlightObjectIds[index]);
+    if (!object) continue;
+    const auto &world = object->GetTransform().GetWorldMatrix();
+    pivot += glm::vec3(world.data[12], world.data[13], world.data[14]);
+    ++pivotCount;
+  }
+  if (pivotCount == 0) return;
+  pivot /= static_cast<float>(pivotCount);
+
+  // M2.2: the gizmo is authored in pixels but placed in world space on the
+  // plane through the pivot (normal = camera forward). That keeps the handle
+  // length/positions pixel-exact *and* lets the GPU depth buffer decide what is
+  // hidden, instead of a managed 2D overlay that can never be occluded.
+  Engine::Editor::ScreenGizmoCamera camera{};
+  std::memcpy(camera.viewProjection.data,
+              m_Production3DCamera->GetViewProjectionMatrixPtr(),
+              sizeof(float32) * 16);
+  camera.position = m_Production3DCamera->GetPosition();
+  camera.forward = m_Production3DCamera->GetForwardVector();
+  camera.viewportWidth = static_cast<float32>(width);
+  camera.viewportHeight = static_cast<float32>(height);
+
+  Engine::Vec2 hover{};
+  const Engine::Vec2 *hoverPointer = nullptr;
+  if (m_ScreenGizmoHoverValid) {
+    hover = Engine::Vec2(m_ScreenGizmoHoverX, m_ScreenGizmoHoverY);
+    hoverPointer = &hover;
+  }
+
+  Engine::Editor::ScreenGizmoFrame frame{};
+  if (!Engine::Editor::BuildScreenGizmoFrame(
+          camera, Engine::Vec3(pivot.x, pivot.y, pivot.z), hoverPointer,
+          &frame)) {
+    return;
+  }
+
+  Engine::Rendering::DebugDraw::View view{};
+  view.viewProjection = camera.viewProjection;
+  auto &draw = *m_ProductionDebugDraw;
+  if (draw.BeginFrame(view, 0.016f) !=
+      Engine::Rendering::DebugDraw::Status::Ok) {
+    m_ScreenGizmoProbe.valid = false;
+    return;
+  }
+
+  // Pass 1 (visible): depth-tested, fully opaque. Pass 2 (occluded): the same
+  // geometry with depth testing off and a ~27% translucent color, so the part
+  // hidden by scene geometry still reads as a ghost.
+  const Engine::Editor::ScreenGizmoPassStats stats =
+      Engine::Editor::SubmitScreenGizmoFrame(draw, frame);
+
+  draw.EndFrame();
+
+  // M2.2 test seam: report what was actually submitted, not what was intended.
+  ScreenGizmoProbe &probe = m_ScreenGizmoProbe;
+  probe.valid = true;
+  probe.originX = frame.origin.x;
+  probe.originY = frame.origin.y;
+  for (int axis = 0; axis < 3; ++axis) {
+    probe.tipX[axis] = frame.tips[axis].x;
+    probe.tipY[axis] = frame.tips[axis].y;
+    probe.axisVisible[axis] = frame.axisVisible[axis];
+  }
+  probe.visibleLines = stats.visibleLines;
+  probe.occludedLines = stats.occludedLines;
+  probe.occludedAlpha = stats.occludedAlpha;
+  probe.visiblePassDepthTested = true;
+  probe.occludedPassDepthTested = false;
+  probe.hoveredAxis = frame.hoveredAxis;
+  probe.centerHovered = frame.centerHovered;
 }
 
 void Application::Run() {

@@ -18,6 +18,7 @@
 #include "Engine/UIManager.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
+#include "Engine/Rendering/GraphRetirement.h"
 #include <functional>
 #include "Engine/Editor/EditorCameraInput.h"
 #include "Engine/Editor/ViewportPanel.h"
@@ -117,18 +118,68 @@ public:
   /// 上一次 RenderProductionFrame 绘制的 renderable 数量（0 = 没有真实内容）。
   uint32_t LastProductionRenderableCount() const { return m_ProductionRenderableCount; }
   uint32_t LastProduction3DRenderableCount() const { return m_Production3DRenderableCount; }
+  uint32_t LastProductionMeshPickCountForTesting() const {
+    return m_ProductionMeshPickEntityCount;
+  }
 
   // P4-B C2: production 3D scene render
   bool InitProduction3DRenderResources(IRenderContext &context);
    bool RenderProduction3DFrame(IRenderContext &context, Scene &scene,
-                               uint32_t targetWidth, uint32_t targetHeight);
+                               uint32_t targetWidth, uint32_t targetHeight,
+                               float32 deltaSeconds = 1.0f / 60.0f,
+                               bool drawEditorOverlays = true);
+   /// Draws the gradient + infinite XZ grid backdrop into the currently bound
+   /// presentation target. Call after the FBO clear and before the 2D/3D passes.
+   void RenderProductionViewportBackground(uint32_t width, uint32_t height);
+   /// Draws the screen-space selection gizmo from the 2D sprite camera. Call
+   /// after the highlight pass so the handles sit above the selected outline.
+   void RenderProductionScreenGizmo(uint32_t width, uint32_t height,
+                                     Scene &scene);
+  /// Anchor the screen-space selection gizmo at the last successful pick
+  /// pixel. The 2D sprite anchor and the 3D camera are separate spaces.
+  void SetScreenGizmoAnchor(float x, float y, bool valid) {
+    m_ScreenGizmoAnchorX = x;
+    m_ScreenGizmoAnchorY = y;
+    m_ScreenGizmoAnchorValid = valid;
+  }
+  void SetScreenGizmoHover(float x, float y, bool valid) {
+    m_ScreenGizmoHoverX = x;
+    m_ScreenGizmoHoverY = y;
+    m_ScreenGizmoHoverValid = valid;
+  }
+
+  /// M2.2 test seam: the gizmo frame that the last presentation render built
+  /// and submitted. Reports the two-pass split and the pixel-space handle
+  /// geometry so a native gate can verify the depth-aware path instead of the
+  /// removed screen-space overlay.
+  struct ScreenGizmoProbe {
+    bool valid = false;
+    float originX = 0.0f;
+    float originY = 0.0f;
+    float tipX[3]{};
+    float tipY[3]{};
+    bool axisVisible[3]{};
+    uint32_t visibleLines = 0;
+    uint32_t occludedLines = 0;
+    float occludedAlpha = 1.0f;
+    bool visiblePassDepthTested = false;
+    bool occludedPassDepthTested = true;
+    int32_t hoveredAxis = -1;
+    bool centerHovered = false;
+  };
+  ScreenGizmoProbe ScreenGizmoProbeForTesting() const noexcept {
+    return m_ScreenGizmoProbe;
+  }
    /// P6-1B B5-G4: internal bridge access to the single production renderer.
    MeshRenderer *GetProduction3DMeshRenderer() const {
      return m_Production3DMeshRenderer.get();
    }
-   const EditorCamera *GetProduction3DCamera() const {
-     return m_Production3DCamera.get();
-   }
+    const EditorCamera *GetProduction3DCamera() const {
+      return m_Production3DCamera.get();
+    }
+    EditorCamera *GetProduction3DCameraMutable() {
+      return m_Production3DCamera.get();
+    }
   void SetProductionCameraInput(const EditorCameraInput &input) { m_ProductionCameraInput = input; }
 
   using ProductionDebugDrawCallback =
@@ -136,6 +187,22 @@ public:
   void SetProductionDebugDrawCallback(ProductionDebugDrawCallback cb) {
     m_ProductionDebugDrawCallback = std::move(cb);
   }
+
+  // VP5: production world grid drawn through the depth-tested DebugDraw pass.
+  void SetProductionGridConfig(bool visible, float baseCellSize, float opacity);
+  bool ProductionGridVisible() const { return m_ProductionGridVisible; }
+  float ProductionGridBaseCellSize() const { return m_ProductionGridBaseCellSize; }
+  float ProductionGridOpacity() const { return m_ProductionGridOpacity; }
+
+  // VP6: production editor overlays (bit0 origin, bit1 mesh bounds, bit2 colliders).
+  void SetProductionOverlays(uint32_t mask) { m_ProductionOverlayMask = mask; }
+  uint32_t ProductionOverlayMask() const { return m_ProductionOverlayMask; }
+
+  // UI-EC EC-05 (ABI v1.26): render mode for the production 3D mesh pass only.
+  // It is applied around RenderProduction3DFrame's visible-mesh draw and reset
+  // before the Object-ID pick pass, so wireframe can never hollow out picking.
+  void SetProductionViewMode(ViewMode mode) { m_ProductionViewMode = mode; }
+  ViewMode ProductionViewMode() const { return m_ProductionViewMode; }
 
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.
@@ -152,6 +219,11 @@ public:
   }
   uint32_t ProductionRenderTargetFbo() const { return m_ProductionRenderTargetFbo; }
 
+  // Surface generation travels with the RenderGraph execution ticket so the
+  // bridge can prove that graph work for a retired surface has completed.
+  void SetProductionSurfaceGeneration(uint64_t generation);
+  Rendering::GraphRetirementTicket GetProductionGraphRetirementTicket() const;
+
   /// HRC-3 D3：production pick pass 开关（默认**关闭**）
   ///
   /// D3 Step 2 冻结的 U2 语义是「pick-ID pass **仅当存在 pending request** 时运行」。
@@ -163,6 +235,24 @@ public:
   }
   bool IsProductionPickPassEnabled() const noexcept {
     return m_ProductionPickPassEnabled;
+  }
+  void SetProduction3DPickEnabled(bool enabled) noexcept {
+    m_Production3DPickEnabled = enabled;
+  }
+
+  /// VP3-C: native-only hover state. Never touches the pick request capacity.
+  void SetHoverHighlightEntity(uint32_t entityId) noexcept {
+    m_HoverHighlightEntityId = entityId;
+  }
+  uint32_t HoverHighlightEntityIdForTesting() const noexcept {
+    return m_HoverHighlightEntityId;
+  }
+  void RenderProductionObjectIdHighlight(uint32_t pickTextureId,
+                                         uint32_t width, uint32_t height);
+  static constexpr uint32_t kMaxSelectionHighlightIds = 16;
+  void SetSelectionHighlightObjectIds(const std::vector<uint32_t>& objectIds);
+  uint32_t SelectionHighlightCountForTesting() const noexcept {
+    return m_SelectionHighlightCount;
   }
 
 
@@ -357,6 +447,18 @@ private:
   std::unique_ptr<Engine::Rendering::DebugDraw::DebugDraw> m_ProductionDebugDraw;
   bool m_ProductionDebugDrawReady = false;
   ProductionDebugDrawCallback m_ProductionDebugDrawCallback;
+  bool m_ProductionGridVisible = false;
+  float m_ProductionGridBaseCellSize = 1.0f;
+  float m_ProductionGridOpacity = 1.0f;
+  uint32_t m_ProductionOverlayMask = 1u;   // origin enabled by default
+  ViewMode m_ProductionViewMode = ViewMode::Normal;
+  void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
+  void RenderProductionOverlays(
+      Engine::Rendering::DebugDraw::DebugDraw &draw,
+      const std::vector<class GameObject *> &meshObjects,
+      const Scene &scene);
+  void RenderProductionSelectionGizmo(
+      Engine::Rendering::DebugDraw::DebugDraw &draw, const Scene &scene);
   std::shared_ptr<class Shader> m_Production3DShader;
   bool m_Production3DRenderReady = false;
   uint32_t m_Production3DRenderableCount = 0;
@@ -365,6 +467,7 @@ private:
   bool m_ProductionUseRenderGraph = false;
   bool m_LastProductionUsedRenderGraph = false;
   uint32_t m_ProductionRenderTargetFbo = 0;
+  uint64_t m_ProductionSurfaceGeneration = 0;
   std::unique_ptr<Rendering::RenderGraph> m_ProductionRenderGraph;
   std::unique_ptr<RHI::IRHIDevice> m_ProductionRenderGraphDevice;
   RHI::IRHICommandQueue* m_ProductionRenderGraphQueue = nullptr;
@@ -378,8 +481,29 @@ private:
   std::shared_ptr<class Shader> m_ProductionPickShader;
   std::shared_ptr<class SceneRenderer> m_ProductionPickSceneRenderer;
   bool m_ProductionPickReady = false;
+  std::shared_ptr<class Shader> m_ProductionMeshPickShader;
+  bool m_ProductionMeshPickReady = false;
   uint32_t m_ProductionPickEntityCount = 0;
   bool m_ProductionPickPassEnabled = false;
+  bool m_Production3DPickEnabled = false;
+  uint32_t m_ProductionMeshPickEntityCount = 0;
+  std::shared_ptr<class Shader> m_ProductionHoverHighlightShader;
+  uint32_t m_HoverHighlightVao = 0;
+
+  // P8-G9: procedural viewport backdrop (gradient + infinite XZ grid).
+  std::shared_ptr<class Shader> m_ViewportGridShader;
+  uint32_t m_ViewportGridVao = 0;
+  bool m_ViewportGridShaderReady = false;
+  float m_ScreenGizmoAnchorX = 0.0f;
+  float m_ScreenGizmoAnchorY = 0.0f;
+  bool m_ScreenGizmoAnchorValid = false;
+  float m_ScreenGizmoHoverX = 0.0f;
+  float m_ScreenGizmoHoverY = 0.0f;
+  bool m_ScreenGizmoHoverValid = false;
+  ScreenGizmoProbe m_ScreenGizmoProbe{};
+  uint32_t m_HoverHighlightEntityId = 0;
+  uint32_t m_SelectionHighlightCount = 0;
+  uint32_t m_SelectionHighlightObjectIds[kMaxSelectionHighlightIds]{};
 
   LoopMode m_LoopMode = LoopMode::Variable;
   bool m_Headless = false;

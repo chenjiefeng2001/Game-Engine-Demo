@@ -222,6 +222,29 @@ namespace Engine {
         m_GL.DrawBuffers(2, drawBuffers);
     }
 
+    OpenGLFramebuffer::PickReadbackStatus
+    OpenGLFramebuffer::ReadPickRegion(int left, int top, int width, int height,
+                                      std::vector<int32_t>& out) const {
+        out.clear();
+        if (!IsOwnerThread() || !glfwGetCurrentContext() ||
+            !m_PickTexture || !m_FBO)
+            return PickReadbackStatus::NotReady;
+        if (left < 0 || top < 0 || width <= 0 || height <= 0 ||
+            left >= static_cast<int>(m_Width) ||
+            top >= static_cast<int>(m_Height) ||
+            width > static_cast<int>(m_Width) - left ||
+            height > static_cast<int>(m_Height) - top)
+            return PickReadbackStatus::OutsideViewport;
+        const int glY = static_cast<int>(m_Height) - top - height;
+        out.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+        m_GL.BindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+        m_GL.ReadBuffer(GL_COLOR_ATTACHMENT1);
+        m_GL.ReadPixels(left, glY, width, height, GL_RED_INTEGER, GL_INT,
+                        out.data());
+        m_GL.ReadBuffer(GL_COLOR_ATTACHMENT0);
+        m_GL.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        return PickReadbackStatus::Hit;
+    }
     OpenGLFramebuffer::PickReadback
     OpenGLFramebuffer::ReadPickPixel(float mouseX, float mouseY,
                                     float viewportMinX,

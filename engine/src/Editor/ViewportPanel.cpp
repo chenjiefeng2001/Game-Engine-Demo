@@ -1,4 +1,7 @@
 #include "Engine/Editor/ViewportPanel.h"
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/TransformComponent.h"
 #include "Engine/Core/IGraphicsFactory.h"
@@ -95,7 +98,7 @@ void ViewportPanel::InitMRTFramebuffer() {
   if (!m_GL || m_Width == 0 || m_Height == 0)
     return;
 
-  // 🚨 核心修复：仅仅销毁现有的 FBO 资源，绝对不能调用 Cleanup()！
+  // [!] 核心修复：仅仅销毁现有的 FBO 资源，绝对不能调用 Cleanup()！
   if (m_FBO_ID) {
     m_GL->DeleteFramebuffers(1, &m_FBO_ID);
     m_GL->DeleteTextures(1, &m_ColorTexture);
@@ -275,7 +278,19 @@ void ViewportPanel::OnImGui() {
 
   ImVec2 viewportSize = ImGui::GetContentRegionAvail();
 
-  // 2. 检查尺寸变化
+  // 2. DPI: presentation framebuffer follows the window content scale
+  // (glfwGetWindowContentScale). A scale change forces the resize branch below.
+  if (GLFWwindow* window = glfwGetCurrentContext()) {
+    float sx = 1.0f, sy = 1.0f;
+    glfwGetWindowContentScale(window, &sx, &sy);
+    const float scale = sx > 0.0f ? sx : 1.0f;
+    if (std::fabs(scale - m_ResolutionScale) > 0.001f) {
+      m_ResolutionScale = scale;
+      m_DisplayWidth = 0;
+    }
+  }
+
+  // 3. 检查尺寸变化
   uint32 newDispW = (uint32)viewportSize.x;
   uint32 newDispH = (uint32)viewportSize.y;
   if (newDispW > 0 && newDispH > 0 &&
@@ -344,7 +359,33 @@ void ViewportPanel::OnImGui() {
         (int)(mp.y - m_ViewportBounds[0].y));
   }
 
-  // 6. 绘制覆盖层
+  // 6. 选择工具：抗锯齿框选矩形 + 实时尺寸气泡
+  if (m_CurrentTool == ViewportTool::Select && m_Hovered &&
+      ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f) && !ImGuizmo::IsOver()) {
+    const ImVec2 a = ImGui::GetIO().MouseClickedPos[0];
+    const ImVec2 b = ImGui::GetIO().MousePos;
+    const ImVec2 lo(std::max(m_ViewportBounds[0].x, std::min(a.x, b.x)),
+                    std::max(m_ViewportBounds[0].y, std::min(a.y, b.y)));
+    const ImVec2 hi(std::min(m_ViewportBounds[1].x, std::max(a.x, b.x)),
+                    std::min(m_ViewportBounds[1].y, std::max(a.y, b.y)));
+    if (hi.x - lo.x > 1.0f && hi.y - lo.y > 1.0f) {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      dl->AddRectFilled(lo, hi, IM_COL32(90, 160, 240, 36), 3.0f);
+      dl->AddRect(lo, hi, IM_COL32(120, 180, 255, 235), 3.0f, 0, 1.5f);
+
+      char bubble[64];
+      std::snprintf(bubble, sizeof(bubble), "%.0f x %.0f px",
+                    hi.x - lo.x, hi.y - lo.y);
+      const ImVec2 text = ImGui::CalcTextSize(bubble);
+      const ImVec2 bp(b.x + 14.0f, b.y + 14.0f);
+      dl->AddRectFilled(ImVec2(bp.x - 6.0f, bp.y - 4.0f),
+                        ImVec2(bp.x + text.x + 6.0f, bp.y + text.y + 4.0f),
+                        IM_COL32(18, 20, 26, 220), 4.0f);
+      dl->AddText(bp, IM_COL32(232, 237, 247, 255), bubble);
+    }
+  }
+
+  // 7. 绘制覆盖层
   DrawGizmos();
   DrawOverlay();
   DrawViewportStats();
@@ -459,13 +500,26 @@ void ViewportPanel::HandleViewportContextMenu() {
 // "DC: m_GL?0u:0u" 恒 0；真实 DrawCalls 已由底栏 StatusBar 显示
 // （EngineEditor 每帧喂 ctx->GetAndResetDrawCallCount）。只显示真实量。
 void ViewportPanel::DrawViewportStats() {
-  ImVec2 pos(m_ViewportBounds[0].x + 10, m_ViewportBounds[1].y - 24);
+  char stats[96];
+  std::snprintf(stats, sizeof(stats), "FPS %.0f  |  %.1f ms",
+                ImGui::GetIO().Framerate,
+                ImGui::GetIO().DeltaTime * 1000.0f);
+  const ImVec2 text = ImGui::CalcTextSize(stats);
+  const ImVec2 pos(m_ViewportBounds[0].x + 10.0f,
+                   m_ViewportBounds[1].y - text.y - 14.0f);
   ImGui::SetCursorScreenPos(pos);
 
-  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 0.85f));
-  ImGui::Text("FPS: %.0f  |  Frame: %.1fms",
-              ImGui::GetIO().Framerate,
-              ImGui::GetIO().DeltaTime * 1000.0f);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.09f, 0.11f, 0.78f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 4));
+  if (ImGui::BeginChild("##VPStats", ImVec2(text.x + 18.0f, text.y + 10.0f),
+                        false, ImGuiWindowFlags_NoScrollbar)) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.72f, 0.76f, 0.82f, 0.95f));
+    ImGui::TextUnformatted(stats);
+    ImGui::PopStyleColor();
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar(2);
   ImGui::PopStyleColor();
 }
 

@@ -3,6 +3,8 @@
 #include "Engine/MemoryTracker.h"
 #include "Engine/Profiler.h"
 #include "Engine/Platform/PlatformUtils.h"
+#include "Engine/UIManager.h"
+#include "Engine/Core/EditorTheme.h"
 #include <algorithm>
 #include <sstream>
 #include <ctime>
@@ -955,13 +957,22 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "ui_scale <scale>",
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 2) {
-                out = "UI scale: 1.0 (use Ctrl+mouse wheel in ImGui)";
+                // UI-DPI-1: 报告实时 scale，而不是硬编码 1.0；路径与 ui_theme 一致（UIManager 单点）。
+                const float current = UIManager::GetScale();
+                out = "Current UI scale: " + std::to_string(current)
+                    + "\n  Usage: ui_scale <0.25 ~ 4.0> (Ctrl+mouse wheel in ImGui also applies)";
                 return;
             }
             float scale;
             if (SafeStof(args[1], scale) && scale > 0.25f && scale <= 4.0f) {
-                out = "^2UI scale set to^7 " + std::to_string(scale)
-                    + " ^3(NYI: ImGui global scale)^7";
+                // UI-DPI-1: 走 UIManager::SetScale 单点路径 —— 帧间重建图集 + 重缩放样式。
+                if (!UIManager::IsInitialized()) {
+                    out = "^3UI manager not initialized; scale not applied^7";
+                } else {
+                    UIManager::SetScale(scale);
+                    out = "^2UI scale set to^7 " + std::to_string(scale)
+                        + " ^3(applied next frame)^7";
+                }
             } else {
                 out = "^1Invalid scale:^7 '" + args[1] + "'. Use 0.25 ~ 4.0";
             }
@@ -974,21 +985,19 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "ui_theme [dark|light|classic]",
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 2) {
-                out = "Current theme: Dark\n"
-                      "  Options: dark, light, classic\n"
-                      "  (theme changes take effect immediately via ImGui::StyleColors*)";
+                const std::string current = UIManager::GetThemeNameString();
+                out = "Current theme: " + (current.empty() ? std::string("<unavailable>") : current) + "\n"
+                      "  Options: dark, light, classic";
                 return;
             }
-            std::string theme = ToLower(args[1]);
-            if (theme == "light") {
-                ImGui::StyleColorsLight();
-                out = "^2Theme changed to^7 'Light'";
-            } else if (theme == "classic") {
-                ImGui::StyleColorsClassic();
-                out = "^2Theme changed to^7 'Classic'";
+            // UI-THEME-1: 唯一入口 UIManager::SetThemeByName → ApplyThemeAndScale。
+            const std::string requested = ToLower(args[1]);
+            if (!UIManager::IsInitialized()) {
+                out = "^3UI manager not initialized; theme not applied^7";
+            } else if (UIManager::SetThemeByName(requested)) {
+                out = "^2Theme changed to^7 '" + requested + "'";
             } else {
-                ImGui::StyleColorsDark();
-                out = "^2Theme changed to^7 'Dark'";
+                out = "^1Unknown theme:^7 '" + args[1] + "'. Use dark, light or classic";
             }
         }
     });

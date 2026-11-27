@@ -18,6 +18,7 @@
 #include <Engine/Application.h>
 #include <Engine/Editor/EditorCamera.h>
 #include <Engine/Core/Content/AtomicFile.h>
+#include <Engine/Core/FileSystem.h>
 #include <Engine/Core/Content/RevisionStore.h>
 #include <Engine/Core/Content/SceneSerializerV1.h>
 #include <Engine/Core/Content/PrefabAsset.h>
@@ -787,6 +788,13 @@ bool EditorSession::OpenProjectInternal(const std::string& projectRoot,
                     "' rejected: " + DescribePathError(sceneRes));
     }
 
+    // Anchor the engine VFS base path at the project root. Presentation shaders
+    // are authored project-relative ("assets/shaders/..."), so resolving them
+    // against a foreign process CWD (e.g. the app's own bin directory) would
+    // fail every shader build and silently degrade the runtime. The rooted open
+    // is the one place where the project root is authoritative.
+    Engine::FileSystem::SetBasePath(root.Path());
+
     // M1-D：current 是唯一提交点。读取端只认 current，不扫描 revision 目录。
     Engine::Content::RevisionStore revisions;
     const auto revisionOpen = revisions.Open(root);
@@ -895,6 +903,180 @@ bool EditorSession::OpenProjectInternal(const std::string& projectRoot,
     Emit(EV_PROJECT_LOADED,
          "objects=" + std::to_string(m_EditScene->GetObjectCount()) +
          ";assets=" + std::to_string(static_cast<long long>(m_Reg.Count())));
+    return true;
+}
+
+bool EditorSession::ApplySceneProjection(const std::string& projectionJson,
+                                         uint64_t* appliedRevision,
+                                         uint64_t* projectionGeneration) {
+    if (IsPlaying()) return Fail("scene projection rejected: runtime is playing");
+    if (!m_EditScene) return Fail("scene projection rejected: no project loaded");
+    if (!appliedRevision || !projectionGeneration)
+        return Fail("scene projection rejected: missing output");
+
+    nlohmann::json envelope;
+    try {
+        envelope = nlohmann::json::parse(projectionJson);
+    } catch (const nlohmann::json::exception& ex) {
+        return Fail(std::string("scene projection json invalid: ") + ex.what());
+    }
+    if (!envelope.is_object() || envelope.value("format", std::string()) !=
+            "nova.scene-projection" || envelope.value("version", 0) != 1) {
+        return Fail("scene projection envelope invalid");
+    }
+    const std::string mode = envelope.value("mode", std::string());
+    const uint64_t baseRevision = envelope.value("baseRevision", uint64_t{0});
+    const uint64_t targetRevision = envelope.value("targetRevision", uint64_t{0});
+    const uint64_t generation = envelope.value("projectionGeneration", uint64_t{0});
+    if (targetRevision == 0 || generation == 0)
+        return Fail("scene projection revision/generation invalid");
+    if (generation < m_ProjectionGeneration)
+        return Fail("scene projection generation regressed");
+    if (mode == "patch" &&
+        (baseRevision != m_ProjectionRevision || targetRevision <= baseRevision))
+        return Fail("scene projection revision gap; full snapshot required");
+    if (mode == "patch" && generation != m_ProjectionGeneration)
+        return Fail("scene projection patch generation mismatch");
+
+    nlohmann::json snapshotJson;
+    if (mode == "full") {
+        if (!envelope.contains("entities") || !envelope["entities"].is_array())
+            return Fail("scene projection full snapshot missing entities");
+        snapshotJson = {
+            {"format", "engine.scene"},
+            {"version", 2},
+            {"entities", envelope["entities"]},
+        };
+    } else if (mode == "patch") {
+        snapshotJson = nlohmann::json::parse(
+            Engine::Content::SerializeSnapshot(
+                Engine::Content::CaptureSceneById(*m_EditScene, m_BindingsById))
+                .dump());
+        if (!snapshotJson.contains("entities") || !snapshotJson["entities"].is_array())
+            return Fail("scene projection current snapshot invalid");
+        auto& list = snapshotJson["entities"];
+        std::unordered_map<uint64_t, size_t> indexById;
+        for (size_t i = 0; i < list.size(); ++i)
+            indexById[list[i].value("id", uint64_t{0})] = i;
+        if (envelope.contains("deletedIds") && envelope["deletedIds"].is_array()) {
+            for (const auto& value : envelope["deletedIds"]) {
+                const uint64_t id = value.get<uint64_t>();
+                const auto it = indexById.find(id);
+                if (it == indexById.end()) continue;
+                list.erase(it->second);
+                indexById.clear();
+                for (size_t i = 0; i < list.size(); ++i)
+                    indexById[list[i].value("id", uint64_t{0})] = i;
+            }
+        }
+        if (envelope.contains("upserts") && envelope["upserts"].is_array()) {
+            for (const auto& entity : envelope["upserts"]) {
+                const uint64_t id = entity.value("id", uint64_t{0});
+                const auto it = indexById.find(id);
+                if (it == indexById.end()) {
+                    indexById[id] = list.size();
+                    list.push_back(entity);
+                } else {
+                    list[it->second] = entity;
+                }
+            }
+        }
+    } else {
+        return Fail("scene projection mode invalid");
+    }
+
+    // Resolve managed asset paths to the native registry's stable GUIDs. The
+    // projection never invents a GUID and never silently keeps an old texture.
+    const auto findGuidByPath = [this](const std::string& path)
+        -> Engine::ResourceGUID {
+        for (const auto& entry : m_Reg.GetAllEntries()) {
+            if (entry.path == path) return entry.guid;
+        }
+        return Engine::ResourceGUID::Null;
+    };
+    auto& entities = snapshotJson["entities"];
+    std::vector<std::pair<uint64_t, std::pair<bool, int32_t>>> spritePresentation;
+    for (auto& entity : entities) {
+        if (!entity.is_object()) continue;
+        const bool spriteVisible = entity.value("spriteVisible", true);
+        const int32_t spriteLayer = entity.value("spriteLayer", 1);
+        spritePresentation.emplace_back(
+            entity.value("id", uint64_t{0}),
+            std::make_pair(spriteVisible, spriteLayer));
+        entity.erase("spriteVisible");
+        entity.erase("spriteLayer");
+        if (entity.contains("spritePath") && entity["spritePath"].is_string()) {
+            const auto guid = findGuidByPath(entity["spritePath"].get<std::string>());
+            if (!guid.IsNull()) entity["sprite"] = guid.ToHex();
+            else entity.erase("sprite");
+        }
+        entity.erase("spritePath");
+        if (entity.contains("scriptPath") && entity["scriptPath"].is_string()) {
+            const auto guid = findGuidByPath(entity["scriptPath"].get<std::string>());
+            if (!guid.IsNull()) entity["script"] = guid.ToHex();
+            else entity.erase("script");
+        }
+        entity.erase("scriptPath");
+        if (entity.contains("components") && entity["components"].is_array()) {
+            for (auto& component : entity["components"]) {
+                if (!component.is_object() || !component.contains("data") ||
+                    !component["data"].is_object()) continue;
+                auto& data = component["data"];
+                if (component.value("type", std::string()) == "Mesh" &&
+                    data.contains("meshPath") && data["meshPath"].is_string()) {
+                    const auto guid = findGuidByPath(data["meshPath"].get<std::string>());
+                    if (!guid.IsNull()) data["meshGuid"] = guid.ToHex();
+                    else data.erase("meshGuid");
+                    data.erase("meshPath");
+                }
+            }
+        }
+    }
+
+    Engine::Content::SceneSnapshot snapshot;
+    std::string error;
+    if (!Engine::Content::DeserializeSnapshot(snapshotJson, snapshot, error))
+        return Fail("scene projection snapshot rejected: " + error);
+
+    auto candidate = std::make_shared<Engine::Scene>("NovaProjectedScene");
+    auto loaded = Engine::Content::InstantiateScene(
+        snapshot, *candidate, m_TexMgr, m_Reg,
+        [this](const std::string& stored) { return ResolveAssetPath(stored); });
+    if (!loaded.ok)
+        return Fail("scene projection instantiate failed: " +
+                    (!loaded.warnings.empty() ? loaded.warnings.front()
+                                              : "unknown error"));
+
+    for (const auto& [entityId, presentation] : spritePresentation) {
+        if (auto* object = candidate->FindByEntityId(entityId)) {
+            if (auto* sprite = object->GetComponent<Engine::SpriteComponent>()) {
+                sprite->SetVisible(presentation.first);
+                sprite->SetSortingLayer(presentation.second);
+            }
+        }
+    }
+
+    Engine::Scripting::GameplayAPI::Reset();
+    Engine::Scripting::ScriptAPI::Reset();
+    Engine::Scripting::GameplayAPI::SetScene(candidate.get());
+    m_EditScene = std::move(candidate);
+    m_Bindings = std::move(loaded.bindings);
+    m_BindingsById = std::move(loaded.bindingsById);
+    m_ProjectionRevision = targetRevision;
+    m_ProjectionGeneration = generation;
+    m_SceneHistory.clear();
+    m_SceneHistoryCursor = 0;
+    m_SavedSceneJson = Engine::Content::SerializeSnapshot(snapshot).dump(2);
+    m_HasSavedScene = true;
+    m_Dirty = false;
+    m_Warnings.clear();
+    for (const auto& warning : loaded.warnings) {
+        if (!m_Warnings.empty()) m_Warnings += "\n";
+        m_Warnings += warning;
+    }
+    *appliedRevision = m_ProjectionRevision;
+    *projectionGeneration = m_ProjectionGeneration;
+    PublishRuntimeState();
     return true;
 }
 
@@ -3618,6 +3800,161 @@ bool EditorSession::SetComponentProperty(int32_t entityIndex,
     return true;
 }
 
+int32_t EditorSession::GetComponentCountById(uint64 entityId) const {
+    if (!m_EditScene) return -1;
+    const Engine::GameObject* object = m_EditScene->FindByEntityId(entityId);
+    if (!object) return -1;
+    int32_t count = 0;
+    object->ForEachComponent([&count](const Engine::Component& component) {
+        if (component.GetComponentTypeName()) ++count;
+    });
+    return count;
+}
+
+bool EditorSession::GetComponentTypeAtById(uint64 entityId, int32_t compIndex,
+                                            std::string* out) const {
+    if (!out || !m_EditScene || compIndex < 0) return false;
+    const Engine::GameObject* object = m_EditScene->FindByEntityId(entityId);
+    if (!object) return false;
+    int32_t seen = 0;
+    bool found = false;
+    object->ForEachComponent([&](const Engine::Component& component) {
+        const char* type = component.GetComponentTypeName();
+        if (!type) return;
+        if (seen == compIndex) { *out = type; found = true; }
+        ++seen;
+    });
+    return found;
+}
+
+bool EditorSession::GetComponentPropertyById(uint64 entityId,
+                                              const std::string& typeName,
+                                              const std::string& propName,
+                                              std::string* out) const {
+    if (!out || !m_EditScene) return false;
+    Engine::GameObject* object = m_EditScene->FindByEntityId(entityId);
+    if (!object) return false;
+    Engine::Component* comp = object->GetComponentByName(typeName);
+    if (!comp) return false;
+    const int index = FindPropertyIndex(comp, propName);
+    if (index < 0) return false;
+    Engine::ComponentPropertyValue value;
+    if (!comp->GetPropertyValue(static_cast<size_t>(index), &value)) return false;
+    *out = ComponentValueToString(value);
+    return true;
+}
+
+bool EditorSession::SetComponentPropertyById(uint64 entityId,
+                                              const std::string& typeName,
+                                              const std::string& propName,
+                                              const std::string& valueStr) {
+    if (IsPlaying())
+        return Fail("set component ignored while playing (edit-state only)");
+    if (!m_EditScene) return Fail("set component: no project loaded");
+    Engine::GameObject* obj = m_EditScene->FindByEntityId(entityId);
+    if (!obj) return Fail("set component: entity not found");
+    auto* comp = obj->GetComponentByName(typeName);
+    if (!comp)
+        return Fail("set component: no component '" + typeName + "' on entity");
+    const int i = FindPropertyIndex(comp, propName);
+    if (i < 0) return Fail("set component: no property '" + propName + "'");
+    Engine::ComponentPropertyDesc d;
+    if (!comp->GetPropertyDesc(static_cast<size_t>(i), &d) || !d.editable)
+        return Fail("set component: property '" + propName + "' not editable");
+    Engine::ComponentPropertyValue v;
+    if (!ParseComponentValue(valueStr, d.type, &v))
+        return Fail("set component: bad value '" + valueStr + "' for '" + propName + "'");
+
+    bool isInstance = false;
+    uint64_t instanceRoot = 0;
+    uint64_t localId = 0;
+    Engine::PrefabInstanceMetadata instanceMeta;
+    Engine::Content::PrefabModel sourceModel;
+    if (m_EditScene->FindPrefabInstanceForEntity(entityId, &instanceRoot,
+                                                  &instanceMeta)) {
+        isInstance = true;
+        for (const auto& [local, scene] : instanceMeta.localToScene)
+            if (scene == entityId) { localId = local; break; }
+        if (localId == 0)
+            return Fail("set component: instance local id not mapped");
+        Engine::Content::PrefabOverrideFieldSpec fieldSpec;
+        if (!Engine::Content::ResolvePrefabOverrideField(typeName, propName,
+                                                          &fieldSpec))
+            return Fail("set component: field is not Override-capable: " +
+                        typeName + "." + propName);
+        std::string sourceError;
+        if (!LoadPrefabSourceForInstance(instanceMeta, &sourceModel,
+                                          &sourceError))
+            return Fail("set component: " + sourceError);
+    }
+
+    const bool autoTxn = !m_SceneTxnActive;
+    if (autoTxn && !BeginSceneEdit("set component by id")) return false;
+    Engine::ComponentPropertyValue oldValue;
+    const bool hasOld = comp->GetPropertyValue(static_cast<size_t>(i), &oldValue);
+    if (!comp->SetPropertyValue(static_cast<size_t>(i), v)) {
+        if (autoTxn) CancelSceneEdit();
+        return Fail("set component: write failed for '" + propName + "'");
+    }
+
+    if (isInstance) {
+        nlohmann::json value;
+        switch (v.type) {
+        case Engine::ComponentValueType::Bool: value = v.boolValue; break;
+        case Engine::ComponentValueType::Int: value = v.intValue; break;
+        case Engine::ComponentValueType::Float: value = v.floatValue; break;
+        case Engine::ComponentValueType::String: value = v.stringValue; break;
+        }
+        Engine::Content::PrefabOverrideRecord record;
+        record.localId = localId;
+        record.component = typeName;
+        record.field = propName;
+        record.value = std::move(value);
+        std::string overrideError;
+        if (!Engine::Content::AddOrUpdatePrefabOverride(
+                sourceModel, &instanceMeta.overrides, record, &overrideError)) {
+            if (hasOld) comp->SetPropertyValue(static_cast<size_t>(i), oldValue);
+            if (autoTxn) CancelSceneEdit();
+            return Fail("set component: override tracking failed: " +
+                        overrideError);
+        }
+        instanceMeta.syncState = instanceMeta.overrides.empty()
+            ? Engine::Content::PrefabSyncState::Clean
+            : Engine::Content::PrefabSyncState::Overrides;
+        std::string metadataError;
+        if (!m_EditScene->SetPrefabInstanceMetadata(
+                instanceRoot, instanceMeta, &metadataError)) {
+            if (hasOld) comp->SetPropertyValue(static_cast<size_t>(i), oldValue);
+            if (autoTxn) CancelSceneEdit();
+            return Fail("set component: metadata update failed: " + metadataError);
+        }
+    }
+
+    MarkDirty();
+    if (autoTxn && !CommitSceneEdit()) return false;
+    Emit(EV_COMPONENT_CHANGED,
+         "id=" + std::to_string(entityId) + ";type=" + typeName +
+         ";action=set");
+    return true;
+}
+
+bool EditorSession::MoveEntitySibling(uint64 entityId, int32 siblingIndex) {
+    if (!m_EditScene || IsPlaying())
+        return Fail("move sibling: edit scene unavailable");
+    const bool autoTxn = !m_SceneTxnActive;
+    if (autoTxn && !BeginSceneEdit("move sibling")) return false;
+    std::string error;
+    if (!m_EditScene->SetEntitySiblingIndex(entityId, siblingIndex, &error)) {
+        if (autoTxn) CancelSceneEdit();
+        return Fail("move sibling: " + error);
+    }
+    RealignBindings();
+    MarkDirty();
+    if (autoTxn && !CommitSceneEdit()) return false;
+    Emit(EV_ENTITY_MOVED, "id=" + std::to_string(entityId) + ";sibling=" +
+                              std::to_string(siblingIndex));
+    return true;
+}
 bool EditorSession::GetAssetGuid(int32_t index, std::string* out) const {
 
     Engine::Content::AssetEntry e;

@@ -410,10 +410,19 @@ namespace Engine { namespace Rendering {
 
     // ── Execute 单线程 ──
 
+    void RenderGraph::SetSurfaceIdentity(uint64_t surfaceGeneration, uintptr_t fbo) {
+        if (surfaceGeneration == m_SurfaceGeneration && fbo == m_RenderTargetFbo) return;
+        m_SurfaceGeneration = surfaceGeneration;
+        m_RenderTargetFbo = fbo;
+        m_LastRetirementTicket = GraphRetirementTicket{
+            m_ExecutionId, surfaceGeneration, fbo, false};
+    }
     bool RenderGraph::Execute(RHI::IRHIDevice& device,
                                RHI::IRHICommandQueue& queue)
     {
         if (!m_Compiled) { s_Log.Error("RenderGraph::Execute: not compiled"); return false; }
+        m_LastRetirementTicket = GraphRetirementTicket{
+            m_ExecutionId + 1, m_SurfaceGeneration, m_RenderTargetFbo, false};
 
         auto cmdList = device.CreateCommandList(RHI::CommandListType::Direct);
         if (!cmdList) { s_Log.Error("RenderGraph::Execute: failed to create command list"); return false; }
@@ -457,6 +466,9 @@ namespace Engine { namespace Rendering {
 
         RHI::IRHICommandList* submitLists[] = { cmdList.get() };
         queue.ExecuteCommandLists(1, submitLists);
+        ++m_ExecutionId;
+        m_LastRetirementTicket = GraphRetirementTicket{
+            m_ExecutionId, m_SurfaceGeneration, m_RenderTargetFbo, true};
         return true;
     }
 
@@ -467,6 +479,8 @@ namespace Engine { namespace Rendering {
                                        JobSystem& js)
     {
         if (!m_Compiled) { s_Log.Error("RenderGraph::ExecuteParallel: not compiled"); return false; }
+        m_LastRetirementTicket = GraphRetirementTicket{
+            m_ExecutionId + 1, m_SurfaceGeneration, m_RenderTargetFbo, false};
 
         bool hasScenePass = false;
         for (auto& p : m_Passes)
@@ -515,6 +529,9 @@ namespace Engine { namespace Rendering {
                     queue.ExecuteCommandLists(1, submitLists);
                 }
             }
+            ++m_ExecutionId;
+            m_LastRetirementTicket = GraphRetirementTicket{
+                m_ExecutionId, m_SurfaceGeneration, m_RenderTargetFbo, true};
             return true;
         }
 
@@ -587,6 +604,9 @@ namespace Engine { namespace Rendering {
             RHI::IRHICommandList* list = slice.cmdList.get();
             queue.ExecuteCommandLists(1, &list);
         }
+        ++m_ExecutionId;
+        m_LastRetirementTicket = GraphRetirementTicket{
+            m_ExecutionId, m_SurfaceGeneration, m_RenderTargetFbo, true};
         return true;
     }
 

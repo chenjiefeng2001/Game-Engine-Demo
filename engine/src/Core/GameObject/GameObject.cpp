@@ -5,6 +5,7 @@
 #include "Engine/Core/RHI/IRenderQueue.h"
 #include "Engine/Core/Renderer/SpriteBatch.h"
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace Engine {
@@ -130,7 +131,23 @@ namespace Engine {
         m_Children.push_back(std::move(child));
     }
 
-    bool GameObject::RemoveChild(GameObject* child) {
+    bool GameObject::MoveChildToIndex(GameObject* child, size_t index) {
+    if (!child) return false;
+    const size_t count = m_Children.size();
+    auto it = std::find_if(m_Children.begin(), m_Children.end(),
+                           [child](const std::shared_ptr<GameObject>& item) {
+                               return item.get() == child;
+                           });
+    if (it == m_Children.end()) return false;
+    if (index > count) index = count;
+    if (index > 0 && index >= count) index = count - 1;
+    auto owned = *it;
+    m_Children.erase(it);
+    if (index > m_Children.size()) index = m_Children.size();
+    m_Children.insert(m_Children.begin() + static_cast<std::ptrdiff_t>(index), owned);
+    return true;
+}
+bool GameObject::RemoveChild(GameObject* child) {
         if (!child) return false;
 
         auto it = std::find_if(m_Children.begin(), m_Children.end(),

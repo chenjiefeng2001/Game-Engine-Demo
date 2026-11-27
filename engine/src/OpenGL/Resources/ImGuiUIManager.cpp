@@ -11,15 +11,163 @@
 
 #include "Engine/Core/Log.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+
 namespace {
     Engine::Logger s_Log("ImGuiUIManager");
-    
+
     // 供 Renderer_RenderWindow 回调使用的 GladGLContext 指针
     // 在 Init() 中设置，用于子视口渲染时访问 OpenGL 函数
     GladGLContext* s_ViewportGL = nullptr;
-}
-#include <cstdio>
-#include <cmath>
+
+    // ── UI-THEME-1：8px 基准网格（逻辑像素，未经缩放） ──
+    constexpr float kWindowPadding  = 8.0f;
+    constexpr float kFramePaddingX  = 8.0f;
+    constexpr float kFramePaddingY  = 4.0f;
+    constexpr float kItemSpacingX   = 8.0f;
+    constexpr float kItemSpacingY   = 4.0f;
+    constexpr float kItemInner      = 4.0f;
+    constexpr float kIndentSpacing  = 16.0f;
+    constexpr float kScrollbarSize  = 14.0f;
+    constexpr float kGrabMinSize    = 12.0f;
+    constexpr float kWindowRounding = 4.0f;
+    constexpr float kChildRounding  = 4.0f;
+    constexpr float kFrameRounding  = 3.0f;
+    constexpr float kPopupRounding  = 4.0f;
+    constexpr float kScrollRounding = 4.0f;
+    constexpr float kGrabRounding   = 3.0f;
+    constexpr float kTabRounding    = 4.0f;
+
+    struct ColorToken {
+        ImGuiCol index;
+        ImVec4   value;
+    };
+
+    // ── UI-THEME-1：暗色引擎令牌 ──
+    const ColorToken kDarkTokens[] = {
+        {ImGuiCol_Text,                  ImVec4(0.90f, 0.90f, 0.90f, 1.00f)},
+        {ImGuiCol_TextDisabled,          ImVec4(0.50f, 0.50f, 0.50f, 1.00f)},
+        {ImGuiCol_WindowBg,              ImVec4(0.12f, 0.12f, 0.14f, 1.00f)},
+        {ImGuiCol_ChildBg,               ImVec4(0.10f, 0.10f, 0.12f, 1.00f)},
+        {ImGuiCol_PopupBg,               ImVec4(0.08f, 0.08f, 0.10f, 0.94f)},
+        {ImGuiCol_Border,                ImVec4(0.25f, 0.25f, 0.28f, 0.50f)},
+        {ImGuiCol_FrameBg,               ImVec4(0.16f, 0.16f, 0.18f, 1.00f)},
+        {ImGuiCol_FrameBgHovered,        ImVec4(0.22f, 0.22f, 0.25f, 1.00f)},
+        {ImGuiCol_FrameBgActive,         ImVec4(0.28f, 0.28f, 0.32f, 1.00f)},
+        {ImGuiCol_TitleBg,               ImVec4(0.08f, 0.08f, 0.10f, 1.00f)},
+        {ImGuiCol_TitleBgActive,         ImVec4(0.12f, 0.12f, 0.14f, 1.00f)},
+        {ImGuiCol_TitleBgCollapsed,      ImVec4(0.08f, 0.08f, 0.10f, 0.75f)},
+        {ImGuiCol_MenuBarBg,             ImVec4(0.10f, 0.10f, 0.12f, 1.00f)},
+        {ImGuiCol_ScrollbarBg,           ImVec4(0.10f, 0.10f, 0.12f, 1.00f)},
+        {ImGuiCol_ScrollbarGrab,         ImVec4(0.30f, 0.30f, 0.34f, 1.00f)},
+        {ImGuiCol_ScrollbarGrabHovered,  ImVec4(0.40f, 0.40f, 0.45f, 1.00f)},
+        {ImGuiCol_ScrollbarGrabActive,   ImVec4(0.50f, 0.50f, 0.57f, 1.00f)},
+        {ImGuiCol_CheckMark,             ImVec4(0.90f, 0.70f, 0.10f, 1.00f)},
+        {ImGuiCol_SliderGrab,            ImVec4(0.90f, 0.70f, 0.10f, 1.00f)},
+        {ImGuiCol_SliderGrabActive,      ImVec4(1.00f, 0.80f, 0.20f, 1.00f)},
+        {ImGuiCol_Button,                ImVec4(0.20f, 0.20f, 0.22f, 1.00f)},
+        {ImGuiCol_ButtonHovered,         ImVec4(0.30f, 0.30f, 0.35f, 1.00f)},
+        {ImGuiCol_ButtonActive,          ImVec4(0.40f, 0.40f, 0.45f, 1.00f)},
+        {ImGuiCol_Header,                ImVec4(0.20f, 0.20f, 0.25f, 1.00f)},
+        {ImGuiCol_HeaderHovered,         ImVec4(0.30f, 0.30f, 0.38f, 1.00f)},
+        {ImGuiCol_HeaderActive,          ImVec4(0.35f, 0.35f, 0.45f, 1.00f)},
+        {ImGuiCol_Separator,             ImVec4(0.25f, 0.25f, 0.28f, 1.00f)},
+        {ImGuiCol_SeparatorHovered,      ImVec4(0.35f, 0.35f, 0.40f, 1.00f)},
+        {ImGuiCol_SeparatorActive,       ImVec4(0.45f, 0.45f, 0.50f, 1.00f)},
+        {ImGuiCol_ResizeGrip,            ImVec4(0.30f, 0.30f, 0.34f, 1.00f)},
+        {ImGuiCol_ResizeGripHovered,     ImVec4(0.40f, 0.40f, 0.45f, 1.00f)},
+        {ImGuiCol_ResizeGripActive,      ImVec4(0.50f, 0.50f, 0.57f, 1.00f)},
+        {ImGuiCol_Tab,                   ImVec4(0.14f, 0.14f, 0.16f, 1.00f)},
+        {ImGuiCol_TabHovered,            ImVec4(0.28f, 0.28f, 0.32f, 1.00f)},
+        {ImGuiCol_TabSelected,           ImVec4(0.20f, 0.22f, 0.28f, 1.00f)},
+        {ImGuiCol_TabDimmed,             ImVec4(0.10f, 0.10f, 0.12f, 1.00f)},
+        {ImGuiCol_TabDimmedSelected,     ImVec4(0.14f, 0.14f, 0.18f, 1.00f)},
+        {ImGuiCol_DockingPreview,        ImVec4(0.30f, 0.40f, 0.60f, 0.70f)},
+        {ImGuiCol_DockingEmptyBg,        ImVec4(0.12f, 0.12f, 0.14f, 1.00f)},
+        {ImGuiCol_PlotLines,             ImVec4(0.60f, 0.60f, 0.70f, 1.00f)},
+        {ImGuiCol_PlotLinesHovered,      ImVec4(1.00f, 0.70f, 0.10f, 1.00f)},
+        {ImGuiCol_PlotHistogram,         ImVec4(0.90f, 0.70f, 0.10f, 1.00f)},
+        {ImGuiCol_PlotHistogramHovered,  ImVec4(1.00f, 0.80f, 0.20f, 1.00f)},
+        {ImGuiCol_TableHeaderBg,         ImVec4(0.16f, 0.16f, 0.18f, 1.00f)},
+        {ImGuiCol_TableBorderStrong,     ImVec4(0.25f, 0.25f, 0.28f, 1.00f)},
+        {ImGuiCol_TableBorderLight,      ImVec4(0.20f, 0.20f, 0.22f, 1.00f)},
+        {ImGuiCol_TableRowBg,            ImVec4(0.00f, 0.00f, 0.00f, 0.00f)},
+        {ImGuiCol_TableRowBgAlt,         ImVec4(1.00f, 1.00f, 1.00f, 0.03f)},
+        {ImGuiCol_TextSelectedBg,        ImVec4(0.30f, 0.40f, 0.60f, 0.50f)},
+        {ImGuiCol_DragDropTarget,        ImVec4(1.00f, 1.00f, 0.00f, 0.90f)},
+        {ImGuiCol_NavCursor,             ImVec4(0.45f, 0.55f, 0.80f, 0.80f)},
+        {ImGuiCol_NavWindowingHighlight, ImVec4(1.00f, 1.00f, 1.00f, 0.70f)},
+        {ImGuiCol_NavWindowingDimBg,     ImVec4(0.80f, 0.80f, 0.80f, 0.20f)},
+        {ImGuiCol_ModalWindowDimBg,      ImVec4(0.80f, 0.80f, 0.80f, 0.35f)},
+    };
+
+    // ── UI-THEME-1：亮色引擎令牌（与暗色同一套语义，仅明度反转） ──
+    const ColorToken kLightTokens[] = {
+        {ImGuiCol_Text,                  ImVec4(0.10f, 0.11f, 0.13f, 1.00f)},
+        {ImGuiCol_TextDisabled,          ImVec4(0.55f, 0.57f, 0.60f, 1.00f)},
+        {ImGuiCol_WindowBg,              ImVec4(0.94f, 0.95f, 0.96f, 1.00f)},
+        {ImGuiCol_ChildBg,               ImVec4(0.98f, 0.98f, 0.99f, 1.00f)},
+        {ImGuiCol_PopupBg,               ImVec4(1.00f, 1.00f, 1.00f, 0.98f)},
+        {ImGuiCol_Border,                ImVec4(0.72f, 0.74f, 0.78f, 0.60f)},
+        {ImGuiCol_FrameBg,               ImVec4(1.00f, 1.00f, 1.00f, 1.00f)},
+        {ImGuiCol_FrameBgHovered,        ImVec4(0.86f, 0.90f, 0.96f, 1.00f)},
+        {ImGuiCol_FrameBgActive,         ImVec4(0.80f, 0.86f, 0.95f, 1.00f)},
+        {ImGuiCol_TitleBg,               ImVec4(0.88f, 0.90f, 0.93f, 1.00f)},
+        {ImGuiCol_TitleBgActive,         ImVec4(0.82f, 0.85f, 0.89f, 1.00f)},
+        {ImGuiCol_TitleBgCollapsed,      ImVec4(0.95f, 0.96f, 0.97f, 0.75f)},
+        {ImGuiCol_MenuBarBg,             ImVec4(0.90f, 0.91f, 0.93f, 1.00f)},
+        {ImGuiCol_ScrollbarBg,           ImVec4(0.95f, 0.96f, 0.97f, 1.00f)},
+        {ImGuiCol_ScrollbarGrab,         ImVec4(0.72f, 0.74f, 0.78f, 1.00f)},
+        {ImGuiCol_ScrollbarGrabHovered,  ImVec4(0.62f, 0.65f, 0.70f, 1.00f)},
+        {ImGuiCol_ScrollbarGrabActive,   ImVec4(0.52f, 0.56f, 0.62f, 1.00f)},
+        {ImGuiCol_CheckMark,             ImVec4(0.18f, 0.46f, 0.90f, 1.00f)},
+        {ImGuiCol_SliderGrab,            ImVec4(0.18f, 0.46f, 0.90f, 0.85f)},
+        {ImGuiCol_SliderGrabActive,      ImVec4(0.12f, 0.36f, 0.76f, 1.00f)},
+        {ImGuiCol_Button,                ImVec4(0.88f, 0.91f, 0.95f, 1.00f)},
+        {ImGuiCol_ButtonHovered,         ImVec4(0.80f, 0.86f, 0.94f, 1.00f)},
+        {ImGuiCol_ButtonActive,          ImVec4(0.72f, 0.80f, 0.92f, 1.00f)},
+        {ImGuiCol_Header,                ImVec4(0.80f, 0.87f, 0.97f, 1.00f)},
+        {ImGuiCol_HeaderHovered,         ImVec4(0.72f, 0.82f, 0.96f, 1.00f)},
+        {ImGuiCol_HeaderActive,          ImVec4(0.64f, 0.77f, 0.95f, 1.00f)},
+        {ImGuiCol_Separator,             ImVec4(0.70f, 0.72f, 0.76f, 1.00f)},
+        {ImGuiCol_SeparatorHovered,      ImVec4(0.55f, 0.62f, 0.74f, 1.00f)},
+        {ImGuiCol_SeparatorActive,       ImVec4(0.40f, 0.50f, 0.66f, 1.00f)},
+        {ImGuiCol_ResizeGrip,            ImVec4(0.60f, 0.64f, 0.70f, 0.60f)},
+        {ImGuiCol_ResizeGripHovered,     ImVec4(0.45f, 0.55f, 0.70f, 0.80f)},
+        {ImGuiCol_ResizeGripActive,      ImVec4(0.30f, 0.45f, 0.65f, 1.00f)},
+        {ImGuiCol_Tab,                   ImVec4(0.88f, 0.90f, 0.93f, 1.00f)},
+        {ImGuiCol_TabHovered,            ImVec4(0.78f, 0.85f, 0.95f, 1.00f)},
+        {ImGuiCol_TabSelected,           ImVec4(0.72f, 0.82f, 0.95f, 1.00f)},
+        {ImGuiCol_TabDimmed,             ImVec4(0.92f, 0.93f, 0.95f, 1.00f)},
+        {ImGuiCol_TabDimmedSelected,     ImVec4(0.84f, 0.89f, 0.96f, 1.00f)},
+        {ImGuiCol_DockingPreview,        ImVec4(0.18f, 0.46f, 0.90f, 0.60f)},
+        {ImGuiCol_DockingEmptyBg,        ImVec4(0.90f, 0.91f, 0.93f, 1.00f)},
+        {ImGuiCol_PlotLines,             ImVec4(0.35f, 0.38f, 0.44f, 1.00f)},
+        {ImGuiCol_PlotLinesHovered,      ImVec4(0.90f, 0.45f, 0.15f, 1.00f)},
+        {ImGuiCol_PlotHistogram,         ImVec4(0.18f, 0.46f, 0.90f, 0.85f)},
+        {ImGuiCol_PlotHistogramHovered,  ImVec4(0.12f, 0.36f, 0.76f, 1.00f)},
+        {ImGuiCol_TableHeaderBg,         ImVec4(0.86f, 0.88f, 0.91f, 1.00f)},
+        {ImGuiCol_TableBorderStrong,     ImVec4(0.66f, 0.69f, 0.74f, 1.00f)},
+        {ImGuiCol_TableBorderLight,      ImVec4(0.78f, 0.80f, 0.84f, 1.00f)},
+        {ImGuiCol_TableRowBg,            ImVec4(0.00f, 0.00f, 0.00f, 0.00f)},
+        {ImGuiCol_TableRowBgAlt,         ImVec4(0.00f, 0.00f, 0.00f, 0.04f)},
+        {ImGuiCol_TextSelectedBg,        ImVec4(0.18f, 0.46f, 0.90f, 0.35f)},
+        {ImGuiCol_DragDropTarget,        ImVec4(0.18f, 0.46f, 0.90f, 0.95f)},
+        {ImGuiCol_NavCursor,             ImVec4(0.18f, 0.46f, 0.90f, 0.80f)},
+        {ImGuiCol_NavWindowingHighlight, ImVec4(0.40f, 0.42f, 0.46f, 0.70f)},
+        {ImGuiCol_NavWindowingDimBg,     ImVec4(0.30f, 0.32f, 0.36f, 0.20f)},
+        {ImGuiCol_ModalWindowDimBg,      ImVec4(0.30f, 0.32f, 0.36f, 0.35f)},
+    };
+
+    // 记录 Init 时的默认样式：每次应用主题都从该基线重建，
+    // 避免 ScaleAllSizes 在多尺度之间反复调用造成尺寸复合放大（UI-THEME-1 修复点）。
+    ImGuiStyle s_BaseStyle;
+    bool s_BaseStyleCaptured = false;
+} // namespace
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -58,7 +206,6 @@ namespace Engine {
             s_Log.Error("Invalid window handle");
             return false;
         }
-        (void)apiContext;
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -67,14 +214,34 @@ namespace Engine {
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 
-        ApplyEngineStyle(1.0f);
+        // ── UI-DPI-1：启动即按显示器内容缩放确定逻辑像素比例 ──
+        // 之后由 GLFW 内容缩放回调驱动 UIManager::SetScale，二者同一路径。
+        float scaleX = 1.0f, scaleY = 1.0f;
+        glfwGetWindowContentScale(window, &scaleX, &scaleY);
+        float startScale = (scaleX > 0.0f) ? scaleX : ((scaleY > 0.0f) ? scaleY : 1.0f);
+        m_Scale = std::clamp(startScale, 0.5f, 3.0f);
+        m_FontSize = std::roundf(16.0f * m_Scale);
+
+        // ── UI-INI-1：把 imgui.ini 锁定为绝对路径，消除 CWD 漂移 ──
+        m_IniPath = ResolveIniPath();
+        if (!m_IniPath.empty()) {
+            io.IniFilename = m_IniPath.c_str();
+            s_Log.Info("imgui.ini locked to {}", m_IniPath);
+        } else {
+            io.IniFilename = nullptr;
+            s_Log.Warn("imgui.ini path could not be resolved; layout persistence disabled");
+        }
+
+        s_BaseStyle = ImGui::GetStyle();
+        s_BaseStyleCaptured = true;
+        ApplyThemeAndScale(m_Theme, m_Scale);
 
         ImGui_ImplGlfw_InitForOpenGL(window, true);
         ImGui_ImplOpenGL3_Init("#version 460");
 
         // ── 自定义 Viewport 渲染回调 ──
         // 替换默认的 Renderer_RenderWindow，确保每个子视口在渲染前都重置 2D 状态。
-        // 默认回调 (imgui_impl_opengl3.cpp:1119) 只做 glClear(GL_COLOR_BUFFER_BIT)，
+        // 默认回调 (imgui_impl_opengl3.cpp) 只做 glClear(GL_COLOR_BUFFER_BIT)，
         // 不清除深度缓冲、不禁用深度测试。如果子视口的上下文被 3D 状态污染，
         // UI 将被深度剔除而消失。
         if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
@@ -105,15 +272,12 @@ namespace Engine {
 
                 ImGui_ImplOpenGL3_RenderDrawData(viewport->DrawData);
             };
-
-            ImGui::GetStyle().WindowRounding = 0.0f;
-            ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = 1.0f;
         }
 
-        LoadFont(nullptr, 16.0f);
+        LoadFont(nullptr, m_FontSize);
 
         m_Initialized = true;
-        s_Log.Info("Dear ImGui initialized");
+        s_Log.Info("Dear ImGui initialized (theme: {}, scale: {})", GetThemeName(), m_Scale);
         return true;
     }
 
@@ -142,18 +306,23 @@ namespace Engine {
         if (!m_Initialized) return;
         if (!ImGui::GetCurrentContext()) return;
 
-        if (m_PendingScale > 0.0f) {
-            float pending = m_PendingScale;
+        // 帧间统一应用挂起的状态（主题 / 缩放），二者共用同一刷新路径。
+        if (m_PendingTheme >= 0 || m_PendingScale > 0.0f) {
+            EditorThemeId theme = (m_PendingTheme >= 0) ? static_cast<EditorThemeId>(m_PendingTheme) : m_Theme;
+            float scale = (m_PendingScale > 0.0f) ? m_PendingScale : m_Scale;
+            m_PendingTheme = -1;
             m_PendingScale = -1.0f;
+
             // UI 层级审计修复（GP-DX-011）：运行期缩放此前是静默 no-op ——
             // LoadFont 在 m_CjkFontAttempted 置位后直接短路，样式也未重缩放，
             // 日志却照常打印 "Scale set to ..."（假成功，GP-DX-007 同构）。
             // 现改为：帧间（NewFrame 前）重建图集 + 同步重缩放主题尺寸。
-            ApplyEngineStyle(pending);
-            const float newSize = std::roundf(16.0f * pending);
+            ApplyThemeAndScale(theme, scale);
+            const float newSize = std::roundf(16.0f * scale);
             RebuildFontAtlas(newSize);
             m_FontSize = newSize;
-            s_Log.Info("Scale set to {} (font: {}px)", pending, newSize);
+            s_Log.Info("UI state applied (theme: {}, scale: {}, font: {}px)",
+                       EditorThemeName(theme), scale, newSize);
         }
 
         ImGui_ImplOpenGL3_NewFrame();
@@ -210,13 +379,100 @@ namespace Engine {
     void ImGuiUIManager::SetScale(float scale) {
         if (scale < 0.5f) scale = 0.5f;
         if (scale > 3.0f) scale = 3.0f;
+        if (std::abs(scale - m_Scale) < 0.0001f && m_Initialized && m_PendingScale <= 0.0f) {
+            return; // 无变化，避免每帧重建图集
+        }
         m_Scale = scale;
 
         if (m_Initialized) {
             m_PendingScale = scale;
         } else {
-            ApplyEngineStyle(scale);
+            ApplyThemeAndScale(m_Theme, scale);
         }
+    }
+
+    // ============================================================
+    // 主题（UI-THEME-1）
+    // ============================================================
+
+    void ImGuiUIManager::SetTheme(EditorThemeId id) {
+        if (m_Theme == id && m_PendingTheme < 0) return;
+        m_Theme = id;
+
+        if (m_Initialized) {
+            m_PendingTheme = static_cast<int>(id);
+        } else {
+            ApplyThemeAndScale(id, m_Scale);
+        }
+    }
+
+    bool ImGuiUIManager::SetThemeByName(const std::string& name) {
+        EditorThemeId theme;
+        if (!ParseEditorThemeId(name, theme)) {
+            s_Log.Warn("Unknown UI theme {}", name);
+            return false;
+        }
+        SetTheme(theme);
+        return true;
+    }
+
+    void ImGuiUIManager::ApplyEngineStyle(float scale) {
+        ApplyThemeAndScale(m_Theme, scale);
+    }
+
+    void ImGuiUIManager::ApplyThemeAndScale(EditorThemeId theme, float scale) {
+        ImGuiStyle& style = ImGui::GetStyle();
+
+        // UI-THEME-1: rebuild from the captured baseline so repeated
+        // ApplyThemeAndScale calls (theme switch + DPI change) never compound
+        // ScaleAllSizes() on top of an already scaled style.
+        if (s_BaseStyleCaptured) {
+            style = s_BaseStyle;
+        }
+        ImVec4* colors = style.Colors;
+
+        // Palette source: the theme's own complete palette first, then engine
+        // tokens override the editor-specific entries. StyleColors*() only
+        // writes style.Colors[] (no size fields), so dimensions below stay
+        // authoritative and are applied after this switch.
+        switch (theme) {
+            case EditorThemeId::Light:   ImGui::StyleColorsLight(&style);   break;
+            case EditorThemeId::Classic: ImGui::StyleColorsClassic(&style); break;
+            case EditorThemeId::Dark:
+            default:                     ImGui::StyleColorsDark(&style);    break;
+        }
+        colors = style.Colors;
+
+        if (theme == EditorThemeId::Dark) {
+            for (const auto& token : kDarkTokens) colors[token.index] = token.value;
+        } else if (theme == EditorThemeId::Light) {
+            for (const auto& token : kLightTokens) colors[token.index] = token.value;
+        }
+        // Classic：保留 ImGui 官方经典色，仅共享尺寸令牌（下同）。
+
+        // ── 8px 基准网格（逻辑像素，再统一按 scale 放大） ──
+        style.WindowPadding         = ImVec2(kWindowPadding, kWindowPadding);
+        style.FramePadding          = ImVec2(kFramePaddingX, kFramePaddingY);
+        style.ItemSpacing           = ImVec2(kItemSpacingX, kItemSpacingY);
+        style.ItemInnerSpacing      = ImVec2(kItemInner, kItemInner);
+        style.IndentSpacing         = kIndentSpacing;
+        style.ScrollbarSize         = kScrollbarSize;
+        style.GrabMinSize           = kGrabMinSize;
+        style.WindowRounding        = kWindowRounding;
+        style.ChildRounding         = kChildRounding;
+        style.FrameRounding         = kFrameRounding;
+        style.PopupRounding         = kPopupRounding;
+        style.ScrollbarRounding     = kScrollRounding;
+        style.GrabRounding          = kGrabRounding;
+        style.TabRounding           = kTabRounding;
+        style.WindowTitleAlign      = ImVec2(0.02f, 0.50f);
+
+        // 多视口：平台窗口不应有圆角（否则出现透明角/内容越界）。
+        if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+            style.WindowRounding = 0.0f;
+        }
+
+        style.ScaleAllSizes(scale);
     }
 
     // ============================================================
@@ -359,88 +615,51 @@ namespace Engine {
     }
 
     // ============================================================
-    // 引擎暗色主题
+    // 布局持久化路径（UI-INI-1）
     // ============================================================
 
-    void ImGuiUIManager::ApplyEngineStyle(float scale) {
-        ImGuiStyle& style = ImGui::GetStyle();
-        ImVec4* colors = style.Colors;
+    std::string ImGuiUIManager::ResolveIniPath() {
+        namespace fs = std::filesystem;
+        std::error_code ec;
 
-        colors[ImGuiCol_Text]                   = ImVec4(0.90f, 0.90f, 0.90f, 1.00f);
-        colors[ImGuiCol_TextDisabled]           = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
-        colors[ImGuiCol_WindowBg]               = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
-        colors[ImGuiCol_ChildBg]                = ImVec4(0.10f, 0.10f, 0.12f, 1.00f);
-        colors[ImGuiCol_PopupBg]                = ImVec4(0.08f, 0.08f, 0.10f, 0.94f);
-        colors[ImGuiCol_Border]                 = ImVec4(0.25f, 0.25f, 0.28f, 0.50f);
-        colors[ImGuiCol_BorderShadow]           = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-        colors[ImGuiCol_FrameBg]                = ImVec4(0.16f, 0.16f, 0.18f, 1.00f);
-        colors[ImGuiCol_FrameBgHovered]         = ImVec4(0.22f, 0.22f, 0.25f, 1.00f);
-        colors[ImGuiCol_FrameBgActive]          = ImVec4(0.28f, 0.28f, 0.32f, 1.00f);
-        colors[ImGuiCol_TitleBg]                = ImVec4(0.08f, 0.08f, 0.10f, 1.00f);
-        colors[ImGuiCol_TitleBgActive]          = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
-        colors[ImGuiCol_TitleBgCollapsed]       = ImVec4(0.08f, 0.08f, 0.10f, 0.75f);
-        colors[ImGuiCol_MenuBarBg]              = ImVec4(0.10f, 0.10f, 0.12f, 1.00f);
-        colors[ImGuiCol_ScrollbarBg]            = ImVec4(0.10f, 0.10f, 0.12f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrab]          = ImVec4(0.30f, 0.30f, 0.34f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabHovered]   = ImVec4(0.40f, 0.40f, 0.45f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabActive]    = ImVec4(0.50f, 0.50f, 0.57f, 1.00f);
-        colors[ImGuiCol_CheckMark]              = ImVec4(0.90f, 0.70f, 0.10f, 1.00f);
-        colors[ImGuiCol_SliderGrab]             = ImVec4(0.90f, 0.70f, 0.10f, 1.00f);
-        colors[ImGuiCol_SliderGrabActive]       = ImVec4(1.00f, 0.80f, 0.20f, 1.00f);
-        colors[ImGuiCol_Button]                 = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-        colors[ImGuiCol_ButtonHovered]          = ImVec4(0.30f, 0.30f, 0.35f, 1.00f);
-        colors[ImGuiCol_ButtonActive]           = ImVec4(0.40f, 0.40f, 0.45f, 1.00f);
-        colors[ImGuiCol_Header]                 = ImVec4(0.20f, 0.20f, 0.25f, 1.00f);
-        colors[ImGuiCol_HeaderHovered]          = ImVec4(0.30f, 0.30f, 0.38f, 1.00f);
-        colors[ImGuiCol_HeaderActive]           = ImVec4(0.35f, 0.35f, 0.45f, 1.00f);
-        colors[ImGuiCol_Separator]              = ImVec4(0.25f, 0.25f, 0.28f, 1.00f);
-        colors[ImGuiCol_SeparatorHovered]       = ImVec4(0.35f, 0.35f, 0.40f, 1.00f);
-        colors[ImGuiCol_SeparatorActive]        = ImVec4(0.45f, 0.45f, 0.50f, 1.00f);
-        colors[ImGuiCol_ResizeGrip]             = ImVec4(0.30f, 0.30f, 0.34f, 1.00f);
-        colors[ImGuiCol_ResizeGripHovered]      = ImVec4(0.40f, 0.40f, 0.45f, 1.00f);
-        colors[ImGuiCol_ResizeGripActive]       = ImVec4(0.50f, 0.50f, 0.57f, 1.00f);
-        colors[ImGuiCol_Tab]                    = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
-        colors[ImGuiCol_TabHovered]             = ImVec4(0.28f, 0.28f, 0.32f, 1.00f);
-        colors[ImGuiCol_TabActive]              = ImVec4(0.20f, 0.22f, 0.28f, 1.00f);
-        colors[ImGuiCol_TabUnfocused]           = ImVec4(0.10f, 0.10f, 0.12f, 1.00f);
-        colors[ImGuiCol_TabUnfocusedActive]     = ImVec4(0.14f, 0.14f, 0.18f, 1.00f);
-#ifdef ImGuiCol_DockingPreview
-        colors[ImGuiCol_DockingPreview]         = ImVec4(0.30f, 0.40f, 0.60f, 0.70f);
-        colors[ImGuiCol_DockingEmptyBg]         = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
+        auto tryDir = [&](const fs::path& dir) -> std::string {
+            if (dir.empty()) return {};
+            fs::create_directories(dir, ec);
+            if (ec) {
+                ec.clear();
+                return {};
+            }
+            return (dir / "imgui.ini").lexically_normal().string();
+        };
+
+        // 1) 用户配置目录（跨实例共享、与 CWD 无关）
+#ifdef _WIN32
+        if (const char* appData = std::getenv("APPDATA"); appData && *appData) {
+            if (auto path = tryDir(fs::path(appData) / "GameEngineDemo"); !path.empty())
+                return path;
+        }
+        if (const char* localAppData = std::getenv("LOCALAPPDATA"); localAppData && *localAppData) {
+            if (auto path = tryDir(fs::path(localAppData) / "GameEngineDemo"); !path.empty())
+                return path;
+        }
+#else
+        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+            if (auto path = tryDir(fs::path(xdg) / "GameEngineDemo"); !path.empty())
+                return path;
+        }
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            if (auto path = tryDir(fs::path(home) / ".config" / "GameEngineDemo"); !path.empty())
+                return path;
+        }
 #endif
-        colors[ImGuiCol_PlotLines]              = ImVec4(0.60f, 0.60f, 0.70f, 1.00f);
-        colors[ImGuiCol_PlotLinesHovered]       = ImVec4(1.00f, 0.70f, 0.10f, 1.00f);
-        colors[ImGuiCol_PlotHistogram]          = ImVec4(0.90f, 0.70f, 0.10f, 1.00f);
-        colors[ImGuiCol_PlotHistogramHovered]   = ImVec4(1.00f, 0.80f, 0.20f, 1.00f);
-        colors[ImGuiCol_TableHeaderBg]          = ImVec4(0.16f, 0.16f, 0.18f, 1.00f);
-        colors[ImGuiCol_TableBorderStrong]      = ImVec4(0.25f, 0.25f, 0.28f, 1.00f);
-        colors[ImGuiCol_TableBorderLight]       = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-        colors[ImGuiCol_TableRowBg]             = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-        colors[ImGuiCol_TableRowBgAlt]          = ImVec4(1.00f, 1.00f, 1.00f, 0.03f);
-        colors[ImGuiCol_TextSelectedBg]         = ImVec4(0.30f, 0.40f, 0.60f, 0.50f);
-        colors[ImGuiCol_DragDropTarget]         = ImVec4(1.00f, 1.00f, 0.00f, 0.90f);
-        colors[ImGuiCol_NavHighlight]           = ImVec4(0.45f, 0.55f, 0.80f, 0.80f);
-        colors[ImGuiCol_NavWindowingHighlight]  = ImVec4(1.00f, 1.00f, 1.00f, 0.70f);
-        colors[ImGuiCol_NavWindowingDimBg]      = ImVec4(0.80f, 0.80f, 0.80f, 0.20f);
-        colors[ImGuiCol_ModalWindowDimBg]       = ImVec4(0.80f, 0.80f, 0.80f, 0.35f);
 
-        style.WindowPadding         = ImVec2(8.0f, 8.0f);
-        style.FramePadding          = ImVec2(6.0f, 4.0f);
-        style.ItemSpacing           = ImVec2(6.0f, 4.0f);
-        style.ItemInnerSpacing      = ImVec2(4.0f, 4.0f);
-        style.IndentSpacing         = 20.0f;
-        style.ScrollbarSize         = 14.0f;
-        style.GrabMinSize           = 10.0f;
-        style.WindowRounding        = 4.0f;
-        style.ChildRounding         = 4.0f;
-        style.FrameRounding         = 3.0f;
-        style.PopupRounding         = 4.0f;
-        style.ScrollbarRounding     = 4.0f;
-        style.GrabRounding          = 3.0f;
-        style.TabRounding           = 4.0f;
-        style.WindowTitleAlign      = ImVec2(0.02f, 0.50f);
+        // 2) 退回可执行文件目录（仍与 CWD 无关，满足"绝对路径"要求）
+        const fs::path exe = fs::current_path(ec);
+        if (!ec) {
+            if (auto path = tryDir(exe); !path.empty()) return path;
+        }
 
-        style.ScaleAllSizes(scale);
+        return {};
     }
 
 } // namespace Engine
