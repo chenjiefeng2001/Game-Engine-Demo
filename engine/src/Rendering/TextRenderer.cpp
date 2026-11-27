@@ -83,6 +83,25 @@ bool TextRenderer::Initialize(IRenderContext& context) {
     return true;
 }
 
+// ─── 帧级合批 ───
+void TextRenderer::BeginTextBatch(IPrimitiveBatch& batch) {
+    m_BatchTarget = &batch;
+    // 帧级计数从这里归零：EndTextBatch 只报告本帧真实发生的提交次数。
+    m_FrameQuadCount = 0;
+    m_LastFrameSubmitCount = 0;
+}
+
+void TextRenderer::EndTextBatch() {
+    IPrimitiveBatch* target = m_BatchTarget;
+    m_BatchTarget = nullptr;
+    if (!target) return;
+    if (m_FrameQuadCount == 0) return; // 本帧没有任何字形：不提交，也不计入 DrawCall
+
+    // 整帧文本在此一次性提交：N 行文本 / N 个字形 = 1 次 DrawElements。
+    target->Commit();
+    m_LastFrameSubmitCount = 1;
+}
+
 // ─── UTF-8 解码 ───
 std::vector<uint32> TextRenderer::DecodeUTF8(const std::string& text) {
     std::vector<uint32> result;
@@ -142,9 +161,10 @@ void TextRenderer::LoadGlyph(uint32 codePoint) {
         m_AtlasY += m_MaxRowHeight + 1; // 1 像素间距
         m_MaxRowHeight = 0;
     }
-    // 如果图集已满（简化处理）
+    // 图集耗尽：显式记录（不再静默丢字），并把状态暴露给调用方用于 HUD/日志告警。
     if (m_AtlasY + static_cast<int>(bitmap->rows) > m_AtlasHeight) {
-        std::cerr << "[TextRenderer] Font atlas is full! Increase atlas size.\n";
+        m_AtlasFull = true;
+        ++m_DroppedGlyphCount;
         return;
     }
 
@@ -181,6 +201,49 @@ void TextRenderer::LoadGlyph(uint32 codePoint) {
         m_MaxRowHeight = bitmap->rows;
 }
 
+// ─── 字距 ───
+float TextRenderer::GetKerning(uint32 leftCodePoint, uint32 rightCodePoint) {
+    if (!m_Face) return 0.0f;
+    const uint64 pairKey =
+        (static_cast<uint64>(leftCodePoint) << 32) | static_cast<uint32>(rightCodePoint);
+
+    auto it = m_KerningPairs.find(pairKey);
+    if (it != m_KerningPairs.end()) return it->second;
+
+    FT_UInt leftIndex  = FT_Get_Char_Index(m_Face, leftCodePoint);
+    FT_UInt rightIndex = FT_Get_Char_Index(m_Face, rightCodePoint);
+
+    float kerning = 0.0f;
+    FT_Vector delta{};
+    if (leftIndex && rightIndex &&
+        FT_Get_Kerning(m_Face, leftIndex, rightIndex, FT_KERNING_DEFAULT, &delta) == 0) {
+        kerning = static_cast<float>(delta.x) / 64.0f;   // 26.6 定点 → 像素
+    }
+
+    m_KerningPairs.emplace(pairKey, kerning);
+    return kerning;
+}
+
+float TextRenderer::MeasureLine(const std::vector<uint32>& chars, float scale) {
+    float width = 0.0f;
+    bool hasPrev = false;
+    uint32 prev = 0;
+    for (uint32 c : chars) {
+        LoadGlyph(c);
+        auto it = m_Glyphs.find(c);
+        if (it == m_Glyphs.end()) {
+            prev = c;
+            hasPrev = true;
+            continue;
+        }
+        if (hasPrev) width += GetKerning(prev, c) * scale;
+        width += it->second.advance * scale;
+        prev = c;
+        hasPrev = true;
+    }
+    return width;
+}
+
 Vec2 TextRenderer::MeasureText(const std::string& text, float fontSize) {
     std::vector<uint32> chars = DecodeUTF8(text);
     float scale = fontSize / static_cast<float>(kBaseFontSize);
@@ -210,53 +273,33 @@ void TextRenderer::NormalizeCoords(float& x, float& y, CoordSpace space) const {
     }
 }
 
-void TextRenderer::DrawText(IPrimitiveBatch& batch, const std::string& text,
-                             float x, float y, const TextConfig& cfg) {
-    if (text.empty() || !m_FontTextureID || !m_Face) return;
+// ─── 字形运行（唯一的顶点发射点，不提交） ───
+void TextRenderer::EmitGlyphRun(IPrimitiveBatch& batch, const std::vector<uint32>& chars,
+                                float startX, float baselineY,
+                                const TextConfig& cfg, float scale) {
+    float cursorX = startX;
+    bool hasPrev = false;
+    uint32 prev = 0;
 
-    std::vector<uint32> chars = DecodeUTF8(text);
-    float scale = cfg.fontSize / static_cast<float>(kBaseFontSize);
-
-    // ── 坐标变换 ──
-    float nx = x, ny = y;
-    // 如果使用归一化坐标或相对坐标，转换到像素
-    if (cfg.space == CoordSpace::Normalized) {
-        nx = (x + 1.0f) * 0.5f * m_ScreenWidth;
-        ny = (1.0f - y) * 0.5f * m_ScreenHeight; // NDC Y 翻转
-    } else if (cfg.space == CoordSpace::Relative) {
-        nx = x * m_ScreenWidth;
-        ny = y * m_ScreenHeight;
-    }
-    // Screen 空间：直接使用像素坐标
-
-    // ── 对齐处理 ──
-    float cursorX = nx;
-    float cursorY = ny;
-    if (cfg.align == TextAlign::Center || cfg.align == TextAlign::Right) {
-        float totalWidth = 0;
-        for (uint32 c : chars) {
-            LoadGlyph(c);
-            auto it = m_Glyphs.find(c);
-            if (it != m_Glyphs.end())
-                totalWidth += it->second.advance * scale;
-        }
-        if (cfg.align == TextAlign::Center) cursorX -= totalWidth * 0.5f;
-        else if (cfg.align == TextAlign::Right) cursorX -= totalWidth;
-    }
-
-    // ── 渲染每个字形 ──
     for (uint32 c : chars) {
         LoadGlyph(c);
         auto it = m_Glyphs.find(c);
-        if (it == m_Glyphs.end()) continue;
+        if (it == m_Glyphs.end()) {
+            prev = c;
+            hasPrev = true;
+            continue;
+        }
 
         const GlyphInfo& info = it->second;
+
+        // 字距：只在同一行内、两个字形都存在时应用（行首不应用）。
+        if (hasPrev) cursorX += GetKerning(prev, c) * scale;
 
         // 计算像素位置（FreeType 原点在基线）
         float xpos = cursorX + info.bearingX * scale;
         // Y：基准线在(cursorY + baseline)，bearingY 向上为正。
         // 屏幕 Y 向下为正，所以实际像素 y = cursorY + (kBaseFontSize - bearingY) * scale
-        float ypos = cursorY + (static_cast<float>(kBaseFontSize) - info.bearingY) * scale;
+        float ypos = baselineY + (static_cast<float>(kBaseFontSize) - info.bearingY) * scale;
 
         float w = info.width * scale;
         float h = info.height * scale;
@@ -285,143 +328,145 @@ void TextRenderer::DrawText(IPrimitiveBatch& batch, const std::string& text,
         batch.Index(base);
         batch.Index(base + 2);
         batch.Index(base + 3);
+        ++m_FrameQuadCount;
 
         cursorX += info.advance * scale;
+        prev = c;
+        hasPrev = true;
+    }
+}
+
+void TextRenderer::DrawText(IPrimitiveBatch& batch, const std::string& text,
+                             float x, float y, const TextConfig& cfg) {
+    if (text.empty() || !m_FontTextureID || !m_Face) return;
+
+    std::vector<uint32> chars = DecodeUTF8(text);
+    float scale = cfg.fontSize / static_cast<float>(kBaseFontSize);
+
+    // ── 坐标变换 ──
+    float nx = x, ny = y;
+    // 如果使用归一化坐标或相对坐标，转换到像素
+    if (cfg.space == CoordSpace::Normalized) {
+        nx = (x + 1.0f) * 0.5f * m_ScreenWidth;
+        ny = (1.0f - y) * 0.5f * m_ScreenHeight; // NDC Y 翻转
+    } else if (cfg.space == CoordSpace::Relative) {
+        nx = x * m_ScreenWidth;
+        ny = y * m_ScreenHeight;
+    }
+    // Screen 空间：直接使用像素坐标
+
+    // ── 对齐处理（含字距的精确宽度） ──
+    float startX = nx;
+    if (cfg.align == TextAlign::Center || cfg.align == TextAlign::Right) {
+        const float totalWidth = MeasureLine(chars, scale);
+        if (cfg.align == TextAlign::Center) startX -= totalWidth * 0.5f;
+        else if (cfg.align == TextAlign::Right) startX -= totalWidth;
     }
 
-    batch.Commit();
+    // ── 发射字形 ──
+    EmitGlyphRun(batch, chars, startX, ny, cfg, scale);
+
+    // 注意：**不在此提交**。整帧文本由 BeginTextBatch/EndTextBatch 统一提交。
 }
 
 void TextRenderer::DrawTextMultiline(IPrimitiveBatch& batch, const std::string& text,
                                       float x, float y, float maxWidth,
                                       const TextConfig& cfg) {
     if (text.empty()) return;
+    if (!m_FontTextureID || !m_Face) return;
 
     std::vector<uint32> chars = DecodeUTF8(text);
     float scale = cfg.fontSize / static_cast<float>(kBaseFontSize);
     float lineHeight = cfg.fontSize * cfg.lineSpacing;
 
-    std::vector<uint32> lineChars;
-    float lineWidth = 0;
-    float cursorY = y;
+    // ── 坐标变换（与 DrawText 一致） ──
+    float nx = x, ny = y;
+    if (cfg.space == CoordSpace::Normalized) {
+        nx = (x + 1.0f) * 0.5f * m_ScreenWidth;
+        ny = (1.0f - y) * 0.5f * m_ScreenHeight;
+    } else if (cfg.space == CoordSpace::Relative) {
+        nx = x * m_ScreenWidth;
+        ny = y * m_ScreenHeight;
+    }
+
+    // ── 断行：显式 '\n' + maxWidth 自动换行（CJK 允许逐字断，拉丁尽量在空格处断） ──
+    std::vector<std::vector<uint32>> lines;
+    std::vector<uint32> line;
+    float lineWidth = 0.0f;
+    uint32 prevInLine = 0;
+    bool hasPrevInLine = false;
+
+    auto advanceOf = [&](uint32 c) -> float {
+        LoadGlyph(c);
+        auto it = m_Glyphs.find(c);
+        return (it == m_Glyphs.end()) ? 0.0f : it->second.advance * scale;
+    };
+    auto pushLine = [&]() {
+        lines.push_back(line);
+        line.clear();
+        lineWidth = 0.0f;
+        hasPrevInLine = false;
+        prevInLine = 0;
+    };
 
     for (size_t i = 0; i < chars.size(); ++i) {
         uint32 c = chars[i];
 
         if (c == '\n') {
-            // 渲染当前行
-            std::string lineText;
-            for (uint32 lc : lineChars) {
-                // 简单转换回字符串（仅 ASCII 可工作；中文可存储为 UTF-8）
-            }
-            // 直接使用字符数组绘制
-            if (!lineChars.empty()) {
-                for (uint32 cc : lineChars) {
-                    uint32 ch = cc;
-                    // 构建单字符字符串
-                    std::string singleChar;
-                    if (ch <= 0x7F) {
-                        singleChar += static_cast<char>(ch);
-                    } else if (ch <= 0x7FF) {
-                        singleChar += static_cast<char>(0xC0 | (ch >> 6));
-                        singleChar += static_cast<char>(0x80 | (ch & 0x3F));
-                    } else if (ch <= 0xFFFF) {
-                        singleChar += static_cast<char>(0xE0 | (ch >> 12));
-                        singleChar += static_cast<char>(0x80 | ((ch >> 6) & 0x3F));
-                        singleChar += static_cast<char>(0x80 | (ch & 0x3F));
-                    } else {
-                        singleChar += static_cast<char>(0xF0 | (ch >> 18));
-                        singleChar += static_cast<char>(0x80 | ((ch >> 12) & 0x3F));
-                        singleChar += static_cast<char>(0x80 | ((ch >> 6) & 0x3F));
-                        singleChar += static_cast<char>(0x80 | (ch & 0x3F));
-                    }
-                    DrawText(batch, singleChar, x + lineWidth, cursorY, cfg);
-                }
-            }
-            lineChars.clear();
-            lineWidth = 0;
-            cursorY += lineHeight;
+            pushLine();
             continue;
         }
 
-        lineChars.push_back(c);
-        // 测量宽度
-        if (maxWidth > 0 && lineWidth > maxWidth && lineChars.size() > 1) {
-            // 超宽，换行
-            lineChars.pop_back(); // 移除最后一个字符
-            // 渲染当前行
-            {
-                float lw = 0;
-                for (uint32 cc : lineChars) {
-                    LoadGlyph(cc);
-                    auto it = m_Glyphs.find(cc);
-                    if (it != m_Glyphs.end()) lw += it->second.advance * scale;
-                }
-                float cx = x;
-                if (cfg.align == TextAlign::Center) cx -= lw * 0.5f;
-                else if (cfg.align == TextAlign::Right) cx -= lw;
+        // 行首空白直接吞掉（换行后残留的空格不要浮动一格）
+        if (line.empty() && (c == ' ' || c == '\t')) continue;
 
-                // 单字符渲染
-                float charOffset = 0;
-                for (uint32 cc : lineChars) {
-                    std::string singleChar;
-                    if (cc <= 0x7F) singleChar += static_cast<char>(cc);
-                    else if (cc <= 0x7FF) {
-                        singleChar += static_cast<char>(0xC0 | (cc >> 6));
-                        singleChar += static_cast<char>(0x80 | (cc & 0x3F));
-                    } else if (cc <= 0xFFFF) {
-                        singleChar += static_cast<char>(0xE0 | (cc >> 12));
-                        singleChar += static_cast<char>(0x80 | ((cc >> 6) & 0x3F));
-                        singleChar += static_cast<char>(0x80 | (cc & 0x3F));
-                    }
-                    DrawText(batch, singleChar, cx + charOffset, cursorY, cfg);
-                    auto it2 = m_Glyphs.find(cc);
-                    if (it2 != m_Glyphs.end())
-                        charOffset += it2->second.advance * scale;
+        float tokenWidth = advanceOf(c);
+        if (hasPrevInLine) tokenWidth += GetKerning(prevInLine, c) * scale;
+
+        if (maxWidth > 0.0f && !line.empty() && (lineWidth + tokenWidth) > maxWidth) {
+            // 拉丁文本优先在最近的空格处断开；CJK 无空格时逐字断。
+            size_t breakAt = line.size();
+            for (size_t k = line.size(); k > 0; --k) {
+                if (line[k - 1] == ' ' || line[k - 1] == '\t') { breakAt = k - 1; break; }
+            }
+            if (breakAt == 0 || breakAt == line.size()) {
+                // 没有可用空格：整行已满，直接换行（CJK 逐字断的行在这里成立）
+                pushLine();
+            } else {
+                std::vector<uint32> carry(line.begin() + static_cast<ptrdiff_t>(breakAt + 1), line.end());
+                line.resize(breakAt);
+                lines.push_back(line);
+                line = carry;
+                lineWidth = 0.0f;
+                hasPrevInLine = false;
+                for (uint32 cc : line) {
+                    if (hasPrevInLine) lineWidth += GetKerning(prevInLine, cc) * scale;
+                    lineWidth += advanceOf(cc);
+                    prevInLine = cc;
+                    hasPrevInLine = true;
                 }
             }
-            // 回退最后一个字符
-            lineChars.clear();
-            lineChars.push_back(c);
-            lineWidth = 0;
-            cursorY += lineHeight;
-        } else {
-            LoadGlyph(c);
-            auto it2 = m_Glyphs.find(c);
-            if (it2 != m_Glyphs.end())
-                lineWidth += it2->second.advance * scale;
         }
+
+        line.push_back(c);
+        lineWidth += tokenWidth;
+        prevInLine = c;
+        hasPrevInLine = true;
     }
+    // 尾行（含以 '\n' 结尾产生的空行不重复追加）
+    if (!line.empty()) lines.push_back(line);
 
-    // 渲染剩余行
-    if (!lineChars.empty()) {
-        float cx = x;
-        float lw = 0;
-        for (uint32 cc : lineChars) {
-            LoadGlyph(cc);
-            auto it = m_Glyphs.find(cc);
-            if (it != m_Glyphs.end()) lw += it->second.advance * scale;
+    // ── 逐行发射（同一批次内累积，绝不递归调用会提交的路径） ──
+    float cursorY = ny;
+    for (const auto& oneLine : lines) {
+        float startX = nx;
+        if (cfg.align == TextAlign::Center || cfg.align == TextAlign::Right) {
+            const float lineW = MeasureLine(oneLine, scale);
+            if (cfg.align == TextAlign::Center) startX -= lineW * 0.5f;
+            else if (cfg.align == TextAlign::Right) startX -= lineW;
         }
-        if (cfg.align == TextAlign::Center) cx -= lw * 0.5f;
-        else if (cfg.align == TextAlign::Right) cx -= lw;
-
-        float charOffset = 0;
-        for (uint32 cc : lineChars) {
-            std::string singleChar;
-            if (cc <= 0x7F) singleChar += static_cast<char>(cc);
-            else if (cc <= 0x7FF) {
-                singleChar += static_cast<char>(0xC0 | (cc >> 6));
-                singleChar += static_cast<char>(0x80 | (cc & 0x3F));
-            } else if (cc <= 0xFFFF) {
-                singleChar += static_cast<char>(0xE0 | (cc >> 12));
-                singleChar += static_cast<char>(0x80 | ((cc >> 6) & 0x3F));
-                singleChar += static_cast<char>(0x80 | (cc & 0x3F));
-            }
-            DrawText(batch, singleChar, cx + charOffset, cursorY, cfg);
-            auto it = m_Glyphs.find(cc);
-            if (it != m_Glyphs.end())
-                charOffset += it->second.advance * scale;
-        }
+        EmitGlyphRun(batch, oneLine, startX, cursorY, cfg, scale);
+        cursorY += lineHeight;
     }
 }
 

@@ -24,6 +24,7 @@
 #include "EditorSession.h"
 
 
+#include <charconv>
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
@@ -32,11 +33,34 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <string_view>
 #include <stdexcept>
 #include <utility>
 
 namespace editor_bridge {
 namespace {
+#if ENGINE_HOST_DEBUG_CONTROL
+constexpr const char* kDebugRecreateOnce = "EDITOR_BRIDGE_DEBUG_RECREATE_ONCE";
+constexpr const char* kDebugFailCandidateOnce = "EDITOR_BRIDGE_DEBUG_FAIL_CANDIDATE_ONCE";
+constexpr uint64_t kDebugFailCandidateMinFrames = 30;
+constexpr uint64_t kDebugRecreateMinFrames = 300;
+
+static bool DebugControlFlag(const char* name) {
+    const char* value = std::getenv(name);
+    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
+}
+
+static bool SurfaceDebugLoggingEnabled() {
+    return DebugControlFlag(kDebugRecreateOnce) ||
+           DebugControlFlag(kDebugFailCandidateOnce);
+}
+
+#define ENGINE_HOST_SURFACE_DEBUG_LOG(...) \
+    do { if (SurfaceDebugLoggingEnabled()) ENGINE_LOG_INFO("EditorBridge", __VA_ARGS__); } while (0)
+#else
+#define ENGINE_HOST_SURFACE_DEBUG_LOG(...) ((void)0)
+#endif
+
 
 // A7-1 起冻结的 EngineHost ABI 版本，单一来源见 capi.h。
 // HRC-2-A Readiness 之前不得再新增导出；新增必须同时给出 gate 归属与 negative evidence。
@@ -69,6 +93,19 @@ bool ParseU64(const char* text, uint64_t* out) {
         const unsigned long long value = std::stoull(text, &used, 10);
         if (used != std::strlen(text)) return false;
         *out = static_cast<uint64_t>(value);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool ParseI32(const char* text, int32_t* out) {
+    if (!text || !*text || !out) return false;
+    try {
+        size_t used = 0;
+        const long value = std::stol(text, &used, 10);
+        if (used != std::strlen(text)) return false;
+        *out = static_cast<int32_t>(value);
         return true;
     } catch (...) {
         return false;
@@ -203,6 +240,7 @@ bool EngineHost::JoinRuntimeIfExited() noexcept {
 }
 
 EngineHost::~EngineHost() noexcept {
+    m_ViewportRuntime.BeginClosing();
     try {
         Shutdown(nullptr);
     } catch (...) {
@@ -216,6 +254,7 @@ EngineHost::~EngineHost() noexcept {
             std::terminate();
         }
     }
+    m_ViewportRuntime.MarkDestroyed();
 }
 
 int32_t EngineHost::RecordFailure(RuntimeResult* result,
@@ -645,9 +684,19 @@ void EngineHost::RefreshMeshRuntime() {
     m_MeshRuntimeScene = std::make_unique<Engine::MeshRuntimeScene>();
 }
 
+Engine::Scene* EngineHost::PresentationScene() const noexcept {
+    if (!m_Session) return nullptr;
+    if (Engine::Scene* runtime = m_Session->GetRuntimeScene()) return runtime;
+    return m_Session->GetEditScene();
+}
+
+Engine::Scene* EngineHost::PresentationSceneForTesting() noexcept {
+    return PresentationScene();
+}
+
 void EngineHost::SyncMeshRuntime() {
     if (!m_Session || !m_Application || !m_MeshResolver) return;
-    Engine::Scene* scene = m_Session->GetEditScene();
+    Engine::Scene* scene = PresentationScene();
     if (!scene) return;
     Engine::MeshRenderer* renderer =
         m_Application->GetProduction3DMeshRenderer();
@@ -806,6 +855,8 @@ bool EngineHost::TeardownRuntimeResources() noexcept {
     // HRC-3 P1：presentation target 与探针 FBO 同序释放（都在 GL 资源销毁之前）。
     if (m_PresentationFbo) {
     try {
+    CancelAsyncPresentationReadback(true);
+    TeardownGameViewSurface();
     m_PresentationFbo.reset();
     } catch (...) {
     success = false;
@@ -1355,6 +1406,13 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         // ── Slice E：在 current-context 窗口内、渲染**之前**应用 viewport 尺寸 ──
         // 顺序保证：FBO 尺寸 → 渲染 viewport → 读回 → frame header 全部同帧一致，
         // 因此不存在"新元数据 + 旧像素"。失败时本帧不发布（fail-closed）。
+#if ENGINE_HOST_DEBUG_CONTROL
+        MaybeInjectDebugSurfaceRecreate();
+#endif
+        // UI-EC EC-05 (v1.26): view mode touches GL state, so it is applied in
+        // this current-context window before any draw happens.
+        ApplyPendingPresentationState();
+        ApplyPendingEditorCameraState();
         const int32_t viewportApply = ApplyPendingViewportSize(result);
         if (viewportApply != 0) {
             // 重建失败 ⇒ 本帧**不发布任何帧**：不渲染、不推进 frame id。
@@ -1387,6 +1445,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         const float effectiveDt = std::min(requestedDtSeconds,
                                              kMaxEffectiveDtSeconds);
         m_ReadbackVerified = false;
+        m_LastFrameDrawCalls.store(0);
+        m_FrameEntityCount = 0;
         if (!m_Application->PumpOneFrame(effectiveDt)) {
             RequestEmergencyStop();
             if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
@@ -1457,16 +1517,58 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         constexpr bool kEnableProductionSceneRender = true;
         // HRC-3 D3：只有本帧确实登记了 pick 请求才打开 pick pass（D3-C1 的同帧约束）。
         // 关闭状态是默认值，render 之后立刻复位（见下方 ServicePickRequestForFrame）。
+        float hoverX = 0.0f;
+        float hoverY = 0.0f;
+        bool hoverInside = false;
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
+            hoverX = m_HoverState.lastX;
+            hoverY = m_HoverState.lastY;
+            hoverInside = m_HoverState.inside;
+            if (hoverInside) {
+                m_HoverState.hoverFrameId = m_FrameId.load() + 1;
+                m_HoverState.surfaceGeneration =
+                    m_ViewportRuntime.SurfaceGeneration();
+                m_HoverState.sceneGeneration =
+                    m_ViewportRuntime.SceneGeneration();
+            }
             if (m_PickFrameRequest.active) {
                 m_Application->SetProductionPickPassEnabled(true);
+                const bool candidate = m_PickFrameRequest.regionPick
+                    ? AnyMeshInPickRegion(m_PickFrameRequest)
+                    : AnyMeshUnderPickRay(m_PickFrameRequest.x,
+                                          m_PickFrameRequest.y);
+                m_LastPickCpuCandidate.store(candidate);
+                m_Application->SetProduction3DPickEnabled(candidate);
+            } else if (hoverInside) {
+                // VP3-C: hover uses the same Object-ID pass but never enqueues
+                // a pick request, so capacity=1 / PICK_BUSY is unchanged.
+                m_Application->SetProductionPickPassEnabled(true);
+                const bool candidate = AnyMeshUnderPickRay(hoverX, hoverY);
+                m_LastPickCpuCandidate.store(candidate);
+                m_Application->SetProduction3DPickEnabled(candidate);
+            } else {
+                m_LastPickCpuCandidate.store(false);
+                m_Application->SetProduction3DPickEnabled(false);
+                m_Application->SetHoverHighlightEntity(0);
+                m_HoverState.hoverEntityId = 0;
+                m_HoverState.hoverObjectId = 0;
             }
         }
-        if (kEnableProductionSceneRender && m_Session && m_Session->GetEditScene()) {
+        if (kEnableProductionSceneRender && m_Session && PresentationScene()) {
+            Engine::Scene* frameScene = PresentationScene();
+            if (!frameScene) {
+                if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
+                FillRejectedResult(result,
+                                   ENGINE_HOST_STATUS_INVALID_STATE,
+                                   ENGINE_HOST_STAGE_FBO,
+                                   "presentation scene is unavailable");
+                return -1;
+            }
             // 场景反序列化只保留 sprite GUID，不绑纹理 ⇒ RenderCommand::texture 全是 null
             // ⇒ SceneRenderer 会跳过全部 sprite。先做一次幂等绑定（纯读 GUID，不改语义）。
-            m_Session->BindEditSceneSpriteTextures();
+            if (frameScene == m_Session->GetEditScene())
+                m_Session->BindEditSceneSpriteTextures();
             // ── HRC-3 P1.1 根因修复（B1）────────────────────────────────────────
             // B1 根因：`OpenGLFramebuffer::Clear()` 的实现是 Bind → Clear → **Unbind**，
             // 因此旧顺序 `Bind(); Clear();` 在 Clear() 返回时已经把 target 换回默认帧缓冲，
@@ -1481,6 +1583,18 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             m_PresentationFbo->Bind();
             m_GraphicsFactory->GetGLContext().Viewport(
                 0, 0, m_PresentationFbo->GetWidth(), m_PresentationFbo->GetHeight());
+
+            // UI-EC EC-05 (v1.26): take a non-destructive baseline of the frame
+            // draw-call counter before the production sequence, so the value
+            // reported by GET_DRAW_CALLS is this frame's submission count and
+            // not an ever-growing total. The destructive reset stays owned by
+            // the in-engine HUD.
+            m_FrameDrawCallBaseline = m_RenderContext->GetDrawCallCount();
+
+            // P8-G9: gradient + infinite grid backdrop before 2D sprites/3D
+            // meshes. The native grid config is already the managed UI state.
+            m_Application->RenderProductionViewportBackground(
+                m_PresentationFbo->GetWidth(), m_PresentationFbo->GetHeight());
 
             // ── 回归断言（B1 的可执行守卫）────────────────────────────────────────
             // 就在渲染边界上验证"即将被写入的 draw target 确实是 presentation FBO"。
@@ -1514,18 +1628,78 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             }
             const bool rendered2D = m_Application->RenderProductionFrame(
                 *m_RenderContext,
-                *m_Session->GetEditScene(),
+                *frameScene,
                 m_PresentationFbo->GetWidth(),
                 m_PresentationFbo->GetHeight());
             m_Application->SetProductionRenderTargetFbo(
                 m_PresentationFbo->GetFramebufferID());
+            m_Application->SetProductionSurfaceGeneration(
+                m_ViewportRuntime.SurfaceGeneration());
             const bool rendered3D = m_Application->RenderProduction3DFrame(
                 *m_RenderContext,
-                *m_Session->GetEditScene(),
+                *frameScene,
+                m_PresentationFbo->GetWidth(),
+                m_PresentationFbo->GetHeight(),
+                effectiveDt);
+            // VP3-D: map shared-selection stable IDs to this frame's Object-ID
+            // tokens before the combined highlight pass.
+            UpdateSelectionHighlightTokens();
+            // VP3-C: resolve hover from the just-written Object-ID attachment
+            // while the presentation FBO is still bound, then draw the
+            // screen-space highlight in the same frame. No pick request is
+            // created and no result packet is published.
+            uint32_t hoverObjectId = 0;
+            uint64_t hoverEntityId = 0;
+            if (hoverInside) {
+                const auto hoverReadback = m_PresentationFbo->ReadPickPixel(
+                    hoverX, hoverY, 0.0f, 0.0f);
+                if (hoverReadback.status ==
+                    Engine::OpenGLFramebuffer::PickReadbackStatus::Hit) {
+                    hoverObjectId = static_cast<uint32_t>(hoverReadback.entityId);
+                    hoverEntityId = ResolveSceneEntityIdForObjectId(hoverObjectId);
+                    if (hoverEntityId == 0) hoverObjectId = 0;
+                }
+            }
+            // ReadPickPixel restores ReadBuffer and unbinds the FBO; rebind
+            // before the screen-space highlight writes attachment 0.
+            m_PresentationFbo->Bind();
+            {
+                std::lock_guard<std::mutex> hoverLock(m_Mutex);
+                m_HoverState.hoverObjectId = hoverObjectId;
+                m_HoverState.hoverEntityId =
+                    static_cast<uint32_t>(hoverEntityId);
+            }
+            m_Application->SetHoverHighlightEntity(hoverObjectId);
+            m_Application->RenderProductionObjectIdHighlight(
+                m_PresentationFbo->GetPickTextureID(),
                 m_PresentationFbo->GetWidth(),
                 m_PresentationFbo->GetHeight());
+            // The screen-space handle is drawn after the outline so it is not
+            // tinted by the selection fill.
+            m_Application->SetScreenGizmoHover(hoverX, hoverY, hoverInside);
+            m_Application->RenderProductionScreenGizmo(
+                m_PresentationFbo->GetWidth(),
+                m_PresentationFbo->GetHeight(),
+                *frameScene);
+            // UI-EC EC-05 (v1.26): publish this frame's submission count.
+            // Non-destructive read: the HUD still owns the destructive reset.
+            const uint32_t drawCallsNow = m_RenderContext->GetDrawCallCount();
+            m_LastFrameDrawCalls.store(
+                drawCallsNow >= m_FrameDrawCallBaseline
+                    ? drawCallsNow - m_FrameDrawCallBaseline
+                    : drawCallsNow);
+            m_FrameDocumentRevision = m_Session
+                ? m_Session->ProjectionRevision() : 0;
+            m_FrameProjectionGeneration = m_Session
+                ? m_Session->ProjectionGeneration() : 0;
+            m_FrameSceneGeneration = m_ViewportRuntime.SceneGeneration();
+            m_FrameSurfaceGeneration = m_ViewportRuntime.SurfaceGeneration();
+            m_FrameEntityCount = m_Session && frameScene
+                ? static_cast<uint32_t>(frameScene->GetTotalObjectCount())
+                : 0;
             const bool rendered = rendered2D || rendered3D;
             m_PresentationFbo->Unbind();
+            RefreshEditorCameraSnapshot();
             if (!rendered) {
                 RequestEmergencyStop();
                 if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
@@ -1546,8 +1720,23 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         // 随后立刻关闭 pick pass：它只在"确实有请求"的那一帧运行（U2 冻结语义），
         // 不会变成每帧无条件开销。
         m_Application->SetProductionPickPassEnabled(false);
+        m_Application->SetProduction3DPickEnabled(false);
         ServicePickRequestForFrame();
-
+        RenderGameViewSurface();
+        // EC-M2.1: queue the DMA copies while the runtime context is still
+        // current, right after both surfaces were rendered. Start only when a
+        // consumer is on the async path, so the synchronous path keeps its
+        // exact previous cost and there is never an unused fence.
+        if (m_AsyncPresentationUsed) {
+            const uint64_t publishedFrame = m_FrameId.load() + 1;
+            BeginAsyncReadback(m_AsyncReadback, *m_PresentationFbo, publishedFrame);
+        }
+        if (m_GameViewAsyncUsed && m_GameViewFbo && m_GameViewFbo->IsValid()) {
+            const uint64_t publishedFrame = m_GameViewFrameId.load();
+            if (publishedFrame != 0)
+                BeginAsyncReadback(m_GameViewAsyncReadback, *m_GameViewFbo,
+                                   publishedFrame);
+        }
 
         if (!m_GraphicsFactory->UncurrentPersistentContext()) {
             RequestEmergencyStop();
@@ -1774,6 +1963,7 @@ int32_t EngineHost::Shutdown(RuntimeResult* result) {
         command->stage = ENGINE_HOST_STAGE_SHUTDOWN;
         command->operation = [this]() {
             if (MakeRuntimeContextCurrent() != 0 ||
+                (DrainRetiredPresentationSurfacesForShutdown(), false) ||
                 !TeardownRuntimeResources() ||
                 !m_GraphicsFactory ||
                 !m_GraphicsFactory->UncurrentPersistentContext()) {
@@ -1884,6 +2074,148 @@ int32_t EngineHost::Shutdown(RuntimeResult* result) {
                            "shutdown command failed");
     }
     return -1;
+}
+
+void EngineHost::RefreshEditorCameraSnapshot() {
+    if (!m_Application) return;
+    const auto* camera = m_Application->GetProduction3DCamera();
+    if (!camera) return;
+    EditorCameraState state{};
+    state.struct_size = sizeof(EditorCameraState);
+    state.state_revision = camera->GetStateRevision();
+    state.projection = camera->GetProjectionType() ==
+        Engine::CameraProjectionType::Orthographic ? 1 : 0;
+    const auto position = camera->GetPosition();
+    const auto focus = camera->GetFocusPoint();
+    state.position_x = position.x;
+    state.position_y = position.y;
+    state.position_z = position.z;
+    state.focus_x = focus.x;
+    state.focus_y = focus.y;
+    state.focus_z = focus.z;
+    state.yaw = camera->GetYaw();
+    state.pitch = camera->GetPitch();
+    state.distance = camera->GetDistance();
+    state.field_of_view = camera->GetFieldOfView();
+    state.orthographic_size = camera->GetOrthographicSize();
+    state.near_plane = camera->GetNearPlane();
+    state.far_plane = camera->GetFarPlane();
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    m_LastCameraState = state;
+}
+int32_t EngineHost::GetEditorCameraState(EditorCameraState* out) const {
+    if (!out || out->struct_size != sizeof(EditorCameraState)) return -1;
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    if (m_LastCameraState.struct_size != sizeof(EditorCameraState)) return -1;
+    *out = m_LastCameraState;
+    return 0;
+}
+
+ViewportResultEnvelope EngineHost::GetLastViewportResult() const {
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    return m_ViewportRuntime.LastResult();
+}
+
+int32_t EngineHost::SetEditorCameraState(const EditorCameraState& state) {
+    if (state.struct_size != sizeof(EditorCameraState)) return -1;
+    if (state.projection < 0 || state.projection > 1) return -1;
+    if (!std::isfinite(state.position_x) || !std::isfinite(state.position_y) ||
+        !std::isfinite(state.position_z) || !std::isfinite(state.focus_x) ||
+        !std::isfinite(state.focus_y) || !std::isfinite(state.focus_z) ||
+        !std::isfinite(state.yaw) || !std::isfinite(state.pitch) ||
+        !std::isfinite(state.distance) || state.distance <= 0 ||
+        !std::isfinite(state.field_of_view) || state.field_of_view <= 0 ||
+        !std::isfinite(state.orthographic_size) || state.orthographic_size <= 0 ||
+        !std::isfinite(state.near_plane) || state.near_plane <= 0 ||
+        !std::isfinite(state.far_plane) || state.far_plane <= state.near_plane)
+        return -1;
+    if (!m_ViewportRuntime.CanAcceptRequests()) return -1;
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    auto previous = m_ViewportRuntime.FindOpen(ViewportRequestKind::CameraState);
+    if (previous.has_value())
+        m_ViewportRuntime.Complete(previous->request_sequence, previous->viewport_id,
+                                   previous->surface_generation,
+                                   previous->scene_generation,
+                                   ViewportCompletionStatus::Stale);
+    m_PendingCameraRequestSequence = m_ViewportRuntime.BeginRequest(
+        1, ViewportRequestKind::CameraState,
+        m_ViewportRuntime.SurfaceGeneration(), m_ViewportRuntime.SceneGeneration());
+    m_PendingCameraState = state;
+    m_CameraStatePending = true;
+    return 0;
+}
+
+void EngineHost::ApplyPendingEditorCameraState() {
+    EditorCameraState state{};
+    {
+        std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+        if (!m_CameraStatePending || !m_Application) return;
+        state = m_PendingCameraState;
+    }
+    auto* camera = m_Application->GetProduction3DCameraMutable();
+    if (!camera) return;   // keep pending until 3D resources create the camera
+    {
+        std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+        if (!m_CameraStatePending) return;
+        m_CameraStatePending = false;
+    }
+    camera->SetProjectionType(state.projection == 1
+        ? Engine::CameraProjectionType::Orthographic
+        : Engine::CameraProjectionType::Perspective);
+    camera->SetFocusPoint(Engine::Vec3(state.focus_x, state.focus_y, state.focus_z));
+    camera->SetYaw(state.yaw);
+    camera->SetPitch(state.pitch);
+    camera->SetDistance(state.distance);
+    camera->SetFieldOfView(state.field_of_view);
+    camera->SetOrthographicSize(state.orthographic_size);
+    camera->SetClipPlanes(state.near_plane, state.far_plane);
+    const float yawRadians = state.yaw * 3.14159265358979323846f / 180.0f;
+    const float pitchRadians = state.pitch * 3.14159265358979323846f / 180.0f;
+    const float forwardX = std::cos(pitchRadians) * std::cos(yawRadians);
+    const float forwardY = std::sin(pitchRadians);
+    const float forwardZ = std::cos(pitchRadians) * std::sin(yawRadians);
+    state.position_x = state.focus_x - forwardX * state.distance;
+    state.position_y = state.focus_y - forwardY * state.distance;
+    state.position_z = state.focus_z - forwardZ * state.distance;
+    state.state_revision = camera->GetStateRevision();
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    m_LastCameraState = state;
+    if (m_PendingCameraRequestSequence != 0) {
+        m_ViewportRuntime.Complete(m_PendingCameraRequestSequence, 1,
+                                   m_ViewportRuntime.SurfaceGeneration(),
+                                   m_ViewportRuntime.SceneGeneration(),
+                                   ViewportCompletionStatus::Completed);
+        m_PendingCameraRequestSequence = 0;
+    }
+}
+
+void EngineHost::ApplyPendingPresentationState() {
+    if (!m_Application) return;
+
+    int32_t viewMode = kViewModeUnset;
+    float flySpeed = kFlySpeedUnset;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        viewMode = m_RequestedViewMode;
+        flySpeed = m_RequestedFlySpeed;
+    }
+
+    if (viewMode != kViewModeUnset && viewMode != m_AppliedViewMode) {
+        if (Engine::IsSupportedViewModeValue(viewMode)) {
+            m_Application->SetProductionViewMode(
+                static_cast<Engine::ViewMode>(viewMode));
+            m_AppliedViewMode = viewMode;
+        }
+    }
+
+    if (flySpeed != kFlySpeedUnset && flySpeed != m_AppliedFlySpeed) {
+        auto* camera = m_Application->GetProduction3DCameraMutable();
+        if (!camera) return;   // keep requested until the 3D camera exists
+        if (std::isfinite(flySpeed) && flySpeed >= 0.05f && flySpeed <= 100.0f) {
+            camera->SetFlySpeed(flySpeed);
+            m_AppliedFlySpeed = flySpeed;
+        }
+    }
 }
 
 int32_t EngineHost::GetLastFrameResult(RuntimeResult* result) {
@@ -2057,7 +2389,36 @@ int32_t EngineHost::ReadPresentationPixels(std::vector<uint8_t>& out) {
     return static_cast<int32_t>(out.size());
 }
 
-int32_t EngineHost::GetTeardownState(int32_t* emergencyRequested,
+
+int32_t EngineHost::ReadPresentationPickIdsForTest(std::vector<int32_t>& out) {
+    out.clear();
+    if (!m_PresentationFbo || !m_GraphicsFactory || !m_RenderContext) return 0;
+    const int32_t width = static_cast<int32_t>(m_PresentationFbo->GetWidth());
+    const int32_t height = static_cast<int32_t>(m_PresentationFbo->GetHeight());
+    if (width <= 0 || height <= 0) return 0;
+    auto result = RuntimeResult{};
+    const int32_t code = Submit(
+        [this, width, height, &out]() -> int32_t {
+            if (MakeRuntimeContextCurrent() != 0) return -1;
+            auto& gl = m_GraphicsFactory->GetGLContext();
+            m_PresentationFbo->Bind();
+            gl.ReadBuffer(GL_COLOR_ATTACHMENT1);
+            out.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+            gl.ReadPixels(0, 0, width, height, GL_RED_INTEGER, GL_INT,
+                          out.data());
+            gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
+            m_PresentationFbo->Unbind();
+            m_GraphicsFactory->UncurrentPersistentContext();
+            return 0;
+        },
+        &result,
+        ENGINE_HOST_STAGE_FBO);
+    if (code != 0) {
+        out.clear();
+        return 0;
+    }
+    return static_cast<int32_t>(out.size());
+}int32_t EngineHost::GetTeardownState(int32_t* emergencyRequested,
                                      int32_t* emergencyCompleted,
                                      int32_t* graphicsTeardownAttempted,
                                      int32_t* graphicsTeardownSucceeded,
@@ -2108,6 +2469,9 @@ bool EngineHost::RequiresGraphicsContext(int32_t op) noexcept {
     // IsFetchOnlyOp 显式拦截（见下），保证它只能经 EngineHost_Fetch 使用。
     return op == ENGINE_HOST_OP_ASSIGN_SPRITE ||
            op == ENGINE_HOST_OP_GET_PRESENTATION_FRAME ||
+           // EC-ALIGN: projection instantiates textures/components and must run
+           // inside the same current-context window as the frame that displays it.
+           op == ENGINE_HOST_OP_APPLY_SCENE_PROJECTION ||
            // HRC-3 D3：pick 需要 GL context，且 readback 必须在 runtime 线程的
            // make-current 窗口内完成，因此路由进 pending-edit 队列。
            op == ENGINE_HOST_OP_PICK;
@@ -2119,16 +2483,30 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
     // 这里**不**把 PICK 列为 fetch-only：同一个 op 值在 Dispatch 上表示
     // "提交请求"（RequiresGraphicsContext → pending edit），在 Fetch 上才表示
     // "取回结果"。两个入口语义分离，结果读取因此无法误走普通 Dispatch 执行路径。
-    return op == ENGINE_HOST_OP_GET_PRESENTATION_FRAME;
+    return op == ENGINE_HOST_OP_GET_PRESENTATION_FRAME ||
+           op == ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT ||
+           // UI-EC EC-05 (v1.26): readback-only presentation values.
+           op == ENGINE_HOST_OP_GET_VIEW_MODE ||
+           op == ENGINE_HOST_OP_GET_DRAW_CALLS ||
+           op == ENGINE_HOST_OP_GET_FLY_SPEED ||
+           op == ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA ||
+           op == ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE ||
+           op == ENGINE_HOST_OP_GET_GAME_VIEW_FRAME;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
     switch (op) {
+    case ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT:
+        // Header-only minimum; callers may supply a larger buffer and retry
+        // after observing total_count without consuming the result.
+        return ENGINE_HOST_REGION_PICK_HEADER_BYTES;
     case ENGINE_HOST_OP_PICK:
         // HRC-3 D3：定长 32B —— 只搬一个像素的 readback，ID 表面不跨 ABI。
         return ENGINE_HOST_PICK_RESULT_PACKET_BYTES;
     case ENGINE_HOST_OP_GET_PRESENTATION_FRAME:
         // HRC-3 P2：静态容量，无协商、无分配。尺寸在编译期固定。
+        return ENGINE_HOST_FRAME_PACKET_BYTES;
+    case ENGINE_HOST_OP_GET_GAME_VIEW_FRAME:
         return ENGINE_HOST_FRAME_PACKET_BYTES;
     case ENGINE_HOST_OP_GET_ENTITY_NAME:
     case ENGINE_HOST_OP_GET_ASSET_PATH:
@@ -2139,6 +2517,13 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
     case ENGINE_HOST_OP_GET_WARNINGS:
         return 4096;
     case ENGINE_HOST_OP_GET_COMPONENT_PROPERTY:
+    // F2 B6: the By-Id read surface is Fetch-only and shares the same bound as
+    // the index-based property read. Without these two registrations
+    // `Fetch` rejects them as "unknown or non-fetch editor op" before the
+    // capacity comparison is ever reached, so the inspector can never learn
+    // that an entity carries a Mesh component.
+    case ENGINE_HOST_OP_GET_COMPONENT_TYPE_AT_BY_ID:
+    case ENGINE_HOST_OP_GET_COMPONENT_PROPERTY_BY_ID:
         return 512;
     case ENGINE_HOST_OP_GET_MATERIAL_JSON:
     case ENGINE_HOST_OP_GET_ASSET_DEPENDENCIES:
@@ -2163,6 +2548,14 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(float) * 9);
     case ENGINE_HOST_OP_GET_EDITOR_VIEW_PROJECTION:
         return static_cast<int32_t>(sizeof(float) * 16);
+    case ENGINE_HOST_OP_GET_VIEW_MODE:
+    case ENGINE_HOST_OP_GET_DRAW_CALLS:
+    case ENGINE_HOST_OP_GET_FLY_SPEED:
+        return static_cast<int32_t>(sizeof(int32_t));
+    case ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA:
+        return static_cast<int32_t>(sizeof(RenderFrameMetadataV1));
+    case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
+        return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
         return 0;
     }
@@ -2208,7 +2601,68 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         return -1;
     };
 
+    // UI-EC EC-05 (ABI v1.26): presentation state is not scene state, so it
+    // rejects independently of the session error channel and never claims to
+    // have changed the document.
+    auto failPresentation = [&](const char* diagnostic) {
+        RecordEditFailure(diagnostic);
+        if (result) {
+            FillRejectedResult(result,
+                               ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               diagnostic);
+        }
+        return -1;
+    };
+
     switch (op) {
+    case ENGINE_HOST_OP_SET_GAME_VIEW: {
+        const bool enabled = arg0 != 0;
+        uint32_t width = 480, height = 270;
+        if (enabled) {
+            if (!floatArg || !std::isfinite(floatArg[0]) ||
+                !std::isfinite(floatArg[1]) || floatArg[0] <= 0.0f ||
+                floatArg[1] <= 0.0f)
+                return failPresentation(
+                    "set game view: enabling requires positive width/height");
+            const long w = std::lround(floatArg[0]);
+            const long h = std::lround(floatArg[1]);
+            if (w <= 0 || h <= 0 ||
+                w > ENGINE_HOST_PRESENTATION_MAX_WIDTH ||
+                h > ENGINE_HOST_PRESENTATION_MAX_HEIGHT)
+                return failPresentation(
+                    "set game view: dimensions are outside the supported range");
+            width = static_cast<uint32_t>(w);
+            height = static_cast<uint32_t>(h);
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            m_GameViewEnabled.store(enabled);
+            m_GameViewWidth = width;
+            m_GameViewHeight = height;
+        }
+        return 0;
+    }
+    case ENGINE_HOST_OP_SET_VIEW_MODE: {
+        if (!Engine::IsSupportedViewModeValue(arg0))
+            return failPresentation(
+                "set view mode: the production renderer cannot produce this mode");
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RequestedViewMode = arg0;
+        return 0;
+    }
+    case ENGINE_HOST_OP_SET_FLY_SPEED: {
+        if (!floatArg)
+            return failPresentation("set fly speed: missing value");
+        const float speed = floatArg[0];
+        if (!std::isfinite(speed) || speed < 0.05f || speed > 100.0f)
+            return failPresentation(
+                "set fly speed: value must be finite and within [0.05, 100]");
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RequestedFlySpeed = speed;
+        return 0;
+    }
+
     case ENGINE_HOST_OP_CREATE_ENTITY: {
         const int32_t index = m_Session->CreateEntity(strArg);
         if (index < 0) return fail("create entity failed");
@@ -2384,6 +2838,39 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             ? 0 : fail("apply prefab reconciliation failed");
     }
 
+    case ENGINE_HOST_OP_GET_COMPONENT_COUNT_BY_ID: {
+        uint64_t id = 0;
+        if (!ParseU64(text.c_str(), &id)) return fail("invalid entity id argument");
+        const int32_t count = m_Session->GetComponentCountById(id);
+        return count < 0 ? fail("get component count by id failed") : count;
+    }
+    case ENGINE_HOST_OP_SET_COMPONENT_PROPERTY_BY_ID: {
+        const size_t first = text.find(';');
+        const size_t second = first == std::string::npos
+            ? std::string::npos : text.find(';', first + 1);
+        if (first == std::string::npos || second == std::string::npos)
+            return fail("invalid component property request");
+        uint64_t id = 0;
+        if (!ParseU64(text.substr(0, first).c_str(), &id))
+            return fail("invalid entity id argument");
+        const std::string type = text.substr(first + 1, second - first - 1);
+        const std::string prop = text.substr(second + 1);
+        return m_Session->SetComponentPropertyById(id, type, prop,
+                                                   strArg2 ? strArg2 : "")
+            ? 0 : fail("set component property by id failed");
+    }
+    case ENGINE_HOST_OP_MOVE_ENTITY_SIBLING: {
+        const size_t split = text.find(';');
+        if (split == std::string::npos)
+            return fail("invalid sibling move request");
+        uint64_t id = 0;
+        int32_t index = 0;
+        if (!ParseU64(text.substr(0, split).c_str(), &id) ||
+            !ParseI32(text.substr(split + 1).c_str(), &index))
+            return fail("invalid sibling move request");
+        return m_Session->MoveEntitySibling(id, index)
+            ? 0 : fail("move entity sibling failed");
+    }
     case ENGINE_HOST_OP_RESOLVE_RECONCILIATION_CONFLICT: {
         const size_t first = text.find(';');
         const size_t second = first == std::string::npos
@@ -2415,6 +2902,20 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         return m_Session->ResolvePrefabReconciliationConflict(
             root, conflictId, action, value)
             ? 0 : fail("resolve reconciliation conflict failed");
+    }
+    case ENGINE_HOST_OP_SET_VIEWPORT_GRID: {
+        if (!floatArg) return fail("set viewport grid: missing values");
+        if (!m_Application) return fail("set viewport grid: runtime unavailable");
+        m_Application->SetProductionGridConfig(
+            floatArg[0] != 0.0f, floatArg[1], floatArg[2]);
+        return 0;
+    }
+    case ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS: {
+        if (!m_Application)
+            return fail("set viewport overlays: runtime unavailable");
+        m_Application->SetProductionOverlays(
+            static_cast<uint32_t>(arg0 < 0 ? 0 : arg0));
+        return 0;
     }
 
     default:
@@ -2472,7 +2973,101 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
 
     std::string value;
     switch (op) {
-    case ENGINE_HOST_OP_GET_PREFAB_RECONCILIATION_STATUS: {
+    case ENGINE_HOST_OP_GET_VIEW_MODE: {
+        if (capacity < static_cast<int32_t>(sizeof(int32_t)))
+            return fail("get view mode: output buffer too small");
+        int32_t mode = kViewModeUnset;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            mode = m_RequestedViewMode;
+        }
+        if (mode == kViewModeUnset) {
+            mode = Engine::ViewModeToShaderInt(
+                m_Application ? m_Application->ProductionViewMode()
+                              : Engine::ViewMode::Normal);
+        }
+        std::memcpy(outBuffer, &mode, sizeof(mode));
+        return static_cast<int32_t>(sizeof(mode));
+    }
+    case ENGINE_HOST_OP_GET_DRAW_CALLS: {
+        if (capacity < static_cast<int32_t>(sizeof(uint32_t)))
+            return fail("get draw calls: output buffer too small");
+        const uint32_t drawCalls = m_LastFrameDrawCalls.load();
+        std::memcpy(outBuffer, &drawCalls, sizeof(drawCalls));
+        return static_cast<int32_t>(sizeof(drawCalls));
+    }
+    case ENGINE_HOST_OP_GET_FLY_SPEED: {
+        if (capacity < static_cast<int32_t>(sizeof(float)))
+            return fail("get fly speed: output buffer too small");
+        float speed = kFlySpeedUnset;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            speed = m_RequestedFlySpeed;
+        }
+        if (speed == kFlySpeedUnset) {
+            const auto* camera = m_Application
+                ? m_Application->GetProduction3DCamera() : nullptr;
+            speed = camera ? camera->GetFlySpeed()
+                           : Engine::EditorCamera::kDefaultFlySpeed;
+        }
+        std::memcpy(outBuffer, &speed, sizeof(speed));
+        return static_cast<int32_t>(sizeof(speed));
+    }
+    case ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA: {
+        if (capacity < static_cast<int32_t>(sizeof(RenderFrameMetadataV1)))
+            return fail("get render frame metadata: output buffer too small");
+        RenderFrameMetadataV1 metadata{};
+        metadata.struct_size = sizeof(metadata);
+        metadata.version = 1;
+        metadata.frame_id = m_FrameId.load();
+        metadata.document_revision = m_FrameDocumentRevision;
+        metadata.projection_generation = m_FrameProjectionGeneration;
+        metadata.scene_generation = m_FrameSceneGeneration;
+        metadata.surface_generation = m_FrameSurfaceGeneration;
+        metadata.viewport_id = 1;
+        metadata.draw_calls = m_LastFrameDrawCalls.load();
+        metadata.entity_count = m_FrameEntityCount;
+        std::memcpy(outBuffer, &metadata, sizeof(metadata));
+        return static_cast<int32_t>(sizeof(metadata));
+    }
+    case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
+        if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))
+            return fail("get scene projection state: output buffer too small");
+        SceneProjectionStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        state.applied_revision = m_Session
+            ? m_Session->ProjectionRevision() : 0;
+        state.projection_generation = m_Session
+            ? m_Session->ProjectionGeneration() : 0;
+        state.scene_generation = m_ViewportRuntime.SceneGeneration();
+        state.entity_count = m_Session && m_Session->GetEditScene()
+            ? static_cast<uint32_t>(m_Session->GetEditScene()->GetTotalObjectCount())
+            : 0;
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_GAME_VIEW_FRAME:
+        if (arg0 == 1)
+            return FetchAsyncGameViewFrame(outBuffer, capacity, result);
+        return FetchGameViewFrame(outBuffer, capacity, result);
+    case ENGINE_HOST_OP_GET_COMPONENT_TYPE_AT_BY_ID: {
+        uint64_t id = 0;
+        if (!ParseU64(strArg ? strArg : "", &id))
+            return fail("invalid entity id argument");
+        if (!m_Session->GetComponentTypeAtById(id, arg0, &value))
+            return fail("get component type by id failed");
+        return copyString(value);
+    }
+    case ENGINE_HOST_OP_GET_COMPONENT_PROPERTY_BY_ID: {
+        uint64_t id = 0;
+        if (!ParseU64(strArg ? strArg : "", &id))
+            return fail("invalid entity id argument");
+        if (!m_Session->GetComponentPropertyById(
+                id, strArg2 ? strArg2 : "", strArg3 ? strArg3 : "", &value))
+            return fail("get component property by id failed");
+        return copyString(value);
+    }    case ENGINE_HOST_OP_GET_PREFAB_RECONCILIATION_STATUS: {
         uint64_t root = 0;
         if (!ParseU64(strArg ? strArg : "", &root))
             return fail("invalid entity id argument");
@@ -2489,12 +3084,18 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         return copyString(value);
     }
     case ENGINE_HOST_OP_GET_PRESENTATION_FRAME:
+        if (arg0 == 1)
+            return FetchViewportDepthRegion(strArg, outBuffer, capacity, result);
+        if (arg0 == 2)
+            return FetchAsyncPresentationFrame(outBuffer, capacity, result);
         return FetchPresentationFrame(outBuffer, capacity, result);
     case ENGINE_HOST_OP_PICK:
         // HRC-3 D3：typed pick 结果**只**能经 EngineHost_Fetch 取回。
         // 同一个 op 值在 Dispatch 上是"提交请求"，在这里是"取回结果" ——
         // 因此结果读取不可能误走普通 Dispatch 执行路径。
         return FetchPickResult(outBuffer, capacity, result);
+    case ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT:
+        return FetchRegionPickResult(outBuffer, capacity, result);
     case ENGINE_HOST_OP_GET_ENTITY_NAME:
         if (!m_Session->GetEntityName(arg0, &value)) return fail("get entity name failed");
         return copyString(value);
@@ -2519,7 +3120,17 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         return copyString(value);
     case ENGINE_HOST_OP_GET_ENTITY_SCENE_ID: {
         if (capacity < static_cast<int32_t>(sizeof(uint64_t))) return fail("entity id buffer too small");
-        const uint64_t id = m_Session->GetEntitySceneId(arg0);
+        uint64_t id = 0;
+        if (arg0 == -1) {
+            uint64_t objectId = 0;
+            if (!ParseU64(strArg, &objectId) || objectId == 0 ||
+                objectId > std::numeric_limits<uint32_t>::max())
+                return fail("invalid object id argument");
+            id = ResolveSceneEntityIdForObjectId(
+                static_cast<uint32_t>(objectId));
+        } else {
+            id = m_Session->GetEntitySceneId(arg0);
+        }
         if (id == 0) return fail("get entity scene id failed");
         std::memcpy(outBuffer, &id, sizeof(id));
         return static_cast<int32_t>(sizeof(id));
@@ -2664,6 +3275,7 @@ int32_t EngineHost::Dispatch(int32_t op,
                              const float* floatArg,
                              RuntimeResult* result) {
     if (!result) return -1;
+    const std::string text = strArg ? strArg : "";
       if (!IsKnownOp(op)) {
           FillRejectedResult(result,
                              ENGINE_HOST_STATUS_INVALID_STATE,
@@ -2685,7 +3297,10 @@ int32_t EngineHost::Dispatch(int32_t op,
           return EnqueueViewportResize(floatArg, result);
       }
       if (op == ENGINE_HOST_OP_SET_CAMERA_INPUT) {
-          return EnqueueCameraInput(floatArg, result);
+          return EnqueueCameraInput(floatArg, arg0, strArg, result);
+      }
+      if (op == ENGINE_HOST_OP_APPLY_SCENE_PROJECTION) {
+          return EnqueueProjectionEdit(text, result);
       }
       if (RequiresGraphicsContext(op)) {
         // HRC-3 D3：pick 走专用入口，capacity=1 的 busy 判定必须发生在入队**之前**。
@@ -2697,6 +3312,9 @@ int32_t EngineHost::Dispatch(int32_t op,
                                    ENGINE_HOST_STAGE_EDIT,
                                    "pick requires floatArg = [x, y]");
                 return -1;
+            }
+            if (arg0 == ENGINE_HOST_PICK_ARG_REGION) {
+                return EnqueueRegionPickRequest(xy, result);
             }
             return EnqueuePickRequest(xy[0], xy[1], result);
         }
@@ -2806,6 +3424,84 @@ int32_t EngineHost::FetchPickResult(uint8_t* outBuffer, int32_t capacity,
     return 0;
 }
 
+int32_t EngineHost::FetchRegionPickResult(uint8_t* outBuffer, int32_t capacity,
+                                          RuntimeResult* result) {
+    auto rejectAt = [&](int32_t status, int32_t stage,
+                        const char* diagnostic) -> int32_t {
+        if (result) {
+            FillRejectedResult(result, status, stage, diagnostic);
+        }
+        return -1;
+    };
+
+    if (capacity < ENGINE_HOST_REGION_PICK_HEADER_BYTES) {
+        return rejectAt(ENGINE_HOST_STATUS_INVALID_STATE,
+                        ENGINE_HOST_STAGE_EDIT,
+                        "output buffer is smaller than the region header");
+    }
+
+    RegionPickResultHeader header{};
+    std::vector<uint64_t> entities;
+    bool consume = false;
+    int32_t rejectStatus = 0;
+    int32_t rejectStage = 0;
+    const char* rejectDiagnostic = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (m_RegionPickInvalidated) {
+            rejectStatus = ENGINE_HOST_STATUS_INVALID_STATE;
+            rejectStage = ENGINE_HOST_STAGE_SHUTDOWN;
+            rejectDiagnostic = "region pick result was invalidated by teardown";
+        } else if (m_RegionPickResult.present && !m_RegionPickResult.fetched) {
+            header = m_RegionPickResult.header;
+            const uint32_t total = static_cast<uint32_t>(
+                m_RegionPickResult.entities.size());
+            header.total_count = total;
+            if (header.status == ENGINE_HOST_REGION_PICK_OVERFLOW) {
+                header.written_count = 0;
+                consume = true;
+            } else {
+                const bool fullCapacity =
+                    total <= ENGINE_HOST_REGION_PICK_MAX_ENTITIES &&
+                    capacity >= ENGINE_HOST_REGION_PICK_HEADER_BYTES +
+                        static_cast<int32_t>(total * sizeof(RegionPickEntity));
+                if (fullCapacity) {
+                    entities = m_RegionPickResult.entities;
+                    header.written_count = total;
+                    consume = true;
+                } else {
+                    header.written_count = 0;
+                }
+            }
+        } else {
+            rejectStatus = ENGINE_HOST_STATUS_INVALID_STATE;
+            rejectStage = ENGINE_HOST_STAGE_EDIT;
+            rejectDiagnostic = "no outstanding region pick result to fetch";
+        }
+        if (consume) {
+            m_RegionPickResult.fetched = true;
+            m_PickOutstandingRequestId = 0;
+        }
+    }
+
+    if (rejectStatus != 0) {
+        return rejectAt(rejectStatus, rejectStage, rejectDiagnostic);
+    }
+    std::memcpy(outBuffer, &header, sizeof(header));
+    if (!entities.empty()) {
+        std::memcpy(outBuffer + sizeof(header), entities.data(),
+                    entities.size() * sizeof(RegionPickEntity));
+    }
+    if (result) {
+        SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT, 0,
+                  nullptr, m_State.load());
+        result->frame_id = header.frame_id;
+        result->operation_id = header.request_sequence;
+    }
+    return static_cast<int32_t>(sizeof(header) +
+                                entities.size() * sizeof(RegionPickEntity));
+}
+
 int32_t EngineHost::FetchPresentationFrame(uint8_t* outBuffer, int32_t capacity,
                                            RuntimeResult* result) {
     auto reject = [&](const char* diagnostic) -> int32_t {
@@ -2878,6 +3574,552 @@ int32_t EngineHost::FetchPresentationFrame(uint8_t* outBuffer, int32_t capacity,
     return required;
 }
 
+void EngineHost::ResetAsyncReadbackPool(AsyncReadbackPool& pool,
+                                        bool deleteObjects) {
+    if (m_GraphicsFactory) {
+        auto& gl = m_GraphicsFactory->GetGLContext();
+        for (uint32_t i = 0; i < AsyncReadbackPool::kSlotCount; ++i) {
+            auto& slot = pool.slots[i];
+            if (slot.fence) {
+                gl.DeleteSync(static_cast<GLsync>(slot.fence));
+                slot.fence = nullptr;
+            }
+            if (deleteObjects && slot.pbo != 0) {
+                gl.DeleteBuffers(1, &slot.pbo);
+                slot.pbo = 0;
+            }
+            slot.pboBytes = 0;
+            slot.frameId = 0;
+            slot.width = 0;
+            slot.height = 0;
+            slot.startSequence = 0;
+            slot.inFlight = false;
+            slot.ready = false;
+        }
+    } else {
+        // No GL owner: never touch GL names, only the CPU bookkeeping.
+        for (uint32_t i = 0; i < AsyncReadbackPool::kSlotCount; ++i) {
+            auto& slot = pool.slots[i];
+            slot.fence = nullptr;
+            if (deleteObjects) slot.pbo = 0;
+            slot.pboBytes = 0;
+            slot.frameId = 0;
+            slot.width = 0;
+            slot.height = 0;
+            slot.startSequence = 0;
+            slot.inFlight = false;
+            slot.ready = false;
+        }
+    }
+    pool.nextSlot = 0;
+    pool.sequence = 0;
+    pool.inFlightCount = 0;
+    pool.lastStartedFrameId = 0;
+}
+
+void EngineHost::CancelAsyncPresentationReadback(bool deleteObjects) {
+    ResetAsyncReadbackPool(m_AsyncReadback, deleteObjects);
+}
+
+void EngineHost::CancelAsyncGameViewReadback(bool deleteObjects) {
+    ResetAsyncReadbackPool(m_GameViewAsyncReadback, deleteObjects);
+}
+
+void EngineHost::PromoteAsyncReadbackSlots(AsyncReadbackPool& pool,
+                                           bool& failed) {
+    if (!m_GraphicsFactory) return;
+    auto& gl = m_GraphicsFactory->GetGLContext();
+    for (uint32_t i = 0; i < AsyncReadbackPool::kSlotCount; ++i) {
+        auto& slot = pool.slots[i];
+        if (!slot.inFlight) continue;
+        const GLenum wait =
+            gl.ClientWaitSync(static_cast<GLsync>(slot.fence), 0, 0);
+        if (wait == GL_ALREADY_SIGNALED || wait == GL_CONDITION_SATISFIED) {
+            gl.DeleteSync(static_cast<GLsync>(slot.fence));
+            slot.fence = nullptr;
+            slot.inFlight = false;
+            slot.ready = true;
+            if (pool.inFlightCount > 0) --pool.inFlightCount;
+        } else if (wait == GL_WAIT_FAILED) {
+            gl.DeleteSync(static_cast<GLsync>(slot.fence));
+            slot.fence = nullptr;
+            slot.inFlight = false;
+            slot.ready = false;
+            slot.frameId = 0;
+            slot.width = 0;
+            slot.height = 0;
+            if (pool.inFlightCount > 0) --pool.inFlightCount;
+            failed = true;
+        }
+    }
+}
+
+int32_t EngineHost::BeginAsyncReadback(AsyncReadbackPool& pool,
+                                       Engine::OpenGLFramebuffer& target,
+                                       uint64_t frameId) {
+    if (!m_GraphicsFactory) return -1;
+    auto& gl = m_GraphicsFactory->GetGLContext();
+    const int32_t width = static_cast<int32_t>(target.GetWidth());
+    const int32_t height = static_cast<int32_t>(target.GetHeight());
+    if (width <= 0 || height <= 0) return -1;
+    const int64_t bytes =
+        static_cast<int64_t>(width) * height * 4;
+    if (bytes > static_cast<int64_t>(ENGINE_HOST_FRAME_PACKET_BYTES)) return -1;
+
+    // Reclaim occasional ready slots the consumer let rot; the ring is only
+    // about smoothing consecutive frames, not unbounded buffering.
+    AsyncReadbackSlot* slot = nullptr;
+    for (uint32_t attempt = 0; attempt < AsyncReadbackPool::kSlotCount; ++attempt) {
+        const uint32_t index =
+            (pool.nextSlot + attempt) % AsyncReadbackPool::kSlotCount;
+        auto& candidate = pool.slots[index];
+        if (!candidate.inFlight && !candidate.ready) {
+            slot = &candidate;
+            slot->startSequence = ++pool.sequence;
+            pool.nextSlot = (index + 1) % AsyncReadbackPool::kSlotCount;
+            break;
+        }
+    }
+    if (!slot) {
+        // Every slot is still queued or unconsumed: drop this frame rather
+        // than overwrite a copy the consumer has not taken. The consumer still
+        // receives a coherent, older packet and the FrameId stays monotonic.
+        return 0;
+    }
+
+    if (slot->pbo == 0) gl.GenBuffers(1, &slot->pbo);
+    gl.BindBuffer(GL_PIXEL_PACK_BUFFER, slot->pbo);
+    // Orphan-and-copy: re-specifying the store never waits for a previous
+    // reader, which is what lets the DMA overlap the next frame's render.
+    gl.BufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(bytes),
+                  nullptr, GL_STREAM_READ);
+    target.Bind();
+    gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
+    gl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    target.Unbind();
+    gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    void* fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.Flush();
+    if (!fence) {
+        slot->pboBytes = 0;
+        slot->frameId = 0;
+        return -1;
+    }
+    slot->fence = fence;
+    slot->pboBytes = bytes;
+    slot->frameId = frameId;
+    slot->width = width;
+    slot->height = height;
+    slot->inFlight = true;
+    slot->ready = false;
+    ++pool.inFlightCount;
+    pool.lastStartedFrameId = frameId;
+    return 0;
+}
+
+int32_t EngineHost::FetchAsyncPooledFrame(AsyncReadbackPool& pool,
+                                          std::atomic<uint64_t>& lastFetchedFrameId,
+                                          Engine::OpenGLFramebuffer* lazyTarget,
+                                          uint64_t currentFrameId,
+                                          uint8_t* outBuffer,
+                                          int32_t capacity,
+                                          RuntimeResult* result) {
+    auto reject = [&](const char* diagnostic) -> int32_t {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                                ENGINE_HOST_STAGE_EDIT, diagnostic);
+        }
+        return -1;
+    };
+    auto pending = [&]() -> int32_t {
+        if (result) {
+            SetResult(result, ENGINE_HOST_STATUS_NO_NEW_FRAME,
+                      ENGINE_HOST_STAGE_EDIT, 0, nullptr, m_State.load());
+        }
+        return 0; // pending: caller retains its last presented frame
+    };
+    auto dropSlot = [](AsyncReadbackSlot& slot) {
+        slot.ready = false;
+        slot.frameId = 0;
+        slot.width = 0;
+        slot.height = 0;
+        slot.pboBytes = 0;
+    };
+    if (!m_GraphicsFactory) return reject("runtime GL context is not available");
+    if (MakeRuntimeContextCurrent() != 0)
+        return reject("failed to make the runtime GL context current for async readback");
+
+    auto& gl = m_GraphicsFactory->GetGLContext();
+    bool fenceFailed = false;
+    PromoteAsyncReadbackSlots(pool, fenceFailed);
+    if (fenceFailed) {
+        ResetAsyncReadbackPool(pool, false);
+        m_GraphicsFactory->UncurrentPersistentContext();
+        return reject("async readback fence failed");
+    }
+
+    // Lazy producer: when the render side queued nothing yet (first poll after
+    // a pump, or a consumer that stopped pumping) start one copy here so the
+    // very frame that advanced the counter is never lost.
+    const uint64_t fetched = lastFetchedFrameId.load();
+    if (lazyTarget && currentFrameId != 0 && currentFrameId > fetched &&
+        pool.lastStartedFrameId < currentFrameId && !PoolHasWork(pool)) {
+        if (BeginAsyncReadback(pool, *lazyTarget, currentFrameId) != 0) {
+            m_GraphicsFactory->UncurrentPersistentContext();
+            return reject("failed to start async readback");
+        }
+        bool startedFenceFailed = false;
+        PromoteAsyncReadbackSlots(pool, startedFenceFailed);
+        if (startedFenceFailed) {
+            ResetAsyncReadbackPool(pool, false);
+            m_GraphicsFactory->UncurrentPersistentContext();
+            return reject("async readback fence failed");
+        }
+    }
+
+    // Serve the oldest completed copy that is still newer than what the
+    // consumer already has. Anything older is a stale duplicate and is dropped.
+    AsyncReadbackSlot* chosen = nullptr;
+    for (uint32_t i = 0; i < AsyncReadbackPool::kSlotCount; ++i) {
+        auto& slot = pool.slots[i];
+        if (!slot.ready) continue;
+        if (slot.frameId == 0 || slot.frameId <= fetched) {
+            dropSlot(slot);
+            continue;
+        }
+        if (!chosen || slot.startSequence < chosen->startSequence) chosen = &slot;
+    }
+    if (!chosen) {
+        m_GraphicsFactory->UncurrentPersistentContext();
+        return pending();
+    }
+
+    const int32_t readWidth = chosen->width;
+    const int32_t readHeight = chosen->height;
+    const uint64_t readFrame = chosen->frameId;
+    const int32_t required =
+        ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + readWidth * readHeight * 4;
+    if (readWidth <= 0 || readHeight <= 0 || capacity < required ||
+        chosen->pboBytes != static_cast<int64_t>(readWidth) * readHeight * 4) {
+        dropSlot(*chosen);
+        m_GraphicsFactory->UncurrentPersistentContext();
+        return reject("output buffer is smaller than the completed async frame");
+    }
+
+    gl.BindBuffer(GL_PIXEL_PACK_BUFFER, chosen->pbo);
+    void* pixels = gl.MapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+    if (!pixels) {
+        gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        dropSlot(*chosen);
+        m_GraphicsFactory->UncurrentPersistentContext();
+        return reject("async readback map failed");
+    }
+    std::memcpy(outBuffer + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES, pixels,
+                static_cast<size_t>(required - ENGINE_HOST_FRAME_PACKET_HEADER_BYTES));
+    gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    dropSlot(*chosen);
+    m_GraphicsFactory->UncurrentPersistentContext();
+
+    std::memcpy(outBuffer + 0, &readWidth, sizeof(int32_t));
+    std::memcpy(outBuffer + 4, &readHeight, sizeof(int32_t));
+    std::memcpy(outBuffer + 8, &readFrame, sizeof(uint64_t));
+    lastFetchedFrameId.store(readFrame);
+    if (result) {
+        SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT,
+                  0, nullptr, m_State.load());
+        result->frame_id = readFrame;
+    }
+    return required;
+}
+
+int32_t EngineHost::FetchGameViewFrame(uint8_t* outBuffer, int32_t capacity,
+                                       RuntimeResult* result) {
+    auto reject = [&](const char* diagnostic) -> int32_t {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT, diagnostic);
+        }
+        return -1;
+    };
+    if (!m_GameViewEnabled.load()) {
+        if (result) {
+            SetResult(result, ENGINE_HOST_STATUS_NO_NEW_FRAME,
+                      ENGINE_HOST_STAGE_EDIT, 0, nullptr, m_State.load());
+        }
+        return 0;
+    }
+    if (!m_GameViewFbo || !m_GameViewFbo->IsValid() ||
+        !m_GraphicsFactory || !m_RenderContext)
+        return reject("game view surface is not available");
+    const int32_t width = static_cast<int32_t>(m_GameViewFbo->GetWidth());
+    const int32_t height = static_cast<int32_t>(m_GameViewFbo->GetHeight());
+    if (width <= 0 || height <= 0 ||
+        width > ENGINE_HOST_PRESENTATION_MAX_WIDTH ||
+        height > ENGINE_HOST_PRESENTATION_MAX_HEIGHT)
+        return reject("game view size is outside the supported range");
+    const int32_t required =
+        ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + width * height * 4;
+    if (capacity < required)
+        return reject("output buffer is smaller than the game view frame requires");
+    const uint64_t frameId = m_GameViewFrameId.load();
+    if (frameId == 0 || frameId == m_GameViewLastFetchedFrameId.load()) {
+        if (result) {
+            SetResult(result, ENGINE_HOST_STATUS_NO_NEW_FRAME,
+                      ENGINE_HOST_STAGE_EDIT, 0, nullptr, m_State.load());
+        }
+        return 0;
+    }
+    if (MakeRuntimeContextCurrent() != 0)
+        return reject("failed to make the runtime GL context current for game view");
+    auto& gl = m_GraphicsFactory->GetGLContext();
+    m_GameViewFbo->Bind();
+    gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
+    gl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE,
+                  outBuffer + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES);
+    const GLenum glError = gl.GetError();
+    m_GameViewFbo->Unbind();
+    m_GraphicsFactory->UncurrentPersistentContext();
+    if (glError != GL_NO_ERROR)
+        return reject("game view readback produced a GL error");
+    std::memcpy(outBuffer + 0, &width, sizeof(int32_t));
+    std::memcpy(outBuffer + 4, &height, sizeof(int32_t));
+    std::memcpy(outBuffer + 8, &frameId, sizeof(uint64_t));
+    m_GameViewLastFetchedFrameId.store(frameId);
+    if (result) {
+        SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT,
+                  0, nullptr, m_State.load());
+        result->frame_id = frameId;
+    }
+    return required;
+}
+
+bool EngineHost::RenderGameViewSurface() {
+    bool enabled = false;
+    uint32_t width = 0, height = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        enabled = m_GameViewEnabled.load();
+        width = m_GameViewWidth;
+        height = m_GameViewHeight;
+    }
+    if (!enabled) {
+        // Disabling the second surface releases its GPU memory; the next enable
+        // recreates it at the requested size.
+        if (m_GameViewFbo) TeardownGameViewSurface();
+        else m_GameViewFrameId.store(0);
+        return true;
+    }
+    if (!m_Application || !m_Session || !m_RenderContext ||
+        !m_GraphicsFactory || !m_PresentationFbo)
+        return false;
+    if (width == 0 || height == 0 ||
+        width > ENGINE_HOST_PRESENTATION_MAX_WIDTH ||
+        height > ENGINE_HOST_PRESENTATION_MAX_HEIGHT)
+        return false;
+    Engine::Scene* scene = PresentationScene();
+    if (!scene) return false;
+    if (!m_GameViewFbo) {
+        m_GameViewFbo = std::make_unique<Engine::OpenGLFramebuffer>(
+            m_GraphicsFactory->GetGLContext());
+        if (!m_GameViewFbo->Resize(width, height) || !m_GameViewFbo->IsValid()) {
+            m_GameViewFbo.reset();
+            return false;
+        }
+    } else if (m_GameViewFbo->GetWidth() != width ||
+               m_GameViewFbo->GetHeight() != height) {
+        if (!m_GameViewFbo->Resize(width, height) || !m_GameViewFbo->IsValid()) {
+            m_GameViewFbo.reset();
+            return false;
+        }
+    }
+
+    // Game View is the projection of the same presentation scene without editor
+    // chrome: no grid, no overlays, no selection/hover fill, no gizmo, and no
+    // Object-ID pass. The 3D camera state is shared with the editor viewport, so
+    // the game surface must not advance it a second time this frame.
+    m_Application->SetProductionPickPassEnabled(false);
+    m_Application->SetProduction3DPickEnabled(false);
+    // Clear() internally unbinds, so clear before binding (same invariant as the
+    // main presentation target).
+    m_GameViewFbo->Clear(0.03f, 0.04f, 0.06f, 1.0f);
+    m_GameViewFbo->Bind();
+    m_GraphicsFactory->GetGLContext().Viewport(0, 0, width, height);
+    m_Application->SetProductionRenderTargetFbo(
+        m_GameViewFbo->GetFramebufferID());
+    const bool rendered2D = m_Application->RenderProductionFrame(
+        *m_RenderContext, *scene, width, height);
+    const bool rendered3D = m_Application->RenderProduction3DFrame(
+        *m_RenderContext, *scene, width, height, /*deltaSeconds=*/0.0f,
+        /*drawEditorOverlays=*/false);
+    m_GameViewFbo->Unbind();
+    m_Application->SetProductionRenderTargetFbo(
+        m_PresentationFbo->GetFramebufferID());
+    // The 3D camera is shared: RenderProduction3DFrame retargeted its viewport
+    // to the PiP size. Restore the editor aspect so the next frame's projection
+    // and the gizmo projection seam (op 46) do not inherit the small surface.
+    if (auto* camera = m_Application->GetProduction3DCameraMutable()) {
+        camera->SetViewportSize(
+            static_cast<float>(m_PresentationFbo->GetWidth()),
+            static_cast<float>(m_PresentationFbo->GetHeight()));
+        camera->OnUpdate(0.0f);
+    }
+    m_GameViewFrameId.store(m_FrameId.load() + 1);
+    return rendered2D || rendered3D;
+}
+
+void EngineHost::TeardownGameViewSurface() noexcept {
+    m_GameViewFrameId.store(0);
+    m_GameViewLastFetchedFrameId.store(0);
+    m_GameViewAsyncUsed = false;
+    CancelAsyncGameViewReadback(true);
+    if (m_GameViewFbo) {
+        try { m_GameViewFbo.reset(); } catch (...) {}
+    }
+}
+
+int32_t EngineHost::FetchAsyncPresentationFrame(uint8_t* outBuffer,
+                                                int32_t capacity,
+                                                RuntimeResult* result) {
+    if (!m_PresentationFbo || !m_GraphicsFactory || !m_RenderContext) {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "presentation target is not available; open a project first");
+        }
+        return -1;
+    }
+    if (!m_PresentationTargetValid.load() || !m_PresentationFbo->IsValid()) {
+        if (result) {
+            SetResult(result, ENGINE_HOST_STATUS_NO_NEW_FRAME,
+                      ENGINE_HOST_STAGE_EDIT, 0, nullptr, m_State.load());
+        }
+        return 0;
+    }
+    const int32_t width = static_cast<int32_t>(m_PresentationFbo->GetWidth());
+    const int32_t height = static_cast<int32_t>(m_PresentationFbo->GetHeight());
+    if (width <= 0 || height <= 0 ||
+        width > ENGINE_HOST_PRESENTATION_MAX_WIDTH ||
+        height > ENGINE_HOST_PRESENTATION_MAX_HEIGHT) {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "presentation target size is outside the supported range");
+        }
+        return -1;
+    }
+    if (capacity < ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + width * height * 4) {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "output buffer is smaller than the frame packet requires");
+        }
+        return -1;
+    }
+    // From this point on the caller is on the async path, so the render side
+    // keeps a DMA copy queued for every frame it produces.
+    m_AsyncPresentationUsed = true;
+    return FetchAsyncPooledFrame(m_AsyncReadback, m_LastFetchedFrameId,
+                                 m_PresentationFbo.get(), m_FrameId.load(),
+                                 outBuffer, capacity, result);
+}
+
+int32_t EngineHost::FetchAsyncGameViewFrame(uint8_t* outBuffer,
+                                            int32_t capacity,
+                                            RuntimeResult* result) {
+    if (!m_GameViewEnabled.load()) {
+        if (result) {
+            SetResult(result, ENGINE_HOST_STATUS_NO_NEW_FRAME,
+                      ENGINE_HOST_STAGE_EDIT, 0, nullptr, m_State.load());
+        }
+        return 0;
+    }
+    if (!m_GameViewFbo || !m_GameViewFbo->IsValid() ||
+        !m_GraphicsFactory || !m_RenderContext) {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "game view surface is not available");
+        }
+        return -1;
+    }
+    const int32_t width = static_cast<int32_t>(m_GameViewFbo->GetWidth());
+    const int32_t height = static_cast<int32_t>(m_GameViewFbo->GetHeight());
+    if (width <= 0 || height <= 0 ||
+        width > ENGINE_HOST_PRESENTATION_MAX_WIDTH ||
+        height > ENGINE_HOST_PRESENTATION_MAX_HEIGHT) {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "game view size is outside the supported range");
+        }
+        return -1;
+    }
+    if (capacity < ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + width * height * 4) {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "output buffer is smaller than the game view frame requires");
+        }
+        return -1;
+    }
+    m_GameViewAsyncUsed = true;
+    return FetchAsyncPooledFrame(m_GameViewAsyncReadback,
+                                 m_GameViewLastFetchedFrameId,
+                                 m_GameViewFbo.get(), m_GameViewFrameId.load(),
+                                 outBuffer, capacity, result);
+}
+
+// VP4-C4: depth-region readback for managed gizmo occlusion. This is an
+// additive mode of the existing GET_PRESENTATION_FRAME fetch op (arg0 = 1),
+// not a new op or export, so the v1.23 / 76-op ABI surface is unchanged.
+// `region` is "x,y,w,h" in canonical top-left framebuffer pixels.
+int32_t EngineHost::FetchViewportDepthRegion(const char* region,
+                                             uint8_t* outBuffer,
+                                             int32_t capacity,
+                                             RuntimeResult* result) {
+    auto reject = [&](const char* diagnostic) -> int32_t {
+        if (result) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT, diagnostic);
+        }
+        return -1;
+    };
+    if (!region || !outBuffer) return reject("depth region is missing");
+    if (!m_PresentationFbo || !m_GraphicsFactory || !m_RenderContext)
+        return reject("presentation target is not available");
+    if (!m_PresentationTargetValid.load() || !m_PresentationFbo->IsValid())
+        return reject("presentation target is not valid");
+    int x = 0, y = 0, w = 0, h = 0;
+    if (std::sscanf(region, "%d,%d,%d,%d", &x, &y, &w, &h) != 4)
+        return reject("depth region must be x,y,w,h");
+    const int width = static_cast<int>(m_PresentationFbo->GetWidth());
+    const int height = static_cast<int>(m_PresentationFbo->GetHeight());
+    if (width <= 0 || height <= 0) return reject("presentation size is invalid");
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 ||
+        x > width - w || y > height - h)
+        return reject("depth region is outside the presentation target");
+    constexpr int kMaxDepthRegionPixels = 512 * 512;
+    if (w > kMaxDepthRegionPixels / h)
+        return reject("depth region exceeds the 512x512 cap");
+    const int32_t required = static_cast<int32_t>(w) * h *
+                             static_cast<int32_t>(sizeof(float));
+    if (capacity < required)
+        return reject("output buffer is smaller than the depth region requires");
+    if (MakeRuntimeContextCurrent() != 0)
+        return reject("failed to make the runtime GL context current");
+    auto& gl = m_GraphicsFactory->GetGLContext();
+    m_PresentationFbo->Bind();
+    gl.ReadPixels(x, height - (y + h), w, h,
+                  GL_DEPTH_COMPONENT, GL_FLOAT, outBuffer);
+    const GLenum glError = gl.GetError();
+    m_PresentationFbo->Unbind();
+    m_GraphicsFactory->UncurrentPersistentContext();
+    if (glError != GL_NO_ERROR)
+        return reject("depth-region readback produced a GL error");
+    return required;
+}
+
 int32_t EngineHost::Fetch(int32_t op,
                           int32_t arg0,
                           const char* strArg,
@@ -2904,7 +4146,11 @@ int32_t EngineHost::Fetch(int32_t op,
     }
     return Submit([this, op, arg0, strArg, strArg2, strArg3,
                    outBuffer, capacity, result]() {
-        if (!RequireSessionForEdit(result)) return -1;
+        // v1.27 observation ops are meaningful before a project is attached:
+        // projection state is all-zero and metadata describes the idle host.
+        if (op != ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA &&
+            op != ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE &&
+            !RequireSessionForEdit(result)) return -1;
           const int32_t code = ExecuteFetchOp(op,
                                               arg0,
                                               strArg,
@@ -2941,10 +4187,25 @@ int32_t EngineHost::EnqueuePendingEdit(int32_t op,
                                        float fx,
                                        float fy,
                                        RuntimeResult* result) {
+    return EnqueuePendingEdit(op, arg0, arg1, fx, fy, false, 0.0f, 0.0f,
+                              0.0f, 0.0f, result);
+}
+
+int32_t EngineHost::EnqueuePendingEdit(int32_t op,
+                                       int32_t arg0,
+                                       int32_t arg1,
+                                       float fx,
+                                       float fy,
+                                       bool regionPick,
+                                       float rx0,
+                                       float ry0,
+                                       float rx1,
+                                       float ry1,
+                                       RuntimeResult* result) {
     PendingEdit edit;
-    // D3-H8：拒绝决定在锁内记录，mutation 在解锁后进行（同 FetchPickResult）。
-    // 这条是**既有**的潜在缺陷（host 不接受命令时的拒绝路径），与 D3 无关，
-    // 但属于同一个所有权违规，必须一并修掉。
+    // D3-H8���ܾ����������ڼ�¼��mutation �ڽ�������У�ͬ FetchPickResult����
+    // ������**����**��Ǳ��ȱ�ݣ�host ����������ʱ�ľܾ�·�������� D3 �أ�
+    // ������ͬһ������ȨΥ�棬����һ���޵���
     bool notAccepting = false;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
@@ -2957,6 +4218,11 @@ int32_t EngineHost::EnqueuePendingEdit(int32_t op,
             edit.arg1 = arg1;
             edit.fx = fx;
             edit.fy = fy;
+            edit.regionPick = regionPick;
+            edit.rx0 = rx0;
+            edit.ry0 = ry0;
+            edit.rx1 = rx1;
+            edit.ry1 = ry1;
             m_PendingEdits.push_back(edit);
             // D3-H8-1：PICK 一旦**受理**就占据 capacity=1，
             // 此刻 request 仍在 pending 队列里、尚未 dispatch。
@@ -2985,15 +4251,63 @@ int32_t EngineHost::EnqueuePendingEdit(int32_t op,
     return static_cast<int32_t>(edit.id);
 }
 
+int32_t EngineHost::EnqueueProjectionEdit(const std::string& projectionJson,
+                                          RuntimeResult* result) {
+    if (projectionJson.empty() || projectionJson.size() > 4u * 1024u * 1024u) {
+        FillRejectedResult(result,
+                           ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_EDIT,
+                           "scene projection payload is empty or too large");
+        return -1;
+    }
+    PendingEdit edit;
+    bool notAccepting = false;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_AcceptingCommands.load() || m_StopRequested.load()) {
+            notAccepting = true;
+        } else {
+            edit.id = m_NextEditId++;
+            edit.op = ENGINE_HOST_OP_APPLY_SCENE_PROJECTION;
+            edit.text = projectionJson;
+            m_PendingEdits.push_back(edit);
+        }
+    }
+    if (notAccepting) {
+        FillRejectedResult(result,
+                           ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_EDIT,
+                           "host is not accepting commands");
+        return -1;
+    }
+    ++m_PendingEditAccepted;
+    SetResult(result,
+              ENGINE_HOST_STATUS_EDIT_ACCEPTED,
+              ENGINE_HOST_STAGE_EDIT,
+              0,
+              "scene projection accepted; execution is deferred to the next frame",
+              m_State.load());
+    result->operation_id = static_cast<uint64_t>(edit.id);
+    return static_cast<int32_t>(edit.id);
+}
+
 bool EngineHost::HasOutstandingPickResult() const noexcept {
     std::lock_guard<std::mutex> lock(m_Mutex);
     // outstanding = 已登记的本帧请求，或已产出但尚未被 Fetch 取走的结果。
     return m_PickFrameRequest.active ||
-           (m_PickResultPresent && !m_PickResultFetched);
+           (m_PickResultPresent && !m_PickResultFetched) ||
+           (m_RegionPickResult.present && !m_RegionPickResult.fetched);
 }
 
 void EngineHost::InvalidatePickResult(const char* diagnostic) noexcept {
     std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_PickFrameRequest.requestSequence != 0) {
+        m_ViewportRuntime.Complete(m_PickFrameRequest.requestSequence,
+            m_PickFrameRequest.viewportId,
+            m_PickFrameRequest.surfaceGeneration,
+            m_PickFrameRequest.sceneGeneration,
+            ViewportCompletionStatus::Cancelled);
+    }
     m_PickFrameRequest = PickFrameRequest{};
     // D3-H8-2 / H8-3：teardown 必须作废**全部** pick 状态 ——
     // 包括「已受理但仍在 pending 队列、尚未 dispatch」的那一个。
@@ -3002,60 +4316,93 @@ void EngineHost::InvalidatePickResult(const char* diagnostic) noexcept {
         (m_PickResultPresent && !m_PickResultFetched)) {
         m_PickResultInvalidated = true;
     }
+    if (m_RegionPickResult.present && !m_RegionPickResult.fetched) {
+        m_RegionPickInvalidated = true;
+    }
+    m_RegionPickResult.present = false;
+    m_RegionPickResult.fetched = false;
+    m_RegionPickResult.entities.clear();
     m_PickOutstandingRequestId = 0;
     m_PickOutstandingGeneration = 0;
+    m_HoverState.inside = false;
+    m_HoverState.hoverEntityId = 0;
+                m_HoverState.hoverObjectId = 0;
     // 刻意**不**清 m_PickResultPresent：Fetch 需要据此区分
     // "被 teardown 作废"（INVALID_STATE + STAGE_SHUTDOWN）与"本来就没有"。
     (void)diagnostic;
 }
 
-int32_t EngineHost::EnqueuePickRequest(float x, float y, RuntimeResult* result) {
-    // D3-H8：busy 判定在锁内，rejection mutation 在解锁后（同 FetchPickResult）。
+bool EngineHost::RejectPickIfBusy(RuntimeResult* result) {
     bool busy = false;
-    bool staleGeneration = false;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        // D3-H8-3：旧 generation 的 outstanding 视为不存在
-        // （Stop/Close 之后新一代不得重新看到旧 request）。
-        //
-        // 同样地，**已被 teardown 作废**的结果不再是 outstanding：它永远不会被
-        // 交付，若仍把它算进 busy，新一代的第一个 request 就会被错误地
-        // 判为 PICK_BUSY 而无法发起。
-        if (m_PickResultInvalidated ||
+        // Reclaim a result from a previous teardown/generation; it can never
+        // become fetchable, so it must not pin the capacity forever.
+        if (m_PickResultInvalidated || m_RegionPickInvalidated ||
             (m_PickOutstandingRequestId != 0 &&
              m_PickOutstandingGeneration != m_Generation.load())) {
             m_PickOutstandingRequestId = 0;
             m_PickOutstandingGeneration = 0;
             m_PickResultPresent = false;
             m_PickResultFetched = false;
+            m_RegionPickResult = RegionPickResultState{};
         }
-        // D3-H8-1：以 request id 判定 outstanding，覆盖
-        // Queued / Dispatched / Produced-not-yet-fetched 三态。
         busy = m_PickOutstandingRequestId != 0 ||
                m_PickFrameRequest.active ||
-               (m_PickResultPresent && !m_PickResultFetched);
-        staleGeneration = m_PickResultInvalidated;
+               (m_PickResultPresent && !m_PickResultFetched) ||
+               (m_RegionPickResult.present && !m_RegionPickResult.fetched);
         if (!busy) {
-            // 受理新请求：清掉上一轮的 invalidation 标记。
             m_PickResultInvalidated = false;
+            m_RegionPickInvalidated = false;
             m_PickResultPresent = false;
             m_PickResultFetched = false;
+            m_RegionPickResult = RegionPickResultState{};
         }
     }
-    (void)staleGeneration;
     if (busy) {
-        // D3 contract：第二个请求必须拿到明确的 busy，**不消费、不替换**
-        // outstanding request。否则 Fetch 返回的 A 会被误当成 B 的结果 ——
-        // 那正是"靠时序猜测"，D3 要排除的正是这一类。
         FillRejectedResult(result,
                            ENGINE_HOST_STATUS_PICK_BUSY,
                            ENGINE_HOST_STAGE_EDIT,
                            "a pick result is still outstanding; fetch it first");
+        return true;
+    }
+    return false;
+}
+
+int32_t EngineHost::EnqueuePickRequest(float x, float y, RuntimeResult* result) {
+    if (!m_ViewportRuntime.CanAcceptRequests()) {
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_EDIT,
+                           "viewport is closing or destroyed");
         return -1;
     }
+    if (RejectPickIfBusy(result)) return -1;
     return EnqueuePendingEdit(ENGINE_HOST_OP_PICK, 0, 0, x, y, result);
 }
 
+int32_t EngineHost::EnqueueRegionPickRequest(const float* rect,
+                                             RuntimeResult* result) {
+    if (!rect || !std::isfinite(rect[0]) || !std::isfinite(rect[1]) ||
+        !std::isfinite(rect[2]) || !std::isfinite(rect[3])) {
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_EDIT,
+                           "region pick requires four finite rectangle values");
+        return -1;
+    }
+    if (!m_ViewportRuntime.CanAcceptRequests()) {
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_EDIT,
+                           "viewport is closing or destroyed");
+        return -1;
+    }
+    if (RejectPickIfBusy(result)) return -1;
+    const float x0 = rect[0] < rect[2] ? rect[0] : rect[2];
+    const float y0 = rect[1] < rect[3] ? rect[1] : rect[3];
+    const float x1 = rect[0] < rect[2] ? rect[2] : rect[0];
+    const float y1 = rect[1] < rect[3] ? rect[3] : rect[1];
+    return EnqueuePendingEdit(ENGINE_HOST_OP_PICK, ENGINE_HOST_PICK_ARG_REGION,
+                              0, x0, y0, true, x0, y0, x1, y1, result);
+}
 /// v1.4 / P-1：命中实体 ID → **当前场景快照**中的索引。
 ///
 /// 语义要点（三条都刻意不做"尽力而为"）：
@@ -3066,7 +4413,7 @@ int32_t EngineHost::EnqueuePickRequest(float x, float y, RuntimeResult* result) 
 ///      stale 判定），本函数不缓存、不承诺跨帧一致。
 uint32_t EngineHost::ResolveSceneIndexForEntityId(uint32_t entityId) noexcept {
     if (entityId == 0 || !m_Session) return ENGINE_HOST_PICK_INDEX_NONE;
-    Engine::Scene* scene = m_Session->GetEditScene();
+    Engine::Scene* scene = PresentationScene();
     if (!scene) return ENGINE_HOST_PICK_INDEX_NONE;
     // 1) 身份判定：实体是否仍存在于场景中。
     if (scene->FindByID(entityId) == nullptr) return ENGINE_HOST_PICK_INDEX_NONE;
@@ -3082,6 +4429,32 @@ uint32_t EngineHost::ResolveSceneIndexForEntityId(uint32_t entityId) noexcept {
     return ENGINE_HOST_PICK_INDEX_NONE;
 }
 
+uint64_t EngineHost::ResolveSceneEntityIdForObjectId(uint32_t objectId) const noexcept {
+    if (objectId == 0 || !m_Session) return 0;
+    Engine::Scene* scene = PresentationScene();
+    if (!scene) return 0;
+    Engine::GameObject* object = scene->FindByID(objectId);
+    return object ? object->GetSceneEntityId() : 0;
+}
+
+void EngineHost::UpdateSelectionHighlightTokens() {
+    std::vector<uint32_t> objectIds;
+    if (Engine::Scene* scene = PresentationScene(); scene && !m_SelectionSceneIds.empty()) {
+        for (Engine::GameObject* object : scene->GetAllEntities()) {
+            if (!object) continue;
+            const uint64_t sceneEntityId = object->GetSceneEntityId();
+            if (sceneEntityId == 0) continue;
+            if (std::find(m_SelectionSceneIds.begin(), m_SelectionSceneIds.end(),
+                          sceneEntityId) == m_SelectionSceneIds.end())
+                continue;
+            objectIds.push_back(static_cast<uint32_t>(object->GetID()));
+        }
+    }
+    m_SelectionObjectIds = std::move(objectIds);
+    if (m_Application)
+        m_Application->SetSelectionHighlightObjectIds(m_SelectionObjectIds);
+}
+
 void EngineHost::SetProductionDebugDrawCallback(
     Engine::Application::ProductionDebugDrawCallback cb) {
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -3090,7 +4463,9 @@ void EngineHost::SetProductionDebugDrawCallback(
     }
 }
 
-int32_t EngineHost::EnqueueCameraInput(const float* values, RuntimeResult* result) {
+int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersion,
+                                       const char* selectionSceneIdsText,
+                                       RuntimeResult* result) {
     auto reject = [&](const char* diagnostic) -> int32_t {
         if (result) {
             FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
@@ -3123,10 +4498,67 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, RuntimeResult* resul
     input.deltaTime = values[18];
     if (input.deltaTime <= 0.0f) input.deltaTime = 0.016f;
 
+    float hoverX = 0.0f, hoverY = 0.0f;
+    bool hoverInside = false;
+    std::vector<uint64_t> selectionSceneIds;
+    if (payloadVersion >= 1) {
+        if (!std::isfinite(values[19]) || !std::isfinite(values[20]) ||
+            !std::isfinite(values[21]))
+            return reject("hover pointer values must be finite");
+        hoverX = values[19];
+        hoverY = values[20];
+        hoverInside = values[21] != 0.0f;
+    }
+    if (payloadVersion >= 2) {
+        if (!std::isfinite(values[22]))
+            return reject("selection count must be finite");
+        const int32_t count = static_cast<int32_t>(values[22]);
+        if (count < 0 || count > 16)
+            return reject("selection count is out of range");
+        selectionSceneIds.reserve(static_cast<size_t>(count));
+        if (selectionSceneIdsText) {
+            // Exact 64-bit ids travel in the existing strArg slot. The frozen
+            // float payload remains compatible with older callers, but floats
+            // cannot round-trip SHA-derived 64-bit scene identities.
+            std::string_view text(selectionSceneIdsText);
+            size_t cursor = 0;
+            while (cursor < text.size()) {
+                const size_t comma = text.find(',', cursor);
+                const size_t end = comma == std::string_view::npos ? text.size() : comma;
+                const std::string_view token = text.substr(cursor, end - cursor);
+                uint64_t id = 0;
+                const auto parsed = std::from_chars(token.data(), token.data() + token.size(), id);
+                if (token.empty() || parsed.ec != std::errc{} ||
+                    parsed.ptr != token.data() + token.size() || id == 0) {
+                    return reject("selection entity id list is invalid");
+                }
+                selectionSceneIds.push_back(id);
+                if (selectionSceneIds.size() > static_cast<size_t>(count))
+                    return reject("selection count does not match id list");
+                cursor = end == text.size() ? end : end + 1;
+            }
+            if (selectionSceneIds.size() != static_cast<size_t>(count))
+                return reject("selection count does not match id list");
+        } else {
+            for (int32_t i = 0; i < count; ++i) {
+                const float raw = values[23 + i];
+                if (!std::isfinite(raw) || raw < 1.0f)
+                    return reject("selection entity id is invalid");
+                selectionSceneIds.push_back(static_cast<uint64_t>(raw));
+            }
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_ProductionCameraInput = input;
         m_ProductionCameraInputPending = true;
+        if (m_HoverState.lastX != hoverX || m_HoverState.lastY != hoverY ||
+            m_HoverState.inside != hoverInside)
+            ++m_HoverState.queryRevision;
+        m_HoverState.lastX = hoverX;
+        m_HoverState.lastY = hoverY;
+        m_HoverState.inside = hoverInside;
+        if (payloadVersion >= 2) m_SelectionSceneIds = std::move(selectionSceneIds);
     }
     if (result) {
         SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT, 0,
@@ -3136,7 +4568,8 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, RuntimeResult* resul
 }
 
 int32_t EngineHost::EnqueueViewportResize(const float* widthHeight,
-                                          RuntimeResult* result) {
+                                          RuntimeResult* result,
+                                          bool forceRecreate) {
     auto reject = [&](const char* diagnostic) -> int32_t {
         if (result) {
             FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
@@ -3152,7 +4585,6 @@ int32_t EngineHost::EnqueueViewportResize(const float* widthHeight,
     if (!std::isfinite(rawWidth) || !std::isfinite(rawHeight)) {
         return reject("viewport size must be finite");
     }
-    // 零/负尺寸显式拒绝：**不** clamp 到 1（那会把"最小化"伪装成 1x1 的正常帧）。
     if (rawWidth <= 0.0f || rawHeight <= 0.0f) {
         return reject("viewport size must be positive; zero/negative is rejected, not clamped");
     }
@@ -3160,21 +4592,34 @@ int32_t EngineHost::EnqueueViewportResize(const float* widthHeight,
         rawHeight > static_cast<float>(ENGINE_HOST_PRESENTATION_MAX_HEIGHT)) {
         return reject("viewport size exceeds the maximum presentation size");
     }
-    // 四舍五入到整像素：DIP -> 像素只做一次收敛，避免 1px 抖动跨帧累积。
     const long w = std::lround(rawWidth);
     const long h = std::lround(rawHeight);
     if (w <= 0 || h <= 0) {
         return reject("viewport size rounds to zero pixels");
     }
     {
+        if (!m_ViewportRuntime.CanAcceptRequests())
+            return reject("viewport is closing or destroyed");
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (!m_PresentationFbo) {
             return reject("presentation target is not available; open a project first");
         }
-        // last-wins：直接覆盖，不排队。
-        m_PendingViewportSize.active = true;
-        m_PendingViewportSize.width = static_cast<uint32_t>(w);
-        m_PendingViewportSize.height = static_cast<uint32_t>(h);
+        if (auto previous = m_ViewportRuntime.FindOpen(ViewportRequestKind::Resize))
+            m_ViewportRuntime.Complete(previous->request_sequence,
+                previous->viewport_id, previous->surface_generation,
+                previous->scene_generation, ViewportCompletionStatus::Stale);
+        PendingViewportSize request;
+        request.active = true;
+        request.width = static_cast<uint32_t>(w);
+        request.height = static_cast<uint32_t>(h);
+        request.forceRecreate = forceRecreate;
+        request.viewportId = 1;
+        request.surfaceGeneration = m_ViewportRuntime.SurfaceGeneration();
+        request.sceneGeneration = m_ViewportRuntime.SceneGeneration();
+        request.requestSequence = m_ViewportRuntime.BeginRequest(
+            request.viewportId, ViewportRequestKind::Resize,
+            request.surfaceGeneration, request.sceneGeneration);
+        m_PendingViewportSize = request;
     }
     if (result) {
         SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT, 0,
@@ -3182,8 +4627,298 @@ int32_t EngineHost::EnqueueViewportResize(const float* widthHeight,
     }
     return 0;
 }
+int32_t EngineHost::RecreatePresentationSurface(RuntimeResult* result) {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_PresentationFbo) {
+            if (result) FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                ENGINE_HOST_STAGE_FBO, "presentation target is not available");
+            return -1;
+        }
+        width = m_PresentationFbo->GetWidth();
+        height = m_PresentationFbo->GetHeight();
+    }
+    float size[2] = {static_cast<float>(width), static_cast<float>(height)};
+    return EnqueueViewportResize(size, result, true);
+}
+
+uint64_t EngineHost::PresentationSurfaceGeneration() const {
+    return m_ViewportRuntime.SurfaceGeneration();
+}
+
+uint32_t EngineHost::RetiredPresentationSurfaceCount() const {
+    return static_cast<uint32_t>(m_RetiredPresentationSurfaces.size());
+}
+
+#if ENGINE_HOST_DEBUG_CONTROL
+void EngineHost::MaybeInjectDebugSurfaceRecreate() {
+    if (m_DebugRecreateOnceConsumed || !DebugControlFlag(kDebugRecreateOnce) ||
+        m_FrameId.load() < kDebugRecreateMinFrames) return;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_PresentationFbo || !m_PresentationTargetValid.load() ||
+            m_PendingViewportSize.active) return;
+        width = m_PresentationFbo->GetWidth();
+        height = m_PresentationFbo->GetHeight();
+        generation = m_ViewportRuntime.SurfaceGeneration();
+    }
+    if (width == 0 || height == 0) return;
+    if (RecreatePresentationSurface(nullptr) != 0) return;
+    m_DebugRecreateOnceConsumed = true;
+    uint64_t sequence = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (auto open = m_ViewportRuntime.FindOpen(ViewportRequestKind::Resize))
+            sequence = open->request_sequence;
+    }
+    ENGINE_HOST_SURFACE_DEBUG_LOG(
+        "SURFACE_RECREATE_REQUESTED request_sequence={} viewport_id=1 "
+        "old_generation={} target={}x{} source=debug_once",
+        sequence, generation, width, height);
+}
+#endif
+
+uint32_t EngineHost::ReleasedPresentationSurfaceCount() const {
+    return m_ReleasedPresentationSurfaceCount.load();
+}
+bool EngineHost::LastPickCpuCandidateForTest() const {
+    return m_LastPickCpuCandidate.load();
+}
+uint32_t EngineHost::LastPick3DObjectCountForTest() const {
+    return m_Application
+        ? m_Application->LastProductionMeshPickCountForTesting() : 0;
+}
+
+void EngineHost::SetHoverPointerForTest(float x, float y, bool inside) {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    ++m_HoverState.queryRevision;
+    m_HoverState.lastX = x;
+    m_HoverState.lastY = y;
+    m_HoverState.inside = inside;
+}
+
+ViewportHoverStateForTest EngineHost::HoverStateForTest() const {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return ViewportHoverStateForTest{
+        m_HoverState.hoverEntityId, m_HoverState.hoverObjectId,
+        m_HoverState.hoverFrameId,
+        m_HoverState.surfaceGeneration, m_HoverState.sceneGeneration,
+        m_HoverState.queryRevision, m_HoverState.lastX, m_HoverState.lastY,
+        m_HoverState.inside};
+}
+
+uint32_t EngineHost::HoverHighlightEntityIdForTest() const {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_HoverState.hoverEntityId;
+}
+void EngineHost::SetSelectionSceneIdsForTest(
+    const std::vector<uint64_t>& sceneEntityIds) {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SelectionSceneIds = sceneEntityIds;
+}
+
+uint32_t EngineHost::SelectionHighlightCountForTest() const {
+    return m_Application ? m_Application->SelectionHighlightCountForTesting() : 0;
+}
+
+Engine::Application::ScreenGizmoProbe
+EngineHost::ScreenGizmoProbeForTest() const {
+    return m_Application ? m_Application->ScreenGizmoProbeForTesting()
+                         : Engine::Application::ScreenGizmoProbe{};
+}
+
+
+Engine::Rendering::GraphRetirementTicket
+EngineHost::RenderGraphRetirementTicketForTest() const {
+    return m_Application
+        ? m_Application->GetProductionGraphRetirementTicket()
+        : Engine::Rendering::GraphRetirementTicket{};
+}
+uint32_t EngineHost::ActiveSurfaceLeaseCountForTest() const {
+    return m_ActiveSurfaceLeaseCount.load();
+}
+
+uint64_t EngineHost::PickLeaseAcquireCountForTest() const {
+    return m_PickLeaseAcquireCount.load();
+}
+
+uint64_t EngineHost::PickLeaseReleaseCountForTest() const {
+    return m_PickLeaseReleaseCount.load();
+}
+
+bool EngineHost::AcquireActiveSurfaceLease(
+    uint64_t& surfaceGeneration, Engine::OpenGLFramebuffer*& surface) noexcept {
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_PresentationFbo || !m_PresentationTargetValid.load()) return false;
+    surface = m_PresentationFbo.get();
+    surfaceGeneration = m_ViewportRuntime.SurfaceGeneration();
+    m_ActiveSurfaceLeaseCount.fetch_add(1, std::memory_order_acq_rel);
+    m_PickLeaseAcquireCount.fetch_add(1, std::memory_order_acq_rel);
+    return true;
+}
+
+void EngineHost::ReleaseActiveSurfaceLease() noexcept {
+    m_ActiveSurfaceLeaseCount.fetch_sub(1, std::memory_order_acq_rel);
+    m_PickLeaseReleaseCount.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void EngineHost::PollRetiredPresentationSurfaces() noexcept {
+    if (m_RetiredPresentationSurfaces.empty() || !m_GraphicsFactory) return;
+    GladGLContext& gl = m_GraphicsFactory->GetGLContext();
+    for (auto it = m_RetiredPresentationSurfaces.begin();
+         it != m_RetiredPresentationSurfaces.end();) {
+        if (!it->fenceSignaled) {
+            if (!it->fence && !TestFailure("EDITOR_BRIDGE_FAIL_SURFACE_FENCE")) {
+                it->fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                if (it->fence) gl.Flush();
+            }
+            if (it->fence &&
+                !TestFailure("EDITOR_BRIDGE_FORCE_SURFACE_FENCE_UNSIGNALED")) {
+                const GLenum status = gl.ClientWaitSync(
+                    static_cast<GLsync>(it->fence), 0, 0);
+                if (status == GL_ALREADY_SIGNALED ||
+                    status == GL_CONDITION_SATISFIED) {
+                    gl.DeleteSync(static_cast<GLsync>(it->fence));
+                    it->fence = nullptr;
+                    it->fenceSignaled = true;
+                    it->fenceQueryFailed = false;
+                    it->gpuReferences = 0;
+                } else if (status == GL_WAIT_FAILED) {
+                    gl.DeleteSync(static_cast<GLsync>(it->fence));
+                    it->fence = nullptr;
+                    it->fenceQueryFailed = true;
+                }
+            }
+        }
+        if (it->renderGraphReferences != 0 && m_Application) {
+            const auto ticket = m_Application->GetProductionGraphRetirementTicket();
+            if (ticket.completed &&
+                ticket.surface_generation == it->surfaceGeneration) {
+                it->renderGraphReferences = 0;
+            }
+        }
+        if (it->fenceSignaled && it->cpuReferences == 0 &&
+            it->gpuReferences == 0 && it->readbackReferences == 0 &&
+            it->renderGraphReferences == 0) {
+            const uint64_t releasedGeneration = it->surfaceGeneration;
+            it = m_RetiredPresentationSurfaces.erase(it);
+            ++m_ReleasedPresentationSurfaceCount;
+            ENGINE_HOST_SURFACE_DEBUG_LOG(
+                "SURFACE_OLD_RESOURCE_RELEASED old_generation={} "
+                "retired_count={} fence_status=Signaled",
+                releasedGeneration, m_RetiredPresentationSurfaces.size());
+        } else {
+            ++it;
+        }
+    }
+}
+
+void EngineHost::DrainRetiredPresentationSurfacesForShutdown() noexcept {
+    if (m_RetiredPresentationSurfaces.empty() || !m_GraphicsFactory) return;
+    GladGLContext& gl = m_GraphicsFactory->GetGLContext();
+    for (auto& retired : m_RetiredPresentationSurfaces) {
+        if (!retired.fenceSignaled && retired.fence) {
+            const GLenum status =
+                TestFailure("EDITOR_BRIDGE_FORCE_SURFACE_FENCE_UNSIGNALED")
+                    ? GL_TIMEOUT_EXPIRED
+                    : gl.ClientWaitSync(static_cast<GLsync>(retired.fence),
+                                        GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+            if (status == GL_ALREADY_SIGNALED ||
+                status == GL_CONDITION_SATISFIED) {
+                retired.fenceSignaled = true;
+                retired.gpuReferences = 0;
+            }
+            gl.DeleteSync(static_cast<GLsync>(retired.fence));
+            retired.fence = nullptr;
+        }
+        if (retired.fenceSignaled && retired.cpuReferences == 0 &&
+            retired.gpuReferences == 0 && retired.readbackReferences == 0 &&
+            retired.renderGraphReferences == 0) {
+            ++m_ReleasedPresentationSurfaceCount;
+        } else if (retired.fbo) {
+            retired.fbo->Abandon();
+        }
+    }
+    m_RetiredPresentationSurfaces.clear();
+}
+
+bool EngineHost::CommitPresentationSurface(
+    std::unique_ptr<Engine::OpenGLFramebuffer> candidate,
+    const PendingViewportSize& request) {
+    if (!candidate || !m_GraphicsFactory) return false;
+    void* fence = nullptr;
+    if (!TestFailure("EDITOR_BRIDGE_FAIL_SURFACE_FENCE")) {
+        GladGLContext& gl = m_GraphicsFactory->GetGLContext();
+        fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (fence) gl.Flush();
+    }
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    auto open = m_ViewportRuntime.FindOpen(ViewportRequestKind::Resize);
+    if (!m_ViewportRuntime.CanAcceptRequests() || !open.has_value() ||
+        open->request_sequence != request.requestSequence ||
+        m_ViewportRuntime.SurfaceGeneration() != request.surfaceGeneration) {
+        if (fence) {
+            GladGLContext& gl = m_GraphicsFactory->GetGLContext();
+            gl.DeleteSync(static_cast<GLsync>(fence));
+        }
+        return false;
+    }
+    if (TestFailure("EDITOR_BRIDGE_FAIL_SURFACE_REQUEST_STALE")) {
+        if (fence) {
+            GladGLContext& gl = m_GraphicsFactory->GetGLContext();
+            gl.DeleteSync(static_cast<GLsync>(fence));
+        }
+        return false;
+    }
+    auto retired = std::make_unique<RetiredPresentationSurface>();
+    retired->fbo = std::move(m_PresentationFbo);
+    retired->surfaceGeneration = request.surfaceGeneration;
+    retired->fence = fence;
+    retired->gpuReferences = 1;
+    retired->renderGraphReferences = 0;
+    if (m_Application && m_Application->ProductionUseRenderGraph()) {
+        const auto ticket = m_Application->GetProductionGraphRetirementTicket();
+        if (ticket.execution_id != 0 &&
+            ticket.surface_generation == request.surfaceGeneration &&
+            !ticket.completed) {
+            retired->renderGraphReferences = 1;
+        }
+    }
+    const uint64_t oldGeneration = request.surfaceGeneration;
+    const uint64_t newGeneration = m_ViewportRuntime.SurfaceGeneration() + 1;
+    const char* fenceStatus = fence ? "Inserted" : "Pending";
+    m_PresentationFbo = std::move(candidate);
+    m_ViewportRuntime.AdvanceSurfaceGeneration();
+    m_RetiredPresentationSurfaces.push_back(std::move(*retired));
+    m_InvalidatePickForThisFrame = true;
+    m_HoverState.inside = false;
+    m_HoverState.hoverEntityId = 0;
+                m_HoverState.hoverObjectId = 0;
+    ENGINE_HOST_SURFACE_DEBUG_LOG(
+        "SURFACE_ATOMIC_COMMIT request_sequence={} viewport_id={} "
+        "old_generation={} new_generation={} commit_status=Completed "
+        "retired_count={} fence_status={}",
+        request.requestSequence, request.viewportId, oldGeneration,
+        newGeneration, m_RetiredPresentationSurfaces.size(), fenceStatus);
+    ENGINE_HOST_SURFACE_DEBUG_LOG(
+        "SURFACE_GENERATION_ADVANCED request_sequence={} old_generation={} "
+        "new_generation={}",
+        request.requestSequence, oldGeneration, newGeneration);
+    ENGINE_HOST_SURFACE_DEBUG_LOG(
+        "SURFACE_OLD_RESOURCE_RETIRED request_sequence={} old_generation={} "
+        "retired_count={} fence_status={}",
+        request.requestSequence, oldGeneration,
+        m_RetiredPresentationSurfaces.size(), fenceStatus);
+    return true;
+}
 
 int32_t EngineHost::ApplyPendingViewportSize(RuntimeResult* result) {
+    PollRetiredPresentationSurfaces();
     PendingViewportSize pending;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
@@ -3195,45 +4930,63 @@ int32_t EngineHost::ApplyPendingViewportSize(RuntimeResult* result) {
 
     const uint32_t oldWidth = m_PresentationFbo->GetWidth();
     const uint32_t oldHeight = m_PresentationFbo->GetHeight();
-    if (pending.width == oldWidth && pending.height == oldHeight &&
-        m_PresentationTargetValid.load()) {
-        return 0;   // 尺寸未变：Resize 本身也会 early-out，这里避免无谓的状态改动。
+    if (!pending.forceRecreate && pending.width == oldWidth &&
+        pending.height == oldHeight && m_PresentationTargetValid.load()) {
+        m_ViewportRuntime.Complete(pending.requestSequence, pending.viewportId,
+            pending.surfaceGeneration, pending.sceneGeneration,
+            ViewportCompletionStatus::Completed);
+        return 0;
     }
 
-    // 调用方保证：runtime 线程 + context current（PumpOneFrame 已 make-current）。
-    // 故障注入：让"重建失败"这条路径成为**可执行**的（而不是只能靠猜）。
     const bool injectedFailure = TestFailure("EDITOR_BRIDGE_FAIL_VIEWPORT_RESIZE");
-    const bool resized = !injectedFailure &&
-                         m_PresentationFbo->Resize(pending.width, pending.height);
-    const bool applied = resized &&
-                         m_PresentationFbo->IsValid() &&
-                         m_PresentationFbo->GetWidth() == pending.width &&
-                         m_PresentationFbo->GetHeight() == pending.height;
-
-    // Slice E：本帧的 pending pick 坐标属于**旧**尺寸空间 ⇒ 必须由 native 作废。
-    // managed 的 `frame_id < presented` 判定无法覆盖它（结果带的是**新** frame_id）。
-    // 失败时同样作废：失败后 host 不再发布任何帧，旧坐标没有任何可命中的帧。
-    {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        if (m_PickFrameRequest.active) {
-            m_PickFrameRequest.invalidatedByResize = true;
+    std::unique_ptr<Engine::OpenGLFramebuffer> candidate;
+    bool candidateValid = !injectedFailure;
+    bool candidateCreated = false;
+    bool debugInjectedCandidateFailure = false;
+    if (candidateValid) {
+        candidate = std::make_unique<Engine::OpenGLFramebuffer>(
+            m_GraphicsFactory->GetGLContext());
+        candidateCreated = true;
+        ENGINE_HOST_SURFACE_DEBUG_LOG(
+            "SURFACE_CANDIDATE_CREATED request_sequence={} viewport_id={} "
+            "old_generation={} candidate={}x{}",
+            pending.requestSequence, pending.viewportId,
+            pending.surfaceGeneration, pending.width, pending.height);
+        const bool resized = candidate->Resize(pending.width, pending.height);
+        candidateValid = resized &&
+            candidate->IsValid() && candidate->HasPickTexture() &&
+            candidate->GetColorTextureID() != 0 &&
+            candidate->GetWidth() == pending.width &&
+            candidate->GetHeight() == pending.height;
+#if ENGINE_HOST_DEBUG_CONTROL
+        if (resized && !m_DebugFailCandidateOnceConsumed &&
+            m_FrameId.load() >= kDebugFailCandidateMinFrames &&
+            DebugControlFlag(kDebugFailCandidateOnce)) {
+            m_DebugFailCandidateOnceConsumed = true;
+            debugInjectedCandidateFailure = true;
+            candidateValid = false;
         }
+#endif
+        ENGINE_HOST_SURFACE_DEBUG_LOG(
+            "SURFACE_CANDIDATE_VALIDATED request_sequence={} viewport_id={} "
+            "old_generation={} candidate_created={} candidate_validated={}",
+            pending.requestSequence, pending.viewportId,
+            pending.surfaceGeneration, candidateCreated ? 1 : 0,
+            candidateValid ? 1 : 0);
     }
 
-    if (!applied) {
-        // 重建失败 ⇒ **fail-closed**（E-C6d）：
-        //   - 本帧**不发布**任何帧（不推进 frame id ⇒ fetch 报"没有新帧"）；
-        //   - host **保持存活**（不 teardown、不 emergency stop）；
-        //   - UI 保留最后一张 bitmap，但 pick 一律 NOT_READY；
-        //   - 请求被**重新登记**（有界重试）：故障排除后下一帧即可自愈。
+    if (!candidateValid) {
+        candidate.reset();
         m_ReadbackVerified = false;
-        m_PresentationTargetValid = false;
+        // The candidate was never published. The previous presentation target
+        // is still intact and remains the only valid surface for pick/retry.
+        m_PresentationTargetValid = true;
         bool rearmed = false;
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
-            if (m_ViewportResizeRetries < kMaxViewportResizeRetries) {
+            if (!debugInjectedCandidateFailure &&
+                m_ViewportResizeRetries < kMaxViewportResizeRetries) {
                 ++m_ViewportResizeRetries;
-                // 只在没有更新的请求时重试（last-wins：新的 Dispatch 覆盖重试）。
                 if (!m_PendingViewportSize.active) {
                     m_PendingViewportSize = pending;
                     rearmed = true;
@@ -3242,26 +4995,255 @@ int32_t EngineHost::ApplyPendingViewportSize(RuntimeResult* result) {
                 m_ViewportResizeRetries = 0;
             }
         }
+        m_ViewportRuntime.Complete(pending.requestSequence, pending.viewportId,
+            pending.surfaceGeneration, pending.sceneGeneration,
+            ViewportCompletionStatus::Failed);
+#if ENGINE_HOST_DEBUG_CONTROL
+        if (debugInjectedCandidateFailure) {
+            ENGINE_HOST_SURFACE_DEBUG_LOG(
+                "SURFACE_CANDIDATE_INJECTED_FAILURE request_sequence={} "
+                "viewport_id={} old_generation={} new_generation={} "
+                "candidate_created={} candidate_validated=0 "
+                "active_surface_preserved=1 commit_status=Failed "
+                "retired_count={} fence=NotRequired",
+                pending.requestSequence, pending.viewportId,
+                pending.surfaceGeneration, pending.surfaceGeneration,
+                candidateCreated ? 1 : 0, m_RetiredPresentationSurfaces.size());
+        }
+#endif
         if (result) {
             FillRejectedResult(result, ENGINE_HOST_STATUS_GL_FAILED,
-                               ENGINE_HOST_STAGE_FBO,
-                               injectedFailure
-                                   ? "viewport resize failed (injected); no frame is published"
-                                   : "viewport resize failed; the presentation target is invalid");
+                ENGINE_HOST_STAGE_FBO,
+                injectedFailure
+                    ? "viewport resize failed (injected); no frame is published"
+                    : debugInjectedCandidateFailure
+                    ? "viewport resize candidate failed (debug injection); the old target is retained"
+                    : "viewport resize candidate failed; the old target is retained and no frame is published");
         }
         (void)rearmed;
         return 1;
     }
 
+    const bool committed = CommitPresentationSurface(std::move(candidate), pending);
+    if (!committed) {
+        m_ViewportRuntime.Complete(pending.requestSequence, pending.viewportId,
+            pending.surfaceGeneration, pending.sceneGeneration,
+            ViewportCompletionStatus::Stale);
+        return 0;
+    }
     m_ReadbackVerified = false;
     m_PresentationTargetValid = true;
+    CancelAsyncPresentationReadback(false);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_ViewportResizeRetries = 0;
-        // 本帧应用了 resize：DrainPendingEdits 里登记的 pick 必须作废。
         m_InvalidatePickForThisFrame = true;
     }
+    m_ViewportRuntime.Complete(pending.requestSequence, pending.viewportId,
+        m_ViewportRuntime.SurfaceGeneration(), pending.sceneGeneration,
+        ViewportCompletionStatus::Completed);
     return 0;
+}
+bool EngineHost::AnyMeshUnderPickRay(float x, float y) const {
+    if (!m_Application || !m_Session || !m_PresentationFbo) return false;
+    Engine::Scene* scene = PresentationScene();
+    if (!scene) return false;
+    const auto* camera = m_Application->GetProduction3DCamera();
+    if (!camera) return false;
+    const float width = static_cast<float>(m_PresentationFbo->GetWidth());
+    const float height = static_cast<float>(m_PresentationFbo->GetHeight());
+    if (width <= 0.0f || height <= 0.0f) return false;
+
+    const float ndcX = 2.0f * x / width - 1.0f;
+    const float ndcY = 1.0f - 2.0f * y / height;
+    const float aspect = width / height;
+    const Engine::Vec3 focus = camera->GetFocusPoint();
+    const Engine::Vec3 forward = camera->GetForwardVector();
+    const Engine::Vec3 right = camera->GetRightVector();
+    const Engine::Vec3 up = camera->GetUpVector();
+    const float distance = camera->GetDistance();
+
+    Engine::Vec3 origin(
+        focus.x - forward.x * distance,
+        focus.y - forward.y * distance,
+        focus.z - forward.z * distance);
+    Engine::Vec3 direction = forward;
+    if (camera->GetProjectionType() ==
+        Engine::CameraProjectionType::Orthographic) {
+        const float halfHeight = camera->GetOrthographicSize();
+        origin = Engine::Vec3(
+            origin.x + right.x * ndcX * halfHeight * aspect +
+                         up.x * ndcY * halfHeight,
+            origin.y + right.y * ndcX * halfHeight * aspect +
+                         up.y * ndcY * halfHeight,
+            origin.z + right.z * ndcX * halfHeight * aspect +
+                         up.z * ndcY * halfHeight);
+    } else {
+        const float halfFov =
+            camera->GetFieldOfView() * 3.14159265358979323846f / 360.0f;
+        const float tanHalf = std::tan(halfFov);
+        direction = Engine::Vec3(
+            forward.x + right.x * ndcX * tanHalf * aspect +
+                        up.x * ndcY * tanHalf,
+            forward.y + right.y * ndcX * tanHalf * aspect +
+                        up.y * ndcY * tanHalf,
+            forward.z + right.z * ndcX * tanHalf * aspect +
+                        up.z * ndcY * tanHalf);
+        const float length = std::sqrt(direction.x * direction.x +
+                                       direction.y * direction.y +
+                                       direction.z * direction.z);
+        if (length > 0.00001f) {
+            direction.x /= length;
+            direction.y /= length;
+            direction.z /= length;
+        }
+    }
+
+    for (Engine::GameObject* object : scene->GetAllEntities()) {
+        if (!object || !object->IsActiveInHierarchy()) continue;
+        auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+        if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+            continue;
+        const auto mesh = meshComp->GetMesh();
+        if (!mesh || mesh->GetVertices().empty()) continue;
+
+        float minX = std::numeric_limits<float>::max();
+        float minY = std::numeric_limits<float>::max();
+        float minZ = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float maxY = std::numeric_limits<float>::lowest();
+        float maxZ = std::numeric_limits<float>::lowest();
+        for (const auto& vertex : mesh->GetVertices()) {
+            minX = std::min(minX, vertex.position.x);
+            minY = std::min(minY, vertex.position.y);
+            minZ = std::min(minZ, vertex.position.z);
+            maxX = std::max(maxX, vertex.position.x);
+            maxY = std::max(maxY, vertex.position.y);
+            maxZ = std::max(maxZ, vertex.position.z);
+        }
+        const Engine::Mat4& world = object->GetTransform().GetWorldMatrix();
+        float worldMinX = std::numeric_limits<float>::max();
+        float worldMinY = std::numeric_limits<float>::max();
+        float worldMinZ = std::numeric_limits<float>::max();
+        float worldMaxX = std::numeric_limits<float>::lowest();
+        float worldMaxY = std::numeric_limits<float>::lowest();
+        float worldMaxZ = std::numeric_limits<float>::lowest();
+        for (int corner = 0; corner < 8; ++corner) {
+            const float lx = (corner & 1) ? maxX : minX;
+            const float ly = (corner & 2) ? maxY : minY;
+            const float lz = (corner & 4) ? maxZ : minZ;
+            const float wx = world.data[0] * lx + world.data[4] * ly +
+                             world.data[8] * lz + world.data[12];
+            const float wy = world.data[1] * lx + world.data[5] * ly +
+                             world.data[9] * lz + world.data[13];
+            const float wz = world.data[2] * lx + world.data[6] * ly +
+                             world.data[10] * lz + world.data[14];
+            worldMinX = std::min(worldMinX, wx);
+            worldMinY = std::min(worldMinY, wy);
+            worldMinZ = std::min(worldMinZ, wz);
+            worldMaxX = std::max(worldMaxX, wx);
+            worldMaxY = std::max(worldMaxY, wy);
+            worldMaxZ = std::max(worldMaxZ, wz);
+        }
+
+        float tMin = 0.0f;
+        float tMax = std::numeric_limits<float>::max();
+        auto slab = [&](float originAxis, float directionAxis,
+                        float minAxis, float maxAxis) {
+            if (std::abs(directionAxis) < 1e-6f)
+                return originAxis >= minAxis && originAxis <= maxAxis;
+            float t1 = (minAxis - originAxis) / directionAxis;
+            float t2 = (maxAxis - originAxis) / directionAxis;
+            if (t1 > t2) std::swap(t1, t2);
+            tMin = std::max(tMin, t1);
+            tMax = std::min(tMax, t2);
+            return tMax >= tMin;
+        };
+        if (slab(origin.x, direction.x, worldMinX, worldMaxX) &&
+            slab(origin.y, direction.y, worldMinY, worldMaxY) &&
+            slab(origin.z, direction.z, worldMinZ, worldMaxZ))
+            return true;
+    }
+    return false;
+}
+
+bool EngineHost::AnyMeshInPickRegion(const PickFrameRequest& request) const {
+    if (!m_Session || !PresentationScene()) return false;
+    Engine::Scene* scene = PresentationScene();
+    float viewProjection[16]{};
+    if (!m_Session->GetEditorViewProjection(viewProjection)) {
+        // Without a camera matrix we cannot prove absence; keep the GPU pass
+        // enabled so partial/occluding meshes are never dropped by mistake.
+        return true;
+    }
+    const int width = PresentationTargetWidth();
+    const int height = PresentationTargetHeight();
+    if (width <= 0 || height <= 0) return false;
+    const float rx0 = std::min(request.rx0, request.rx1);
+    const float ry0 = std::min(request.ry0, request.ry1);
+    const float rx1 = std::max(request.rx0, request.rx1);
+    const float ry1 = std::max(request.ry0, request.ry1);
+    if (rx1 <= rx0 || ry1 <= ry0) return false;
+
+    for (Engine::GameObject* object : scene->GetAllEntities()) {
+        if (!object || !object->IsActiveInHierarchy()) continue;
+        auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+        if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+            continue;
+        const auto mesh = meshComp->GetMesh();
+        if (!mesh || mesh->GetVertices().empty()) continue;
+
+        float minX = std::numeric_limits<float>::max();
+        float minY = std::numeric_limits<float>::max();
+        float minZ = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float maxY = std::numeric_limits<float>::lowest();
+        float maxZ = std::numeric_limits<float>::lowest();
+        for (const auto& vertex : mesh->GetVertices()) {
+            minX = std::min(minX, vertex.position.x);
+            minY = std::min(minY, vertex.position.y);
+            minZ = std::min(minZ, vertex.position.z);
+            maxX = std::max(maxX, vertex.position.x);
+            maxY = std::max(maxY, vertex.position.y);
+            maxZ = std::max(maxZ, vertex.position.z);
+        }
+        const Engine::Mat4& world = object->GetTransform().GetWorldMatrix();
+        float screenMinX = std::numeric_limits<float>::max();
+        float screenMinY = std::numeric_limits<float>::max();
+        float screenMaxX = std::numeric_limits<float>::lowest();
+        float screenMaxY = std::numeric_limits<float>::lowest();
+        for (int corner = 0; corner < 8; ++corner) {
+            const float lx = (corner & 1) ? maxX : minX;
+            const float ly = (corner & 2) ? maxY : minY;
+            const float lz = (corner & 4) ? maxZ : minZ;
+            const float wx = world.data[0] * lx + world.data[4] * ly +
+                             world.data[8] * lz + world.data[12];
+            const float wy = world.data[1] * lx + world.data[5] * ly +
+                             world.data[9] * lz + world.data[13];
+            const float wz = world.data[2] * lx + world.data[6] * ly +
+                             world.data[10] * lz + world.data[14];
+            const float cx = viewProjection[0] * wx +
+                             viewProjection[4] * wy +
+                             viewProjection[8] * wz + viewProjection[12];
+            const float cy = viewProjection[1] * wx +
+                             viewProjection[5] * wy +
+                             viewProjection[9] * wz + viewProjection[13];
+            const float cw = viewProjection[3] * wx +
+                             viewProjection[7] * wy +
+                             viewProjection[11] * wz + viewProjection[15];
+            if (cw <= 0.0f) return true; // conservative across the near plane
+            const float sx = (cx / cw + 1.0f) * 0.5f * width;
+            const float sy = (1.0f - cy / cw) * 0.5f * height;
+            screenMinX = std::min(screenMinX, sx);
+            screenMinY = std::min(screenMinY, sy);
+            screenMaxX = std::max(screenMaxX, sx);
+            screenMaxY = std::max(screenMaxY, sy);
+        }
+        if (screenMaxX >= rx0 && screenMinX <= rx1 &&
+            screenMaxY >= ry0 && screenMinY <= ry1)
+            return true;
+    }
+    return false;
 }
 
 void EngineHost::ServicePickRequestForFrame() noexcept {
@@ -3278,6 +5260,11 @@ void EngineHost::ServicePickRequestForFrame() noexcept {
         m_PickFrameRequest = PickFrameRequest{};
     }
 
+    if (request.regionPick) {
+        ServiceRegionPickRequestForFrame(request);
+        return;
+    }
+
     PickResultPacket packet{};
     packet.struct_size = static_cast<uint32_t>(sizeof(PickResultPacket));
     packet.frame_id = request.frameId;
@@ -3286,43 +5273,66 @@ void EngineHost::ServicePickRequestForFrame() noexcept {
     // v1.4：非 HIT 一律写 NONE —— "没有索引"必须是显式状态，
     // 不能被读成"索引 0"（0 是合法的第一个实体）。
     packet.entity_index = ENGINE_HOST_PICK_INDEX_NONE;
+    ViewportCompletionStatus completionStatus = ViewportCompletionStatus::Completed;
 
     if (request.invalidatedByResize) {
-        // Slice E：该请求的坐标属于旧尺寸空间 —— 查询无效（不是 no-hit，也不是 fault）。
         packet.status = ENGINE_HOST_PICK_NOT_READY;
-    } else if (!m_PresentationFbo ||
-               !m_PresentationTargetValid.load() ||
-               !m_PresentationFbo->IsValid()) {
-        // target 无效（重建失败）⇒ 一律 NOT_READY，直到新有效帧到达（E-C6d）。
+        completionStatus = ViewportCompletionStatus::Stale;
+    } else if (!m_PresentationTargetValid.load()) {
         packet.status = ENGINE_HOST_PICK_NOT_READY;
+        completionStatus = ViewportCompletionStatus::Failed;
     } else {
-        // D3-C3：canonical top-left 视口坐标；越界由 readback 显式拒绝，绝不 clamp。
-        const Engine::OpenGLFramebuffer::PickReadback readback =
-            m_PresentationFbo->ReadPickPixel(request.x, request.y, 0.0f, 0.0f);
-        switch (readback.status) {
-        case Engine::OpenGLFramebuffer::PickReadbackStatus::Hit:
-            packet.status = ENGINE_HOST_PICK_HIT;
-            packet.entity_id = readback.entityId;   // D3-C2：恒 >= 1
-            // v1.4 / P-1：把 GameObject::ID 解析为**本帧**的场景索引。
-            // 解析失败（实体已不在场景快照中）保持 NONE —— 不猜测、不夹取。
-            packet.entity_index = ResolveSceneIndexForEntityId(readback.entityId);
-            break;
-        case Engine::OpenGLFramebuffer::PickReadbackStatus::NoHit:
-            packet.status = ENGINE_HOST_PICK_NO_HIT;  // 正常未命中，不是失败
-            break;
-        case Engine::OpenGLFramebuffer::PickReadbackStatus::OutsideViewport:
-            packet.status = ENGINE_HOST_PICK_OUTSIDE_VIEWPORT;
-            break;
-        case Engine::OpenGLFramebuffer::PickReadbackStatus::InvalidCoordinate:
-            packet.status = ENGINE_HOST_PICK_INVALID_COORDINATE;
-            break;
-        case Engine::OpenGLFramebuffer::PickReadbackStatus::NotReady:
-        default:
+        uint64_t leaseGeneration = 0;
+        Engine::OpenGLFramebuffer* surface = nullptr;
+        const bool leased = AcquireActiveSurfaceLease(leaseGeneration, surface);
+        if (!leased || !surface) {
             packet.status = ENGINE_HOST_PICK_NOT_READY;
-            break;
+            completionStatus = ViewportCompletionStatus::Failed;
+        } else {
+            const Engine::OpenGLFramebuffer::PickReadback readback =
+                surface->ReadPickPixel(request.x, request.y, 0.0f, 0.0f);
+            const bool stillCurrent =
+                m_ViewportRuntime.CanAcceptRequests() &&
+                m_ViewportRuntime.SurfaceGeneration() == leaseGeneration &&
+                m_PresentationTargetValid.load();
+            if (!stillCurrent) {
+                packet.status = ENGINE_HOST_PICK_NOT_READY;
+                completionStatus = ViewportCompletionStatus::Stale;
+            } else {
+                switch (readback.status) {
+                case Engine::OpenGLFramebuffer::PickReadbackStatus::Hit:
+                    packet.status = ENGINE_HOST_PICK_HIT;
+                    packet.entity_id = readback.entityId;
+                    packet.entity_index = ResolveSceneIndexForEntityId(readback.entityId);
+                    break;
+                case Engine::OpenGLFramebuffer::PickReadbackStatus::NoHit:
+                    packet.status = ENGINE_HOST_PICK_NO_HIT;
+                    break;
+                case Engine::OpenGLFramebuffer::PickReadbackStatus::OutsideViewport:
+                    packet.status = ENGINE_HOST_PICK_OUTSIDE_VIEWPORT;
+                    break;
+                case Engine::OpenGLFramebuffer::PickReadbackStatus::InvalidCoordinate:
+                    packet.status = ENGINE_HOST_PICK_INVALID_COORDINATE;
+                    break;
+                case Engine::OpenGLFramebuffer::PickReadbackStatus::NotReady:
+                default:
+                    packet.status = ENGINE_HOST_PICK_NOT_READY;
+                    break;
+                }
+            }
+            ReleaseActiveSurfaceLease();
         }
     }
-
+    if (request.requestSequence != 0) {
+        m_ViewportRuntime.Complete(request.requestSequence, request.viewportId,
+            request.surfaceGeneration, request.sceneGeneration,
+            completionStatus);
+    }
+    if (m_Application) {
+        m_Application->SetScreenGizmoAnchor(
+            request.x, request.y,
+            packet.status == ENGINE_HOST_PICK_HIT);
+    }
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_PickResult = packet;
     m_PickResultPresent = true;
@@ -3330,11 +5340,132 @@ void EngineHost::ServicePickRequestForFrame() noexcept {
     m_PickResultInvalidated = false;
 }
 
+void EngineHost::ServiceRegionPickRequestForFrame(
+    const PickFrameRequest& request) noexcept {
+    RegionPickResultState state;
+    state.header.struct_size = ENGINE_HOST_REGION_PICK_HEADER_BYTES;
+    state.header.version = 1;
+    state.header.request_sequence = request.requestSequence;
+    state.header.viewport_id = request.viewportId;
+    state.header.frame_id = request.frameId;
+    state.header.surface_generation = request.surfaceGeneration;
+    state.header.scene_generation = request.sceneGeneration;
+    state.header.status = ENGINE_HOST_REGION_PICK_COMPLETED;
+    ViewportCompletionStatus completionStatus = ViewportCompletionStatus::Completed;
+
+    if (request.invalidatedByResize) {
+        state.header.status = ENGINE_HOST_REGION_PICK_STALE;
+        completionStatus = ViewportCompletionStatus::Stale;
+    } else if (!m_PresentationTargetValid.load()) {
+        state.header.status = ENGINE_HOST_REGION_PICK_FAILED;
+        completionStatus = ViewportCompletionStatus::Failed;
+    } else {
+        uint64_t leaseGeneration = 0;
+        Engine::OpenGLFramebuffer* surface = nullptr;
+        const bool leased = AcquireActiveSurfaceLease(leaseGeneration, surface);
+        if (!leased || !surface) {
+            state.header.status = ENGINE_HOST_REGION_PICK_FAILED;
+            completionStatus = ViewportCompletionStatus::Failed;
+        } else {
+            const int surfaceWidth = static_cast<int>(surface->GetWidth());
+            const int surfaceHeight = static_cast<int>(surface->GetHeight());
+            const int left = std::max(
+                0, std::min(surfaceWidth, static_cast<int>(std::floor(request.rx0))));
+            const int top = std::max(
+                0, std::min(surfaceHeight, static_cast<int>(std::floor(request.ry0))));
+            const int right = std::max(
+                left, std::min(surfaceWidth, static_cast<int>(std::ceil(request.rx1))));
+            const int bottom = std::max(
+                top, std::min(surfaceHeight, static_cast<int>(std::ceil(request.ry1))));
+
+            auto& pixels = m_RegionPickScratch;
+            pixels.clear();
+            bool readOk = true;
+            if (right > left && bottom > top) {
+                const auto readback = surface->ReadPickRegion(
+                    left, top, right - left, bottom - top, pixels);
+                readOk =
+                    readback == Engine::OpenGLFramebuffer::PickReadbackStatus::Hit;
+            }
+            const bool stillCurrent =
+                m_ViewportRuntime.CanAcceptRequests() &&
+                m_ViewportRuntime.SurfaceGeneration() == leaseGeneration &&
+                m_ViewportRuntime.SceneGeneration() == request.sceneGeneration &&
+                m_PresentationTargetValid.load();
+            if (!stillCurrent) {
+                state.header.status = ENGINE_HOST_REGION_PICK_STALE;
+                completionStatus = ViewportCompletionStatus::Stale;
+            } else if (!readOk) {
+                state.header.status = ENGINE_HOST_REGION_PICK_FAILED;
+                completionStatus = ViewportCompletionStatus::Failed;
+            } else {
+                Engine::Scene* scene = PresentationScene();
+                if (!scene) {
+                    state.header.status = ENGINE_HOST_REGION_PICK_FAILED;
+                    completionStatus = ViewportCompletionStatus::Failed;
+                } else {
+                    std::vector<uint64_t> entities;
+                    entities.reserve(pixels.size());
+                    for (int32_t objectId : pixels) {
+                        if (objectId <= 0) continue;
+                        Engine::GameObject* object =
+                            scene->FindByID(static_cast<uint32_t>(objectId));
+                        if (!object) continue;
+                        const uint64_t sceneEntityId = object->GetSceneEntityId();
+                        if (sceneEntityId == 0) continue;
+                        entities.push_back(sceneEntityId);
+                    }
+                    std::sort(entities.begin(), entities.end());
+                    entities.erase(
+                        std::unique(entities.begin(), entities.end()),
+                        entities.end());
+                    if (entities.size() >
+                        static_cast<size_t>(ENGINE_HOST_REGION_PICK_MAX_ENTITIES)) {
+                        state.header.status = ENGINE_HOST_REGION_PICK_OVERFLOW;
+                        entities.clear();
+                    }
+                    state.entities = std::move(entities);
+                }
+            }
+            ReleaseActiveSurfaceLease();
+        }
+    }
+    if (request.requestSequence != 0) {
+        m_ViewportRuntime.Complete(request.requestSequence, request.viewportId,
+            request.surfaceGeneration, request.sceneGeneration,
+            completionStatus);
+    }
+    state.header.total_count = static_cast<uint32_t>(state.entities.size());
+    state.header.written_count = 0;
+    state.present = true;
+    state.fetched = false;
+    state.invalidated = false;
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_RegionPickResult = std::move(state);
+    m_RegionPickInvalidated = false;
+}
+
 int32_t EngineHost::ExecutePendingEdit(PendingEdit& edit) {
     if (!m_Session) {
         edit.state = kPendingEditFailed;
         edit.diagnostic =
             "editor session is not attached; open a project first";
+        return -1;
+    }
+    if (edit.op == ENGINE_HOST_OP_APPLY_SCENE_PROJECTION) {
+        uint64_t appliedRevision = 0;
+        uint64_t projectionGeneration = 0;
+        if (m_Session->ApplySceneProjection(edit.text, &appliedRevision,
+                                            &projectionGeneration)) {
+            m_ViewportRuntime.AdvanceSceneGeneration();
+            InvalidatePickResult("scene projection changed");
+            edit.state = kPendingEditExecuted;
+            edit.value = static_cast<int32_t>(appliedRevision & 0xFFFFFFFFu);
+            return 0;
+        }
+        edit.state = kPendingEditFailed;
+        edit.diagnostic = m_Session->GetLastError().empty()
+            ? "scene projection failed" : m_Session->GetLastError();
         return -1;
     }
     if (edit.op == ENGINE_HOST_OP_ASSIGN_SPRITE) {
@@ -3358,8 +5489,22 @@ int32_t EngineHost::ExecutePendingEdit(PendingEdit& edit) {
         m_PickFrameRequest.active = true;
         m_PickFrameRequest.x = edit.fx;
         m_PickFrameRequest.y = edit.fy;
+        m_PickFrameRequest.regionPick = edit.regionPick;
+        m_PickFrameRequest.rx0 = edit.rx0;
+        m_PickFrameRequest.ry0 = edit.ry0;
+        m_PickFrameRequest.rx1 = edit.rx1;
+        m_PickFrameRequest.ry1 = edit.ry1;
         m_PickFrameRequest.requestId = static_cast<uint64_t>(edit.id);
         m_PickFrameRequest.frameId = edit.frameId;
+        m_PickFrameRequest.viewportId = 1;
+        m_PickFrameRequest.surfaceGeneration =
+            m_ViewportRuntime.SurfaceGeneration();
+        m_PickFrameRequest.sceneGeneration =
+            m_ViewportRuntime.SceneGeneration();
+        m_PickFrameRequest.requestSequence = m_ViewportRuntime.BeginRequest(
+            m_PickFrameRequest.viewportId, ViewportRequestKind::Pick,
+            m_PickFrameRequest.surfaceGeneration,
+            m_PickFrameRequest.sceneGeneration);
         // Slice E：本帧应用了 resize ⇒ 该请求坐标属于旧尺寸空间，必须作废。
         if (m_InvalidatePickForThisFrame) {
             m_PickFrameRequest.invalidatedByResize = true;

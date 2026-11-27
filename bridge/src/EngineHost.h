@@ -3,6 +3,8 @@
 #include "editor_bridge/capi.h"
 #include "Engine/Application.h"
 #include "Engine/Editor/EditorCameraInput.h"
+#include "ViewportRuntimeContract.h"
+#include "Engine/Rendering/GraphRetirement.h"
 
 #include <atomic>
 #include <chrono>
@@ -28,7 +30,25 @@ class TextureGpuCache;
 namespace Content { class MeshAssetResolver; }
 }
 
+#if defined(_DEBUG) && !defined(NDEBUG)
+#define ENGINE_HOST_DEBUG_CONTROL 1
+#else
+#define ENGINE_HOST_DEBUG_CONTROL 0
+#endif
 namespace editor_bridge {
+
+/// C++-only hover evidence seam; no C ABI exposure.
+struct ViewportHoverStateForTest {
+    uint32_t hoverEntityId;
+    uint32_t hoverObjectId;
+    uint64_t hoverFrameId;
+    uint64_t surfaceGeneration;
+    uint64_t sceneGeneration;
+    uint64_t queryRevision;
+    float lastX;
+    float lastY;
+    bool inside;
+};
 
 /// HRC-3 P1：production render 的**测试取证 seam** 导出标记。
 ///
@@ -47,6 +67,10 @@ class EditorSession;
 
 class EngineHost {
 public:
+    /// EC-M2.1: forward declaration so the ring types can appear in the fetch
+    /// declarations before their private definition lower in this header.
+    struct AsyncReadbackSlot;
+    struct AsyncReadbackPool;
     EngineHost();
     ~EngineHost() noexcept;
 
@@ -68,6 +92,9 @@ public:
     int32_t GetLastFrameResult(RuntimeResult* result);
     int32_t SetEventCallback(EngineHostEventCallback callback, void* userData);
     int32_t GetLastDiagnostic(char* out, int32_t cap);
+    int32_t GetEditorCameraState(EditorCameraState* out) const;
+    ENGINE_HOST_P1_TEST_SEAM ViewportResultEnvelope GetLastViewportResult() const;
+    int32_t SetEditorCameraState(const EditorCameraState& state);
     int32_t GetGraphicsState(int32_t* ready, int32_t* current);
     int32_t GetGraphicsCounters(uint64_t* makeCurrent,
                                 uint64_t* uncurrent);
@@ -135,6 +162,29 @@ public:
     // 白色盒、仅测试使用，managed 侧通道留给 P2。
     ENGINE_HOST_P1_TEST_SEAM int32_t PresentationTargetWidth() const;
     ENGINE_HOST_P1_TEST_SEAM int32_t PresentationTargetHeight() const;
+    ENGINE_HOST_P1_TEST_SEAM int32_t RecreatePresentationSurface(RuntimeResult* result);
+    ENGINE_HOST_P1_TEST_SEAM uint64_t PresentationSurfaceGeneration() const;
+    ENGINE_HOST_P1_TEST_SEAM uint32_t RetiredPresentationSurfaceCount() const;
+    ENGINE_HOST_P1_TEST_SEAM uint32_t ReleasedPresentationSurfaceCount() const;
+    ENGINE_HOST_P1_TEST_SEAM bool LastPickCpuCandidateForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM uint32_t LastPick3DObjectCountForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM Engine::Rendering::GraphRetirementTicket
+        RenderGraphRetirementTicketForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM uint32_t ActiveSurfaceLeaseCountForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM uint64_t PickLeaseAcquireCountForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM uint64_t PickLeaseReleaseCountForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM void SetHoverPointerForTest(float x, float y,
+                                                         bool inside);
+    ENGINE_HOST_P1_TEST_SEAM uint32_t HoverHighlightEntityIdForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM ViewportHoverStateForTest HoverStateForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM void SetSelectionSceneIdsForTest(
+        const std::vector<uint64_t>& sceneEntityIds);
+    ENGINE_HOST_P1_TEST_SEAM uint32_t SelectionHighlightCountForTest() const;
+    /// M2.2: the depth-aware gizmo the last presentation frame actually
+    /// submitted (two passes, world-space geometry, drain of the probe is the
+    /// application's own report, never a reconstruction).
+    ENGINE_HOST_P1_TEST_SEAM Engine::Application::ScreenGizmoProbe
+        ScreenGizmoProbeForTest() const;
     /// 上一次 production render 绘制的 renderable 数量（0 = 没有真实内容 / 未渲染）。
     uint32_t LastProductionRenderableCount() const {
         return m_LastProductionRenderableCount.load();
@@ -152,6 +202,7 @@ public:
     /// GL 访问必须发生在 runtime 线程且 context current，因此走既有命令队列。
     /// 返回写入的字节数；失败返回 0。
     ENGINE_HOST_P1_TEST_SEAM int32_t ReadPresentationPixels(std::vector<uint8_t>& out);
+    ENGINE_HOST_P1_TEST_SEAM int32_t ReadPresentationPickIdsForTest(std::vector<int32_t>& out);
     /// Slice E：待应用的 viewport 尺寸（capacity=1，**last-wins**）。
     /// `Dispatch(SET_VIEWPORT_SIZE)` 只写这里；真正生效在下一帧的
     /// current-context 窗口内、渲染之前。
@@ -159,6 +210,11 @@ public:
         bool active = false;
         uint32_t width = 0;
         uint32_t height = 0;
+        bool forceRecreate = false;
+        uint64_t requestSequence = 0;
+        uint64_t viewportId = 1;
+        uint64_t surfaceGeneration = 0;
+        uint64_t sceneGeneration = 0;
     };
 
     /// v1.4 / P-1：命中实体 ID → 当前场景快照索引。
@@ -168,6 +224,8 @@ public:
     /// 不参与生产决策。暴露为 public 是为了让失败路径（未知 id / 无场景 / 已删除）
     /// 可被直接断言，而不是只能从"某个 status 变了"间接推断。
     ENGINE_HOST_P1_TEST_SEAM uint32_t ResolveSceneIndexForEntityId(uint32_t entityId) noexcept;
+    uint64_t ResolveSceneEntityIdForObjectId(uint32_t objectId) const noexcept;
+    ENGINE_HOST_P1_TEST_SEAM Engine::Scene* PresentationSceneForTesting() noexcept;
 
     /// P6-1B B5-G4: native observation seam for the runtime mesh map.
     /// Returns Ready/entry key when loaded, or the cached failure status.
@@ -210,7 +268,14 @@ private:
         /// HRC-3 D3：pick 坐标（D3-C2/D3-C3 的 canonical top-left 视口坐标）。
         float fx = 0.0f;
         float fy = 0.0f;
+        bool regionPick = false;
+        float rx0 = 0.0f;
+        float ry0 = 0.0f;
+        float rx1 = 0.0f;
+        float ry1 = 0.0f;
         std::string diagnostic;
+        /// EC-ALIGN projection payload (UTF-8 JSON), consumed on runtime thread.
+        std::string text;
     };
 
     /// HRC-3 D3：本帧待服务的 pick 请求（在 pending-edit drain 时登记，
@@ -225,8 +290,39 @@ private:
         bool invalidatedByResize = false;
         float x = 0.0f;
         float y = 0.0f;
+        bool regionPick = false;
+        float rx0 = 0.0f;
+        float ry0 = 0.0f;
+        float rx1 = 0.0f;
+        float ry1 = 0.0f;
         uint64_t requestId = 0;
         uint64_t frameId = 0;
+        uint64_t requestSequence = 0;
+        uint64_t viewportId = 1;
+        uint64_t surfaceGeneration = 0;
+        uint64_t sceneGeneration = 0;
+    };
+
+    struct RegionPickResultState {
+        RegionPickResultHeader header{};
+        std::vector<uint64_t> entities;
+        bool present = false;
+        bool fetched = false;
+        bool invalidated = false;
+    };
+
+    /// VP3-C: native-owned hover state. It never touches pick capacity or
+    /// the shared selection service.
+    struct ViewportHoverState {
+        uint32_t hoverEntityId = 0;
+        uint32_t hoverObjectId = 0;
+        uint64_t hoverFrameId = 0;
+        uint64_t surfaceGeneration = 0;
+        uint64_t sceneGeneration = 0;
+        uint64_t queryRevision = 0;
+        float lastX = 0.0f;
+        float lastY = 0.0f;
+        bool inside = false;
     };
 
     void RuntimeLoop() noexcept;
@@ -243,6 +339,7 @@ private:
     bool EnsureRuntimeSession();
     void RefreshMeshRuntime();
     void SyncMeshRuntime();
+    Engine::Scene* PresentationScene() const noexcept;
     void TeardownMeshRuntime();
     int32_t MakeRuntimeContextCurrent();
     int32_t SubmitOpenProject(const char* projectRoot,
@@ -282,8 +379,43 @@ private:
     /// HRC-3 D3：Fetch-only 的 typed pick 结果读取（绝不可经 Dispatch 到达）。
     int32_t FetchPickResult(uint8_t* outBuffer, int32_t capacity,
                             RuntimeResult* result);
+    int32_t FetchRegionPickResult(uint8_t* outBuffer, int32_t capacity,
+                                  RuntimeResult* result);
     int32_t FetchPresentationFrame(uint8_t* outBuffer, int32_t capacity,
                                    RuntimeResult* result);
+    int32_t FetchGameViewFrame(uint8_t* outBuffer, int32_t capacity,
+                               RuntimeResult* result);
+    bool RenderGameViewSurface();
+    void TeardownGameViewSurface() noexcept;
+    int32_t FetchAsyncPresentationFrame(uint8_t* outBuffer, int32_t capacity,
+                                        RuntimeResult* result);
+    int32_t FetchAsyncGameViewFrame(uint8_t* outBuffer, int32_t capacity,
+                                    RuntimeResult* result);
+    /// Moves any queued copy whose fence has signalled into the "ready" state.
+    void PromoteAsyncReadbackSlots(AsyncReadbackPool& pool, bool& failed);
+    /// Queues a copy into the next free slot of `pool`.
+    /// Returns 0 when the copy was queued (or when every slot is still busy)
+    /// and -1 when the GL objects could not be created.
+    int32_t BeginAsyncReadback(AsyncReadbackPool& pool,
+                               Engine::OpenGLFramebuffer& target,
+                               uint64_t frameId);
+    /// Consumes the oldest completed slot of `pool` into `outBuffer`.
+    /// Returns the packet length, 0 for "pending" (nothing complete yet) or -1
+    /// for a rejected readback. When nothing is queued yet but the target has
+    /// advanced past `lastFetchedFrameId`, the copy is started here so a
+    /// consumer that does not pump again still gets a frame.
+    int32_t FetchAsyncPooledFrame(AsyncReadbackPool& pool,
+                                  std::atomic<uint64_t>& lastFetchedFrameId,
+                                  Engine::OpenGLFramebuffer* lazyTarget,
+                                  uint64_t currentFrameId,
+                                  uint8_t* outBuffer,
+                                  int32_t capacity,
+                                  RuntimeResult* result);
+    void CancelAsyncPresentationReadback(bool deleteObjects);
+    void CancelAsyncGameViewReadback(bool deleteObjects);
+    int32_t FetchViewportDepthRegion(const char* region,
+                                     uint8_t* outBuffer, int32_t capacity,
+                                     RuntimeResult* result);
     EditorSession* RequireSessionForEdit(RuntimeResult* result) noexcept;
     int32_t ExecuteSessionOp(int32_t op,
                              int32_t arg0,
@@ -311,13 +443,30 @@ private:
                                float fx,
                                float fy,
                                RuntimeResult* result);
-    /// HRC-3 D3：提交 pick 请求。capacity = 1：已有 outstanding（未取走）时返回
-    /// `PICK_BUSY`，且**不消费、不替换** outstanding request。
+    int32_t EnqueuePendingEdit(int32_t op,
+                               int32_t arg0,
+                               int32_t arg1,
+                               float fx,
+                               float fy,
+                               bool regionPick,
+                               float rx0,
+                               float ry0,
+                               float rx1,
+                               float ry1,
+                               RuntimeResult* result);
+    int32_t EnqueueProjectionEdit(const std::string& projectionJson,
+                                  RuntimeResult* result);
+    /// HRC-3 D3���ύ pick ����capacity = 1������ outstanding��δȡ�ߣ�ʱ����
+    /// `PICK_BUSY`����**�����ѡ����滻** outstanding request��
     int32_t EnqueuePickRequest(float x, float y, RuntimeResult* result);
+    int32_t EnqueueRegionPickRequest(const float* rect, RuntimeResult* result);
+    bool RejectPickIfBusy(RuntimeResult* result);
     /// Slice E：登记 viewport 尺寸请求（只登记，不做任何 GL 调用）。
     /// 校验失败时写入结构化拒绝并返回 -1；成功返回 0 且 `status = SUCCESS`。
-    int32_t EnqueueViewportResize(const float* widthHeight, RuntimeResult* result);
-    int32_t EnqueueCameraInput(const float* values, RuntimeResult* result);
+    int32_t EnqueueViewportResize(const float* widthHeight, RuntimeResult* result, bool forceRecreate = false);
+    int32_t EnqueueCameraInput(const float* values, int32_t payloadVersion,
+                               const char* selectionSceneIdsText,
+                               RuntimeResult* result);
     /// Slice E：在 `PumpOneFrame` 的 current-context 窗口内应用最新尺寸。
     ///
     /// 返回值：
@@ -325,9 +474,24 @@ private:
     ///   - `1` = **fail-closed**：重建失败。本帧**不发布任何帧**（不推进 frame id），
     ///     host 保持存活，pick 一律 `NOT_READY`，请求被有界重试（故障排除后自愈）；
     ///   - `-1` = 致命（未使用；保留给未来的不可恢复错误）。
+    // Transactional surface: 0 = committed/no-op, 1 = candidate failure (no frame), -1 = fatal.
     int32_t ApplyPendingViewportSize(RuntimeResult* result);
+#if ENGINE_HOST_DEBUG_CONTROL
+    void MaybeInjectDebugSurfaceRecreate();
+#endif
+    void PollRetiredPresentationSurfaces() noexcept;
+    bool AcquireActiveSurfaceLease(uint64_t& surfaceGeneration,
+                                   Engine::OpenGLFramebuffer*& surface) noexcept;
+    void ReleaseActiveSurfaceLease() noexcept;
+    void DrainRetiredPresentationSurfacesForShutdown() noexcept;
+    bool CommitPresentationSurface(std::unique_ptr<Engine::OpenGLFramebuffer> candidate,
+                                     const PendingViewportSize& request);
     /// HRC-3 D3：在 production render 之后对本帧请求做 readback，产出 typed 结果。
     void ServicePickRequestForFrame() noexcept;
+    void ServiceRegionPickRequestForFrame(const PickFrameRequest& request) noexcept;
+    bool AnyMeshUnderPickRay(float x, float y) const;
+    bool AnyMeshInPickRegion(const PickFrameRequest& request) const;
+    void UpdateSelectionHighlightTokens();
     /// HRC-3 D3：作废 pending / 已产出但未取走的 pick 结果。
     /// 任何 Stop / Close / terminal teardown 都必须调用；之后 Fetch 只返回
     /// `INVALID_STATE` + `STAGE_SHUTDOWN` 且**不产生 packet**。
@@ -347,6 +511,48 @@ private:
     /// HRC-3 P2：最近一次**成功**交出 presentation frame 的 frame_id。
     /// 用于"没有新帧"的判定；0 表示尚未交出过一帧。
     std::atomic<uint64_t> m_LastFetchedFrameId{0};
+    // EC-M2.1: bounded ring of PBO + GLsync slots so the GPU render, the DMA
+    // copy into the PBO and the CPU fetch can overlap for consecutive frames.
+    // The same infrastructure is shared by the presentation target and the
+    // independent Game View surface (each pool owns its own PBOs and fences).
+    struct AsyncReadbackSlot {
+        unsigned int pbo = 0;
+        int64_t pboBytes = 0;
+        void* fence = nullptr;
+        uint64_t frameId = 0;
+        int32_t width = 0;
+        int32_t height = 0;
+        uint64_t startSequence = 0;
+        /// The DMA copy for this slot is queued and has not completed yet.
+        bool inFlight = false;
+        /// The copy completed but the consumer has not taken it yet; it must
+        /// never be overwritten before it is consumed or explicitly dropped.
+        bool ready = false;
+    };
+    struct AsyncReadbackPool {
+        static constexpr uint32_t kSlotCount = 3;
+        AsyncReadbackSlot slots[kSlotCount];
+        uint32_t nextSlot = 0;
+        uint64_t sequence = 0;
+        uint32_t inFlightCount = 0;
+        uint64_t lastStartedFrameId = 0;
+    };
+    /// True while any slot still owns a queued or unconsumed copy.
+    static bool PoolHasWork(const AsyncReadbackPool& pool) noexcept {
+        for (uint32_t i = 0; i < AsyncReadbackPool::kSlotCount; ++i) {
+            if (pool.slots[i].inFlight || pool.slots[i].ready) return true;
+        }
+        return false;
+    }
+    AsyncReadbackPool m_AsyncReadback;
+    AsyncReadbackPool m_GameViewAsyncReadback;
+    /// Set once a consumer asks for the async path; the render side only queues
+    /// PBO copies while a consumer actually uses async fetch.
+    bool m_AsyncPresentationUsed = false;
+    bool m_GameViewAsyncUsed = false;
+    /// Drops every slot of `pool` (fences always, PBOs only when asked) so a
+    /// resize / teardown cannot hand a stale copy to the next consumer.
+    void ResetAsyncReadbackPool(AsyncReadbackPool& pool, bool deleteObjects);
     mutable std::string m_LastDiagnostic;
     RuntimeResult m_LastFrameResult;
     RuntimeResult m_BootstrapResult{};
@@ -359,11 +565,77 @@ private:
     std::unique_ptr<Engine::OpenGLFramebuffer> m_OffscreenFbo;
     /// HRC-3 P1：production presentation target（与上面的 64×64 探针 FBO 相互独立）。
     std::unique_ptr<Engine::OpenGLFramebuffer> m_PresentationFbo;
+    // EC-ALIGN v1.28: independent Game View / PiP surface. It never shares the
+    // editor selection/highlight/pick output.
+    std::unique_ptr<Engine::OpenGLFramebuffer> m_GameViewFbo;
+    uint32_t m_GameViewWidth = 480;
+    uint32_t m_GameViewHeight = 270;
+    std::atomic<bool> m_GameViewEnabled{false};
+    std::atomic<uint64_t> m_GameViewFrameId{0};
+    std::atomic<uint64_t> m_GameViewLastFetchedFrameId{0};
+    struct RetiredPresentationSurface {
+        std::unique_ptr<Engine::OpenGLFramebuffer> fbo;
+        uint64_t surfaceGeneration = 0;
+        void* fence = nullptr;
+        uint32_t cpuReferences = 0;
+        uint32_t gpuReferences = 1;
+        uint32_t readbackReferences = 0;
+        uint32_t renderGraphReferences = 0;
+        bool fenceSignaled = false;
+        bool fenceQueryFailed = false;
+        RetiredPresentationSurface() = default;
+        RetiredPresentationSurface(RetiredPresentationSurface&&) noexcept = default;
+        RetiredPresentationSurface& operator=(RetiredPresentationSurface&&) noexcept = default;
+    };
+    std::vector<RetiredPresentationSurface> m_RetiredPresentationSurfaces;
+    std::atomic<uint32_t> m_ReleasedPresentationSurfaceCount{0};
+    std::atomic<bool> m_LastPickCpuCandidate{false};
+    std::atomic<uint32_t> m_ActiveSurfaceLeaseCount{0};
+    std::atomic<uint64_t> m_PickLeaseAcquireCount{0};
+    std::atomic<uint64_t> m_PickLeaseReleaseCount{0};
+#if ENGINE_HOST_DEBUG_CONTROL
+    bool m_DebugRecreateOnceConsumed = false;
+    bool m_DebugFailCandidateOnceConsumed = false;
+#endif
     std::atomic<uint32_t> m_LastProductionRenderableCount{0};
+    // UI-EC EC-05 (ABI v1.26): per-frame draw calls observed on the runtime
+    // thread. The frame baseline is captured before the render sequence so the
+    // reported number is the delta this frame actually submitted, not an
+    // ever-growing total.
+    uint32_t m_FrameDrawCallBaseline = 0;
+    std::atomic<uint32_t> m_LastFrameDrawCalls{0};
+    // EC-ALIGN: exact revision/generation of the last published frame.
+    uint64_t m_FrameDocumentRevision = 0;
+    uint64_t m_FrameProjectionGeneration = 0;
+    uint64_t m_FrameSceneGeneration = 0;
+    uint64_t m_FrameSurfaceGeneration = 0;
+    uint32_t m_FrameEntityCount = 0;
 
     // P4-B C4: production camera external input (managed -> native)
     Engine::EditorCameraInput m_ProductionCameraInput{};
     bool m_ProductionCameraInputPending = false;
+    ViewportHoverState m_HoverState;
+    std::vector<uint64_t> m_SelectionSceneIds;
+    std::vector<uint32_t> m_SelectionObjectIds;
+    mutable std::mutex m_CameraStateMutex;
+    mutable EditorCameraState m_LastCameraState{};
+    EditorCameraState m_PendingCameraState{};
+    bool m_CameraStatePending = false;
+    void ApplyPendingEditorCameraState();
+    void RefreshEditorCameraSnapshot();
+    // UI-EC EC-05 (ABI v1.26): presentation state is value-only. Dispatch records
+    // the request; the runtime thread applies it at frame start, where the GL
+    // context and the production camera actually exist. "unset" sentinels keep
+    // the native defaults until the managed UI writes once.
+    static constexpr int32_t kViewModeUnset = -1;
+    static constexpr float kFlySpeedUnset = -1.0f;
+    int32_t m_RequestedViewMode = kViewModeUnset;
+    float m_RequestedFlySpeed = kFlySpeedUnset;
+    int32_t m_AppliedViewMode = kViewModeUnset;
+    float m_AppliedFlySpeed = kFlySpeedUnset;
+    void ApplyPendingPresentationState();
+    ViewportRuntimeCoordinator m_ViewportRuntime;
+    uint64_t m_PendingCameraRequestSequence = 0;
     std::unique_ptr<EditorSession> m_Session;
     std::atomic<uint64_t> m_LastDuplicatedEntityId{0};
     std::atomic<uint64_t> m_LastInstantiatedEntityId{0};
@@ -400,13 +672,16 @@ private:
     /// Slice E：重建失败后的**有界重试**计数（受 `m_Mutex` 保护）。
     /// 失败时请求被重新登记；连续失败超过上限后停止重试（保持 fail-closed）。
     int32_t m_ViewportResizeRetries = 0;
-    /// Slice E：presentation target 当前是否**有效**（可渲染 / 可读回 / 可 pick）。
-    /// 重建失败 ⇒ false ⇒ 不发布任何帧、fetch 报"没有新帧"、pick 一律 NOT_READY。
+    // True while a usable active or retained presentation FBO exists.
+    // Candidate failure keeps the old FBO and therefore does not clear it.
     std::atomic<bool> m_PresentationTargetValid{true};
     PickResultPacket m_PickResult{};
     bool m_PickResultPresent = false;
     bool m_PickResultFetched = false;
     bool m_PickResultInvalidated = false;
+    RegionPickResultState m_RegionPickResult;
+    bool m_RegionPickInvalidated = false;
+    std::vector<int32_t> m_RegionPickScratch;
 
     // ── D3-H8-1：outstanding request（capacity = 1 的真正判据）──
     //

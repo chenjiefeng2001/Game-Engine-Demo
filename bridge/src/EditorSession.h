@@ -132,6 +132,15 @@ public:
     /// 移除契约组件（未找到拒绝）。会置 dirty + 事件。
     bool RemoveComponent(int32_t entityIndex, const std::string& typeName);
     /// 实体是否已挂载该契约组件。
+    int32_t GetComponentCountById(uint64 entityId) const;
+    bool GetComponentTypeAtById(uint64 entityId, int32_t compIndex,
+                                std::string* out) const;
+    bool GetComponentPropertyById(uint64 entityId, const std::string& typeName,
+                                  const std::string& propName, std::string* out) const;
+    bool SetComponentPropertyById(uint64 entityId, const std::string& typeName,
+                                  const std::string& propName,
+                                  const std::string& valueStr);
+    bool MoveEntitySibling(uint64 entityId, int32 siblingIndex);
     bool HasComponent(int32_t entityIndex, const std::string& typeName) const;
     /// 实体上已挂载的契约组件数量（-1=失败）。
     int32_t GetComponentCount(int32_t entityIndex) const;
@@ -305,11 +314,23 @@ public:
     /// 是否处于运行态（P3-D Play/Reload/Stop 维护）
     bool IsPlaying() const { return m_Playing.load(); }
 
+    /// <summary>Runtime scene for presentation while Play is active; otherwise null.</summary>
+    Engine::Scene* GetRuntimeScene() const {
+        return m_Playing.load() ? m_Runtime.get() : nullptr;
+    }
+
     // ── HRC-3 P1：production render 的内容来源（bridge 内部，非 C ABI）──
     //
     // EngineHost 的 production render step 需要拿到"当前打开的编辑场景"。
     // 刻意只暴露指针访问，不新增 C 导出（HRC-3 P2 才引入 managed 侧 Fetch op）。
     Engine::Scene* GetEditScene() const { return m_EditScene.get(); }
+    /// EC-ALIGN: atomically replace the edit scene with a managed projection.
+    /// JSON uses the versioned envelope documented in UI-EC-ABI-Behavior-Matrix.
+    bool ApplySceneProjection(const std::string& projectionJson,
+                              uint64_t* appliedRevision,
+                              uint64_t* projectionGeneration);
+    uint64_t ProjectionRevision() const { return m_ProjectionRevision; }
+    uint64_t ProjectionGeneration() const { return m_ProjectionGeneration; }
     /// P6-1B B5-G4: bridge-internal committed asset access (no C ABI change).
     const Engine::Content::ProjectRoot* GetProjectRootForRuntime() const {
         return m_Root.IsValid() ? &m_Root : nullptr;
@@ -381,6 +402,8 @@ private:
     /// M1-D：K1 单一提交点（current/Revision）。
     Engine::Content::RevisionStore m_Revisions;
     std::shared_ptr<Engine::Scene> m_EditScene;
+    uint64_t m_ProjectionRevision = 0;
+    uint64_t m_ProjectionGeneration = 0;
     std::vector<Engine::Content::EntityContentBinding> m_Bindings;
     std::unordered_map<uint64, Engine::Content::EntityContentBinding> m_BindingsById;
     /// 会话内稳定资产序（只追加 GUID；索引语义 = 此 vector 下标）

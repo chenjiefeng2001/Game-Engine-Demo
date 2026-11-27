@@ -17,3 +17,15 @@ target_include_directories(EditorBridge PRIVATE ${CMAKE_SOURCE_DIR}/engine/src)
 target_compile_definitions(EditorBridge PRIVATE EDITOR_BRIDGE_EXPORTS)
 find_package(Threads REQUIRED)
 target_link_libraries(EditorBridge PRIVATE EngineCore Threads::Threads)
+
+# EngineCore statically imports OpenAL Soft, so the bridge's PE import table
+# needs OpenAL32.dll next to EditorBridge.dll. The managed editor locates the
+# bridge DLL by path and never adds that directory to the loader search path,
+# so without this staging the real app silently falls back to the offline
+# viewport ("EditorBridge.dll not found" / ERROR_MOD_NOT_FOUND 126).
+if(TARGET OpenAL::OpenAL)
+  add_custom_command(TARGET EditorBridge POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:OpenAL::OpenAL> $<TARGET_FILE_DIR:EditorBridge>
+    COMMENT "  -> staging OpenAL32.dll next to EditorBridge.dll")
+endif()

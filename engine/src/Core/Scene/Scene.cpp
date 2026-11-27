@@ -534,6 +534,35 @@ namespace Engine {
         return true;
     }
 
+    bool Scene::SetEntitySiblingIndex(uint64 entityId, int32 index,
+                                      std::string* error) {
+        auto fail = [&](const std::string& message) {
+            if (error) *error = message;
+            return false;
+        };
+        GameObject* entity = FindByEntityId(entityId);
+        if (!entity) return fail("entity not found");
+        if (entity->GetParent()) {
+            if (!entity->GetParent()->MoveChildToIndex(entity,
+                    index < 0 ? 0 : static_cast<size_t>(index)))
+                return fail("sibling move failed");
+            entity->MarkTransformDirtyRecursive();
+            return true;
+        }
+        auto it = std::find_if(m_Objects.begin(), m_Objects.end(),
+                               [entity](const std::shared_ptr<GameObject>& item) {
+                                   return item.get() == entity;
+                               });
+        if (it == m_Objects.end()) return fail("root entity not found");
+        auto owned = *it;
+        m_Objects.erase(it);
+        size_t target = index < 0 ? 0 : static_cast<size_t>(index);
+        if (target > m_Objects.size()) target = m_Objects.size();
+        m_Objects.insert(m_Objects.begin() + static_cast<std::ptrdiff_t>(target),
+                         owned);
+        entity->MarkTransformDirtyRecursive();
+        return true;
+    }
     bool Scene::SetPrefabInstanceMetadata(uint64 rootId,
                                         const PrefabInstanceMetadata& metadata,
                                         std::string* error) {

@@ -1,4 +1,5 @@
 #include "Engine/Rendering/DebugDraw/OpenGL/OpenGL46DebugDrawRenderer.h"
+#include "Engine/Core/IRenderContext.h"
 
 #include "Engine/Core/Log.h"
 
@@ -124,8 +125,9 @@ uint32 CompileShader(GladGLContext& gl, GLenum type, const char* source) {
 
 } // namespace
 
-OpenGL46DebugDrawRenderer::OpenGL46DebugDrawRenderer(GladGLContext& gl)
-    : m_GL(gl) {
+OpenGL46DebugDrawRenderer::OpenGL46DebugDrawRenderer(
+    GladGLContext& gl, IRenderContext* drawCallSink)
+    : m_GL(gl), m_DrawCallSink(drawCallSink) {
 }
 
 OpenGL46DebugDrawRenderer::~OpenGL46DebugDrawRenderer() {
@@ -349,6 +351,7 @@ Status OpenGL46DebugDrawRenderer::Render(
                         static_cast<GLsizeiptr>(vertexCount * sizeof(Vertex)),
                         vertices, GL_STREAM_DRAW);
         m_GL.DrawArrays(GL_LINES, 0, static_cast<GLsizei>(vertexCount));
+        if (m_DrawCallSink) m_DrawCallSink->AddDrawCalls(1);
     };
 
     if (geometry.depthVertexCount > 0) {

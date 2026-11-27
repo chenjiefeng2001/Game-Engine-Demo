@@ -101,12 +101,12 @@ namespace Engine {
 
     inline const char* SceneCategoryGroupName(SceneCategoryGroup g) {
         switch (g) {
-            case SceneCategoryGroup::Persistent:  return "📌 Persistent";
-            case SceneCategoryGroup::Environment: return "🌿 Environment";
-            case SceneCategoryGroup::Gameplay:    return "🎮 Gameplay";
-            case SceneCategoryGroup::UI:          return "🖥 UI";
-            case SceneCategoryGroup::Cinematic:   return "🎬 Cinematic";
-            case SceneCategoryGroup::Debug:       return "🐛 Debug";
+            case SceneCategoryGroup::Persistent:  return " Persistent";
+            case SceneCategoryGroup::Environment: return " Environment";
+            case SceneCategoryGroup::Gameplay:    return " Gameplay";
+            case SceneCategoryGroup::UI:          return " UI";
+            case SceneCategoryGroup::Cinematic:   return " Cinematic";
+            case SceneCategoryGroup::Debug:       return " Debug";
             default:                              return "Unknown";
         }
     }

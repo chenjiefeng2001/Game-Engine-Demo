@@ -16,7 +16,8 @@ namespace Engine {
     // ──────────────────────────────────────────────────────────────
     class OpenGLPrimitiveBatch : public IPrimitiveBatch {
     public:
-        OpenGLPrimitiveBatch(GladGLContext& gl, uint32 capacity = 16384);
+        OpenGLPrimitiveBatch(GladGLContext& gl, uint32 capacity = 16384,
+                             IRenderContext* drawCallSink = nullptr);
         virtual ~OpenGLPrimitiveBatch() override;
 
         OpenGLPrimitiveBatch(const OpenGLPrimitiveBatch&) = delete;
@@ -42,6 +43,8 @@ namespace Engine {
 
         virtual uint32 GetVertexCount() const override { return (uint32)m_Vertices.size(); }
         virtual uint32 GetIndexCount() const override { return (uint32)m_Indices.size(); }
+        /// 绑定帧级 DrawCall 计数器归属（MeshRenderer 用其渲染上下文注入）。
+        virtual void SetDrawCallSink(IRenderContext* sink) override { m_DrawCallSink = sink; }
         virtual PrimitiveType GetPrimitiveType() const override { return m_Type; }
 
         // ── 容量控制 ──
@@ -56,6 +59,9 @@ namespace Engine {
         void DestroyGPUResources();
 
         GladGLContext& m_GL;
+        // Optional: receives one AddDrawCalls(1) per Flush() so the frame
+        // draw-call counter stays correct for batch submissions.
+        IRenderContext* m_DrawCallSink = nullptr;
 
         // ── CPU 缓冲区 ──
         std::vector<PrimitiveVertex> m_Vertices;

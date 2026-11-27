@@ -1,4 +1,5 @@
 #include "OpenGLPrimitiveBatch.h"
+#include "Engine/Core/IRenderContext.h"
 
 namespace Engine {
 
@@ -6,8 +7,10 @@ namespace Engine {
 	// 构造 / 析构
 	// ============================================================
 
-	OpenGLPrimitiveBatch::OpenGLPrimitiveBatch(GladGLContext& gl, uint32 capacity)
+	OpenGLPrimitiveBatch::OpenGLPrimitiveBatch(GladGLContext& gl, uint32 capacity,
+	                                             IRenderContext* drawCallSink)
 		: m_GL(gl)
+		, m_DrawCallSink(drawCallSink)
 		, m_MaxVertices(capacity)
 		, m_MaxIndices(capacity * 3) // 修复：为索引分配明确的上限，通常是顶点的3倍
 	{
@@ -175,6 +178,7 @@ namespace Engine {
 			(GLsizei)m_Indices.size(),
 			GL_UNSIGNED_INT,
 			nullptr);
+		if (m_DrawCallSink) m_DrawCallSink->AddDrawCalls(1);
 
 		m_GL.BindVertexArray(0);
 

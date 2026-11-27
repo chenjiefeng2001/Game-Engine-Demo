@@ -134,6 +134,8 @@ namespace Engine {
         std::vector<GameObject*> GetAllEntities() const;
         bool SetEntityParent(uint64 childId, uint64 parentId, ReparentMode mode,
                              std::string* error = nullptr);
+        bool SetEntitySiblingIndex(uint64 entityId, int32 index,
+                                   std::string* error = nullptr);
         /**
          * @brief Duplicate an entity or its complete subtree with fresh Scene IDs.
          *        Placement follows the source parent. No partial entity survives

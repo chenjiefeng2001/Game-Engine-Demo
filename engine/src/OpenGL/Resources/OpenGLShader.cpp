@@ -1,5 +1,6 @@
 #include "OpenGLShader.h"
 
+#include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Log.h"
 #include <fstream>
 #include <sstream>
@@ -313,9 +314,28 @@ void OpenGLShader::SetMat4Array(const std::string& name, const float* data, int 
     // ════════════════════════════════════════════════
 
     std::string OpenGLShader::ReadFile(const std::string& filepath) {
-        std::ifstream f(filepath);
+        if (filepath.empty()) {
+            s_Log.Error("Could not open shader file: <empty path>");
+            return "";
+        }
+
+        // Shader paths are authored project-relative ("assets/shaders/..."), so
+        // resolve them against the engine VFS base path first. The editor bridge
+        // anchors that base path at the project root when it opens a project,
+        // which keeps shaders loading no matter which directory launched the
+        // process. Absolute paths pass through unchanged.
+        const std::string anchored = FileSystem::ResolvePath(filepath);
+
+        std::ifstream f(anchored, std::ios::binary);
+        if (!f.is_open() && anchored != filepath) {
+            // Legacy/tooling compatibility: fall back to the raw path, which a
+            // bare process resolves against its own working directory.
+            f.clear();
+            f.open(filepath, std::ios::binary);
+        }
         if (!f.is_open()) {
-            s_Log.Error("Could not open shader file: {}", filepath);
+            s_Log.Error("Could not open shader file: {} (resolved: {})",
+                        filepath, anchored);
             return "";
         }
         std::stringstream ss;

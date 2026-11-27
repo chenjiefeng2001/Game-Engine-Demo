@@ -38,6 +38,9 @@ namespace Engine {
         , m_Context(context)
     {
         m_Batch = m_Factory.CreatePrimitiveBatch(32768);
+        // 批次自带 VAO/EBO，不经过 IRenderContext::DrawIndexed()；
+        // 把渲染上下文注入为计数器归属，保证 HUD 的 "Draw Calls" 与实际提交一致。
+        if (m_Batch) m_Batch->SetDrawCallSink(&m_Context);
     }
 
 
@@ -627,6 +630,10 @@ namespace Engine {
             return;
 
         m_Shader->Bind();
+        // UI-EC EC-05 (v1.26): propagate the view mode to the lit shader so
+        // Unlit/debug channels are actually produced by the GPU, not by a
+        // managed-side tint that would fake the result.
+        m_Context.BindViewModeUniform(m_Shader.get());
 
         // ═══════════════════════════════════════════════════
         // 坐标空间变换链（每个坐标空间的含义）
@@ -803,6 +810,55 @@ namespace Engine {
     // RHI v2 新路径 — 使用 IRHIVertexArray 完全不依赖 OpenGL 类型
     // ════════════════════════════════════════════════════════════
 
+    uint32_t MeshRenderer::RenderObjectIds(
+        const std::vector<GameObject*>& objects,
+        std::shared_ptr<Shader> shader) {
+        if (!shader || (!m_Camera && !m_UseRawMatrices)) return 0;
+        uint32_t draws = 0;
+
+        shader->Bind();
+        const Mat4& projMatrix = GetProjectionMatrix();
+        const Mat4& viewMatrix = GetViewMatrix();
+        glm::mat4 viewGlm;
+        glm::mat4 projGlm;
+        std::memcpy(&viewGlm, viewMatrix.data, sizeof(float) * 16);
+        std::memcpy(&projGlm, projMatrix.data, sizeof(float) * 16);
+
+        for (auto* obj : objects) {
+            if (!obj || !obj->IsActive()) continue;
+            auto* meshComp = obj->GetComponent<MeshComponent>();
+            if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+                continue;
+            const auto gpu = GetOrCreateGpuMesh(
+                meshComp->GetMesh(), meshComp->GetAssetIdentity());
+            if (!gpu) continue;
+
+            glm::mat4 modelGlm;
+            std::memcpy(&modelGlm, obj->GetTransform().GetWorldMatrix().data,
+                        sizeof(float) * 16);
+            glm::mat4 mvp = projGlm * viewGlm * modelGlm;
+            float mvpData[16];
+            std::memcpy(mvpData, &mvp, sizeof(float) * 16);
+            shader->SetMat4("u_MVP", mvpData);
+            const int entityId = static_cast<int>(obj->GetID());
+            shader->SetInt("u_EntityID", entityId > 0 ? entityId : -1);
+
+            gpu->GetVertexArray()->Bind();
+            if (gpu->Spans().empty()) {
+                m_Context.DrawIndexed(gpu->GetVertexArray());
+                ++draws;
+            } else {
+                for (const MeshGpuSpan& span : gpu->Spans()) {
+                    m_Context.DrawIndexedRange(gpu->GetVertexArray(),
+                                               span.firstIndex,
+                                               span.indexCount);
+                    ++draws;
+                }
+            }
+        }
+        shader->Unbind();
+        return draws;
+    }
     uint64 MeshRenderer::UploadMesh_RHI(const std::shared_ptr<Mesh>& mesh) {
         if (!mesh || !mesh->IsValid()) return 0;
 

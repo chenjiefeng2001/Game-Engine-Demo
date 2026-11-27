@@ -6,13 +6,13 @@
  *        （Milestone 2 · Ring15: Resource Golden Gate）
  *
  * 职责表（审计结论）：
- *   ContentRegistry    → Asset Identity / GUID / Manifest     🔒 冻结
- *   ResourceManager    → Runtime Load / Cache / Lifetime       ✅ 保留（已被音频使用）
- *   ResourceGUID       → 128-bit primitive                    🔒 冻结
+ *   ContentRegistry    → Asset Identity / GUID / Manifest     [locked] 冻结
+ *   ResourceManager    → Runtime Load / Cache / Lifetime       [ok] 保留（已被音频使用）
+ *   ResourceGUID       → 128-bit primitive                    [locked] 冻结
  *   AssetDatabase      → Editor metadata                       ⏸ 延后（编辑器专用）
- *   ResourceRegistry   → Lifecycle tracking                   ❌ 无生产消费者
- *   AssetMetaDb        → Import settings                      ❌ 零消费者
- *   AssetPipeline      → Rule-based processing                ❌ 零消费者
+ *   ResourceRegistry   → Lifecycle tracking                   [x] 无生产消费者
+ *   AssetMetaDb        → Import settings                      [x] 零消费者
+ *   AssetPipeline      → Rule-based processing                [x] 零消费者
  *
  * v1 契约：
  *   Acquire(guid)  → Resolve GUID→path → ResourceManager.Load(path) → shared_ptr

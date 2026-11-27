@@ -49,6 +49,17 @@ typedef struct EditorSessionRuntimeStats {
     int32_t session_present;
     int32_t allocator_present;
 } EditorSessionRuntimeStats;
+
+typedef struct EditorCameraState {
+    uint32_t struct_size;
+    uint32_t state_revision;
+    int32_t projection;
+    float position_x, position_y, position_z;
+    float focus_x, focus_y, focus_z;
+    float yaw, pitch, distance;
+    float field_of_view, orthographic_size;
+    float near_plane, far_plane;
+} EditorCameraState;
 #pragma pack(pop)
 
 /// C++ → C# 事件回调（同步触发；payload 为 UTF-8 文本，仅当次调用有效）
@@ -531,7 +542,23 @@ typedef int32_t EngineHostStage;
 /// RuntimeResult layout changes.
 /// v1.10 -> v1.11 (P7-A): additive material edit/dependency/reimport exports
 /// and EngineHost ops 33..36. Existing layouts/op numbers unchanged.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 20)
+/// v1.22 -> v1.23 (VP3-B): additive Fetch-only Region Pick op 75 (count 76)
+/// and 64B RegionPickResultHeader / 8B RegionPickEntity. Existing 32B
+/// PickResultPacket, exports, op IDs 0..74 and RuntimeResult are unchanged.
+/// v1.23 -> v1.24 (VP5): additive Dispatch op 76 SET_VIEWPORT_GRID
+/// (visible, base cell size, opacity). Existing exports, packets, RuntimeResult
+/// and op IDs 0..75 are unchanged.
+/// v1.24 -> v1.25 (VP6): additive Dispatch op 77 SET_VIEWPORT_OVERLAYS
+/// (bit mask: origin/bounds/colliders). Existing exports, packets,
+/// RuntimeResult and op IDs 0..76 are unchanged.
+/// v1.25 -> v1.26 (UI-EC EC-05): additive presentation ops 78..82
+/// (SET/GET view mode, GET draw-call count, SET/GET camera fly speed).
+/// All are value-only: no new struct, no packet, RuntimeResult stays 76B and
+/// op IDs 0..77 keep their meaning.
+/// v1.27 -> v1.28 (EC-ALIGN): additive Game View/PiP second surface ops
+/// 86 SET_GAME_VIEW (enable + dimensions) and 87 GET_GAME_VIEW_FRAME.
+/// Existing exports, structs, ops and status values stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 28)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -640,7 +667,8 @@ enum {
     ///   - 有新帧：返回 packet 字节数，`result->status = ENGINE_HOST_STATUS_SUCCESS`；
     ///   - 无新帧：返回 0，`result->status = ENGINE_HOST_STATUS_NO_NEW_FRAME`，
     ///     **不写任何字节**（调用方不会读到被污染/过期的数据）。
-    /// `strArg*`/`arg0` 全部忽略。
+    /// `strArg*` 忽略. EC-ALIGN additive mode `arg0=2`: one bounded PBO+fence
+/// async readback slot; returns NO_NEW_FRAME without writing while pending.
 ENGINE_HOST_OP_GET_PRESENTATION_FRAME = 28,
 /// HRC-3 D3：pick 请求 / 结果。
 ///
@@ -650,6 +678,10 @@ ENGINE_HOST_OP_GET_PRESENTATION_FRAME = 28,
 ///     operation_id（`RuntimeResult.operation_id`），status = `EDIT_ACCEPTED`；
 ///     仅表示"已受理"，执行发生在下一次 `PumpOneFrame` 内。
 ///   - `EngineHost_Fetch(PICK, out=packet)` → 取回 typed pick 结果。
+/// v1.23: Dispatch(PICK, arg0=1, floatArg=[x0,y0,x1,y1]) submits one
+/// Region Pick. Fetch its result with
+/// FETCH_VIEWPORT_REGION_PICK_RESULT through EngineHost_Fetch. Region and
+/// point picks share the same capacity=1 / PICK_BUSY state.
 ENGINE_HOST_OP_PICK = 29,
 /// Slice E：设置 presentation viewport 尺寸（**只登记**，不即时重建）。
 ///
@@ -665,6 +697,8 @@ ENGINE_HOST_OP_PICK = 29,
 ///   - 零尺寸 / 超限 / 非有限值一律**拒绝**（不 clamp、不截断），
 ///     保持当前 FBO 尺寸不变并记录诊断。
 ENGINE_HOST_OP_SET_VIEWPORT_SIZE = 30,
+/// EC-ALIGN additive mode: payloadVersion=2 keeps the 39-float layout and may
+/// carry exact uint64 selection ids as comma-separated decimal text in strArg.
 ENGINE_HOST_OP_SET_CAMERA_INPUT = 31,
 /// B6: committed asset availability (0=available, 1=missing/unreadable,
 /// 2=path rejected, -1=bad index). Dispatch op; returns int.
@@ -685,6 +719,8 @@ ENGINE_HOST_OP_COMMIT_SCENE_EDIT = 44,
 ENGINE_HOST_OP_CANCEL_SCENE_EDIT = 45,
 /// P7-B: editor camera view-projection matrix (16 floats, column-major).
 ENGINE_HOST_OP_GET_EDITOR_VIEW_PROJECTION = 46,
+/// EC-ALIGN additive mode: arg0=-1 + strArg=<GameObject::ID> resolves an object
+/// id (including children) to its stable scene entity id; index mode unchanged.
 ENGINE_HOST_OP_GET_ENTITY_SCENE_ID = 47,
 ENGINE_HOST_OP_GET_TOTAL_ENTITY_COUNT = 48,
 ENGINE_HOST_OP_GET_ENTITY_PARENT_ID = 49,
@@ -708,7 +744,53 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_PREVIEW_PREFAB_RECONCILIATION = 67,
     ENGINE_HOST_OP_APPLY_PREFAB_RECONCILIATION = 68,
     ENGINE_HOST_OP_RESOLVE_RECONCILIATION_CONFLICT = 69,
-    ENGINE_HOST_OP_COUNT = 70
+    ENGINE_HOST_OP_GET_COMPONENT_COUNT_BY_ID = 70,
+    ENGINE_HOST_OP_GET_COMPONENT_TYPE_AT_BY_ID = 71,
+    ENGINE_HOST_OP_GET_COMPONENT_PROPERTY_BY_ID = 72,
+    ENGINE_HOST_OP_SET_COMPONENT_PROPERTY_BY_ID = 73,
+    ENGINE_HOST_OP_MOVE_ENTITY_SIBLING = 74,
+    /// v1.23 additive Fetch-only: copy the completed Region Pick result.
+    ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT = 75,
+    /// v1.24 additive Dispatch: floatArg=[visible, baseCellSize, opacity].
+    /// 0 turns the production world grid off. Cell size and opacity are clamped
+    /// to valid ranges; effective adaptive spacing is computed per frame.
+    ENGINE_HOST_OP_SET_VIEWPORT_GRID = 76,
+    /// v1.25 additive Dispatch: arg0 bit mask
+    /// bit0 origin axis, bit1 selected/all mesh bounds, bit2 2D collider
+    /// outlines. Game View sends 0. No floatArg.
+    ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS = 77,
+    /// v1.26 additive Dispatch: arg0 = Engine::ViewMode enum value
+    /// (0 Normal/Lit, 1 Unlit, 2 Wireframe, 3 ShadedWireframe, 10..39 debug
+    /// modes). Presentation state only; it changes how the next frame renders,
+    /// never the scene document. Unknown values are rejected, not clamped.
+    ENGINE_HOST_OP_SET_VIEW_MODE = 78,
+    /// v1.26 additive Fetch-only: 4 bytes int32 = the effective ViewMode.
+    ENGINE_HOST_OP_GET_VIEW_MODE = 79,
+    /// v1.26 additive Fetch-only: 4 bytes uint32 = draw calls submitted by the
+    /// last frame. Read-only observation of the renderer counter; it does not
+    /// reset it (GetAndResetDrawCallCount stays reserved for the in-engine HUD).
+    ENGINE_HOST_OP_GET_DRAW_CALLS = 80,
+    /// v1.26 additive Dispatch: floatArg[0] = EditorCamera fly speed
+    /// (world units/second), accepted range [0.05, 100]. Applies to the
+    /// production 3D camera from the next frame on.
+    ENGINE_HOST_OP_SET_FLY_SPEED = 81,
+    /// v1.26 additive Fetch-only: 4 bytes float32 = the effective fly speed.
+    ENGINE_HOST_OP_GET_FLY_SPEED = 82,
+    /// v1.27 additive Dispatch: strArg = UTF-8 JSON projection envelope.
+    /// Full snapshots and incremental upsert/delete patches share one atomic
+    /// candidate-scene apply path. Rejected while the runtime is playing.
+    ENGINE_HOST_OP_APPLY_SCENE_PROJECTION = 83,
+    /// v1.27 additive Fetch-only: RenderFrameMetadataV1 (64 bytes).
+    ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA = 84,
+    /// v1.27 additive Fetch-only: SceneProjectionStateV1 (40 bytes).
+    ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE = 85,
+    /// v1.28 additive Dispatch: configure the Game View/PiP surface.
+    /// arg0 = enabled (0/1), floatArg[0..1] = width/height in physical pixels.
+    ENGINE_HOST_OP_SET_GAME_VIEW = 86,
+    /// v1.28 additive Fetch-only: the latest Game View frame using the same
+    /// width/height/frame_id/RGBA packet layout as GET_PRESENTATION_FRAME.
+    ENGINE_HOST_OP_GET_GAME_VIEW_FRAME = 87,
+    ENGINE_HOST_OP_COUNT = 88
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -766,6 +848,57 @@ enum {
     ENGINE_HOST_PICK_FAULT = 5             ///< host faulted / teardown 中
 };
 
+/// v1.23 Region Pick: submit through existing PICK Dispatch with arg0 = 1 and
+/// floatArg = [x0, y0, x1, y1] in framebuffer top-left canonical pixels.
+#define ENGINE_HOST_PICK_ARG_REGION 1
+#define ENGINE_HOST_REGION_PICK_HEADER_BYTES 64
+#define ENGINE_HOST_REGION_PICK_ENTITY_BYTES 8
+#define ENGINE_HOST_REGION_PICK_MAX_ENTITIES 4096
+#define ENGINE_HOST_REGION_PICK_PACKET_BYTES(n) \
+    (ENGINE_HOST_REGION_PICK_HEADER_BYTES + \
+     (n) * ENGINE_HOST_REGION_PICK_ENTITY_BYTES)
+
+enum {
+    ENGINE_HOST_REGION_PICK_COMPLETED = 0,
+    ENGINE_HOST_REGION_PICK_STALE = 1,
+    ENGINE_HOST_REGION_PICK_FAILED = 2,
+    ENGINE_HOST_REGION_PICK_OVERFLOW = 3
+};
+
+#pragma pack(push, 1)
+typedef struct RegionPickResultHeader {
+    uint32_t struct_size;      ///< 64
+    uint32_t version;          ///< 1
+    uint64_t request_sequence;
+    uint64_t viewport_id;
+    uint64_t frame_id;
+    uint64_t surface_generation;
+    uint64_t scene_generation;
+    uint32_t status;           ///< ENGINE_HOST_REGION_PICK_*
+    uint32_t total_count;
+    uint32_t written_count;    ///< 0 when capacity is only the header
+    uint32_t reserved;
+} RegionPickResultHeader;
+
+typedef struct RegionPickEntity {
+    uint64_t entity_id;        ///< stable Scene Entity ID
+} RegionPickEntity;
+#pragma pack(pop)
+
+static_assert(sizeof(RegionPickResultHeader) == 64, "RegionPickResultHeader");
+static_assert(offsetof(RegionPickResultHeader, struct_size) == 0, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, version) == 4, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, request_sequence) == 8, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, viewport_id) == 16, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, frame_id) == 24, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, surface_generation) == 32, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, scene_generation) == 40, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, status) == 48, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, total_count) == 52, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, written_count) == 56, "frozen offset");
+static_assert(offsetof(RegionPickResultHeader, reserved) == 60, "frozen offset");
+static_assert(sizeof(RegionPickEntity) == 8, "RegionPickEntity");
+static_assert(offsetof(RegionPickEntity, entity_id) == 0, "frozen offset");
 #pragma pack(push, 1)
 /// HRC-3 D3：typed pick 结果。
 ///
@@ -818,6 +951,49 @@ typedef struct RuntimeResult {
 } RuntimeResult;
 
 #pragma pack(pop)
+
+/// v1.27 frame metadata. All generations/revisions describe the exact frame
+/// returned by GET_PRESENTATION_FRAME; stale results can be rejected managed-side.
+#pragma pack(push, 1)
+typedef struct RenderFrameMetadataV1 {
+    uint32_t struct_size;          ///< sizeof == 64
+    uint32_t version;              ///< 1
+    uint64_t frame_id;
+    uint64_t document_revision;
+    uint64_t projection_generation;
+    uint64_t scene_generation;
+    uint64_t surface_generation;
+    uint32_t viewport_id;
+    uint32_t draw_calls;
+    uint32_t entity_count;
+    uint32_t reserved;
+} RenderFrameMetadataV1;
+
+typedef struct SceneProjectionStateV1 {
+    uint32_t struct_size;          ///< sizeof == 40
+    uint32_t version;              ///< 1
+    uint64_t applied_revision;
+    uint64_t projection_generation;
+    uint64_t scene_generation;
+    uint32_t entity_count;
+    uint32_t reserved;
+} SceneProjectionStateV1;
+#pragma pack(pop)
+
+static_assert(sizeof(RenderFrameMetadataV1) == 64,
+              "RenderFrameMetadataV1 must remain 64B");
+static_assert(offsetof(RenderFrameMetadataV1, frame_id) == 8,
+              "RenderFrameMetadataV1 frozen offset");
+static_assert(offsetof(RenderFrameMetadataV1, document_revision) == 16,
+              "RenderFrameMetadataV1 frozen offset");
+static_assert(offsetof(RenderFrameMetadataV1, draw_calls) == 52,
+              "RenderFrameMetadataV1 frozen offset");
+static_assert(sizeof(SceneProjectionStateV1) == 40,
+              "SceneProjectionStateV1 must remain 40B");
+static_assert(offsetof(SceneProjectionStateV1, applied_revision) == 8,
+              "SceneProjectionStateV1 frozen offset");
+static_assert(offsetof(SceneProjectionStateV1, entity_count) == 32,
+              "SceneProjectionStateV1 frozen offset");
 
 // ════════════════════════════════════════════════════════════════
 // T-6-B：Engine 日志通道（ABI v1.9）
@@ -907,6 +1083,10 @@ typedef void (*EngineHostEventCallback)(int32_t eventType,
                                         void* userData);
 
 EDITOR_BRIDGE_API int32_t EngineHost_GetApiVersion(void);
+EDITOR_BRIDGE_API int32_t EngineHost_GetEditorCameraState(
+    EngineHostHandle h, EditorCameraState* out);
+EDITOR_BRIDGE_API int32_t EngineHost_SetEditorCameraState(
+    EngineHostHandle h, const EditorCameraState* state);
 EDITOR_BRIDGE_API EngineHostHandle EngineHost_Create(RuntimeResult* result);
 EDITOR_BRIDGE_API int32_t EngineHost_OpenProject(EngineHostHandle h,
                                                   const char* manifestPath,
@@ -1000,6 +1180,12 @@ EDITOR_BRIDGE_API int32_t EngineHost_Dispatch(EngineHostHandle h,
 
 /// A7 op-dispatch seam。带输出缓冲的 session 查询。
 /// outBuffer 语义按 op 固定：UTF-8 字符串（cap 含 NUL）或 float3（cap >= 12）。
+///
+/// VP4-C4 additive mode (no op/export/version change):
+///   EngineHost_Fetch(GET_PRESENTATION_FRAME, arg0=1, strArg="x,y,w,h")
+///   returns w*h float32 depth samples from the presentation FBO, row-major
+///   top-left, region capped at 512x512. arg0=0 keeps the existing frame
+///   packet semantics.
 EDITOR_BRIDGE_API int32_t EngineHost_Fetch(EngineHostHandle h,
                                            int32_t op,
                                            int32_t arg0,

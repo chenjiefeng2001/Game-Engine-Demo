@@ -58,6 +58,8 @@ namespace Engine {
     // ──────────────────────────────────────────
     // 图元批处理接口
     // ──────────────────────────────────────────
+    class IRenderContext;
+
     class IPrimitiveBatch {
     public:
         virtual ~IPrimitiveBatch() = default;
@@ -105,6 +107,9 @@ namespace Engine {
 
         // ── 统计 ──
 
+        /// Optional: report commits to the owning render context so the
+        /// frame draw-call counter includes batch submissions. Default no-op.
+        virtual void SetDrawCallSink(class IRenderContext*) {}
         virtual uint32 GetVertexCount() const = 0;
         virtual uint32 GetIndexCount() const = 0;
         virtual PrimitiveType GetPrimitiveType() const = 0;

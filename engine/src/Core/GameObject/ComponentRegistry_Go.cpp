@@ -3,6 +3,7 @@
 #include "Engine/Core/GameObject/CameraComponent.h"
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/RigidBodyComponent.h"
+#include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/Log.h"
@@ -33,6 +34,7 @@ void EnsureRegistered() {
     RegisterCameraComponent();
     RegisterColliderComponent();
     RegisterRigidBodyComponent();
+    Register("Light", [] { return std::make_shared<LightComponent>(); });
     SkinningComponent::Register();
     Register("Mesh", [] { return std::make_shared<MeshComponent>(); });
 }

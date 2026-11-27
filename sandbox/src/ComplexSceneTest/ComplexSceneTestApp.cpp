@@ -631,11 +631,22 @@ void ComplexSceneTestApp::Run() {
         gl.Enable(GL_BLEND);
         gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+        // UI-BATCH-1: GameHUD::Render 自己开/关文本批次，整帧 1 次 DrawElements。
         auto *batch = m_MeshRenderer->GetBatch();
         if (batch) {
           batch->Begin(PrimitiveType::Triangles);
           m_GameHUD.Render(*batch);
           batch->End();
+        }
+
+        // UI-ATLAS-1: 图集耗尽不再是静默丢字 —— 每帧最多告警一次。
+        if (m_GameHUD.IsFontAtlasFull()) {
+          static bool warned = false;
+          if (!warned) {
+            warned = true;
+            Log::Warn("HUD font atlas is full; dropped {} glyphs",
+                      m_GameHUD.GetDroppedGlyphCount());
+          }
         }
 
         gl.Disable(GL_BLEND);
@@ -644,6 +655,8 @@ void ComplexSceneTestApp::Run() {
     }
 
     // ── Performance stats ──
+    // 计数器此时已包含 3D / 粒子 / 贴花 与 HUD 的全部批次提交
+    // （OpenGLPrimitiveBatch 把每次 DrawElements 记到所属 IRenderContext）。
     uint32 drawCalls = ctx ? ctx->GetAndResetDrawCallCount() : 0;
     m_PerfWindow.FeedStats(dt * 1000.0f, drawCalls, (uint32)m_AllObjects.size(),
                            0, 0, 0);

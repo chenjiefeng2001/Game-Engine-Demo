@@ -72,6 +72,19 @@ namespace Engine {
 		/** 获取并重置本帧的 DrawCall 次数 */
 		virtual uint32 GetAndResetDrawCallCount() { return 0; }
 
+		/**
+		 * @brief Non-destructive read of the current frame's DrawCall counter.
+		 *        Observation only: it must never clear the counter, because the
+		 *        in-engine HUD owns the destructive read.
+		 */
+		virtual uint32 GetDrawCallCount() const { return 0; }
+
+		/**
+		 * @brief Report submissions that bypass DrawIndexed() (primitive/sprite
+		 *        batches own their VAO/EBO). Keeps the frame draw-call counter a
+		 *        single authoritative number for HUD and tests.
+		 */
+		virtual void AddDrawCalls(uint32 count) { (void)count; }
 		/** 获取并重置本帧的顶点计数 */
 		virtual uint32 GetAndResetVertexCount() { return 0; }
 

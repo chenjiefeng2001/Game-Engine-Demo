@@ -23,6 +23,7 @@
  */
 
 #include "Engine/Types.h"
+#include <vector>
 #include <thread>
 
 struct GladGLContext;
@@ -119,7 +120,11 @@ namespace Engine {
          * D3-C3：越界一律拒绝，禁止 clamp 到边缘像素（否则变成假命中）。
          */
         PickReadback ReadPickPixel(float mouseX, float mouseY,
-                                   float viewportMinX, float viewportMinY) const;
+                                    float viewportMinX, float viewportMinY) const;
+
+        /// v1.23 Region Pick: read a canonical top-left pixel rectangle.
+        PickReadbackStatus ReadPickRegion(int left, int top, int width, int height,
+                                          std::vector<int32_t>& out) const;
 
         /** 获取拾取纹理的 OpenGL ID（用于多渲染目标绑定） */
         uint32 GetPickTextureID() const { return m_PickTexture; }

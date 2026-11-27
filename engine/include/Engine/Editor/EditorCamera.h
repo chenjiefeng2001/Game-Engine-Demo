@@ -39,12 +39,23 @@ namespace Engine {
         const float32* GetProjectionMatrixPtr() const { return m_ProjectionMatrix.Data(); }
         const float32* GetViewProjectionMatrixPtr() const { return m_ViewProjectionMatrix.Data(); }
 
-        void SetFocusPoint(const Vec3& point) { m_FocusPoint = point; }
+        void SetFocusPoint(const Vec3& point) { m_FocusPoint = point; m_Dirty = true; }
         const Vec3& GetFocusPoint() const { return m_FocusPoint; }
         void SetPosition(const Vec3& pos) { m_Position = pos; }
         const Vec3& GetPosition() const { return m_Position; }
         float32 GetDistance() const { return m_Distance; }
-        void SetDistance(float32 distance) { m_Distance = distance; m_Dirty = true; }
+        void SetDistance(float32 distance) { m_Distance = distance; m_SmoothZoom = distance; m_Dirty = true; }
+        void SetFieldOfView(float32 degrees) { m_FieldOfView = degrees; m_Dirty = true; }
+        float32 GetFieldOfView() const { return m_FieldOfView; }
+        void SetOrthographicSize(float32 size) { m_OrthographicSize = size; m_Dirty = true; }
+        float32 GetOrthographicSize() const { return m_OrthographicSize; }
+        void SetClipPlanes(float32 nearPlane, float32 farPlane) {
+            m_NearPlane = nearPlane; m_FarPlane = farPlane; m_Dirty = true;
+        }
+        float32 GetNearPlane() const { return m_NearPlane; }
+        float32 GetFarPlane() const { return m_FarPlane; }
+        uint32_t GetStateRevision() const { return m_StateRevision; }
+        void BumpStateRevision() { ++m_StateRevision; }
 
         void SetProjectionType(CameraProjectionType type) { m_ProjectionType = type; m_Dirty = true; }
         CameraProjectionType GetProjectionType() const { return m_ProjectionType; }
@@ -59,6 +70,10 @@ namespace Engine {
 
         float32 GetFlySpeed() const { return m_FlySpeed; }
         void SetFlySpeed(float32 speed) { m_FlySpeed = speed; }
+
+        /// Default navigation speed, shared by the constructor and the ABI
+        /// readback so the two can never disagree.
+        static constexpr float32 kDefaultFlySpeed = 5.0f;
 
         // ── 吸附系统 ──
         void SetSnapMode(SnapMode mode) { m_SnapMode = mode; }
@@ -102,10 +117,15 @@ namespace Engine {
         Vec3   m_Position    = { 0.0f, 0.0f, 10.0f };
         float32 m_Yaw        = 0.0f;
         float32 m_Pitch      = 0.0f;
-        float32 m_FlySpeed   = 5.0f;
+        float32 m_FlySpeed   = kDefaultFlySpeed;
 
         Vec3   m_FocusPoint  = { 0.0f, 0.0f, 0.0f };
         float32 m_Distance   = 10.0f;
+        float32 m_FieldOfView = 60.0f;
+        float32 m_OrthographicSize = 5.0f;
+        float32 m_NearPlane = 0.1f;
+        float32 m_FarPlane = 1000.0f;
+        uint32_t m_StateRevision = 0;
         float32 m_OrbitSpeed = 0.5f;
         float32 m_OrbitYaw   = 0.0f;
         float32 m_OrbitPitch = -20.0f;

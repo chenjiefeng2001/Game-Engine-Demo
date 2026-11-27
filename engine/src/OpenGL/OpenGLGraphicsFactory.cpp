@@ -484,7 +484,10 @@ namespace Engine {
 	std::unique_ptr<IPrimitiveBatch> OpenGLGraphicsFactory::CreatePrimitiveBatch(
 		uint32 capacity)
 	{
-		return std::make_unique<OpenGLPrimitiveBatch>(m_GL, capacity);
+		// Batches own their VAO/EBO and never route through
+		// IRenderContext::DrawIndexed(), so hand them the live context as a
+		// draw-call sink. One Commit() == one DrawElements == one counted call.
+		return std::make_unique<OpenGLPrimitiveBatch>(m_GL, capacity, m_RenderContext);
 	}
 
 	// ---- 抗锯齿配置 ----

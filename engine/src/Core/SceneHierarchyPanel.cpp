@@ -8,14 +8,17 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Core/EventBus.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
+#include "Engine/Editor/UndoSystem.h"
 #include <functional>
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -23,6 +26,22 @@
 #include <set>
 
 namespace Engine {
+
+    namespace {
+        constexpr float kIndentWidth = 12.0f;
+
+        bool ContainsInsensitive(const std::string& haystack, const std::string& needle) {
+            if (needle.empty()) return true;
+            auto it = std::search(
+                haystack.begin(), haystack.end(),
+                needle.begin(), needle.end(),
+                [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a))
+                        == std::tolower(static_cast<unsigned char>(b));
+                });
+            return it != haystack.end();
+        }
+    } // namespace
 
     SceneHierarchyPanel::SceneHierarchyPanel() {
         m_SearchBuffer[0] = '\0';
@@ -37,7 +56,6 @@ namespace Engine {
 
     void SceneHierarchyPanel::Init() {
         // 【核心解耦】：监听来自 Viewport 的拾取事件，同步树面板选中状态
-        // Subscribe 返回 SubscriptionHandle（可拷贝、析构时自动取消订阅）
         EventBus::Subscribe<EntitySelectedEvent>(
             [this](const EntitySelectedEvent& e) {
                 SetSelected(e.Entity);
@@ -49,6 +67,11 @@ namespace Engine {
         m_Scene = scene;
         m_Selected = nullptr;
         m_RenamingNodeId = 0;
+        m_Expanded.clear();
+        m_FlatRows.clear();
+        m_HiddenObjects.clear();
+        m_LockedObjects.clear();
+        m_MultiSelected.clear();
     }
 
     void SceneHierarchyPanel::SetSelected(GameObject* obj) {
@@ -71,6 +94,121 @@ namespace Engine {
         return ICON_FA_CUBE;
     }
 
+    std::string SceneHierarchyPanel::GetEntityType(GameObject* obj) const {
+        if (!obj) return "None";
+        if (obj->HasComponent<MeshRendererComponent>()) return "Mesh";
+        if (!obj->GetChildren().empty()) return "Group";
+        return "Empty";
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 搜索过滤：关键字 + t:类型
+    // ═══════════════════════════════════════════════════════════════
+
+    void SceneHierarchyPanel::ParseSearchText() {
+        m_FilterText.clear();
+        m_FilterType.clear();
+
+        std::istringstream stream{ std::string(m_SearchBuffer) };
+        std::string token;
+        while (stream >> token) {
+            if (token.rfind("t:", 0) == 0 && token.size() > 2) {
+                m_FilterType = token.substr(2);
+                continue;
+            }
+
+            if (!m_FilterText.empty()) m_FilterText += ' ';
+            m_FilterText += token;
+        }
+
+        m_HasFilter = !m_FilterText.empty() || !m_FilterType.empty();
+    }
+
+    bool SceneHierarchyPanel::PassesFilter(GameObject* obj, const std::string& name) const {
+        if (!m_FilterType.empty()
+            && !ContainsInsensitive(GetEntityType(obj), m_FilterType)) {
+            return false;
+        }
+
+        return m_FilterText.empty() || ContainsInsensitive(name, m_FilterText);
+    }
+
+    bool SceneHierarchyPanel::IsNodeVisible(GameObject* obj) const {
+        return obj && m_HiddenObjects.count(obj->GetID()) == 0;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 扁平化投影（可见行数组，供 ImGuiListClipper 虚拟化）
+    // ═══════════════════════════════════════════════════════════════
+
+    void SceneHierarchyPanel::RebuildFlatRows() {
+        m_FlatRows.clear();
+        if (!m_Scene) return;
+
+        ParseSearchText();
+
+        if (!m_HasFilter) {
+            for (const auto& obj : m_Scene->GetObjects())
+                VisitVisible(obj.get(), 0);
+            return;
+        }
+
+        std::unordered_set<uint32> matched;
+        std::unordered_set<uint32> ancestors;
+        for (const auto& obj : m_Scene->GetObjects())
+            CollectMatches(obj.get(), matched, ancestors);
+
+        for (const auto& obj : m_Scene->GetObjects())
+            VisitFiltered(obj.get(), 0, matched, ancestors);
+    }
+
+    void SceneHierarchyPanel::VisitVisible(GameObject* obj, int depth) {
+        if (!obj) return;
+
+        const auto& children = obj->GetChildren();
+        const bool expanded = m_Expanded.count(obj->GetID()) > 0;
+        m_FlatRows.push_back(SceneHierarchyRow{ obj, depth, !children.empty(), expanded, false });
+
+        if (!expanded) return;
+        for (const auto& child : children)
+            VisitVisible(child.get(), depth + 1);
+    }
+
+    void SceneHierarchyPanel::CollectMatches(
+        GameObject* obj,
+        std::unordered_set<uint32>& matched,
+        std::unordered_set<uint32>& ancestors) {
+        if (!obj) return;
+
+        if (PassesFilter(obj, obj->GetName())) {
+            matched.insert(obj->GetID());
+            for (GameObject* parent = obj->GetParent(); parent; parent = parent->GetParent())
+                ancestors.insert(parent->GetID());
+        }
+
+        for (const auto& child : obj->GetChildren())
+            CollectMatches(child.get(), matched, ancestors);
+    }
+
+    void SceneHierarchyPanel::VisitFiltered(
+        GameObject* obj,
+        int depth,
+        const std::unordered_set<uint32>& matched,
+        const std::unordered_set<uint32>& ancestors) {
+        if (!obj) return;
+
+        const bool isMatch = matched.count(obj->GetID()) > 0;
+        const bool isAncestor = ancestors.count(obj->GetID()) > 0;
+        if (!isMatch && !isAncestor) return;
+
+        const auto& children = obj->GetChildren();
+        m_FlatRows.push_back(SceneHierarchyRow{
+            obj, depth, !children.empty(), true, !isMatch });
+
+        for (const auto& child : children)
+            VisitFiltered(child.get(), depth + 1, matched, ancestors);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // OnImGui
     // ═══════════════════════════════════════════════════════════════
@@ -87,177 +225,444 @@ namespace Engine {
             return;
         }
 
-        // ── Toolbar ──
-        ImGui::PushItemWidth(-1);
-        ImGui::InputTextWithHint("##HierSearch", ICON_FA_SEARCH " Search...",
-                                 m_SearchBuffer, sizeof(m_SearchBuffer));
-        ImGui::PopItemWidth();
-        ImGui::SameLine();
-        if (ImGui::SmallButton(ICON_FA_PLUS)) { ImGui::OpenPopup("HierarchyCtx_Empty"); }
+        DrawToolbar();
+        RebuildFlatRows();
 
-        ImGui::Separator();
+        const float footerHeight = ImGui::GetTextLineHeightWithSpacing();
 
-        // ── Tree ──
-        ImGui::BeginChild("TreeArea", ImVec2(0, 0), false,
+        ImGui::BeginChild("HierarchyRows", ImVec2(0, -footerHeight), false,
                           ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-        for (const auto& obj : m_Scene->GetObjects()) {
-            DrawEntityNode(obj);
+        if (ImGui::BeginTable("HierarchyTable", 3,
+                              ImGuiTableFlags_RowBg | ImGuiTableFlags_NoBordersInBody)) {
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 84.0f);
+            ImGui::TableSetupColumn("Vis", ImGuiTableColumnFlags_WidthFixed, 30.0f);
+            ImGui::TableHeadersRow();
+
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(m_FlatRows.size()));
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    DrawRow(m_FlatRows[static_cast<size_t>(i)]);
+            }
+
+            ImGui::EndTable();
         }
 
         // 空白区域接收拖拽 + 右键
-        ImGui::InvisibleButton("HierBlank", ImGui::GetContentRegionAvail());
+        ImGui::InvisibleButton("HierBlank", ImVec2(-1, 24.0f));
         HandleDragDropToRoot();
-
-        if (ImGui::BeginPopupContextWindow("HierarchyCtx_Empty", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+        if (ImGui::BeginPopupContextItem("HierarchyCtx_Empty")) {
             if (ImGui::MenuItem(ICON_FA_PLUS " Create Empty")) {
-                auto newObj = std::make_shared<GameObject>("Empty Object");
-                m_Scene->AddObject(newObj);
-                SetSelected(newObj.get());
-                EventBus::Publish(EntitySelectedEvent{newObj.get()});
+                auto obj = std::make_shared<GameObject>("Empty Object");
+                m_Scene->AddObject(obj);
+                if (m_UndoStack)
+                    m_UndoStack->PushCommand(
+                        std::make_unique<CreateGameObjectCommand>(m_Scene, obj, nullptr));
+                SetSelected(obj.get());
+                EventBus::Publish(EntitySelectedEvent{ obj.get() });
             }
             if (ImGui::MenuItem(ICON_FA_CUBE " Create Cube")) {
-                auto newObj = std::make_shared<GameObject>("Cube");
-                newObj->AddComponent<MeshRendererComponent>();
-                m_Scene->AddObject(newObj);
-                SetSelected(newObj.get());
-                EventBus::Publish(EntitySelectedEvent{newObj.get()});
+                auto obj = std::make_shared<GameObject>("Cube");
+                obj->AddComponent<MeshRendererComponent>();
+                m_Scene->AddObject(obj);
+                if (m_UndoStack)
+                    m_UndoStack->PushCommand(
+                        std::make_unique<CreateGameObjectCommand>(m_Scene, obj, nullptr));
+                SetSelected(obj.get());
+                EventBus::Publish(EntitySelectedEvent{ obj.get() });
             }
             ImGui::EndPopup();
         }
 
         ProcessPendingActions();
-
         ImGui::EndChild();
+
+        const int selectedCount =
+            static_cast<int>(m_MultiSelected.size()) + (m_Selected ? 1 : 0);
+        ImGui::TextDisabled("%d rows · %d selected",
+                            static_cast<int>(m_FlatRows.size()), selectedCount);
+
         ImGui::End();
     }
 
-    void SceneHierarchyPanel::DrawEntityNode(const std::shared_ptr<GameObject>& obj) {
+    void SceneHierarchyPanel::DrawToolbar() {
+        ImGui::PushItemWidth(-64.0f);
+        ImGui::InputTextWithHint("##HierSearch", ICON_FA_SEARCH " Search (t:type)",
+                                 m_SearchBuffer, sizeof(m_SearchBuffer));
+        ImGui::PopItemWidth();
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ICON_FA_PLUS))
+            ImGui::OpenPopup("HierarchyCtx_Empty");
+
+        if (ImGui::BeginPopup("HierarchyCtx_Empty")) {
+            if (ImGui::MenuItem(ICON_FA_PLUS " Create Empty")) {
+                auto obj = std::make_shared<GameObject>("Empty Object");
+                m_Scene->AddObject(obj);
+                if (m_UndoStack)
+                    m_UndoStack->PushCommand(
+                        std::make_unique<CreateGameObjectCommand>(m_Scene, obj, nullptr));
+                SetSelected(obj.get());
+                EventBus::Publish(EntitySelectedEvent{ obj.get() });
+            }
+            if (ImGui::MenuItem(ICON_FA_CUBE " Create Cube")) {
+                auto obj = std::make_shared<GameObject>("Cube");
+                obj->AddComponent<MeshRendererComponent>();
+                m_Scene->AddObject(obj);
+                if (m_UndoStack)
+                    m_UndoStack->PushCommand(
+                        std::make_unique<CreateGameObjectCommand>(m_Scene, obj, nullptr));
+                SetSelected(obj.get());
+                EventBus::Publish(EntitySelectedEvent{ obj.get() });
+            }
+            ImGui::EndPopup();
+        }
+
+        ImGui::Separator();
+    }
+
+    void SceneHierarchyPanel::DrawRow(const SceneHierarchyRow& row) {
+        GameObject* obj = row.Object;
         if (!obj) return;
 
-        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
-                                   ImGuiTreeNodeFlags_OpenOnDoubleClick |
-                                   ImGuiTreeNodeFlags_SpanAvailWidth;
-        if (obj->GetChildren().empty()) flags |= ImGuiTreeNodeFlags_Leaf;
-        if (m_Selected == obj.get()) flags |= ImGuiTreeNodeFlags_Selected;
+        const uint32 objectId = obj->GetID();
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::PushID(static_cast<int>(objectId));
 
-        // 禁用物体文字变灰
-        if (!obj->IsActiveInHierarchy())
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
+        // Indent guides: one 1px line per ancestor level.
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        for (int depth = 0; depth < row.Depth; ++depth) {
+            const float x = start.x + depth * kIndentWidth + kIndentWidth * 0.5f;
+            ImGui::GetWindowDrawList()->AddLine(
+                ImVec2(x, start.y),
+                ImVec2(x, start.y + ImGui::GetTextLineHeightWithSpacing()),
+                IM_COL32(255, 255, 255, 22));
+        }
 
-        const char* icon = GetEntityIcon(obj.get());
-
-        // ── 重命名模式 ──
-        bool nodeOpen = false;
-        if (m_RenamingNodeId == obj->GetID()) {
-            nodeOpen = ImGui::TreeNodeEx((void*)(uint64)obj->GetID(), flags, "%s", icon);
+        if (row.Depth > 0) {
+            ImGui::Dummy(ImVec2(row.Depth * kIndentWidth, 0));
             ImGui::SameLine();
+        }
+
+        if (row.HasChildren) {
+            if (ImGui::SmallButton(row.Expanded ? "v" : ">")) {
+                if (ImGui::GetIO().KeyAlt) {
+                    SetSubtreeExpanded(obj, !row.Expanded);
+                } else if (row.Expanded) {
+                    m_Expanded.erase(objectId);
+                } else {
+                    m_Expanded.insert(objectId);
+                }
+            }
+        } else {
+            ImGui::Dummy(ImVec2(16.0f, 0));
+        }
+        ImGui::SameLine();
+
+        const bool disabled = !obj->IsActiveInHierarchy();
+        if (disabled) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
+        if (row.Ghost) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
+
+        if (m_RenamingNodeId == objectId) {
             ImGui::PushItemWidth(-1);
-            ImGui::SetKeyboardFocusHere();
+            if (m_RenameFocusPending) {
+                ImGui::SetKeyboardFocusHere();
+                m_RenameFocusPending = false;
+            }
             if (ImGui::InputText("##Rename", m_RenameBuffer, sizeof(m_RenameBuffer),
                                  ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
                 obj->SetName(m_RenameBuffer);
                 m_RenamingNodeId = 0;
             }
-            if (!ImGui::IsItemActive() && ImGui::IsMouseClicked(0))
-                m_RenamingNodeId = 0;
+            if (ImGui::IsItemDeactivatedAfterEdit()) m_RenamingNodeId = 0;
             ImGui::PopItemWidth();
         } else {
-            nodeOpen = ImGui::TreeNodeEx((void*)(uint64)obj->GetID(), flags, "%s %s", icon, obj->GetName().c_str());
-        }
+            std::string label = std::string(GetEntityIcon(obj)) + " " + obj->GetName();
+            const bool selected = m_Selected == obj || m_MultiSelected.count(obj) > 0;
 
-        if (!obj->IsActiveInHierarchy()) ImGui::PopStyleColor();
+            if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
+                if (ImGui::GetIO().KeyCtrl) {
+                    if (m_MultiSelected.count(obj)) m_MultiSelected.erase(obj);
+                    else m_MultiSelected.insert(obj);
+                    m_MultiSelectActive = !m_MultiSelected.empty();
+                } else {
+                    SetSelected(obj);
+                }
 
-        // 【核心】：树点击 → 广播，Viewport/Inspector 同步
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-            m_Selected = obj.get();
-            EventBus::Publish(EntitySelectedEvent{obj.get()});
-        }
+                EventBus::Publish(EntitySelectedEvent{ obj });
+                m_Expanded.insert(objectId);
 
-        // F2 重命名
-        if (m_Selected == obj.get() && ImGui::IsKeyPressed(ImGuiKey_F2) && m_RenamingNodeId == 0) {
-            m_RenamingNodeId = obj->GetID();
-            strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
-            m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
-        }
-
-        // ── Drag & Drop：拖拽源 ──
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
-            uint32 id = obj->GetID();
-            ImGui::SetDragDropPayload("HIERARCHY_ENTITY", &id, sizeof(uint32));
-            ImGui::Text("%s %s", icon, obj->GetName().c_str());
-            ImGui::EndDragDropSource();
-        }
-
-        // ── Drag & Drop：拖拽目标（成为子节点） ──
-        if (ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("HIERARCHY_ENTITY")) {
-                uint32 droppedId = *(const uint32*)payload->Data;
-                if (droppedId != obj->GetID() && droppedId != 0) {
-                    m_PendingReparentChild = std::shared_ptr<GameObject>(); // placeholder
-                    (void)droppedId; // 简化：实际实现需通过 Scene::FindByID
-                    m_PendingReparentParent = obj;
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    m_RenamingNodeId = objectId;
+                    std::strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
+                    m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
+                    m_RenameFocusPending = true;
                 }
             }
-            ImGui::EndDragDropTarget();
-        }
 
-        // ── 右键菜单 ──
-        if (ImGui::BeginPopupContextItem()) {
-            m_Selected = obj.get();
-            EventBus::Publish(EntitySelectedEvent{obj.get()});
-            ImGui::TextDisabled("%s", obj->GetName().c_str());
-            ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_PLUS " Create Child")) {
-                auto child = std::make_shared<GameObject>("New Child");
-                obj->AddChild(child);
-                m_Scene->AddObject(child);
-                SetSelected(child.get());
-                EventBus::Publish(EntitySelectedEvent{child.get()});
-            }
-            if (ImGui::MenuItem(ICON_FA_WRENCH " Rename", "F2")) {
-                m_RenamingNodeId = obj->GetID();
-                strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
+            if (m_Selected == obj && ImGui::IsKeyPressed(ImGuiKey_F2) && m_RenamingNodeId == 0) {
+                m_RenamingNodeId = objectId;
+                std::strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
                 m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
+                m_RenameFocusPending = true;
             }
-            ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_TIMES " Hide")) {
-                // Toggle visibility
+
+            // ── Drag & Drop：拖拽源 ──
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                uint32 id = objectId;
+                ImGui::SetDragDropPayload("HIERARCHY_ENTITY", &id, sizeof(uint32));
+                ImGui::Text("%s %s", GetEntityIcon(obj), obj->GetName().c_str());
+                ImGui::EndDragDropSource();
             }
-            if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
-                m_PendingDestroyObj = obj;
+
+            // ── Drag & Drop：拖拽目标（Before / Inside / After） ──
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("HIERARCHY_ENTITY")) {
+                    const uint32 droppedId = *static_cast<const uint32*>(payload->Data);
+                    GameObject* dropped = m_Scene->FindByID(droppedId);
+                    if (dropped && CanReparent(dropped, obj)) {
+                        const ImVec2 min = ImGui::GetItemRectMin();
+                        const ImVec2 max = ImGui::GetItemRectMax();
+                        const float height = std::max(1.0f, max.y - min.y);
+                        const float ratio = (ImGui::GetIO().MousePos.y - min.y) / height;
+
+                        if (ratio > 0.75f) {
+                            GameObject* parent = obj->GetParent();
+                            const auto& siblings = parent ? parent->GetChildren()
+                                                          : m_Scene->GetObjects();
+                            int index = 0;
+                            for (size_t i = 0; i < siblings.size(); ++i) {
+                                if (siblings[i].get() == obj) { index = static_cast<int>(i) + 1; break; }
+                            }
+                            Reparent(dropped, parent, parent ? index : -1);
+                        } else if (ratio < 0.25f) {
+                            GameObject* parent = obj->GetParent();
+                            const auto& siblings = parent ? parent->GetChildren()
+                                                          : m_Scene->GetObjects();
+                            int index = 0;
+                            for (size_t i = 0; i < siblings.size(); ++i) {
+                                if (siblings[i].get() == obj) { index = static_cast<int>(i); break; }
+                            }
+                            Reparent(dropped, parent, parent ? index : -1);
+                        } else {
+                            Reparent(dropped, obj, -1);
+                        }
+                    }
+                }
+                ImGui::EndDragDropTarget();
             }
-            ImGui::EndPopup();
+
+            if (ImGui::IsItemHovered() && ImGui::GetDragDropPayload()) {
+                const ImVec2 min = ImGui::GetItemRectMin();
+                const ImVec2 max = ImGui::GetItemRectMax();
+                const float height = std::max(1.0f, max.y - min.y);
+                const float ratio = (ImGui::GetIO().MousePos.y - min.y) / height;
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                if (ratio <= 0.25f || ratio >= 0.75f) {
+                    const float y = ratio >= 0.75f ? max.y - 1.0f : min.y + 1.0f;
+                    draw->AddLine(ImVec2(min.x, y), ImVec2(max.x, y),
+                                  IM_COL32(90, 160, 240, 255), 2.0f);
+                } else {
+                    draw->AddRect(ImVec2(min.x, min.y), ImVec2(max.x, max.y),
+                                  IM_COL32(90, 160, 240, 200), 2.0f);
+                }
+            }
+
+            if (ImGui::BeginPopupContextItem("HierarchyRowCtx")) {
+                SetSelected(obj);
+                EventBus::Publish(EntitySelectedEvent{ obj });
+                DrawContextMenuItems(obj);
+                ImGui::EndPopup();
+            }
         }
 
-        // ── 递归子节点 ──
-        if (nodeOpen) {
-            for (const auto& child : obj->GetChildren()) {
-                DrawEntityNode(child);
-            }
-            ImGui::TreePop();
+        if (row.Ghost) ImGui::PopStyleVar();
+        if (disabled) ImGui::PopStyleColor();
+
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextDisabled("%s", GetEntityType(obj).c_str());
+
+        ImGui::TableSetColumnIndex(2);
+        const bool hidden = m_HiddenObjects.count(objectId) > 0;
+        if (ImGui::SmallButton(hidden ? ICON_FA_EYE_SLASH : ICON_FA_EYE)) {
+            if (hidden) m_HiddenObjects.erase(objectId);
+            else m_HiddenObjects.insert(objectId);
         }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(hidden ? "Show in outliner" : "Hide in outliner");
+
+        ImGui::PopID();
+    }
+
+    void SceneHierarchyPanel::DrawContextMenuItems(GameObject* obj) {
+        if (!obj) return;
+
+        ImGui::TextDisabled("%s", obj->GetName().c_str());
+        ImGui::Separator();
+
+        if (ImGui::MenuItem(ICON_FA_PLUS " Create Empty Parent")) CreateEmptyParent(obj);
+        if (ImGui::MenuItem(ICON_FA_CUBES " Duplicate")) DuplicateObject(obj);
+        if (ImGui::MenuItem(ICON_FA_WRENCH " Rename", "F2")) {
+            m_RenamingNodeId = obj->GetID();
+            std::strncpy(m_RenameBuffer, obj->GetName().c_str(), sizeof(m_RenameBuffer));
+            m_RenameBuffer[sizeof(m_RenameBuffer) - 1] = '\0';
+            m_RenameFocusPending = true;
+        }
+
+        ImGui::Separator();
+        const bool hidden = m_HiddenObjects.count(obj->GetID()) > 0;
+        if (ImGui::MenuItem(hidden ? "Show in Outliner" : "Hide in Outliner")) {
+            if (hidden) m_HiddenObjects.erase(obj->GetID());
+            else m_HiddenObjects.insert(obj->GetID());
+        }
+
+        ImGui::Separator();
+        if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) DeleteObject(obj);
+    }
+
+    void SceneHierarchyPanel::SetSubtreeExpanded(GameObject* obj, bool expanded) {
+        if (!obj) return;
+
+        if (expanded) m_Expanded.insert(obj->GetID());
+        else m_Expanded.erase(obj->GetID());
+
+        for (const auto& child : obj->GetChildren())
+            SetSubtreeExpanded(child.get(), expanded);
+    }
+
+    bool SceneHierarchyPanel::CanReparent(GameObject* child, GameObject* parent) const {
+        if (!child || child == parent) return false;
+        for (GameObject* ancestor = parent; ancestor; ancestor = ancestor->GetParent())
+            if (ancestor == child) return false;
+        return true;
+    }
+
+    std::shared_ptr<GameObject> SceneHierarchyPanel::KeepAlive(GameObject* obj) const {
+        if (!obj) return nullptr;
+
+        if (GameObject* parent = obj->GetParent()) {
+            for (const auto& candidate : parent->GetChildren())
+                if (candidate.get() == obj) return candidate;
+        }
+
+        if (m_Scene) {
+            for (const auto& candidate : m_Scene->GetObjects())
+                if (candidate.get() == obj) return candidate;
+        }
+
+        return nullptr;
+    }
+
+    bool SceneHierarchyPanel::Reparent(GameObject* child, GameObject* parent, int index) {
+        if (!child || !CanReparent(child, parent)) return false;
+
+        auto keepAlive = KeepAlive(child);
+        if (!keepAlive) return false;
+
+        if (GameObject* oldParent = child->GetParent()) {
+            if (oldParent == parent) {
+                if (index >= 0) parent->MoveChildToIndex(child, static_cast<size_t>(index));
+                return true;
+            }
+            oldParent->RemoveChild(child);
+        } else if (m_Scene) {
+            m_Scene->RemoveObject(child);
+        }
+
+        if (parent) {
+            parent->AddChild(keepAlive);
+            if (index >= 0) parent->MoveChildToIndex(child, static_cast<size_t>(index));
+            m_Expanded.insert(parent->GetID());
+        } else if (m_Scene) {
+            m_Scene->AddObject(keepAlive);
+        }
+
+        return true;
+    }
+
+    void SceneHierarchyPanel::CreateEmptyParent(GameObject* obj) {
+        if (!obj || !m_Scene) return;
+
+        auto keepAlive = KeepAlive(obj);
+        if (!keepAlive) return;
+
+        GameObject* oldParent = obj->GetParent();
+        auto holder = std::make_shared<GameObject>("Empty Parent");
+        if (oldParent) oldParent->AddChild(holder);
+        else m_Scene->AddObject(holder);
+
+        holder->AddChild(keepAlive);
+        m_Expanded.insert(holder->GetID());
+
+        if (m_UndoStack) {
+            m_UndoStack->PushCommand(
+                std::make_unique<CreateGameObjectCommand>(m_Scene, holder, oldParent));
+        }
+
+        SetSelected(holder.get());
+        EventBus::Publish(EntitySelectedEvent{ holder.get() });
+    }
+
+    void SceneHierarchyPanel::DuplicateObject(GameObject* obj) {
+        if (!obj || !m_Scene) return;
+
+        auto copy = std::make_shared<GameObject>(obj->GetName() + " Copy");
+        GameObject* parent = obj->GetParent();
+        if (parent) parent->AddChild(copy);
+        else m_Scene->AddObject(copy);
+
+        if (m_UndoStack) {
+            m_UndoStack->PushCommand(
+                std::make_unique<CreateGameObjectCommand>(m_Scene, copy, parent));
+        }
+
+        SetSelected(copy.get());
+        EventBus::Publish(EntitySelectedEvent{ copy.get() });
+    }
+
+    void SceneHierarchyPanel::DeleteObject(GameObject* obj) {
+        if (!obj || !m_Scene) return;
+
+        const uint32 id = obj->GetID();
+        std::unique_ptr<DeleteGameObjectCommand> command;
+        if (m_UndoStack) command = std::make_unique<DeleteGameObjectCommand>(m_Scene, obj);
+
+        if (command) command->Execute();
+        else m_Scene->RemoveObject(obj);
+
+        if (m_Selected == obj) {
+            m_Selected = nullptr;
+            EventBus::Publish(EntitySelectedEvent{ nullptr });
+        }
+
+        m_MultiSelected.erase(obj);
+        m_Expanded.erase(id);
+        m_HiddenObjects.erase(id);
+        m_LockedObjects.erase(id);
+
+        if (command) m_UndoStack->PushCommand(std::move(command));
     }
 
     void SceneHierarchyPanel::HandleDragDropToRoot() {
-        if (ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("HIERARCHY_ENTITY")) {
-                uint32 droppedId = *(const uint32*)payload->Data;
-                if (droppedId != 0) {
-                    m_PendingReparentChild = std::shared_ptr<GameObject>(); // placeholder
-                    (void)droppedId;
-                    m_PendingReparentParent = nullptr;
-                }
+        if (!ImGui::BeginDragDropTarget()) return;
+
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("HIERARCHY_ENTITY")) {
+            const uint32 droppedId = *static_cast<const uint32*>(payload->Data);
+            if (GameObject* dropped = m_Scene ? m_Scene->FindByID(droppedId) : nullptr) {
+                Reparent(dropped, nullptr, -1);
             }
-            ImGui::EndDragDropTarget();
         }
+
+        ImGui::EndDragDropTarget();
     }
 
     void SceneHierarchyPanel::ProcessPendingActions() {
         if (m_PendingDestroyObj && m_Scene) {
             if (m_Selected == m_PendingDestroyObj.get()) {
                 m_Selected = nullptr;
-                EventBus::Publish(EntitySelectedEvent{nullptr});
+                EventBus::Publish(EntitySelectedEvent{ nullptr });
             }
             m_Scene->RemoveObject(m_PendingDestroyObj.get());
             m_PendingDestroyObj.reset();
@@ -267,23 +672,11 @@ namespace Engine {
             if (m_PendingReparentParent) {
                 m_PendingReparentParent->AddChild(m_PendingReparentChild);
             } else {
-                m_PendingReparentChild->SetParent(nullptr); // 移到根
+                m_PendingReparentChild->SetParent(nullptr);
             }
             m_PendingReparentChild.reset();
             m_PendingReparentParent.reset();
         }
     }
-
-    // ═══════════════════════════════════════════════════════════════
-    // 以下保留原功能（简化）
-    // ═══════════════════════════════════════════════════════════════
-
-    void SceneHierarchyPanel::DrawToolbar() {}
-    void SceneHierarchyPanel::DrawSceneList() {}
-    void SceneHierarchyPanel::DrawSceneNode(const std::string&, Level*) {}
-    void SceneHierarchyPanel::DrawContextMenu(GameObject*) {}
-    void SceneHierarchyPanel::ParseSearchText() {}
-    bool SceneHierarchyPanel::PassesFilter(GameObject*, const std::string&) const { return true; }
-    bool SceneHierarchyPanel::IsNodeVisible(GameObject*) const { return true; }
 
 } // namespace Engine

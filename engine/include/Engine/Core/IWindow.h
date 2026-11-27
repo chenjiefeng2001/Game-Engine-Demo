@@ -48,6 +48,9 @@ namespace Engine {
 		virtual bool IsResizing() const = 0;
 
 		virtual IRenderContext* GetContext() = 0;
+		/// @brief 当前显示器的内容缩放（1.0 = 96 DPI，1.5 = 150%）
+		/// @note UI-DPI-1：UI 初始 scale 必须从窗口取，不得用后端默认值。
+		virtual float GetContentScale() const { return 1.0f; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) = 0;
 		virtual void* GetNativeHandle() const = 0;
 	};

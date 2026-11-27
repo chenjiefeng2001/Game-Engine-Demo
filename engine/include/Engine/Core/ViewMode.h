@@ -169,4 +169,57 @@ namespace Engine {
                mode != ViewMode::Wireframe;
     }
 
+    /// 校验任意整数值是否对应一个已定义的 ViewMode。
+    /// 供 ABI 边界使用：未知值必须**拒绝**，不能静默回退或夹取。
+    inline bool IsValidViewModeValue(int32 value) {
+        switch (static_cast<ViewMode>(static_cast<uint16>(value))) {
+            case ViewMode::Normal:
+            case ViewMode::Unlit:
+            case ViewMode::Wireframe:
+            case ViewMode::ShadedWireframe:
+            case ViewMode::GBuffer_Normal:
+            case ViewMode::GBuffer_Depth:
+            case ViewMode::GBuffer_Albedo:
+            case ViewMode::GBuffer_Roughness:
+            case ViewMode::GBuffer_Metallic:
+            case ViewMode::GBuffer_Specular:
+            case ViewMode::GBuffer_AO:
+            case ViewMode::GBuffer_Velocity:
+            case ViewMode::LightingOnly:
+            case ViewMode::LightmapDensity:
+            case ViewMode::Overdraw:
+            case ViewMode::ShaderComplexity:
+            case ViewMode::LODColoration:
+            case ViewMode::CollisionDebug:
+            case ViewMode::UVOverlap:
+            case ViewMode::VertexOverdraw:
+                return value >= 0 && value <= 39;
+            default:
+                return false;
+        }
+    }
+
+    /// 校验该 ViewMode 是否真的由 production 3D 渲染路径产出。
+    ///
+    /// ABI 边界必须用这一个而不是 `IsValidViewModeValue`：枚举里存在但渲染
+    /// 管线拿不到数据的模式（粗糙度/金属度/AO/速度/诊断视图）若被接受，
+    /// 就只会画出带光照的普通画面 —— 那是伪功能。这里只放行真正有数据源的
+    /// 模式，其余在边界处显式拒绝并给出原因。
+    inline bool IsSupportedViewModeValue(int32 value) {
+        if (!IsValidViewModeValue(value)) return false;
+        switch (static_cast<ViewMode>(static_cast<uint16>(value))) {
+            case ViewMode::Normal:      // 光照合成
+            case ViewMode::Unlit:       // 仅 base color
+            case ViewMode::Wireframe:   // glPolygonMode(GL_LINE)
+            case ViewMode::GBuffer_Normal:  // 世界空间法线
+            case ViewMode::GBuffer_Depth:   // 深度缓冲
+            case ViewMode::GBuffer_Albedo:  // base color
+            case ViewMode::LightingOnly:    // 灰度 + 光照
+                return true;
+            default:
+                return false;
+        }
+    }
+
+
 } // namespace Engine

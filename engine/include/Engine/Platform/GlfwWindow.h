@@ -27,6 +27,8 @@ namespace Engine {
 		virtual bool IsResizing() const override;
 
 		virtual IRenderContext* GetContext() override { return m_Context.get(); }
+		/// UI-DPI-1: 由 content-scale 回调缓存的当前缩放，供 InitUI 推初值。
+		virtual float GetContentScale() const override { return m_ContentScale; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) override
 		{
 			m_EventCallback = callback;
@@ -37,6 +39,8 @@ namespace Engine {
 		void OnKey(int key, int scancode, int action, int mods);
 		void OnClose();
 		void OnFocus(int focused);
+		/// UI-DPI-1: GLFW content-scale callback (monitor DPI change / cross-monitor move).
+		void OnContentScale(float xScale, float yScale);
 		void OnMouseMove(double x, double y);
 		void OnMouseButton(int button, int action, int mods);
 		void OnScroll(double xOffset, double yOffset);
@@ -52,5 +56,7 @@ namespace Engine {
 		bool m_IsActive   = true;
 		bool m_IsMinimized = false;
 		bool m_IsResizing = false;
+		// ── UI-DPI-1：当前显示器内容缩放（1.0 = 96 DPI） ──
+		float m_ContentScale = 1.0f;
 	};
 }

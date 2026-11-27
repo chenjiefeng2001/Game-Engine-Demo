@@ -23,7 +23,7 @@ namespace Engine {
         m_SmoothZoom  = m_Distance;
         m_Yaw         = 45.0f;
         m_Pitch       = -30.0f;
-        m_FlySpeed    = 5.0f;
+        m_FlySpeed    = kDefaultFlySpeed;
         m_Dirty       = true;
         m_SnapMode    = SnapMode::None;
         m_GridSnapSize = 0.5f;
@@ -121,7 +121,7 @@ namespace Engine {
         }
 
         // ── 2. 中键平移 (Pan) — 移动 FocusPoint ──
-        if (middleDown || (altHeld && leftDown)) {
+        if (middleDown) {
             float panSpeed = m_Distance * 0.0015f;
             glm::vec3 panDelta = -right * (deltaX * panSpeed) + up * (deltaY * panSpeed);
             m_FocusPoint = ToEngine(ToGlm(m_FocusPoint) + panDelta);
@@ -154,7 +154,7 @@ namespace Engine {
         }
 
         // ── 4. Alt + 左键（轨道旋转 Orbit） ──
-        if (altHeld && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (altHeld && leftDown) {
             m_Yaw += deltaX * 0.3f;
             m_Pitch -= deltaY * 0.3f;
             m_Pitch = std::clamp(m_Pitch, -89.0f, 89.0f);
@@ -173,6 +173,7 @@ namespace Engine {
         }
 
         if (m_Dirty) {
+            BumpStateRevision();
             RecalculateMatrices();
             m_Dirty = false;
         }
@@ -186,11 +187,13 @@ namespace Engine {
         float32 aspect = m_ViewportWidth / m_ViewportHeight;
         glm::mat4 proj;
         if (m_ProjectionType == CameraProjectionType::Orthographic) {
-            float32 zoomLevel = m_Distance * 0.5f;
-            proj = glm::ortho(-zoomLevel * aspect, zoomLevel * aspect,
-                              -zoomLevel, zoomLevel, 0.1f, 1000.0f);
+            const float32 halfHeight = m_OrthographicSize;
+            proj = glm::ortho(-halfHeight * aspect, halfHeight * aspect,
+                              -halfHeight, halfHeight,
+                              m_NearPlane, m_FarPlane);
         } else {
-            proj = glm::perspective(glm::radians(60.0f), aspect, 0.1f, 1000.0f);
+            proj = glm::perspective(glm::radians(m_FieldOfView), aspect,
+                                    m_NearPlane, m_FarPlane);
         }
         StoreGlm(proj, m_ProjectionMatrix);
 

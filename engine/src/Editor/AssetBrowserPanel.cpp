@@ -156,7 +156,7 @@ namespace Engine {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // ⚡ 优化 1: 后台线程 I/O 隔离
+    // [!] 优化 1: 后台线程 I/O 隔离
     // ═══════════════════════════════════════════════════════════════
     void AssetBrowserPanel::Refresh() {
         if (!m_Database) return;
@@ -423,7 +423,7 @@ namespace Engine {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // ⚡ 优化 2: 虚拟列表渲染 (ImGuiListClipper)
+    // [!] 优化 2: 虚拟列表渲染 (ImGuiListClipper)
     // ═══════════════════════════════════════════════════════════════
     void AssetBrowserPanel::DrawAssetGrid() {
         ImGui::BeginChild("##AssetGrid", ImVec2(0, -28), false, ImGuiWindowFlags_NoScrollWithMouse);
@@ -433,7 +433,7 @@ namespace Engine {
 
         if (cols > 0 && totalItems > 0) {
             if (ImGui::BeginTable("AssetGridTable", cols)) {
-                // ⚡ 使用 ImGuiListClipper 只渲染可见行
+                // [!] 使用 ImGuiListClipper 只渲染可见行
                 int rows = (totalItems + cols - 1) / cols;  // 向上取整
                 float rowHeight = m_IconSize + 50.0f;
 

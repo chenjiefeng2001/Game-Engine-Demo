@@ -31,6 +31,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nova.Editor.IntegrationTest
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nova.Editor.PerformanceTests", "tests\Nova.Editor.PerformanceTests\Nova.Editor.PerformanceTests.csproj", "{DC3324F8-128B-475E-94D7-082EE4586693}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nova.Editor.Native", "src\Nova.Editor.Native\Nova.Editor.Native.csproj", "{9BEF235D-9536-41DF-91EE-54670A2C5427}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -197,6 +199,18 @@ Global
 		{DC3324F8-128B-475E-94D7-082EE4586693}.Release|x64.Build.0 = Release|Any CPU
 		{DC3324F8-128B-475E-94D7-082EE4586693}.Release|x86.ActiveCfg = Release|Any CPU
 		{DC3324F8-128B-475E-94D7-082EE4586693}.Release|x86.Build.0 = Release|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Debug|x64.Build.0 = Debug|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Debug|x86.Build.0 = Debug|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Release|x64.ActiveCfg = Release|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Release|x64.Build.0 = Release|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Release|x86.ActiveCfg = Release|Any CPU
+		{9BEF235D-9536-41DF-91EE-54670A2C5427}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -215,5 +229,6 @@ Global
 		{E210AFC4-250A-4FF0-BF82-D5386FC1A16D} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{3FBDE3E6-C460-480B-AD1E-80AA94064798} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{DC3324F8-128B-475E-94D7-082EE4586693} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{9BEF235D-9536-41DF-91EE-54670A2C5427} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

@@ -8,6 +8,7 @@
 struct GladGLContext;
 
 namespace Engine {
+class IRenderContext;
 namespace Rendering {
 namespace DebugDraw {
 
@@ -19,7 +20,8 @@ namespace DebugDraw {
  */
 class OpenGL46DebugDrawRenderer final : public IRenderer {
 public:
-    explicit OpenGL46DebugDrawRenderer(GladGLContext& gl);
+    explicit OpenGL46DebugDrawRenderer(GladGLContext& gl,
+                                       IRenderContext* drawCallSink = nullptr);
     ~OpenGL46DebugDrawRenderer() override;
 
     OpenGL46DebugDrawRenderer(const OpenGL46DebugDrawRenderer&) = delete;
@@ -37,6 +39,7 @@ private:
     void DestroyResources();
 
     GladGLContext& m_GL;
+    IRenderContext* m_DrawCallSink = nullptr;
     std::thread::id m_OwnerThread;
     bool m_Initialized = false;
 
