@@ -23,10 +23,10 @@
     <img src="https://img.shields.io/badge/license-MIT-blue" alt="license: MIT"/>
     <img src="https://img.shields.io/badge/OpenGL-4.6-green" alt="OpenGL 4.6"/>
     <img src="https://img.shields.io/badge/Vulkan-1.3-purple" alt="Vulkan 1.3"/>
-    <img src="https://img.shields.io/badge/Box2D-3.0-orange" alt="Box2D 3.0"/>
+    <img src="https://img.shields.io/badge/Box2D-3.1-orange" alt="Box2D 3.1"/>
     <img src="https://img.shields.io/badge/Jolt%20Physics-5.5-brightgreen" alt="Jolt Physics 5.5"/>
-    <img src="https://img.shields.io/badge/OpenAL--Soft-1.25-lightgrey" alt="OpenAL Soft 1.25"/>
-    <img src="https://img.shields.io/badge/Dear%20ImGui-1.91-cyan" alt="Dear ImGui 1.91"/>
+    <img src="https://img.shields.io/badge/OpenAL--Soft-latest-lightgrey" alt="OpenAL Soft"/>
+    <img src="https://img.shields.io/badge/Dear%20ImGui-1.92-cyan" alt="Dear ImGui 1.92"/>
   </p>
 </p>
 
@@ -37,10 +37,11 @@
 **Game Engine Demo** 是一个实验性的模块化游戏引擎演示项目，使用 **C++20** 标准开发。项目采用分层解耦架构，通过纯虚接口层（RHI 风格）将核心逻辑与具体实现分离，已集成：
 
 - **OpenGL 4.6** 渲染（2D 精灵批处理 + 3D 光照管线 + 延迟渲染 / SSAO）
-- **Vulkan 1.3** 渲染后端（95% 完成 — Dynamic Rendering / VMA / Bindless Descriptor，跨平台首选）
-- **D3D12** 渲染后端（<span class="material-symbols-outlined">pause_circle</span> 休眠状态 — 777 行完整 IRHIDevice + D3D12MA，基础架构已跑通但功能未对齐 Vulkan，暂不作为日常迭代重心）
+- **Vulkan 1.3** 渲染后端（Dynamic Rendering / VMA / Bindless Descriptor；详见
+  `docs/Handoff-Vulkan-Headless-GPU-Verification.md`，不宣称百分比完成度）
+- **D3D12** 渲染后端（独立分支线上迭代，未作为日常迭代重心）
 - **Jolt Physics 5.5** 3D 物理引擎（多线程 JobSystem 适配，v4.0-v7.0 迭代）
-- **Box2D 3.0** 2D 物理模拟（刚体、碰撞、关节）
+- **Box2D 3.1** 2D 物理模拟（刚体、碰撞、关节）
 - **Bare2D** 纯 CPU 2D 物理引擎（自制，1302 行完整物理管线）
 - **动画系统**（骨骼蒙皮、混合树、IK、动画状态机、重定向）
 - **OpenAL Soft** 3D 空间音频
@@ -109,8 +110,8 @@ cmake --build build --target AudioPhysicsSandbox
 │  IPhysicsWorld3D · IP hysicsDebugDraw · IAudioEngine · Scene            │
 │  GameObject · Component · JobSystem · SubsystemManager · EventBus        │
 ├──────────────┬──────────────┬──────────────┬─────────────────────────────┤
-│  OpenGL      │  Vulkan      │  Box2D       │  Jolt Physics v5.5          │
-│  Backend 95% │  Backend 95% │  Backend     │  v4.0: 碰撞管道/四元数      │
+│  OpenGL      │  Vulkan      │  Box2D 3.1   │  Jolt Physics v5.5          │
+│  Backend     │  Backend     │  Backend     │  v4.0: 碰撞管道/四元数      │
 │  GL46CmdList │  VkDevice    │  Box2DPhysWld│  v5.0: TLS無鎖/SetShape     │
 │  GL46SwapChn │  VkCmdList   │  Box2DPhysBd │  v6.0: CharacterController  │
 │  GL46Device  │  VkSwapChain │  Box2DJoint  │  v6.0: Joint3D 系统        │
@@ -222,7 +223,7 @@ cmake --build build --target AudioPhysicsSandbox
 | `IPhysicsBody` | 刚体抽象接口 |
 | `IJoint` | 关节抽象接口（支持鼠标/距离/旋转/滑动/焊接/轮式/弹簧关节） |
 | `IForceGenerator` | 力发生器抽象（重力/空气阻力） |
-| `Box2DPhysicsWorld` | Box2D 3.0 物理世界封装 |
+| `Box2DPhysicsWorld` | Box2D 3.1 物理世界封装 |
 | `Box2DPhysicsBody` | Box2D 刚体封装 |
 | `Bare2DPhysicsWorld` | 纯 CPU 2D 物理世界（完整 SAT + Sequential Impulse + CCD） |
 | `Bare2DPhysicsBody` | 自制 2D 刚体（多 Fixture / 力累加器 / 休眠 / 插值） |
@@ -416,16 +417,18 @@ cmake --build build --target AudioPhysicsSandbox
 
 ## <span class="material-symbols-outlined">eco</span> 分支策略
 
-本项目采用双分支策略，将实验性 ECS 架构与稳定主干分离：
+本项目以 `master` 为主分支；当前工作来自 `avalonia` 分支并已同步到 `master`。
+另保留以下长期分支：
 
-### `master` 分支（当前）
-**稳定的主分支** — 使用 OOP 风格的 `GameObject` + `Component` 模型。
+### `master` 分支（当前主干）
+**主分支** — 使用 OOP 风格的 `GameObject` + `Component` 模型，并承载托管 Nova Editor。
 
-- 渲染：OpenGL 4.6（生产级）+ Vulkan 1.3（~95%）
-- 物理：Box2D 3.0（2D）+ Jolt Physics 5.5（3D，v4.0-v7.0 迭代完成）
+- 渲染：OpenGL 4.6 + Vulkan 1.3（Vulkan 后端编译/像素验证状态见 `docs/Handoff-Vulkan-Headless-GPU-Verification.md`）
+- 物理：Box2D 3.1（2D）+ Jolt Physics 5.5（3D，v4.0-v7.0 迭代）
 - 实体：`GameObject` — 组件化 `shared_ptr<Component>` 容器
 - 变换：`TransformComponent`（Quat）+ `TransformSystem`（版本号批处理）
 - 事件：`EventBus` — 类型安全 Pub/Sub
+- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.28 / 88 ops，详见 `docs/UI-EC-Delivery-Status.md`）
 
 ### `ECS` 分支（实验性）
 **ECS 架构实验分支** — 使用 Archetype-based 数据导向设计，同步 master 分支所有物理改进。
@@ -439,7 +442,7 @@ cmake --build build --target AudioPhysicsSandbox
 - ECSBridge（GameObject ↔ EntityHandle 双向映射，向后兼容）
 - **ECS 物理同步**: `PhysicsSyncSystem` 三级同步管线、`Joint3DComponent`、`CollisionListenerComponent`
 
-> ECS 分支的变更会定期合并到 master（仅合并非 ECS 部分，如渲染后端、物理引擎等通用改进）。
+> ECS 分支保留 Archetype 实验线；其 D3D12 / 物理后端等通用改进另在 `GPU_PHYSIC_SUBSYSTEM` 等分支线上维护。
 
 ---
 
@@ -519,34 +522,34 @@ game-engine-demo/
 
 | 库 | 版本 | 用途 |
 |----|------|------|
-| [Box2D](https://github.com/erincatto/box2d) | 3.0 | 2D 物理模拟 |
+| [Box2D](https://github.com/erincatto/box2d) | 3.1 | 2D 物理模拟 |
 | [Jolt Physics](https://github.com/jrouwe/JoltPhysics) | 5.5 | 3D 物理引擎（多线程 JobSystem） |
 | [glfw](https://github.com/glfw/glfw) | 最新 | 跨平台窗口创建和输入处理 |
 | [glad](https://github.com/Dav1dde/glad) | 2+ | OpenGL 4.6 函数加载 |
 | [glm](https://github.com/g-truc/glm) | 1.1+ | 图形数学库 |
 | [OpenAL Soft](https://github.com/kcat/openal-soft) | 1.25.2 | 3D 空间音频 |
-| [Dear ImGui](https://github.com/ocornut/imgui) | 1.91+ | 即时模式 GUI 框架 |
+| [Dear ImGui](https://github.com/ocornut/imgui) | 1.92+ | 即时模式 GUI 框架 |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | 最新 | 3D 变换操纵器 |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.11.3 | JSON 序列化 |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 最新 | YAML 序列化（场景/材质） |
 | [spdlog](https://github.com/gabime/spdlog) | 1.x | 高性能日志库 |
 | [stb](https://github.com/nothings/stb) | 最新 | 纹理加载 + 音频解码 |
-| [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | 3.x | Vulkan 显存管理 |
+| [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | 2.1.x | Vulkan 显存管理 |
 | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | 最新 | SPIR-V 着色器反射 |
 | [FreeType](https://github.com/freetype/freetype) | 最新 | 字体栅格化 |
 | [Tracy](https://github.com/wolfpld/tracy) | 最新 | 实时性能剖析 |
-| [Volk](https://github.com/zeux/volk) | 最新 | Vulkan 元加载器（内置） |
-| [shaderc](https://github.com/google/shaderc) | 最新 | GLSL→SPIR-V 编译（可选） |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | 1.4.x | Vulkan 头文件 |
+| [shaderc](https://github.com/google/shaderc) | 2026.x | GLSL→SPIR-V 编译（CI 强制产物） |
 
 ---
 
 ## <span class="material-symbols-outlined">warning</span> 注意事项
 
 - 项目处于**快速迭代阶段**，API 和架构可能随时变更
-- 渲染后端支持 **OpenGL 4.6**（生产级）和 **Vulkan 1.3**（~95%，**主力后端**），**D3D12** 处于休眠状态
-- **物理引擎 v4.0-v7.0 已全部完成**：四元数 → 碰撞管道 → Batch API → TLS DebugRenderer → SetShape → CharacterController → Joint3D → 碰撞路由
+- 渲染后端支持 **OpenGL 4.6** 和 **Vulkan 1.3**；Vulkan 的实际能力以 CI 探针实测为准（见 `docs/Handoff-Vulkan-Headless-GPU-Verification.md`），**D3D12** 在独立分支线上迭代
+- **物理引擎 v4.0-v7.0**：四元数 → 碰撞管道 → Batch API → TLS DebugRenderer → SetShape → CharacterController → Joint3D → 碰撞路由
 - 零 stub 承诺：CreateJoint/DestroyJoint/CharacterVirtual 全生产级实现
-- ECS 架构在 `ECS` 分支上维护，`master` 分支使用 OOP `GameObject`+`Component` 模型
+- ECS 架构在 `ECS` 分支上维护，`master` 分支使用 OOP `GameObject`+`Component` 模型并承载托管 Nova Editor
 - Windows 构建需要安装 **Visual Studio 2022**（MSVC v14.4+）
 - Vulkan 后端需要安装 **Vulkan SDK**，cmake 会自动检测
 - ImGui / JoltPhysics 使用 git submodule 引入，克隆时需 `--recursive` 或执行 `git submodule update --init --recursive`
@@ -554,9 +557,9 @@ game-engine-demo/
 
 ---
 
-## 🧪 Nova UI v0.2（Editor Foundation）
+## Nova UI / Nova Editor（托管编辑器层）
 
-独立的托管编辑器基础层，与 C++ 引擎/ImGui 编辑器并行存在，不替代现有 native bridge：
+托管编辑器基础层与 C++ 引擎/ImGui 编辑器并行存在，通过 native bridge 访问引擎运行时（不替代 native 编辑器）：
 
 ```powershell
 dotnet build Nova.sln
@@ -565,6 +568,13 @@ dotnet run --project src/Nova.Editor.App/Nova.Editor.App.csproj
 dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 ```
 
+当前交付状态（Debug，已验证）：`test_bridge` 197/197、`test_debugdraw` 33/33、
+UI Core 207/207、UI Controls 119/119、Performance 15/15、非 real-process Integration
+254/254；real-process 全量 28/28（两次干净批次），FastSmoke 4/4（约 1 分钟）。
+真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
+
+- 交付状态：[docs/EC-ALIGN-Delivery-Status.md](docs/EC-ALIGN-Delivery-Status.md)
+  · [docs/UI-EC-Delivery-Status.md](docs/UI-EC-Delivery-Status.md)
 - 设计说明：[docs/Nova-UI-v0.2-Editor-Foundation.md](docs/Nova-UI-v0.2-Editor-Foundation.md)
 - UI 规范：[docs/ui-spec/README.md](docs/ui-spec/README.md)
 - 架构决策：[docs/decisions/ADR-001-ui-foundation-scope.md](docs/decisions/ADR-001-ui-foundation-scope.md)
@@ -572,7 +582,8 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 - 提交前审计：[docs/Nova-UI-v0.2-Precommit-Audit.md](docs/Nova-UI-v0.2-Precommit-Audit.md)
 - 生命周期切片：[docs/Nova-UI-Lifecycle-v0.1.md](docs/Nova-UI-Lifecycle-v0.1.md)
 
-v0.2 明确不包含完整 Docking、Timeline、复杂 DSL 或 3D 渲染后端；这些按版本门槛在后续版本推进。
+EC-06..EC-09（3D/材质/物理编辑、项目构建、高级模块、最终验收）仍未闭合；
+详见 `docs/Project-Gap-Register.md` 与 `docs/EC-ALIGN-Delivery-Status.md`。
 
 ---
 

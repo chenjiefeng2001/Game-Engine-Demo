@@ -497,7 +497,8 @@ public static class SceneProjectionSerializer
     private static string Text(SceneNode node, string key, string fallback = "")
         => node.GetProperty(key) as string ?? fallback;
 
-    private static int SortingLayer(string layer) => layer switch    {
+    private static int SortingLayer(string layer) => layer switch
+    {
         "Background" => 0,
         "Foreground" => 2,
         "UI" => 3,
