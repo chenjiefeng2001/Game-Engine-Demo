@@ -1,9 +1,14 @@
-using System.Collections.ObjectModel;
 using Nova.Editor.Services.Model;
 using Nova.UI;
 
 namespace Nova.Editor.Views.ViewModels;
 
+/// <summary>
+/// Lightweight snapshot of the selected scene node for the shell chrome. The
+/// outliner itself projects through <see cref="HierarchyPanelViewModel"/>; this
+/// type intentionally does not build a child tree, so selecting a root of a
+/// 10k-node scene stays O(1).
+/// </summary>
 public sealed class NodeViewModel
 {
     public NodeViewModel(SceneNode node, bool expanded)
@@ -20,9 +25,6 @@ public sealed class NodeViewModel
             "Scene" => "S",
             _ => "E",
         };
-
-        foreach (var child in node.Children)
-            Children.Add(new NodeViewModel(child, expanded: false));
     }
 
     public SceneNode Node { get; }
@@ -31,15 +33,4 @@ public sealed class NodeViewModel
     public string Type { get; }
     public string TypeGlyph { get; }
     public bool IsExpanded { get; set; }
-    public ObservableCollection<NodeViewModel> Children { get; } = new();
-
-    public IEnumerable<NodeViewModel> Descendants()
-    {
-        foreach (var child in Children)
-        {
-            yield return child;
-            foreach (var descendant in child.Descendants())
-                yield return descendant;
-        }
-    }
 }

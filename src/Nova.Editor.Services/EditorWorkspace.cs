@@ -1,15 +1,21 @@
 using Nova.Editor.Services.Commands;
+using Nova.Editor.Services.Assets;
+using Nova.Editor.Services.Hierarchy;
 using Nova.Editor.Services.Diagnostics;
 using Nova.Editor.Services.Layout;
 using Nova.Editor.Services.Model;
+using Nova.Editor.Services.Prefabs;
 using Nova.Editor.Services.Projects;
 using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
 using Nova.UI;
 using Nova.UI.Core.Commands;
+using Nova.UI.Core.Capabilities;
 using Nova.UI.Core.Docking;
 using Nova.UI.Core.Layout;
+using Nova.UI.Core.Localization;
 using Nova.UI.Core.State;
+using Nova.UI.Core.Viewport;
 using Nova.UI.Theme;
 
 namespace Nova.Editor.Services;
@@ -109,6 +115,13 @@ public sealed class EditorWorkspace
     private bool _persistenceSuppressed;
     private string? _persistenceSuppressionReason;
     private HashSet<PanelInstanceId> _acceptedUnresolvedPanels = new();
+    private readonly HierarchyStatePublisher _hierarchyPublisher;
+    private ManagedSceneStore? _sceneStore;
+    private long? _lastSavedSceneRevision;
+    private bool _hasUnsavedScene;
+    private bool _isSavingScene;
+    private ViewportCameraSnapshot? _restoredCamera;
+    private float? _restoredFlySpeed;
 
     private EditorWorkspace(
         EditorProject project,
@@ -122,6 +135,7 @@ public sealed class EditorWorkspace
         ThemeManager theme,
         LayoutPersistenceService layoutStore,
         PlaceholderViewportHost viewport,
+        PrefabCatalog prefabs,
         WorkspaceLayout initialLayout,
         Func<TimeSpan, CancellationToken, Task>? autoSaveDelay = null)
     {
@@ -138,11 +152,17 @@ public sealed class EditorWorkspace
         Theme = theme;
         LayoutStore = layoutStore;
         Viewport = viewport;
+        Prefabs = prefabs;
+        Prefabs.Rebuild();
         _layout = LayoutValidator.Normalize(initialLayout);
         _saveScheduler = new LayoutSaveScheduler(autoSaveDelay);
         _saveScheduler.Elapsed += OnAutoSaveElapsed;
+        _hierarchyPublisher = new HierarchyStatePublisher(uiState);
+        Capabilities = new EditorCapabilityRegistry(() => ViewportFrameSource?.Capabilities);
 
         Selection.Changed += (_, _) => PublishSelection();
+        Document.Changed += OnDocumentChanged;
+        History.Executed += OnHistoryExecuted;
         History.Undone += OnHistoryUndone;
         History.Redone += OnHistoryRedone;
         Theme.Changed += OnThemeChanged;
@@ -164,9 +184,112 @@ public sealed class EditorWorkspace
     public CommandRouter Router { get; }
     public EditorLogService Log { get; }
     public InMemoryUiStateStore UiState { get; }
+    public HierarchyStatePublisher HierarchyPublisher => _hierarchyPublisher;
     public ThemeManager Theme { get; }
     public LayoutPersistenceService LayoutStore { get; }
+
+    /// <summary>
+    /// EC-00 single source of truth for feature availability. Viewport facts are
+    /// read live from the attached frame source, so attaching the engine after
+    /// startup cannot leave the registry stale.
+    /// </summary>
+    public EditorCapabilityRegistry Capabilities { get; }
     public PlaceholderViewportHost Viewport { get; }
+
+    /// <summary>
+    /// EC-03 managed prefab store. The app attaches the real project root after
+    /// startup; headless tests use a temporary/in-memory catalog.
+    /// </summary>
+    public PrefabCatalog Prefabs { get; private set; }
+
+    private IViewportFrameSource? _viewportFrameSource;
+    private SceneProjectionBridge? _projectionBridge;
+
+    /// <summary>
+    /// Live engine frame source, attached by the app when EditorBridge is
+    /// available. Null keeps the offline placeholder path (tests/CI).
+    /// </summary>
+    public IViewportFrameSource? ViewportFrameSource
+    {
+        get => _viewportFrameSource;
+        set
+        {
+            if (ReferenceEquals(_viewportFrameSource, value)) return;
+            if (IsRuntimeActive || IsSavingScene)
+                throw new InvalidOperationException("viewport source cannot be replaced while runtime or save is active");
+            _projectionBridge?.Dispose();
+            _projectionBridge = null;
+            _viewportFrameSource = value;
+            if (value is not null)
+            {
+                _projectionBridge = new SceneProjectionBridge(
+                    Document, value, Selection, Log);
+                _projectionBridge.PollCompleted += (_, _) => RaiseSceneProjectionChanged();
+                RaiseSceneProjectionChanged();
+                RestorePendingViewportState();
+            }
+            RaiseSceneSaveStateChanged();
+        }
+    }
+
+    /// <summary>Native edit-scene projection for the current managed document.</summary>
+    public SceneProjectionBridge? SceneProjection => _projectionBridge;
+
+    public bool SupportsSceneSelectionMapping => _projectionBridge is not null;
+
+    public ManagedSceneStore? SceneStore
+    {
+        get => _sceneStore;
+        private set => _sceneStore = value;
+    }
+
+    public bool HasUnsavedScene
+    {
+        get => _hasUnsavedScene;
+        private set
+        {
+            if (_hasUnsavedScene == value) return;
+            _hasUnsavedScene = value;
+            RaiseSceneSaveStateChanged();
+        }
+    }
+
+    public bool IsSavingScene
+    {
+        get => _isSavingScene;
+        private set
+        {
+            if (_isSavingScene == value) return;
+            _isSavingScene = value;
+            RaiseSceneSaveStateChanged();
+        }
+    }
+
+    public bool CanSaveScene => IsOpen && CanEditScene && !IsSavingScene &&
+        SceneStore is not null && SceneId == new UiId("scene.main") &&
+        ViewportFrameSource?.Capabilities.SupportsSceneSave == true &&
+        _projectionBridge is not null;
+
+    public event EventHandler? SceneSaveStateChanged;
+    public event EventHandler<SceneSaveResult>? SceneSaveCompleted;
+
+    public event EventHandler? SceneProjectionChanged;
+
+    /// <summary>Transport state mirrored from the attached frame source.</summary>
+    public TransportState RuntimeState
+        => ViewportFrameSource?.TransportState ?? TransportState.Stopped;
+
+    /// <summary>
+    /// EC-04 isolation: while the runtime is active the managed document is the
+    /// edit world and must not take authoring mutations. Stop restores editing.
+    /// </summary>
+    public bool IsRuntimeActive => RuntimeState is not TransportState.Stopped;
+
+    public bool CanEditScene => !IsRuntimeActive && !IsSavingScene;
+
+    public string RuntimeEditReason => IsSavingScene
+        ? "Scene save is in progress"
+        : NovaStrings.Get("transport.edit-lock");
     public WorkspaceLayout Layout => _layout;
 
     public bool IsPersistenceSuppressed => _persistenceSuppressed;
@@ -180,6 +303,20 @@ public sealed class EditorWorkspace
     /// splitter sizes before a panel disappears.
     /// </summary>
     public Func<WorkspaceLayout?>? LayoutMeasurer { get; set; }
+
+    /// <summary>
+    /// Optional dock health source for DevTools. The shell installs it after the
+    /// dock is created; headless workspaces leave it null and still report
+    /// document-level diagnostics.
+    /// </summary>
+    public IEditorDockHealth? DiagnosticsSource { get; set; }
+
+    /// <summary>
+    /// Builds the current health snapshot. A pull call: it reads and never
+    /// mutates, so DevTools cannot perturb the state it is describing.
+    /// </summary>
+    public EditorDiagnosticsReport CaptureDiagnostics()
+        => EditorDiagnostics.Capture(this, DiagnosticsSource);
 
     /// <summary>Raised when the node tree changes shape (add/delete/undo of those).</summary>
     public event EventHandler? StructureChanged;
@@ -201,7 +338,8 @@ public sealed class EditorWorkspace
 
     public static EditorWorkspace CreateSample(
         string? layoutPath = null,
-        Func<TimeSpan, CancellationToken, Task>? autoSaveDelay = null)
+        Func<TimeSpan, CancellationToken, Task>? autoSaveDelay = null,
+        string? prefabRoot = null)
     {
         var project = SampleProjectFactory.Create();
         var scene = project.Scenes[0];
@@ -220,18 +358,63 @@ public sealed class EditorWorkspace
             new ThemeManager(NovaThemeCatalog.BuiltIn),
             new LayoutPersistenceService(layoutPath),
             new PlaceholderViewportHost(new UiId("viewport.main")),
+            new PrefabCatalog(prefabRoot),
             WorkspaceLayout.Default,
             autoSaveDelay);
 
+        workspace._hierarchyPublisher.PublishAll(document);
         workspace.Selection.Select(document.Root.Children.FirstOrDefault()?.Id ?? document.Root.Id);
         workspace.Log.Info("Nova UI v0.2 offline workspace ready");
-        workspace.UiState.Set(EditorUiIds.ViewportStatus, "text", "Viewport placeholder (no backend)");
+        workspace.UiState.Set(
+            EditorUiIds.ViewportStatus,
+            "text",
+            Nova.UI.Core.Localization.NovaStrings.Get("viewport.offline.status"));
+        return workspace;
+    }
+
+    public static EditorWorkspace CreateFromDocument(
+        SceneDocument document,
+        string projectName = "Nova Project",
+        string? layoutPath = null,
+        Func<TimeSpan, CancellationToken, Task>? autoSaveDelay = null,
+        string? prefabRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var project = new EditorProject(
+            projectName,
+            [
+                new SceneDescriptor(
+                    new UiId("scene.main"),
+                    "Main Scene",
+                    _ => document),
+            ],
+            WorkspaceLayout.Default);
+        var workspace = new EditorWorkspace(
+            project,
+            project.Scenes[0].Id,
+            document,
+            new SelectionService(),
+            new CommandHistory(contextId: document.ContextId),
+            new CommandRouter(),
+            new EditorLogService(),
+            new InMemoryUiStateStore(),
+            new ThemeManager(NovaThemeCatalog.BuiltIn),
+            new LayoutPersistenceService(layoutPath),
+            new PlaceholderViewportHost(new UiId("viewport.main")),
+            new PrefabCatalog(prefabRoot),
+            WorkspaceLayout.Default,
+            autoSaveDelay);
+        workspace._hierarchyPublisher.PublishAll(document);
+        workspace.Selection.Select(document.Root.Children.FirstOrDefault()?.Id ?? document.Root.Id);
+        workspace.Log.Info("Nova project document loaded");
         return workspace;
     }
 
     public LifecycleResult OpenProject(EditorProject project, UiId? sceneId = null)
     {
         ArgumentNullException.ThrowIfNull(project);
+        if (!CanEditScene)
+            return LifecycleResult.Failed(RuntimeEditReason);
         var scene = sceneId is { } requested
             ? project.FindScene(requested)
             : project.Scenes[0];
@@ -244,6 +427,8 @@ public sealed class EditorWorkspace
 
     public LifecycleResult OpenScene(UiId sceneId)
     {
+        if (!CanEditScene)
+            return LifecycleResult.Failed(RuntimeEditReason);
         var scene = Project.FindScene(sceneId);
         if (scene is null)
             return LifecycleResult.Failed($"scene '{sceneId}' is not part of project '{Project.Name}'");
@@ -261,6 +446,8 @@ public sealed class EditorWorkspace
     {
         if (!IsOpen)
             return LifecycleResult.Ok("project is already closed");
+        if (!CanEditScene)
+            return LifecycleResult.Failed(RuntimeEditReason);
 
         if (confirm is not null && !confirm())
             return LifecycleResult.Cancelled("close cancelled by user");
@@ -270,6 +457,7 @@ public sealed class EditorWorkspace
         var previousScene = SceneId;
 
         IsOpen = false;
+        Document.Changed -= OnDocumentChanged;
         SessionId = Guid.NewGuid();
         History.Reset(SessionId);
         Selection.Clear();
@@ -772,6 +960,8 @@ public sealed class EditorWorkspace
     {
         if (!IsOpen)
             return Fail("edit rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
 
         var node = Document.Find(nodeId);
         if (node is null)
@@ -784,7 +974,7 @@ public sealed class EditorWorkspace
             return Fail($"edit {key}: node '{nodeId}' no longer exists");
         }
 
-        var definition = SceneNodeSchema.Find(node.Type, key);
+        var definition = SceneNodeSchema.Find(node, key);
         if (definition is null)
             return Fail($"edit {key}: property is not in the {node.Type} schema");
 
@@ -813,6 +1003,504 @@ public sealed class EditorWorkspace
 
     public CommandResult Execute(UiId commandId) => Router.Execute(commandId);
 
+    /// <summary>
+    /// EC-01 attaches a component contract through the undo stack. Validation is
+    /// registry-driven, so unavailable or non-addable types fail with a reason
+    /// instead of producing a partial entity.
+    /// </summary>
+    public CommandResult TryAddComponent(UiId nodeId, string componentType)
+    {
+        if (!IsOpen)
+            return Fail("add component rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+            return Fail($"add component: node '{nodeId}' no longer exists");
+
+        if (ReferenceEquals(node, Document.Root))
+            return Fail("add component rejected: the scene root is not an entity");
+
+        var descriptor = ComponentRegistry.Find(componentType);
+        if (descriptor is null)
+            return Fail($"add component: unknown component type '{componentType}'");
+        if (!descriptor.CanAdd)
+            return Fail(descriptor.UnavailableReason
+                        ?? $"add component: '{descriptor.DisplayName}' is not addable");
+        if (!descriptor.IsAvailable)
+            return Fail(descriptor.UnavailableReason
+                        ?? $"add component: '{descriptor.DisplayName}' backend is unavailable");
+        if (node.HasComponent(componentType) && !descriptor.AllowMultiple)
+            return Fail($"add component: '{descriptor.DisplayName}' already exists on this entity");
+
+        if (descriptor.Dependencies is { } dependencies)
+        {
+            var missing = dependencies.Where(dependency => !node.HasComponent(dependency)).ToArray();
+            if (missing.Length > 0)
+                return Fail($"add component: '{descriptor.DisplayName}' requires "
+                            + string.Join(", ", missing));
+        }
+
+        var capability = Capabilities.Get(EditorFeatureIds.AddComponent);
+        if (!capability.IsSupported)
+            return Fail(capability.UnavailableReason ?? "add component backend is unavailable");
+
+        var command = new AddComponentCommand(Document, node, componentType);
+        if (!command.CanExecute())
+            return CommandResult.Ok("unchanged");
+
+        History.Execute(command);
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"{node.Name}: added {descriptor.DisplayName}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>EC-01 removes a component contract through the undo stack.</summary>
+    public CommandResult TryRemoveComponent(UiId nodeId, string componentType)
+    {
+        if (!IsOpen)
+            return Fail("remove component rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+            return Fail($"remove component: node '{nodeId}' no longer exists");
+
+        var descriptor = ComponentRegistry.Find(componentType);
+        if (descriptor is null)
+            return Fail($"remove component: unknown component type '{componentType}'");
+        if (!descriptor.CanRemove)
+            return Fail(descriptor.UnavailableReason
+                        ?? $"remove component: '{descriptor.DisplayName}' cannot be removed");
+        if (!node.HasComponent(componentType))
+            return Fail($"remove component: '{descriptor.DisplayName}' is not attached");
+
+        var capability = Capabilities.Get(EditorFeatureIds.RemoveComponent);
+        if (!capability.IsSupported)
+            return Fail(capability.UnavailableReason ?? "remove component backend is unavailable");
+
+        var command = new RemoveComponentCommand(Document, node, componentType);
+        if (!command.CanExecute())
+            return CommandResult.Ok("unchanged");
+
+        History.Execute(command);
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"{node.Name}: removed {descriptor.DisplayName}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Attaches the project prefab root (the app knows the repository path;
+    /// services stay path-agnostic). Existing instances keep their ids; the
+    /// catalog rebinds source files.
+    /// </summary>
+    public void AttachPrefabRoot(string root)
+    {
+        Prefabs = new PrefabCatalog(root);
+        Prefabs.Rebuild();
+        Log.Info($"Prefabs: {Prefabs.Prefabs.Count} source(s) loaded");
+    }
+
+    public PrefabAsset? SelectedPrefab
+        => Selection.SelectedId is { } id
+            ? SelectedPrefabFor(Document.Find(id))
+            : null;
+
+    public bool SelectedPrefabConflict
+        => Selection.SelectedId is { } id
+           && HasPrefabRevisionConflict(Document.Find(id));
+
+    /// <summary>True when the instance was created from a different prefab revision.</summary>
+    public bool HasPrefabRevisionConflict(SceneNode? node)
+    {
+        var root = FindPrefabRoot(node);
+        if (root?.PrefabSourceId is not { } prefabId)
+            return false;
+        var asset = Prefabs.Find(prefabId);
+        return asset is null || root.PrefabSourceRevision is null
+               || root.PrefabSourceRevision != asset.Revision;
+    }
+
+    /// <summary>Finds the prefab root for a node anywhere inside an instance.</summary>
+    public SceneNode? FindPrefabRoot(SceneNode? node)
+    {
+        var current = node;
+        while (current is not null && !current.IsPrefabRoot)
+            current = current.Parent;
+        return current is { IsPrefabRoot: true } ? current : null;
+    }
+
+    public PrefabAsset? SelectedPrefabFor(SceneNode? node)
+    {
+        var root = FindPrefabRoot(node);
+        return root?.PrefabSourceId is { } prefabId ? Prefabs.Find(prefabId) : null;
+    }
+
+    /// <summary>One prefab root whose source revision moved past the instance.</summary>
+    public sealed record PrefabConflict(
+        UiId NodeId,
+        string InstanceName,
+        Guid PrefabId,
+        string PrefabName,
+        long? InstanceRevision,
+        long SourceRevision);
+
+    /// <summary>
+    /// Every prefab instance root that no longer matches its source revision.
+    /// Missing sources are included with the stored revision so the UI can show
+    /// why they cannot be reconciled.
+    /// </summary>
+    public IReadOnlyList<PrefabConflict> PrefabConflicts()
+    {
+        if (!IsOpen)
+            return Array.Empty<PrefabConflict>();
+
+        var rows = new List<PrefabConflict>();
+        foreach (var root in Document.Root.Descendants())
+        {
+            if (!root.IsPrefabRoot
+                || root.PrefabSourceId is not { } prefabId
+                || !HasPrefabRevisionConflict(root))
+            {
+                continue;
+            }
+
+            var asset = Prefabs.Find(prefabId);
+            rows.Add(new PrefabConflict(
+                root.Id,
+                root.Name,
+                prefabId,
+                asset?.Name ?? prefabId.ToString("N"),
+                root.PrefabSourceRevision,
+                asset?.Revision ?? -1));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// Pulls the current template into every stale instance in one undo entry.
+    /// Apply is deliberately not offered in bulk: pushing several instances into
+    /// the same template is order-dependent and would silently win by sequence.
+    /// </summary>
+    public CommandResult RevertAllPrefabConflicts()
+    {
+        if (!IsOpen)
+            return Fail("revert prefab conflicts rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var commands = new List<IUndoableCommand>();
+        var skipped = new List<string>();
+        foreach (var conflict in PrefabConflicts())
+        {
+            var root = Document.Find(conflict.NodeId);
+            var asset = Prefabs.Find(conflict.PrefabId);
+            if (root is null || asset is null || asset.MissingSource)
+            {
+                skipped.Add(conflict.PrefabName);
+                continue;
+            }
+
+            var command = new PrefabStateCommand(
+                Document, root, asset, Prefabs, PrefabStateAction.Revert);
+            if (command.CanExecute())
+                commands.Add(command);
+            else
+                skipped.Add(conflict.PrefabName);
+        }
+
+        if (commands.Count == 0)
+        {
+            return Fail(skipped.Count == 0
+                ? "revert prefab conflicts: no stale instances"
+                : $"revert prefab conflicts: no source is available for {string.Join(", ", skipped)}");
+        }
+
+        History.Execute(new CompositeCommand(
+            $"Revert {commands.Count} stale prefab instance(s)",
+            Document.ContextId,
+            commands));
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Reverted {commands.Count} stale prefab instance(s)");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>Selects the next stale instance, cycling from the current selection.</summary>
+    public CommandResult SelectNextPrefabConflict()
+    {
+        var conflicts = PrefabConflicts();
+        if (conflicts.Count == 0)
+            return CommandResult.Ok("no prefab conflicts");
+
+        var index = Selection.SelectedId is { } current
+            ? conflicts.ToList().FindIndex(conflict => conflict.NodeId == current)
+            : -1;
+        var next = conflicts[(index + 1) % conflicts.Count];
+        Selection.Select(next.NodeId);
+        return CommandResult.Ok(next.InstanceName);
+    }
+
+    /// <summary>Creates a prefab from the selected subtree and links it as instance 0.</summary>
+    public CommandResult CreatePrefab(UiId nodeId, string? name = null)
+    {
+        if (!IsOpen)
+            return Fail("create prefab rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var source = Document.Find(nodeId);
+        if (source is null)
+            return Fail($"create prefab: node '{nodeId}' no longer exists");
+        if (ReferenceEquals(source, Document.Root))
+            return Fail("create prefab: the scene root cannot become a prefab");
+        if (source.PrefabSourceId is not null)
+            return Fail("create prefab: the node is already a prefab instance");
+        if (source.Descendants().Any(node => node.PrefabSourceId is not null))
+            return Fail("create prefab: nested prefab instances are not supported yet");
+
+        var capability = Capabilities.Get(EditorFeatureIds.Prefab);
+        if (!capability.IsSupported)
+            return Fail(capability.UnavailableReason ?? "prefab backend is unavailable");
+
+        var command = new CreatePrefabCommand(Document, source, Prefabs, name);
+        if (!command.CanExecute())
+            return Fail("create prefab: the node cannot be converted");
+
+        History.Execute(command);
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Created prefab '{command.Asset?.Name}' from {source.Name}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>Instantiates a prefab as a new subtree through the undo stack.</summary>
+    public CommandResult InstantiatePrefab(Guid prefabId, UiId? parentId = null)
+    {
+        if (!IsOpen)
+            return Fail("instantiate prefab rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var asset = Prefabs.Find(prefabId);
+        if (asset is null)
+            return Fail($"instantiate prefab: source '{prefabId}' is missing");
+        if (asset.MissingSource)
+            return Fail($"instantiate prefab: '{asset.Name}' has no source file");
+
+        var parent = parentId is { } requested
+            ? Document.Find(requested)
+            : Document.Root;
+        parent ??= Document.Root;
+        if (parent is null)
+            return Fail("instantiate prefab: the parent is unavailable");
+
+        SceneNode instance;
+        try
+        {
+            instance = Prefabs.Instantiate(asset);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"instantiate prefab: {ex.Message}");
+        }
+
+        History.Execute(new AddNodeCommand(Document, parent, instance));
+        Selection.Select(instance.Id);
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Instantiated prefab '{asset.Name}' under {parent.Name}");
+        return CommandResult.Ok();
+    }
+
+    public CommandResult ApplyPrefabOverrides(UiId nodeId)
+    {
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (!TryFindPrefabInstance(nodeId, out var root, out var asset, out var error))
+            return Fail(error!);
+
+        try
+        {
+            var command = new PrefabStateCommand(
+                Document, root, asset, Prefabs, PrefabStateAction.Apply);
+            if (!command.CanExecute())
+                return Fail("apply prefab: the instance cannot be applied");
+            History.Execute(command);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"apply prefab: {ex.Message}");
+        }
+
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Applied prefab overrides for '{asset.Name}'");
+        return CommandResult.Ok();
+    }
+
+    public CommandResult RevertPrefabOverrides(UiId nodeId)
+    {
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (!TryFindPrefabInstance(nodeId, out var root, out var asset, out var error))
+            return Fail(error!);
+
+        try
+        {
+            var command = new PrefabStateCommand(
+                Document, root, asset, Prefabs, PrefabStateAction.Revert);
+            if (!command.CanExecute())
+                return Fail("revert prefab: the instance cannot be reverted");
+            History.Execute(command);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"revert prefab: {ex.Message}");
+        }
+
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Reverted prefab overrides for '{asset.Name}'");
+        return CommandResult.Ok();
+    }
+
+    public CommandResult UnpackPrefab(UiId nodeId)
+    {
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (!TryFindPrefabInstance(nodeId, out var root, out var asset, out var error))
+            return Fail(error!);
+
+        try
+        {
+            var command = new PrefabStateCommand(
+                Document, root, asset, Prefabs, PrefabStateAction.Unpack);
+            if (!command.CanExecute())
+                return Fail("unpack prefab: the instance cannot be unpacked");
+            History.Execute(command);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"unpack prefab: {ex.Message}");
+        }
+
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Unpacked prefab instance '{asset.Name}'");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Moves/renames one catalog asset and rewrites every managed scene reference
+    /// in the same undo entry. The asset GUID is preserved by the catalog, so the
+    /// rewrite only fixes the authoring paths the projection resolves by path.
+    /// </summary>
+    public CommandResult MoveAsset(
+        AssetCatalog catalog,
+        string relativePath,
+        string newRelativePath)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newRelativePath);
+        if (!IsOpen)
+            return Fail("move asset rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("move asset rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (!catalog.HasRoot)
+            return Fail("move asset rejected: the asset root is unavailable");
+        if (catalog.FindByRelativePath(relativePath) is null)
+            return Fail($"move asset: '{relativePath}' is not in the catalog");
+
+        MoveAssetCommand command;
+        try
+        {
+            command = new MoveAssetCommand(
+                Document, catalog, catalog.FindByRelativePath(relativePath)!, newRelativePath);
+        }
+        catch (ArgumentException ex)
+        {
+            return Fail($"move asset: {ex.Message}");
+        }
+
+        if (command.NewRelativePath == command.OldRelativePath)
+            return CommandResult.Ok("unchanged");
+        if (!command.CanExecute())
+            return Fail($"move asset: '{newRelativePath}' is not a usable target");
+
+        try
+        {
+            History.Execute(command);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"move asset: {ex.Message}");
+        }
+
+        foreach (var change in command.Changes)
+        {
+            var node = Document.Find(change.NodeId);
+            if (node is null || change.IsPrefabOverride) continue;
+            PublishProperty(node, change.Key, change.NewValue);
+        }
+
+        if (command.Changes.Count > 0)
+            Log.Info($"Moved asset {command.OldRelativePath} -> {command.NewRelativePath} " +
+                     $"({command.Changes.Count} reference(s) rewritten)");
+        else
+            Log.Info($"Moved asset {command.OldRelativePath} -> {command.NewRelativePath}");
+
+        return CommandResult.Ok(command.NewRelativePath);
+    }
+
+    private bool TryFindPrefabInstance(
+        UiId nodeId,
+        out SceneNode root,
+        out PrefabAsset asset,
+        out string? error)
+    {
+        root = null!;
+        asset = null!;
+        error = null;
+
+        if (!IsOpen)
+        {
+            error = "prefab action rejected: no project is open";
+            return false;
+        }
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+        {
+            error = $"prefab action: node '{nodeId}' no longer exists";
+            return false;
+        }
+
+        var found = FindPrefabRoot(node);
+        if (found?.PrefabSourceId is not { } prefabId)
+        {
+            error = "prefab action: the selection is not inside a prefab instance";
+            return false;
+        }
+
+        var source = Prefabs.Find(prefabId);
+        if (source is null)
+        {
+            error = "prefab action: the source file is missing";
+            return false;
+        }
+
+        root = found;
+        asset = source;
+        return true;
+    }
+
     public void PublishProperty(SceneNode node, string key, object? value)
         => UiState.Set(node.Id, $"property.{key}", value);
 
@@ -820,9 +1508,11 @@ public sealed class EditorWorkspace
     {
         if (!IsOpen)
         {
-            UiState.Set(EditorUiIds.InspectorHeader, "text", "No project");
+            UiState.Set(EditorUiIds.InspectorHeader, "text",
+                NovaStrings.Get("inspector.no-project"));
             UiState.Set(EditorUiIds.InspectorType, "text", string.Empty);
-            UiState.Set(EditorUiIds.SelectionStatus, "text", "No project open");
+            UiState.Set(EditorUiIds.SelectionStatus, "text",
+                NovaStrings.Get("status.no-project"));
             UiState.Set(EditorUiIds.HierarchyCount, "count", 0);
             UiState.Set(EditorUiIds.HierarchyCount, "text", "0");
             return;
@@ -831,9 +1521,11 @@ public sealed class EditorWorkspace
         var node = Selection.SelectedId is { } id ? Document.Find(id) : null;
         if (node is null)
         {
-            UiState.Set(EditorUiIds.InspectorHeader, "text", "No selection");
+            UiState.Set(EditorUiIds.InspectorHeader, "text",
+                NovaStrings.Get("inspector.no-selection"));
             UiState.Set(EditorUiIds.InspectorType, "text", string.Empty);
-            UiState.Set(EditorUiIds.SelectionStatus, "text", "No selection");
+            UiState.Set(EditorUiIds.SelectionStatus, "text",
+                NovaStrings.Get("inspector.no-selection"));
         }
         else
         {
@@ -871,13 +1563,29 @@ public sealed class EditorWorkspace
 
         Project = project;
         SceneId = scene.Id;
+        Document.Changed -= OnDocumentChanged;
         Document = candidate;
+        Document.Changed += OnDocumentChanged;
         SessionId = candidate.ContextId;
         IsOpen = true;
+        _lastSavedSceneRevision = null;
+        _restoredCamera = null;
+        _restoredFlySpeed = null;
+        HasUnsavedScene = true;
+
+        if (_viewportFrameSource is not null)
+        {
+            _projectionBridge?.Dispose();
+            _projectionBridge = new SceneProjectionBridge(
+                candidate, _viewportFrameSource, Selection, Log);
+            _projectionBridge.PollCompleted += (_, _) => RaiseSceneProjectionChanged();
+        }
 
         History.Reset(SessionId);
         Selection.Clear();
         UiState.Clear();
+
+        _hierarchyPublisher.PublishAll(candidate);
 
         if (layoutToApply is not null)
             ApplyLayout(layoutToApply);
@@ -893,6 +1601,7 @@ public sealed class EditorWorkspace
             ProjectId,
             previousScene,
             SceneId));
+        RaiseSceneProjectionChanged();
 
         Log.Info($"Opened scene '{scene.Name}' in project '{project.Name}'");
         return LifecycleResult.Ok();
@@ -901,7 +1610,7 @@ public sealed class EditorWorkspace
     private void RegisterCommands()
     {
         Router.Register(new CommandDescriptor(
-            NovaCommandIds.Undo, "Undo", () => IsOpen && History.CanUndo,
+            NovaCommandIds.Undo, "Undo", () => IsOpen && CanEditScene && History.CanUndo,
             () =>
             {
                 History.Undo();
@@ -909,7 +1618,7 @@ public sealed class EditorWorkspace
             }, "Ctrl+Z"));
 
         Router.Register(new CommandDescriptor(
-            NovaCommandIds.Redo, "Redo", () => IsOpen && History.CanRedo,
+            NovaCommandIds.Redo, "Redo", () => IsOpen && CanEditScene && History.CanRedo,
             () =>
             {
                 History.Redo();
@@ -917,20 +1626,34 @@ public sealed class EditorWorkspace
             }, "Ctrl+Y"));
 
         Router.Register(new CommandDescriptor(
-            NovaCommandIds.AddNode, "Add Entity", () => IsOpen,
+            NovaCommandIds.AddNode, "Add Entity", () => IsOpen && CanEditScene,
             () => AddEntity(), "Ctrl+Shift+N"));
 
         Router.Register(new CommandDescriptor(
             NovaCommandIds.DeleteNode, "Delete Entity",
             () => IsOpen
+                  && CanEditScene
                   && Selection.SelectedId is { } id
                   && Document.Find(id) is { } node
                   && !ReferenceEquals(node, Document.Root),
             () => DeleteSelected(), "Delete"));
 
         Router.Register(new CommandDescriptor(
+            NovaCommandIds.DuplicateNode, "Duplicate Entity",
+            () => IsOpen
+                  && CanEditScene
+                  && Selection.SelectedId is { } id
+                  && Document.Find(id) is { } node
+                  && !ReferenceEquals(node, Document.Root),
+            () => DuplicateSelected(), "Ctrl+D"));
+
+        Router.Register(new CommandDescriptor(
             NovaCommandIds.SaveLayout, "Save Layout", () => true,
             () => _ = SaveLayoutAndReportAsync(userInitiated: true), "Ctrl+Shift+S"));
+
+        Router.Register(new CommandDescriptor(
+            NovaCommandIds.SaveScene, "Save Scene", () => CanSaveScene,
+            () => _ = SaveSceneAndReportAsync(), "Ctrl+S"));
 
         // The paired save is contractual: discarding identities writes nothing,
         // and only a user-requested write ends the persistence pause.
@@ -976,9 +1699,115 @@ public sealed class EditorWorkspace
             }, "Ctrl+Shift+T"));
     }
 
-    private void AddEntity()
+    /// <summary>
+    /// Reparents/reorders a node through the undo stack. The panel validates the
+    /// 3-zone drop first; this is the last line of defence against cycles.
+    /// </summary>
+    public CommandResult MoveNode(UiId nodeId, UiId? newParentId, int index)
     {
-        if (!IsOpen) return;
+        if (!IsOpen)
+            return CommandResult.Fail("No open scene.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (Document.Find(nodeId) is not { } node || ReferenceEquals(node, Document.Root))
+            return CommandResult.Fail("The node cannot be moved.");
+        if (node.Parent is null)
+            return CommandResult.Fail("The node is not attached.");
+
+        var parent = newParentId is { } parentId
+            ? Document.Find(parentId)
+            : Document.Root;
+        if (parent is null)
+            return CommandResult.Fail("The target parent is unavailable.");
+        if (ReferenceEquals(node, parent) || node.IsAncestorOf(parent))
+            return CommandResult.Fail("A node cannot be moved into its own subtree.");
+
+        History.Execute(new MoveNodeCommand(Document, node, parent, index));
+        Selection.Select(node.Id);
+        RaiseStructureChanged();
+        PublishSelection();
+        return CommandResult.Ok();
+    }
+
+    /// <summary>Deletes a node (and its subtree) through the undo stack.</summary>
+    public CommandResult DeleteNode(UiId nodeId)
+    {
+        if (!IsOpen)
+            return CommandResult.Fail("No open scene.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (Document.Find(nodeId) is not { } node || ReferenceEquals(node, Document.Root))
+            return CommandResult.Fail("The node cannot be deleted.");
+        if (node.Parent is not { } parent)
+            return CommandResult.Fail("The node is not attached.");
+
+        History.Execute(new DeleteNodeCommand(Document, node));
+        Selection.Select(parent.Id);
+        RaiseStructureChanged();
+        PublishSelection();
+        return CommandResult.Ok();
+    }
+
+    /// <summary>Duplicates a subtree through the undo stack.</summary>
+    public CommandResult DuplicateNode(UiId nodeId)
+    {
+        if (!IsOpen)
+            return CommandResult.Fail("No open scene.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (Document.Find(nodeId) is not { } node || ReferenceEquals(node, Document.Root))
+            return CommandResult.Fail("The node cannot be duplicated.");
+        if (node.Parent is not { } parent)
+            return CommandResult.Fail("The node is not attached.");
+
+        var clone = SceneNodeCloner.CloneWithNewIds(node);
+        var index = parent.IndexOf(node) + 1;
+        History.Execute(new AddNodeCommand(Document, parent, clone, index));
+        Selection.Select(clone.Id);
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Duplicated {node.Name}");
+        return CommandResult.Ok();
+    }
+
+    private void DuplicateSelected()
+    {
+        if (!IsOpen || !CanEditScene || Selection.SelectedId is not { } id)
+            return;
+        DuplicateNode(id);
+    }
+
+    /// <summary>Renames a node through the undo stack (F2 / context menu).</summary>
+    public CommandResult RenameNode(UiId nodeId, string name)
+    {
+        if (!IsOpen)
+            return CommandResult.Fail("No open scene.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (Document.Find(nodeId) is not { } node)
+            return CommandResult.Fail("The node is unavailable.");
+        if (string.IsNullOrWhiteSpace(name))
+            return CommandResult.Fail("A name is required.");
+        if (string.Equals(node.Name, name.Trim(), StringComparison.Ordinal))
+            return CommandResult.Ok();
+
+        History.Execute(new RenameNodeCommand(Document, node, name));
+        RaiseStructureChanged();
+        PublishSelection();
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Adds an entity through the undo stack. An optional sprite path seeds the
+    /// asset reference so an asset drop is one real scene transaction.
+    /// </summary>
+    public CommandResult AddEntity(string? spriteAsset = null)
+    {
+        if (!IsOpen)
+            return CommandResult.Fail("Add entity rejected: no project is open.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
         var selected = Selection.SelectedId is { } id ? Document.Find(id) : null;
         var parent = selected ?? Document.Root;
 
@@ -987,17 +1816,55 @@ public sealed class EditorWorkspace
             new UiId($"entity.{Guid.NewGuid():N}"),
             name,
             "Entity");
+        if (!string.IsNullOrWhiteSpace(spriteAsset))
+            node.SetProperty("sprite.asset", spriteAsset);
 
         var command = new AddNodeCommand(Document, parent, node);
         History.Execute(command);
         Selection.Select(node.Id);
         RaiseStructureChanged();
         Log.Info($"Added {name} under {parent.Name}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Applies an asset drop to an entity: adds the Sprite contract when needed,
+    /// then commits the asset reference through the normal edit path. Both steps
+    /// are undoable and validated; a failure leaves no half-applied sprite.
+    /// </summary>
+    public CommandResult AssignSpriteAsset(UiId nodeId, string relativePath)
+    {
+        if (!IsOpen)
+            return CommandResult.Fail("Assign sprite rejected: no project is open.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return CommandResult.Fail("Assign sprite rejected: the asset path is empty.");
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+            return CommandResult.Fail($"Assign sprite: node '{nodeId}' no longer exists.");
+        if (ReferenceEquals(node, Document.Root))
+            return AddEntity(relativePath);
+
+        if (!node.HasComponent(SceneComponentTypes.Sprite))
+        {
+            var added = TryAddComponent(nodeId, SceneComponentTypes.Sprite);
+            if (!added.Success)
+                return added;
+        }
+
+        return TryEditProperty(nodeId, "sprite.asset", relativePath);
+    }
+
+    private void AddEntity()
+    {
+        _ = AddEntity(null);
     }
 
     private void DeleteSelected()
     {
-        if (!IsOpen || Selection.SelectedId is not { } id) return;
+        if (!IsOpen || !CanEditScene || Selection.SelectedId is not { } id) return;
         var node = Document.Find(id);
         if (node is null || ReferenceEquals(node, Document.Root)) return;
 
@@ -1014,6 +1881,126 @@ public sealed class EditorWorkspace
         var current = LayoutMeasurer?.Invoke() ?? _layout;
         ApplyLayout(mutate(current with { ThemeId = Theme.Current.Id }));
         ScheduleAutoSave();
+    }
+
+    public void AttachSceneStore(ManagedSceneStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        SceneStore = store;
+        RaiseSceneSaveStateChanged();
+    }
+
+    /// <summary>Restores managed durability/camera state after startup load.</summary>
+    public void RestoreSceneState(ManagedSceneSnapshot? snapshot)
+    {
+        _restoredCamera = snapshot?.Camera;
+        _restoredFlySpeed = snapshot?.FlySpeed;
+        _lastSavedSceneRevision = snapshot is { NeedsNativeResync: false }
+            ? snapshot.DocumentRevision : null;
+        HasUnsavedScene = _lastSavedSceneRevision != Document.Revision;
+        RestorePendingViewportState();
+        RaiseSceneSaveStateChanged();
+    }
+
+    private void RestorePendingViewportState()
+    {
+        if (_viewportFrameSource is not { } source) return;
+        if (_restoredCamera is { } camera && source.TrySetCameraSnapshot(camera))
+            _restoredCamera = null;
+        if (_restoredFlySpeed is { } speed && source.SetFlySpeed(speed))
+            _restoredFlySpeed = null;
+    }
+
+    /// <summary>
+    /// Saves the authoritative managed document and its acknowledged native v2
+    /// projection. The managed pending write happens first so a native failure
+    /// never loses authoring-only state.
+    /// </summary>
+    public async Task<SceneSaveResult> SaveSceneAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var revision = Document.Revision;
+        if (!IsOpen)
+            return SceneSaveResult.Failed(revision, "save rejected: no project is open");
+        if (IsRuntimeActive)
+            return SceneSaveResult.Failed(revision, RuntimeEditReason);
+        if (IsSavingScene)
+            return SceneSaveResult.Failed(revision, "save rejected: a scene save is already running");
+        if (!CanSaveScene || _viewportFrameSource is not { } source ||
+            _sceneStore is not { } store || _projectionBridge is not { } projection)
+        {
+            return SceneSaveResult.Failed(revision, "save rejected: scene persistence backend is unavailable");
+        }
+
+        IsSavingScene = true;
+        var managedCommitted = false;
+        var nativeCommitted = false;
+        try
+        {
+            source.ReleaseCameraInput();
+            if (!projection.TrySynchronize(delta => source.TryPump(delta), 120, out var syncError))
+                return SceneSaveResult.Failed(revision, syncError ?? "scene projection synchronization failed");
+            if (Document.Revision != revision)
+                return SceneSaveResult.Failed(revision, "scene document changed during save");
+
+            ViewportCameraSnapshot? camera =
+                source.TryGetCameraSnapshot(out var cameraValue) ? cameraValue : null;
+            float? flySpeed = source.TryGetFlySpeed(out var flySpeedValue)
+                ? flySpeedValue : null;
+            var previousNative = store.ReadNativeRevision();
+            await store.SavePendingAsync(Document, revision, camera, flySpeed,
+                    previousNative, cancellationToken)
+                .ConfigureAwait(true);
+            managedCommitted = true;
+
+            if (!source.TrySaveProject(out var saveError))
+                return new SceneSaveResult(false, true, false, revision, null,
+                    saveError ?? "native scene save failed");
+
+            var native = store.ReadNativeRevision()
+                ?? throw new InvalidDataException("native save did not publish a content revision");
+            if (Document.Revision != revision)
+            {
+                await store.SavePendingAsync(Document, Document.Revision, camera,
+                        flySpeed, native, cancellationToken)
+                    .ConfigureAwait(true);
+                HasUnsavedScene = true;
+                return new SceneSaveResult(false, true, true, revision, native.Revision,
+                    "scene document changed during save; managed state remains pending");
+            }
+            await store.FinalizeAsync(Document, revision, camera, flySpeed,
+                    native, cancellationToken)
+                .ConfigureAwait(true);
+            nativeCommitted = true;
+            _lastSavedSceneRevision = revision;
+            HasUnsavedScene = Document.Revision != revision;
+            return new SceneSaveResult(true, true, true, revision, native.Revision);
+        }
+        catch (Exception ex)
+        {
+            return new SceneSaveResult(false, managedCommitted, nativeCommitted,
+                revision, null, ex.Message);
+        }
+        finally
+        {
+            IsSavingScene = false;
+        }
+    }
+
+    private async Task SaveSceneAndReportAsync()
+    {
+        var result = await SaveSceneAsync();
+        if (result.Success)
+            Log.Info($"Scene saved: document revision {result.DocumentRevision}, native revision {result.NativeRevision}");
+        else
+            Log.Error($"Scene save failed: {result.Error}");
+        var handlers = SceneSaveCompleted;
+        if (handlers is null) return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try { ((EventHandler<SceneSaveResult>)handler)(this, result); }
+            catch { /* save observers cannot change the commit outcome */ }
+        }
     }
 
     private async Task SaveLayoutAndReportAsync(bool userInitiated = false)
@@ -1036,9 +2023,35 @@ public sealed class EditorWorkspace
         catch { /* diagnostics must never break the command path */ }
     }
 
+    private void OnDocumentChanged(object? sender, EventArgs e)
+    {
+        if (!IsSavingScene)
+            HasUnsavedScene = _lastSavedSceneRevision != Document.Revision;
+    }
+
+    private void RaiseSceneSaveStateChanged()
+    {
+        var handlers = SceneSaveStateChanged;
+        if (handlers is null) return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try { ((EventHandler)handler)(this, EventArgs.Empty); }
+            catch { /* state observers cannot break document commits */ }
+        }
+    }
+
+    private void OnHistoryExecuted(object? sender, UndoableCommandEventArgs e)
+    {
+        Document.MarkChanged();
+        PublishHierarchyFromCommand(e.Command);
+    }
+
     private void OnHistoryUndone(object? sender, UndoableCommandEventArgs e)
     {
-        if (e.Command is AddNodeCommand or DeleteNodeCommand)
+        Document.MarkChanged();
+        if (e.Command is AddNodeCommand or DeleteNodeCommand
+            or AddComponentCommand or RemoveComponentCommand
+            or CreatePrefabCommand or PrefabStateCommand)
         {
             EnsureSelectionValid();
             RaiseStructureChanged();
@@ -1046,17 +2059,22 @@ public sealed class EditorWorkspace
         }
 
         PublishFromCommand(e.Command);
+        PublishHierarchyFromCommand(e.Command);
     }
 
     private void OnHistoryRedone(object? sender, UndoableCommandEventArgs e)
     {
-        if (e.Command is AddNodeCommand or DeleteNodeCommand)
+        Document.MarkChanged();
+        if (e.Command is AddNodeCommand or DeleteNodeCommand
+            or AddComponentCommand or RemoveComponentCommand
+            or CreatePrefabCommand or PrefabStateCommand)
         {
             RaiseStructureChanged();
             PublishSelection();
         }
 
         PublishFromCommand(e.Command);
+        PublishHierarchyFromCommand(e.Command);
     }
 
     private void PublishFromCommand(IUndoableCommand command)
@@ -1067,6 +2085,40 @@ public sealed class EditorWorkspace
             if (node is not null)
                 PublishProperty(node, edit.Key, node.GetProperty(edit.Key));
         }
+        else if (command is MoveAssetCommand move)
+        {
+            foreach (var change in move.Changes)
+            {
+                if (change.IsPrefabOverride) continue;
+                var node = Document.Find(change.NodeId);
+                if (node is not null)
+                    PublishProperty(node, change.Key, node.GetProperty(change.Key));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Incremental hierarchy projection: after any structural command (execute,
+    /// undo or redo) publish the affected node(s) or remove the subtree.
+    /// </summary>
+    private void PublishHierarchyFromCommand(IUndoableCommand command)
+    {
+        var node = command switch
+        {
+            AddNodeCommand add => add.Node,
+            DeleteNodeCommand delete => delete.Node,
+            MoveNodeCommand move => move.Node,
+            RenameNodeCommand rename => rename.Node,
+            _ => null,
+        };
+
+        if (node is null)
+            return;
+
+        if (Document.Contains(node.Id))
+            _hierarchyPublisher.PublishSubtree(node, Document);
+        else
+            _hierarchyPublisher.RemoveSubtree(node.Id);
     }
 
     private void OnThemeChanged(object? sender, ThemeChangedEventArgs e)
@@ -1091,6 +2143,17 @@ public sealed class EditorWorkspace
         if (Selection.SelectedId is { } id && Document.Contains(id))
             return;
         Selection.Select(Document.Root.Id);
+    }
+
+    private void RaiseSceneProjectionChanged()
+    {
+        var handlers = SceneProjectionChanged;
+        if (handlers is null) return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try { ((EventHandler)handler)(this, EventArgs.Empty); }
+            catch { /* projection observers cannot break command paths */ }
+        }
     }
 
     private void RaiseStructureChanged()
@@ -1152,6 +2215,9 @@ public sealed class EditorWorkspace
         Log.Error(message);
         return CommandResult.Fail(message);
     }
+
+    /// <summary>Rejects authoring mutations while the runtime world is active.</summary>
+    private CommandResult RejectRuntimeEdit() => Fail(RuntimeEditReason);
 
     private static string Format(object? value) => value switch
     {

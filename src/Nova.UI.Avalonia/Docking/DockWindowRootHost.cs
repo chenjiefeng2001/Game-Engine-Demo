@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Nova.UI.Core.Docking;
+using Nova.UI.Core.Localization;
 
 namespace Nova.UI.Avalonia.Docking;
 
@@ -70,7 +71,7 @@ public sealed class DockWindowRootHost
         };
         var retry = new Button
         {
-            Content = "Retry panel",
+            Content = NovaStrings.Get("dock.recovery.retry"),
             Margin = new Thickness(12, 6, 12, 10),
             HorizontalAlignment = HorizontalAlignment.Left,
         };
@@ -261,7 +262,7 @@ public sealed class DockWindowRootHost
             return result.Status == DockApplyStatus.Degraded
                 ? DockHostResult.Fail(
                     DockHostError.ProjectionFailed,
-                    result.Diagnostic ?? "Dock projection degraded.")
+                    result.Diagnostic ?? NovaStrings.Get("dock.projection.degraded-diagnostic"))
                 : DockHostResult.Ok(result.Diagnostic ?? string.Empty);
         }
         catch (Exception ex)
@@ -416,8 +417,8 @@ public sealed class DockWindowRootHost
             return;
 
         _recoveryText.Text = string.IsNullOrWhiteSpace(current!.Diagnostic)
-            ? "This floating panel could not be rendered."
-            : $"This floating panel could not be rendered. {current.Diagnostic}";
+            ? NovaStrings.Get("dock.recovery.float")
+            : NovaStrings.Format("dock.recovery.float-diagnostic", current.Diagnostic);
     }
 
     private void UpdateTitle()
@@ -425,7 +426,7 @@ public sealed class DockWindowRootHost
         var first = _projector.CommittedTree?.EnumerateVisiblePanels().FirstOrDefault();
         var title = first is { } panel ? _projector.FindPanel(panel)?.Title : null;
         _window.Title = string.IsNullOrWhiteSpace(title)
-            ? "Nova Floating Panel"
-            : $"Nova — {title}";
+            ? NovaStrings.Get("dock.window.title")
+            : NovaStrings.Format("dock.window.titled", title);
     }
 }

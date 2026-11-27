@@ -1,0 +1,296 @@
+using Nova.Editor.Native;
+using Nova.UI.Core.Viewport;
+
+namespace Nova.Editor.Services.Viewport;
+
+/// <summary>
+/// Engine-host frame source. Creation is fail-soft: a missing DLL, an ABI
+/// mismatch or a native init failure returns null and the shell keeps the
+/// offline placeholder (capability-driven, no crash).
+/// </summary>
+public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposable
+{
+    private readonly NativeViewportSession _session;
+    private bool _disposed;
+
+    private NativeViewportFrameSource(NativeViewportSession session, string backendName)
+    {
+        _session = session;
+        BackendName = backendName;
+        Capabilities = SceneViewportCapabilities.EngineHost;
+    }
+
+    public bool IsAvailable => !_disposed && _session.HostReady;
+
+    public ISceneViewportCapabilities Capabilities { get; }
+
+    public string BackendName { get; }
+
+    public double LastFrameSeconds => _session.LastFrameSeconds;
+
+    public ulong LastFrameId => _session.LastFrameId;
+
+    public int FrameFetchBufferAllocations => _session.FrameFetchBufferAllocations;
+
+    /// <summary>
+    /// Tries to attach the engine host. <paramref name="projectRoot"/> is the
+    /// repository root; manifest/scene are project-relative (M1-A contract).
+    /// </summary>
+    public static NativeViewportFrameSource? TryCreate(
+        string projectRoot,
+        string manifestRelativePath,
+        string sceneRelativePath,
+        out string? error)
+    {
+        var session = NativeViewportSession.TryCreate(
+            projectRoot, manifestRelativePath, sceneRelativePath, out error);
+        if (session is null)
+            return null;
+
+        return new NativeViewportFrameSource(session, "engine-host");
+    }
+
+    public bool TryPump(double deltaSeconds)
+        => !_disposed && _session.Pump((float)Math.Clamp(deltaSeconds, 0d, 0.1d));
+
+    public bool TryFetchFrame(out ViewportFrame? frame)
+    {
+        if (_disposed)
+        {
+            frame = null;
+            return false;
+        }
+
+        return _session.TryFetchFrame(out frame);
+    }
+
+    public bool TryFetchFrameAsync(out ViewportFrame? frame, out bool pending)
+    {
+        if (_disposed)
+        {
+            frame = null;
+            pending = false;
+            return false;
+        }
+        return _session.TryFetchFrameAsync(out frame, out pending);
+    }
+
+    public bool SetGameView(bool enabled, int width, int height)
+        => !_disposed && _session.SetGameView(enabled, width, height);
+
+    public bool TryFetchGameViewFrame(out ViewportFrame? frame)
+    {
+        if (_disposed)
+        {
+            frame = null;
+            return false;
+        }
+        return _session.TryFetchGameViewFrame(out frame);
+    }
+
+    public bool TryFetchGameViewFrameAsync(out ViewportFrame? frame, out bool pending)
+    {
+        if (_disposed)
+        {
+            frame = null;
+            pending = false;
+            return false;
+        }
+        return _session.TryFetchGameViewFrameAsync(out frame, out pending);
+    }
+
+    public bool TryResize(int width, int height)
+        => !_disposed && _session.TryResize(width, height);
+
+    public bool SetGrid(bool visible, float cellSize, float opacity)
+        => !_disposed && _session.SetGrid(visible, cellSize, opacity);
+
+    public bool SetOverlays(int mask)
+        => !_disposed && _session.SetOverlays(mask);
+
+    public bool TryGetCamera(out ViewportCameraState camera)
+    {
+        if (_disposed)
+        {
+            camera = default;
+            return false;
+        }
+
+        return _session.TryGetCamera(out camera);
+    }
+
+    public bool TrySetCamera(ViewportCameraState camera)
+        => !_disposed && _session.TrySetCamera(camera);
+
+    public bool TryGetCameraSnapshot(out ViewportCameraSnapshot camera)
+    {
+        if (_disposed)
+        {
+            camera = default;
+            return false;
+        }
+        return _session.TryGetCameraSnapshot(out camera);
+    }
+
+    public bool TrySetCameraSnapshot(ViewportCameraSnapshot camera)
+        => !_disposed && _session.TrySetCameraSnapshot(camera);
+
+    public bool TrySaveProject(out string? error)
+    {
+        if (_disposed)
+        {
+            error = "viewport source is disposed";
+            return false;
+        }
+        return _session.TrySaveProject(out error);
+    }
+
+    public bool ApplySceneProjection(string projectionJson)
+        => !_disposed && _session.ApplySceneProjection(projectionJson);
+
+    public bool TryGetSceneProjectionState(out SceneProjectionState state)
+    {
+        if (_disposed)
+        {
+            state = default;
+            return false;
+        }
+        return _session.TryGetSceneProjectionState(out state);
+    }
+
+    public bool TryGetFrameMetadata(out ViewportFrameMetadata metadata)
+    {
+        if (_disposed)
+        {
+            metadata = default;
+            return false;
+        }
+        return _session.TryGetFrameMetadata(out metadata);
+    }
+
+    public bool TryGetEditorViewProjection(float[] destination)
+        => !_disposed && _session.TryGetEditorViewProjection(destination);
+
+    public bool SetViewMode(int viewMode)
+        => !_disposed && _session.SetViewMode(viewMode);
+
+    public bool TryGetViewMode(out int viewMode)
+    {
+        if (_disposed)
+        {
+            viewMode = 0;
+            return false;
+        }
+
+        return _session.TryGetViewMode(out viewMode);
+    }
+
+    public bool TryGetDrawCalls(out int drawCalls)
+    {
+        if (_disposed)
+        {
+            drawCalls = 0;
+            return false;
+        }
+
+        return _session.TryGetDrawCalls(out drawCalls);
+    }
+
+    public bool SetFlySpeed(float unitsPerSecond)
+        => !_disposed && _session.SetFlySpeed(unitsPerSecond);
+
+    public bool TryGetFlySpeed(out float unitsPerSecond)
+    {
+        if (_disposed)
+        {
+            unitsPerSecond = 0f;
+            return false;
+        }
+
+        return _session.TryGetFlySpeed(out unitsPerSecond);
+    }
+
+    public void CameraPointerDelta(float dx, float dy)
+    {
+        if (!_disposed) _session.CameraPointerDelta(dx, dy);
+    }
+
+    public void CameraWheel(float delta)
+    {
+        if (!_disposed) _session.CameraWheel(delta);
+    }
+
+    public void CameraHover(float x, float y, bool inside)
+    {
+        if (!_disposed) _session.CameraHover(x, y, inside);
+    }
+
+    public void CameraKey(char key, bool down)
+    {
+        if (!_disposed) _session.CameraKey(key, down);
+    }
+
+    public void CameraArrow(int direction, bool down)
+    {
+        if (!_disposed) _session.CameraArrow(direction, down);
+    }
+
+    public void CameraButton(int button, bool pressed)
+    {
+        if (!_disposed) _session.CameraButton(button, pressed);
+    }
+
+    public void CameraModifiers(bool alt, bool shift)
+    {
+        if (!_disposed) _session.CameraModifiers(alt, shift);
+    }
+
+    public void ReleaseCameraInput()
+    {
+        if (!_disposed) _session.ReleaseCameraInput();
+    }
+
+    public bool RequestPick(float x, float y)
+        => !_disposed && _session.RequestPick(x, y);
+
+    public ViewportPickOutcome TryFetchPick(out ulong sceneEntityId)
+        => _disposed
+            ? Miss(out sceneEntityId)
+            : _session.TryFetchPick(out sceneEntityId);
+
+    public void SetSelection(IReadOnlyList<ulong> sceneEntityIds)
+    {
+        if (!_disposed) _session.SetSelection(sceneEntityIds);
+    }
+
+    public TransportState TransportState => _disposed
+        ? TransportState.Stopped
+        : _session.TransportState;
+
+    public string? TransportError => _disposed ? "viewport is disposed" : _session.TransportError;
+
+    public bool Play() => !_disposed && _session.Play();
+
+    public bool Pause() => !_disposed && _session.Pause();
+
+    public bool Resume() => !_disposed && _session.Resume();
+
+    public bool Step(float deltaSeconds) => !_disposed && _session.Step(deltaSeconds);
+
+    public bool StopTransport() => !_disposed && _session.StopTransport();
+
+    private static ViewportPickOutcome Miss(out ulong sceneEntityId)
+    {
+        sceneEntityId = 0;
+        return ViewportPickOutcome.Miss;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _session.Dispose();
+    }
+}

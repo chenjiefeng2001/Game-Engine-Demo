@@ -119,6 +119,7 @@ public static class DockWorkspaceSnapshotCodec
         DockPanelIds.Scene,
         DockPanelIds.Inspector,
         DockPanelIds.Console,
+        DockPanelIds.Assets,
     ];
 
     public static DockWorkspaceSnapshot FromWorkspace(DockWorkspace workspace)

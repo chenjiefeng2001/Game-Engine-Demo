@@ -62,6 +62,21 @@ public sealed class DockTree
             : new DockTree(Root, nodeIdPrefix);
     }
 
+    /// <summary>
+    /// Four-region golden layout:
+    /// <code>
+    /// +-----------+------------------+-------------+
+    /// | Hierarchy |      Scene       |  Inspector  |
+    /// |  (left)   +------------------+  (right)    |
+    /// |           |  Console | Assets|             |
+    /// +-----------+------------------+-------------+
+    /// </code>
+    /// Hierarchy keeps the full height on the left (22% of the window), the
+    /// Scene column takes 54%, the Inspector is a full-height right column
+    /// (24%), and the Console/Asset strip sits under the Scene at 24% of the
+    /// height. Splits are nested so the bottom strip and the right column never
+    /// steal width from each other.
+    /// </summary>
     public static DockTree CreateDefault()
     {
         var main = new DockSplitNode(
@@ -72,20 +87,29 @@ public sealed class DockTree
                 new[] { DockPanelIds.Hierarchy },
                 DockPanelIds.Hierarchy),
             new DockSplitNode(
-                new DockNodeId("dock.split.center"),
-                DockOrientation.Vertical,
+                new DockNodeId("dock.split.right"),
+                DockOrientation.Horizontal,
+                new DockSplitNode(
+                    new DockNodeId("dock.split.center"),
+                    DockOrientation.Vertical,
+                    new DockTabGroupNode(
+                        new DockNodeId("dock.tabs.scene"),
+                        new[] { DockPanelIds.Scene },
+                        DockPanelIds.Scene),
+                    new DockTabGroupNode(
+                        new DockNodeId("dock.tabs.bottom"),
+                        new[] { DockPanelIds.Console, DockPanelIds.Assets },
+                        DockPanelIds.Console),
+                    0.76d,
+                    0.24d),
                 new DockTabGroupNode(
-                    new DockNodeId("dock.tabs.scene"),
-                    new[] { DockPanelIds.Scene },
-                    DockPanelIds.Scene),
-                new DockTabGroupNode(
-                    new DockNodeId("dock.tabs.bottom"),
-                    new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+                    new DockNodeId("dock.tabs.right"),
+                    new[] { DockPanelIds.Inspector },
                     DockPanelIds.Inspector),
-                0.75d,
-                0.25d),
-            0.28d,
-            0.72d);
+                54d / 78d,
+                24d / 78d),
+            0.22d,
+            0.78d);
 
         return Create(main);
     }

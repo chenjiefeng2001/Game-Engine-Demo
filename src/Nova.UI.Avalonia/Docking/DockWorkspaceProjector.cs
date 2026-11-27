@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Nova.UI.Core.Docking;
+using Nova.UI.Core.Localization;
 
 namespace Nova.UI.Avalonia.Docking;
 
@@ -228,17 +229,59 @@ public sealed class DockWorkspaceProjector : IDisposable
 
     private DockApplyResult Project(DockTree tree, string digest)
     {
-        _dragController.OnProjectionReplaced();
         // Hidden panels have no mounted view. With a registry the coordinator
         // releases the hidden view; a locally owned projector releases it here.
         var finalPanels = new HashSet<PanelInstanceId>(tree.EnumerateVisiblePanels());
-        DetachCurrentVisuals();
+
+        // A split-weight-only commit against a healthy projection re-measures
+        // the existing grids in place. Rebuilding the tree for one splitter
+        // release would drop the drag overlay, recreate every tab control and
+        // re-run the panel factory; the weights are the only thing that moved.
+        var inPlace = CanUpdateInPlace(tree);
 
         string? lastFailure = null;
+        var detached = false;
         for (var attempt = 0; attempt < MaxBuildAttempts; attempt++)
         {
             _generation++;
             var token = new DockApplyToken(_hostId, _generation, digest);
+
+            if (attempt == 0 && inPlace)
+            {
+                try
+                {
+                    var diff = DockTreeDiff.Compute(_committedTree!.Root, tree.Root);
+                    ApplySplitWeightsInPlace(tree, diff, token);
+
+                    _committedTree = tree;
+                    _appliedDigest = digest;
+                    var appliedInPlace = new DockApplyResult(
+                        DockApplyStatus.Applied,
+                        _generation,
+                        digest,
+                        digest,
+                        CollectFailures(tree),
+                        Diagnostic: null);
+                    _current = appliedInPlace;
+                    return appliedInPlace;
+                }
+                catch (Exception ex)
+                {
+                    // The in-place attempt is attempt 1 of 2: a visual fault
+                    // still spends one generation and one attempt, then the
+                    // regular build path rebuilds from scratch.
+                    lastFailure = $"{ex.GetType().Name}: {ex.Message}";
+                    continue;
+                }
+            }
+
+            if (!detached)
+            {
+                _dragController.OnProjectionReplaced();
+                DetachCurrentVisuals();
+                detached = true;
+            }
+
             var nodes = new Dictionary<DockNodeId, Control>();
             var tabItems = new List<TabItem>();
             var tabItemsByPanel = new Dictionary<PanelInstanceId, TabItem>();
@@ -300,6 +343,89 @@ public sealed class DockWorkspaceProjector : IDisposable
         _current = degraded;
         _root.Content = CreateDegradedPlaceholder(digest, lastFailure);
         return degraded;
+    }
+
+    /// <summary>
+    /// True when the committed tree differs from the applied tree only in
+    /// split weights and the current projection is healthy enough to absorb it.
+    /// </summary>
+    private bool CanUpdateInPlace(DockTree tree)
+    {
+        if (_committedTree is null || _mountedNodes.Count == 0)
+            return false;
+
+        if (_current is not { IsCurrent: true } current
+            || current.Status != DockApplyStatus.Applied)
+            return false;
+
+        return DockTreeDiff.Compute(_committedTree.Root, tree.Root).IsSplitWeightOnly;
+    }
+
+    /// <summary>
+    /// Re-measures the mounted split grids and refreshes every token slot. No
+    /// container, tab item, view or overlay is recreated: the drag overlay and
+    /// the panel hosts survive a splitter release.
+    ///
+    /// The interceptor runs over every committed node first, exactly as a
+    /// rebuild would. Without it an injected visual fault would silently pass
+    /// on the in-place path and the degradation gates would stop covering it;
+    /// a throw here falls back to the regular rebuild attempt.
+    /// </summary>
+    private void ApplySplitWeightsInPlace(
+        DockTree tree,
+        DockTreeDiff diff,
+        DockApplyToken token)
+    {
+        if (_interceptor is not null)
+        {
+            foreach (var node in tree.EnumerateNodes())
+                _interceptor.OnApplying(node.Id, token);
+        }
+
+        foreach (var change in diff.SplitWeightChanges)
+        {
+            if (!_mountedNodes.TryGetValue(change.SplitId, out var control)
+                || control is not Grid grid)
+            {
+                throw new InvalidOperationException(
+                    $"Split '{change.SplitId}' has no mounted grid to update.");
+            }
+
+            if (change.Orientation == DockOrientation.Horizontal)
+            {
+                if (grid.ColumnDefinitions.Count < 2)
+                    throw new InvalidOperationException(
+                        $"Split '{change.SplitId}' is not a horizontal grid.");
+
+                grid.ColumnDefinitions[0].Width =
+                    new GridLength(change.FirstWeight, GridUnitType.Star);
+                grid.ColumnDefinitions[1].Width =
+                    new GridLength(change.SecondWeight, GridUnitType.Star);
+            }
+            else
+            {
+                if (grid.RowDefinitions.Count < 2)
+                    throw new InvalidOperationException(
+                        $"Split '{change.SplitId}' is not a vertical grid.");
+
+                grid.RowDefinitions[0].Height =
+                    new GridLength(change.FirstWeight, GridUnitType.Star);
+                grid.RowDefinitions[1].Height =
+                    new GridLength(change.SecondWeight, GridUnitType.Star);
+            }
+
+            var splitter = grid.Children.OfType<DockSplitterThumb>().FirstOrDefault();
+            if (splitter is null)
+            {
+                throw new InvalidOperationException(
+                    $"Split '{change.SplitId}' has no mounted splitter.");
+            }
+
+            splitter.UpdateModelWeights(change.FirstWeight, change.SecondWeight);
+        }
+
+        foreach (var slot in _mountedTokenSlots)
+            slot.Value = token;
     }
 
     private Control BuildNode(
@@ -469,7 +595,7 @@ public sealed class DockWorkspaceProjector : IDisposable
 
         if (_hostId.IsMain)
         {
-            var floatItem = new MenuItem { Header = "Float Panel" };
+            var floatItem = new MenuItem { Header = NovaStrings.Get("dock.menu.float") };
             floatItem.Click += (_, _) =>
             {
                 if (_disposed)
@@ -484,10 +610,10 @@ public sealed class DockWorkspaceProjector : IDisposable
             menu.Items.Add(floatItem);
         }
 
-        var hideItem = new MenuItem { Header = "Hide Panel" };
+        var hideItem = new MenuItem { Header = NovaStrings.Get("dock.menu.hide") };
         hideItem.Click += (_, _) => RequestPanelAction(instance, DockPanelAction.Hide, slot);
 
-        var closeItem = new MenuItem { Header = "Close Panel" };
+        var closeItem = new MenuItem { Header = NovaStrings.Get("dock.menu.close") };
         closeItem.Click += (_, _) => RequestPanelAction(instance, DockPanelAction.Close, slot);
 
         menu.Items.Add(hideItem);
@@ -725,7 +851,7 @@ public sealed class DockWorkspaceProjector : IDisposable
         return new TextBlock
         {
             Name = "DockPanelFailure",
-            Text = $"{instance}\nPanel view failed: {failure}",
+            Text = $"{instance}\n{NovaStrings.Format("dock.panel.failure", failure)}",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(12),
         };
@@ -736,7 +862,7 @@ public sealed class DockWorkspaceProjector : IDisposable
         return new TextBlock
         {
             Name = "DockPanelUnavailable",
-            Text = $"{instance}\nThis panel is not available in this build.",
+            Text = $"{instance}\n{NovaStrings.Get("dock.panel.unavailable")}",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(12),
         };
@@ -747,10 +873,10 @@ public sealed class DockWorkspaceProjector : IDisposable
         return new TextBlock
         {
             Name = "DockProjectionDegraded",
-            Text = "Dock projection degraded\n"
-                   + $"Committed digest: {digest}\n"
-                   + $"{failure ?? "Visual application failed."}\n"
-                   + "Call Retry() to rebuild from the committed layout.",
+            Text = NovaStrings.Get("dock.projection.degraded") + "\n"
+                   + NovaStrings.Format("dock.projection.digest", digest) + "\n"
+                   + (failure ?? NovaStrings.Get("dock.projection.failed-default")) + "\n"
+                   + NovaStrings.Get("dock.projection.retry-hint"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(24),
         };

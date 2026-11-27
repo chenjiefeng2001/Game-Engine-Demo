@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Nova.UI.Core.Docking;
+using Nova.UI.Core.Localization;
 
 namespace Nova.UI.Avalonia.Docking;
 
@@ -188,7 +189,7 @@ public sealed class DockPanelViewRegistry : IDisposable
         return new TextBlock
         {
             Name = "DockPanelFailure",
-            Text = $"{instance}\nPanel view failed: {failure}",
+            Text = $"{instance}\n{NovaStrings.Format("dock.panel.failure", failure)}",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(12),
         };
@@ -199,7 +200,7 @@ public sealed class DockPanelViewRegistry : IDisposable
         return new TextBlock
         {
             Name = "DockPanelUnavailable",
-            Text = $"{instance}\nThis panel is not available in this build.",
+            Text = $"{instance}\n{NovaStrings.Get("dock.panel.unavailable")}",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(12),
         };

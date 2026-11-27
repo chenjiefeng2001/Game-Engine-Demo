@@ -1,31 +1,294 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:nova="using:Nova.UI.Controls"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:icons="using:Nova.UI.Avalonia.Icons"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
              x:Class="Nova.Editor.Views.Docking.HierarchyPanelView"
-             x:CompileBindings="False">
-  <Border Classes="nova-panel" Padding="6">
+             x:CompileBindings="True"
+             x:DataType="vm:HierarchyPanelViewModel">
+  <Border Classes="nova-panel" Padding="0">
     <DockPanel>
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="2,0,2,6">
-        <TextBlock Text="Hierarchy" Classes="nova-section-title" />
-        <TextBlock Grid.Column="1" x:Name="HierarchyCountInline" Classes="nova-muted" FontSize="11" />
-      </Grid>
-      <nova:NovaTreeView x:Name="HierarchyTree"
-                         ItemsSource="{Binding Roots}"
-                         SelectedItem="{Binding SelectedNode, Mode=TwoWay}">
-        <nova:NovaTreeView.ItemTemplate>
-          <TreeDataTemplate ItemsSource="{Binding Children}">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <Border Background="{DynamicResource Nova.Brush.color.bg.elevated}"
-                      CornerRadius="3" Width="18" Height="18">
-                <TextBlock Text="{Binding TypeGlyph}" FontSize="10"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Border>
-              <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding Type}" Classes="nova-muted" VerticalAlignment="Center" />
-            </StackPanel>
-          </TreeDataTemplate>
-        </nova:NovaTreeView.ItemTemplate>
-      </nova:NovaTreeView>
+      <!-- Header + search: one row of chrome, then the context search box. The
+           row count lives in the status footer, not as a duplicate subheader. -->
+      <nova:NovaGrid DockPanel.Dock="Top"
+                     RowDefinitions="Auto,Auto"
+                     RowSpacing="{DynamicResource Nova.Number.spacing.sm}"
+                     Margin="8,8,8,6">
+        <TextBlock Grid.Row="0"
+                   x:Name="HierarchyTitleText"
+                   Text="{loc:Text panel.hierarchy.title}"
+                   Classes="nova-section-title" />
+        <nova:NovaGrid Grid.Row="1" ColumnDefinitions="*,Auto,Auto"
+                       ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}">
+          <nova:NovaTextField x:Name="HierarchySearchBox"
+                              Watermark="{loc:Text hierarchy.search.watermark}"
+                              Text="{Binding SearchText, Mode=TwoWay}" />
+          <Button Grid.Column="1"
+                  x:Name="PrefabButton"
+                  Classes="nova-subtle"
+                  ToolTip.Tip="{loc:Text prefab.title}"
+                  AutomationProperties.Name="{loc:Text prefab.title}">
+            <icons:NovaPathIcon Kind="Entity" Width="16" Height="16" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight">
+                <StackPanel Width="240" Spacing="6">
+                  <TextBlock Text="{loc:Text prefab.create}"
+                             Classes="nova-section-title" />
+                  <nova:NovaTextField Text="{Binding PrefabName, Mode=TwoWay}"
+                                      Watermark="{loc:Text prefab.name.watermark}" />
+                  <Button x:Name="CreatePrefabButton"
+                          Classes="nova-subtle"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Center"
+                          Content="{loc:Text prefab.create.from-selection}"
+                          IsEnabled="{Binding CanCreatePrefab}"
+                          Click="OnCreatePrefabClick" />
+                  <nova:NovaDivider />
+                  <TextBlock Text="{loc:Text prefab.instantiate}"
+                             Classes="nova-section-title" />
+                  <TextBlock Text="{loc:Text prefab.empty}"
+                             Classes="nova-muted"
+                             IsVisible="{Binding !HasPrefabs}" />
+                  <ItemsControl ItemsSource="{Binding Prefabs}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PrefabEntryViewModel">
+                        <Button Classes="nova-subtle"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                IsEnabled="{Binding CanInstantiate}"
+                                Click="OnInstantiatePrefabClick"
+                                ToolTip.Tip="{Binding RelativePath}">
+                          <TextBlock Text="{Binding Name}" />
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <nova:NovaDivider />
+                  <TextBlock Text="{Binding PrefabConflictSummary}"
+                             Classes="nova-section-title" />
+                  <Button x:Name="NextPrefabConflictButton"
+                          Classes="nova-subtle"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Center"
+                          Content="{loc:Text prefab.conflicts.next}"
+                          IsEnabled="{Binding HasPrefabConflicts}"
+                          Click="OnNextPrefabConflictClick" />
+                  <Button x:Name="RevertAllPrefabConflictsButton"
+                          Classes="nova-subtle"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Center"
+                          Content="{loc:Text prefab.conflicts.revert-all}"
+                          IsEnabled="{Binding HasPrefabConflicts}"
+                          Click="OnRevertAllPrefabConflictsClick" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Grid.Column="2"
+                  x:Name="AddEntityButton"
+                  Classes="nova-subtle"
+                  ToolTip.Tip="{loc:Text hierarchy.add.tooltip}"
+                  Click="OnAddEntityClick">
+            <icons:NovaPathIcon Kind="Plus" Width="16" Height="16" />
+          </Button>
+        </nova:NovaGrid>
+      </nova:NovaGrid>
+
+      <!-- Footer: visible / total / selected. -->
+      <Border DockPanel.Dock="Bottom" Classes="nova-status" Padding="8,0">
+        <TextBlock x:Name="HierarchyFooterText"
+                   Text="{Binding FooterText}"
+                   Classes="nova-muted" />
+      </Border>
+
+      <ListBox x:Name="HierarchyTree"
+               Classes="nova-outliner"
+               ItemsSource="{Binding Rows}"
+               SelectionMode="Multiple"
+               SelectionChanged="OnSelectionChanged"
+               KeyDown="OnTreeKeyDown"
+               PointerPressed="OnTreePointerPressed"
+               PointerMoved="OnTreePointerMoved"
+               PointerReleased="OnTreePointerReleased">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem" x:DataType="vm:HierarchyRowViewModel">
+            <Setter Property="MinHeight" Value="{DynamicResource Nova.Number.size.outliner.row}" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
+            <Setter Property="AutomationProperties.AutomationId" Value="{Binding Id}" />
+          </Style>
+
+          <!-- Eye / lock stay hidden until the row is hovered, unless the state
+               is non-default (hidden or locked) where they stay visible. -->
+          <Style Selector="Button.nova-affordance">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+          </Style>
+          <Style Selector="ListBoxItem:pointerover Button.nova-affordance">
+            <Setter Property="Opacity" Value="1" />
+          </Style>
+          <Style Selector="ListBoxItem:selected Button.nova-affordance">
+            <Setter Property="Opacity" Value="1" />
+          </Style>
+          <Style Selector="Button.nova-affordance:pointerover">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.bg.hover}" />
+          </Style>
+          <Style Selector="Button.nova-affordance.active">
+            <Setter Property="Opacity" Value="1" />
+          </Style>
+
+          <!-- Selected-row contrast: the muted type column keeps secondary text
+               weight instead of dropping to the disabled-looking muted tone. -->
+          <Style Selector="ListBoxItem:selected TextBlock.nova-muted">
+            <Setter Property="Foreground"
+                    Value="{DynamicResource Nova.Brush.color.fg.secondary}" />
+          </Style>
+
+          <Style Selector="Button.nova-expander">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource Nova.Brush.color.fg.muted}" />
+          </Style>
+        </ListBox.Styles>
+
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate>
+            <VirtualizingStackPanel />
+          </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:HierarchyRowViewModel">
+            <nova:NovaGrid Height="{DynamicResource Nova.Number.size.outliner.row}"
+                           ColumnDefinitions="24,24,*,92"
+                           ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}"
+                           Background="Transparent"
+                  AutomationProperties.Name="{Binding AutomationName}"
+                  AutomationProperties.AutomationId="{Binding Id}">
+              <!-- Zebra stripe + drop feedback (all hit-test transparent). -->
+              <Border Grid.ColumnSpan="4"
+                      IsVisible="{Binding IsOdd}"
+                      Background="{DynamicResource Nova.Brush.color.bg.hover}"
+                      Opacity="0.35"
+                      IsHitTestVisible="False" />
+              <Border Grid.ColumnSpan="4" Height="2" VerticalAlignment="Top"
+                      Background="{DynamicResource Nova.Brush.color.accent}"
+                      IsVisible="{Binding IsDropBefore}" IsHitTestVisible="False" />
+              <Border Grid.ColumnSpan="4" Height="2" VerticalAlignment="Bottom"
+                      Background="{DynamicResource Nova.Brush.color.accent}"
+                      IsVisible="{Binding IsDropAfter}" IsHitTestVisible="False" />
+              <Border Grid.ColumnSpan="4" BorderThickness="1"
+                      BorderBrush="{DynamicResource Nova.Brush.color.accent}"
+                      IsVisible="{Binding IsDropInside}" IsHitTestVisible="False" />
+
+              <!-- Player marker: a red edge line keeps the controlled entity
+                   identifiable without tinting the whole row. -->
+              <Border Grid.Column="0" Grid.ColumnSpan="4"
+                      Width="2" HorizontalAlignment="Left"
+                      Background="{DynamicResource Nova.Brush.color.danger}"
+                      IsVisible="{Binding IsPlayer}" IsHitTestVisible="False" />
+
+              <!-- Eye / lock -->
+              <Button Grid.Column="0"
+                      Classes="nova-affordance"
+                      Classes.active="{Binding !IsVisible}"
+                      Tag="{Binding}"
+                      ToolTip.Tip="{Binding EyeToolTip}"
+                      AutomationProperties.Name="{Binding EyeToolTip}"
+                      Click="OnToggleVisibilityClick">
+                <icons:NovaPathIcon Kind="{Binding EyeIcon}" Width="14" Height="14" />
+              </Button>
+              <Button Grid.Column="1"
+                      Classes="nova-affordance"
+                      Classes.active="{Binding IsLocked}"
+                      Tag="{Binding}"
+                      ToolTip.Tip="{Binding LockToolTip}"
+                      AutomationProperties.Name="{Binding LockToolTip}"
+                      Click="OnToggleLockClick">
+                <icons:NovaPathIcon Kind="{Binding LockIcon}" Width="14" Height="14" />
+              </Button>
+
+              <!-- Indent guides + expander + semantic glyph + name -->
+              <nova:NovaGrid Grid.Column="2" ColumnDefinitions="Auto,Auto,Auto,*"
+                             ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+                <ItemsControl Grid.Column="0"
+                              ItemsSource="{Binding Guides}"
+                              IsHitTestVisible="False">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Width="12"
+                              BorderThickness="1,0,0,0"
+                              BorderBrush="{DynamicResource Nova.Brush.color.border}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Button Grid.Column="1"
+                        Classes="nova-expander"
+                        Tag="{Binding}"
+                        IsVisible="{Binding HasChildren}"
+                        ToolTip.Tip="{Binding ExpandToolTip}"
+                        AutomationProperties.Name="{Binding ExpandToolTip}"
+                        Click="OnExpandClick">
+                  <icons:NovaPathIcon Kind="{Binding ExpandIcon}" Width="12" Height="12" />
+                </Button>
+
+                <Border Grid.Column="2"
+                        Width="16" Height="16"
+                        VerticalAlignment="Center"
+                        Background="Transparent">
+                  <icons:NovaPathIcon Kind="{Binding TypeIcon}"
+                                     Width="14" Height="14" />
+                </Border>
+
+                <TextBlock Grid.Column="3"
+                           Text="{Binding Name}"
+                           IsVisible="{Binding IsNotEditing}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Opacity="{Binding RowOpacity}"
+                           ToolTip.Tip="{loc:Text hierarchy.rename.hint}" />
+                <TextBox Grid.Column="3"
+                         Text="{Binding EditName, Mode=TwoWay}"
+                         IsVisible="{Binding IsEditing}"
+                         VerticalAlignment="Center"
+                         Padding="2,0"
+                         KeyDown="OnRenameKeyDown"
+                         LostFocus="OnRenameLostFocus" />
+              </nova:NovaGrid>
+
+              <!-- Type / layer helper column -->
+              <TextBlock Grid.Column="3"
+                         Text="{Binding Type}"
+                         Classes="nova-muted"
+                         VerticalAlignment="Center"
+                         TextAlignment="Right"
+                         Margin="0,0,4,0"
+                         TextTrimming="CharacterEllipsis"
+                         IsHitTestVisible="False" />
+            </nova:NovaGrid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
     </DockPanel>
   </Border>
 </UserControl>

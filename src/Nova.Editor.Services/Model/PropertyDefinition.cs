@@ -59,7 +59,13 @@ public sealed record PropertyDefinition(
                 }
             case PropertyEditorKind.Text:
                 {
-                    var text = input?.ToString() ?? string.Empty;
+                    if (input is null)
+                    {
+                        error = $"'{Label}' requires a value.";
+                        return false;
+                    }
+
+                    var text = input.ToString() ?? string.Empty;
                     if (text.Length > 512)
                     {
                         error = $"'{Label}' is limited to 512 characters.";

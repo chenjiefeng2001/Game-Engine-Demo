@@ -1,45 +1,265 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:nova="using:Nova.UI.Controls"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:icons="using:Nova.UI.Avalonia.Icons"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
              x:Class="Nova.Editor.Views.Docking.InspectorPanelView"
-             x:CompileBindings="False">
-  <Border Classes="nova-panel" Padding="8">
+             x:CompileBindings="True"
+             x:DataType="vm:EditorShellViewModel">
+  <Border Classes="nova-panel" Padding="0">
     <DockPanel>
-      <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="2,0,2,8">
-        <TextBlock x:Name="InspectorHeaderText" Text="Inspector" Classes="nova-title" />
-        <TextBlock x:Name="InspectorTypeText" Text="" Classes="nova-secondary" FontSize="11" />
-        <nova:NovaDivider Margin="0,6,0,0" />
-      </StackPanel>
+      <!-- Entity header: active toggle + name, then type + layer chip. -->
+      <Border DockPanel.Dock="Top" Padding="10,8">
+        <nova:NovaGrid RowDefinitions="Auto,Auto"
+                       ColumnDefinitions="Auto,*,Auto"
+                       ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}"
+                       RowSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+          <CheckBox Grid.Row="0" Grid.Column="0"
+                    x:Name="InspectorActiveToggle"
+                    IsVisible="{Binding HasEntityHeader}"
+                    IsChecked="{Binding ActiveRow.BoolValue, Mode=TwoWay}"
+                    VerticalAlignment="Center"
+                    ToolTip.Tip="{loc:Text inspector.enabled}" />
+          <TextBlock Grid.Row="0" Grid.Column="1"
+                     x:Name="InspectorHeaderText"
+                     Text="{Binding InspectorTitle}"
+                     Classes="nova-title"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
+          <Border Grid.Row="0" Grid.Column="2"
+                  IsVisible="{Binding HasLayer}"
+                  CornerRadius="3"
+                  Padding="6,1"
+                  Background="{DynamicResource Nova.Brush.color.bg.elevated}">
+            <TextBlock Text="{Binding LayerRow.ChoiceValue}"
+                       Classes="nova-muted"
+                       AutomationProperties.Name="{loc:Text inspector.entity.layer}" />
+          </Border>
+          <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                     x:Name="InspectorTypeText"
+                     Text="{Binding InspectorSubtitle}"
+                     Classes="nova-secondary" />
+        </nova:NovaGrid>
+      </Border>
 
-      <nova:NovaScrollArea>
-        <ItemsControl ItemsSource="{Binding Properties}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate>
-              <nova:NovaPropertyRow Label="{Binding Label}" Description="{Binding Description}">
-                <nova:NovaPropertyRow.Value>
-                  <Grid>
-                    <nova:NovaNumberField IsVisible="{Binding IsNumber}"
-                                          Value="{Binding NumberValue, Mode=TwoWay}"
-                                          Minimum="{Binding Minimum}"
-                                          Maximum="{Binding Maximum}"
-                                          Step="{Binding Step}"
-                                          Format="{Binding Format}" />
-                    <nova:NovaTextField IsVisible="{Binding IsText}"
-                                        Text="{Binding TextValue, Mode=OneWay}"
-                                        TextCommitted="OnTextCommitted"
-                                        Watermark="value" />
-                    <CheckBox IsVisible="{Binding IsBool}"
-                              IsChecked="{Binding BoolValue, Mode=TwoWay}"
-                              Content="Enabled" />
-                    <nova:NovaSelect IsVisible="{Binding IsChoice}"
-                                     ItemsSource="{Binding Options}"
-                                     SelectedItem="{Binding ChoiceValue, Mode=TwoWay}" />
+      <nova:NovaDivider DockPanel.Dock="Top" />
+
+      <!-- EC-04 isolation: authoring is locked while the runtime is active. -->
+      <Border DockPanel.Dock="Top"
+              IsVisible="{Binding IsRuntimeActive}"
+              Background="{DynamicResource Nova.Brush.color.bg.elevated}"
+              BorderBrush="{DynamicResource Nova.Brush.color.border}"
+              BorderThickness="0,0,0,1"
+              Padding="10,6"
+              ToolTip.Tip="{Binding RuntimeEditReason}">
+        <TextBlock Text="{Binding RuntimeEditBanner}"
+                   Classes="nova-muted"
+                   TextTrimming="CharacterEllipsis" />
+      </Border>
+
+      <nova:NovaScrollArea IsEnabled="{Binding CanEditScene}">
+        <StackPanel Spacing="8" Margin="8">
+          <!-- EC-03 prefab instance banner: source, override count and the
+               three real prefab actions. Hidden for local nodes. -->
+          <Border IsVisible="{Binding IsPrefabInstance}"
+                  Background="{DynamicResource Nova.Brush.color.bg.elevated}"
+                  BorderBrush="{DynamicResource Nova.Brush.color.border}"
+                  BorderThickness="1"
+                  CornerRadius="4"
+                  Padding="8">
+            <StackPanel Spacing="6">
+              <TextBlock x:Name="PrefabBannerTitle"
+                         Text="{Binding PrefabLabel}"
+                         FontWeight="SemiBold"
+                         TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding PrefabOverrideSummary}"
+                         Classes="nova-muted" />
+              <TextBlock x:Name="PrefabConflictText"
+                         Text="{Binding PrefabConflictText}"
+                         Classes="nova-muted"
+                         TextWrapping="Wrap"
+                         IsVisible="{Binding HasPrefabConflict}" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button x:Name="ApplyPrefabButton"
+                        Classes="nova-subtle"
+                        Content="{loc:Text prefab.apply}"
+                        Click="OnApplyPrefabClick" />
+                <Button x:Name="RevertPrefabButton"
+                        Classes="nova-subtle"
+                        Content="{loc:Text prefab.revert}"
+                        Click="OnRevertPrefabClick" />
+                <Button x:Name="UnpackPrefabButton"
+                        Classes="nova-subtle"
+                        Content="{loc:Text prefab.unpack}"
+                        Click="OnUnpackPrefabClick" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <ItemsControl ItemsSource="{Binding Components}"
+                        Grid.IsSharedSizeScope="True">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:InspectorComponentViewModel">
+                <Border Background="{DynamicResource Nova.Brush.color.bg.elevated}"
+                        BorderBrush="{DynamicResource Nova.Brush.color.border}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Margin="0,0,0,8">
+                  <Grid RowDefinitions="Auto,Auto">
+                    <!-- Card header: chevron / icon / name / Reset / More. -->
+                    <nova:NovaGrid Grid.Row="0"
+                                   ColumnDefinitions="16,18,*,Auto,Auto"
+                                   ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                                   Height="32"
+                                   Margin="6,0">
+                      <Button Grid.Column="0"
+                              Classes="nova-subtle"
+                              Width="16" Height="16"
+                              Padding="0"
+                              Background="Transparent"
+                              VerticalAlignment="Center"
+                              ToolTip.Tip="{loc:Text inspector.component.collapse}"
+                              Click="OnToggleComponentClick">
+                        <icons:NovaPathIcon Kind="{Binding CollapseIcon}" Width="12" Height="12" />
+                      </Button>
+                      <icons:NovaPathIcon Grid.Column="1"
+                                          Kind="{Binding Icon}"
+                                          Width="16" Height="16"
+                                          VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2"
+                                 Text="{Binding Title}"
+                                 FontWeight="SemiBold"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" />
+                      <Button Grid.Column="3"
+                              Classes="nova-subtle"
+                              Width="24" Height="24"
+                              Padding="0"
+                              VerticalAlignment="Center"
+                              ToolTip.Tip="{loc:Text inspector.component.reset.tip}"
+                              AutomationProperties.Name="{loc:Text inspector.component.reset}"
+                              Click="OnResetComponentClick">
+                        <icons:NovaPathIcon Kind="Rotate" Width="12" Height="12" />
+                      </Button>
+                      <Button Grid.Column="4"
+                              Classes="nova-subtle"
+                              Width="24" Height="24"
+                              Padding="0"
+                              VerticalAlignment="Center"
+                              IsVisible="{Binding CanRemove}"
+                              IsEnabled="{Binding CanRemove}"
+                              Command="{Binding RemoveCommand}"
+                              ToolTip.Tip="{loc:Text inspector.component.remove}"
+                              AutomationProperties.Name="{loc:Text inspector.component.remove}">
+                        <icons:NovaPathIcon Kind="Close" Width="12" Height="12" />
+                      </Button>
+                    </nova:NovaGrid>
+
+                    <ItemsControl Grid.Row="1"
+                                  Margin="8,0,8,6"
+                                  ItemsSource="{Binding Rows}"
+                                  IsVisible="{Binding IsExpanded}">
+                      <ItemsControl.DataTemplates>
+                        <DataTemplate x:DataType="vm:Vector3RowViewModel">
+                          <nova:NovaPropertyRow Label="{Binding Label}"
+                                                LabelWidth="96"
+                                                Margin="0,2,0,2">
+                            <nova:NovaPropertyRow.Value>
+                              <nova:NovaVector3Field X="{Binding X, Mode=TwoWay}"
+                                                     Y="{Binding Y, Mode=TwoWay}"
+                                                     Z="{Binding Z, Mode=TwoWay}"
+                                                     IsZVisible="{Binding HasZ}"
+                                                     Minimum="{Binding Minimum}"
+                                                     Maximum="{Binding Maximum}"
+                                                     Step="{Binding Step}"
+                                                     Format="{Binding Format}"
+                                                     AxisLabel="{Binding Label}" />
+                            </nova:NovaPropertyRow.Value>
+                          </nova:NovaPropertyRow>
+                        </DataTemplate>
+                        <DataTemplate x:DataType="vm:PropertyRowViewModel">
+                          <nova:NovaPropertyRow Label="{Binding Label}" Description="{Binding Description}" LabelWidth="96">
+                            <nova:NovaPropertyRow.Value>
+                              <Grid>
+                                <nova:NovaNumberField IsVisible="{Binding IsNumber}"
+                                                      Value="{Binding NumberValue, Mode=TwoWay}"
+                                                      Minimum="{Binding Minimum}"
+                                                      Maximum="{Binding Maximum}"
+                                                      Step="{Binding Step}"
+                                                      Format="{Binding Format}"
+                                                      ToolTip.Tip="{Binding RangeTip}" />
+                                <nova:NovaTextField IsVisible="{Binding IsText}"
+                                                    Text="{Binding TextValue, Mode=OneWay}"
+                                                    TextCommitted="OnTextCommitted"
+                                                    Watermark="{loc:Text inspector.text-watermark}"
+                                                    DragDrop.AllowDrop="True"
+                                                    DragDrop.DragOver="OnTextDragOver"
+                                                    DragDrop.Drop="OnTextDrop" />
+                                <CheckBox IsVisible="{Binding IsBool}"
+                                          IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                          Content="{loc:Text inspector.enabled}" />
+                                <nova:NovaSelect IsVisible="{Binding IsChoice}"
+                                                 ItemsSource="{Binding Options}"
+                                                 SelectedItem="{Binding ChoiceValue, Mode=TwoWay}" />
+                              </Grid>
+                            </nova:NovaPropertyRow.Value>
+                          </nova:NovaPropertyRow>
+                        </DataTemplate>
+                      </ItemsControl.DataTemplates>
+                    </ItemsControl>
                   </Grid>
-                </nova:NovaPropertyRow.Value>
-              </nova:NovaPropertyRow>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <Button x:Name="AddComponentButton"
+                  Classes="nova-subtle"
+                  HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center"
+                  IsEnabled="{Binding CanAddComponent}"
+                  Content="{loc:Text inspector.add-component}"
+                  ToolTip.Tip="{Binding ComponentEditingReason}"
+                  ToolTip.ShowOnDisabled="True"
+                  AutomationProperties.Name="{loc:Text inspector.add-component}">
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedLeft">
+                <StackPanel Width="240" Spacing="4">
+                  <TextBlock Text="{loc:Text inspector.add-component}"
+                             Classes="nova-muted" />
+                  <TextBlock Text="{loc:Text inspector.add-component.empty}"
+                             Classes="nova-muted"
+                             IsVisible="{Binding !HasAddableComponents}" />
+                  <ItemsControl ItemsSource="{Binding AddableComponents}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:AddComponentEntryViewModel">
+                        <Button Classes="nova-subtle"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                IsEnabled="{Binding IsEnabled}"
+                                Click="OnAddComponentClick"
+                                ToolTip.Tip="{Binding Reason}"
+                                AutomationProperties.Name="{Binding DisplayName}">
+                          <nova:NovaGrid ColumnDefinitions="*,Auto"
+                                         ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}">
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding DisplayName}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Category}"
+                                       Classes="nova-muted"
+                                       VerticalAlignment="Center" />
+                          </nova:NovaGrid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
       </nova:NovaScrollArea>
     </DockPanel>
   </Border>

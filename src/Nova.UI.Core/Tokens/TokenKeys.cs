@@ -26,6 +26,12 @@ public static class TokenKeys
     public const string Focus = "color.focus";
     public const string Overlay = "color.overlay";
 
+    /// <summary>Foreground for text painted on <see cref="Accent"/> fills.</summary>
+    public const string OnAccent = "color.on-accent";
+
+    /// <summary>Foreground for text painted on <see cref="Danger"/> fills.</summary>
+    public const string OnDanger = "color.on-danger";
+
     public const string FontUi = "font.family.ui";
     public const string FontMono = "font.family.mono";
     public const string FontSizeXs = "font.size.xs";
@@ -56,6 +62,12 @@ public static class TokenKeys
     public const string PanelMinWidth = "size.panel.min-width";
     public const string PanelMinHeight = "size.panel.min-height";
 
+    /// <summary>Keyboard focus ring width. A non-text indicator, so it must be visible.</summary>
+    public const string FocusRingThickness = "size.focus-ring";
+
+    /// <summary>Fixed outliner row height (DIP); keeps scrolling and hit areas stable.</summary>
+    public const string OutlinerRowHeight = "size.outliner.row";
+
     public const string DurationFast = "duration.fast";
     public const string DurationNormal = "duration.normal";
 
@@ -65,13 +77,14 @@ public static class TokenKeys
         BackgroundHover, BackgroundSelected,
         ForegroundPrimary, ForegroundSecondary, ForegroundMuted,
         Accent, AccentHover, AccentPressed, Border, BorderStrong,
-        Danger, Warning, Success, Focus, Overlay,
+        Danger, Warning, Success, Focus, Overlay, OnAccent, OnDanger,
         FontUi, FontMono, FontSizeXs, FontSizeSm, FontSizeMd, FontSizeLg, FontSizeXl,
         FontWeightRegular, FontWeightSemiBold,
         SpacingXxs, SpacingXs, SpacingSm, SpacingMd, SpacingLg, SpacingXl,
         RadiusSm, RadiusMd, RadiusLg,
         ControlHeightSm, ControlHeight, ControlHeightLg, IconSize,
-        PanelHeaderHeight, SplitterSize, PanelMinWidth, PanelMinHeight,
+        PanelHeaderHeight, SplitterSize, PanelMinWidth, PanelMinHeight, FocusRingThickness,
+        OutlinerRowHeight,
         DurationFast, DurationNormal,
     ];
 }

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Nova.UI.Core.Docking;
+using Nova.UI.Core.Localization;
 
 namespace Nova.UI.Avalonia.Docking;
 
@@ -105,7 +106,7 @@ public sealed class DockProjectorRootHost
             return result.Status == DockApplyStatus.Degraded
                 ? DockHostResult.Fail(
                     DockHostError.ProjectionFailed,
-                    result.Diagnostic ?? "Dock projection degraded.")
+                    result.Diagnostic ?? NovaStrings.Get("dock.projection.degraded-diagnostic"))
                 : DockHostResult.Ok(result.Diagnostic ?? string.Empty);
         }
         catch (Exception ex)

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Nova.UI.Core.Docking;
 
 namespace Nova.UI.Avalonia.Docking;
@@ -61,6 +62,10 @@ public sealed class AvaloniaFloatWindow : IDockFloatWindow
     private bool _suppressBounds;
     private bool _closeApproved;
     private bool _disposed;
+    private bool _requestedMaximized;
+    private DockBounds? _lastNormalBounds;
+    private double _lastNormalScaling;
+    private bool _restorePending;
 
     public AvaloniaFloatWindow(Window? owner, string title)
     {
@@ -97,12 +102,51 @@ public sealed class AvaloniaFloatWindow : IDockFloatWindow
 
     /// <summary>
     /// Avalonia updates <see cref="Window.WindowState"/> after the platform has
-    /// already moved and resized the window. The intermediate position event
-    /// must still be classified as maximized, otherwise it would overwrite the
-    /// normal restore bounds with the maximized geometry.
+    /// already moved and resized the window, and Win32 clears the zoom style
+    /// before it applies the restored geometry. The platform state, the last
+    /// explicit request and the real client area are combined so intermediate
+    /// position events never overwrite the normal restore bounds with the
+    /// maximized frame nor keep a restored window classified as maximized.
     /// </summary>
     public bool IsMaximized
-        => _window.WindowState == WindowState.Maximized || IsPlatformZoomed();
+    {
+        get
+        {
+            if (_window.WindowState == WindowState.Maximized || IsPlatformZoomed())
+                return true;
+            // Win32 clears the zoom style before it applies the restored
+            // geometry, so the first bounds event after an external restore can
+            // report "normal" while the client area is still the maximized one.
+            // Conversely, a maximize request updates the position before the
+            // size grows. While the last explicit request was maximized, keep
+            // classifying work-area-sized frames as maximized; the flag clears
+            // once the platform applies a genuinely smaller frame.
+            return _requestedMaximized && CoversWorkArea();
+        }
+    }
+
+    private bool CoversWorkArea()
+    {
+        try
+        {
+            var screens = _window.Screens;
+            if (screens is null)
+                return false;
+            var client = _window.ClientSize;
+            foreach (var screen in screens.All)
+            {
+                var scaling = screen.Scaling > 0d ? screen.Scaling : 1d;
+                if (client.Width >= screen.WorkingArea.Width / scaling - 48d &&
+                    client.Height >= screen.WorkingArea.Height / scaling - 48d)
+                    return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public DockBounds Bounds => CaptureBounds();
 
@@ -185,6 +229,11 @@ public sealed class AvaloniaFloatWindow : IDockFloatWindow
 
     private void ApplyBoundsCore(DockBounds bounds, bool maximized, double screenScaling = 0d)
     {
+        // Remember the geometry the model considers normal. It is the only
+        // reliable source when Win32 clears the zoom style but leaves the
+        // maximized frame behind (see OnBoundsChanged).
+        _lastNormalBounds = bounds;
+        _lastNormalScaling = screenScaling;
         _suppressBounds = true;
         try
         {
@@ -197,6 +246,8 @@ public sealed class AvaloniaFloatWindow : IDockFloatWindow
         {
             _suppressBounds = false;
         }
+        _requestedMaximized = maximized;
+        _restorePending = false;
     }
 
     private DockBounds CaptureBounds()
@@ -288,6 +339,41 @@ public sealed class AvaloniaFloatWindow : IDockFloatWindow
         if (_disposed || _suppressBounds || !_window.IsVisible)
             return;
 
+        if (_window.WindowState == WindowState.Maximized || IsPlatformZoomed())
+        {
+            _requestedMaximized = true;
+        }
+        else if (_requestedMaximized && !CoversWorkArea())
+        {
+            // The platform has applied a genuinely smaller frame: this is the
+            // settled normal geometry after an external restore.
+            _requestedMaximized = false;
+            _restorePending = false;
+        }
+        else if (_requestedMaximized && _lastNormalBounds is { } normal &&
+                 !_restorePending && !IsPlatformZoomed())
+        {
+            // Win32 can clear the zoom style while leaving the maximized frame
+            // in place (an external restore that arrives before the platform
+            // applies the normal rectangle). In that state the window looks
+            // normal to Win32 but still covers the work area, so it would keep
+            // being classified — and persisted — as maximized forever. Drive
+            // it to the model's normal geometry once; the resulting bounds
+            // event is the settled restore the host needs to observe.
+            _restorePending = true;
+            var restore = normal;
+            var scaling = _lastNormalScaling;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || !_restorePending)
+                    return;
+                _restorePending = false;
+                if (_window.WindowState == WindowState.Maximized || IsPlatformZoomed())
+                    return;
+                ApplyBoundsCore(restore, maximized: false, scaling);
+                BoundsChanged?.Invoke(this, EventArgs.Empty);
+            }, DispatcherPriority.Background);
+        }
         BoundsChanged?.Invoke(this, EventArgs.Empty);
     }
 

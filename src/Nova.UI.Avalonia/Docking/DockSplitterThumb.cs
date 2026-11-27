@@ -40,8 +40,8 @@ public sealed class DockSplitterThumb : Thumb
 
     private readonly Grid _grid;
     private readonly DockOrientation _orientation;
-    private readonly double _modelFirstWeight;
-    private readonly double _modelSecondWeight;
+    private double _modelFirstWeight;
+    private double _modelSecondWeight;
     private double _totalPixels;
     private double _firstPixels;
     private bool _dragging;
@@ -102,6 +102,32 @@ public sealed class DockSplitterThumb : Thumb
     public DockNodeId SplitId { get; }
 
     public bool IsDragging => _dragging;
+
+    /// <summary>Currently committed first weight of this split.</summary>
+    public double ModelFirstWeight => _modelFirstWeight;
+
+    /// <summary>Currently committed second weight of this split.</summary>
+    public double ModelSecondWeight => _modelSecondWeight;
+
+    /// <summary>
+    /// Rebinds the thumbnail to new committed weights without rebuilding the
+    /// grid. Used when a split-weight-only commit is absorbed in place; an
+    /// in-flight preview is rolled back first so the model stays authoritative.
+    /// </summary>
+    public void UpdateModelWeights(double firstWeight, double secondWeight)
+    {
+        if (!double.IsFinite(firstWeight) || !double.IsFinite(secondWeight)
+            || firstWeight <= 0 || secondWeight <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(firstWeight));
+        }
+
+        if (_dragging)
+            CancelDrag();
+
+        _modelFirstWeight = firstWeight;
+        _modelSecondWeight = secondWeight;
+    }
 
     public event EventHandler<DockSplitCommitEventArgs>? CommitRequested;
 
