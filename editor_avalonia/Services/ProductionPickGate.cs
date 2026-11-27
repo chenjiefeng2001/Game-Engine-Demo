@@ -258,14 +258,14 @@ public static class ProductionPickGate
             log($"{GateName} P7: out-of-frame clicks are rejected (never clamped)");
 
             // ── P10：边界 —— ABI 版本/布局/op 数量 ──
-            Check(EditorBridgeApi.EngineHostExpectedVersion == ((1 << 16) | 6),
-                "P10: the ABI version is v1.6 (M1-A rooted open export)");
+            Check(EditorBridgeApi.EngineHostExpectedVersion == ((1 << 16) | 28),
+                "P10: managed expects ABI v1.28");
             Check(EditorBridgeApi.EngineHostPickIndexNone == 0xFFFFFFFFu,
                 "P10: the unresolved-index sentinel is 0xFFFFFFFF (0 is a legal index)");
             Check(EditorBridgeApi.EngineHostOpPick == 29
                   && EditorBridgeApi.EngineHostOpSetViewportSize == 30
-                  && EditorBridgeApi.EngineHostOpCount == 31,
-                "P10: PICK=29 / SET_VIEWPORT_SIZE=30 / OP_COUNT=31");
+                  && EditorBridgeApi.EngineHostOpCount == 88,
+                "P10: PICK=29 / SET_VIEWPORT_SIZE=30 / OP_COUNT=88");
             Check(EditorBridgeApi.EngineHostPickPacketBytes == 32,
                 "P10: the pick packet size is unchanged (32B)");
             Check(PickResult.OffsetEntityIndex == 28,

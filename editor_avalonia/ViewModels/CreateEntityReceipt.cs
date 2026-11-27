@@ -11,7 +11,7 @@ public enum CreateEntityOutcome
 
     /// <summary>
     /// host 侧失败（返回无效 index 或抛出 typed failure）。
-    /// ⚠ A3 closure 注记：本 outcome 的映射保留在代码里，但**没有生产证据**——
+    /// [!] A3 closure 注记：本 outcome 的映射保留在代码里，但**没有生产证据**——
     /// managed-only 约束下两个 backend 都没有 create 失败注入点
     /// （`capi.cpp` 中 `LegacyFailureInjected()` 唯一作用于 `EditorSession_OpenProject`），
     /// A3 的 N3 负例因此裁决为 Refused（见 A3 contract §9 方案 A）。

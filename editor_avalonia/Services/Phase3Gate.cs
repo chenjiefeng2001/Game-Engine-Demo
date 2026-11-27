@@ -467,7 +467,7 @@ public static class Phase3Gate
                    $"D1 content == disk bytes ({diskBytes.Length} bytes, utf8)");
 
             // D1 UTF-8：写入多字节字符，读回一致
-            vm.ScriptText += "\n-- 中文注释编码验证 🎯:\n";
+            vm.ScriptText += "\n-- 中文注释编码验证 target:\n";
             vm.MarkScriptEdited();
             Check2(log, gateName, vm.SaveScript(), "D1 save utf8");
             Check2(log, gateName, File.ReadAllText(gameLuaPath).Contains("中文"),

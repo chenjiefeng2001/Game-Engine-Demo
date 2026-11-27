@@ -83,7 +83,11 @@ public static class ViewportDisplayGeometry
                 if (boundsW <= 0.0 || boundsH <= 0.0) return false;
                 double scale = Math.Min(boundsW / srcW, boundsH / srcH);
                 if (!(scale > 0.0) || !double.IsFinite(scale)) return false;
-                rect = new DisplayRect(0.0, 0.0, srcW * scale, srcH * scale);
+                double width = srcW * scale;
+                double height = srcH * scale;
+                rect = new DisplayRect((boundsW - width) * 0.5,
+                                       (boundsH - height) * 0.5,
+                                       width, height);
                 return true;
             }
 
