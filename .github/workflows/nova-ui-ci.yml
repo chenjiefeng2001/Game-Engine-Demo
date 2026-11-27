@@ -47,8 +47,14 @@ jobs:
         run: dotnet build Nova.sln -c Release --no-restore
 
       - name: Test
+        # The RealProcess* gates drive a real Avalonia window through OS UI
+        # Automation and require an interactive Windows desktop with a clean
+        # process table. A GitHub-hosted runner cannot provide that, so they
+        # are excluded here and remain a manual/dedicated-runner acceptance
+        # gate (NOVA_REAL_PROCESS_MODE=fast or the full 28-gate batch).
         run: >
           dotnet test Nova.sln -c Release --no-build
+          --filter "FullyQualifiedName!~RealProcess"
           --logger "trx;LogFileName=nova-ui.trx"
           --results-directory TestResults
 
