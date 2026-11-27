@@ -31,11 +31,15 @@ namespace Engine {
 		void OnResize(int32 width, int32 height) override;
 
 		// ── 统计 ──
+		void AddDrawCalls(uint32 count) override {
+			if (count) { m_DrawCallCount += count; }
+		}
 		uint32 GetAndResetDrawCallCount() override {
 			uint32 count = m_DrawCallCount;
 			m_DrawCallCount = 0;
 			return count;
 		}
+		uint32 GetDrawCallCount() const override { return m_DrawCallCount; }
 
 		uint32 GetAndResetVertexCount() override {
 			uint32 count = m_VertexCount;
@@ -136,6 +140,12 @@ namespace Engine {
 		// ── 窗口尺寸（用于 ResetPipelineState 恢复 viewport） ──
 		int32 m_BackbufferWidth  = 1280;
 		int32 m_BackbufferHeight = 720;
+
+		// Wireframe changes glPolygonMode globally; the cull-face state is saved
+		// on entry and restored on exit so leaving wireframe never force-enables
+		// culling for passes that never used it.
+		bool m_WireframeCullWasEnabled = false;
+		bool m_WireframeActive = false;
 
 		// ── 显存占用估算 ──
 		uint64 m_TextureVRAMBytes = 0;

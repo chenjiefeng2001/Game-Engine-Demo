@@ -67,6 +67,13 @@ namespace Engine {
         // ── 渲染 ──
         void Render(IPrimitiveBatch& batch);
 
+        /** 上一帧 HUD 文本提交次数（UI-BATCH-1 契约：非空即 1，空为 0）。 */
+        uint32 GetLastFrameDrawCalls() const;
+
+        /** 图集是否耗尽 / 被丢弃字形数（供日志/警告使用，禁止静默）。 */
+        bool IsFontAtlasFull() const;
+        uint32 GetDroppedGlyphCount() const;
+
         void SetFlags(HUDTextFlags flags) { m_Flags = flags; }
         HUDTextFlags GetFlags() const { return m_Flags; }
 

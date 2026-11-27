@@ -9,6 +9,7 @@
 #include "Engine/Core/TaskGraph.h"
 #include "Engine/Core/JobSystem.h"
 #include "Engine/Rendering/TransientHeap.h"
+#include "Engine/Rendering/GraphRetirement.h"
 #include <string>
 #include <vector>
 #include <functional>
@@ -201,6 +202,11 @@ namespace Engine { namespace Rendering {
         }
         uint32_t GetCompileCount() const noexcept { return m_CompileCount; }
 
+        void SetSurfaceIdentity(uint64_t surfaceGeneration, uintptr_t fbo);
+        GraphRetirementTicket GetRetirementTicket() const noexcept {
+            return m_LastRetirementTicket;
+        }
+
         // ── 执行 ──
 
         /** @brief 单线程执行 */
@@ -238,6 +244,10 @@ namespace Engine { namespace Rendering {
         std::vector<Barrier> m_Barriers;
         std::vector<uint32_t> m_ExecutionOrder;
         uint32_t m_CompileCount = 0;
+        uint64_t m_SurfaceGeneration = 0;
+        uintptr_t m_RenderTargetFbo = 0;
+        uint64_t m_ExecutionId = 0;
+        GraphRetirementTicket m_LastRetirementTicket{};
     };
 
 }} // namespace Engine::Rendering

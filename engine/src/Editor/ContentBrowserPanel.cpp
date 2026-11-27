@@ -1,4 +1,5 @@
 #include "Engine/Editor/ContentBrowserPanel.h"
+#include "Engine/Editor/IconsFontAwesome6.h"
 #include "Engine/Core/Resources/ResourceManager.h"
 #include "Engine/Core/Log.h"
 #include <imgui.h>
@@ -108,7 +109,7 @@ namespace Engine {
             ImGui::BeginGroup();
 
             // 文件图标 + 文件名
-            if (ImGui::Button(("🖼\n" + filename).c_str(), ImVec2(100, 80))) {
+            if (ImGui::Button((std::string(ICON_FA_FILM) + "\n" + filename).c_str(), ImVec2(100, 80))) {
                 m_SelectedPath = texPath;
             }
 
@@ -116,7 +117,7 @@ namespace Engine {
             if (ImGui::BeginDragDropSource()) {
                 ImGui::SetDragDropPayload("CONTENT_BROWSER_ITEM",
                                           texPath.c_str(), texPath.size() + 1);
-                ImGui::Text("🖼 %s", filename.c_str());
+                ImGui::Text("%s %s", ICON_FA_FILM, filename.c_str());
                 ImGui::EndDragDropSource();
             }
 
@@ -140,7 +141,7 @@ namespace Engine {
         ImGui::Columns(3, "ShaderList", false);
 
         for (const auto& shader : m_ShaderFiles) {
-            ImGui::Text("⚡ %s", shader.c_str());
+            ImGui::Text("%s %s", ICON_FA_LAYER_GROUP, shader.c_str());
             ImGui::NextColumn();
         }
 

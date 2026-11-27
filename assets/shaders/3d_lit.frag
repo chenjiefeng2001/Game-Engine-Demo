@@ -8,6 +8,9 @@ uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_Normal
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
 uniform float u_ParallaxScale=0.05,u_Shininess=32,u_SpecularStrength=0.5;
 uniform vec3 u_ViewPos,u_AmbientColor;
+// UI-EC EC-05 (v1.26): debug view channel. Values follow Engine::ViewMode.
+// Only channels this shader can actually produce are implemented below.
+uniform int u_ViewMode=0;
 
 #define MAX_LIGHTS 4
 uniform int u_LightCount;uniform vec3 u_LightPos[MAX_LIGHTS];
@@ -56,5 +59,24 @@ void main(){
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
         result+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,u_Shininess,u_SpecularStrength);}
     if(u_ShadowEnabled&&u_LightCount>0)result*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
+    // UI-EC EC-05 (v1.26): debug channels produced by this shader. Values follow
+    // Engine::ViewMode; the native boundary only accepts the ones listed here.
+    if(u_ViewMode==1){                      // Unlit: base color only
+        FragColor=vec4(base.rgb,base.a);return;
+    }
+    if(u_ViewMode==10){                     // GBuffer_Normal: world normal
+        FragColor=vec4(N*0.5+0.5,1.0);return;
+    }
+    if(u_ViewMode==11){                     // GBuffer_Depth: linear depth
+        float d=clamp(length(u_ViewPos-v_WorldPos)/200.0,0.0,1.0);
+        FragColor=vec4(vec3(1.0-d),1.0);return;
+    }
+    if(u_ViewMode==12){                     // GBuffer_Albedo
+        FragColor=vec4(base.rgb,1.0);return;
+    }
+    if(u_ViewMode==20){                     // LightingOnly: luminance of lit result
+        float lum=dot(result,vec3(0.2126,0.7152,0.0722));
+        FragColor=vec4(vec3(lum),1.0);return;
+    }
     FragColor=vec4(result,base.a);
 }

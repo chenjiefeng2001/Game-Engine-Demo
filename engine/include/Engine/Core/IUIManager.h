@@ -55,6 +55,17 @@ namespace Engine {
 
         virtual void SetScale(float scale) = 0;
         virtual float GetScale() const = 0;
+
+        // ---- Theme (UI-THEME-1) ----
+
+        /// Switch theme by canonical name ("dark" / "light" / "classic").
+        /// Unknown names return false and leave the current theme untouched.
+        /// This is the only supported runtime entry point: callers must not
+        /// call ImGui::StyleColors*() directly.
+        virtual bool SetThemeByName(const std::string& name) { (void)name; return false; }
+
+        /// Canonical name of the active theme; empty means "not supported".
+        virtual std::string GetThemeNameString() const { return {}; }
     };
 
 } // namespace Engine

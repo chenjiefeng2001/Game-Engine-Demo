@@ -123,7 +123,7 @@ namespace Engine {
             }
 
             std::string prefix;
-            if (hasDeps && hasRefs) prefix = "⬡ ";
+            if (hasDeps && hasRefs) prefix = "[deps] ";
             else if (hasDeps)       prefix = "△ ";
             else if (hasRefs)       prefix = "▽ ";
             else                    prefix = "  ";
@@ -408,7 +408,7 @@ namespace Engine {
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextColored(ImVec4(1.0f,0.3f,0.3f,1), "⚠ Cycle Detected!");
+        ImGui::TextColored(ImVec4(1.0f,0.3f,0.3f,1), "[!] Cycle Detected!");
         ImGui::Text("%zu cycle(s) found:", m_CachedCycles.size());
 
         for (size_t i = 0; i < m_CachedCycles.size(); ++i) {
@@ -448,9 +448,9 @@ namespace Engine {
 
             for (const auto& entry : m_LastReport.entries) {
                 if (entry.success) {
-                    ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), "✓");
+                    ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), "OK");
                 } else {
-                    ImGui::TextColored(ImVec4(1.0f,0.3f,0.3f,1), "✗");
+                    ImGui::TextColored(ImVec4(1.0f,0.3f,0.3f,1), "X");
                 }
                 ImGui::SameLine();
 

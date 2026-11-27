@@ -212,6 +212,7 @@ namespace Engine {
                           static_cast<GLsizei>(indexCount),
                           GL_UNSIGNED_INT,
                           nullptr);
+        m_RenderContext.AddDrawCalls(1);
 
         m_GL.BindVertexArray(0);
     }

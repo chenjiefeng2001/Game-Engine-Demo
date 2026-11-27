@@ -4,6 +4,8 @@
 #include "Engine/OpenGL/OpenGLContext.h"
 
 #include "Engine/Core/Log.h"
+#include "Engine/UIManager.h"
+#include <cmath>
 #include <GLFW/glfw3.h>
 #include <glad/gl.h>
 #include <cstdio>
@@ -72,6 +74,20 @@ namespace Engine {
 			auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(win));
 			self->OnFocus(focused);
 			});
+		// ── UI-DPI-1: 内容缩放回调（跨显示器拖动 / 系统 DPI 变化） ──
+		// 与 ImGuiUIManager::Init 的启动初值走同一条 UIManager::SetScale 路径，
+		// 由 Begin() 在帧间重建图集并重缩放样式。
+		glfwSetWindowContentScaleCallback(m_Window, [](GLFWwindow* win, float xs, float ys) {
+			auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(win));
+			if (self) self->OnContentScale(xs, ys);
+			});
+
+		// 启动即同步一次：保证 DPI 初值与当前显示器一致（不依赖后端默认）。
+		{
+			float xs = 1.0f, ys = 1.0f;
+			glfwGetWindowContentScale(m_Window, &xs, &ys);
+			OnContentScale(xs, ys);
+		}
 	}
 	void GlfwWindow::OnResize(int width, int height) {
 		// 例如：更新 OpenGL 视口
@@ -158,6 +174,26 @@ namespace Engine {
 		}
 		// 默认行为：GLFW 已经设置了窗口关闭标志，不需要额外操作
 		// 如果你想阻止关闭，可以调用 glfwSetWindowShouldClose(m_Window, GLFW_FALSE);
+	}
+
+	void GlfwWindow::OnContentScale(float xScale, float yScale) {
+		// 取两轴较大值（非整数缩放/极窄窗口下 x != y），并夹到 ImGui 支持区间。
+		// 注意：windows.h 的 min/max 宏可能经 PCH 生效，这里避免 std::max/clamp 宏碰撞。
+		float scale = (xScale > yScale) ? xScale : yScale;
+		if (!std::isfinite(scale) || scale <= 0.0f) return;
+		if (scale < 0.5f) scale = 0.5f;
+		if (scale > 3.0f) scale = 3.0f;
+
+		// 始终缓存：窗口构造期的同步回调发生在 UIManager::Init 之前，
+		// Application::InitUI 之后要靠 GetContentScale() 拿这个值推初值。
+		if (m_ContentScale == scale) return;
+		m_ContentScale = scale;
+
+		// 转发到 UI 管理器；未初始化时 no-op（Init 会按 content scale 自取初值）。
+		if (Engine::UIManager::IsInitialized()) {
+			Engine::UIManager::SetScale(scale);
+			s_Log.Info("Content scale changed: {}x{} -> UI scale {}", xScale, yScale, scale);
+		}
 	}
 
 	void GlfwWindow::OnFocus(int focused) {

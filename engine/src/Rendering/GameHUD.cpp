@@ -45,6 +45,9 @@ void GameHUD::UpdateScreenSize(float w, float h) {
 void GameHUD::Render(IPrimitiveBatch& batch) {
     if (!m_Visible || !m_Text || !m_Shader) return;
 
+    // UI-BATCH-1：整帧 HUD 文本共用一个批次，帧末只提交一次（1 DrawCall）。
+    m_Text->BeginTextBatch(batch);
+
     // 设置正交投影矩阵，将像素坐标 (0,width)×(height,0) 映射到 NDC (-1~1)
     // ui.vert: gl_Position = u_Projection * vec4(aPos.xy, 0.0, 1.0)
     Mat4 orthoProj;
@@ -123,6 +126,25 @@ void GameHUD::Render(IPrimitiveBatch& batch) {
         cfg.space = CoordSpace::Normalized;
         m_Text->DrawText(batch, m_CustomText, 0, -0.85f, cfg);
     }
+
+    // 帧末统一提交：以上所有行（含多行文本）合计 1 次 DrawElements。
+    m_Text->EndTextBatch();
+}
+
+bool GameHUD::IsFontAtlasFull() const {
+    return m_Text ? m_Text->IsAtlasFull() : false;
+}
+
+uint32 GameHUD::GetDroppedGlyphCount() const {
+    return m_Text ? m_Text->GetDroppedGlyphCount() : 0;
+}
+
+uint32 GameHUD::GetLastFrameDrawCalls() const {
+    if (!m_Text) return 0;
+    // UI-BATCH-1: 报告上一帧真实发生的提交次数（0 或 1），不做内容猜测。
+    // 可能返回 0 的原因：HUD 不可见、本帧无字形（例如字体未加载）。
+    if (!m_Visible) return 0;
+    return m_Text->GetLastFrameSubmitCount();
 }
 
 } // namespace Engine

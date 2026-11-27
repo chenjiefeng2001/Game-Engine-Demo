@@ -14,6 +14,7 @@
 #include "Engine/Types.h"
 #include "Engine/Core/IUIManager.h"
 #include <memory>
+#include <string>
 
 namespace Engine {
 
@@ -34,6 +35,12 @@ namespace Engine {
         static bool IsInitialized()        { return s_Instance && s_Instance->IsInitialized(); }
         static void SetScale(float scale)  { if (s_Instance) s_Instance->SetScale(scale); }
         static float GetScale()            { return s_Instance ? s_Instance->GetScale() : 1.0f; }
+        static bool SetThemeByName(const std::string& name) {
+            return s_Instance && s_Instance->SetThemeByName(name);
+        }
+        static std::string GetThemeNameString() {
+            return s_Instance ? s_Instance->GetThemeNameString() : std::string{};
+        }
 
     private:
         static IUIManager* s_Instance;

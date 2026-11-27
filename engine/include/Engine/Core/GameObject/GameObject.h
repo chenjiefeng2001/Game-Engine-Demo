@@ -239,6 +239,7 @@ class GameObject : public IRenderable {
 
         void AddChild(std::shared_ptr<GameObject> child);
         bool RemoveChild(GameObject* child);
+        bool MoveChildToIndex(GameObject* child, size_t index);
         GameObject* FindChild(const std::string& name);
         const GameObject* FindChild(const std::string& name) const;
         const std::vector<std::shared_ptr<GameObject>>& GetChildren() const noexcept {

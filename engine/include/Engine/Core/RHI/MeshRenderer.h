@@ -184,6 +184,11 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // ── 主渲染入口 ──
         void Render(const std::vector<GameObject*>& objects);
 
+        /// VP3: draw each mesh Entity ID into the bound Object-ID attachment
+        /// using the supplied pick shader (u_MVP + u_EntityID).
+        uint32_t RenderObjectIds(const std::vector<GameObject*>& objects,
+                                 std::shared_ptr<Shader> shader);
+
         // ═══════════════════════════════════════════════
         // 【RHI v2 新路径】
         // ═══════════════════════════════════════════════

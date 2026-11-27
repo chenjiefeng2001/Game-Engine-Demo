@@ -1354,6 +1354,17 @@ EDITOR_BRIDGE_API int32_t EngineHost_GetLastFrameResult(EngineHostHandle h,
     });
 }
 
+EDITOR_BRIDGE_API int32_t EngineHost_GetEditorCameraState(
+    EngineHostHandle h, EditorCameraState* out) {
+    if (!h || !out) return -1;
+    return H(h)->GetEditorCameraState(out);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_SetEditorCameraState(
+    EngineHostHandle h, const EditorCameraState* state) {
+    if (!h || !state) return -1;
+    return H(h)->SetEditorCameraState(*state);
+}
 EDITOR_BRIDGE_API int32_t EngineHost_SetEventCallback(
     EngineHostHandle h, EngineHostEventCallback callback, void* userData) {
     if (!h) return -1;
