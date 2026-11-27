@@ -18,6 +18,7 @@ public sealed class DockInteractionTests
     private static readonly DockNodeId MainSplit = new("dock.main");
     private static readonly DockNodeId CenterSplit = new("dock.split.center");
     private static readonly DockNodeId BottomGroup = new("dock.tabs.bottom");
+    private const int FivePanels = 5;
 
     [TestMethod]
     public void Splitter_drag_previews_without_commit_and_commits_once_on_release()
@@ -41,13 +42,13 @@ public sealed class DockInteractionTests
         RaiseThumb(splitter, Thumb.DragDeltaEvent, new Vector(100, 0));
 
         Assert.AreEqual(GridUnitType.Pixel, grid.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(380d, grid.ColumnDefinitions[0].Width.Value, 0.001);
-        Assert.AreEqual(620d, grid.ColumnDefinitions[1].Width.Value, 0.001);
+        Assert.AreEqual(320d, grid.ColumnDefinitions[0].Width.Value, 0.001);
+        Assert.AreEqual(680d, grid.ColumnDefinitions[1].Width.Value, 0.001);
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
-        Assert.AreEqual(0.28d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(0.22d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
 
         RaiseThumb(splitter, Thumb.DragCompletedEvent, new Vector(0, 0));
@@ -55,20 +56,23 @@ public sealed class DockInteractionTests
         Assert.IsFalse(splitter.IsDragging);
         Assert.AreEqual(generation + 1, dock.Current.Generation);
         Assert.AreEqual(1, stateChanges);
-        Assert.AreEqual(0.38d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
-        Assert.AreEqual(0.62d, dock.Tree.FindSplit(MainSplit)!.SecondWeight, 1e-9);
+        Assert.AreEqual(0.32d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(0.68d, dock.Tree.FindSplit(MainSplit)!.SecondWeight, 1e-9);
         Assert.AreEqual(dock.Tree.Digest, dock.Current.CommittedDigest);
         Assert.IsTrue(dock.Current.IsCurrent);
 
         var committed = Require<Grid>(dock.FindNode(MainSplit));
-        Assert.AreNotSame(grid, committed);
+        // A split-weight-only commit is absorbed in place: the same grid and
+        // the same thumb stay mounted, only the star weights move.
+        Assert.AreSame(grid, committed);
         Assert.AreEqual(GridUnitType.Star, committed.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.38d, committed.ColumnDefinitions[0].Width.Value, 1e-6);
-        Assert.AreEqual(0.62d, committed.ColumnDefinitions[1].Width.Value, 1e-6);
-        Assert.IsNotNull(SplitterIn(committed));
-        Assert.AreSame(splitter, SplitterIn(grid));
+        Assert.AreEqual(0.32d, committed.ColumnDefinitions[0].Width.Value, 1e-6);
+        Assert.AreEqual(0.68d, committed.ColumnDefinitions[1].Width.Value, 1e-6);
+        Assert.AreSame(splitter, SplitterIn(committed));
+        Assert.AreEqual(0.32d, splitter.ModelFirstWeight, 1e-9);
+        Assert.AreEqual(0.68d, splitter.ModelSecondWeight, 1e-9);
 
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
         foreach (var view in views.Values)
             Assert.AreEqual(0, ((RecordingView)view).DisposeCount);
@@ -91,20 +95,21 @@ public sealed class DockInteractionTests
         RaiseThumb(splitter, Thumb.DragStartedEvent, new Vector(0, 0));
         RaiseThumb(splitter, Thumb.DragDeltaEvent, new Vector(0, 100));
 
-        Assert.AreEqual(700d, grid.RowDefinitions[0].Height.Value, 0.001);
-        Assert.AreEqual(100d, grid.RowDefinitions[1].Height.Value, 0.001);
-        Assert.AreEqual(0.75d, dock.Tree.FindSplit(CenterSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(708d, grid.RowDefinitions[0].Height.Value, 0.001);
+        Assert.AreEqual(92d, grid.RowDefinitions[1].Height.Value, 0.001);
+        Assert.AreEqual(0.76d, dock.Tree.FindSplit(CenterSplit)!.FirstWeight, 1e-9);
 
         RaiseThumb(splitter, Thumb.DragCompletedEvent, new Vector(0, 0));
 
-        Assert.AreEqual(0.875d, dock.Tree.FindSplit(CenterSplit)!.FirstWeight, 1e-9);
-        Assert.AreEqual(0.125d, dock.Tree.FindSplit(CenterSplit)!.SecondWeight, 1e-9);
+        Assert.AreEqual(0.885d, dock.Tree.FindSplit(CenterSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(0.115d, dock.Tree.FindSplit(CenterSplit)!.SecondWeight, 1e-9);
         var committed = Require<Grid>(dock.FindNode(CenterSplit));
-        Assert.AreNotSame(grid, committed);
-        Assert.AreEqual(0.875d, committed.RowDefinitions[0].Height.Value, 1e-6);
-        Assert.AreEqual(0.125d, committed.RowDefinitions[1].Height.Value, 1e-6);
+        // A split-weight-only commit keeps the mounted grid and updates rows.
+        Assert.AreSame(grid, committed);
+        Assert.AreEqual(0.885d, committed.RowDefinitions[0].Height.Value, 1e-6);
+        Assert.AreEqual(0.115d, committed.RowDefinitions[1].Height.Value, 1e-6);
         Assert.IsTrue(dock.Current!.IsCurrent);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -128,12 +133,12 @@ public sealed class DockInteractionTests
 
         Assert.IsFalse(splitter.IsDragging);
         Assert.AreEqual(GridUnitType.Star, grid.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.28d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
-        Assert.AreEqual(0.72d, grid.ColumnDefinitions[1].Width.Value, 1e-9);
+        Assert.AreEqual(0.22d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.78d, grid.ColumnDefinitions[1].Width.Value, 1e-9);
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         Assert.IsFalse(splitter.CompleteDrag());
     }
 
@@ -158,11 +163,11 @@ public sealed class DockInteractionTests
 
         Assert.IsFalse(splitter.IsDragging);
         Assert.AreEqual(GridUnitType.Star, grid.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.28d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.22d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -185,11 +190,11 @@ public sealed class DockInteractionTests
 
         Assert.IsFalse(splitter.IsDragging);
         Assert.AreEqual(GridUnitType.Star, grid.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.28d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.22d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -212,11 +217,11 @@ public sealed class DockInteractionTests
         RaiseThumb(splitter, Thumb.DragCompletedEvent, new Vector(0, 0));
 
         Assert.AreEqual(GridUnitType.Star, grid.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.28d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.22d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -270,10 +275,10 @@ public sealed class DockInteractionTests
         Assert.IsTrue(dock.Current.IsCurrent);
         Assert.AreEqual(generation + 2, dock.Current.Generation);
         Assert.AreEqual(1, stateChanges);
-        Assert.AreEqual(0.38d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(0.32d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(5, factory.Calls.Count);
         var committed = Require<Grid>(dock.FindNode(MainSplit));
-        Assert.AreEqual(0.38d, committed.ColumnDefinitions[0].Width.Value, 1e-6);
+        Assert.AreEqual(0.32d, committed.ColumnDefinitions[0].Width.Value, 1e-6);
         Assert.AreEqual(dock.Tree.Digest, dock.Current.CommittedDigest);
     }
 
@@ -298,17 +303,17 @@ public sealed class DockInteractionTests
         Assert.AreEqual(DockApplyStatus.Degraded, dock.Current!.Status);
         Assert.IsFalse(dock.Current.IsCurrent);
         Assert.AreEqual(healthyGeneration + 2, dock.Current.Generation);
-        Assert.AreEqual(0.38d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(0.32d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(5, factory.Calls.Count);
 
         Layout(grid);
         RaiseThumb(splitter, Thumb.DragStartedEvent, new Vector(0, 0));
         RaiseThumb(splitter, Thumb.DragDeltaEvent, new Vector(100, 0));
         RaiseThumb(splitter, Thumb.DragCompletedEvent, new Vector(0, 0));
 
-        Assert.AreEqual(0.38d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(0.32d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
         Assert.AreEqual(healthyGeneration + 2, dock.Current.Generation);
-        Assert.AreEqual(0.28d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.22d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
 
         interceptor.AlwaysFail = false;
         var retry = dock.Retry();
@@ -316,11 +321,11 @@ public sealed class DockInteractionTests
         Assert.AreEqual(DockApplyStatus.Applied, retry.Status);
         Assert.IsTrue(retry.IsCurrent);
         Assert.AreEqual(dock.Tree.Digest, retry.CommittedDigest);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         var recovered = Require<Grid>(dock.FindNode(MainSplit));
         Assert.AreEqual(GridUnitType.Star, recovered.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.38d, recovered.ColumnDefinitions[0].Width.Value, 1e-6);
-        Assert.AreEqual(0.62d, recovered.ColumnDefinitions[1].Width.Value, 1e-6);
+        Assert.AreEqual(0.32d, recovered.ColumnDefinitions[0].Width.Value, 1e-6);
+        Assert.AreEqual(0.68d, recovered.ColumnDefinitions[1].Width.Value, 1e-6);
     }
 
     [TestMethod]
@@ -333,10 +338,16 @@ public sealed class DockInteractionTests
         var grid = Require<Grid>(dock.FindNode(MainSplit));
         Layout(grid);
         var staleSplitter = SplitterIn(grid);
-        var resized = dock.ResizeSplit(MainSplit, 1, 3);
-        Assert.IsTrue(resized.Success, resized.Diagnostic);
+
+        // A split-weight-only commit is absorbed in place, so it reuses the
+        // mounted splitter. A structural commit is what produces a genuinely
+        // stale visual: hiding and re-showing a tab rebuilds the tree.
+        Assert.IsTrue(dock.HidePanel(DockPanelIds.Console).Success);
+        Assert.IsTrue(dock.ShowPanel(DockPanelIds.Console).Success);
+        Assert.IsTrue(dock.ResizeSplit(MainSplit, 1, 3).Success);
         var generation = dock.Current!.Generation;
         Assert.AreEqual(0.25d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(0.75d, dock.Tree.FindSplit(MainSplit)!.SecondWeight, 1e-9);
 
         Layout(grid);
         RaiseThumb(staleSplitter, Thumb.DragStartedEvent, new Vector(0, 0));
@@ -347,10 +358,12 @@ public sealed class DockInteractionTests
         Assert.AreEqual(0.75d, dock.Tree.FindSplit(MainSplit)!.SecondWeight, 1e-9);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.IsTrue(dock.Current.IsCurrent);
-        Assert.AreEqual(0.28d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.22d, grid.ColumnDefinitions[0].Width.Value, 1e-9);
         var current = Require<Grid>(dock.FindNode(MainSplit));
         Assert.AreEqual(0.25d, current.ColumnDefinitions[0].Width.Value, 1e-9);
-        Assert.AreEqual(4, factory.Calls.Count);
+        // Hide/show releases and re-creates the console view, so the factory
+        // runs once more than the five initial panels.
+        Assert.AreEqual(6, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -384,10 +397,10 @@ public sealed class DockInteractionTests
         RaiseThumb(splitter, Thumb.DragDeltaEvent, new Vector(100, 0));
         RaiseThumb(splitter, Thumb.DragCompletedEvent, new Vector(0, 0));
 
-        Assert.AreEqual(0.38d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
+        Assert.AreEqual(0.32d, dock.Tree.FindSplit(MainSplit)!.FirstWeight, 1e-9);
         Assert.AreEqual(retry.Generation + 1, dock.Current.Generation);
         Assert.IsTrue(dock.Current.IsCurrent);
-        Assert.AreEqual(5, factory.Calls);
+        Assert.AreEqual(6, factory.Calls);
     }
 
     [TestMethod]
@@ -398,17 +411,25 @@ public sealed class DockInteractionTests
         using var dock = new EditorDockWorkspace(viewModel, panelFactory: factory);
 
         var initial = Require<TabControl>(dock.FindNode(BottomGroup));
-        var views = SnapshotViews(dock);
+
+        // Only a structural commit replaces the tab control; split weights are
+        // absorbed in place. Hide/show is the structural commit that leaves the
+        // captured control stale without touching the surviving panel views.
+        // Assets (index 1) is hidden so the active Console tab stays in place.
+        Assert.IsTrue(dock.HidePanel(DockPanelIds.Assets).Success);
+        Assert.IsTrue(dock.ShowPanel(DockPanelIds.Assets).Success);
         Assert.IsTrue(dock.ResizeSplit(MainSplit, 1, 3).Success);
+        var views = SnapshotViews(dock);
         var generation = dock.Current!.Generation;
         var stateChanges = 0;
         dock.StateChanged += (_, _) => stateChanges++;
 
+        // The bottom strip is [Console, Assets]; Console (index 0) is active.
         initial.SelectedIndex = 1;
 
         Assert.AreEqual(0, initial.SelectedIndex);
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreEqual(0, stateChanges);
@@ -417,21 +438,24 @@ public sealed class DockInteractionTests
         current.SelectedIndex = 1;
 
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.AreEqual(generation + 1, dock.Current.Generation);
         Assert.AreEqual(1, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(6, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
 
         var committed = Require<TabControl>(dock.FindNode(BottomGroup));
         Assert.AreEqual(1, committed.SelectedIndex);
 
+        // The accepted selection rebuilt the projection, so `current` is now a
+        // stale control: its callback is rejected by token and it snaps back to
+        // the index it was built with while the model keeps the Assets tab.
         current.SelectedIndex = 0;
 
         Assert.AreEqual(0, current.SelectedIndex);
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.AreEqual(generation + 1, dock.Current.Generation);
         Assert.AreEqual(1, stateChanges);
@@ -448,36 +472,36 @@ public sealed class DockInteractionTests
         var tabs = Require<TabControl>(dock.FindNode(BottomGroup));
         Assert.AreEqual("Same title", HeaderAt(tabs, 0));
         Assert.AreEqual("Same title", HeaderAt(tabs, 1));
-        Assert.AreEqual(DockPanelIds.Inspector, TagAt(tabs, 0));
-        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 1));
-        var inspector = Require<SameTitleView>(dock.FindPanel(DockPanelIds.Inspector));
+        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 0));
+        Assert.AreEqual(DockPanelIds.Assets, TagAt(tabs, 1));
         var console = Require<SameTitleView>(dock.FindPanel(DockPanelIds.Console));
-        Assert.AreNotSame(inspector, console);
-        Assert.AreEqual(4, factory.Calls);
+        var assets = Require<SameTitleView>(dock.FindPanel(DockPanelIds.Assets));
+        Assert.AreNotSame(console, assets);
+        Assert.AreEqual(FivePanels, factory.Calls);
 
         tabs.SelectedIndex = 1;
 
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
-        Assert.AreSame(inspector, dock.FindPanel(DockPanelIds.Inspector));
         Assert.AreSame(console, dock.FindPanel(DockPanelIds.Console));
-        Assert.AreEqual(4, factory.Calls);
+        Assert.AreSame(assets, dock.FindPanel(DockPanelIds.Assets));
+        Assert.AreEqual(FivePanels, factory.Calls);
         Assert.IsTrue(dock.Current!.IsCurrent);
 
         var refreshed = Require<TabControl>(dock.FindNode(BottomGroup));
         Assert.AreEqual(1, refreshed.SelectedIndex);
-        Assert.AreEqual(DockPanelIds.Inspector, TagAt(refreshed, 0));
-        Assert.AreEqual(DockPanelIds.Console, TagAt(refreshed, 1));
+        Assert.AreEqual(DockPanelIds.Console, TagAt(refreshed, 0));
+        Assert.AreEqual(DockPanelIds.Assets, TagAt(refreshed, 1));
 
         refreshed.SelectedIndex = 0;
 
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
-        Assert.AreSame(inspector, dock.FindPanel(DockPanelIds.Inspector));
         Assert.AreSame(console, dock.FindPanel(DockPanelIds.Console));
-        Assert.AreEqual(4, factory.Calls);
+        Assert.AreSame(assets, dock.FindPanel(DockPanelIds.Assets));
+        Assert.AreEqual(FivePanels, factory.Calls);
     }
 
     private static EditorShellViewModel CreateViewModel()

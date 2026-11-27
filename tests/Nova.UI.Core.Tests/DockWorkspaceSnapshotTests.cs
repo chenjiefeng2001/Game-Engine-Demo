@@ -45,7 +45,7 @@ public sealed class DockWorkspaceSnapshotTests
         Assert.AreEqual(FirstBounds, first.Bounds);
         Assert.AreEqual(FirstBounds, first.RestoreBounds);
         Assert.AreEqual(
-            new DockReturnTarget(new DockNodeId("dock.tabs.bottom"), 1),
+            new DockReturnTarget(new DockNodeId("dock.tabs.bottom"), 0),
             first.ReturnTarget);
         AssertPanels(
             new[] { DockPanelIds.Console, DockPanelIds.Scene },
@@ -60,7 +60,9 @@ public sealed class DockWorkspaceSnapshotTests
         Assert.AreEqual(SecondBounds, second.Bounds);
         Assert.AreEqual(SecondBounds, second.RestoreBounds);
         AssertPanels(new[] { DockPanelIds.Inspector }, second.Root.EnumeratePanels());
-        AssertPanels(new[] { DockPanelIds.Hierarchy }, restored.MainRoot.EnumeratePanels());
+        AssertPanels(
+            new[] { DockPanelIds.Hierarchy, DockPanelIds.Assets },
+            restored.MainRoot.EnumeratePanels());
 
         Assert.AreEqual(json, WorkspaceLayoutSerializer.Serialize(parsed.Layout));
     }
@@ -240,8 +242,9 @@ public sealed class DockWorkspaceSnapshotTests
             {
                 new PanelInstanceId("editor.future.hierarchy"),
                 DockPanelIds.Scene,
-                DockPanelIds.Inspector,
                 DockPanelIds.Console,
+                DockPanelIds.Assets,
+                DockPanelIds.Inspector,
             },
             parsed.DockWorkspace!.EnumeratePanels());
         Assert.IsNotNull(parsed.UnresolvedPanels);
@@ -265,7 +268,7 @@ public sealed class DockWorkspaceSnapshotTests
     public void D8c_hidden_panels_round_trip_and_preserve_digest()
     {
         var workspace = RequireSuccess(
-            DockWorkspace.CreateDefault().HidePanel(DockPanelIds.Console));
+            DockWorkspace.CreateDefault().HidePanel(DockPanelIds.Assets));
         var layout = WorkspaceLayout.Default with
         {
             Dock = DockWorkspaceSnapshotCodec.FromWorkspace(workspace),
@@ -285,19 +288,25 @@ public sealed class DockWorkspaceSnapshotTests
             ? DockWorkspaceSnapshotCodec.ToWorkspace(dock).Workspace!.Digest
             : null);
         AssertPanels(
-            new[] { DockPanelIds.Console },
+            new[] { DockPanelIds.Assets },
             parsed.DockWorkspace.EnumerateHiddenPanels());
         AssertPanels(
-            new[] { DockPanelIds.Hierarchy, DockPanelIds.Scene, DockPanelIds.Inspector },
+            new[]
+            {
+                DockPanelIds.Hierarchy,
+                DockPanelIds.Scene,
+                DockPanelIds.Console,
+                DockPanelIds.Inspector,
+            },
             parsed.DockWorkspace.EnumerateVisiblePanels());
 
         var bottom = (DockTabGroupNode)parsed.DockWorkspace.MainRoot
             .FindGroup(new DockNodeId("dock.tabs.bottom"))!;
         AssertPanels(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels);
-        AssertPanels(new[] { DockPanelIds.Console }, bottom.HiddenPanels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
+        AssertPanels(new[] { DockPanelIds.Assets }, bottom.HiddenPanels);
+        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
         Assert.AreEqual(json, WorkspaceLayoutSerializer.Serialize(parsed.Layout));
     }
 
@@ -399,7 +408,7 @@ public sealed class DockWorkspaceSnapshotTests
         AssertPanels(new[] { DockPanelIds.Console }, group.HiddenPanels);
         Assert.AreEqual(DockPanelIds.Inspector, group.ActivePanel);
         AssertPanels(
-            new[] { DockPanelIds.Hierarchy, DockPanelIds.Scene },
+            new[] { DockPanelIds.Hierarchy, DockPanelIds.Scene, DockPanelIds.Assets },
             parsed.DockWorkspace.MainRoot.EnumeratePanels());
 
         Assert.AreEqual(

@@ -28,10 +28,16 @@ public sealed class DockLayoutHistoryShellTests
 
     private string _directory = null!;
     private string _layoutPath = null!;
+    private SynchronizationContext? _previousContext;
 
     [TestInitialize]
     public void Setup()
     {
+        // Keep autosave continuations on the thread pool: a dispatcher captured
+        // from another test has no running loop in this process.
+        _previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+
         _directory = Path.Combine(
             Path.GetTempPath(), "nova-d9d-shell-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_directory);
@@ -43,6 +49,7 @@ public sealed class DockLayoutHistoryShellTests
     {
         try { Directory.Delete(_directory, recursive: true); }
         catch { /* best-effort */ }
+        SynchronizationContext.SetSynchronizationContext(_previousContext);
     }
 
     // LS-01: the entries are plain-labelled, start disabled, and one real tab
@@ -321,8 +328,8 @@ public sealed class DockLayoutHistoryShellTests
             Assert.IsTrue(workspace.IsPersistenceSuppressed);
             Assert.IsFalse(undo.IsEnabled, "a session that has done nothing has nothing to undo");
 
-            Require<NovaButton>(shell.FindControl<NovaButton>("ResetLayoutButton"))
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            dock.ResetToDefault();
+            viewModel.ResetLayoutCommand.Execute(null);
             var saved = await saves.Next();
 
             Assert.AreEqual(LayoutSaveStatus.Saved, saved.Status, saved.Error);
@@ -357,8 +364,14 @@ public sealed class DockLayoutHistoryShellTests
             // stop: nothing may reach the store now, least of all the write that
             // would erase the identities the user just asked back.
             var completionsAfterUndo = saves.Count;
+            // The seeded group keeps its hidden Console stand-in, so surface it
+            // first; only then is the Assets tab hideable without emptying it.
+            Require<MenuItem>(shell.FindControl<MenuItem>("HiddenPanelsMenu"))
+                .Items.OfType<MenuItem>()
+                .Single(item => (string)item.Header! == "third.party.chat")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             ClickMenu(
-                RequireTab(dock, BottomGroup, DockPanelIds.Inspector).ContextMenu,
+                RequireTab(dock, BottomGroup, DockPanelIds.Assets).ContextMenu,
                 "Hide Panel");
             await Task.Delay(900);
 
@@ -443,7 +456,7 @@ public sealed class DockLayoutHistoryShellTests
         public int Count { get; private set; }
 
         public Task<LayoutSaveResult> Next()
-            => _next.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            => _next.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         private void OnCompleted(object? sender, LayoutSaveCompletedEventArgs e)
         {

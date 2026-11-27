@@ -223,8 +223,9 @@ public sealed class DockPersistencePolicyTests
             {
                 DockPanelIds.Hierarchy,
                 scene,
-                DockPanelIds.Inspector,
                 chat,
+                DockPanelIds.Assets,
+                DockPanelIds.Inspector,
             },
             restored.EnumeratePanels().ToArray());
         Assert.IsTrue(restored.EnumerateVisiblePanels().Contains(scene));
@@ -436,7 +437,7 @@ public sealed class DockPersistencePolicyTests
 
         // A tab activation advances the revision and schedules an autosave without
         // adding a history step, so the reset stays exactly one undo away.
-        Assert.IsTrue(dock.ActivateTab(bottomGroup, DockPanelIds.Console).Success);
+        Assert.IsTrue(dock.ActivateTab(bottomGroup, DockPanelIds.Assets).Success);
         Assert.AreEqual(1, delay.Count, "the change scheduled one autosave");
         var completionsBeforeUndo = completions.Count;
 

@@ -15,6 +15,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <cstring>
 #include <string>
 
 namespace {
@@ -126,12 +128,127 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     EXPECT_EQ(rgStatus, static_cast<int32_t>(MeshRuntimeStatus::Ready));
     EXPECT_EQ(rgIdentity, identity);
     EXPECT_EQ(rgPayload, payloadDigest);
+    const auto retirementTicket =
+        engineHost->RenderGraphRetirementTicketForTest();
+    EXPECT_TRUE(retirementTicket.completed);
+    EXPECT_GT(retirementTicket.execution_id, 0u);
+    EXPECT_EQ(retirementTicket.surface_generation,
+              engineHost->PresentationSurfaceGeneration());
     EngineHost_SetProductionUseRenderGraph(host, 0);
+
+    // ── ABI v1.26 (UI-EC EC-05): presentation ops 78..82 ──
+    // Dispatch-only rules: a fetch-only op through Dispatch must be rejected.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              -1);
+    EXPECT_EQ(result.status, ENGINE_HOST_STATUS_INVALID_STATE);
+
+    // An enum value with no production renderer behind it is rejected, not
+    // silently clamped: fake channels are worse than a disabled control.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 4, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              -1);
+    const int32_t modeRejectLength =
+        EngineHost_GetLastDiagnostic(host, nullptr, 0);
+    EXPECT_GT(modeRejectLength, 0);
+    char modeReject[256] = {};
+    EXPECT_EQ(EngineHost_GetLastDiagnostic(host, modeReject,
+                                           sizeof(modeReject)),
+              modeRejectLength);
+    EXPECT_NE(std::string(modeReject).find("production renderer"),
+              std::string::npos);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 2, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    {
+        int32_t mode = -1;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&mode),
+                                   static_cast<int32_t>(sizeof(mode)), &result),
+                  0);
+        EXPECT_EQ(mode, 2);   // Wireframe
+    }
+
+    // Output buffer smaller than the 4-byte value is rejected.
+    {
+        int16_t small = 0;
+        EXPECT_EQ(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&small),
+                                   static_cast<int32_t>(sizeof(small)), &result),
+                  -1);
+    }
+
+    // Fly speed: range-checked at the boundary, then applied to the camera on
+    // the next frame and readable back from the host.
+    float outOfRangeSpeed = 0.0f;
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_FLY_SPEED, 0, 0,
+                                  nullptr, nullptr, nullptr, &outOfRangeSpeed,
+                                  &result),
+              -1);
+    float flySpeedIn = 0.75f;
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_FLY_SPEED, 0, 0,
+                                  nullptr, nullptr, nullptr, &flySpeedIn,
+                                  &result),
+              0);
+    {
+        float flySpeedOut = 0.0f;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_FLY_SPEED, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&flySpeedOut),
+                                   static_cast<int32_t>(sizeof(flySpeedOut)),
+                                   &result),
+                  0);
+        EXPECT_FLOAT_EQ(flySpeedOut, 0.75f);
+    }
+
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    {
+        float applied = 0.0f;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_FLY_SPEED, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&applied),
+                                   static_cast<int32_t>(sizeof(applied)),
+                                   &result),
+                  0);
+        EXPECT_FLOAT_EQ(applied, 0.75f);
+    }
+
+    // Draw calls come from the renderer counter of the last frame; the mesh
+    // scene must have submitted at least one call.
+    {
+        uint32_t drawCalls = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_DRAW_CALLS, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&drawCalls),
+                                   static_cast<int32_t>(sizeof(drawCalls)),
+                                   &result),
+                  0);
+        EXPECT_GT(drawCalls, 0u);
+        // Non-destructive: a second read must return the same count.
+        uint32_t again = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_DRAW_CALLS, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&again),
+                                   static_cast<int32_t>(sizeof(again)),
+                                   &result),
+                  0);
+        EXPECT_EQ(again, drawCalls);
+    }
+
+    // Restore the default mode before shutdown.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
 
     ASSERT_EQ(EngineHost_Shutdown(host, &result), 0);
     EngineHost_Destroy(host);
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
 }
 
 TEST(EditorSessionMeshPersistenceTest, SaveProjectColdReopenRestoresMeshGuid) {
@@ -188,6 +305,655 @@ TEST(EditorSessionMeshPersistenceTest, SaveProjectColdReopenRestoresMeshGuid) {
     EXPECT_EQ(restored->GetMeshGuid(), guid);
     EXPECT_EQ(restored->GetRuntimeStatus(), MeshRuntimeStatus::NotRequested);
     EditorSession_Destroy(session);
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST(EngineHostMeshRuntimeTest, Production3DObjectIdPickHitsMesh) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() /
+                          ("vp3_mesh_pick_" + std::to_string(stamp));
+    fs::create_directories(root / "assets");
+    std::printf("[VP3-FIXTURE] %s\n", root.string().c_str());
+    ProjectRoot project;
+    PathError pathError = PathError::None;
+    std::string pathDiagnostic;
+    ASSERT_TRUE(ProjectRoot::Create(root.string(), &project, &pathError,
+                                    &pathDiagnostic))
+        << pathDiagnostic;
+
+    const std::string meshPath = "assets/vp3_tri.89abcdef.mesh";
+    {
+        std::ofstream f(root / meshPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes = MeshJson();
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ContentRegistry registry;
+    const ResourceGUID guid = registry.Import(meshPath, AssetType::Mesh);
+    const std::string manifestJson = registry.SerializeManifest();
+    const std::string sceneJson =
+        R"({"format":"engine.scene","version":1,"entities":[{"name":"PickMesh","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
+        guid.ToHex() + R"("}}]}]})";
+    {
+        std::ofstream f(root / "assets" / "manifest.json",
+                        std::ios::binary | std::ios::trunc);
+        f.write(manifestJson.data(),
+                static_cast<std::streamsize>(manifestJson.size()));
+        std::ofstream s(root / "assets" / "Main.scene",
+                        std::ios::binary | std::ios::trunc);
+        s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+    }
+    RevisionStore revisions;
+    (void)revisions.Open(project);
+    const RevisionPublishResult published =
+        revisions.Publish(project, manifestJson, sceneJson);
+    ASSERT_TRUE(published.ok && published.committed) << published.diagnostic;
+
+    struct RegionFetch {
+        RegionPickResultHeader header{};
+        std::vector<uint64_t> ids;
+        bool ok = false;
+    };
+    auto regionPickAt = [](EngineHostHandle host, float x0, float y0,
+                           float x1, float y1, RegionFetch& out) {
+        RuntimeResult result{};
+        float rect[4] = {x0, y0, x1, y1};
+        if (EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK,
+                                ENGINE_HOST_PICK_ARG_REGION, 0,
+                                nullptr, nullptr, nullptr, rect, &result) <= 0)
+            return false;
+        if (EngineHost_PumpOneFrame(host, 0.016f, &result) != 0) return false;
+        std::vector<uint8_t> headerBuffer(ENGINE_HOST_REGION_PICK_HEADER_BYTES, 0xCD);
+        if (EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                             0, nullptr, nullptr, nullptr, headerBuffer.data(),
+                             static_cast<int32_t>(headerBuffer.size()), &result) < 0)
+            return false;
+        std::memcpy(&out.header, headerBuffer.data(), sizeof(out.header));
+        out.ids.clear();
+        if (out.header.total_count == 0) {
+            out.ok = true;
+            return true;
+        }
+        std::vector<uint8_t> packetBuffer(
+            ENGINE_HOST_REGION_PICK_PACKET_BYTES(out.header.total_count), 0xCD);
+        if (EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                             0, nullptr, nullptr, nullptr, packetBuffer.data(),
+                             static_cast<int32_t>(packetBuffer.size()), &result) < 0)
+            return false;
+        RegionPickResultHeader header{};
+        std::memcpy(&header, packetBuffer.data(), sizeof(header));
+        if (header.written_count != header.total_count) return false;
+        const uint8_t* ids = packetBuffer.data() + ENGINE_HOST_REGION_PICK_HEADER_BYTES;
+        for (uint32_t i = 0; i < header.total_count; ++i) {
+            RegionPickEntity entity{};
+            std::memcpy(&entity, ids + i * sizeof(RegionPickEntity), sizeof(entity));
+            out.ids.push_back(entity.entity_id);
+        }
+        out.header = header;
+        out.ok = true;
+        return true;
+    };
+    for (int useRenderGraph = 0; useRenderGraph <= 1; ++useRenderGraph) {
+        RuntimeResult result{};
+        EngineHostHandle host = EngineHost_Create(&result);
+        ASSERT_NE(host, nullptr);
+        ASSERT_EQ(EngineHost_OpenProjectRooted(host, root.string().c_str(),
+                                               "assets/manifest.json",
+                                               "assets/Main.scene", &result), 0);
+        EngineHost_SetProductionUseRenderGraph(host, useRenderGraph);
+
+        EditorCameraState camera{};
+        camera.struct_size = sizeof(EditorCameraState);
+        camera.projection = 0;
+        camera.position_x = 0.3f;
+        camera.position_y = 0.3f;
+        camera.position_z = 2.0f;
+        camera.focus_x = 0.3f;
+        camera.focus_y = 0.3f;
+        camera.focus_z = 0.0f;
+        camera.yaw = -90.0f;
+        camera.pitch = 0.0f;
+        camera.distance = 2.0f;
+        camera.field_of_view = 60.0f;
+        camera.orthographic_size = 2.0f;
+        camera.near_plane = 0.1f;
+        camera.far_plane = 100.0f;
+        ASSERT_EQ(EngineHost_SetEditorCameraState(host, &camera), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+
+        float xy[2] = {399.0f, 299.0f};
+        ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0,
+                                      nullptr, nullptr, nullptr, xy, &result), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        auto* hitHostImpl = static_cast<editor_bridge::EngineHost*>(host);
+        EXPECT_TRUE(hitHostImpl->LastPickCpuCandidateForTest());
+        EXPECT_GT(hitHostImpl->LastPick3DObjectCountForTest(), 0u);
+
+        std::vector<uint8_t> packet(ENGINE_HOST_PICK_RESULT_PACKET_BYTES, 0xCD);
+        auto fetch = RuntimeResult{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                                   nullptr, packet.data(),
+                                   static_cast<int32_t>(packet.size()), &fetch), 0);
+        PickResultPacket decoded{};
+        std::memcpy(&decoded, packet.data(), sizeof(decoded));
+        EXPECT_EQ(decoded.status, ENGINE_HOST_PICK_HIT)
+            << "renderer=" << (useRenderGraph ? "RenderGraph" : "Direct");
+        EXPECT_GE(decoded.entity_id, 1u)
+            << "renderer=" << (useRenderGraph ? "RenderGraph" : "Direct");
+        EXPECT_NE(decoded.entity_index, ENGINE_HOST_PICK_INDEX_NONE)
+            << "renderer=" << (useRenderGraph ? "RenderGraph" : "Direct");
+
+        EditorCameraState missCamera = camera;
+        missCamera.focus_x = 100.0f;
+        missCamera.focus_y = 100.0f;
+        missCamera.focus_z = 0.0f;
+        ASSERT_EQ(EngineHost_SetEditorCameraState(host, &missCamera), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0,
+                                      nullptr, nullptr, nullptr, xy, &result), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        auto* hostImpl = static_cast<editor_bridge::EngineHost*>(host);
+        EXPECT_FALSE(hostImpl->LastPickCpuCandidateForTest());
+        EXPECT_EQ(hostImpl->LastPick3DObjectCountForTest(), 0u);
+        auto missFetch = RuntimeResult{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                                   nullptr, packet.data(),
+                                   static_cast<int32_t>(packet.size()),
+                                   &missFetch), 0);
+        std::memcpy(&decoded, packet.data(), sizeof(decoded));
+        EXPECT_EQ(decoded.status, ENGINE_HOST_PICK_NO_HIT)
+            << "CPU broadphase must reject a ray that does not intersect the mesh";
+
+        EngineHost_SetProductionUseRenderGraph(host, 0);
+        EngineHost_Destroy(host);
+    }
+
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST(EngineHostMeshRuntimeTest, Production3DObjectIdPickOverlapDirectAndRenderGraph) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() /
+                          ("vp3_overlap_" + std::to_string(stamp));
+    fs::create_directories(root / "assets");
+    ProjectRoot project;
+    PathError pathError = PathError::None;
+    std::string pathDiagnostic;
+    ASSERT_TRUE(ProjectRoot::Create(root.string(), &project, &pathError,
+                                    &pathDiagnostic))
+        << pathDiagnostic;
+
+    const std::string meshPath = "assets/vp3_overlap.89abcdef.mesh";
+    {
+        std::ofstream f(root / meshPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes = MeshJson();
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ContentRegistry registry;
+    const ResourceGUID guid = registry.Import(meshPath, AssetType::Mesh);
+    const std::string manifestJson = registry.SerializeManifest();
+    const std::string sceneJson =
+        "{\"format\":\"engine.scene\",\"version\":1,\"entities\":[" +
+        std::string("{\"id\":1,\"name\":\"FrontParent\",\"position\":[0,0,0],\"components\":[{\"type\":\"Mesh\",\"data\":{\"meshGuid\":\"") +
+        guid.ToHex() + "\"}}]}," +
+        "{\"id\":2,\"name\":\"BackChild\",\"parent\":1,\"position\":[0.5,0,-1],\"components\":[{\"type\":\"Mesh\",\"data\":{\"meshGuid\":\"" +
+        guid.ToHex() + "\"}}]}]}";
+    {
+        std::ofstream f(root / "assets" / "manifest.json",
+                        std::ios::binary | std::ios::trunc);
+        f.write(manifestJson.data(),
+                static_cast<std::streamsize>(manifestJson.size()));
+        std::ofstream s(root / "assets" / "Main.scene",
+                        std::ios::binary | std::ios::trunc);
+        s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+    }
+    RevisionStore revisions;
+    (void)revisions.Open(project);
+    const RevisionPublishResult published =
+        revisions.Publish(project, manifestJson, sceneJson);
+    ASSERT_TRUE(published.ok && published.committed) << published.diagnostic;
+
+    auto pickAt = [](EngineHostHandle host, float x, float y,
+                     PickResultPacket& packet) {
+        RuntimeResult result{};
+        float xy[2] = {x, y};
+        if (EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0,
+                                nullptr, nullptr, nullptr, xy, &result) <= 0)
+            return false;
+        if (EngineHost_PumpOneFrame(host, 0.016f, &result) != 0) return false;
+        std::vector<uint8_t> buffer(ENGINE_HOST_PICK_RESULT_PACKET_BYTES, 0xCD);
+        if (EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                             nullptr, buffer.data(),
+                             static_cast<int32_t>(buffer.size()), &result) < 0)
+            return false;
+        std::memcpy(&packet, buffer.data(), sizeof(packet));
+        return true;
+    };
+
+    struct RegionFetch {
+        RegionPickResultHeader header{};
+        std::vector<uint64_t> ids;
+        bool ok = false;
+    };
+    auto regionPickAt = [](EngineHostHandle host, float x0, float y0,
+                           float x1, float y1, RegionFetch& out) {
+        RuntimeResult result{};
+        float rect[4] = {x0, y0, x1, y1};
+        if (EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK,
+                                ENGINE_HOST_PICK_ARG_REGION, 0,
+                                nullptr, nullptr, nullptr, rect, &result) <= 0)
+            return false;
+        if (EngineHost_PumpOneFrame(host, 0.016f, &result) != 0) return false;
+        std::vector<uint8_t> headerBuffer(ENGINE_HOST_REGION_PICK_HEADER_BYTES, 0xCD);
+        if (EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                             0, nullptr, nullptr, nullptr, headerBuffer.data(),
+                             static_cast<int32_t>(headerBuffer.size()), &result) < 0)
+            return false;
+        std::memcpy(&out.header, headerBuffer.data(), sizeof(out.header));
+        out.ids.clear();
+        if (out.header.total_count == 0) {
+            out.ok = true;
+            return true;
+        }
+        std::vector<uint8_t> packetBuffer(
+            ENGINE_HOST_REGION_PICK_PACKET_BYTES(out.header.total_count), 0xCD);
+        if (EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                             0, nullptr, nullptr, nullptr, packetBuffer.data(),
+                             static_cast<int32_t>(packetBuffer.size()), &result) < 0)
+            return false;
+        RegionPickResultHeader header{};
+        std::memcpy(&header, packetBuffer.data(), sizeof(header));
+        if (header.written_count != header.total_count) return false;
+        const uint8_t* ids = packetBuffer.data() + ENGINE_HOST_REGION_PICK_HEADER_BYTES;
+        for (uint32_t i = 0; i < header.total_count; ++i) {
+            RegionPickEntity entity{};
+            std::memcpy(&entity, ids + i * sizeof(RegionPickEntity), sizeof(entity));
+            out.ids.push_back(entity.entity_id);
+        }
+        out.header = header;
+        out.ok = true;
+        return true;
+    };
+    for (int useRenderGraph = 0; useRenderGraph <= 1; ++useRenderGraph) {
+        RuntimeResult result{};
+        EngineHostHandle host = EngineHost_Create(&result);
+        ASSERT_NE(host, nullptr);
+        ASSERT_EQ(EngineHost_OpenProjectRooted(host, root.string().c_str(),
+                                               "assets/manifest.json",
+                                               "assets/Main.scene", &result), 0);
+        EngineHost_SetProductionUseRenderGraph(host, useRenderGraph);
+
+        EditorCameraState camera{};
+        camera.struct_size = sizeof(EditorCameraState);
+        camera.projection = 0;
+        camera.focus_x = 0.3f;
+        camera.focus_y = 0.3f;
+        camera.focus_z = 0.0f;
+        camera.yaw = -90.0f;
+        camera.pitch = 0.0f;
+        camera.distance = 2.0f;
+        camera.field_of_view = 60.0f;
+        camera.orthographic_size = 2.0f;
+        camera.near_plane = 0.1f;
+        camera.far_plane = 100.0f;
+        ASSERT_EQ(EngineHost_SetEditorCameraState(host, &camera), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+
+        const int32_t entityCount = EngineHost_Dispatch(host,
+            ENGINE_HOST_OP_GET_ENTITY_COUNT, 0, 0, nullptr, nullptr, nullptr,
+            nullptr, &result);
+        EXPECT_EQ(entityCount, 2);
+        auto sceneIdAt = [&](int32_t index) {
+            uint64_t id = 0;
+            RuntimeResult idResult{};
+            if (EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENTITY_SCENE_ID, index,
+                                 nullptr, nullptr, nullptr,
+                                 reinterpret_cast<uint8_t*>(&id), sizeof(id),
+                                 &idResult) < 0)
+                return uint64_t{0};
+            return id;
+        };
+        EditorCameraState appliedCamera{};
+        appliedCamera.struct_size = sizeof(appliedCamera);
+        EXPECT_EQ(EngineHost_GetEditorCameraState(host, &appliedCamera), 0);
+        EXPECT_EQ(appliedCamera.focus_x, 0.3f);
+        EXPECT_EQ(appliedCamera.focus_y, 0.3f);
+        EXPECT_EQ(appliedCamera.distance, 2.0f);
+        const uint64_t frontId = sceneIdAt(0);
+        const uint64_t backId = sceneIdAt(1);
+        ASSERT_NE(frontId, 0u);
+        ASSERT_NE(backId, 0u);
+        EXPECT_NE(frontId, backId);
+
+        auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+        PickResultPacket warmup{};
+        ASSERT_TRUE(pickAt(host, 400.0f, 300.0f, warmup));
+        std::vector<int32_t> ids;
+        ASSERT_GT(impl->ReadPresentationPickIdsForTest(ids), 0);
+        const int32_t width = impl->PresentationTargetWidth();
+        const int32_t height = impl->PresentationTargetHeight();
+        ASSERT_GT(width, 0);
+        ASSERT_GT(height, 0);
+        ASSERT_EQ(static_cast<int32_t>(ids.size()), width * height);
+
+        auto findPixel = [&](int32_t target, int32_t& px, int32_t& py) {
+            for (int32_t y = 1; y + 1 < height; ++y)
+                for (int32_t x = 1; x + 1 < width; ++x) {
+                    const size_t o = static_cast<size_t>(y) * width + x;
+                    if (ids[o] != target) continue;
+                    if (ids[o - 1] == target && ids[o + 1] == target &&
+                        ids[o - width] == target && ids[o + width] == target) {
+                        px = x; py = y; return true;
+                    }
+                }
+            for (int32_t y = 0; y < height; ++y)
+                for (int32_t x = 0; x < width; ++x)
+                    if (ids[static_cast<size_t>(y) * width + x] == target) {
+                        px = x; py = y; return true;
+                    }
+            return false;
+        };
+        std::map<int32_t, int32_t> objectToEntityIndex;
+        for (int32_t objectId : ids) {
+            if (objectId < 1 || objectToEntityIndex.count(objectId)) continue;
+            int32_t px = -1, py = -1;
+            ASSERT_TRUE(findPixel(objectId, px, py));
+            PickResultPacket packet{};
+            ASSERT_TRUE(pickAt(host, static_cast<float>(px),
+                               static_cast<float>(height - 1 - py), packet));
+            ASSERT_EQ(packet.status, ENGINE_HOST_PICK_HIT);
+            ASSERT_EQ(packet.entity_id, static_cast<uint32_t>(objectId));
+            ASSERT_NE(packet.entity_index, ENGINE_HOST_PICK_INDEX_NONE);
+            objectToEntityIndex[objectId] = static_cast<int32_t>(packet.entity_index);
+        }
+        ASSERT_EQ(objectToEntityIndex.size(), 2u);
+
+        int32_t frontObjectId = -1, backObjectId = -1;
+        for (const auto& kv : objectToEntityIndex) {
+            if (kv.second == 0) frontObjectId = kv.first;
+            else if (kv.second == 1) backObjectId = kv.first;
+        }
+        ASSERT_GE(frontObjectId, 1);
+        ASSERT_GE(backObjectId, 1);
+        EXPECT_TRUE(impl->LastPickCpuCandidateForTest());
+        EXPECT_GT(impl->LastPick3DObjectCountForTest(), 0u);
+
+        int32_t backMinX = width, backMaxX = -1, backMinY = height, backMaxY = -1;
+        for (int32_t y = 0; y < height; ++y)
+            for (int32_t x = 0; x < width; ++x)
+                if (ids[static_cast<size_t>(y) * width + x] == backObjectId) {
+                    backMinX = std::min(backMinX, x); backMaxX = std::max(backMaxX, x);
+                    backMinY = std::min(backMinY, y); backMaxY = std::max(backMaxY, y);
+                }
+        int32_t overlapX = -1, overlapY = -1;
+        for (int32_t y = backMinY; y <= backMaxY && overlapX < 0; ++y)
+            for (int32_t x = backMinX; x <= backMaxX; ++x)
+                if (ids[static_cast<size_t>(y) * width + x] == frontObjectId &&
+                    ids[static_cast<size_t>(y) * width + x - 1] == frontObjectId &&
+                    ids[static_cast<size_t>(y) * width + x + 1] == frontObjectId &&
+                    ids[static_cast<size_t>(y - 1) * width + x] == frontObjectId &&
+                    ids[static_cast<size_t>(y + 1) * width + x] == frontObjectId) {
+                    overlapX = x; overlapY = y; break;
+                }
+        ASSERT_GE(overlapX, 0)
+            << "fixture must contain an overlapping screen-region ID";
+
+        PickResultPacket packet{};
+        ASSERT_TRUE(pickAt(host, static_cast<float>(overlapX),
+                           static_cast<float>(height - 1 - overlapY), packet));
+        EXPECT_EQ(packet.status, ENGINE_HOST_PICK_HIT);
+        EXPECT_EQ(packet.entity_id, static_cast<uint32_t>(frontObjectId))
+            << "overlap must resolve the nearer front mesh";
+        EXPECT_EQ(packet.entity_index, 0u);
+
+        int32_t backX = -1, backY = -1;
+        ASSERT_TRUE(findPixel(backObjectId, backX, backY));
+        ASSERT_TRUE(pickAt(host, static_cast<float>(backX),
+                           static_cast<float>(height - 1 - backY), packet));
+        EXPECT_EQ(packet.status, ENGINE_HOST_PICK_HIT);
+        EXPECT_EQ(packet.entity_id, static_cast<uint32_t>(backObjectId))
+            << "back-only region must resolve the back mesh entity";
+        EXPECT_EQ(packet.entity_index, 1u);
+        EXPECT_GT(packet.frame_id, 0u);
+
+        EXPECT_GT(packet.frame_id, 0u);
+
+        RegionFetch whole{};
+        ASSERT_TRUE(regionPickAt(host, 0.0f, 0.0f,
+                                 static_cast<float>(width),
+                                 static_cast<float>(height), whole));
+        EXPECT_EQ(whole.header.status, ENGINE_HOST_REGION_PICK_COMPLETED);
+        EXPECT_EQ(whole.header.total_count, 2u);
+        EXPECT_EQ(whole.header.written_count, 2u);
+        EXPECT_EQ(whole.ids.size(), 2u);
+        std::vector<uint64_t> sortedRegionIds = whole.ids;
+        std::sort(sortedRegionIds.begin(), sortedRegionIds.end());
+        EXPECT_EQ(sortedRegionIds[0], std::min(frontId, backId));
+        EXPECT_EQ(sortedRegionIds[1], std::max(frontId, backId));
+        EXPECT_GT(whole.header.frame_id, 0u);
+        EXPECT_EQ(whole.header.surface_generation,
+                  impl->PresentationSurfaceGeneration());
+        EXPECT_GT(whole.header.request_sequence, 0u);
+
+        RegionFetch reverse{};
+        ASSERT_TRUE(regionPickAt(host, static_cast<float>(width),
+                                 static_cast<float>(height), 0.0f, 0.0f,
+                                 reverse));
+        EXPECT_EQ(reverse.header.total_count, 2u);
+        EXPECT_EQ(reverse.ids.size(), 2u);
+
+        RegionFetch overlap{};
+        ASSERT_TRUE(regionPickAt(host, static_cast<float>(overlapX - 2),
+                                 static_cast<float>(overlapY - 2),
+                                 static_cast<float>(overlapX + 3),
+                                 static_cast<float>(overlapY + 3), overlap));
+        ASSERT_EQ(overlap.header.status, ENGINE_HOST_REGION_PICK_COMPLETED);
+        ASSERT_EQ(overlap.ids.size(), 1u);
+        EXPECT_EQ(overlap.ids[0], frontId)
+            << "fully occluded back mesh must not be selected by AABB overlap";
+
+        int32_t emptyX = -1, emptyY = -1;
+        for (int32_t y = 0; y < height && emptyX < 0; ++y)
+            for (int32_t x = 0; x < width; ++x)
+                if (ids[static_cast<size_t>(y) * width + x] < 0) {
+                    emptyX = x; emptyY = y; break;
+                }
+        ASSERT_GE(emptyX, 0);
+        RegionFetch empty{};
+        ASSERT_TRUE(regionPickAt(host, static_cast<float>(emptyX),
+                                 static_cast<float>(emptyY),
+                                 static_cast<float>(emptyX + 1),
+                                 static_cast<float>(emptyY + 1), empty));
+        EXPECT_EQ(empty.header.status, ENGINE_HOST_REGION_PICK_COMPLETED);
+        EXPECT_EQ(empty.header.total_count, 0u);
+        EXPECT_TRUE(empty.ids.empty());
+
+        RuntimeResult regionAccepted{};
+        float stageOne[4] = {0.0f, 0.0f, static_cast<float>(width),
+                             static_cast<float>(height)};
+        ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK,
+                                      ENGINE_HOST_PICK_ARG_REGION, 0,
+                                      nullptr, nullptr, nullptr, stageOne,
+                                      &regionAccepted), 0);
+        RuntimeResult regionPump{};
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &regionPump), 0);
+        std::vector<uint8_t> headerOnly(ENGINE_HOST_REGION_PICK_HEADER_BYTES, 0xCD);
+        RuntimeResult capacityQuery{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, headerOnly.data(),
+                                   static_cast<int32_t>(headerOnly.size()),
+                                   &capacityQuery), 0);
+        RegionPickResultHeader queried{};
+        std::memcpy(&queried, headerOnly.data(), sizeof(queried));
+        EXPECT_EQ(queried.total_count, 2u);
+        EXPECT_EQ(queried.written_count, 0u)
+            << "header-only fetch must not claim delivery or consume the result";
+        RuntimeResult capacityRetry{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, headerOnly.data(),
+                                   static_cast<int32_t>(headerOnly.size()),
+                                   &capacityRetry), 0);
+        RegionPickResultHeader retried{};
+        std::memcpy(&retried, headerOnly.data(), sizeof(retried));
+        EXPECT_EQ(retried.written_count, 0u)
+            << "the result must remain outstanding until complete delivery";
+        std::vector<uint8_t> complete(ENGINE_HOST_REGION_PICK_PACKET_BYTES(2), 0xCD);
+        RuntimeResult completeFetch{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, complete.data(),
+                                   static_cast<int32_t>(complete.size()),
+                                   &completeFetch), 0);
+        RuntimeResult thirdFetch{};
+        EXPECT_LT(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, complete.data(),
+                                   static_cast<int32_t>(complete.size()),
+                                   &thirdFetch), 0)
+            << "a region result is consumed exactly once";
+
+        RuntimeResult busyRegion{};
+        float busyRect[4] = {0.0f, 0.0f, static_cast<float>(width),
+                              static_cast<float>(height)};
+        float pointXY[2] = {static_cast<float>(overlapX),
+                            static_cast<float>(height - 1 - overlapY)};
+        ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK,
+                                      ENGINE_HOST_PICK_ARG_REGION, 0,
+                                      nullptr, nullptr, nullptr, busyRect,
+                                      &busyRegion), 0);
+        RuntimeResult busyPoint{};
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0,
+                                      nullptr, nullptr, nullptr, pointXY,
+                                      &busyPoint), -1);
+        EXPECT_EQ(busyPoint.status, ENGINE_HOST_STATUS_PICK_BUSY)
+            << "region and point picks share capacity=1";
+        RuntimeResult busyPump{};
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &busyPump), 0);
+        std::vector<uint8_t> busyHeader(ENGINE_HOST_REGION_PICK_HEADER_BYTES, 0xCD);
+        RuntimeResult busyFetch{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, busyHeader.data(),
+                                   static_cast<int32_t>(busyHeader.size()),
+                                   &busyFetch), 0);
+        std::vector<uint8_t> busyComplete(ENGINE_HOST_REGION_PICK_PACKET_BYTES(2), 0xCD);
+        RuntimeResult busyCompleteFetch{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, busyComplete.data(),
+                                   static_cast<int32_t>(busyComplete.size()),
+                                   &busyCompleteFetch), 0);
+        const auto viewportResult = impl->GetLastViewportResult();
+        EXPECT_EQ(viewportResult.status,
+                  editor_bridge::ViewportCompletionStatus::Completed);
+        EXPECT_GT(viewportResult.request_sequence, 0u);
+        EXPECT_EQ(viewportResult.surface_generation,
+                  impl->PresentationSurfaceGeneration());
+
+        RuntimeResult rapidResult{};
+        float rapidA[2] = {static_cast<float>(overlapX),
+                           static_cast<float>(height - 1 - overlapY)};
+        const int64_t acceptedA = EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK,
+            0, 0, nullptr, nullptr, nullptr, rapidA, &rapidResult);
+        ASSERT_GT(acceptedA, 0);
+        EXPECT_EQ(rapidResult.status, ENGINE_HOST_STATUS_EDIT_ACCEPTED);
+
+        RuntimeResult busyResult{};
+        float rapidB[2] = {static_cast<float>(backX),
+                           static_cast<float>(height - 1 - backY)};
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0,
+                                      nullptr, nullptr, nullptr, rapidB,
+                                      &busyResult), -1);
+        EXPECT_EQ(busyResult.status, ENGINE_HOST_STATUS_PICK_BUSY);
+
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &rapidResult), 0);
+        std::vector<uint8_t> rapidPacket(ENGINE_HOST_PICK_RESULT_PACKET_BYTES, 0xCD);
+        auto rapidFetch = RuntimeResult{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                                   nullptr, rapidPacket.data(),
+                                   static_cast<int32_t>(rapidPacket.size()),
+                                   &rapidFetch), 0);
+        PickResultPacket rapidDecoded{};
+        std::memcpy(&rapidDecoded, rapidPacket.data(), sizeof(rapidDecoded));
+        EXPECT_EQ(rapidDecoded.request_id, static_cast<uint64_t>(acceptedA));
+        EXPECT_EQ(rapidDecoded.entity_id, static_cast<uint32_t>(frontObjectId));
+        EXPECT_EQ(rapidDecoded.entity_index, 0u);
+        auto secondFetch = RuntimeResult{};
+        EXPECT_LT(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                                   nullptr, rapidPacket.data(),
+                                   static_cast<int32_t>(rapidPacket.size()),
+                                   &secondFetch), 0);
+
+        ASSERT_TRUE(pickAt(host, static_cast<float>(backX),
+                           static_cast<float>(height - 1 - backY), packet));
+        EXPECT_EQ(packet.status, ENGINE_HOST_PICK_HIT);
+        EXPECT_EQ(packet.entity_id, static_cast<uint32_t>(backObjectId));
+        EXPECT_GT(packet.request_id, static_cast<uint64_t>(acceptedA));
+        const std::string visibleRequest =
+            std::to_string(backId) + ";Mesh;visible";
+        RuntimeResult hideResult{};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_COMPONENT_PROPERTY_BY_ID,
+                                      0, 0, visibleRequest.c_str(), "false",
+                                      nullptr, nullptr, &hideResult), 0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &hideResult), 0);
+        ASSERT_TRUE(pickAt(host, static_cast<float>(backX),
+                           static_cast<float>(height - 1 - backY), packet));
+        EXPECT_EQ(packet.status, ENGINE_HOST_PICK_NO_HIT)
+            << "hidden mesh must not contribute an Object-ID";
+        std::vector<int32_t> hiddenIds;
+        ASSERT_GT(impl->ReadPresentationPickIdsForTest(hiddenIds), 0);
+        for (int32_t id : hiddenIds)
+            EXPECT_NE(id, backObjectId)
+                << "hidden mesh ID leaked into the Object-ID attachment";
+
+        RegionFetch hiddenRegion{};
+        ASSERT_TRUE(regionPickAt(host, 0.0f, 0.0f,
+                                 static_cast<float>(width),
+                                 static_cast<float>(height), hiddenRegion));
+        EXPECT_EQ(hiddenRegion.header.status, ENGINE_HOST_REGION_PICK_COMPLETED);
+        ASSERT_EQ(hiddenRegion.ids.size(), 1u);
+        EXPECT_EQ(hiddenRegion.ids[0], frontId)
+            << "hidden entities must not be selected by region marquee";
+
+        RuntimeResult resizeResult{};
+        float resized[2] = {640.0f, 480.0f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SIZE,
+                                      0, 0, nullptr, nullptr, nullptr, resized,
+                                      &resizeResult), 0);
+        RuntimeResult staleAccept{};
+        float staleRect[4] = {0.0f, 0.0f, 640.0f, 480.0f};
+        ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK,
+                                      ENGINE_HOST_PICK_ARG_REGION, 0,
+                                      nullptr, nullptr, nullptr, staleRect,
+                                      &staleAccept), 0);
+        RuntimeResult stalePump{};
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &stalePump), 0);
+        std::vector<uint8_t> staleHeader(ENGINE_HOST_REGION_PICK_HEADER_BYTES, 0xCD);
+        RuntimeResult staleFetch{};
+        ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_FETCH_VIEWPORT_REGION_PICK_RESULT,
+                                   0, nullptr, nullptr, nullptr, staleHeader.data(),
+                                   static_cast<int32_t>(staleHeader.size()),
+                                   &staleFetch), 0);
+        RegionPickResultHeader staleDecoded{};
+        std::memcpy(&staleDecoded, staleHeader.data(), sizeof(staleDecoded));
+        EXPECT_EQ(staleDecoded.status, ENGINE_HOST_REGION_PICK_STALE)
+            << "a resize in the request frame must invalidate the old rectangle";
+        EXPECT_EQ(staleDecoded.total_count, 0u);
+
+        EngineHost_SetProductionUseRenderGraph(host, 0);
+        EngineHost_Destroy(host);
+    }
+
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
 }

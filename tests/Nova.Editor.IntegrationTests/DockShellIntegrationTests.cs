@@ -49,11 +49,13 @@ public sealed class DockShellIntegrationTests
                 dock.FindPanel(DockPanelIds.Inspector), typeof(InspectorPanelView));
             Assert.IsInstanceOfType(
                 dock.FindPanel(DockPanelIds.Console), typeof(ConsolePanelView));
+            Assert.IsInstanceOfType(
+                dock.FindPanel(DockPanelIds.Assets), typeof(AssetsPanelView));
 
             var bottom = Require<TabControl>(dock.FindNode(BottomGroup));
             Assert.AreEqual(2, bottom.Items.Count);
-            Assert.AreEqual("Inspector", HeaderAt(bottom, 0));
-            Assert.AreEqual("Console", HeaderAt(bottom, 1));
+            Assert.AreEqual("Console", HeaderAt(bottom, 0));
+            Assert.AreEqual("Assets", HeaderAt(bottom, 1));
             Assert.AreEqual(0, bottom.SelectedIndex);
         }
         finally
@@ -71,13 +73,13 @@ public sealed class DockShellIntegrationTests
 
         var main = Require<Grid>(dock.FindNode(MainSplit));
         Assert.AreEqual(2, main.ColumnDefinitions.Count);
-        Assert.AreEqual(0.28d, main.ColumnDefinitions[0].Width.Value, 0.001);
-        Assert.AreEqual(0.72d, main.ColumnDefinitions[1].Width.Value, 0.001);
+        Assert.AreEqual(0.22d, main.ColumnDefinitions[0].Width.Value, 0.001);
+        Assert.AreEqual(0.78d, main.ColumnDefinitions[1].Width.Value, 0.001);
 
         var center = Require<Grid>(dock.FindNode(CenterSplit));
         Assert.AreEqual(2, center.RowDefinitions.Count);
-        Assert.AreEqual(0.75d, center.RowDefinitions[0].Height.Value, 0.001);
-        Assert.AreEqual(0.25d, center.RowDefinitions[1].Height.Value, 0.001);
+        Assert.AreEqual(0.76d, center.RowDefinitions[0].Height.Value, 0.001);
+        Assert.AreEqual(0.24d, center.RowDefinitions[1].Height.Value, 0.001);
 
         var hierarchy = Require<TabControl>(dock.FindNode(new DockNodeId("dock.tabs.left")));
         Assert.AreEqual("Hierarchy", HeaderAt(hierarchy, 0));
@@ -86,8 +88,8 @@ public sealed class DockShellIntegrationTests
         var scene = Require<TabControl>(dock.FindNode(new DockNodeId("dock.tabs.scene")));
         Assert.AreEqual("Scene", HeaderAt(scene, 0));
 
-        Assert.AreEqual(4, factory.Calls.Count);
-        Assert.AreEqual(4, factory.Views.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Views.Count);
         CollectionAssert.AreEquivalent(
             new[]
             {
@@ -95,6 +97,7 @@ public sealed class DockShellIntegrationTests
                 DockPanelIds.Scene,
                 DockPanelIds.Inspector,
                 DockPanelIds.Console,
+                DockPanelIds.Assets,
             },
             factory.Calls.ToArray());
     }
@@ -115,6 +118,8 @@ public sealed class DockShellIntegrationTests
                 dock.FindPanel(DockPanelIds.Inspector)),
             [DockPanelIds.Console] = Require<IDockPanelView>(
                 dock.FindPanel(DockPanelIds.Console)),
+            [DockPanelIds.Assets] = Require<IDockPanelView>(
+                dock.FindPanel(DockPanelIds.Assets)),
         };
         var generation = dock.Current!.Generation;
 
@@ -122,7 +127,7 @@ public sealed class DockShellIntegrationTests
 
         Assert.AreEqual(DockApplyStatus.Unchanged, result.Status);
         Assert.AreEqual(generation, result.Generation);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         foreach (var (panel, view) in views)
             Assert.AreSame(view, dock.FindPanel(panel), panel.ToString());
     }
@@ -146,12 +151,12 @@ public sealed class DockShellIntegrationTests
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreSame(hierarchy, dock.FindPanel(DockPanelIds.Hierarchy));
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
 
         var reapplied = dock.Apply(dock.Tree);
         Assert.AreEqual(DockApplyStatus.Unchanged, reapplied.Status);
         Assert.AreEqual(generation, reapplied.Generation);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -169,7 +174,7 @@ public sealed class DockShellIntegrationTests
             new DockTarget.Center(new DockNodeId("dock.tabs.scene")));
 
         Assert.IsTrue(moved.Success, moved.Diagnostic);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         Assert.AreSame(console, dock.FindPanel(DockPanelIds.Console));
         Assert.AreSame(hierarchy, dock.FindPanel(DockPanelIds.Hierarchy));
         CollectionAssert.AreEqual(
@@ -180,7 +185,7 @@ public sealed class DockShellIntegrationTests
 
         Assert.IsTrue(removed.Success, removed.Diagnostic);
         Assert.AreEqual(1, console.DisposeCount);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         Assert.IsNull(dock.FindPanel(DockPanelIds.Console));
         Assert.AreEqual(0, hierarchy.DisposeCount);
     }
@@ -196,7 +201,7 @@ public sealed class DockShellIntegrationTests
             Assert.AreEqual(DockApplyStatus.Applied, recovered.Current!.Status);
             Assert.IsTrue(recovered.Current.IsCurrent);
             Assert.AreEqual(2, recovered.Current.Generation);
-            Assert.AreEqual(4, factory.Calls.Count);
+            Assert.AreEqual(5, factory.Calls.Count);
             Assert.AreEqual(0, recovered.Current.PanelFailures.Count);
         }
 
@@ -224,7 +229,7 @@ public sealed class DockShellIntegrationTests
         Assert.AreEqual(DockApplyStatus.Applied, retry.Status);
         Assert.IsTrue(retry.IsCurrent);
         Assert.AreEqual(3, retry.Generation);
-        Assert.AreEqual(4, persistentFactory.Calls.Count);
+        Assert.AreEqual(5, persistentFactory.Calls.Count);
         Assert.AreEqual(0, retry.PanelFailures.Count);
     }
 
@@ -236,17 +241,17 @@ public sealed class DockShellIntegrationTests
         using var dock = new EditorDockWorkspace(viewModel, panelFactory: factory);
 
         var bottom = Require<TabControl>(dock.FindNode(BottomGroup));
-        var inspector = Require<RecordingView>(dock.FindPanel(DockPanelIds.Inspector));
+        var assets = Require<RecordingView>(dock.FindPanel(DockPanelIds.Assets));
         var console = Require<RecordingView>(dock.FindPanel(DockPanelIds.Console));
 
         bottom.SelectedIndex = 1;
 
         var group = dock.Tree.FindGroup(BottomGroup);
         Assert.IsNotNull(group);
-        Assert.AreEqual(DockPanelIds.Console, group.ActivePanel);
+        Assert.AreEqual(DockPanelIds.Assets, group.ActivePanel);
         Assert.IsTrue(dock.Current!.IsCurrent);
-        Assert.AreEqual(4, factory.Calls.Count);
-        Assert.AreSame(inspector, dock.FindPanel(DockPanelIds.Inspector));
+        Assert.AreEqual(5, factory.Calls.Count);
+        Assert.AreSame(assets, dock.FindPanel(DockPanelIds.Assets));
         Assert.AreSame(console, dock.FindPanel(DockPanelIds.Console));
 
         var refreshed = Require<TabControl>(dock.FindNode(BottomGroup));
@@ -269,7 +274,7 @@ public sealed class DockShellIntegrationTests
             new[] { DockPanelIds.Console },
             dock.Current.PanelFailures.ToArray());
         var bottom = Require<TabControl>(dock.FindNode(BottomGroup));
-        Assert.AreEqual(DockPanelIds.Console.ToString(), HeaderAt(bottom, 1));
+        Assert.AreEqual(DockPanelIds.Console.ToString(), HeaderAt(bottom, 0));
 
         var generation = dock.Current.Generation;
         var retry = dock.Retry();
@@ -278,14 +283,14 @@ public sealed class DockShellIntegrationTests
         Assert.IsTrue(retry.IsCurrent);
         Assert.IsTrue(retry.Generation > generation);
         Assert.AreEqual(0, retry.PanelFailures.Count);
-        Assert.AreEqual(5, factory.Calls);
+        Assert.AreEqual(6, factory.Calls);
         Assert.AreSame(bottom, dock.FindNode(BottomGroup));
-        Assert.AreEqual("Console", HeaderAt(bottom, 1));
+        Assert.AreEqual("Console", HeaderAt(bottom, 0));
 
         bottom.SelectedIndex = 1;
 
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.IsTrue(dock.Current!.IsCurrent);
     }
@@ -298,30 +303,37 @@ public sealed class DockShellIntegrationTests
         using var dock = new EditorDockWorkspace(viewModel, panelFactory: factory);
 
         var first = Require<TabControl>(dock.FindNode(BottomGroup));
-        Assert.IsTrue(dock.ResizeSplit(MainSplit, 1, 3).Success);
+
+        // Split-weight commits are absorbed in place, so the mounted tab control
+        // stays current. Structural commits are what retire it: hide/show
+        // replaces the group control while keeping every panel view identity.
+        // Assets (index 1) is hidden so the active Console tab stays in place.
+        Assert.IsTrue(dock.HidePanel(DockPanelIds.Assets).Success);
+        Assert.IsTrue(dock.ShowPanel(DockPanelIds.Assets).Success);
         var second = Require<TabControl>(dock.FindNode(BottomGroup));
-        Assert.IsTrue(dock.ResizeSplit(MainSplit, 3, 1).Success);
+        Assert.IsTrue(dock.HidePanel(DockPanelIds.Assets).Success);
+        Assert.IsTrue(dock.ShowPanel(DockPanelIds.Assets).Success);
         var third = Require<TabControl>(dock.FindNode(BottomGroup));
         var generation = dock.Current!.Generation;
 
         first.SelectedIndex = 1;
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
 
         second.SelectedIndex = 1;
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.AreEqual(generation, dock.Current.Generation);
 
         third.SelectedIndex = 1;
 
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.IsTrue(dock.Current.IsCurrent);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(7, factory.Calls.Count);
     }
 
     [TestMethod]
@@ -343,7 +355,7 @@ public sealed class DockShellIntegrationTests
 
         stale.SelectedIndex = 1;
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.AreEqual(degradedGeneration, dock.Current.Generation);
 
@@ -365,7 +377,7 @@ public sealed class DockShellIntegrationTests
         var current = Require<TabControl>(dock.FindNode(BottomGroup));
         current.SelectedIndex = 1;
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.IsTrue(dock.Current!.IsCurrent);
     }
@@ -383,7 +395,7 @@ public sealed class DockShellIntegrationTests
 
         Assert.IsTrue(dock.IsDisposed);
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             dock.Tree.FindGroup(BottomGroup)!.ActivePanel);
         Assert.ThrowsException<ObjectDisposedException>(
             () => dock.Apply(DockTree.CreateDefault()));
@@ -428,7 +440,7 @@ public sealed class DockShellIntegrationTests
             Assert.AreEqual(digest, dock.Current.CommittedDigest);
             Assert.IsFalse(dock.IsDegraded);
             Assert.IsFalse(banner.IsVisible);
-            Assert.AreEqual(4, factory.Calls.Count);
+            Assert.AreEqual(5, factory.Calls.Count);
             Assert.IsNotNull(dock.FindNode(MainSplit));
         }
         finally

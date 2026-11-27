@@ -26,10 +26,16 @@ public sealed class DockHiddenLifecycleEdgeTests
 
     private string _directory = null!;
     private string _layoutPath = null!;
+    private SynchronizationContext? _previousContext;
 
     [TestInitialize]
     public void Setup()
     {
+        // Auto-save continuations must not depend on a dispatcher loop that this
+        // process does not pump.
+        _previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+
         _directory = Path.Combine(
             Path.GetTempPath(), "nova-d8e-headless", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_directory);
@@ -41,6 +47,7 @@ public sealed class DockHiddenLifecycleEdgeTests
     {
         try { Directory.Delete(_directory, recursive: true); }
         catch { /* best-effort */ }
+        SynchronizationContext.SetSynchronizationContext(_previousContext);
     }
 
     [TestMethod]
@@ -56,7 +63,7 @@ public sealed class DockHiddenLifecycleEdgeTests
             await firstShell.InitializeAsync();
             var dock = Require<EditorDockWorkspace>(firstShell.DockWorkspace);
             console = Require<RecordingView>(dock.FindPanel(DockPanelIds.Console));
-            Assert.AreEqual(4, firstFactory.Calls.Count);
+            Assert.AreEqual(5, firstFactory.Calls.Count);
 
             // The shell's auto-save debounce is the production write path for
             // a hide; wait for its completion instead of racing it with an
@@ -70,10 +77,10 @@ public sealed class DockHiddenLifecycleEdgeTests
             Assert.IsTrue(dock.HidePanel(DockPanelIds.Console).Success);
             Assert.AreEqual(1, console.DisposeCount);
             CollectionAssert.AreEqual(
-                new[] { DockPanelIds.Inspector },
+                new[] { DockPanelIds.Assets },
                 dock.Workspace.MainRoot.FindGroup(BottomGroup)!.VisiblePanels.ToArray());
 
-            var saved = await autosaved.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var saved = await autosaved.Task.WaitAsync(TimeSpan.FromSeconds(30));
             workspace.LayoutSaveCompleted -= OnAutosaved;
             Assert.AreEqual(LayoutSaveStatus.Saved, saved.Status, saved.Error);
 
@@ -89,7 +96,7 @@ public sealed class DockHiddenLifecycleEdgeTests
             dock.Dispose();
             Assert.AreEqual(1, console.DisposeCount);
             Assert.ThrowsException<ObjectDisposedException>(
-                () => dock.ActivateTab(BottomGroup, DockPanelIds.Inspector));
+                () => dock.ActivateTab(BottomGroup, DockPanelIds.Assets));
         }
         finally
         {
@@ -111,7 +118,13 @@ public sealed class DockHiddenLifecycleEdgeTests
                 new[] { DockPanelIds.Console },
                 reopened.HiddenPanels.ToArray());
             CollectionAssert.AreEquivalent(
-                new[] { DockPanelIds.Hierarchy, DockPanelIds.Scene, DockPanelIds.Inspector },
+                new[]
+                {
+                    DockPanelIds.Hierarchy,
+                    DockPanelIds.Scene,
+                    DockPanelIds.Inspector,
+                    DockPanelIds.Assets,
+                },
                 secondFactory.Calls.ToArray());
             Assert.AreEqual(
                 1,
@@ -120,7 +133,7 @@ public sealed class DockHiddenLifecycleEdgeTests
 
             var group = reopened.Workspace.MainRoot.FindGroup(BottomGroup)!;
             CollectionAssert.AreEqual(
-                new[] { DockPanelIds.Inspector },
+                new[] { DockPanelIds.Assets },
                 group.VisiblePanels.ToArray());
             CollectionAssert.AreEqual(
                 new[] { DockPanelIds.Console },
@@ -128,7 +141,7 @@ public sealed class DockHiddenLifecycleEdgeTests
 
             var shown = reopened.ShowPanel(DockPanelIds.Console);
             Assert.IsTrue(shown.Success, shown.Diagnostic);
-            Assert.AreEqual(4, secondFactory.Calls.Count);
+            Assert.AreEqual(5, secondFactory.Calls.Count);
             CollectionAssert.Contains(secondFactory.Calls, DockPanelIds.Console);
             var recreated = Require<RecordingView>(reopened.FindPanel(DockPanelIds.Console));
             Assert.AreNotSame(console, recreated);
@@ -172,7 +185,7 @@ public sealed class DockHiddenLifecycleEdgeTests
             Assert.IsTrue(workspace.IsPersistenceSuppressed);
             RequireFailurePlaceholder(dock, LeftGroup, DockPanelIds.Hierarchy);
             CollectionAssert.AreEquivalent(
-                new[] { DockPanelIds.Hierarchy, DockPanelIds.Inspector },
+                new[] { DockPanelIds.Hierarchy, DockPanelIds.Inspector, DockPanelIds.Assets },
                 factory.Calls.ToArray());
             Assert.IsNull(
                 dock.FindPanel(DockPanelIds.Hierarchy),

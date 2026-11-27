@@ -708,3 +708,55 @@ TEST_F(RenderGraphSG6, P5F2_RenderGraphBenchmark) {
     EXPECT_FALSE(graphTimes.empty());
 }
 
+
+TEST_F(RenderGraphSG6, P4E3M3_RetirementTicketTracksCompletedSurface) {
+    if (!g_ctx.window) GTEST_SKIP();
+    auto& gl = m_Device->GetGL();
+    GLuint tex = 0, fbo = 0;
+    gl.GenTextures(1, &tex);
+    gl.BindTexture(GL_TEXTURE_2D, tex);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 8, 8, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, tex, 0);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    Rendering::RenderGraph graph;
+    TransientHeap heap;
+    heap.Initialize(*m_Device);
+    StringID color = StringID::Runtime("retirement.Color");
+    graph.AddPass("Clear",
+        [&](RenderPassBuilder& b) { b.ImportTexture(color, nullptr, fbo); b.WriteTexture(color); },
+        [&](IRHICommandList&) {
+            gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+            gl.ClearColor(0.2f, 0.4f, 0.6f, 1.0f);
+            gl.Clear(GL_COLOR_BUFFER_BIT);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        });
+    ASSERT_TRUE(graph.Compile(heap));
+
+    graph.SetSurfaceIdentity(7, fbo);
+    EXPECT_FALSE(graph.GetRetirementTicket().completed);
+    auto* queue = m_Device->GetQueue(QueueType::Graphics);
+    ASSERT_TRUE(graph.Execute(*m_Device, *queue));
+    const auto first = graph.GetRetirementTicket();
+    EXPECT_TRUE(first.completed);
+    EXPECT_EQ(first.surface_generation, 7u);
+    EXPECT_EQ(first.render_target_fbo, static_cast<uintptr_t>(fbo));
+    EXPECT_GT(first.execution_id, 0u);
+
+    graph.SetSurfaceIdentity(8, fbo);
+    EXPECT_FALSE(graph.GetRetirementTicket().completed);
+    ASSERT_TRUE(graph.Execute(*m_Device, *queue));
+    const auto second = graph.GetRetirementTicket();
+    EXPECT_TRUE(second.completed);
+    EXPECT_EQ(second.surface_generation, 8u);
+    EXPECT_GT(second.execution_id, first.execution_id);
+
+    m_Device->WaitIdle();
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &tex);
+}

@@ -37,7 +37,7 @@ public sealed class DockWorkspaceTests
     public void Wm16_float_and_redock_round_trip_preserves_panel_identity_and_order()
     {
         var original = DockWorkspace.CreateDefault();
-        var floated = RequireSuccess(original.FloatPanel(DockPanelIds.Console, DefaultBounds));
+        var floated = RequireSuccess(original.FloatPanel(DockPanelIds.Assets, DefaultBounds));
 
         Assert.AreEqual(1L, floated.Revision);
         Assert.AreEqual(1, floated.FloatingRoots.Count);
@@ -48,11 +48,11 @@ public sealed class DockWorkspaceTests
         Assert.IsFalse(root.Maximized);
         Assert.AreEqual(new DockReturnTarget(BottomGroupId, 1), root.ReturnTarget);
         Assert.AreEqual("dock.float.1.tabs.1", RequireGroup(root.Root.Root).Id.ToString());
-        Assert.AreEqual(DockPanelIds.Console, RequireGroup(root.Root.Root).ActivePanel);
-        Assert.AreEqual(3, floated.MainRoot.EnumeratePanels().Count());
-        Assert.IsFalse(floated.MainRoot.EnumeratePanels().Contains(DockPanelIds.Console));
-        Assert.AreEqual(4, floated.EnumeratePanels().Count());
-        Assert.AreEqual(4, floated.EnumeratePanels().Distinct().Count());
+        Assert.AreEqual(DockPanelIds.Assets, RequireGroup(root.Root.Root).ActivePanel);
+        Assert.AreEqual(4, floated.MainRoot.EnumeratePanels().Count());
+        Assert.IsFalse(floated.MainRoot.EnumeratePanels().Contains(DockPanelIds.Assets));
+        Assert.AreEqual(5, floated.EnumeratePanels().Count());
+        Assert.AreEqual(5, floated.EnumeratePanels().Distinct().Count());
         Assert.IsTrue(floated.Validate().IsValid, floated.Validate().Summary);
 
         var restored = RequireSuccess(floated.ReDockFloatRoot(root.Id));
@@ -63,9 +63,9 @@ public sealed class DockWorkspaceTests
 
         var bottom = restored.MainRoot.FindGroup(BottomGroupId)!;
         AssertPanels(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
+        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
     }
 
     // WM-16: the explicit Float target is equivalent to FloatPanel and cannot
@@ -76,9 +76,9 @@ public sealed class DockWorkspaceTests
         var workspace = DockWorkspace.CreateDefault();
 
         var viaTarget = RequireSuccess(workspace.MovePanel(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             new DockTarget.Float(DefaultBounds)));
-        var direct = RequireSuccess(workspace.FloatPanel(DockPanelIds.Console, DefaultBounds));
+        var direct = RequireSuccess(workspace.FloatPanel(DockPanelIds.Assets, DefaultBounds));
 
         Assert.AreEqual(direct.Revision, viaTarget.Revision);
         Assert.AreEqual(direct.Digest, viaTarget.Digest);
@@ -88,7 +88,7 @@ public sealed class DockWorkspaceTests
 
         AssertWorkspaceFailure(
             viaTarget.MovePanel(
-                DockPanelIds.Console,
+                DockPanelIds.Assets,
                 new DockTarget.Float(OtherBounds)),
             DockWorkspaceError.InvalidSource,
             viaTarget,
@@ -109,8 +109,8 @@ public sealed class DockWorkspaceTests
 
         Assert.AreEqual(2L, moved.Revision);
         Assert.AreEqual(0, moved.FloatingRoots.Count);
-        Assert.AreEqual(4, moved.EnumeratePanels().Count());
-        Assert.AreEqual(4, moved.EnumeratePanels().Distinct().Count());
+        Assert.AreEqual(5, moved.EnumeratePanels().Count());
+        Assert.AreEqual(5, moved.EnumeratePanels().Distinct().Count());
         Assert.IsTrue(moved.Validate().IsValid, moved.Validate().Summary);
 
         var split = moved.MainRoot.FindSplit(new DockNodeId("dock.split.1"));
@@ -143,7 +143,7 @@ public sealed class DockWorkspaceTests
             group.Panels);
         Assert.AreEqual(DockPanelIds.Scene, group.ActivePanel);
         Assert.IsFalse(moved.MainRoot.EnumeratePanels().Contains(DockPanelIds.Scene));
-        Assert.AreEqual(4, moved.EnumeratePanels().Count());
+        Assert.AreEqual(5, moved.EnumeratePanels().Count());
         Assert.IsTrue(moved.Validate().IsValid, moved.Validate().Summary);
         AssertUniqueNodeIds(moved);
     }
@@ -170,7 +170,7 @@ public sealed class DockWorkspaceTests
         AssertPanels(
             new[] { DockPanelIds.Inspector, DockPanelIds.Console },
             RequireGroup(moved.FloatingRoots[0].Root.Root).Panels);
-        Assert.AreEqual(2, moved.MainRoot.EnumeratePanels().Count());
+        Assert.AreEqual(3, moved.MainRoot.EnumeratePanels().Count());
 
         var refloated = RequireSuccess(moved.FloatPanel(DockPanelIds.Scene, DefaultBounds));
         Assert.AreEqual(4L, refloated.Revision);
@@ -243,8 +243,8 @@ public sealed class DockWorkspaceTests
             new[] { DockPanelIds.Hierarchy, DockPanelIds.Console, DockPanelIds.Scene },
             left.Panels);
         Assert.AreEqual(DockPanelIds.Hierarchy, left.ActivePanel);
-        Assert.AreEqual(4, merged.EnumeratePanels().Count());
-        Assert.AreEqual(4, merged.EnumeratePanels().Distinct().Count());
+        Assert.AreEqual(5, merged.EnumeratePanels().Count());
+        Assert.AreEqual(5, merged.EnumeratePanels().Distinct().Count());
         Assert.IsTrue(merged.Validate().IsValid, merged.Validate().Summary);
     }
 
@@ -266,7 +266,7 @@ public sealed class DockWorkspaceTests
             new[] { DockPanelIds.Hierarchy, DockPanelIds.Scene },
             left.Panels);
         Assert.AreEqual(DockPanelIds.Hierarchy, left.ActivePanel);
-        Assert.AreEqual(4, restored.EnumeratePanels().Count());
+        Assert.AreEqual(5, restored.EnumeratePanels().Count());
         Assert.AreEqual(0, restored.FloatingRoots.Count);
     }
 
@@ -584,7 +584,7 @@ public sealed class DockWorkspaceTests
         Assert.AreEqual(mainDigest, closed.MainRoot.Digest);
         Assert.IsFalse(closed.EnumeratePanels().Contains(DockPanelIds.Console));
         Assert.IsFalse(closed.EnumeratePanels().Contains(DockPanelIds.Scene));
-        Assert.AreEqual(2, closed.EnumeratePanels().Count());
+        Assert.AreEqual(3, closed.EnumeratePanels().Count());
         Assert.IsTrue(closed.Validate().IsValid, closed.Validate().Summary);
     }
 
@@ -607,12 +607,12 @@ public sealed class DockWorkspaceTests
         AssertPanels(
             new[] { DockPanelIds.Scene },
             RequireGroup(removedOne.FloatingRoots[0].Root.Root).Panels);
-        Assert.AreEqual(3, removedOne.EnumeratePanels().Count());
+        Assert.AreEqual(4, removedOne.EnumeratePanels().Count());
 
         var removedLast = RequireSuccess(removedOne.RemovePanel(DockPanelIds.Scene));
         Assert.AreEqual(4L, removedLast.Revision);
         Assert.AreEqual(0, removedLast.FloatingRoots.Count);
-        Assert.AreEqual(2, removedLast.EnumeratePanels().Count());
+        Assert.AreEqual(3, removedLast.EnumeratePanels().Count());
 
         var singleMain = DockTree.Create(Group("dock.tabs.solo", DockPanelIds.Hierarchy));
         var floatRoot = FloatRootFor("dock.float.1", DockPanelIds.Console, DefaultBounds);

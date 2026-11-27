@@ -19,30 +19,30 @@ public sealed class DockHiddenLifecycleTests
     public void Wm20_hide_and_show_round_trip_restores_order_active_and_digest()
     {
         var original = DockWorkspace.CreateDefault();
-        var hidden = RequireSuccess(original.HidePanel(DockPanelIds.Console));
+        var hidden = RequireSuccess(original.HidePanel(DockPanelIds.Assets));
 
         Assert.AreEqual(1L, hidden.Revision);
-        Assert.AreEqual(4, hidden.EnumeratePanels().Count());
-        Assert.AreEqual(3, hidden.EnumerateVisiblePanels().Count());
-        AssertPanels(new[] { DockPanelIds.Console }, hidden.EnumerateHiddenPanels());
+        Assert.AreEqual(5, hidden.EnumeratePanels().Count());
+        Assert.AreEqual(4, hidden.EnumerateVisiblePanels().Count());
+        AssertPanels(new[] { DockPanelIds.Assets }, hidden.EnumerateHiddenPanels());
         Assert.IsTrue(hidden.Validate().IsValid, hidden.Validate().Summary);
 
         var bottom = hidden.MainRoot.FindGroup(BottomGroupId)!;
         AssertPanels(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels);
-        AssertPanels(new[] { DockPanelIds.Console }, bottom.HiddenPanels);
-        AssertPanels(new[] { DockPanelIds.Inspector }, bottom.VisiblePanels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
-        Assert.IsTrue(bottom.IsHidden(DockPanelIds.Console));
-        Assert.IsFalse(bottom.IsHidden(DockPanelIds.Inspector));
+        AssertPanels(new[] { DockPanelIds.Assets }, bottom.HiddenPanels);
+        AssertPanels(new[] { DockPanelIds.Console }, bottom.VisiblePanels);
+        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
+        Assert.IsTrue(bottom.IsHidden(DockPanelIds.Assets));
+        Assert.IsFalse(bottom.IsHidden(DockPanelIds.Console));
         Assert.AreNotEqual(original.Digest, hidden.Digest);
 
-        var shown = RequireSuccess(hidden.ShowPanel(DockPanelIds.Console));
+        var shown = RequireSuccess(hidden.ShowPanel(DockPanelIds.Assets));
         Assert.AreEqual(2L, shown.Revision);
         Assert.AreEqual(0, shown.EnumerateHiddenPanels().Count());
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             shown.MainRoot.FindGroup(BottomGroupId)!.ActivePanel);
         Assert.AreEqual(original.MainRoot.Digest, shown.MainRoot.Digest);
         Assert.AreEqual(original.Digest, shown.Digest);
@@ -53,7 +53,7 @@ public sealed class DockHiddenLifecycleTests
         Assert.AreEqual(0, DockWorkspace.CreateDefault().EnumerateHiddenPanels().Count());
 
         var restored = RequireSuccess(
-            RequireSuccess(shown.HidePanel(DockPanelIds.Console)).RestoreDefault());
+            RequireSuccess(shown.HidePanel(DockPanelIds.Assets)).RestoreDefault());
         Assert.AreEqual(0, restored.EnumerateHiddenPanels().Count());
         Assert.AreEqual(original.Digest, restored.Digest);
         Assert.IsTrue(restored.Validate().IsValid, restored.Validate().Summary);
@@ -112,18 +112,18 @@ public sealed class DockHiddenLifecycleTests
             DockWorkspace.CreateDefault().HidePanel(DockPanelIds.Console));
 
         AssertWorkspaceFailure(
-            workspace.HidePanel(DockPanelIds.Inspector),
+            workspace.HidePanel(DockPanelIds.Assets),
             DockWorkspaceError.WouldEmptyGroup,
             workspace,
             "hide the last visible panel");
         AssertWorkspaceFailure(
-            workspace.RemovePanel(DockPanelIds.Inspector),
+            workspace.RemovePanel(DockPanelIds.Assets),
             DockWorkspaceError.WouldEmptyGroup,
             workspace,
             "close the last visible panel");
 
         var bottom = workspace.MainRoot.FindGroup(BottomGroupId)!;
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
+        Assert.AreEqual(DockPanelIds.Assets, bottom.ActivePanel);
         AssertPanels(new[] { DockPanelIds.Console }, bottom.HiddenPanels);
 
         var single = GroupTree(
@@ -174,14 +174,14 @@ public sealed class DockHiddenLifecycleTests
 
         var closed = RequireSuccess(workspace.RemovePanel(DockPanelIds.Console));
         Assert.AreEqual(workspace.Revision + 1, closed.Revision);
-        Assert.AreEqual(3, closed.EnumeratePanels().Count());
+        Assert.AreEqual(4, closed.EnumeratePanels().Count());
         Assert.AreEqual(0, closed.EnumerateHiddenPanels().Count());
         Assert.AreNotEqual(digest, closed.Digest);
         Assert.IsTrue(closed.Validate().IsValid, closed.Validate().Summary);
 
         var bottom = closed.MainRoot.FindGroup(BottomGroupId)!;
-        AssertPanels(new[] { DockPanelIds.Inspector }, bottom.Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
+        AssertPanels(new[] { DockPanelIds.Assets }, bottom.Panels);
+        Assert.AreEqual(DockPanelIds.Assets, bottom.ActivePanel);
 
         var singleRoot = DockWorkspace.Create(
             DockTree.Create(new DockTabGroupNode(
@@ -362,8 +362,8 @@ public sealed class DockHiddenLifecycleTests
             left.Panels);
         AssertPanels(new[] { DockPanelIds.Inspector }, left.HiddenPanels);
         Assert.AreEqual(DockPanelIds.Hierarchy, left.ActivePanel);
-        Assert.AreEqual(4, redocked.EnumeratePanels().Count());
-        Assert.AreEqual(3, redocked.EnumerateVisiblePanels().Count());
+        Assert.AreEqual(5, redocked.EnumeratePanels().Count());
+        Assert.AreEqual(4, redocked.EnumerateVisiblePanels().Count());
         Assert.IsTrue(redocked.Validate().IsValid, redocked.Validate().Summary);
     }
 
@@ -374,33 +374,33 @@ public sealed class DockHiddenLifecycleTests
     public void Wm26_moving_or_floating_last_visible_panel_is_rejected()
     {
         var workspace = RequireSuccess(
-            DockWorkspace.CreateDefault().HidePanel(DockPanelIds.Console));
+            DockWorkspace.CreateDefault().HidePanel(DockPanelIds.Assets));
 
         AssertWorkspaceFailure(
-            workspace.FloatPanel(DockPanelIds.Inspector, DefaultBounds),
+            workspace.FloatPanel(DockPanelIds.Console, DefaultBounds),
             DockWorkspaceError.WouldEmptyGroup,
             workspace,
             "float the last visible panel");
         AssertWorkspaceFailure(
             workspace.MovePanel(
-                DockPanelIds.Inspector,
+                DockPanelIds.Console,
                 new DockTarget.Center(SceneGroupId)),
             DockWorkspaceError.WouldEmptyGroup,
             workspace,
             "move the last visible panel to a center target");
         AssertWorkspaceFailure(
             workspace.MovePanel(
-                DockPanelIds.Inspector,
+                DockPanelIds.Console,
                 new DockTarget.Edge(SceneGroupId, DockEdge.Bottom)),
             DockWorkspaceError.WouldEmptyGroup,
             workspace,
             "move the last visible panel to an edge target");
 
-        var shown = RequireSuccess(workspace.ShowPanel(DockPanelIds.Console));
-        var floated = RequireSuccess(shown.FloatPanel(DockPanelIds.Inspector, DefaultBounds));
+        var shown = RequireSuccess(workspace.ShowPanel(DockPanelIds.Assets));
+        var floated = RequireSuccess(shown.FloatPanel(DockPanelIds.Console, DefaultBounds));
         Assert.AreEqual(1, floated.FloatingRoots.Count);
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             floated.MainRoot.FindGroup(BottomGroupId)!.ActivePanel);
     }
 

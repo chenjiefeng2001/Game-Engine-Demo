@@ -1,4 +1,7 @@
+using Avalonia.Controls;
+using Avalonia.Layout;
 using Nova.UI.Avalonia;
+using Nova.UI.Avalonia.Icons;
 using Nova.UI.Controls;
 using Nova.UI.Core.Tokens;
 
@@ -14,6 +17,99 @@ public sealed class ControlContractTests
         Assert.AreEqual("nova-subtle", NovaControlClasses.For(NovaButtonKind.Subtle));
         Assert.AreEqual("nova-danger", NovaControlClasses.For(NovaButtonKind.Danger));
         Assert.AreEqual(string.Empty, NovaControlClasses.For(NovaButtonKind.Default));
+    }
+
+    [TestMethod]
+    public void Property_row_uses_shared_grid_columns_and_token_spacing()
+    {
+        var row = new NovaPropertyRow();
+        var grid = (NovaGrid)row.Content!;
+
+        Assert.AreEqual(NovaTokens.Dark.GetNumber(TokenKeys.SpacingSm), grid.ColumnSpacing, 1e-9);
+        Assert.AreEqual("NovaInspectorLabel", grid.ColumnDefinitions[0].SharedSizeGroup);
+
+        var editor = grid.Children.OfType<NovaGrid>().Single();
+        Assert.AreEqual(NovaTokens.Dark.GetNumber(TokenKeys.SpacingXxs), editor.RowSpacing, 1e-9);
+        Assert.AreEqual(2, editor.RowDefinitions.Count);
+    }
+
+    [TestMethod]
+    public void Vector_icon_uses_the_builtin_PathIcon_theme()
+    {
+        var icon = new NovaPathIcon();
+
+        // A subclass without StyleKeyOverride has no control theme and paints
+        // nothing even though Data is populated.
+        Assert.AreEqual(typeof(PathIcon), icon.StyleKey);
+        Assert.AreEqual(14d, icon.Width, 1e-9);
+        Assert.AreEqual(14d, icon.Height, 1e-9);
+
+        icon.Kind = NovaIconKind.Lock;
+        Assert.IsNull(icon.Data, "detached icons must defer Geometry.Parse");
+    }
+
+    [TestMethod]
+    public void Vector3_field_is_one_row_of_three_equal_axis_columns()
+    {
+        var field = new NovaVector3Field();
+        var grid = (NovaGrid)field.Content!;
+
+        Assert.AreEqual(3, grid.ColumnDefinitions.Count);
+        Assert.AreEqual(3, grid.Children.Count);
+        foreach (var column in grid.ColumnDefinitions)
+            Assert.AreEqual(GridUnitType.Star, column.Width.GridUnitType);
+
+        var axes = grid.Children.OfType<Grid>().ToArray();
+        CollectionAssert.AreEqual(new[] { "X", "Y", "Z" }, axes
+            .Select(cell => cell.Children.OfType<TextBlock>().Single().Text)
+            .ToArray());
+
+        foreach (var cell in axes)
+        {
+            Assert.AreEqual(18d, cell.ColumnDefinitions[0].Width.Value, 1e-9);
+            Assert.AreEqual(GridUnitType.Star, cell.ColumnDefinitions[1].Width.GridUnitType);
+            Assert.IsInstanceOfType(cell.Children[1], typeof(NovaNumberField));
+        }
+
+        // The axis letter is the drag-scrub handle; the platform cursor is
+        // applied on attach so a headless control still constructs.
+        var xLabel = axes[0].Children.OfType<TextBlock>().Single();
+        Assert.IsNull(xLabel.Cursor);
+        Assert.AreEqual("X", xLabel.Text);
+    }
+
+    [TestMethod]
+    public void Vector3_field_collapses_the_z_column_when_it_is_hidden()
+    {
+        var field = new NovaVector3Field();
+        var grid = (NovaGrid)field.Content!;
+
+        field.IsZVisible = false;
+
+        Assert.AreEqual(0d, grid.ColumnDefinitions[2].Width.Value, 1e-9);
+        Assert.IsFalse(grid.Children.OfType<Grid>().Last().IsVisible);
+    }
+
+    [TestMethod]
+    public void Responsive_grid_wraps_tiles_from_the_available_width()
+    {
+        var grid = new NovaResponsiveGrid { TileWidth = 96, TileHeight = 82, Spacing = 8 };
+        for (var index = 0; index < 5; index++)
+            grid.Children.Add(new Border());
+
+        grid.Measure(new global::Avalonia.Size(320, 600));
+
+        // (320 + 8) / (96 + 8) = 3.15 -> three columns, two rows.
+        Assert.AreEqual(172d, grid.DesiredSize.Height, 1e-9);
+        grid.Arrange(new global::Avalonia.Rect(0, 0, 320, 172));
+
+        Assert.AreEqual(0d, grid.Children[0].Bounds.X, 1e-9);
+        Assert.AreEqual(104d, grid.Children[1].Bounds.X, 1e-9);
+        Assert.AreEqual(208d, grid.Children[2].Bounds.X, 1e-9);
+        Assert.AreEqual(0d, grid.Children[3].Bounds.X, 1e-9);
+        Assert.AreEqual(90d, grid.Children[3].Bounds.Y, 1e-9);
+        Assert.AreEqual(104d, grid.Children[4].Bounds.X, 1e-9);
+        Assert.IsTrue(grid.Classes.Contains(NovaControlClasses.ResponsiveGrid));
     }
 
     [TestMethod]
@@ -49,6 +145,7 @@ public sealed class ControlContractTests
             NovaControlClasses.Danger, NovaControlClasses.TextField, NovaControlClasses.NumberField,
             NovaControlClasses.Invalid, NovaControlClasses.PropertyRow, NovaControlClasses.InspectorSection,
             NovaControlClasses.Surface, NovaControlClasses.Elevated, NovaControlClasses.Toolbar,
+            NovaControlClasses.Status,
             NovaControlClasses.Divider, NovaControlClasses.Mono, NovaControlClasses.Muted,
             NovaControlClasses.SectionTitle, NovaControlClasses.PropertyLabel,
         };

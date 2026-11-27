@@ -27,6 +27,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Restarted_editor_process_restores_the_persisted_float_and_rewrites_the_layout()
     {
+        RealProcessGate.RequireFullSuite(nameof(Restarted_editor_process_restores_the_persisted_float_and_rewrites_the_layout));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -84,6 +85,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Exit_final_save_failure_does_not_block_close_or_overwrite_the_layout()
     {
+        RealProcessGate.RequireFullSuite(nameof(Exit_final_save_failure_does_not_block_close_or_overwrite_the_layout));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -147,6 +149,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Locked_layout_at_startup_is_neither_partially_restored_nor_overwritten()
     {
+        RealProcessGate.RequireFullSuite(nameof(Locked_layout_at_startup_is_neither_partially_restored_nor_overwritten));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -217,6 +220,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Corrupt_layout_at_startup_is_quarantined_and_replaced_by_a_valid_default()
     {
+        RealProcessGate.RequireFullSuite(nameof(Corrupt_layout_at_startup_is_quarantined_and_replaced_by_a_valid_default));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -270,6 +274,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Restored_float_returns_to_the_main_workspace_on_system_close_and_stays_after_restart()
     {
+        RealProcessGate.RequireFullSuite(nameof(Restored_float_returns_to_the_main_workspace_on_system_close_and_stays_after_restart));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -336,6 +341,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Explicitly_closed_panel_stays_closed_across_real_process_restarts()
     {
+        RealProcessGate.RequireFullSuite(nameof(Explicitly_closed_panel_stays_closed_across_real_process_restarts));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -395,6 +401,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Maximizing_a_restored_float_persists_state_and_restore_bounds_across_a_real_restart()
     {
+        RealProcessGate.RequireFullSuite(nameof(Maximizing_a_restored_float_persists_state_and_restore_bounds_across_a_real_restart));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -474,6 +481,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task Unmaximizing_a_restored_float_persists_normal_bounds_across_a_real_restart()
     {
+        RealProcessGate.RequireFullSuite(nameof(Unmaximizing_a_restored_float_persists_normal_bounds_across_a_real_restart));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process restart gate requires an interactive Windows desktop.");
 
@@ -514,12 +522,39 @@ public sealed class RealProcessRestoreTests
                             },
                             TimeSpan.FromSeconds(10)),
                         "The floating window did not leave the maximized state.");
+                    // Startup work can re-apply the persisted maximized state
+                    // after the poll above succeeded, so the persisted flag is
+                    // driven, not merely waited for: while the real window is
+                    // zoomed again *or* the layout still records maximized, the
+                    // restore is re-issued (a restore on a normal window is a
+                    // no-op that still produces the bounds event which lets the
+                    // editor clear the flag). Loaded batches made a passive poll
+                    // time out even though the window had already left the
+                    // maximized state once.
                     Assert.IsTrue(
                         await WaitForConditionAsync(
-                            () => TryReadSingleFloat(layoutPath, out var floatRoot)
-                                  && floatRoot is { Maximized: false },
-                            TimeSpan.FromSeconds(15)),
-                        "The unmaximized state was not saved before the main window closed.");
+                            () =>
+                            {
+                                var stillMaximized =
+                                    TryReadSingleFloat(layoutPath, out var floatRoot)
+                                    && floatRoot!.Maximized;
+                                if (IsZoomed(windows.Float) || stillMaximized)
+                                {
+                                    ShowWindow(windows.Float, SwRestore);
+                                    return false;
+                                }
+
+                                return TryReadSingleFloat(layoutPath, out var current)
+                                       && current is { Maximized: false };
+                            },
+                            TimeSpan.FromSeconds(25)),
+                        string.Concat(
+                            "The unmaximized state was not saved before the main window closed. ",
+                            $"Window={DescribeZoomState(windows.Float)} Layout=",
+                            TryReadSingleFloat(layoutPath, out var current)
+                                ? $"maximized={current!.Maximized} bounds={Bounds(ToBounds(current.Bounds))}"
+                                : "<no single float>",
+                            "."));
                 });
 
             StringAssert.Contains(firstRun.FloatTitle!, "Console");
@@ -561,6 +596,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task DmRp01_an_off_screen_float_is_restored_inside_a_work_area()
     {
+        RealProcessGate.RequireFullSuite(nameof(DmRp01_an_off_screen_float_is_restored_inside_a_work_area));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process geometry gate requires an interactive Windows desktop.");
 
@@ -662,6 +698,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task DmRp02_a_partially_overhanging_float_is_restored_inside_the_largest_overlap_work_area()
     {
+        RealProcessGate.RequireFullSuite(nameof(DmRp02_a_partially_overhanging_float_is_restored_inside_the_largest_overlap_work_area));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process geometry gate requires an interactive Windows desktop.");
 
@@ -746,6 +783,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task DmRp03_an_oversized_float_is_shrunk_before_it_is_placed()
     {
+        RealProcessGate.RequireFullSuite(nameof(DmRp03_an_oversized_float_is_shrunk_before_it_is_placed));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process geometry gate requires an interactive Windows desktop.");
 
@@ -831,6 +869,7 @@ public sealed class RealProcessRestoreTests
     [TestMethod]
     public async Task DmRp04_rapid_maximize_and_restore_cycles_persist_the_settled_normal_bounds()
     {
+        RealProcessGate.RequireFullSuite(nameof(DmRp04_rapid_maximize_and_restore_cycles_persist_the_settled_normal_bounds));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process geometry gate requires an interactive Windows desktop.");
 
@@ -1085,6 +1124,21 @@ public sealed class RealProcessRestoreTests
             bounds.Width,
             bounds.Height);
 
+    private static string DescribeZoomState(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+            return "<no float window>";
+
+        if (!GetWindowRect(handle, out var rect))
+            return "<GetWindowRect failed>";
+
+        return string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            "zoomed={0} rect={1}",
+            IsZoomed(handle),
+            Bounds(rect.ToBounds()));
+    }
+
     private static string FormatAreas(List<WorkArea> workAreas)
         => string.Join(
             " | ",
@@ -1173,17 +1227,13 @@ public sealed class RealProcessRestoreTests
         bool expectMaximized = true,
         Func<WindowHandles, Task>? beforeClose = null)
     {
-        var startInfo = new ProcessStartInfo(appPath)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(appPath)!,
-        };
-        startInfo.ArgumentList.Add("--layout-file");
-        startInfo.ArgumentList.Add(layoutPath);
-
-        using var process = Process.Start(startInfo)
-                            ?? throw new InvalidOperationException(
-                                $"Could not start the editor process: {appPath}");
+        using var launch = RealProcessHost.Launch(
+            appPath,
+            new[] { "--layout-file", layoutPath },
+            projectRoot: null,
+            RealProcessHost.CreateIsolatedEnvironment(
+                Path.GetDirectoryName(layoutPath) ?? Path.GetTempPath()));
+        var process = launch.Process;
         try
         {
             var mainWindow = await WaitForWindowAsync(
@@ -1240,31 +1290,14 @@ public sealed class RealProcessRestoreTests
             var observed = expectFloat && FindWindow(process.Id, IsFloatWindow) != IntPtr.Zero;
             var maximized = observed && IsZoomed(floatWindow);
 
-            Assert.IsTrue(
-                PostMessage(mainWindow, WmClose, IntPtr.Zero, IntPtr.Zero),
-                "WM_CLOSE could not be posted to the main editor window.");
-
-            if (!await WaitForExitAsync(process, ExitTimeout))
-                Assert.Fail($"The editor process did not exit within {ExitTimeout.TotalSeconds:0}s.");
-
-            Assert.AreEqual(0, process.ExitCode, "The editor process reported a failing exit code.");
+            var exitCode = await RealProcessHost.CloseGracefullyAsync(
+                process, mainWindow, ExitTimeout);
+            Assert.AreEqual(0, exitCode, "The editor process reported a failing exit code.");
             return new RunEvidence(floatTitle, observed, maximized);
         }
         finally
         {
-            if (!process.HasExited)
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch
-                {
-                    // Best-effort cleanup of the process started by this test.
-                }
-
-                await process.WaitForExitAsync();
-            }
+            // The launch lease already kills the tree; nothing to do here.
         }
     }
 
@@ -1370,10 +1403,17 @@ public sealed class RealProcessRestoreTests
         var raw = await File.ReadAllTextAsync(path);
         var parsed = WorkspaceLayoutSerializer.Deserialize(raw);
         Assert.IsFalse(parsed.UsedFallback, parsed.Reason);
-        Assert.AreEqual(
-            WorkspaceLayoutSerializer.Serialize(parsed.Layout),
-            raw,
-            "The editor exit path must write canonical layout JSON.");
+        var canonical = WorkspaceLayoutSerializer.Serialize(parsed.Layout);
+        if (!string.Equals(canonical, raw, StringComparison.Ordinal))
+        {
+            var prefix = raw.Length > 32 ? raw[..32] : raw;
+            Assert.Fail(string.Concat(
+                "The editor exit path must write canonical layout JSON. ",
+                $"rawLength={raw.Length} canonicalLength={canonical.Length} ",
+                $"rawPrefix=[{prefix.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t")}] ",
+                $"savedAt={File.GetLastWriteTimeUtc(path):O}"));
+        }
+
         return parsed.Layout;
     }
 

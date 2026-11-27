@@ -183,6 +183,11 @@ public sealed class ManagedImportE2ETests
             UseShellExecute = false,
             WorkingDirectory = repo,
         };
+        // VP8-B：工作区偏好是独立持久文件。这几个 gate 自带最小 launch helper，
+        // 不走 ViewportUiHarness，因此也要把它隔离到 scratch —— 否则第 N 个 gate
+        // 会在第 N-1 个 gate 写下的偏好上运行，断言就不再是"从默认值开始"。
+        psi.Environment["AVALONIA_VIEWPORT_WORKSPACE_PATH"] =
+            Path.Combine(scratch, "viewport_workspace.json");
         psi.ArgumentList.Add("--m1import-host");
         psi.ArgumentList.Add(scratch);
         return Process.Start(psi)

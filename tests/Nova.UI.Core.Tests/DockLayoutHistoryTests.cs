@@ -636,8 +636,8 @@ public sealed class DockLayoutHistoryTests
         var history = new DockLayoutHistory();
         history.Reset(baseline);
 
-        var hidden = Commit(history, ref workspace, w => w.HidePanel(DockPanelIds.Console));
-        var shownAgain = Commit(history, ref workspace, w => w.ShowPanel(DockPanelIds.Console));
+        var hidden = Commit(history, ref workspace, w => w.HidePanel(DockPanelIds.Assets));
+        var shownAgain = Commit(history, ref workspace, w => w.ShowPanel(DockPanelIds.Assets));
 
         Assert.AreEqual(baseline.Digest, shownAgain.Digest, "the same layout keeps the same W3 digest");
         Assert.AreNotSame(baseline, shownAgain);
