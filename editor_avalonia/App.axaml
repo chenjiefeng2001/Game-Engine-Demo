@@ -22,6 +22,10 @@
     <SolidColorBrush x:Key="GridSplitterBackground" Color="#3F3F46"/>
     <SolidColorBrush x:Key="GridSplitterBorderBrush" Color="#3F3F46"/>
     <SolidColorBrush x:Key="GridSplitterGripperBackground" Color="#6F6F6F"/>
+    <StreamGeometry x:Key="IconHierarchy">M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M9,14 H15 V20 H9 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconInspector">M4,4 H20 V20 H4 Z M8,8 H16 V10 H8 Z M8,13 H16 V15 H8 Z M8,18 H13 V20 H8 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconAssets">M3,6 H9 L11,8 H21 V19 H3 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconConsole">M3,4 H21 V20 H3 Z M7,9 L11,12 L7,15</StreamGeometry>
   </Application.Resources>
 
   <Application.Styles>
@@ -43,6 +47,8 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button:pointerover">
       <Setter Property="Background" Value="#343438"/>
@@ -76,6 +82,15 @@
       <Setter Property="Padding" Value="0"/>
       <Setter Property="FontFamily" Value="Segoe UI Symbol"/>
       <Setter Property="FontSize" Value="16"/>
+    </Style>
+    <Style Selector="ToggleButton.gizmo">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="FontFamily" Value="Segoe UI Symbol"/>
+      <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style Selector="ToggleButton.gizmo:checked">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
 
     <Style Selector="TextBox">

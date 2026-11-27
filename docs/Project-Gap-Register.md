@@ -22,11 +22,11 @@
 |---|---|---|---|---|---|---|
 | EDITOR-01 | Transform 契约 | ABI 场景契约 position-only；TransformComponent 内部有 quat 但未暴露托管/Dispatch | P6-2 | additive TRS API（不改布局） | OPEN | capi.h v1.9; SceneSerializerV1（仅 position） |
 | EDITOR-02 | Undo/Redo | 托管侧无 undo（native 侧 imgui UndoSystem 有，未导出）；无 Ctrl+Z/Redo UI | P6-2 | 托管命令历史（含 Coalescing） | OPEN | MainWindow.axaml.cs:661 |
-| EDITOR-03 | 放置 | 无点击放置/拖放；无 ray 触发的实体创建 | P6-2 | Viewport click placement（含 DPI/letterbox 处理） | OPEN | — |
+| EDITOR-03 | 放置 | 无点击放置/拖放；无 ray 触发的实体创建 | P6-2 | Viewport click placement（含 DPI/letterbox 处理） | **OPEN - PARTIAL (DPI mapping VERIFIED by UI-VP8-A; click-to-place absent)** | — |
 | EDITOR-04 | Gizmo | gizmo API/工具栏 legacy-only，EngineHost 不可用 | P6-2 | Move/Rotate/Scale Gizmo（单选 v1） | OPEN | ViewportPanel; capi.h Phase7 注释 |
 | PICK-01 | Pick transport | `EditorHostAbiTest.D3PickRequestPumpFetchHappyPath` 双配置稳定 FAIL（8/9；HIT 预期落空） | P6-2 | 修复并获 UIA 级/validation double-run 证据 | **OPEN — EVIDENCE CAPTURED (known RED restored verbatim)** | tests/test_bridge/test_pick_transport.cpp:198-234; P6-0 record §2.1 |
 | BUILD-01 | 构建注册 | test_pick_transport 缺 EngineCore usage-requirements（C1083，历史残留侥幸编译） | P6-0 | 修复 | **FIXED（待 P6-0 提交）** | tests/CMakeLists.txt（本轮 diff） |
-| EDITOR-05 | Release UIA / 真窗口像素对比 | 仅 Debug UIA 真机验证过；Release UIA 缺口；Direct↔Graph 真实窗口像素级对比未做 | P6-2/P6-7 | Release UIA 基本流程 + 像素级对比（P6-4 Golden 支撑） | OPEN | P5-F1M-U1 §4 |
+| EDITOR-05 | Release UIA / 真窗口像素对比 | 仅 Debug UIA 真机验证过；Release UIA 缺口；Direct↔Graph 真实窗口像素级对比未做 | P6-2/P6-7 | Release UIA 基本流程 + 像素级对比（P6-4 Golden 支撑） | **OPEN — EVIDENCE CAPTURED (Release UIA + real-window pixel diffs by UI-VP9)** | P5-F1M-U1 §4; docs/UI-VP8-Closure.md (VP8-A/B/C/D gates PASS in Debug and Release); docs/UI-VP9-Integrated-Verification-Closure.md (Release UIA matrix + capture-diff outline/gizmo/multi pixels) |
 | EDITOR-06 | 多显示器 | D10 停靠 robustness 仅部分验证（E2/E3/E4 未跑） | P6-2/P6-7 | 有双屏硬件时波浪式验证 | OPEN | ADR-011 |
 
 ## C. RenderGraph（P6-3）
@@ -83,6 +83,28 @@
 | DOC-02 | CI 记录准确性 | CI 矩阵与本地入口差距 | P6-7 | README CI 段改写 | OPEN | .github/workflows/* |
 | DEBUG-01 | Crash 快照覆盖 | 快照单日（crashes/）+跟踪冲程无 | P6-7 | 长期保留策略（配合 REPO-02） | OPEN | P6-0 record §3.2 |
 | DRAFTS-01 | `#if 0` 测试草稿 | 3 段（SolidFillReadback/WireframeNoFill/P5F3_Sanity）排除计数中 | P6-4 | 清理或正式化（并入黄金图工作流的证据链） | OPEN | test_debugdraw.cpp; Source alignment record |
+
+## H. UI-Viewport F4 源码遗留（2026-11-24）
+
+| ID | 子系统 | 现状 | WP | 本轮目标 | 状态 | 证据 |
+|---|---|---|---|---|---|---|
+| F4-01 | 组件属性读取边界 | 旧边界把负 code 折叠为 `""`；重构后 Nova 文本 coercion 把 null 当空串 | UI-VP F4 | 明确 null / 空串 / 空白 / 失败四态 | **CLOSED — IMPLEMENTED + VERIFIED (Nova 184/184 Debug/Release; legacy focused 3/3)** | `editor_avalonia/Services/ComponentPropertyBoundary.cs`; `PropertyDefinition.TryCoerce`; `F4PropertyBoundaryTests`; `Nova F4_1_text_property_boundary...`; `docs/UI-Viewport-F4-Finalization.md` |
+| F4-02 | Selection Badge | 旧 pending intent 未写入选择权威；重构后删除节点可残留在本地选择集，workspace 主选回声可折叠多选 | UI-VP F4 | 计数始终来自唯一权威并清理失效 id | **CLOSED — IMPLEMENTED + VERIFIED (Nova 184/184 Debug/Release + F4 UIA Debug/Release)** | `editor_avalonia/Hierarchy/PendingSelectionResolution.cs`; `HierarchyPanelViewModel.PruneSelection`; `RealProcessF4Tests`; `docs/UI-Viewport-F4-Finalization.md` |
+
+## I. UI-EC 能力补全（2026-11-24）
+
+| ID | 子系统 | 现状 | WP | 本轮目标 | 状态 | 证据 |
+|---|---|---|---|---|---|---|
+| EC-00 | Capability / 组件注册 | 面板能力由局部布尔值判断；组件目录不存在 | UI-EC-00 | Registry 驱动能力/原因；组件目录；Scene Authority ADR；ABI 盘点 | **CLOSED — IMPLEMENTED + VERIFIED (Core 207/207; non-real Integration 219/219 Debug+Release)** | `src/Nova.UI.Core/Capabilities/EditorCapability.cs`; `ComponentRegistry.cs`; `ADR-002-ui-ec-scene-authority-and-abi.md`; `UI-EC-Program-Plan.md` |
+| EC-01 | 组件 / Inspector | `+ Add Component` 禁用；Inspector 只按节点类型手写 4 张卡 | UI-EC-01 | Registry 驱动组件目录；Add/Remove 事务；Undo/Redo；动态 schema；托管场景 roundtrip | **CLOSED — MANAGED AUTHORING + VERIFIED (9 focused tests; Inspector projection)** | `AddComponentCommand.cs`; `RemoveComponentCommand.cs`; `SceneNodeSchema.cs`; `EditorSceneSerializer.cs`; `ComponentEditingTests.cs`; `UI-EC-Delivery-Status.md` |
+| EC-02 | 资产管线 | 只读浏览；无导入/预览/落点 | UI-EC-02 | Import -> 身份索引 -> 预览 -> 依赖 -> DnD | **CLOSED — MANAGED PIPELINE + VERIFIED (12 focused tests; viewport drop -> EC-06)** | `AssetCatalog.cs`; `AssetBrowserViewModel.cs`; `AssetsPanelView.axaml`; `InspectorPanelView.axaml.cs`; `AssetCatalogTests.cs`; `UI-EC-Delivery-Status.md` |
+| EC-03 | Prefab | 原生 P8 合同存在；Nova 编辑器无入口 | UI-EC-03 | Create/Instantiate/Apply/Revert/Unpack | **IN PROGRESS — MANAGED CORE + VERIFIED (15 focused tests; duplicate/revision conflict/bulk revert/structural apply/undo done; nested open)** | `PrefabCatalog.cs`; `CreatePrefabCommand.cs`; `PrefabStateCommand.cs`; `CompositeCommand.cs`; `SceneNodeCloner.cs`; `PrefabWorkflowTests.cs`; `UI-EC-Delivery-Status.md` |
+| EC-04 | Transport / Game View | Play/Pause/Step 禁用；无 runtime 隔离 | UI-EC-04 | 状态机 + world 隔离 + Game View | **IN PROGRESS — TRANSPORT CORE + VERIFIED (3 focused tests; runtime edit lock; real-process T2 Play/Stop + Game View toggle passed; runtime Game camera and native pause/step query open)** | `NativeViewportSession.cs`; `SceneViewportViewModel.cs`; `EditorWorkspace.cs`; `TransportTests.cs`; `UI-EC-Delivery-Status.md` |
+| EC-05 | Gizmo / Render Modes | 仅 Select；Move/Rotate/Scale 禁用 | UI-EC-05 | Gizmo + 显示模式 + Overlay 后端 | **IN PROGRESS — PRESENTATION CORE + VERIFIED (ABI v1.28 ops 78..87; view modes/draw calls/fly speed, native depth-aware two-pass gizmo with occluded-ghost hover-hit gate and Game View async ring; OS-mouse occluded drag gate open)** | `EngineHost.cpp`; `3d_lit.frag`; `NativeViewportSession.cs`; `SceneViewportViewModel.cs`; `SceneViewportWiringTests.cs`; `UI-EC-Delivery-Status.md` |
+| EC-06 | 3D / Material / Physics | 引擎有组件；Nova 无原生场景投影 | UI-EC-06 | 原生投影 + Mesh/Material/Physics | OPEN | ADR-002 §4 |
+| EC-07 | Project / Build | 无项目/播放器/构建设置 | UI-EC-07 | Settings + Build + 产物启动 | OPEN | 同上 |
+| EC-08 | 高级模块 | 动画/音频/粒子/UI/地形/Profiler 等缺失 | UI-EC-08 | 按后端子包关闭 | OPEN | 同上 |
+| EC-09 | 最终验收 | — | UI-EC-09 | T1/T2/T3 Debug/Release | OPEN | 同上 |
 
 ## G. 已划为非目标（不阻塞 P6，保留原文依据）
 

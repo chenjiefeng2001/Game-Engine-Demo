@@ -206,8 +206,8 @@ public static class ViewportSizeGate
             log($"{GateName} V8: production pick coordinates verified");
 
             // 9. v1.5/v1.6 mix is rejected at Create.
-            Check(EditorBridgeApi.EngineHostExpectedVersion == ((1 << 16) | 6),
-                "V9: managed expects ABI v1.6");
+            Check(EditorBridgeApi.EngineHostExpectedVersion == ((1 << 16) | 28),
+                "V9: managed expects ABI v1.28");
             bool threw = false;
             try { EditorHostService.VerifyEngineHostAbiVersion((1 << 16) | 5); }
             catch (HostOperationException) { threw = true; }
