@@ -107,6 +107,8 @@ public static class NovaCommandIds
     public static readonly UiId Redo = new("editor.redo");
     public static readonly UiId AddNode = new("scene.add-node");
     public static readonly UiId DeleteNode = new("scene.delete-node");
+    public static readonly UiId DuplicateNode = new("scene.duplicate-node");
+    public static readonly UiId SaveScene = new("scene.save");
     public static readonly UiId SaveLayout = new("layout.save");
     public static readonly UiId ResetLayout = new("layout.reset");
     public static readonly UiId UndoLayout = new("layout.undo");
@@ -115,4 +117,10 @@ public static class NovaCommandIds
     public static readonly UiId ToggleHierarchy = new("view.toggle-hierarchy");
     public static readonly UiId ToggleInspector = new("view.toggle-inspector");
     public static readonly UiId ToggleConsole = new("view.toggle-console");
+
+    /// <summary>
+    /// Writes the editor's health snapshot (dock projection, persistence,
+    /// history, log size) to the console. A pull action: no cost unless invoked.
+    /// </summary>
+    public static readonly UiId ShowDiagnostics = new("view.diagnostics");
 }

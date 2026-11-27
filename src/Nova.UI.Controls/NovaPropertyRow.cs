@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Media;
 using Avalonia.Layout;
+using Nova.UI.Core.Tokens;
 
 namespace Nova.UI.Controls;
 
@@ -33,7 +34,11 @@ public class NovaPropertyRow : UserControl
     {
         Classes.Add(NovaControlClasses.PropertyRow);
 
-        _labelColumn = new ColumnDefinition { Width = new GridLength(LabelWidth) };
+        _labelColumn = new ColumnDefinition
+        {
+            Width = new GridLength(LabelWidth),
+            SharedSizeGroup = "NovaInspectorLabel",
+        };
         _label = new TextBlock
         {
             Classes = { NovaControlClasses.PropertyLabel },
@@ -43,8 +48,7 @@ public class NovaPropertyRow : UserControl
         _description = new TextBlock
         {
             Classes = { NovaControlClasses.Muted },
-            FontSize = 11,
-            Margin = new Thickness(0, 2, 0, 0),
+            FontSize = NovaTokens.Dark.GetNumber(TokenKeys.FontSizeXs),
             IsVisible = false,
         };
         _presenter = new ContentPresenter
@@ -52,22 +56,26 @@ public class NovaPropertyRow : UserControl
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        var editorPanel = new StackPanel { Spacing = 2 };
-        editorPanel.Children.Add(_presenter);
-        editorPanel.Children.Add(_description);
-
-        var grid = new Grid
+        var editorGrid = new NovaGrid
         {
-            ColumnDefinitions =
-            {
-                _labelColumn,
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-            },
-            Margin = new Thickness(0, 2),
+            RowSpacing = NovaTokens.Dark.GetNumber(TokenKeys.SpacingXxs),
         };
+        editorGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        editorGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        editorGrid.Children.Add(_presenter);
+        Grid.SetRow(_description, 1);
+        editorGrid.Children.Add(_description);
+
+        var grid = new NovaGrid
+        {
+            ColumnSpacing = NovaTokens.Dark.GetNumber(TokenKeys.SpacingSm),
+            Margin = new Thickness(0, NovaTokens.Dark.GetNumber(TokenKeys.SpacingXxs)),
+        };
+        grid.ColumnDefinitions.Add(_labelColumn);
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.Children.Add(_label);
-        Grid.SetColumn(editorPanel, 1);
-        grid.Children.Add(editorPanel);
+        Grid.SetColumn(editorGrid, 1);
+        grid.Children.Add(editorGrid);
 
         Content = grid;
         ApplyLabel();

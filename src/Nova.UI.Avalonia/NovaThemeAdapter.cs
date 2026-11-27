@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -158,7 +159,14 @@ public static class NovaThemeAdapter
         var borderStrong = Brush(tokens, TokenKeys.BorderStrong);
         var danger = Brush(tokens, TokenKeys.Danger);
         var focus = Brush(tokens, TokenKeys.Focus);
+        var onAccent = Brush(tokens, TokenKeys.OnAccent);
+        var onDanger = Brush(tokens, TokenKeys.OnDanger);
         var transparent = Brushes.Transparent;
+
+        var plan = NovaMotionAdapter.PlanFor(tokens);
+        var stateTransitions = NovaMotionAdapter.StateBrushTransitions(plan);
+        var surfaceTransitions = NovaMotionAdapter.SurfaceTransitions(plan);
+        var focusThickness = new Thickness(tokens.GetNumber(TokenKeys.FocusRingThickness));
 
         var font = new FontFamily(tokens.GetString(TokenKeys.FontUi));
         var mono = new FontFamily(tokens.GetString(TokenKeys.FontMono));
@@ -206,6 +214,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, height),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<Button>().Class("nova-button"))
@@ -220,6 +229,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, height),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<Button>().Class(":pointerover"))
@@ -238,13 +248,34 @@ public static class NovaThemeAdapter
             {
                 Setters = { new Setter(TemplatedControl.OpacityProperty, 0.45) },
             },
+            // Keyboard focus must be visible on every surface: the ring is a 3:1
+            // non-text indicator (see ContrastAudit focus-ring pairs). Using
+            // :focus-visible keeps the ring off pointer clicks, which is the
+            // platform convention for keyboard-only affordances.
+            new Style(x => x.OfType<Button>().Class(":focus-visible"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BorderBrushProperty, focus),
+                    new Setter(TemplatedControl.BorderThicknessProperty, focusThickness),
+                },
+            },
+            new Style(x => x.OfType<Button>().Class("nova-subtle").Class(":focus-visible"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BorderBrushProperty, focus),
+                    new Setter(TemplatedControl.BorderThicknessProperty, focusThickness),
+                    new Setter(TemplatedControl.BackgroundProperty, transparent),
+                },
+            },
             new Style(x => x.OfType<Button>().Class("nova-primary"))
             {
                 Setters =
                 {
                     new Setter(TemplatedControl.BackgroundProperty, accent),
                     new Setter(TemplatedControl.BorderBrushProperty, accent),
-                    new Setter(TemplatedControl.ForegroundProperty, Brushes.White),
+                    new Setter(TemplatedControl.ForegroundProperty, onAccent),
                 },
             },
             new Style(x => x.OfType<Button>().Class("nova-primary").Class(":pointerover"))
@@ -269,7 +300,7 @@ public static class NovaThemeAdapter
                 {
                     new Setter(TemplatedControl.BackgroundProperty, danger),
                     new Setter(TemplatedControl.BorderBrushProperty, danger),
-                    new Setter(TemplatedControl.ForegroundProperty, Brushes.White),
+                    new Setter(TemplatedControl.ForegroundProperty, onDanger),
                 },
             },
             new Style(x => x.OfType<Button>().Class("nova-subtle"))
@@ -304,6 +335,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
                     new Setter(TextBox.SelectionBrushProperty, selected),
                     new Setter(TextBox.CaretBrushProperty, fg),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<TextBox>().Class(":focus"))
@@ -311,6 +343,7 @@ public static class NovaThemeAdapter
                 Setters =
                 {
                     new Setter(TemplatedControl.BorderBrushProperty, focus),
+                    new Setter(TemplatedControl.BorderThicknessProperty, focusThickness),
                 },
             },
             new Style(x => x.OfType<TextBox>().Class("nova-invalid"))
@@ -335,6 +368,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, height),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<ComboBox>().Class(":pointerover"))
@@ -364,6 +398,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, heightSm),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusSm),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<ToggleButton>().Class(":pointerover"))
@@ -397,6 +432,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, heightSm),
                     new Setter(TemplatedControl.PaddingProperty, new Thickness(4, 1)),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusSm),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<TreeViewItem>().Class(":pointerover"))
@@ -429,6 +465,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, heightSm),
                     new Setter(TemplatedControl.PaddingProperty, new Thickness(6, 2)),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusSm),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<ListBoxItem>().Class(":pointerover"))
@@ -453,6 +490,34 @@ public static class NovaThemeAdapter
             {
                 Setters = { new Setter(TemplatedControl.BackgroundProperty, accent) },
             },
+
+            // Dock tab strip: a 2px accent underline marks the active tab, while
+            // inactive tabs stay on the panel surface with secondary text.
+            new Style(x => x.OfType<TabItem>())
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.ForegroundProperty, fgSecondary),
+                    new Setter(TemplatedControl.FontSizeProperty, sizeSm),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(10, 5)),
+                },
+            },
+            new Style(x => x.OfType<TabItem>().Class(":pointerover"))
+            {
+                Setters = { new Setter(TemplatedControl.ForegroundProperty, fg) },
+            },
+            new Style(x => x.OfType<TabItem>().Class(":selected"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.ForegroundProperty, fg),
+                    new Setter(TemplatedControl.BorderBrushProperty, accent),
+                    new Setter(
+                        Border.BorderThicknessProperty,
+                        new Thickness(0, 0, 0, 2)),
+                },
+            },
+
             new Style(x => x.OfType<Thumb>().Class(NovaDockClasses.Splitter))
             {
                 Setters = { new Setter(TemplatedControl.BackgroundProperty, border) },
@@ -529,6 +594,7 @@ public static class NovaThemeAdapter
                     new Setter(Border.BorderBrushProperty, border),
                     new Setter(Border.BorderThicknessProperty, new Thickness(1)),
                     new Setter(Border.CornerRadiusProperty, radiusSm),
+                    new Setter(Animatable.TransitionsProperty, surfaceTransitions),
                 },
             },
             new Style(x => x.OfType<Border>().Class("nova-elevated"))
@@ -549,6 +615,17 @@ public static class NovaThemeAdapter
                     new Setter(Border.BorderBrushProperty, border),
                     new Setter(Border.BorderThicknessProperty, new Thickness(0, 0, 0, 1)),
                     new Setter(Border.PaddingProperty, paddingSm),
+                },
+            },
+            new Style(x => x.OfType<Border>().Class("nova-status"))
+            {
+                Setters =
+                {
+                    new Setter(Border.BackgroundProperty, panel),
+                    new Setter(Border.BorderBrushProperty, border),
+                    new Setter(Border.BorderThicknessProperty, new Thickness(0, 1, 0, 0)),
+                    new Setter(Border.PaddingProperty, paddingSm),
+                    new Setter(Animatable.TransitionsProperty, surfaceTransitions),
                 },
             },
             new Style(x => x.OfType<Border>().Class("nova-divider"))

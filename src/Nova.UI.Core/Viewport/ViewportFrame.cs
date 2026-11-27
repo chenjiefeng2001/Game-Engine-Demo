@@ -1,0 +1,85 @@
+using System.Buffers.Binary;
+
+namespace Nova.UI.Core.Viewport;
+
+/// <summary>
+/// One decoded presentation frame. The RGBA buffer is reused by the transport
+/// where possible; consumers must not retain it beyond the current present.
+/// </summary>
+public sealed class ViewportFrame
+{
+    public ViewportFrame(ulong frameId, int width, int height, byte[] rgba)
+    {
+        FrameId = frameId;
+        Width = width;
+        Height = height;
+        Rgba = rgba;
+    }
+
+    public ulong FrameId { get; }
+    public int Width { get; }
+    public int Height { get; }
+    public byte[] Rgba { get; }
+
+    /// <summary>Exact metadata fetched with this frame when the host supports it.</summary>
+    public ViewportFrameMetadata? Metadata { get; init; }
+}
+
+/// <summary>
+/// Decodes the frozen <c>GET_PRESENTATION_FRAME</c> packet:
+/// <c>width(int32) | height(int32) | frame_id(uint64) | RGBA8 rows</c>.
+/// Validation is strict so a truncated or oversized packet never reaches the
+/// bitmap writer.
+/// </summary>
+public static class ViewportFrameCodec
+{
+    public const int HeaderBytes = 16;
+    public const int MaxWidth = 1920;
+    public const int MaxHeight = 1080;
+
+    public static bool TryDecode(byte[]? buffer, int length, out ViewportFrame? frame, out string? error)
+    {
+        frame = null;
+        error = null;
+
+        if (buffer is null || length < HeaderBytes)
+        {
+            error = "packet is shorter than the header";
+            return false;
+        }
+
+        if (length > buffer.Length)
+        {
+            error = "declared length exceeds the buffer";
+            return false;
+        }
+
+        var width = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(0, 4));
+        var height = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(4, 4));
+        var frameId = BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(8, 8));
+
+        if (width <= 0 || height <= 0 || width > MaxWidth || height > MaxHeight)
+        {
+            error = $"frame size {width}x{height} is outside the packet capacity";
+            return false;
+        }
+
+        if (frameId == 0)
+        {
+            error = "frame_id must be non-zero";
+            return false;
+        }
+
+        var payload = (long)width * height * 4;
+        if (length < HeaderBytes + payload)
+        {
+            error = $"packet is truncated: need {HeaderBytes + payload} bytes, got {length}";
+            return false;
+        }
+
+        var rgba = new byte[payload];
+        Buffer.BlockCopy(buffer, HeaderBytes, rgba, 0, (int)payload);
+        frame = new ViewportFrame(frameId, width, height, rgba);
+        return true;
+    }
+}

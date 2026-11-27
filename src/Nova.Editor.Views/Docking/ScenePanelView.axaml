@@ -1,24 +1,433 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:layout="using:Nova.UI.Avalonia.Layout"
+             xmlns:nova="using:Nova.UI.Controls"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:icons="using:Nova.UI.Avalonia.Icons"
+             xmlns:view="using:Nova.UI.Avalonia.Viewport"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
              x:Class="Nova.Editor.Views.Docking.ScenePanelView"
-             x:CompileBindings="False">
-  <Border Classes="nova-panel">
-    <Grid>
-      <Border Background="{DynamicResource Nova.Brush.color.bg.canvas}" />
-      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
-        <TextBlock Text="VIEWPORT" FontSize="20" FontWeight="SemiBold" Classes="nova-muted"
-                   HorizontalAlignment="Center" />
-        <TextBlock Text="Placeholder host · no graphics backend in v0.2"
-                   Classes="nova-muted" HorizontalAlignment="Center" />
-      </StackPanel>
-      <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
-              Classes="nova-elevated" Padding="8,4">
-        <TextBlock x:Name="ViewportStatusText" Text="Viewport" Classes="nova-mono" FontSize="11" />
+             x:CompileBindings="True"
+             x:DataType="vm:SceneViewportViewModel">
+  <UserControl.Styles>
+    <Style Selector="Border.nova-capsule">
+      <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.bg.elevated}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Nova.Brush.color.border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="3" />
+      <Setter Property="Opacity" Value="0.97" />
+    </Style>
+    <Style Selector="Button.nova-tool">
+      <Setter Property="MinWidth" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Padding" Value="5,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Foreground" Value="#CBD5E1" />
+      <Setter Property="FontSize" Value="{DynamicResource Nova.Number.font.size.sm}" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.nova-tool:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.bg.hover}" />
+      <Setter Property="Foreground" Value="{DynamicResource Nova.Brush.color.fg.primary}" />
+    </Style>
+    <Style Selector="Button.nova-tool.active">
+      <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource Nova.Brush.color.on-accent}" />
+    </Style>
+    <Style Selector="Button.nova-tool:disabled">
+      <Setter Property="Opacity" Value="0.42" />
+    </Style>
+    <Style Selector="TextBlock.nova-tool-label">
+      <Setter Property="FontSize" Value="{DynamicResource Nova.Number.font.size.sm}" />
+      <Setter Property="Foreground" Value="#CBD5E1" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.nova-vdivider">
+      <Setter Property="Width" Value="1" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.border}" />
+    </Style>
+    <Style Selector="Button.nova-axis">
+      <Setter Property="Width" Value="20" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="FontSize" Value="{DynamicResource Nova.Number.font.size.xs}" />
+    </Style>
+    <Style Selector="TextBlock.nova-stat">
+      <Setter Property="FontSize" Value="{DynamicResource Nova.Number.font.size.xs}" />
+      <Setter Property="FontFamily" Value="{DynamicResource Nova.FontFamily.font.family.mono}" />
+      <Setter Property="Foreground" Value="{DynamicResource Nova.Brush.color.fg.muted}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Border Classes="nova-panel" Padding="0" ClipToBounds="True">
+    <!--
+      The viewport surface is laid out by ViewportGridSpec: toolbar / canvas /
+      status. The frame is presented by SceneFramePresenter; the floating chrome
+      is a hit-test-separated overlay so empty areas still reach the camera.
+    -->
+    <layout:ViewportGridPanel x:Name="ViewportGrid" ClipToBounds="True" ShowToolbar="False">
+      <Border layout:ViewportGridPanel.Region="viewport.canvas"
+              x:Name="ViewportCanvas"
+              Background="{DynamicResource Nova.Brush.color.bg.canvas}"
+              ClipToBounds="True">
+        <Panel>
+          <ContentControl x:Name="ViewportSurface"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          IsHitTestVisible="False">
+            <Image x:Name="ViewportImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" />
+          </ContentControl>
+
+          <Border x:Name="GameViewPip"
+                  Width="320"
+                  Height="180"
+                  Margin="0,0,12,42"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom"
+                  Background="{DynamicResource Nova.Brush.color.bg.surface}"
+                  BorderBrush="{DynamicResource Nova.Brush.color.border.default}"
+                  BorderThickness="1"
+                  IsHitTestVisible="False"
+                  IsVisible="{Binding ShowPictureInPicture}">
+            <Panel>
+              <Image x:Name="GameViewImage" Stretch="Uniform"
+                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+              <Border HorizontalAlignment="Left" VerticalAlignment="Top"
+                      Margin="6" Padding="6,2"
+                      Background="{DynamicResource Nova.Brush.color.bg.canvas}"
+                      CornerRadius="3">
+                <TextBlock Text="{loc:Text viewport.game-view}"
+                           Classes="nova-muted"
+                           FontSize="{DynamicResource Nova.Number.font.size.xs}" />
+              </Border>
+              <Border HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                      Margin="6" Padding="6,2"
+                      Background="{DynamicResource Nova.Brush.color.bg.canvas}"
+                      CornerRadius="3">
+                <TextBlock x:Name="GameViewFrameIdText"
+                           Text="{loc:Text viewport.game-view}"
+                           Classes="nova-muted"
+                           FontSize="{DynamicResource Nova.Number.font.size.xs}"
+                           AutomationProperties.AutomationId="GameViewFrameIdText" />
+              </Border>
+            </Panel>
+          </Border>
+
+          <nova:NovaGrid x:Name="ViewportEmptyHint" HorizontalAlignment="Center"
+                         VerticalAlignment="Center"
+                         RowDefinitions="Auto,Auto"
+                         RowSpacing="{DynamicResource Nova.Number.spacing.sm}"
+                         IsHitTestVisible="False">
+            <TextBlock Grid.Row="0" Text="{loc:Text viewport.placeholder.title}"
+                       FontSize="{DynamicResource Nova.Number.font.size.lg}"
+                       FontWeight="SemiBold"
+                       Classes="nova-muted" HorizontalAlignment="Center" />
+            <TextBlock Grid.Row="1" Text="{loc:Text viewport.placeholder.detail}"
+                       Classes="nova-muted"
+                       HorizontalAlignment="Center" />
+          </nova:NovaGrid>
+
+          <!-- Floating chrome. The Grid itself is click-through. -->
+          <Grid x:Name="ViewportOverlay"
+                Margin="8"
+                IsHitTestVisible="False"
+                RowDefinitions="Auto,*,Auto"
+                ColumnDefinitions="Auto,*,Auto">
+            <!-- Top-left: transform tools | space | snap -->
+            <Border Grid.Row="0" Grid.Column="0" Classes="nova-capsule"
+                    Height="30" VerticalAlignment="Top" IsHitTestVisible="True">
+              <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                             ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                <Button Grid.Column="0" x:Name="SelectToolButton" Classes="nova-tool"
+                        Classes.active="{Binding IsSelectTool}"
+                        ToolTip.Tip="{loc:Text viewport.tool.select.tip}"
+                        AutomationProperties.Name="{loc:Text viewport.tool.select.tip}"
+                        AutomationProperties.HelpText="{loc:Text viewport.tool.select}"
+                        Click="OnSelectToolClick">
+                  <icons:NovaPathIcon Kind="Select" Width="14" Height="14" />
+                </Button>
+                <Border Grid.Column="1" Classes="nova-vdivider" />
+                <Button Grid.Column="2" x:Name="MoveToolButton" Classes="nova-tool"
+                        Classes.active="{Binding IsMoveTool}"
+                        IsEnabled="{Binding SupportsGizmoState}"
+                        ToolTip.Tip="{Binding MoveToolTip}"
+                        ToolTip.ShowOnDisabled="True"
+                        AutomationProperties.Name="{loc:Text viewport.tool.move.tip}"
+                        AutomationProperties.HelpText="{loc:Text viewport.tool.move}"
+                        Click="OnMoveToolClick">
+                  <icons:NovaPathIcon Kind="Move" Width="14" Height="14" />
+                </Button>
+                <Button Grid.Column="3" x:Name="RotateToolButton" Classes="nova-tool"
+                        Classes.active="{Binding IsRotateTool}"
+                        IsEnabled="{Binding SupportsGizmoState}"
+                        ToolTip.Tip="{Binding RotateToolTip}"
+                        ToolTip.ShowOnDisabled="True"
+                        AutomationProperties.Name="{loc:Text viewport.tool.rotate.tip}"
+                        AutomationProperties.HelpText="{loc:Text viewport.tool.rotate}"
+                        Click="OnRotateToolClick">
+                  <icons:NovaPathIcon Kind="Rotate" Width="14" Height="14" />
+                </Button>
+                <Button Grid.Column="4" x:Name="ScaleToolButton" Classes="nova-tool"
+                        Classes.active="{Binding IsScaleTool}"
+                        IsEnabled="{Binding SupportsGizmoState}"
+                        ToolTip.Tip="{Binding ScaleToolTip}"
+                        ToolTip.ShowOnDisabled="True"
+                        AutomationProperties.Name="{loc:Text viewport.tool.scale.tip}"
+                        AutomationProperties.HelpText="{loc:Text viewport.tool.scale}"
+                        Click="OnScaleToolClick">
+                  <icons:NovaPathIcon Kind="Scale" Width="14" Height="14" />
+                </Button>
+                <Border Grid.Column="5" Classes="nova-vdivider" />
+                <Button Grid.Column="6" x:Name="SpaceButton" Classes="nova-tool"
+                        Classes.active="{Binding IsLocalSpace}"
+                        IsEnabled="{Binding SupportsGizmoState}"
+                        ToolTip.Tip="{Binding SpaceToolTip}"
+                        ToolTip.ShowOnDisabled="True"
+                        AutomationProperties.Name="{loc:Text viewport.space.tip}"
+                        Click="OnSpaceClick">
+                  <nova:NovaGrid ColumnDefinitions="Auto,Auto"
+                                 ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                    <icons:NovaPathIcon Grid.Column="0" Kind="{Binding SpaceIcon}" Width="14" Height="14" />
+                    <TextBlock Grid.Column="1" Text="{Binding SpaceLabel}" Classes="nova-tool-label" />
+                  </nova:NovaGrid>
+                </Button>
+                <Border Grid.Column="7" Classes="nova-vdivider" />
+                <Button Grid.Column="8" x:Name="SnapButton" Classes="nova-tool"
+                        Classes.active="{Binding SnapEnabled}"
+                        IsEnabled="{Binding SupportsGizmoState}"
+                        ToolTip.Tip="{Binding SnapToolTip}"
+                        ToolTip.ShowOnDisabled="True"
+                        AutomationProperties.Name="{loc:Text viewport.snap.tip}"
+                        Click="OnSnapClick">
+                  <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto"
+                                 ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                    <icons:NovaPathIcon Grid.Column="0" Kind="Snap" Width="14" Height="14" />
+                    <TextBlock Grid.Column="1" Text="{Binding SnapLabel}" Classes="nova-tool-label" />
+                    <icons:NovaPathIcon Grid.Column="2" Kind="ChevronDown" Width="10" Height="10" />
+                  </nova:NovaGrid>
+                  <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedLeft">
+                      <nova:NovaGrid RowDefinitions="Auto,Auto,Auto"
+                                     RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                                     Width="160">
+                        <CheckBox Grid.Row="0" Content="{loc:Text viewport.snap.enable}"
+                                  IsChecked="{Binding SnapEnabled}" />
+                        <TextBlock Grid.Row="1" Text="{loc:Text viewport.snap.translation}" Classes="nova-muted" />
+                        <Slider Grid.Row="2" Minimum="0.01" Maximum="10" TickFrequency="0.25"
+                                Value="{Binding SnapStep}" />
+                      </nova:NovaGrid>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+              </nova:NovaGrid>
+            </Border>
+
+            <!-- Top-right: view/camera popovers + interactive axis tripod -->
+            <nova:NovaGrid Grid.Row="0" Grid.Column="2"
+                           RowDefinitions="Auto,Auto"
+                           RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                           HorizontalAlignment="Right">
+              <Border Grid.Row="0" Classes="nova-capsule" IsHitTestVisible="True">
+                <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto"
+                               ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                  <Button Grid.Column="0" x:Name="ViewOptionsButton" Classes="nova-tool"
+                          ToolTip.Tip="{loc:Text viewport.view.options.tip}"
+                          AutomationProperties.Name="{loc:Text viewport.view.options.tip}">
+                    <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto"
+                                   ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                      <icons:NovaPathIcon Grid.Column="0" Kind="Eye" Width="14" Height="14" />
+                      <TextBlock Grid.Column="1" Text="{loc:Text viewport.view.options}" Classes="nova-tool-label" />
+                      <icons:NovaPathIcon Grid.Column="2" Kind="ChevronDown" Width="10" Height="10" />
+                    </nova:NovaGrid>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                                       RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                                       Width="220">
+                          <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
+                          <CheckBox Grid.Row="1" Content="{loc:Text viewport.grid.toggle}"
+                                    IsChecked="{Binding GridVisible}"
+                                    IsEnabled="{Binding Capabilities.SupportsGrid}" />
+                          <CheckBox Grid.Row="2" Content="{loc:Text viewport.overlay.origin}"
+                                    IsChecked="{Binding ShowOriginOverlay}"
+                                    IsEnabled="{Binding Capabilities.SupportsOverlays}" />
+                          <CheckBox Grid.Row="3" Content="{loc:Text viewport.overlay.bounds}"
+                                    IsChecked="{Binding ShowBoundsOverlay}"
+                                    IsEnabled="{Binding Capabilities.SupportsOverlays}" />
+                          <CheckBox Grid.Row="4" Content="{loc:Text viewport.overlay.colliders}"
+                                    IsChecked="{Binding ShowColliderOverlay}"
+                                    IsEnabled="{Binding Capabilities.SupportsOverlays}" />
+                          <CheckBox Grid.Row="5" Content="{loc:Text viewport.gizmo.toggle}"
+                                    IsChecked="True"
+                                    IsEnabled="False"
+                                    ToolTip.Tip="{loc:Text viewport.gizmo.always}"
+                                    ToolTip.ShowOnDisabled="True" />
+                          <TextBlock Grid.Row="6" Text="{loc:Text viewport.section.rendering}"
+                                     Classes="nova-section-title" />
+                          <TextBlock Grid.Row="7" Text="{loc:Text viewport.render.mode}" Classes="nova-muted" />
+                          <ComboBox Grid.Row="8"
+                                    ItemsSource="{Binding RenderModes}"
+                                    SelectedItem="{Binding RenderMode, Mode=TwoWay}"
+                                    IsEnabled="{Binding SupportsViewMode}"
+                                    AutomationProperties.Name="{loc:Text viewport.view.modes}"
+                                    ToolTip.Tip="{loc:Text viewport.capability.unavailable}"
+                                    ToolTip.ShowOnDisabled="True" />
+                        </nova:NovaGrid>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+
+                  <Button Grid.Column="1" x:Name="CameraOptionsButton" Classes="nova-tool"
+                          ToolTip.Tip="{loc:Text viewport.camera.options.tip}"
+                          AutomationProperties.Name="{loc:Text viewport.camera.options.tip}"
+                          IsVisible="{Binding !Layout.Compact}"
+                          IsEnabled="{Binding SupportsCameraState}">
+                    <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto"
+                                   ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                      <icons:NovaPathIcon Grid.Column="0" Kind="Camera" Width="14" Height="14" />
+                      <TextBlock Grid.Column="1" Text="{loc:Text viewport.camera.options}" Classes="nova-tool-label" />
+                      <icons:NovaPathIcon Grid.Column="2" Kind="ChevronDown" Width="10" Height="10" />
+                    </nova:NovaGrid>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                                       RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                                       Width="220">
+                          <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.camera}"
+                                     Classes="nova-section-title" />
+                          <TextBlock Grid.Row="1" Text="{loc:Text viewport.camera.fov}" Classes="nova-muted" />
+                          <Slider Grid.Row="2" Minimum="20" Maximum="120" TickFrequency="1"
+                                  Value="{Binding FieldOfView}"
+                                  IsEnabled="{Binding SupportsCameraState}" />
+                          <CheckBox Grid.Row="3" Content="{loc:Text viewport.camera.ortho}"
+                                    IsChecked="{Binding Orthographic}"
+                                    IsEnabled="{Binding SupportsCameraState}" />
+                          <TextBlock Grid.Row="4" Text="{loc:Text viewport.camera.fly-speed}"
+                                     Classes="nova-muted"
+                                     ToolTip.Tip="{loc:Text viewport.capability.unavailable}" />
+                          <Slider Grid.Row="5" Minimum="0.1" Maximum="10" TickFrequency="0.1"
+                                  Value="{Binding FlySpeed}"
+                                  IsEnabled="{Binding SupportsFlySpeed}"
+                                  ToolTip.Tip="{loc:Text viewport.capability.unavailable}"
+                                  ToolTip.ShowOnDisabled="True" />
+                        </nova:NovaGrid>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+
+                  <Border Grid.Column="2" Classes="nova-vdivider"
+                          IsVisible="{Binding !Layout.Compact}" />
+
+                  <Button Grid.Column="3" x:Name="OverflowButton" Classes="nova-tool"
+                          IsVisible="{Binding Layout.Compact}"
+                          ToolTip.Tip="{loc:Text viewport.overflow.tip}"
+                          AutomationProperties.Name="{loc:Text viewport.overflow.tip}">
+                    <nova:NovaGrid ColumnDefinitions="Auto,Auto"
+                                   ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                      <TextBlock Grid.Column="0" Text="{loc:Text viewport.overflow}" Classes="nova-tool-label" />
+                      <icons:NovaPathIcon Grid.Column="1" Kind="ChevronDown" Width="10" Height="10" />
+                    </nova:NovaGrid>
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                                       RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                                       Width="210">
+                          <TextBlock Grid.Row="0" Text="{loc:Text viewport.camera.fov}" Classes="nova-muted" />
+                          <Slider Grid.Row="1" Minimum="20" Maximum="120" Value="{Binding FieldOfView}"
+                                  IsEnabled="{Binding SupportsCameraState}" />
+                          <CheckBox Grid.Row="2" Content="{loc:Text viewport.camera.ortho}"
+                                    IsChecked="{Binding Orthographic}"
+                                    IsEnabled="{Binding SupportsCameraState}" />
+                          <TextBlock Grid.Row="3" Text="{loc:Text viewport.axis.tripod}" Classes="nova-muted" />
+                          <nova:NovaGrid Grid.Row="4" ColumnDefinitions="Auto,Auto,Auto"
+                                         ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                            <Button Grid.Column="0" x:Name="AxisXButton" Classes="nova-axis"
+                                    Content="{loc:Text viewport.axis.glyph.x}"
+                                    IsEnabled="{Binding SupportsCameraState}"
+                                    ToolTip.Tip="{loc:Text viewport.axis.x}" Click="OnAxisXClick" />
+                            <Button Grid.Column="1" x:Name="AxisYButton" Classes="nova-axis"
+                                    Content="{loc:Text viewport.axis.glyph.y}"
+                                    IsEnabled="{Binding SupportsCameraState}"
+                                    ToolTip.Tip="{loc:Text viewport.axis.y}" Click="OnAxisYClick" />
+                            <Button Grid.Column="2" x:Name="AxisZButton" Classes="nova-axis"
+                                    Content="{loc:Text viewport.axis.glyph.z}"
+                                    IsEnabled="{Binding SupportsCameraState}"
+                                    ToolTip.Tip="{loc:Text viewport.axis.z}" Click="OnAxisZClick" />
+                          </nova:NovaGrid>
+                        </nova:NovaGrid>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </nova:NovaGrid>
+              </Border>
+
+              <Border Grid.Row="1" x:Name="AxisCapsule"
+                      Background="Transparent"
+                      IsVisible="{Binding !Layout.Compact}"
+                      HorizontalAlignment="Right">
+                <view:AxisTripod x:Name="ViewportAxisTripod"
+                                 Width="64" Height="64"
+                                 CameraYaw="{Binding CameraYaw}"
+                                 CameraPitch="{Binding CameraPitch}"
+                                 IsEnabled="{Binding SupportsCameraState}"
+                                 AxisClicked="OnAxisTripodClicked"
+                                 ToolTip.Tip="{loc:Text viewport.axis.tripod}"
+                                 AutomationProperties.Name="{loc:Text viewport.axis.tripod}" />
+              </Border>
+            </nova:NovaGrid>
+
+            <!-- Bottom-left: telemetry + live delta -->
+            <Border Grid.Row="2" Grid.Column="0" Classes="nova-capsule" IsHitTestVisible="True">
+              <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
+                             ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}">
+                <TextBlock Grid.Column="0" x:Name="ViewportFpsText" Text="{Binding FpsText}" Classes="nova-stat" />
+                <TextBlock Grid.Column="1" x:Name="ViewportFrameTimeText" Text="{Binding FrameTimeText}" Classes="nova-stat" />
+                <TextBlock Grid.Column="2" x:Name="ViewportDrawCallText"
+                           Text="{Binding DrawCallsText}"
+                           Classes="nova-stat"
+                           ToolTip.Tip="{loc:Text viewport.stats.draw-calls}"
+                           IsVisible="{Binding Layout.ShowDrawCalls}" />
+                <TextBlock Grid.Column="3" x:Name="ViewportDeltaText" Text="{Binding DeltaText}" Classes="nova-stat"
+                           IsVisible="{Binding HasDelta}" />
+                <TextBlock Grid.Column="4" x:Name="ViewportFrameIdText"
+                           Text="{loc:Text viewport.stats.frame-id}"
+                           Classes="nova-stat"
+                           AutomationProperties.AutomationId="ViewportFrameIdText" />
+              </nova:NovaGrid>
+            </Border>
+          </Grid>
+        </Panel>
       </Border>
-      <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10"
-              Classes="nova-elevated" Padding="8,4">
-        <TextBlock Text="Offline" Classes="nova-muted" FontSize="11" />
+
+      <Border layout:ViewportGridPanel.Region="viewport.status" Classes="nova-status" Padding="8,0">
+        <nova:NovaGrid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+          <TextBlock Grid.Column="0" x:Name="ViewportSizeText"
+                     Text="{loc:Text viewport.readout.empty-dip}"
+                     Classes="nova-mono"
+                     FontSize="{DynamicResource Nova.Number.font.size.sm}"
+                     VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{loc:Text viewport.readout.separator}"
+                     Classes="nova-muted"
+                     FontSize="{DynamicResource Nova.Number.font.size.sm}"
+                     VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" x:Name="ViewportPixelText"
+                     Text="{loc:Text viewport.readout.empty-pixels}"
+                     Classes="nova-mono"
+                     FontSize="{DynamicResource Nova.Number.font.size.sm}"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="3" x:Name="ViewportStateText"
+                     Text="{loc:Text viewport.state.offline}"
+                     Classes="nova-muted"
+                     FontSize="{DynamicResource Nova.Number.font.size.sm}"
+                     VerticalAlignment="Center" />
+        </nova:NovaGrid>
       </Border>
-    </Grid>
+    </layout:ViewportGridPanel>
   </Border>
 </UserControl>

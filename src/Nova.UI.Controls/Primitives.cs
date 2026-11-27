@@ -38,10 +38,6 @@ public class NovaColumn : StackPanel
     public NovaColumn() => Spacing = 4;
 }
 
-public class NovaGrid : Grid
-{
-}
-
 public class NovaScrollArea : ScrollViewer
 {
     public NovaScrollArea()

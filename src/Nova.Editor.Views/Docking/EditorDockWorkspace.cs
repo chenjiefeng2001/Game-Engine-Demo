@@ -1,9 +1,11 @@
 using Avalonia.Controls;
+using Nova.Editor.Services.Diagnostics;
 using Nova.Editor.Services.Layout;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI.Avalonia.Docking;
 using Nova.UI.Core.Docking;
 using Nova.UI.Core.Layout;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.Views.Docking;
 
@@ -13,7 +15,8 @@ namespace Nova.Editor.Views.Docking;
 /// single-main-root API used by the editor shell.
 /// </summary>
 public sealed class EditorDockWorkspace
-    : IDisposable, IDockPersistenceSource, IDockUnresolvedPanelSource, IDockLayoutHistorySource
+    : IDisposable, IDockPersistenceSource, IDockUnresolvedPanelSource, IDockLayoutHistorySource,
+      IEditorDockHealth
 {
     private readonly DockPanelViewRegistry _registry;
     private readonly DockProjectorRootHost _mainHost;
@@ -310,6 +313,27 @@ public sealed class EditorDockWorkspace
         }
     }
 
+    public int HiddenPanelCount => HiddenPanels.Count;
+
+    public int UnresolvedPanelCount => UnresolvedPanels.Count;
+
+    public int FloatRootCount => _disposed ? 0 : _coordinator.Workspace.FloatingRoots.Count;
+
+    public int DegradedHostCount => HasDegradedHosts ? 1 + DegradedFloatCount : 0;
+
+    public string Digest => _disposed ? string.Empty : _coordinator.Workspace.Digest;
+
+    /// <summary>
+    /// Framework-neutral copy of <see cref="Current"/> for the DevTools report.
+    /// </summary>
+    DockApplyResultView? IEditorDockHealth.Current
+        => Current is { } result
+            ? new DockApplyResultView(
+                result.Status.ToString(),
+                result.Generation,
+                result.IsCurrent)
+            : null;
+
     /// <summary>
     /// Panel identities this build cannot resolve. Diagnostic only: they are
     /// still owned by the workspace and are never mapped to built-in panels.
@@ -347,7 +371,7 @@ public sealed class EditorDockWorkspace
         return new DockWindowRootHost(
             descriptor,
             _registry,
-            new AvaloniaFloatWindow(owner, "Nova — Floating Panel"),
+            new AvaloniaFloatWindow(owner, NovaStrings.Get("dock.window.title")),
             _interceptor);
     }
 

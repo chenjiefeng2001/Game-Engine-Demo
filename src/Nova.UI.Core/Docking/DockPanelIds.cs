@@ -10,4 +10,5 @@ public static class DockPanelIds
     public static readonly PanelInstanceId Scene = new("editor.scene");
     public static readonly PanelInstanceId Inspector = new("editor.inspector");
     public static readonly PanelInstanceId Console = new("editor.console");
+    public static readonly PanelInstanceId Assets = new("editor.assets");
 }
