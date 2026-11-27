@@ -75,7 +75,12 @@ public sealed class DockWorkspaceSnapshotTests
         var workspace = CreateComplexWorkspace();
         var layout = LayoutWithDock(workspace);
         var snapshot = layout.Dock!;
-        var reversed = snapshot with { Floats = snapshot.Floats.Reverse().ToArray() };
+        // Explicit Enumerable.Reverse: on newer SDKs an array also binds to
+        // MemoryExtensions.Reverse(Span<T>), which returns void and breaks CI.
+        var reversed = snapshot with
+        {
+            Floats = Enumerable.Reverse(snapshot.Floats).ToArray(),
+        };
 
         var canonicalJson = WorkspaceLayoutSerializer.Serialize(layout);
         var reversedJson = WorkspaceLayoutSerializer.Serialize(layout with { Dock = reversed });
