@@ -27,7 +27,7 @@ public static class D3ManagedPickGate
     private const string ManifestRelative = "assets/gp01/manifest.json";
     private const string SceneRelative = "assets/gp01/Main.scene";
 
-    private const int AbiV1_6 = (1 << 16) | 6;
+    private const int AbiV1_28 = (1 << 16) | 28;
 
     private static void Check(bool condition, string what)
     {
@@ -60,12 +60,12 @@ public static class D3ManagedPickGate
     private static void M1_VersionLockstep(Action<string> log)
     {
         int expected = EditorBridgeApi.EngineHostExpectedVersion;
-        Check(expected == AbiV1_6,
-              $"managed must declare v1.6, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
+        Check(expected == AbiV1_28,
+              $"managed must declare v1.23, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
         int actual = EditorBridgeApi.EngineHost_GetApiVersion();
         Check(actual == expected,
               $"native reports 0x{actual:X8}, managed expects 0x{expected:X8}");
-        log($"[D3-M1] ABI lockstep OK (native=managed=0x{actual:X8} = v1.6)");
+        log($"[D3-M1] ABI lockstep OK (native=managed=0x{actual:X8} = v1.23)");
     }
 
     /// <summary>
@@ -77,7 +77,7 @@ public static class D3ManagedPickGate
     {
         // 冻结常量
         Check(EditorBridgeApi.EngineHostOpPick == 29, "PICK op must be 29");
-        Check(EditorBridgeApi.EngineHostOpCount == 30, "op count must be 30");
+        Check(EditorBridgeApi.EngineHostOpCount == 88, "op count must be 88 under v1.28");
         Check(EditorBridgeApi.EngineHostOpGetPresentationFrame == 28,
               "P2 op must stay 28 (no renumbering)");
         Check(EditorBridgeApi.EngineHostStatusPickBusy == 12, "PICK_BUSY must be 12");
@@ -98,7 +98,7 @@ public static class D3ManagedPickGate
         Check(EditorBridgeApi.EngineHostPickNotReady == 4, "NOT_READY must be 4");
         Check(EditorBridgeApi.EngineHostPickFault == 5, "FAULT must be 5");
 
-        // ★ executable ABI assertion：运行时实测 size / offset
+        // * executable ABI assertion：运行时实测 size / offset
         int size = Marshal.SizeOf<EditorBridgeApi.PickResultPacket>();
         Check(size == 32, $"Marshal.SizeOf<PickResultPacket>() must be 32, got {size}");
         Check(Marshal.OffsetOf<EditorBridgeApi.PickResultPacket>(nameof(EditorBridgeApi.PickResultPacket.StructSize)).ToInt32() == 0,
@@ -164,11 +164,11 @@ public static class D3ManagedPickGate
     private static void M8B_LoadedAbiIdentity(Action<string> log)
     {
         int loaded = EditorBridgeApi.EngineHost_GetApiVersion();
-        Check(loaded == AbiV1_6,
-              $"loaded native must report 0x{AbiV1_6:X8}, reports 0x{loaded:X8}");
+        Check(loaded == AbiV1_28,
+              $"loaded native must report 0x{AbiV1_28:X8}, reports 0x{loaded:X8}");
         Check(EditorBridgeApi.EngineHostExpectedVersion == loaded,
               "loaded native and managed declaration must be the same value");
-        log($"[D3-M8B] loaded ABI identity OK (loaded=0x{loaded:X8} = v1.5)");
+        log($"[D3-M8B] loaded ABI identity OK (loaded=0x{loaded:X8} = v1.23)");
     }
 
     /// <summary>M3：packet.request_id 必须 == Dispatch 返回的 operation_id。</summary>

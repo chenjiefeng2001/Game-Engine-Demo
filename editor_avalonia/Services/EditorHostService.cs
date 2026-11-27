@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -39,6 +40,25 @@ public sealed class HostRuntimeNotReadyException : InvalidOperationException
 {
     public HostRuntimeNotReadyException(string message) : base(message) { }
 }
+
+/// <summary>
+/// VP8-D：presentation target 的**真实身份与就绪度**（只读诊断快照）。
+///
+/// 全部字段来自既有 native 导出 <c>EngineHost_GetRuntimeProofState</c>：
+/// <c>FboId</c> 是当前 presentation FBO 的 GL name —— surface 被重建
+/// （resize / recreate）时这个名字就会换一个，因此它能把"帧在推进"与
+/// "surface 真的换过且仍然可用"分开；<c>Frames</c>/<c>Ticks</c> 是 native
+/// 累计计数（不是 managed 估算）。
+/// </summary>
+public readonly record struct RuntimeProof(
+    ulong Frames,
+    ulong Ticks,
+    uint FboId,
+    uint FboWidth,
+    uint FboHeight,
+    bool FboReady,
+    bool ReadbackVerified);
+
 
 /// <summary>Stopping/Disposed 态下请求 runtime 依赖操作。</summary>
 public sealed class HostRuntimeUnavailableException : ObjectDisposedException
@@ -195,8 +215,13 @@ internal interface IEditorOps
     string GetWarnings();
     bool AddComponent(int entityIndex, string typeName);
     bool RemoveComponent(int entityIndex, string typeName);
+    int GetComponentCountById(ulong entityId);
+    string GetComponentTypeAtById(ulong entityId, int compIndex);
+    string? GetComponentPropertyById(ulong entityId, string typeName, string propName);
+    bool SetComponentPropertyById(ulong entityId, string typeName, string propName, string value);
+    bool MoveEntitySibling(ulong entityId, int siblingIndex);
     bool HasComponent(int entityIndex, string typeName);
-    string GetComponentProperty(int entityIndex, string typeName, string propName);
+    string? GetComponentProperty(int entityIndex, string typeName, string propName);
     bool SetComponentProperty(int entityIndex, string typeName, string propName, string value);
 }
 
@@ -510,6 +535,29 @@ public sealed class EditorHostService : IDisposable
         }
     }
 
+    /// <summary>VP8-D：presentation target 身份 + 帧计数（未打开时为 <c>null</c>）。</summary>
+    public RuntimeProof? RuntimeProofState => _engineHost?.ReadRuntimeProof();
+
+    /// <summary>VP8-D：跨 open/close 周期的 managed 代次（每次 Open/Close 递增）。</summary>
+    public int OpenCycleCount => _engineHost?.OpenCycleCount ?? 0;
+
+    /// <summary>VP8-D：失败/异常路径上的 teardown 观测计数。</summary>
+    public (bool emergencyRequested, bool emergencyCompleted,
+            bool graphicsTeardownAttempted, bool graphicsTeardownSucceeded,
+            bool lifecycleTimedOut) TeardownState
+    {
+        get
+        {
+            if (_engineHost is null) return (false, false, false, false, false);
+            if (EditorBridgeApi.EngineHost_GetTeardownState(_engineHost.Handle,
+                    out int requested, out int completed, out int attempted,
+                    out int succeeded, out int timedOut) != 0)
+                return (false, false, false, false, false);
+            return (requested == 1, completed == 1, attempted == 1,
+                    succeeded == 1, timedOut == 1);
+        }
+    }
+
     /// <summary>
     /// HRC-3 P2：原子取整帧的 managed 入口（转发到 EngineHost 通道，**不缓存**、不生成 frame id）。
     /// 这一层只是镜像/解码 native packet；UI 呈现（WriteableBitmap/ViewportImage）属于 P2 UI proof 层。
@@ -521,6 +569,15 @@ public sealed class EditorHostService : IDisposable
             throw new HostCapabilityNotAvailableException(
                 "presentation frame fetch is an EngineHost capability; the legacy backend has no presentation target");
         return _engineHost!.TryFetchPresentationFrame();
+    }
+
+    public bool TryFetchViewportDepthRegion(int x, int y, int width, int height,
+                                            float[] destination)
+    {
+        ThrowIfDisposed();
+        if (!IsEngineHost) return false;
+        return _engineHost!.TryFetchViewportDepthRegion(
+            x, y, width, height, destination);
     }
 
     /// <summary>
@@ -537,6 +594,23 @@ public sealed class EditorHostService : IDisposable
         return _engineHost!.RequestPick(x, y);
     }
 
+    public PickRequestResult RequestRegionPick(float x0, float y0, float x1, float y1)
+    {
+        ThrowIfDisposed();
+        if (!IsEngineHost)
+            throw new HostCapabilityNotAvailableException(
+                "region pick is an EngineHost capability; the legacy backend has no pick pass");
+        return _engineHost!.RequestRegionPick(x0, y0, x1, y1);
+    }
+
+    public RegionPickFetchResult TryFetchRegionPickResult()
+    {
+        ThrowIfDisposed();
+        if (!IsEngineHost)
+            throw new HostCapabilityNotAvailableException(
+                "region pick fetch is an EngineHost capability; the legacy backend has no pick pass");
+        return _engineHost!.TryFetchRegionPickResult();
+    }
     /// <summary>
     /// HRC-3 D3：取回 pick 结果（Fetch(PICK_RESULT)）。不缓存 latest result；
     /// 被 teardown 作废时不产生 packet。
@@ -759,8 +833,15 @@ public sealed class EditorHostService : IDisposable
     public string GetWarnings() => Guarded(ops => ops.GetWarnings());
     public bool AddComponent(int entityIndex, string typeName) => Guarded(ops => ops.AddComponent(entityIndex, typeName));
     public bool RemoveComponent(int entityIndex, string typeName) => Guarded(ops => ops.RemoveComponent(entityIndex, typeName));
+    public int GetComponentCountById(ulong entityId) => Guarded(ops => ops.GetComponentCountById(entityId));
+    public string GetComponentTypeAtById(ulong entityId, int compIndex) => Guarded(ops => ops.GetComponentTypeAtById(entityId, compIndex));
+    public string? GetComponentPropertyById(ulong entityId, string typeName, string propName) =>
+        Guarded(ops => ops.GetComponentPropertyById(entityId, typeName, propName));
+    public bool SetComponentPropertyById(ulong entityId, string typeName, string propName, string value) =>
+        Guarded(ops => ops.SetComponentPropertyById(entityId, typeName, propName, value));
+    public bool MoveEntitySibling(ulong entityId, int siblingIndex) => Guarded(ops => ops.MoveEntitySibling(entityId, siblingIndex));
     public bool HasComponent(int entityIndex, string typeName) => Guarded(ops => ops.HasComponent(entityIndex, typeName));
-    public string GetComponentProperty(int entityIndex, string typeName, string propName)
+    public string? GetComponentProperty(int entityIndex, string typeName, string propName)
         => Guarded(ops => ops.GetComponentProperty(entityIndex, typeName, propName));
     public bool SetComponentProperty(int entityIndex, string typeName, string propName, string value)
         => Guarded(ops => ops.SetComponentProperty(entityIndex, typeName, propName, value));
@@ -793,6 +874,23 @@ public sealed class EditorHostService : IDisposable
     /// 返回 <c>false</c> 表示被拒绝（零/负/超限/无 presentation target）——
     /// 拒绝**不会**改变当前 FBO 尺寸。
     /// </summary>
+    public bool SetViewportGridConfig(bool visible, float cellSize,
+                                      float opacity)
+    {
+        ThrowIfDisposed();
+        if (IsEngineHost)
+            return _engineHost!.SetViewportGridConfig(visible, cellSize, opacity);
+        SetViewportGridVisible(visible);
+        return true;
+    }
+
+    public bool SetViewportOverlays(int mask)
+    {
+        ThrowIfDisposed();
+        if (!IsEngineHost) return true;
+        return _engineHost!.SetViewportOverlays(mask);
+    }
+
     public bool SetViewportSize(int width, int height)
     {
         ThrowIfDisposed();
@@ -803,6 +901,14 @@ public sealed class EditorHostService : IDisposable
     {
         if (IsEngineHost) _engineHost?.CameraPointerMoved(dx, dy);
     }
+    public void CameraHoverPosition(float x, float y, bool inside)
+    {
+        if (IsEngineHost) _engineHost?.CameraHoverPosition(x, y, inside);
+    }
+    public void SetViewportSelection(IReadOnlyList<ulong> sceneEntityIds)
+    {
+        if (IsEngineHost) _engineHost?.SetViewportSelection(sceneEntityIds);
+    }
     public void CameraWheel(float delta)
     {
         if (IsEngineHost) _engineHost?.CameraWheel(delta);
@@ -811,10 +917,22 @@ public sealed class EditorHostService : IDisposable
     {
         if (IsEngineHost) _engineHost?.CameraButton(button, pressed);
     }
+    public void ReleaseCameraInput()
+    {
+        if (IsEngineHost) _engineHost?.ReleaseCameraInput();
+    }
     public void CameraKey(Avalonia.Input.Key key, bool down)
     {
         if (IsEngineHost) _engineHost?.CameraKey(key, down);
     }
+    public bool TryGetEditorCameraState(out EditorBridgeApi.EditorCameraState state)
+    {
+        state = default;
+        return _engineHost is not null && _engineHost.TryGetEditorCameraState(out state);
+    }
+
+    public bool SetEditorCameraState(EditorBridgeApi.EditorCameraState state)
+        => _engineHost is not null && _engineHost.SetEditorCameraState(state);
     public void SetCameraModifiers(bool alt, bool shift)
     {
         if (IsEngineHost) _engineHost?.SetCameraModifiers(alt, shift);
@@ -933,6 +1051,8 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     /// <summary>Slice E：presentation fetch 的复用缓冲（按最大容量分配一次）。</summary>
     private byte[]? _frameBuffer;
     internal byte[]? FrameFetchBuffer => _frameBuffer;
+    private byte[]? _depthBuffer;
+    private int _depthBufferAllocations;
     private DispatcherTimer? _pump;
     private Stopwatch _clock = new();
     private double _lastPumpSeconds;
@@ -946,6 +1066,9 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     private bool _camRight, _camMiddle, _camLeft, _camAlt, _camShift;
     private bool _camW, _camS, _camA, _camD, _camE, _camQ;
     private bool _camUp, _camDown, _camLeftKey, _camRightKey;
+    private float _hoverX, _hoverY;
+    private bool _hoverInside;
+    private ulong[] _selectionSceneIds = Array.Empty<ulong>();
 
     // T-6-B B4：50 ms 引擎日志 poll timer（与 runtime pump 完全隔离）
     private DispatcherTimer? _logTimer;
@@ -972,6 +1095,13 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     private int _frameBufferAllocations;
 
     public bool IsCreated => _host != IntPtr.Zero;
+
+    /// <summary>VP8-D：engine host 句柄（只读诊断），未创建时为 <see cref="IntPtr.Zero"/>。</summary>
+    internal IntPtr Handle => _host;
+
+    /// <summary>VP8-D：open/close 周期数（每次 Begin 一个新代次即 +1）。</summary>
+    internal int OpenCycleCount => (int)(_openAttempts.ActiveGeneration - 1);
+
     public void SetProductionUseRenderGraph(bool enabled) {
         if (_host != IntPtr.Zero)
             EditorBridgeApi.EngineHost_SetProductionUseRenderGraph(_host, enabled ? 1 : 0);
@@ -1092,7 +1222,7 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
         var cameraInput = BuildCameraInput();
         var ciResult = default(EditorBridgeApi.RuntimeResult);
         EditorBridgeApi.EngineHost_Dispatch(_host, EditorBridgeApi.EngineHostOpSetCameraInput,
-            0, 0, null, null, null, cameraInput, ref ciResult);
+            2, 0, null, null, null, cameraInput, ref ciResult);
 
         var result = default(EditorBridgeApi.RuntimeResult);
         int code = EditorBridgeApi.EngineHost_PumpOneFrame(_host, (float)dt, ref result);
@@ -1167,10 +1297,36 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     /// <summary>Stage A/A1 evidence：只读 native 累计帧数 / tick 次数。</summary>
     public (ulong frames, ulong ticks) ReadRuntimeCounts()
     {
-        if (_host == IntPtr.Zero) return (0, 0);
+        var proof = ReadRuntimeProof();
+        return proof.HasValue ? (proof.Value.Frames, proof.Value.Ticks) : (0, 0);
+    }
+
+    /// <summary>
+    /// VP8-D：presentation target 的**真实身份与就绪度**，全部来自既有的
+    /// <c>EngineHost_GetRuntimeProofState</c> 导出（**没有**新增 ABI op）。
+    ///
+    /// <c>FboId</c> 是当前 presentation FBO 的 GL name：surface 一旦被重建
+    /// （resize / recreate），这个名字就换一个。gate 用它把"帧在推进"和
+    /// "surface 真的换过且仍然可用"分开 —— 只看 frame id 无法区分两者。
+    /// </summary>
+    /// <summary>
+    /// VP8-D：presentation target 的**真实身份与就绪度**，全部来自既有的
+    /// <c>EngineHost_GetRuntimeProofState</c> 导出（**没有**新增 ABI op）。
+    ///
+    /// <c>FboId</c> 是当前 presentation FBO 的 GL name：surface 一旦被重建
+    /// （resize / recreate），这个名字就换一个。gate 用它把"帧在推进"和
+    /// "surface 真的换过且仍然可用"分开 —— 只看 frame id 无法区分两者。
+    /// </summary>
+    public RuntimeProof? ReadRuntimeProof()
+    {
+        if (_host == IntPtr.Zero) return null;
         int code = EditorBridgeApi.EngineHost_GetRuntimeProofState(_host,
-            out _, out _, out _, out _, out _, out _, out _, out ulong frames, out ulong ticks);
-        return code == 0 ? (frames, ticks) : (0, 0);
+            out _, out int fboReady, out _, out int readback,
+            out uint fboId, out uint fboWidth, out uint fboHeight,
+            out ulong frames, out ulong ticks);
+        if (code != 0) return null;
+        return new RuntimeProof(frames, ticks, fboId, fboWidth, fboHeight,
+                                fboReady == 1, readback == 1);
     }
 
     private void RaisePendingEditCompletedSafe(bool executed, string diagnostic)
@@ -1785,12 +1941,49 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
         return FrameFetchResult.New(frame, result.Status);
     }
 
+    /// <summary>
+    /// VP4-C4: read a bounded depth region from the presentation FBO through
+    /// the existing GET_PRESENTATION_FRAME fetch op (arg0 = 1). This is an
+    /// additive mode, not a new op/export; the ABI stays v1.23 / 76 ops.
+    /// Region is canonical top-left pixels; destination receives row-major
+    /// depth values in [0,1].
+    /// </summary>
+    public bool TryFetchViewportDepthRegion(int x, int y, int width, int height,
+                                            float[] destination)
+    {
+        if (width <= 0 || height <= 0 || destination is null ||
+            destination.Length < width * height)
+            return false;
+        if (_depthBuffer is null)
+        {
+            _depthBuffer = new byte[EditorBridgeApi.EngineHostFramePacketBytes];
+            _depthBufferAllocations++;
+        }
+        var result = default(EditorBridgeApi.RuntimeResult);
+        int code = EditorBridgeApi.EngineHost_Fetch(
+            _host,
+            EditorBridgeApi.EngineHostOpGetPresentationFrame,
+            1,
+            $"{x},{y},{width},{height}",
+            null, null,
+            _depthBuffer, _depthBuffer.Length,
+            ref result);
+        if (code < 0 ||
+            result.Status != EditorBridgeApi.EngineHostStatusSuccess ||
+            code < width * height * sizeof(float))
+            return false;
+        Buffer.BlockCopy(_depthBuffer, 0, destination, 0,
+                         width * height * sizeof(float));
+        return true;
+    }
+
     // ── HRC-3 D3：pick 两段式（Dispatch(PICK) → 既有 pump → Fetch(PICK_RESULT)）──
     //
     // 只做 typed plumbing：不新增 pump、不调 GL、不缓存 latest result。
     // outstanding request 由 native 侧以 capacity=1 持有；managed 只跟踪
     // operation_id 用于配对校验。
-    private ulong _pickRequestId;   // 0 = 无 outstanding
+    private ulong _pickRequestId;
+    private bool _regionPickOutstanding;
 
     /// <summary>
     /// 提交 pick 请求。返回的 <see cref="PickRequestResult.RequestId"/> 必须
@@ -1810,9 +2003,67 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
         return code == 0 && result.Status == EditorBridgeApi.EngineHostStatusSuccess;
     }
 
+    public bool SetViewportGridConfig(bool visible, float cellSize, float opacity)
+    {
+        var result = default(EditorBridgeApi.RuntimeResult);
+        int code = EditorBridgeApi.EngineHost_Dispatch(_host,
+            EditorBridgeApi.EngineHostOpSetViewportGrid, 0, 0, null, null, null,
+            new[] { visible ? 1.0f : 0.0f, cellSize, opacity }, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.EngineHostStatusSuccess;
+    }
+
+    public bool SetViewportOverlays(int mask)
+    {
+        var result = default(EditorBridgeApi.RuntimeResult);
+        int code = EditorBridgeApi.EngineHost_Dispatch(_host,
+            EditorBridgeApi.EngineHostOpSetViewportOverlays, mask, 0, null, null,
+            null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.EngineHostStatusSuccess;
+    }
+
+    public bool TryGetEditorCameraState(out EditorBridgeApi.EditorCameraState state)
+    {
+        state = default;
+        state.StructSize = (uint)Marshal.SizeOf<EditorBridgeApi.EditorCameraState>();
+        var value = state;
+        if (EditorBridgeApi.EngineHost_GetEditorCameraState(_host, ref value) != 0)
+            return false;
+        state = value;
+        return true;
+    }
+
+    public bool SetEditorCameraState(EditorBridgeApi.EditorCameraState state)
+    {
+        state.StructSize = (uint)Marshal.SizeOf<EditorBridgeApi.EditorCameraState>();
+        return EditorBridgeApi.EngineHost_SetEditorCameraState(_host, ref state) == 0;
+    }
+
     public void CameraPointerMoved(float dx, float dy)
     {
         lock (_cameraInputLock) { _camDx += dx; _camDy += dy; }
+    }
+
+    public void CameraHoverPosition(float x, float y, bool inside)
+    {
+        lock (_cameraInputLock)
+        {
+            _hoverX = x;
+            _hoverY = y;
+            _hoverInside = inside;
+        }
+    }
+
+    public void SetViewportSelection(IReadOnlyList<ulong> sceneEntityIds)
+    {
+        const int max = 16;
+        lock (_cameraInputLock)
+        {
+            _selectionSceneIds = sceneEntityIds
+                .Where(id => id != 0)
+                .Distinct()
+                .Take(max)
+                .ToArray();
+        }
     }
 
     public void CameraWheel(float delta)
@@ -1830,6 +2081,18 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
         }
     }
 
+    public void ReleaseCameraInput()
+    {
+        lock (_cameraInputLock)
+        {
+            _camDx = _camDy = _camWheel = 0.0f;
+            _camLeft = _camRight = _camMiddle = false;
+            _camW = _camS = _camA = _camD = _camE = _camQ = false;
+            _camUp = _camDown = _camLeftKey = _camRightKey = false;
+            _camAlt = _camShift = false;
+            _hoverInside = false;
+        }
+    }
     public void CameraKey(Avalonia.Input.Key key, bool down)
     {
         lock (_cameraInputLock)
@@ -1859,7 +2122,7 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     {
         lock (_cameraInputLock)
         {
-            var arr = new float[19];
+            var arr = new float[39];
             arr[0] = _camDx;
             arr[1] = _camDy;
             arr[2] = _camWheel;
@@ -1879,6 +2142,12 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
             arr[16] = _camLeftKey ? 1f : 0f;
             arr[17] = _camRightKey ? 1f : 0f;
             arr[18] = 0.016f;
+            arr[19] = _hoverX;
+            arr[20] = _hoverY;
+            arr[21] = _hoverInside ? 1f : 0f;
+            arr[22] = _selectionSceneIds.Length;
+            for (int i = 0; i < _selectionSceneIds.Length; ++i)
+                arr[23 + i] = (float)_selectionSceneIds[i];
             _camDx = 0f;
             _camDy = 0f;
             _camWheel = 0f;
@@ -1889,6 +2158,83 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     /// capacity=1：第二个请求返回 <see cref="PickRequestResult.Busy"/>，
     /// <b>绝不替换</b>已受理的 outstanding request（也不改写 _pickRequestId）。
     /// </summary>
+    public PickRequestResult RequestRegionPick(float x0, float y0, float x1, float y1)
+    {
+        if (!float.IsFinite(x0) || !float.IsFinite(y0) ||
+            !float.IsFinite(x1) || !float.IsFinite(y1))
+        {
+            return PickRequestResult.Rejected(EditorBridgeApi.EngineHostStatusInvalidState);
+        }
+
+        var result = default(EditorBridgeApi.RuntimeResult);
+        int code = EditorBridgeApi.EngineHost_Dispatch(_host,
+            EditorBridgeApi.EngineHostOpPick,
+            EditorBridgeApi.EngineHostPickArgRegion, 0,
+            null, null, null, new[] { x0, y0, x1, y1 }, ref result);
+
+        if (result.Status == EditorBridgeApi.EngineHostStatusPickBusy)
+            return PickRequestResult.Busy_(result.Status);
+        if (code <= 0)
+            return PickRequestResult.Rejected(result.Status);
+
+        _pickRequestId = 0;
+        _regionPickOutstanding = true;
+        return PickRequestResult.Accepted_(result.OperationId, result.Status);
+    }
+
+    public RegionPickFetchResult TryFetchRegionPickResult()
+    {
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var headerBuffer = new byte[EditorBridgeApi.EngineHostRegionPickHeaderBytes];
+        int code = EditorBridgeApi.EngineHost_Fetch(_host,
+            EditorBridgeApi.EngineHostOpFetchViewportRegionPickResult,
+            0, null, null, null, headerBuffer, headerBuffer.Length, ref result);
+
+        if (result.Status == EditorBridgeApi.EngineHostStatusInvalidState)
+            return RegionPickFetchResult.NoResult(result.Status, result.Stage);
+        if (code < 0)
+            throw Failure("fetch region pick header", result);
+        if (result.Status != EditorBridgeApi.EngineHostStatusSuccess)
+            return RegionPickFetchResult.NoResult(result.Status, result.Stage);
+
+        if (!RegionPickResult.TryDecodeHeader(headerBuffer, headerBuffer.Length,
+                                              out var header, out string error))
+            throw Failure($"decode region pick header ({error})", result);
+
+        if (header.TotalCount == 0 ||
+            header.Status == EditorBridgeApi.EngineHostRegionPickOverflow)
+        {
+            _regionPickOutstanding = false;
+            return RegionPickFetchResult.New(RegionPickResult.FromHeader(header), result.Status);
+        }
+        if (header.TotalCount > EditorBridgeApi.EngineHostRegionPickMaxEntities)
+            throw Failure("region pick result exceeds entity safety cap", result);
+
+        int required = EditorBridgeApi.EngineHostRegionPickHeaderBytes +
+            (int)header.TotalCount * EditorBridgeApi.EngineHostRegionPickEntityBytes;
+        var packet = new byte[required];
+        int fetchCode = EditorBridgeApi.EngineHost_Fetch(_host,
+            EditorBridgeApi.EngineHostOpFetchViewportRegionPickResult,
+            0, null, null, null, packet, packet.Length, ref result);
+        if (result.Status == EditorBridgeApi.EngineHostStatusInvalidState)
+            return RegionPickFetchResult.NoResult(result.Status, result.Stage);
+        if (fetchCode < 0)
+            throw Failure("fetch region pick packet", result);
+        if (result.Status != EditorBridgeApi.EngineHostStatusSuccess)
+            throw Failure("region pick packet was not delivered", result);
+
+        if (!RegionPickResult.TryDecode(packet, packet.Length,
+                                        out var decoded, out error) || decoded is null)
+            throw Failure($"decode region pick packet ({error})", result);
+
+        if (decoded.FrameId != header.FrameId ||
+            decoded.RequestSequence != header.RequestSequence ||
+            decoded.TotalCount != header.TotalCount)
+            throw Failure("region pick capacity query/delivery mismatch", result);
+
+        _regionPickOutstanding = false;
+        return RegionPickFetchResult.New(decoded, result.Status);
+    }
     public PickRequestResult RequestPick(float x, float y)
     {
         var result = default(EditorBridgeApi.RuntimeResult);
@@ -1933,7 +2279,7 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
             buffer, buffer.Length,
             ref result);
 
-        // ★ native FetchPickResult 的返回码**不能**当成功/失败信号：
+        // * native FetchPickResult 的返回码**不能**当成功/失败信号：
         //   - 成功时返回 0，packet 写进 outBuffer（与 FetchPresentationFrame 返回字节数不同）；
         //   - 结构化拒绝时 rejectAt 返回 -1，**同时**写入 status/stage。
         //   因此判据必须是 status。
@@ -2033,17 +2379,50 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     public bool IsDirty() => Dispatch(EditorBridgeApi.EngineHostOpIsDirty) == 1;
     public bool AddComponent(int entityIndex, string typeName) => Dispatch(EditorBridgeApi.EngineHostOpAddComponent, entityIndex, strArg: typeName) == 0;
     public bool RemoveComponent(int entityIndex, string typeName) => Dispatch(EditorBridgeApi.EngineHostOpRemoveComponent, entityIndex, strArg: typeName) == 0;
+    public int GetComponentCountById(ulong entityId)
+        => Dispatch(EditorBridgeApi.EngineHostOpGetComponentCountById,
+                    strArg: entityId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    public string GetComponentTypeAtById(ulong entityId, int compIndex)
+        => Fetch(EditorBridgeApi.EngineHostOpGetComponentTypeAtById, compIndex,
+                 entityId.ToString(System.Globalization.CultureInfo.InvariantCulture)) ?? string.Empty;
+    /// <summary>
+    /// Reads one component property. The native fetch reports:
+    /// <c>&gt; 0</c> value length, <c>0</c> success with an empty value, and
+    /// <c>&lt; 0</c> a rejected read. The managed boundary keeps those cases
+    /// distinct: <c>null</c> means the property could not be read (missing
+    /// entity/component/property or a bridge failure), while an empty string is
+    /// a real value that must not be defaulted as if the read had failed.
+    /// </summary>
+    public string? GetComponentPropertyById(ulong entityId, string typeName, string propName)
+    {
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var buffer = new byte[512];
+        int code = EditorBridgeApi.EngineHost_Fetch(_host, EditorBridgeApi.EngineHostOpGetComponentPropertyById,
+            0, entityId.ToString(System.Globalization.CultureInfo.InvariantCulture), typeName, propName,
+            buffer, buffer.Length, ref result);
+        return ComponentPropertyBoundary.Decode(code, buffer);
+    }
+    public bool SetComponentPropertyById(ulong entityId, string typeName, string propName, string value)
+    {
+        string id = entityId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Dispatch(EditorBridgeApi.EngineHostOpSetComponentPropertyById,
+                        strArg: id + ";" + typeName + ";" + propName, strArg2: value) == 0;
+    }
+    public bool MoveEntitySibling(ulong entityId, int siblingIndex)
+    {
+        string id = entityId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Dispatch(EditorBridgeApi.EngineHostOpMoveEntitySibling,
+                        strArg: id + ";" + siblingIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)) == 0;
+    }
     public bool HasComponent(int entityIndex, string typeName) => Dispatch(EditorBridgeApi.EngineHostOpHasComponent, entityIndex, strArg: typeName) == 1;
-    public string GetComponentProperty(int entityIndex, string typeName, string propName)
+    /// <summary>Index-based twin of <see cref="GetComponentPropertyById"/>.</summary>
+    public string? GetComponentProperty(int entityIndex, string typeName, string propName)
     {
         var result = default(EditorBridgeApi.RuntimeResult);
         var buffer = new byte[512];
         int code = EditorBridgeApi.EngineHost_Fetch(_host, EditorBridgeApi.EngineHostOpGetComponentProperty,
                                                     entityIndex, typeName, propName, null, buffer, buffer.Length, ref result);
-        if (code < 0) return string.Empty;
-        int length = Array.IndexOf(buffer, (byte)0);
-        if (length < 0) length = buffer.Length;
-        return Encoding.UTF8.GetString(buffer, 0, length);
+        return ComponentPropertyBoundary.Decode(code, buffer);
     }
 
     public bool SetComponentProperty(int entityIndex, string typeName, string propName, string value)
@@ -2346,20 +2725,24 @@ internal sealed class LegacySessionChannel : IEditorOps
 
     public bool AddComponent(int entityIndex, string typeName) => EditorBridgeApi.EditorSession_AddComponent(Require(), entityIndex, typeName) == 0;
     public bool RemoveComponent(int entityIndex, string typeName) => EditorBridgeApi.EditorSession_RemoveComponent(Require(), entityIndex, typeName) == 0;
-    public bool HasComponent(int entityIndex, string typeName) => _session != IntPtr.Zero && EditorBridgeApi.EditorSession_HasComponent(_session, entityIndex, typeName) == 1;
+    public int GetComponentCountById(ulong entityId) => -1;
+    public string GetComponentTypeAtById(ulong entityId, int compIndex) => string.Empty;
+    public string? GetComponentPropertyById(ulong entityId, string typeName, string propName) => null;
+    public bool SetComponentPropertyById(ulong entityId, string typeName, string propName, string value) => false;
+    public bool MoveEntitySibling(ulong entityId, int siblingIndex) => false;    public bool HasComponent(int entityIndex, string typeName) => _session != IntPtr.Zero && EditorBridgeApi.EditorSession_HasComponent(_session, entityIndex, typeName) == 1;
 
-    public string GetComponentProperty(int entityIndex, string typeName, string propName)
+    public string? GetComponentProperty(int entityIndex, string typeName, string propName)
     {
         var probe = Marshal.AllocHGlobal(8);
         int len;
         try { len = EditorBridgeApi.EditorSession_GetComponentProperty(Require(), entityIndex, typeName, propName, probe, 8); }
         finally { Marshal.FreeHGlobal(probe); }
-        if (len < 0) return string.Empty;
+        if (len < 0) return null;
         var buf = Marshal.AllocHGlobal(len + 1);
         try
         {
             if (EditorBridgeApi.EditorSession_GetComponentProperty(Require(), entityIndex, typeName, propName, buf, len + 1) < 0)
-                return string.Empty;
+                return null;
             return Marshal.PtrToStringUTF8(buf) ?? string.Empty;
         }
         finally { Marshal.FreeHGlobal(buf); }
@@ -2374,6 +2757,13 @@ internal sealed class LegacySessionChannel : IEditorOps
     public (int width, int height) GetViewportSize() { EditorBridgeApi.EditorSession_GetViewportSize(Require(), out int w, out int h); return (w, h); }
     public void SetViewportSize(int width, int height) => EditorBridgeApi.EditorSession_SetViewportSize(Require(), width, height);
     public void ViewportTick(float dt) => EditorBridgeApi.EditorSession_ViewportTick(Require(), dt);
+    public bool TryGetEditorCameraState(out EditorBridgeApi.EditorCameraState state)
+    {
+        state = default;
+        return false;
+    }
+
+    public bool SetEditorCameraState(EditorBridgeApi.EditorCameraState state) => false;
     public void SetViewportCameraPosition(float x, float y, float z) => EditorBridgeApi.EditorSession_SetViewportCameraPosition(Require(), x, y, z);
 
     public (float x, float y, float z) GetViewportCameraPosition()

@@ -177,7 +177,7 @@ public static class SelectionStatusGate
             // create 会让 project 变脏，而“Close Project”菜单项在脏状态下会弹模态确认框；
             // 模态框在 gate 里无法应答（await 永不返回 = 挂死）。
             //
-            // ⚠ 也不用 Save 来“变干净”：Save 会写回 assets/gp01/Main.scene ——
+            // [!] 也不用 Save 来“变干净”：Save 会写回 assets/gp01/Main.scene ——
             // gate 不允许污染共享 fixture（test_bridge 的 10-entity 基线就靠它）。
             // 因此走窗口关闭（与 B4 / UiStateGate 的 teardown 路径一致，同样经
             // Vm.Dispose → ResetSession → ClearProjectProjection）。
@@ -188,7 +188,7 @@ public static class SelectionStatusGate
             Check((hierarchy.SelectedItem as EntityVm)?.Index == fresh.Index,
                 "the list shows that selection before the close");
 
-            // ⚠ 这里之后**不得有任何 await**：关闭最后一个窗口会让 Avalonia lifetime
+            // [!] 这里之后**不得有任何 await**：关闭最后一个窗口会让 Avalonia lifetime
             // 开始 shutdown，进程会在挂起恢复前结束（断言静默丢失 = 假证据）。
             window.Close();
 

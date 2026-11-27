@@ -32,10 +32,11 @@ Nova.Editor.App          (composition root / window)
 
 ## 文档索引
 
-- [design-tokens.md](design-tokens.md) — 令牌键、类型、主题与资源映射。
+- [design-tokens.md](design-tokens.md) — 令牌键、类型、主题与资源映射；对比度契约、动效策略、文案目录、无障碍。
 - [primitives.md](primitives.md) — P0 控件/布局原语 API 与状态。
-- [interaction-states.md](interaction-states.md) — 焦点、键盘、禁用、错误、主题切换。
+- [interaction-states.md](interaction-states.md) — 焦点、键盘、禁用、错误、主题切换、动效态、播报态。
 - [layout-and-rendering.md](layout-and-rendering.md) — Shell 布局、Splitter、虚拟化、持久化、渲染边界。
+- [viewport-capabilities.md](viewport-capabilities.md) — ABI v1.26 / 83 ops 视口能力盘点与降级清单。
 - [update-model.md](update-model.md) — 稳定 ID、局部更新、命令与撤销。
 - [lifecycle.md](lifecycle.md) — 项目/场景/会话生命周期与失败语义。
 - [screenshot-and-baselines.md](screenshot-and-baselines.md) — 当前基线策略与缺口。

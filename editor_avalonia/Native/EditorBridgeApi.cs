@@ -65,7 +65,7 @@ public static class EditorBridgeApi
     /// 升版本使 v1.8/v1.9 混搭在 `Create()` lockstep 处失败，而不是让
     /// managed 用错误布局解释 native 输出。
     /// </remarks>
-    public const int EngineHostExpectedVersion = (1 << 16) | 20;
+    public const int EngineHostExpectedVersion = (1 << 16) | 28;
 
     public const int EngineHostStatusSuccess = 0;
     public const int EngineHostStatusSkippedNotPlaying = 1;
@@ -186,7 +186,51 @@ public static class EditorBridgeApi
     public const int EngineHostOpPreviewPrefabReconciliation = 67;
     public const int EngineHostOpApplyPrefabReconciliation = 68;
     public const int EngineHostOpResolveReconciliationConflict = 69;
-    public const int EngineHostOpCount = 70;
+    public const int EngineHostOpGetComponentCountById = 70;
+    public const int EngineHostOpGetComponentTypeAtById = 71;
+    public const int EngineHostOpGetComponentPropertyById = 72;
+    public const int EngineHostOpSetComponentPropertyById = 73;
+    public const int EngineHostOpMoveEntitySibling = 74;
+    public const int EngineHostOpFetchViewportRegionPickResult = 75;
+    public const int EngineHostOpSetViewportGrid = 76;
+    public const int EngineHostOpSetViewportOverlays = 77;
+    public const int EngineHostOpSetViewMode = 78;
+    public const int EngineHostOpGetViewMode = 79;
+    public const int EngineHostOpGetDrawCalls = 80;
+    public const int EngineHostOpSetFlySpeed = 81;
+    public const int EngineHostOpGetFlySpeed = 82;
+    /// <summary>v1.27 additive Dispatch: strArg = managed scene projection JSON.</summary>
+    public const int EngineHostOpApplySceneProjection = 83;
+    /// <summary>v1.27 additive Fetch-only: RenderFrameMetadataV1 (64 bytes).</summary>
+    public const int EngineHostOpGetRenderFrameMetadata = 84;
+    /// <summary>v1.27 additive Fetch-only: SceneProjectionStateV1 (40 bytes).</summary>
+    public const int EngineHostOpGetSceneProjectionState = 85;
+    /// <summary>v1.28 additive Dispatch: arg0 = enabled, floatArg[0..1] = size.</summary>
+    public const int EngineHostOpSetGameView = 86;
+    /// <summary>v1.28 additive Fetch-only: the latest Game View frame packet.</summary>
+    public const int EngineHostOpGetGameViewFrame = 87;
+    public const int EngineHostOpCount = 88;
+    public const int EngineHostPickArgRegion = 1;
+    public const int EngineHostRegionPickHeaderBytes = 64;
+    public const int EngineHostRegionPickEntityBytes = 8;
+    public const int EngineHostRegionPickMaxEntities = 4096;
+    public const int EngineHostRegionPickCompleted = 0;
+    public const int EngineHostRegionPickStale = 1;
+    public const int EngineHostRegionPickFailed = 2;
+    public const int EngineHostRegionPickOverflow = 3;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct EditorCameraState
+    {
+        public uint StructSize;
+        public uint StateRevision;
+        public int Projection;
+        public float PositionX, PositionY, PositionZ;
+        public float FocusX, FocusY, FocusZ;
+        public float Yaw, Pitch, Distance;
+        public float FieldOfView, OrthographicSize;
+        public float NearPlane, FarPlane;
+    }
 
     // ── HRC-3 D3：PickResultPacket 静态容量（编译期常量）──
     /// <summary>packet 定长 32B。pick 只需一个像素 readback，不把 ID 表面搬过 ABI。</summary>
@@ -333,18 +377,35 @@ public static class EditorBridgeApi
     }
 
     /// <summary>
-    /// HRC-3 D3 typed pick 结果。
-    ///
-    /// native 侧位于 <c>#pragma pack(push, 1)</c> 内，因此镜像同样使用
-    /// <c>Pack = 1</c>（与 <see cref="RuntimeResult"/> 镜像同理）。
-    /// 本布局在 Pack=1 与 Pack=8 下 offset 恰好一致，但**不依赖该巧合**：
-    /// D3-Managed gate 以 <c>Marshal.SizeOf</c> / <c>Marshal.OffsetOf</c>
-    /// 的**运行时实测值**作为权威证据，而不是结构体属性本身。
-    ///
-    /// 期望：size=32，offset(status)=4，offset(frame_id)=8，
-    /// offset(request_id)=16，offset(entity_id)=24，offset(reserved)=28。
+    /// v1.23 Region Pick result header: 64B, followed by sorted stable Scene
+    /// Entity IDs. Fetch is two-stage (header/count, then full delivery).
     /// </summary>
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct RegionPickResultHeader
+    {
+        public uint StructSize;
+        public uint Version;
+        public ulong RequestSequence;
+        public ulong ViewportId;
+        public ulong FrameId;
+        public ulong SurfaceGeneration;
+        public ulong SceneGeneration;
+        public uint Status;
+        public uint TotalCount;
+        public uint WrittenCount;
+        public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct RegionPickEntity
+    {
+        public ulong EntityId;
+    }
+
+    public const int RegionPickResultHeaderBytes = 64;
+    public const int RegionPickEntityBytes = 8;
+    /// <summary>HRC-3 D3 typed pick result packet: fixed 32B.</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct PickResultPacket
     {
         /// <summary>必须 == sizeof(PickResultPacket) == 32。</summary>
@@ -395,6 +456,12 @@ public static class EditorBridgeApi
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_GetApiVersion();
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_GetEditorCameraState(IntPtr host,
+        ref EditorCameraState state);
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_SetEditorCameraState(IntPtr host,
+        ref EditorCameraState state);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr EngineHost_Create(ref RuntimeResult result);

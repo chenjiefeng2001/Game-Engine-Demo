@@ -6,7 +6,13 @@ using System.Text.Json;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Avalonia.Threading;
+using Avalonia.Media;
+using AvaloniaEditor.Hierarchy;
+using AvaloniaEditor.Diagnostics;
+using AvaloniaEditor.Viewport;
+using ViewportProjectionType = AvaloniaEditor.Viewport.ViewportProjection;
 using AvaloniaEditor.Native;
 using AvaloniaEditor.Services;
 
@@ -32,6 +38,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly EditorHostService _host;
 
     internal EditorHostService Host => _host;
+    public ViewportState Viewport { get; } = new();
+    public ViewportInteractionState ViewportInteraction { get; } = new();
+    public ViewportCapabilities ViewportCapabilitySet { get; } =
+        ViewportCapabilities.Baseline;
 
     public ObservableCollection<EntityVm> Entities { get; } = new();
     public ObservableCollection<EntityVm> AllEntities { get; } = new();
@@ -100,6 +110,193 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public bool HasSelection => _selectedEntity is not null;
+    private readonly HierarchySelectionService _hierarchySelection = new();
+    public IReadOnlySet<ulong> SelectedSceneEntityIds => _hierarchySelection.SelectedEntityIds;
+    public int HierarchySelectionCount => _hierarchySelection.SelectedEntityIds.Count;
+    public bool HasMultipleSelection => HierarchySelectionCount > 1;
+    public ulong PrimarySelectedSceneEntityId => _hierarchySelection.PrimaryEntityId;
+
+    public bool TryGetEntityWorldTransform(
+        ulong entityId, out ViewportWorldTransform world,
+        out ViewportWorldTransform parentWorld)
+        => TryGetEntityTransformContext(entityId, out _, out world, out parentWorld);
+
+    public bool TryGetEntityTransformContext(
+        ulong entityId, out float[] localTransform,
+        out ViewportWorldTransform world,
+        out ViewportWorldTransform parentWorld)
+    {
+        localTransform = Array.Empty<float>();
+        world = ViewportWorldTransform.Identity;
+        parentWorld = ViewportWorldTransform.Identity;
+        if (entityId == 0) return false;
+        localTransform = _host.GetEntityTransformById(entityId);
+        if (localTransform.Length < 9) return false;
+        ulong parentId = _host.GetEntityParentId(entityId);
+        if (parentId != 0 && parentId != entityId)
+            TryGetWorldTransform(parentId, out parentWorld, 0);
+        world = ViewportTransformMath.Compose(parentWorld, localTransform);
+        return true;
+    }
+
+    public IReadOnlyList<ulong> TopLevelSelectedSceneEntityIds()
+        => ViewportGizmoMath.TopLevelSelection(
+            _hierarchySelection.SelectedEntityIds,
+            id => _host.GetEntityParentId(id));
+
+    public void UpdateHierarchySelection(IReadOnlyList<HierarchyNodeVm> nodes,
+                                          HierarchyNodeVm? primary)
+    {
+        var ids = nodes.Select(n => n.SceneId).Where(id => id != 0).ToList();
+        _hierarchySelection.SetSelection(ids, primary?.SceneId ?? 0);
+        SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
+    }
+
+    public void SelectViewportEntity(ulong sceneId, bool additive, bool toggle)
+    {
+        if (sceneId == 0) return;
+        if (toggle) _hierarchySelection.Toggle(sceneId);
+        else if (additive) _hierarchySelection.Add(sceneId);
+        else _hierarchySelection.SelectSingle(sceneId);
+        SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
+    }
+
+    private void OnHierarchySelectionChanged()
+    {
+        SyncViewportSelectionHighlight();
+        Raise(nameof(SelectedSceneEntityIds));
+        Raise(nameof(HierarchySelectionCount));
+        Raise(nameof(HasMultipleSelection));
+        if (_hierarchySelection.AnchorEntityId != 0)
+            HierarchyAnchorChanged?.Invoke(_hierarchySelection.AnchorEntityId);
+    }
+
+    public void SelectAllHierarchy()
+    {
+        var ids = Entities.Where(e => e.SceneId != 0)
+            .Select(e => e.SceneId).Distinct().ToList();
+        _hierarchySelection.SelectAll(ids);
+        SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
+    }
+
+    public void ClearHierarchySelection()
+    {
+        _hierarchySelection.Clear();
+        SelectHierarchyNode(null);
+    }
+
+    public void SelectHierarchyRangeTo(ulong sceneEntityId)
+    {
+        if (sceneEntityId == 0) return;
+        var visible = HierarchyRows.Select(n => n.SceneId).ToList();
+        _hierarchySelection.SelectRange(visible, sceneEntityId);
+        SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
+    }
+
+
+    public int SelectEntitiesInViewportRegion(
+        IReadOnlyList<ulong> sceneEntityIds, bool additive, bool toggle)
+    {
+        var valid = new List<ulong>();
+        foreach (ulong id in sceneEntityIds)
+        {
+            if (id == 0 || valid.Contains(id)) continue;
+            if (Entities.Any(e => e.SceneId == id)) valid.Add(id);
+        }
+        var ordered = Entities
+            .Where(e => valid.Contains(e.SceneId))
+            .Select(e => e.SceneId)
+            .Distinct()
+            .ToList();
+
+        if (ordered.Count == 0 && !additive && !toggle)
+        {
+            _hierarchySelection.Clear();
+            SelectHierarchyNode(null);
+            return 0;
+        }
+        if (!additive && !toggle)
+            _hierarchySelection.SetSelection(ordered, ordered.Count > 0 ? ordered[^1] : 0);
+        else
+        {
+            foreach (ulong id in ordered)
+            {
+                if (toggle) _hierarchySelection.Toggle(id);
+                else _hierarchySelection.Add(id);
+            }
+        }
+        SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
+        return ordered.Count;
+    }
+
+    public int SelectEntitiesInViewportRect(
+        float minX, float minY, float maxX, float maxY,
+        int viewportWidth, int viewportHeight, bool additive, bool toggle)
+    {
+        if (viewportWidth <= 0 || viewportHeight <= 0) return 0;
+        var matrix = _host.GetEditorViewProjection();
+        if (matrix.Length < 16) return 0;
+        var ids = new List<ulong>();
+        int roots = _host.GetCounts().entities;
+        for (int i = 0; i < roots; ++i)
+        {
+            ulong rootId = _host.GetEntitySceneId(i);
+            if (rootId != 0)
+                CollectEntitiesInRect(rootId, matrix, minX, minY, maxX, maxY,
+                    viewportWidth, viewportHeight, ids, new HashSet<ulong>(), 0);
+        }
+        if (ids.Count == 0 && !additive && !toggle)
+        {
+            _hierarchySelection.Clear();
+            SelectHierarchyNode(null);
+            return 0;
+        }
+        if (!additive && !toggle)
+            _hierarchySelection.SetSelection(ids, ids.Count > 0 ? ids[^1] : 0);
+        else
+        {
+            foreach (ulong id in ids)
+            {
+                if (toggle) _hierarchySelection.Toggle(id);
+                else _hierarchySelection.Add(id);
+            }
+        }
+        SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
+        return ids.Count;
+    }
+
+    private void CollectEntitiesInRect(ulong entityId, float[] matrix,
+        float minX, float minY, float maxX, float maxY,
+        int width, int height, List<ulong> ids, HashSet<ulong> seen, int depth)
+    {
+        if (entityId == 0 || depth > 32 || !seen.Add(entityId)) return;
+        try
+        {
+            if (TryGetWorldTransform(entityId, out var world, 0))
+            {
+                double cx = matrix[0] * world.Position.X + matrix[4] * world.Position.Y +
+                            matrix[8] * world.Position.Z + matrix[12];
+                double cy = matrix[1] * world.Position.X + matrix[5] * world.Position.Y +
+                            matrix[9] * world.Position.Z + matrix[13];
+                double cw = matrix[3] * world.Position.X + matrix[7] * world.Position.Y +
+                            matrix[11] * world.Position.Z + matrix[15];
+                if (cw > 0.0001)
+                {
+                    double sx = (cx / cw * 0.5 + 0.5) * width;
+                    double sy = (1.0 - (cy / cw * 0.5 + 0.5)) * height;
+                    if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY)
+                        ids.Add(entityId);
+                }
+            }
+            int children = _host.GetEntityChildCount(entityId);
+            for (int i = 0; i < children; ++i)
+                CollectEntitiesInRect(_host.GetEntityChildId(entityId, i), matrix,
+                    minX, minY, maxX, maxY, width, height, ids, seen, depth + 1);
+        }
+        catch (HostOperationException)
+        {
+        }
+    }
     private HierarchyNodeVm? _selectedHierarchyNode;
     public HierarchyNodeVm? SelectedHierarchyNode
     {
@@ -114,6 +311,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         SelectedHierarchyNode = node;
         if (node is null) { SelectedEntity = null; return; }
+        // F4-2：单节点选择也必须经过共享选择集；否则创建子实体 / 撤销重做等
+        // 编程式选择只更新 Inspector 游标，选择集仍停留在旧实体上，下一次
+        // ReconcileVisible 就会把选择错误地"修复"回旧实体。
+        // 已经在集合内（多选、区域选择）时保持集合不变，只移动主项游标。
+        if (node.SceneId != 0 && !_hierarchySelection.IsSelected(node.SceneId))
+            _hierarchySelection.SelectSingle(node.SceneId);
         SelectedEntity = AllEntities.FirstOrDefault(e => e.SceneId == node.SceneId)
                          ?? new EntityVm(-1, node.Name, node.SceneId, node.ParentId);
     }
@@ -648,7 +851,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public void RefreshMeshRuntimeStatus()
     {
-        if (_selectedEntity is not null) RefreshMesh(_selectedEntity.Index);
+        if (_selectedEntity is not null) RefreshMesh(_selectedEntity.SceneId);
     }
 
     private void RefreshPrefabInstanceInfo(ulong sceneId)
@@ -963,25 +1166,25 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         return true;
     }
 
-    private void RefreshMesh(int? entityIndex)
+    private void RefreshMesh(ulong? entityId)
     {
-        if (entityIndex is not int idx
-            || !TryHost("refresh mesh", () => _host.HasComponent(idx, "Mesh"), out bool has)
+        if (entityId is not ulong id
+            || !TryHost("refresh mesh", () => HasComponentById(id, "Mesh"), out bool has)
             || !has)
         {
             HasMesh = false;
             return;
         }
         HasMesh = true;
-        MeshGuid = _host.GetComponentProperty(idx, "Mesh", "meshGuid");
-        MeshName = _host.GetComponentProperty(idx, "Mesh", "meshName");
-        var span = _host.GetComponentProperty(idx, "Mesh", "spanCount");
+        MeshGuid = _host.GetComponentPropertyById(id, "Mesh", "meshGuid") ?? string.Empty;
+        MeshName = _host.GetComponentPropertyById(id, "Mesh", "meshName") ?? string.Empty;
+        var span = _host.GetComponentPropertyById(id, "Mesh", "spanCount") ?? string.Empty;
         MeshSpanCount = span.Length == 0 ? "0" : span;
-        var slots = _host.GetComponentProperty(idx, "Mesh", "materialSlotCount");
+        var slots = _host.GetComponentPropertyById(id, "Mesh", "materialSlotCount") ?? string.Empty;
         MeshMaterialSlotCount = slots.Length == 0 ? "0" : slots;
-        var status = _host.GetComponentProperty(idx, "Mesh", "runtimeStatus");
+        var status = _host.GetComponentPropertyById(id, "Mesh", "runtimeStatus") ?? string.Empty;
         MeshStatus = status.Length == 0 ? "Unloaded" : status;
-        MeshError = _host.GetComponentProperty(idx, "Mesh", "runtimeError");
+        MeshError = _host.GetComponentPropertyById(id, "Mesh", "runtimeError") ?? string.Empty;
     }
 
     // P7-A: Material Inspector / dependency view / reimport.
@@ -1191,14 +1394,225 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// 视口相机投影类型：0=Perspective, 1=Orthographic
-    private int _viewportProjection = 0;
+    private uint _publishedCameraRevision;
+    public uint PublishedCameraRevision => _publishedCameraRevision;
+
+    public bool SubmitViewportCameraToHost()
+    {
+        if (!_host.IsEngineHost) return false;
+        var c = Viewport.Camera;
+        var state = new EditorBridgeApi.EditorCameraState
+        {
+            StructSize = (uint)Marshal.SizeOf<EditorBridgeApi.EditorCameraState>(),
+            StateRevision = _publishedCameraRevision,
+            Projection = c.Projection == ViewportProjectionType.Orthographic ? 1 : 0,
+            PositionX = c.FocusX - MathF.Cos(c.Pitch * MathF.PI / 180.0f) * MathF.Cos(c.Yaw * MathF.PI / 180.0f) * c.Distance,
+            PositionY = c.FocusY - MathF.Sin(c.Pitch * MathF.PI / 180.0f) * c.Distance,
+            PositionZ = c.FocusZ - MathF.Cos(c.Pitch * MathF.PI / 180.0f) * MathF.Sin(c.Yaw * MathF.PI / 180.0f) * c.Distance,
+            FocusX = c.FocusX, FocusY = c.FocusY, FocusZ = c.FocusZ,
+            Yaw = c.Yaw, Pitch = c.Pitch, Distance = c.Distance,
+            FieldOfView = c.FovDegrees, OrthographicSize = c.OrthoSize,
+            NearPlane = c.NearPlane, FarPlane = c.FarPlane
+        };
+        return _host.SetEditorCameraState(state);
+    }
+
+    public bool FrameViewportSelected()
+    {
+        if (!_host.IsEngineHost) return false;
+        // VP7-4：Frame Selected 使用共享选择 —— 多选框聚合包围盒，
+        // 单选保持 VP2 的单实体行为（含子树）。
+        var ids = TopLevelSelectedSceneEntityIds();
+        if (ids.Count > 1)
+        {
+            if (!TryCollectCameraBounds(ids,
+                    out float mx, out float my, out float mz, out float mradius))
+                return false;
+            ApplyViewportCamera(ViewportCameraCommands.FrameCenter(
+                Viewport.Camera, mx, my, mz, mradius));
+            return true;
+        }
+        if (_selectedEntity is null) return false;
+        if (!TryCollectCameraBounds(_selectedEntity.SceneId,
+                out float cx, out float cy, out float cz, out float radius))
+            return false;
+        ApplyViewportCamera(ViewportCameraCommands.FrameCenter(
+            Viewport.Camera, cx, cy, cz, radius));
+        return true;
+    }
+
+    public bool FrameViewportAll()
+    {
+        if (!_host.IsEngineHost) return false;
+        float minX = float.PositiveInfinity, minY = float.PositiveInfinity,
+              minZ = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity,
+              maxZ = float.NegativeInfinity;
+        bool any = false;
+        int roots = _host.GetCounts().entities;
+        for (int i = 0; i < roots; ++i)
+        {
+            ulong id = _host.GetEntitySceneId(i);
+            if (id != 0) AccumulateCameraBounds(
+                id, ref minX, ref minY, ref minZ,
+                ref maxX, ref maxY, ref maxZ, ref any, 0);
+        }
+        if (!any) return false;
+        float radius = MathF.Max(1.0f, MathF.Max(
+            maxX - minX, MathF.Max(maxY - minY, maxZ - minZ)) * 0.5f);
+        ApplyViewportCamera(ViewportCameraCommands.FrameCenter(
+            Viewport.Camera,
+            (minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f,
+            radius));
+        return true;
+    }
+
+    public bool ApplyViewportStandardView(ViewportStandardView view)
+    {
+        if (!_host.IsEngineHost) return false;
+        ApplyViewportCamera(ViewportCameraCommands.StandardView(Viewport.Camera, view));
+        return true;
+    }
+
+    public void ToggleViewportProjection()
+        => ViewportProjection = ViewportProjection == 1 ? 0 : 1;
+
+    private void ApplyViewportCamera(ViewportCameraState camera)
+    {
+        Viewport.Camera = camera;
+        SubmitViewportCameraToHost();
+    }
+
+    private bool TryCollectCameraBounds(ulong entityId,
+        out float cx, out float cy, out float cz, out float radius)
+    {
+        cx = cy = cz = radius = 0.0f;
+        float minX = float.PositiveInfinity, minY = float.PositiveInfinity,
+              minZ = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity,
+              maxZ = float.NegativeInfinity;
+        bool any = false;
+        AccumulateCameraBounds(entityId, ref minX, ref minY, ref minZ,
+            ref maxX, ref maxY, ref maxZ, ref any, 0);
+        if (!any) return false;
+        cx = (minX + maxX) * 0.5f;
+        cy = (minY + maxY) * 0.5f;
+        cz = (minZ + maxZ) * 0.5f;
+        radius = MathF.Max(1.0f, MathF.Max(
+            maxX - minX, MathF.Max(maxY - minY, maxZ - minZ)) * 0.5f);
+        return true;
+    }
+
+    /// <summary>
+    /// VP7-4：多选聚合包围盒。成员按稳定 ID 顺序累加；祖先覆盖的重复子树
+    /// 只影响 min/max，不会放大包围盒。
+    /// </summary>
+    private bool TryCollectCameraBounds(IReadOnlyList<ulong> entityIds,
+        out float cx, out float cy, out float cz, out float radius)
+    {
+        cx = cy = cz = radius = 0.0f;
+        float minX = float.PositiveInfinity, minY = float.PositiveInfinity,
+              minZ = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity,
+              maxZ = float.NegativeInfinity;
+        bool any = false;
+        foreach (ulong id in entityIds)
+        {
+            if (id == 0) continue;
+            AccumulateCameraBounds(id, ref minX, ref minY, ref minZ,
+                ref maxX, ref maxY, ref maxZ, ref any, 0);
+        }
+        if (!any) return false;
+        cx = (minX + maxX) * 0.5f;
+        cy = (minY + maxY) * 0.5f;
+        cz = (minZ + maxZ) * 0.5f;
+        radius = MathF.Max(1.0f, MathF.Max(
+            maxX - minX, MathF.Max(maxY - minY, maxZ - minZ)) * 0.5f);
+        return true;
+    }
+
+    private void AccumulateCameraBounds(ulong entityId,
+        ref float minX, ref float minY, ref float minZ,
+        ref float maxX, ref float maxY, ref float maxZ,
+        ref bool any, int depth)
+    {
+        if (entityId == 0 || depth > 32) return;
+        try
+        {
+            if (TryGetWorldTransform(entityId, out var world, 0))
+            {
+                float extent = MathF.Max(0.5f, MathF.Max(
+                    MathF.Abs(world.Scale.X),
+                    MathF.Max(MathF.Abs(world.Scale.Y),
+                              MathF.Abs(world.Scale.Z))) * 0.5f);
+                minX = MathF.Min(minX, world.Position.X - extent);
+                minY = MathF.Min(minY, world.Position.Y - extent);
+                minZ = MathF.Min(minZ, world.Position.Z - extent);
+                maxX = MathF.Max(maxX, world.Position.X + extent);
+                maxY = MathF.Max(maxY, world.Position.Y + extent);
+                maxZ = MathF.Max(maxZ, world.Position.Z + extent);
+                any = true;
+            }
+            int children = _host.GetEntityChildCount(entityId);
+            for (int i = 0; i < children; ++i)
+                AccumulateCameraBounds(_host.GetEntityChildId(entityId, i),
+                    ref minX, ref minY, ref minZ,
+                    ref maxX, ref maxY, ref maxZ, ref any, depth + 1);
+        }
+        catch (HostOperationException)
+        {
+        }
+    }
+
+    private bool TryGetWorldTransform(ulong entityId,
+        out ViewportWorldTransform world, int depth)
+    {
+        world = ViewportWorldTransform.Identity;
+        if (entityId == 0 || depth > 32) return false;
+        float[] local = _host.GetEntityTransformById(entityId);
+        ulong parentId = _host.GetEntityParentId(entityId);
+        ViewportWorldTransform parent = ViewportWorldTransform.Identity;
+        if (parentId != 0 && parentId != entityId &&
+            TryGetWorldTransform(parentId, out var parentWorld, depth + 1))
+            parent = parentWorld;
+        world = ViewportTransformMath.Compose(parent, local);
+        return true;
+    }
+    public bool SyncViewportCameraFromHost()
+    {
+        if (!_host.TryGetEditorCameraState(out var state)) return false;
+        if (state.StateRevision <= _publishedCameraRevision &&
+            _publishedCameraRevision != 0) return true;
+        _publishedCameraRevision = state.StateRevision;
+        Viewport.Camera = new ViewportCameraState(
+            state.Projection == 1 ? ViewportProjectionType.Orthographic
+                                  : ViewportProjectionType.Perspective,
+            state.FocusX, state.FocusY, state.FocusZ,
+            state.Yaw, state.Pitch, state.Distance,
+            state.FieldOfView, state.OrthographicSize,
+            state.NearPlane, state.FarPlane);
+        Raise(nameof(PublishedCameraRevision));
+        return true;
+    }
     public int ViewportProjection
     {
-        get => _viewportProjection;
+        get => Viewport.Camera.Projection == ViewportProjectionType.Orthographic ? 1 : 0;
         set
         {
-            if (Set(ref _viewportProjection, value))
+            var projection = value == 1
+                ? ViewportProjectionType.Orthographic
+                : ViewportProjectionType.Perspective;
+            if (Viewport.Camera.Projection == projection) return;
+            Viewport.Camera = Viewport.Camera with { Projection = projection };
+            Raise(nameof(ViewportProjection));
+            if (_host.IsEngineHost)
+            {
+                SubmitViewportCameraToHost();
+            }
+            else
+            {
                 _host.SetViewportCameraProjection(value);
+            }
         }
     }
 
@@ -1236,62 +1650,398 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     // ── Gizmo ──
 
-    private int _gizmoMode = 0;
-    /// Gizmo 操作模式：0=Select, 1=Translate, 2=Rotate, 3=Scale
     public int GizmoMode
     {
-        get => _gizmoMode;
+        get => (int)Viewport.Tool;
         set
         {
-            if (Set(ref _gizmoMode, value) && !_host.IsEngineHost)
-                _host.SetGizmoMode(value);
+            var tool = (ViewportTool)Math.Clamp(value, 0, 3);
+            if (Viewport.Tool == tool) return;
+            Viewport.Tool = tool;
+            Raise(nameof(GizmoMode));
+            RaiseWorkspaceHints();
+            if (!_host.IsEngineHost) _host.SetGizmoMode((int)tool);
         }
     }
 
-    private int _gizmoSpace = 0;
-    /// Gizmo 坐标空间：0=World, 1=Local
     public int GizmoSpace
     {
-        get => _gizmoSpace;
+        get => Viewport.CoordinateSpace == ViewportCoordinateSpace.Local ? 1 : 0;
         set
         {
-            if (Set(ref _gizmoSpace, value) && !_host.IsEngineHost)
-                _host.SetGizmoSpace(value);
+            var space = value == 1
+                ? ViewportCoordinateSpace.Local
+                : ViewportCoordinateSpace.World;
+            if (Viewport.CoordinateSpace == space) return;
+            Viewport.CoordinateSpace = space;
+            Raise(nameof(GizmoSpace));
+            RaiseWorkspaceHints();
+            if (!_host.IsEngineHost) _host.SetGizmoSpace(value);
         }
     }
 
-    private bool _gizmoSnapEnabled = false;
     public bool GizmoSnapEnabled
     {
-        get => _gizmoSnapEnabled;
+        get => Viewport.GridSnap.TranslateSnap;
         set
         {
-            if (Set(ref _gizmoSnapEnabled, value) && !_host.IsEngineHost)
-                _host.SetGizmoSnap(value, _gizmoSnapValue);
+            if (Viewport.GridSnap.TranslateSnap == value) return;
+            Viewport.GridSnap = Viewport.GridSnap with { TranslateSnap = value };
+            Raise(nameof(GizmoSnapEnabled));
+            RaiseWorkspaceHints();
+            if (!_host.IsEngineHost)
+                _host.SetGizmoSnap(value, Viewport.GridSnap.TranslateStep);
         }
     }
 
-    private float _gizmoSnapValue = 0.5f;
     public float GizmoSnapValue
     {
-        get => _gizmoSnapValue;
+        get => Viewport.GridSnap.TranslateStep;
         set
         {
-            if (Set(ref _gizmoSnapValue, value) && !_host.IsEngineHost)
-                _host.SetGizmoSnap(_gizmoSnapEnabled, value);
+            if (!float.IsFinite(value) || value <= 0 ||
+                Math.Abs(Viewport.GridSnap.TranslateStep - value) < 0.00001f)
+                return;
+            Viewport.GridSnap = Viewport.GridSnap with { TranslateStep = value };
+            Raise(nameof(GizmoSnapValue));
+            RaiseWorkspaceHints();
+            if (!_host.IsEngineHost)
+                _host.SetGizmoSnap(Viewport.GridSnap.TranslateSnap, value);
+        }
+    }
+
+    public bool GizmoRotateSnapEnabled
+    {
+        get => Viewport.GridSnap.RotateSnap;
+        set
+        {
+            if (Viewport.GridSnap.RotateSnap == value) return;
+            Viewport.GridSnap = Viewport.GridSnap with { RotateSnap = value };
+            Raise(nameof(GizmoRotateSnapEnabled));
+            RaiseWorkspaceHints();
+        }
+    }
+
+    public float GizmoRotateSnapValue
+    {
+        get => Viewport.GridSnap.RotateStepDegrees;
+        set
+        {
+            if (!float.IsFinite(value) || value <= 0 ||
+                Math.Abs(Viewport.GridSnap.RotateStepDegrees - value) < 0.00001f)
+                return;
+            Viewport.GridSnap = Viewport.GridSnap with { RotateStepDegrees = value };
+            Raise(nameof(GizmoRotateSnapValue));
+            RaiseWorkspaceHints();
+        }
+    }
+
+    public bool GizmoScaleSnapEnabled
+    {
+        get => Viewport.GridSnap.ScaleSnap;
+        set
+        {
+            if (Viewport.GridSnap.ScaleSnap == value) return;
+            Viewport.GridSnap = Viewport.GridSnap with { ScaleSnap = value };
+            Raise(nameof(GizmoScaleSnapEnabled));
+            RaiseWorkspaceHints();
+        }
+    }
+
+    public float GizmoScaleSnapValue
+    {
+        get => Viewport.GridSnap.ScaleStep;
+        set
+        {
+            if (!float.IsFinite(value) || value <= 0 ||
+                Math.Abs(Viewport.GridSnap.ScaleStep - value) < 0.00001f)
+                return;
+            Viewport.GridSnap = Viewport.GridSnap with { ScaleStep = value };
+            Raise(nameof(GizmoScaleSnapValue));
+            RaiseWorkspaceHints();
         }
     }
 
     // ── Viewport Grid ──
 
-    private bool _viewportGridVisible = true;
     public bool ViewportGridVisible
     {
-        get => _viewportGridVisible;
+        get => Viewport.GridSnap.GridVisible;
         set
         {
-            if (Set(ref _viewportGridVisible, value))
-                _host.SetViewportGridVisible(value);
+            if (Viewport.GridSnap.GridVisible == value) return;
+            Viewport.GridSnap = Viewport.GridSnap with { GridVisible = value };
+            Raise(nameof(ViewportGridVisible));
+            RaiseWorkspaceHints();
+            PublishViewportGridConfig();
+        }
+    }
+
+    /// <summary>
+    /// VP8-B：pivot 模式的可绑定面。
+    ///
+    /// XAML 与 UIA gate 都经这里改 pivot：直接写 <c>Viewport.PivotMode</c>
+    /// 会绕过 <see cref="RaiseWorkspaceHints"/>，证据面就停在旧值上 ——
+    /// 那等于让持久化验证读到一份假快照。
+    /// </summary>
+    public bool GizmoPivotAtPivotMode
+    {
+        get => Viewport.PivotMode == ViewportPivotMode.Pivot;
+        set
+        {
+            var mode = value ? ViewportPivotMode.Pivot : ViewportPivotMode.Center;
+            if (Viewport.PivotMode == mode) return;
+            Viewport.PivotMode = mode;
+            Raise(nameof(GizmoPivotAtPivotMode));
+            RaiseWorkspaceHints();
+        }
+    }
+
+    /// <summary>
+    /// VP8-B：工作区偏好的诊断面（gate 读这一行，不读私有字段）。
+    ///
+    /// 它是一个**派生**字符串，不会自动跟随 <see cref="Viewport"/> 变化：
+    /// 每个耐久字段的 setter 都必须显式调用 <see cref="RaiseWorkspaceHints"/>，
+    /// 否则证据面会停在"上一次 ApplyPersistedWorkspaceState 之后的快照"——
+    /// 那会让 gate 读到已经过期的值，也会让用户看到过期的诊断。
+    /// </summary>
+    public string ViewportWorkspaceHints
+        => $"tool={(int)Viewport.Tool};space={(int)Viewport.CoordinateSpace};"
+           + $"pivot={(int)Viewport.PivotMode};"
+           + $"grid={(Viewport.GridSnap.GridVisible ? 1 : 0)}"
+           + $";gridSize={Invariant(Viewport.GridSnap.GridSize)}"
+           + $";gridOpacity={Invariant(Viewport.GridSnap.GridOpacity)}"
+           + $";tsnap={(Viewport.GridSnap.TranslateSnap ? 1 : 0)}"
+           + $";tstep={Invariant(Viewport.GridSnap.TranslateStep)}"
+           + $";rsnap={(Viewport.GridSnap.RotateSnap ? 1 : 0)}"
+           + $";rstep={Invariant(Viewport.GridSnap.RotateStepDegrees)}"
+           + $";ssnap={(Viewport.GridSnap.ScaleSnap ? 1 : 0)}"
+           + $";sstep={Invariant(Viewport.GridSnap.ScaleStep)}"
+           + $";origin={(Viewport.Display.OriginOverlay ? 1 : 0)}"
+           + $";outline={(Viewport.Display.SelectionOutline ? 1 : 0)}"
+           + $";gizmo={(Viewport.Display.TransformGizmo ? 1 : 0)}"
+           + $";camgizmo={(Viewport.Display.CameraGizmo ? 1 : 0)}"
+           + $";bounds={(Viewport.Display.BoundsOverlay ? 1 : 0)}"
+           + $";collider={(Viewport.Display.ColliderOverlay ? 1 : 0)}";
+
+    private static string Invariant(float value)
+        => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// VP8-B：重算 <see cref="ViewportWorkspaceHints"/> 诊断面。
+    ///
+    /// 所有耐久偏好字段的 setter 都调用它（包括 <see cref="ApplyPersistedWorkspaceState"/>）。
+    /// 漏掉一个 setter 的后果是证据面读到**过期快照**：gate 会因此得出"偏好没保存"
+    /// 的结论，而用户看到的是另一份过时的诊断 —— 两种都是假证据。
+    /// </summary>
+    private void RaiseWorkspaceHints()
+        => Raise(nameof(ViewportWorkspaceHints));
+
+    /// <summary>
+    /// VP8-B：把已持久化的工作区偏好写进状态，并**逐项**发通知。
+    ///
+    /// 为什么必须逐项 Raise：XAML 绑定在 DataContext 赋值时读值。只在构造里改
+    /// <see cref="Viewport"/>（不 Raise）会让复选框显示默认值、而实际状态是已保存值 ——
+    /// 那就是"看起来还原了、其实没有"的假持久化。
+    ///
+    /// 这里**只**触碰耐久字段；相机、选择、game view、hover 都不动。
+    /// </summary>
+    public void ApplyPersistedWorkspaceState(ViewportWorkspaceState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        state.ApplyTo(Viewport);
+        Raise(nameof(GizmoMode));
+        Raise(nameof(GizmoSpace));
+        Raise(nameof(GizmoPivotAtPivotMode));
+        Raise(nameof(GizmoSnapEnabled));
+        Raise(nameof(GizmoSnapValue));
+        Raise(nameof(GizmoRotateSnapEnabled));
+        Raise(nameof(GizmoRotateSnapValue));
+        Raise(nameof(GizmoScaleSnapEnabled));
+        Raise(nameof(GizmoScaleSnapValue));
+        Raise(nameof(ViewportGridVisible));
+        Raise(nameof(ViewportGridSize));
+        Raise(nameof(ViewportGridOpacity));
+        Raise(nameof(ViewportOriginOverlay));
+        Raise(nameof(ViewportSelectionOutline));
+        Raise(nameof(ViewportTransformGizmo));
+        Raise(nameof(ViewportCameraGizmo));
+        Raise(nameof(ViewportBoundsOverlay));
+        Raise(nameof(ViewportColliderOverlay));
+        Raise(nameof(ViewportWorkspaceHints));
+    }
+
+    /// <summary>VP8-B：把当前工作区偏好落盘（窗口关闭时调用；返回是否成功）。</summary>
+    public bool SavePersistedWorkspaceState()
+        => ViewportWorkspaceStateStore.Save(Viewport);
+
+    public float ViewportGridSize
+    {
+        get => Viewport.GridSnap.GridSize;
+        set
+        {
+            if (!float.IsFinite(value) || value <= 0 ||
+                Math.Abs(Viewport.GridSnap.GridSize - value) < 0.00001f)
+                return;
+            Viewport.GridSnap = Viewport.GridSnap with { GridSize = value };
+            Raise(nameof(ViewportGridSize));
+            RaiseWorkspaceHints();
+            PublishViewportGridConfig();
+        }
+    }
+
+    public float ViewportGridOpacity
+    {
+        get => Viewport.GridSnap.GridOpacity;
+        set
+        {
+            float clamped = float.IsFinite(value)
+                ? Math.Clamp(value, 0.0f, 1.0f)
+                : 1.0f;
+            if (Math.Abs(Viewport.GridSnap.GridOpacity - clamped) < 0.00001f)
+                return;
+            Viewport.GridSnap = Viewport.GridSnap with { GridOpacity = clamped };
+            Raise(nameof(ViewportGridOpacity));
+            RaiseWorkspaceHints();
+            PublishViewportGridConfig();
+        }
+    }
+
+    private void PublishViewportGridConfig()
+    {
+        if (!_host.IsEngineHost) return;
+        try
+        {
+            using (FrameTelemetry.Measure("grid.publish"))
+                _host.SetViewportGridConfig(
+                    Viewport.GridSnap.GridVisible && !Viewport.GameViewActive,
+                    Viewport.GridSnap.GridSize,
+                    Viewport.GridSnap.GridOpacity);
+        }
+        catch (Exception ex) when (ex is HostOperationException
+                                       or HostRuntimeNotReadyException
+                                       or HostRuntimeUnavailableException)
+        {
+        }
+    }
+
+    private void PublishViewportOverlays()
+    {
+        if (!_host.IsEngineHost) return;
+        int mask = 0;
+        if (!Viewport.GameViewActive)
+        {
+            if (Viewport.Display.OriginOverlay) mask |= 1;
+            if (Viewport.Display.BoundsOverlay) mask |= 2;
+            if (Viewport.Display.ColliderOverlay) mask |= 4;
+        }
+        try
+        {
+            _host.SetViewportOverlays(mask);
+        }
+        catch (Exception ex) when (ex is HostOperationException
+                                       or HostRuntimeNotReadyException
+                                       or HostRuntimeUnavailableException)
+        {
+        }
+    }
+
+    private void SyncViewportSelectionHighlight()
+    {
+        var ids = !Viewport.GameViewActive && Viewport.Display.SelectionOutline
+            ? _hierarchySelection.OrderedEntityIds
+            : Array.Empty<ulong>();
+        using (FrameTelemetry.Measure("outline"))
+            _host.SetViewportSelection(ids);
+    }
+
+    public bool ViewportOriginOverlay
+    {
+        get => Viewport.Display.OriginOverlay;
+        set
+        {
+            if (Viewport.Display.OriginOverlay == value) return;
+            Viewport.Display = Viewport.Display with { OriginOverlay = value };
+            Raise(nameof(ViewportOriginOverlay));
+            RaiseWorkspaceHints();
+            PublishViewportOverlays();
+        }
+    }
+
+    public bool ViewportSelectionOutline
+    {
+        get => Viewport.Display.SelectionOutline;
+        set
+        {
+            if (Viewport.Display.SelectionOutline == value) return;
+            Viewport.Display = Viewport.Display with { SelectionOutline = value };
+            Raise(nameof(ViewportSelectionOutline));
+            RaiseWorkspaceHints();
+            SyncViewportSelectionHighlight();
+        }
+    }
+
+    public bool ViewportTransformGizmo
+    {
+        get => Viewport.Display.TransformGizmo;
+        set
+        {
+            if (Viewport.Display.TransformGizmo == value) return;
+            Viewport.Display = Viewport.Display with { TransformGizmo = value };
+            Raise(nameof(ViewportTransformGizmo));
+            RaiseWorkspaceHints();
+        }
+    }
+
+    public bool ViewportCameraGizmo
+    {
+        get => Viewport.Display.CameraGizmo;
+        set
+        {
+            if (Viewport.Display.CameraGizmo == value) return;
+            Viewport.Display = Viewport.Display with { CameraGizmo = value };
+            Raise(nameof(ViewportCameraGizmo));
+            RaiseWorkspaceHints();
+        }
+    }
+
+    public bool ViewportBoundsOverlay
+    {
+        get => Viewport.Display.BoundsOverlay;
+        set
+        {
+            if (Viewport.Display.BoundsOverlay == value) return;
+            Viewport.Display = Viewport.Display with { BoundsOverlay = value };
+            Raise(nameof(ViewportBoundsOverlay));
+            RaiseWorkspaceHints();
+            PublishViewportOverlays();
+        }
+    }
+
+    public bool ViewportColliderOverlay
+    {
+        get => Viewport.Display.ColliderOverlay;
+        set
+        {
+            if (Viewport.Display.ColliderOverlay == value) return;
+            Viewport.Display = Viewport.Display with { ColliderOverlay = value };
+            Raise(nameof(ViewportColliderOverlay));
+            RaiseWorkspaceHints();
+            PublishViewportOverlays();
+        }
+    }
+
+    public bool ViewportGameView
+    {
+        get => Viewport.GameViewActive;
+        set
+        {
+            if (Viewport.GameViewActive == value) return;
+            Viewport.GameViewActive = value;
+            Raise(nameof(ViewportGameView));
+            PublishViewportGridConfig();
+            PublishViewportOverlays();
+            SyncViewportSelectionHighlight();
         }
     }
 
@@ -1352,6 +2102,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public MainViewModel(EditorHostService host)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
+        _hierarchySelection.Changed += OnHierarchySelectionChanged;
         _host.NativeEvent += OnNativeEvent;
         // A2/F2-05：pump/runtime �� typed failure �����Ϊ�ɹ۲� UI ״̬��
         _host.RuntimeFaulted += OnRuntimeFaulted;
@@ -1387,12 +2138,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     private void ClearProjectProjection(string reason)
     {
-        _pendingSelectionIndex = null;      // D2：意图必须随投影一起丢弃
+        _pendingSelectionIndex = null;
+        SelectionIntentResolved = null;      // D2：意图必须随投影一起丢弃
         // teardown/fault 会作废所有在途 pending edit：不得继续显示 Submitted。
         ResetPendingEditState();
         // Slice D：在途 pick 同样随投影作废（teardown 后旧结果不得回流）。
         ResetPickState(reason);
         if (Entities.Count == 0 && Assets.Count == 0
+            && HierarchyRows.Count == 0
             && _selectedEntity is null && _selectedAsset is null)
         {
             return;
@@ -1402,6 +2155,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Assets.Clear();
         SelectedEntity = null;
         SelectedAsset = null;
+        // VP7-8：会话关闭/故障后共享选择集不得留下悬空 ID 与陈旧高亮。
+        _hierarchySelection.Clear();
+        SelectedHierarchyNode = null;
+        HierarchyPrefabSummary = "";
+        // VP7-8：Hierarchy 行是 project 的投影，必须与 Entities 一起清空；
+        // 只清 Entities 会留下"没有工程却仍有树"的分叉。
+        HierarchyRows.Clear();
+        HierarchyRoots.Clear();
+        AllEntities.Clear();
+        _collapsedHierarchy.Clear();
+        HierarchyProjectionChanged?.Invoke();
         RebuildFilteredEntities();
         RebuildFilteredAssets();
         Raise(nameof(HasEntities));
@@ -1458,7 +2222,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             foreach (var w in warns.Split('\n'))
                 if (w.Length > 0) LogToConsole("[WARN] " + w);
         ReconcileWithHostState("open succeeded");   // 集合是 Host 的投影
-        // 新 project 不继承上一代的 pending edit 结果。
+        PublishViewportGridConfig();
+        PublishViewportOverlays();
+        SyncViewportSelectionHighlight();
+        // 打开 project 不继承上一代的 pending edit 结果。
         ResetPendingEditState();
         return true;
     }
@@ -1668,6 +2435,58 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         return LastCreateReceipt;
     }
 
+    public bool MoveSelectedSibling(int delta)
+    {
+        if (SelectedHierarchyNode is null) return false;
+        return MoveSiblingTo(SelectedHierarchyNode, delta);
+    }
+
+    public bool SetSelectedSiblingEdge(bool first)
+    {
+        if (SelectedHierarchyNode is null) return false;
+        var node = SelectedHierarchyNode;
+        ulong parent = node.ParentId;
+        int count = parent == 0 ? _host.GetCounts().entities
+                                : _host.GetEntityChildCount(parent);
+        int target = first ? 0 : Math.Max(0, count - 1);
+        string error;
+        if (!_host.BeginSceneEdit("set sibling edge")) return false;
+        if (!_host.MoveEntitySibling(node.SceneId, target))
+        {
+            _host.CancelSceneEdit();
+            return false;
+        }
+        _host.CommitSceneEdit();
+        RebuildHierarchy();
+        var kept = FindNode(node.SceneId);
+        if (kept is not null) SelectHierarchyNode(kept);
+        RefreshDirtyState();
+        return true;
+    }
+
+    private bool MoveSiblingTo(HierarchyNodeVm node, int delta)
+    {
+        ulong parent = node.ParentId;
+        int count = parent == 0 ? _host.GetCounts().entities
+                                : _host.GetEntityChildCount(parent);
+        int index = -1;
+        for (int i = 0; i < count; i++)
+        {
+            ulong id = parent == 0 ? _host.GetEntitySceneId(i)
+                                   : _host.GetEntityChildId(parent, i);
+            if (id == node.SceneId) { index = i; break; }
+        }
+        if (index < 0) return false;
+        int target = Math.Clamp(index + delta, 0, Math.Max(0, count - 1));
+        if (target == index) return true;
+        if (!_host.MoveEntitySibling(node.SceneId, target) )
+            return false;
+        RebuildHierarchy();
+        var kept = FindNode(node.SceneId);
+        if (kept is not null) SelectHierarchyNode(kept);
+        RefreshDirtyState();
+        return true;
+    }
     public bool ReparentSelectedToRoot()
     {
         if (SelectedHierarchyNode is null) return false;
@@ -1708,23 +2527,246 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             }
             return null;
         }
-        return Find(HierarchyRoots);
+        return HierarchyRows.FirstOrDefault(n => n.SceneId == sceneId)
+               ?? Find(HierarchyRoots);
     }
 
     private void RebuildHierarchy()
     {
+        ulong keepId = _selectedHierarchyNode?.SceneId ?? 0;
+        var source = new HostHierarchySource(_host);
+        var projection = HierarchyProjectionBuilder.Build(
+            source, _collapsedHierarchy, _searchText);
         HierarchyRoots.Clear();
         HierarchyRows.Clear();
         AllEntities.Clear();
-        var seen = new HashSet<ulong>();
+        var rootIndexById = new Dictionary<ulong, int>();
         int rootCount = _host.GetCounts().entities;
         for (int i = 0; i < rootCount; i++)
+            rootIndexById[_host.GetEntitySceneId(i)] = i;
+
+        var seen = new HashSet<ulong>();
+        void AddAllEntities(HierarchyProjectionNode node, int rootIndex)
         {
-            ulong id = _host.GetEntitySceneId(i);
-            if (id == 0 || !seen.Add(id)) continue;
-            string name = _host.GetEntityName(i) ?? $"?{i}";
-            var node = BuildHierarchyNode(id, name, 0, seen, i, 0);
-            if (node is not null) HierarchyRoots.Add(node);
+            if (!seen.Add(node.Identity.EntityId)) return;
+            AllEntities.Add(new EntityVm(rootIndex, node.Name,
+                node.Identity.EntityId, node.ParentEntityId));
+            foreach (var child in node.Children)
+                AddAllEntities(child, -1);
+        }
+        foreach (var root in projection.Roots)
+            AddAllEntities(root, rootIndexById.TryGetValue(
+                root.Identity.EntityId, out var index) ? index : -1);
+
+        foreach (var row in projection.VisibleRows)
+        {
+            var node = new HierarchyNodeVm(
+                row.Identity.EntityId, row.Name, row.ParentEntityId,
+                row.Depth, row.HasChildren, row.IsExpanded,
+                HierarchyIcons.ForKind(row.Presentation.ComponentSummary),
+                row.Presentation.PrefabBadge);
+            HierarchyRows.Add(node);
+            if (row.ParentEntityId == 0) HierarchyRoots.Add(node);
+        }
+
+        // VP7-6：Hierarchy 抬头显示的是**本投影**统计出来的实例状态，
+        // 不是 Inspector 里“当前选中实例”的那条字符串。
+        HierarchyPrefabSummary = source.InstanceCount == 0
+            ? ""
+            : source.AttentionCount > 0
+                ? $"{source.InstanceCount} prefab instance(s) - {source.AttentionCount} need attention"
+                : $"{source.InstanceCount} prefab instance(s) - all up to date";
+
+        if (keepId != 0)
+        {
+            var kept = FindNode(keepId);
+            if (kept is not null)
+            {
+                SelectedHierarchyNode = kept;
+                SetSelectedEntityCore(
+                    AllEntities.FirstOrDefault(e => e.SceneId == keepId),
+                    refreshInspector: false, forceNotify: false);
+            }
+        }
+
+        // VP7-3：投影重建后必须把控件的可视选择重新对齐到共享选择集，
+        // 否则 Ctrl+A/删除/撤销后行高亮会停留在旧实例上。
+        HierarchyProjectionChanged?.Invoke();
+    }
+
+    /// <summary>VP7-3：投影（行集合）已重建，View 需按共享选择集重新同步可视选择。</summary>
+    public event Action? HierarchyProjectionChanged;
+
+    private string _hierarchyPrefabSummary = "";
+    public string HierarchyPrefabSummary
+    {
+        get => _hierarchyPrefabSummary;
+        private set => Set(ref _hierarchyPrefabSummary, value);
+    }
+
+    private static bool SameHierarchyRow(HierarchyNodeVm a, HierarchyNodeVm b)
+        => a.SceneId == b.SceneId && a.Name == b.Name &&
+           a.ParentId == b.ParentId && a.Depth == b.Depth &&
+           a.HasChildren == b.HasChildren && a.IsExpanded == b.IsExpanded &&
+           a.Badge == b.Badge && ReferenceEquals(a.IconGeometry, b.IconGeometry);
+
+    private void ApplyHierarchyRows(IReadOnlyList<HierarchyNodeVm> next)
+    {
+        var wanted = next.Select(n => n.SceneId).ToHashSet();
+        for (int i = HierarchyRows.Count - 1; i >= 0; --i)
+            if (!wanted.Contains(HierarchyRows[i].SceneId)) HierarchyRows.RemoveAt(i);
+
+        for (int i = 0; i < next.Count; i++)
+        {
+            if (i < HierarchyRows.Count &&
+                SameHierarchyRow(HierarchyRows[i], next[i]))
+                continue;
+
+            int existing = -1;
+            for (int j = i; j < HierarchyRows.Count; j++)
+                if (HierarchyRows[j].SceneId == next[i].SceneId) { existing = j; break; }
+            if (existing >= 0)
+            {
+                if (existing != i) HierarchyRows.Move(existing, i);
+                if (!SameHierarchyRow(HierarchyRows[i], next[i]))
+                    HierarchyRows[i] = next[i];
+            }
+            else
+            {
+                HierarchyRows.Insert(i, next[i]);
+            }
+        }
+        while (HierarchyRows.Count > next.Count)
+            HierarchyRows.RemoveAt(HierarchyRows.Count - 1);
+    }
+
+    public event Action<ulong>? HierarchyAnchorChanged;
+    private sealed class HostHierarchySource : IHierarchySceneSource
+    {
+        private readonly EditorHostService _host;
+        private readonly Dictionary<ulong, PrefabRowState> _reconcileCache = new();
+        public HostHierarchySource(EditorHostService host) => _host = host;
+
+        /// <summary>VP7-5/VP7-6：本次投影扫描中真实存在的 Prefab 实例数。</summary>
+        public int InstanceCount { get; private set; }
+
+        /// <summary>需要用户注意（冲突/恢复/源不可用/过期）的实例数。</summary>
+        public int AttentionCount { get; private set; }
+
+        private readonly record struct PrefabRowState(
+            bool OutOfDate, bool SourceUnavailable);
+
+        public IReadOnlyList<ulong> RootEntityIds
+        {
+            get
+            {
+                var roots = new List<ulong>();
+                int count = _host.GetCounts().entities;
+                for (int i = 0; i < count; i++)
+                {
+                    ulong id = _host.GetEntitySceneId(i);
+                    if (id != 0) roots.Add(id);
+                }
+                return roots;
+            }
+        }
+        public IReadOnlyList<ulong> ChildrenOf(ulong entityId)
+        {
+            var children = new List<ulong>();
+            int count = _host.GetEntityChildCount(entityId);
+            for (int i = 0; i < count; i++)
+            {
+                ulong id = _host.GetEntityChildId(entityId, i);
+                if (id != 0) children.Add(id);
+            }
+            return children;
+        }
+        public string NameOf(ulong entityId)
+            => _host.GetEntityNameById(entityId) ?? $"?{entityId}";
+        public HierarchyNodePresentation PresentationOf(ulong entityId)
+        {
+            string summary = "Entity";
+            int count = _host.GetComponentCountById(entityId);
+            for (int i = 0; i < count; i++)
+            {
+                string type = _host.GetComponentTypeAtById(entityId, i);
+                if (type == "Camera") { summary = "Camera"; break; }
+                if (type == "Mesh") summary = "Mesh";
+                if (type == "RigidBody") summary = "Physics";
+            }
+            string json = _host.GetPrefabInstanceJson(entityId);
+            if (string.IsNullOrWhiteSpace(json)) return new HierarchyNodePresentation(summary, "");
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("isInstance", out var inst) ||
+                    !inst.GetBoolean())
+                    return new HierarchyNodePresentation(summary, "");
+                summary = "Prefab";
+                ++InstanceCount;
+                ulong rootId = root.TryGetProperty("rootSceneEntityId", out var r)
+                    ? r.GetUInt64() : 0;
+                string state = root.TryGetProperty("syncState", out var s)
+                    ? s.GetString() ?? "" : "";
+                bool legacySource = root.TryGetProperty("legacySourceIdentity", out var l) &&
+                    l.GetBoolean();
+                int conflictCount = root.TryGetProperty("conflictCount", out var cc)
+                    ? cc.GetInt32() : 0;
+                var reconcile = QueryReconcileState(rootId, legacySource);
+                string badge = PrefabBadge(state, legacySource, conflictCount,
+                                           reconcile.OutOfDate, reconcile.SourceUnavailable);
+                if (badge is "CONFLICT" or "RECOVERY" or "NO-SRC" or "OUTDATED")
+                    ++AttentionCount;
+                return new HierarchyNodePresentation(
+                    summary, badge, HasPrefabInstance: true);
+            }
+            catch
+            {
+                return new HierarchyNodePresentation(summary, "");
+            }
+        }
+
+        private PrefabRowState QueryReconcileState(ulong rootId, bool legacySource)
+        {
+            if (rootId == 0 || legacySource) return default;
+            if (_reconcileCache.TryGetValue(rootId, out var cached)) return cached;
+            var state = default(PrefabRowState);
+            string json = _host.GetPrefabReconciliationStatus(rootId);
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+                    state = new PrefabRowState(
+                        root.TryGetProperty("outOfDate", out var od) &&
+                            od.ValueKind == JsonValueKind.True,
+                        root.TryGetProperty("sourceUnavailable", out var su) &&
+                            su.ValueKind == JsonValueKind.True);
+                }
+                catch { }
+            }
+            _reconcileCache[rootId] = state;
+            return state;
+        }
+
+        /// <summary>
+        /// VP7-5 冻结优先级：
+        /// CONFLICT &gt; NO-SRC &gt; RECOVERY &gt; OUTDATED &gt; OVR &gt; PENDING &gt; PFX。
+        /// 只有后端真实返回的状态才产生徽标，绝不伪造。
+        /// </summary>
+        private static string PrefabBadge(string syncState, bool legacySource,
+                                          int conflictCount, bool outOfDate,
+                                          bool sourceUnavailable)
+        {
+            if (syncState == "conflict" || conflictCount > 0) return "CONFLICT";
+            if (sourceUnavailable && !legacySource) return "NO-SRC";
+            if (syncState == "recovery_required") return "RECOVERY";
+            if (outOfDate) return "OUTDATED";
+            if (syncState == "overrides") return "OVR";
+            if (syncState == "apply_pending") return "PENDING";
+            return "PFX";
         }
     }
 
@@ -1786,6 +2828,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;                              // 保留意图，等真实刷新
         }
         _pendingSelectionIndex = null;
+        // The resolved intent is a real selection, not just an inspector cursor:
+        // feed the authority first so the badge and viewport highlight publish
+        // from the actual service state instead of guessing from the pending id.
+        if (hit.SceneId != 0)
+            PendingSelectionResolution.Apply(hit.SceneId, _hierarchySelection);
+        SelectedHierarchyNode = FindNode(hit.SceneId);
         // C1：选择意图解析必须**通知**控件（否则列表仍高亮旧项）。
         // 刷新由本方法显式完成，因此 core 不再重复刷新 Inspector。
         SetSelectedEntityCore(hit, refreshInspector: false);
@@ -1815,33 +2863,114 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public bool DeleteSelected()
     {
-        if (_selectedEntity is null)
+        // VP7-2：删除作用于共享选择集，而不是 legacy 单实体槽位。
+        // 祖先覆盖后代（与 Gizmo/多选变换同一规则），整批在一个事务内提交。
+        var ids = TopLevelSelectedSceneEntityIds();
+        if (ids.Count == 0)
         {
-            LogToConsole("delete ignored: no selection");
-            return false;
+            if (_selectedEntity is null)
+            {
+                LogToConsole("delete ignored: no selection");
+                return false;
+            }
+            return DeleteEntitiesCore(new[] { _selectedEntity.SceneId != 0
+                ? _selectedEntity.SceneId : 0 }, _selectedEntity);
         }
-        if (!_host.BeginSceneEdit("delete entity"))
+        return DeleteEntitiesCore(ids, _selectedEntity);
+    }
+
+    /// <summary>
+    /// 批量删除：一次 Begin/Commit，任一失败则整批 Cancel，Undo 为一步。
+    /// 删除后选择推进到最近一个存活的兄弟/父节点，绝不落到被删实体上。
+    /// </summary>
+    private bool DeleteEntitiesCore(IReadOnlyList<ulong> sceneIds, EntityVm? legacy)
+    {
+        string label = sceneIds.Count == 1 ? "delete entity" : "delete entities";
+        // VP7-2/VP7-10：先按当前投影算好"下一个存活邻居"，删除并重建后再按 ID 定位。
+        ulong neighbourId = FindNeighbourSceneId(sceneIds);
+        if (!_host.BeginSceneEdit(label))
         {
             LogToConsole("DELETE FAILED: " + _host.GetLastError());
             return false;
         }
-        bool ok = _selectedEntity.SceneId != 0
-            ? _host.DeleteEntityById(_selectedEntity.SceneId)
-            : _host.DeleteEntity(_selectedEntity.Index);
-        if (ok) _host.CommitSceneEdit();
-        else _host.CancelSceneEdit();
-        RefreshDirtyState();
-        LogToConsole(ok ? $"deleted: {_selectedEntity.Name}"
-                        : "DELETE FAILED: " + _host.GetLastError());
-        if (ok)
+        int deleted = 0;
+        string firstName = "";
+        bool ok = true;
+        foreach (ulong id in sceneIds)
         {
-            // A3/D2：删除成功即失效任何待解析的意图，避免把旧意图落到新实体上。
-            _pendingSelectionIndex = null;
-            SelectedEntity = null;
-            SelectedHierarchyNode = null;
-            ReloadCollectionsFromSession();
+            if (id == 0) continue;
+            string name = _host.GetEntityNameById(id) ?? "#" + id;
+            if (deleted == 0) firstName = name;
+            if (!_host.DeleteEntityById(id))
+            {
+                LogToConsole("DELETE FAILED: " + _host.GetLastError());
+                ok = false;
+                break;
+            }
+            ++deleted;
         }
-        return ok;
+        if (ok && deleted == 0 && legacy is not null)
+        {
+            // legacy 索引通道（SceneId 未知的旧投影）
+            string name = legacy.Name;
+            if (!_host.DeleteEntity(legacy.Index))
+            {
+                LogToConsole("DELETE FAILED: " + _host.GetLastError());
+                ok = false;
+            }
+            else
+            {
+                deleted = 1;
+                firstName = name;
+            }
+        }
+        if (!ok || deleted == 0)
+        {
+            _host.CancelSceneEdit();
+            RefreshDirtyState();
+            return false;
+        }
+        _host.CommitSceneEdit();
+        RefreshDirtyState();
+        LogToConsole($"deleted: {firstName}" +
+            (deleted > 1 ? $" (+{deleted - 1} more)" : ""));
+
+        // A3/D2：删除成功即失效任何待解析的意图，避免旧意图落到新实体上。
+        _pendingSelectionIndex = null;
+        SelectionIntentResolved = null;
+        SelectedEntity = null;
+        SelectedHierarchyNode = null;
+        _hierarchySelection.Clear();
+        ReloadCollectionsFromSession();
+        var neighbour = FindNode(neighbourId)
+                         ?? HierarchyRows.FirstOrDefault();
+        if (neighbour is not null)
+            _hierarchySelection.SelectSingle(neighbour.SceneId);
+        SelectHierarchyNode(neighbour);
+        return true;
+    }
+
+    /// <summary>
+    /// VP7-2：删除前按当前可见顺序算出最近存活邻居 —— 取集合中最后一行的
+    /// 下一个可见行，没有则取上一行，都没有则用首个非选中行。
+    /// </summary>
+    private ulong FindNeighbourSceneId(IReadOnlyList<ulong> removedIds)
+    {
+        var removed = removedIds.Where(id => id != 0).ToHashSet();
+        int lastIndex = -1;
+        for (int i = 0; i < HierarchyRows.Count; i++)
+            if (removed.Contains(HierarchyRows[i].SceneId)) lastIndex = i;
+        if (lastIndex >= 0)
+        {
+            for (int i = lastIndex + 1; i < HierarchyRows.Count; i++)
+                if (!removed.Contains(HierarchyRows[i].SceneId))
+                    return HierarchyRows[i].SceneId;
+            for (int i = lastIndex - 1; i >= 0; i--)
+                if (!removed.Contains(HierarchyRows[i].SceneId))
+                    return HierarchyRows[i].SceneId;
+        }
+        return HierarchyRows.FirstOrDefault(r => !removed.Contains(r.SceneId))
+                   ?.SceneId ?? 0;
     }
 
     private bool _canUndoScene;
@@ -1859,13 +2988,28 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return false;
         }
         ReloadCollectionsFromSession();
-        if (!string.IsNullOrEmpty(name))
+        // VP7-10：撤销/重做保持共享选择集按稳定 Scene Entity ID 恢复，
+        // 批删撤销后原选择集重新出现，不再退化成单实体。
+        if (_hierarchySelection.SelectedEntityIds.Count > 0)
+        {
+            ulong primary = _hierarchySelection.PrimaryEntityId;
+            _hierarchySelection.ReconcileVisible(
+                Entities.Where(e => e.SceneId != 0).Select(e => e.SceneId).ToHashSet());
+            var primaryNode = FindNode(_hierarchySelection.PrimaryEntityId != 0
+                ? _hierarchySelection.PrimaryEntityId : primary);
+            if (primaryNode is not null) SelectHierarchyNode(primaryNode);
+        }
+        else if (!string.IsNullOrEmpty(name))
         {
             if (sceneId != 0)
             {
                 var node = FindNode(sceneId);
                 if (node is null) { RebuildHierarchy(); node = FindNode(sceneId); }
-                SelectHierarchyNode(node);
+                if (node is not null)
+                {
+                    _hierarchySelection.SelectSingle(sceneId);
+                    SelectHierarchyNode(node);
+                }
             }
             else SelectedEntity = AllEntities.FirstOrDefault(e => e.Name == name);
         }
@@ -1885,13 +3029,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return false;
         }
         ReloadCollectionsFromSession();
-        if (!string.IsNullOrEmpty(name))
+        if (_hierarchySelection.SelectedEntityIds.Count > 0)
+        {
+            _hierarchySelection.ReconcileVisible(
+                Entities.Where(e => e.SceneId != 0).Select(e => e.SceneId).ToHashSet());
+            var primaryNode = FindNode(_hierarchySelection.PrimaryEntityId);
+            if (primaryNode is not null) SelectHierarchyNode(primaryNode);
+        }
+        else if (!string.IsNullOrEmpty(name))
         {
             if (sceneId != 0)
             {
                 var node = FindNode(sceneId);
                 if (node is null) { RebuildHierarchy(); node = FindNode(sceneId); }
-                SelectHierarchyNode(node);
+                if (node is not null)
+                {
+                    _hierarchySelection.SelectSingle(sceneId);
+                    SelectHierarchyNode(node);
+                }
             }
             else SelectedEntity = AllEntities.FirstOrDefault(e => e.Name == name);
         }
@@ -2219,6 +3374,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>D-C5：身份解析 seam（v1.4 起由 native <c>entity_index</c> 驱动）。</summary>
     public IPickIdentityResolver PickIdentity { get; set; } = new PacketPickIdentityResolver();
 
+    private bool _pendingPickAdditive;
+    private bool _pendingPickToggle;
+    private bool _pendingPickIsRegion;
     private PickRequestState _pickState = PickRequestState.Idle;
     public PickRequestState PickState
     {
@@ -2252,7 +3410,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// D-C4：提交一次 pick 请求。canonical 像素坐标由 <see cref="ViewportPickMapper"/> 产出，
     /// 本方法**不**做坐标变换。
     /// </summary>
-    public bool RequestViewportPick(float x, float y)
+    public bool RequestViewportPick(float x, float y,
+        bool additive = false, bool toggle = false)
     {
         if (!IsOpen)
         {
@@ -2276,10 +3435,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         PickRequestResult request;
-        if (!TryHost("request pick", () => _host.RequestPick(x, y), out request))
+        using (FrameTelemetry.Measure("pick.point"))
         {
-            PickOutcome = "request failed";
-            return false;
+            if (!TryHost("request pick", () => _host.RequestPick(x, y), out request))
+            {
+                PickOutcome = "request failed";
+                return false;
+            }
         }
 
         if (request.Busy)
@@ -2296,6 +3458,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return false;
         }
 
+        _pendingPickAdditive = additive;
+        _pendingPickToggle = toggle;
+        _pendingPickIsRegion = false;
         PickState = PickRequestState.Pending;
         PendingPickRequestId = request.RequestId;
         PickOutcome = "accepted";
@@ -2305,6 +3470,59 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         return true;
     }
 
+    public bool RequestViewportRegionPick(float x0, float y0, float x1, float y1,
+        bool additive = false, bool toggle = false)
+    {
+        if (!IsOpen)
+        {
+            LogToConsole("region pick ignored: no project");
+            return false;
+        }
+        if (_host.Backend != HostBackend.EngineHost)
+        {
+            LogToConsole("region pick ignored: REGION PICK is an EngineHost capability");
+            return false;
+        }
+        if (PickState == PickRequestState.Pending)
+        {
+            LogToConsole($"region pick ignored: request #{PendingPickRequestId} is still awaiting its frame result");
+            return false;
+        }
+
+        PickRequestResult request;
+        using (FrameTelemetry.Measure("pick.region"))
+        {
+            if (!TryHost("request region pick", () => _host.RequestRegionPick(x0, y0, x1, y1),
+                         out request))
+            {
+                PickOutcome = "region request failed";
+                return false;
+            }
+        }
+        if (request.Busy)
+        {
+            PickState = PickRequestState.Busy;
+            PickOutcome = "busy";
+            LogToConsole("PICK BUSY: region request was not accepted");
+            return false;
+        }
+        if (!request.Accepted)
+        {
+            PickOutcome = "region rejected";
+            LogToConsole($"REGION PICK REJECTED (status={request.Status})");
+            return false;
+        }
+
+        _pendingPickAdditive = additive;
+        _pendingPickToggle = toggle;
+        _pendingPickIsRegion = true;
+        PickState = PickRequestState.Pending;
+        PendingPickRequestId = request.RequestId;
+        PickOutcome = "region accepted";
+        LogToConsole($"REGION PICK SUBMITTED: ({x0:0.##},{y0:0.##})-({x1:0.##},{y1:0.##}) "
+                     + $"-> request #{request.RequestId}");
+        return true;
+    }
     /// <summary>
     /// D-C4：在 pump 发布的帧上取回 pick 结果。
     /// <paramref name="presentedFrameId"/> 用于 D3-C4 的 stale-frame 判别（0 = 尚无可比帧）。
@@ -2313,6 +3531,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool TryConsumeViewportPick(ulong presentedFrameId)
     {
         if (PickState != PickRequestState.Pending) return false;
+        if (_pendingPickIsRegion)
+            return TryConsumeViewportRegionPick(presentedFrameId);
 
         PickFetchResult fetch;
         if (!TryHost("fetch pick result", () => _host.TryFetchPickResult(), out fetch))
@@ -2356,25 +3576,79 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         if (result.IsNoHit)
         {
-            // 正常结果（该像素无实体）。语义上等价于“点空白” ⇒ 取消选择。
             PickOutcome = "no-hit";
             LastPickedEntityId = null;
-            if (SelectedEntity is not null)
+            if (!_pendingPickAdditive && !_pendingPickToggle)
             {
-                SelectedEntity = null;
+                _hierarchySelection.Clear();
+                SelectHierarchyNode(null);
                 LogToConsole($"PICK NO HIT (frame {result.FrameId}): clicked empty space, selection cleared");
             }
             else
             {
-                LogToConsole($"PICK NO HIT (frame {result.FrameId}): clicked empty space");
+                LogToConsole($"PICK NO HIT (frame {result.FrameId}): clicked empty space, selection preserved");
             }
             return true;
         }
 
-        // 查询无效 / 未就绪 / fault：都**不得**改变选中（D-C4）。
+        // ��ѯ��Ч / δ���� / fault����**����**�ı�ѡ�У�D-C4����
         PickOutcome = DescribePickFailure(result);
         LastPickedEntityId = null;
         LogToConsole($"PICK NOT APPLIED: {PickOutcome} (frame {result.FrameId}; the selection is unchanged)");
+        return true;
+    }
+    private bool TryConsumeViewportRegionPick(ulong presentedFrameId)
+    {
+        RegionPickFetchResult fetch;
+        if (!TryHost("fetch region pick result", () => _host.TryFetchRegionPickResult(), out fetch))
+            return false;
+
+        if (!fetch.HasResult)
+        {
+            if (fetch.IsInvalidatedByTeardown)
+            {
+                _pendingPickIsRegion = false;
+                ResetPickState("region invalidated by teardown");
+                LogToConsole("REGION PICK DROPPED: invalidated by teardown");
+                return true;
+            }
+            return false;
+        }
+
+        var result = fetch.Result!;
+        PickState = PickRequestState.Idle;
+        PendingPickRequestId = 0;
+        _pendingPickIsRegion = false;
+        LastPickFrameId = result.FrameId;
+        LastPickEntityIndex = -1;
+
+        if (presentedFrameId != 0 && result.FrameId < presentedFrameId)
+        {
+            PickOutcome = "region-stale-frame";
+            LogToConsole($"REGION PICK STALE: result frame {result.FrameId} < presented frame {presentedFrameId}");
+            return true;
+        }
+        if (result.IsOverflow)
+        {
+            PickOutcome = "region-overflow";
+            LogToConsole("REGION PICK OVERFLOW: result exceeded the entity safety cap; selection unchanged");
+            return true;
+        }
+        if (!result.IsCompleted)
+        {
+            PickOutcome = result.IsStale ? "region-stale"
+                : result.IsFailed ? "region-failed"
+                : $"region-status-{result.Status}";
+            LogToConsole($"REGION PICK NOT APPLIED: {PickOutcome} (frame {result.FrameId}; selection unchanged)");
+            return true;
+        }
+
+        int applied = SelectEntitiesInViewportRegion(
+            result.EntityIds, _pendingPickAdditive, _pendingPickToggle);
+        PickHitsApplied += applied;
+        PickOutcome = "region";
+        LogToConsole($"REGION PICK HIT: {applied} entit{(applied == 1 ? "y" : "ies")} "
+                     + $"(frame {result.FrameId}, request {result.RequestSequence})");
         return true;
     }
 
@@ -2413,7 +3687,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        SelectedEntity = hit;
+        SelectViewportEntity(hit.SceneId, _pendingPickAdditive, _pendingPickToggle);
         PickHitsApplied++;
         PickOutcome = "hit";
         LogToConsole($"PICK HIT: id {entityId} -> index {sceneIndex} '{hit.Name}' "
@@ -2431,6 +3705,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         PickState = PickRequestState.Idle;
         PendingPickRequestId = 0;
+        _pendingPickIsRegion = false;
         LastPickedEntityId = null;
         LastPickEntityIndex = -1;
         PickOutcome = $"idle ({reason})";
@@ -2648,9 +3923,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         // 因此这里先重建列表（意图待解析时不保留旧选择），再在最终列表上解析。
         RebuildFilteredEntities(preserveSelection: _pendingSelectionIndex is null);
         RebuildHierarchy();
-        RebuildFilteredAssets();     // P3-C：资产过滤视图同步
+        RebuildFilteredAssets();     // P3-C鬨ʲˢµĹˢС
+        ulong primaryBeforeReconcile = _hierarchySelection.PrimaryEntityId;
+        _hierarchySelection.ReconcileVisible(
+            Entities.Where(e => e.SceneId != 0).Select(e => e.SceneId).ToHashSet());
+        if (primaryBeforeReconcile != _hierarchySelection.PrimaryEntityId)
+            SelectHierarchyNode(FindNode(_hierarchySelection.PrimaryEntityId));
         Raise(nameof(HasEntities));
         Raise(nameof(HasAssets));
+
 
         if (_pendingSelectionIndex is not null)
         {
@@ -2737,60 +4018,65 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 if (SelectedSprite.Length == 0) SelectedSprite = "(none)";
                 SelectedScript = _host.GetEntityScript(_selectedEntity.Index);
                 if (SelectedScript.Length == 0) SelectedScript = "(none)";
-                RefreshCamera(_selectedEntity.Index);
-                RefreshRigidBody(_selectedEntity.Index);
-                RefreshMesh(_selectedEntity.Index);
             }
             else
             {
                 SelectedSprite = "(none)";
                 SelectedScript = "(none)";
-                RefreshCamera(null);
-                RefreshRigidBody(null);
-                RefreshMesh(null);
             }
+            RefreshCamera(_selectedEntity.SceneId);
+            RefreshRigidBody(_selectedEntity.SceneId);
+            RefreshMesh(_selectedEntity.SceneId);
         }
         RefreshPrefabInstanceInfo(_selectedEntity?.SceneId ?? 0);
     }
 
-    private void RefreshCamera(int? entityIndex)
+    private bool HasComponentById(ulong entityId, string typeName)
     {
-        if (entityIndex is not int idx
-            || !TryHost("refresh camera", () => _host.HasComponent(idx, "Camera"), out bool has)
+        int count = _host.GetComponentCountById(entityId);
+        for (int i = 0; i < count; i++)
+            if (_host.GetComponentTypeAtById(entityId, i) == typeName) return true;
+        return false;
+    }
+
+    private void RefreshCamera(ulong? entityId)
+    {
+        if (entityId is not ulong id
+            || !TryHost("refresh camera", () => HasComponentById(id, "Camera"), out bool has)
             || !has)
         {
             HasCamera = false;
             return;
         }
         HasCamera = true;
-        CameraEnabled = _host.GetComponentProperty(idx, "Camera", "enabled") switch
+        CameraEnabled = (_host.GetComponentPropertyById(id, "Camera", "enabled") ?? string.Empty) switch
         {
             "false" => "false", _ => "true"
         };
-        var zoom = _host.GetComponentProperty(idx, "Camera", "zoom");
+        var zoom = _host.GetComponentPropertyById(id, "Camera", "zoom") ?? string.Empty;
         CameraZoom = zoom.Length == 0 ? "1" : zoom;
-        var vp = _host.GetComponentProperty(idx, "Camera", "viewport");
+        var vp = _host.GetComponentPropertyById(id, "Camera", "viewport") ?? string.Empty;
         CameraViewport = vp.Length == 0 ? "0 0 1280 720" : vp;
-        var b = _host.GetComponentProperty(idx, "Camera", "bounds");
+        var b = _host.GetComponentPropertyById(id, "Camera", "bounds") ?? string.Empty;
         CameraBounds = b.Length == 0 ? "" : b;
     }
 
     /// T-1-E：从会话读取 RigidBody 反射属性（存在则回填 Inspector 字段）
-    private void RefreshRigidBody(int? entityIndex)
+    private void RefreshRigidBody(ulong? entityId)
     {
-        if (entityIndex is not int idx
-            || !TryHost("refresh rigidbody", () => _host.HasComponent(idx, "RigidBody"), out bool has)
+        if (entityId is not ulong id
+            || !TryHost("refresh rigidbody", () => HasComponentById(id, "RigidBody"), out bool has)
             || !has)
         {
             HasRigidBody = false;
             return;
         }
         HasRigidBody = true;
-        var motion = _host.GetComponentProperty(idx, "RigidBody", "motionType");
+        var motion = _host.GetComponentPropertyById(id, "RigidBody", "motionType") ?? string.Empty;
         RigidBodyMotionType = motion.Length == 0 ? "Dynamic" : motion;
-        var linear = _host.GetComponentProperty(idx, "RigidBody", "linearDamping");
+        var linear = _host.GetComponentPropertyById(id, "RigidBody", "linearDamping") ?? string.Empty;
         RigidBodyLinearDamping = linear.Length == 0 ? "0" : linear;
-        var angular = _host.GetComponentProperty(idx, "RigidBody", "angularDamping");
+        var angular = _host.GetComponentPropertyById(id, "RigidBody", "angularDamping") ?? string.Empty;
         RigidBodyAngularDamping = angular.Length == 0 ? "0" : angular;
     }
 
@@ -2978,7 +4264,8 @@ public sealed record EntityVm(int Index, string Name, ulong SceneId = 0, ulong P
 public sealed class HierarchyNodeVm
 {
     public HierarchyNodeVm(ulong sceneId, string name, ulong parentId, int depth = 0,
-                           bool hasChildren = false, bool isExpanded = true)
+                           bool hasChildren = false, bool isExpanded = true,
+                           Geometry? icon = null, string badge = "")
     {
         SceneId = sceneId;
         Name = name;
@@ -2986,6 +4273,8 @@ public sealed class HierarchyNodeVm
         Depth = depth;
         HasChildren = hasChildren;
         IsExpanded = isExpanded;
+        IconGeometry = icon ?? HierarchyIcons.ForKind("Entity");
+        Badge = badge;
     }
 
     public ulong SceneId { get; }
@@ -2994,6 +4283,10 @@ public sealed class HierarchyNodeVm
     public bool HasChildren { get; }
     public bool IsExpanded { get; }
     public string ExpandGlyph => !HasChildren ? " " : (IsExpanded ? "-" : "+");
+    public Geometry IconGeometry { get; }
+    public Geometry? ExpandIconGeometry { get; }
+    public string Badge { get; }
+    public bool HasBadge => Badge.Length > 0;
     public Avalonia.Thickness Indent => new(Depth * 14, 0, 0, 0);
     public string Name { get; set; }
     public ObservableCollection<HierarchyNodeVm> Children { get; } = new();
