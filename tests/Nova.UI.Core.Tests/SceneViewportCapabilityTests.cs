@@ -1,0 +1,118 @@
+using Nova.UI.Core.Viewport;
+
+namespace Nova.UI.Core.Tests;
+
+/// <summary>
+/// The viewport UI may only offer what the frozen ABI can do. These gates pin
+/// the inventory in docs/ui-spec/viewport-capabilities.md.
+/// </summary>
+[TestClass]
+public sealed class SceneViewportCapabilityTests
+{
+    [TestMethod]
+    public void EngineHost_profile_matches_the_v127_inventory()
+    {
+        var caps = SceneViewportCapabilities.EngineHost;
+
+        Assert.IsTrue(caps.SupportsFrames);
+        Assert.IsTrue(caps.SupportsResize);
+        Assert.IsTrue(caps.SupportsCameraInput);
+        Assert.IsTrue(caps.SupportsCameraState);
+        Assert.IsTrue(caps.SupportsPick);
+        Assert.IsTrue(caps.SupportsRegionPick);
+        Assert.IsTrue(caps.SupportsGrid);
+        Assert.IsTrue(caps.SupportsOverlays);
+
+        // v1.26 adds view modes, draw calls and fly speed; the rest stays
+        // honestly missing instead of being faked.
+        Assert.IsFalse(caps.SupportsHudDirty);
+        Assert.IsTrue(caps.SupportsGizmoState);
+        Assert.IsTrue(caps.SupportsRenderModes);
+        Assert.IsTrue(caps.SupportsPictureInPicture);
+        Assert.IsTrue(caps.SupportsDrawCallStats);
+        Assert.IsTrue(caps.SupportsFlySpeed);
+        Assert.IsTrue(caps.SupportsSceneSelectionMapping);
+        Assert.IsTrue(caps.SupportsSceneSave);
+        Assert.IsTrue(caps.SupportsAsyncReadback);
+    }
+
+    [TestMethod]
+    public void Offline_profile_supports_nothing()
+    {
+        var caps = SceneViewportCapabilities.Offline;
+
+        Assert.IsFalse(caps.SupportsFrames);
+        Assert.IsFalse(caps.SupportsResize);
+        Assert.IsFalse(caps.SupportsCameraState);
+        Assert.IsFalse(caps.SupportsPick);
+        Assert.IsFalse(caps.SupportsDrawCallStats);
+        Assert.IsFalse(caps.SupportsFlySpeed);
+        Assert.IsFalse(caps.SupportsSceneSelectionMapping);
+        Assert.IsFalse(caps.SupportsSceneSave);
+        Assert.IsFalse(caps.SupportsAsyncReadback);
+        Assert.AreEqual("offline", caps.BackendName);
+    }
+
+    [TestMethod]
+    public void Abi_negotiation_accepts_only_v128_with_88_ops()
+    {
+        Assert.AreSame(SceneViewportCapabilities.EngineHost,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 28, 88));
+        Assert.AreSame(SceneViewportCapabilities.Offline,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 27, 86));
+        Assert.AreSame(SceneViewportCapabilities.Offline,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 28, 87));
+    }
+
+    [TestMethod]
+    public void Overlay_layout_never_overlaps_and_folds_secondary_actions()
+    {
+        var wide = SceneViewportOverlayLayout.Compute(900d, SceneViewportCapabilities.EngineHost);
+        Assert.IsFalse(wide.Compact);
+        Assert.IsFalse(wide.IsOverflowed(SceneViewportOverlayAction.AxisIndicator));
+        Assert.IsFalse(wide.IsOverflowed(SceneViewportOverlayAction.Camera));
+        Assert.IsFalse(wide.IsOverflowed(SceneViewportOverlayAction.Snap));
+        Assert.IsTrue(wide.ShowSnapPreset);
+
+        var narrow = SceneViewportOverlayLayout.Compute(520d, SceneViewportCapabilities.EngineHost);
+        Assert.IsTrue(narrow.Compact);
+        Assert.IsTrue(narrow.IsOverflowed(SceneViewportOverlayAction.AxisIndicator));
+        Assert.IsTrue(narrow.IsOverflowed(SceneViewportOverlayAction.Camera));
+        Assert.IsFalse(narrow.ShowToolLabels);
+
+        var tight = SceneViewportOverlayLayout.Compute(360d, SceneViewportCapabilities.EngineHost);
+        Assert.IsTrue(tight.IsOverflowed(SceneViewportOverlayAction.Snap));
+        Assert.IsFalse(tight.ShowSnapPreset);
+        Assert.IsFalse(tight.ShowDrawCalls, "a tight capsule still hides the stats row");
+    }
+
+    [TestMethod]
+    public void Overlay_layout_hides_capability_gated_actions()
+    {
+        var offline = SceneViewportOverlayLayout.Compute(900d, SceneViewportCapabilities.Offline);
+
+        Assert.IsTrue(offline.IsOverflowed(SceneViewportOverlayAction.Grid));
+        Assert.IsTrue(offline.IsOverflowed(SceneViewportOverlayAction.Overlays));
+        Assert.IsTrue(offline.IsOverflowed(SceneViewportOverlayAction.ViewMode));
+        Assert.IsTrue(offline.IsOverflowed(SceneViewportOverlayAction.Space));
+        Assert.IsFalse(offline.ShowDrawCalls);
+    }
+
+    [TestMethod]
+    public void Draw_calls_only_appear_when_the_abi_exports_them()
+    {
+        var withStats = SceneViewportCapabilities.EngineHost with { SupportsDrawCallStats = true };
+        var layout = SceneViewportOverlayLayout.Compute(900d, withStats);
+
+        Assert.IsTrue(layout.ShowDrawCalls);
+    }
+
+    [TestMethod]
+    public void Non_finite_width_is_treated_as_collapsed()
+    {
+        var layout = SceneViewportOverlayLayout.Compute(double.NaN, SceneViewportCapabilities.EngineHost);
+
+        Assert.IsTrue(layout.Compact);
+        Assert.IsTrue(layout.IsOverflowed(SceneViewportOverlayAction.Camera));
+    }
+}

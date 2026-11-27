@@ -16,6 +16,36 @@
          Marshal.SizeOf/OffsetOf 布局断言；不新增生产引用，不复制结构体定义。 -->
     <Compile Include="..\..\editor_avalonia\Native\EditorBridgeApi.cs"
              Link="Native\EditorBridgeApi.cs" />
+    <Compile Include="..\..\editor_avalonia\Hierarchy\HierarchyProjection.cs"
+             Link="Hierarchy\HierarchyProjection.cs" />
+    <Compile Include="..\..\editor_avalonia\Hierarchy\HierarchySelectionService.cs"
+             Link="Hierarchy\HierarchySelectionService.cs" />
+    <Compile Include="..\..\editor_avalonia\Hierarchy\PendingSelectionResolution.cs"
+             Link="Hierarchy\PendingSelectionResolution.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportState.cs"
+             Link="Viewport\ViewportState.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportWorkspaceStateStore.cs"
+             Link="Viewport\ViewportWorkspaceStateStore.cs" />
+    <Compile Include="..\..\editor_avalonia\Layout\LayoutStateStore.cs"
+             Link="Layout\LayoutStateStore.cs" />
+    <Compile Include="..\..\editor_avalonia\Diagnostics\FrameTelemetry.cs"
+             Link="Diagnostics\FrameTelemetry.cs" />
+    <Compile Include="..\..\editor_avalonia\Services\ComponentPropertyBoundary.cs"
+             Link="Services\ComponentPropertyBoundary.cs" />
+    <Compile Include="..\..\editor_avalonia\Services\ViewportPickMapper.cs"
+             Link="Services\ViewportPickMapper.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportCameraCommands.cs"
+             Link="Viewport\ViewportCameraCommands.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportCameraStateStore.cs"
+             Link="Viewport\ViewportCameraStateStore.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportTransformMath.cs"
+             Link="Viewport\ViewportTransformMath.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportGizmoMath.cs"
+             Link="Viewport\ViewportGizmoMath.cs" />
+    <Compile Include="..\..\editor_avalonia\Viewport\ViewportGizmoHandles.cs"
+             Link="Viewport\ViewportGizmoHandles.cs" />
+    <Compile Include="..\..\editor_avalonia\Services\RegionPickResult.cs"
+             Link="Services\RegionPickResult.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0-preview-24080-01" />

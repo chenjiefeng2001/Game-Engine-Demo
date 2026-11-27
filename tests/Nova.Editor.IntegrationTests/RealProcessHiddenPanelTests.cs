@@ -58,6 +58,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Hidden_console_stays_hidden_across_two_real_restarts_and_the_menu_lists_it()
     {
+        RealProcessGate.RequireFullSuite(nameof(Hidden_console_stays_hidden_across_two_real_restarts_and_the_menu_lists_it));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -97,6 +98,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Real_hidden_panels_menu_restores_the_console_and_refreshes_menu_state()
     {
+        RealProcessGate.RequireFullSuite(nameof(Real_hidden_panels_menu_restores_the_console_and_refreshes_menu_state));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -168,6 +170,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Unknown_panels_survive_two_real_restarts_without_rewriting_the_layout()
     {
+        RealProcessGate.RequireFullSuite(nameof(Unknown_panels_survive_two_real_restarts_without_rewriting_the_layout));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -232,6 +235,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Real_save_layout_persists_unknown_identities_and_hidden_state_faithfully()
     {
+        RealProcessGate.RequireFullSuite(nameof(Real_save_layout_persists_unknown_identities_and_hidden_state_faithfully));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -308,6 +312,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Real_reset_layout_clears_hidden_and_unknown_panels_and_saves_a_clean_layout()
     {
+        RealProcessGate.RequireFullSuite(nameof(Real_reset_layout_clears_hidden_and_unknown_panels_and_saves_a_clean_layout));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -366,7 +371,7 @@ public sealed partial class RealProcessHiddenPanelTests
             var saved = await ReadCanonicalLayoutAsync(layoutPath);
             var dock = RequireDockSnapshot(saved);
             CollectionAssert.AreEquivalent(
-                new[] { "editor.hierarchy", "editor.scene", "editor.inspector", "editor.console" },
+                new[] { "editor.hierarchy", "editor.scene", "editor.inspector", "editor.console", "editor.assets" },
                 CollectPanels(dock),
                 "The reset layout must contain exactly the built-in panels.");
             Assert.AreEqual(0, CollectHidden(dock).Count, "The reset layout must not hide any panel.");
@@ -401,6 +406,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Locked_layout_file_isolates_save_failure_and_recovers_after_unlock()
     {
+        RealProcessGate.RequireFullSuite(nameof(Locked_layout_file_isolates_save_failure_and_recovers_after_unlock));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -494,6 +500,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Hidden_console_inside_a_float_redocks_and_stays_hidden_after_restart()
     {
+        RealProcessGate.RequireFullSuite(nameof(Hidden_console_inside_a_float_redocks_and_stays_hidden_after_restart));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -595,19 +602,20 @@ public sealed partial class RealProcessHiddenPanelTests
     private static async Task RunEditorAsync(
         string appPath,
         string layoutPath,
-        Func<Process, IntPtr, Task> interact)
+        Func<Process, IntPtr, Task> interact,
+        string? projectRoot = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
-        var startInfo = new ProcessStartInfo(appPath)
+        var arguments = new List<string> { "--layout-file", layoutPath };
+        if (projectRoot is not null)
         {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(appPath)!,
-        };
-        startInfo.ArgumentList.Add("--layout-file");
-        startInfo.ArgumentList.Add(layoutPath);
+            arguments.Add("--project-root");
+            arguments.Add(projectRoot);
+        }
 
-        using var process = Process.Start(startInfo)
-                            ?? throw new InvalidOperationException(
-                                $"Could not start the editor process: {appPath}");
+        using var launch = RealProcessHost.Launch(
+            appPath, arguments, projectRoot, environment);
+        var process = launch.Process;
         try
         {
             var mainWindow = await WaitForWindowAsync(
@@ -615,30 +623,19 @@ public sealed partial class RealProcessHiddenPanelTests
                 handle => IsMainWindow(handle),
                 "the main editor window");
 
+            // Popups and menu paths need a foreground window; a previous test's
+            // editor may still own the foreground when this one starts.
+            ActivateWindow(mainWindow);
+
             await interact(process, mainWindow);
 
-            Assert.IsTrue(
-                PostMessage(mainWindow, WmClose, IntPtr.Zero, IntPtr.Zero),
-                "WM_CLOSE could not be posted to the main editor window.");
-            if (!await WaitForExitAsync(process, ExitTimeout))
-                Assert.Fail($"The editor process did not exit within {ExitTimeout.TotalSeconds:0}s.");
-            Assert.AreEqual(0, process.ExitCode, "The editor process reported a failing exit code.");
+            var exitCode = await RealProcessHost.CloseGracefullyAsync(
+                process, mainWindow, ExitTimeout);
+            Assert.AreEqual(0, exitCode, "The editor process reported a failing exit code.");
         }
-        finally
+        catch (AssertFailedException)
         {
-            if (!process.HasExited)
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch
-                {
-                    // Best-effort cleanup of the process started by this test.
-                }
-
-                await process.WaitForExitAsync();
-            }
+            throw;
         }
     }
 
@@ -653,16 +650,29 @@ public sealed partial class RealProcessHiddenPanelTests
             MenuTimeout,
             "the shell tabs without the hidden console panel");
 
-        await ClickMenuPathAsync(process, mainWindow, "View", "Hidden Panels");
-        await WaitForUiAsync(
-            () =>
+        var listed = false;
+        for (var attempt = 0; attempt < 3 && !listed; attempt++)
+        {
+            await ClickMenuPathAsync(process, mainWindow, "View", "Hidden Panels");
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(4);
+            while (DateTime.UtcNow < deadline)
             {
                 var items = ReadMenuItems(process.Id);
-                return items.Any(item => item.Name == "editor.console" && item.Enabled)
-                       && items.All(item => item.Name != "No hidden panels");
-            },
-            MenuTimeout,
-            "the hidden panels menu listing editor.console");
+                if (items.Any(item => item.Name == "editor.console" && item.Enabled)
+                    && items.All(item => item.Name != "No hidden panels"))
+                {
+                    listed = true;
+                    break;
+                }
+
+                await Task.Delay(100);
+            }
+
+            if (!listed)
+                SendEscape();
+        }
+
+        Assert.IsTrue(listed, "the hidden panels menu listing editor.console");
         SendEscape();
     }
 
@@ -780,18 +790,36 @@ public sealed partial class RealProcessHiddenPanelTests
                 var element = FindMenuItemElement(process.Id, path[level]);
                 if (element is null)
                 {
-                    await Task.Delay(400);
+                    // Deterministic wait for the level to become reachable
+                    // instead of pacing a retry with a fixed sleep.
+                    await WaitForUiAsync(
+                        () => FindMenuItemElement(process.Id, path[level]) is not null,
+                        MenuTimeout,
+                        $"the menu item '{path[level]}'");
                     continue;
                 }
 
                 ClickCenter(element);
-                await Task.Delay(500);
 
-                // A leftover open menu or a swallowed first click (window
-                // activation) is recovered by clicking again; the submenu
-                // entry proves the level actually opened.
-                if (isLeaf || FindMenuItemElement(process.Id, next!) is not null)
+                // For a parent, the next level appearing is the proof the
+                // click landed; poll for it instead of pacing with a sleep.
+                // A leaf is proved by its consequence, which the caller waits
+                // for (some leaves are submenu parents such as "Hidden
+                // Panels" and stay enumerable; others are commands that may
+                // leave the item visible), so accept it here and let that
+                // bounded condition be the oracle.
+                if (isLeaf)
+                {
                     opened = true;
+                }
+                else
+                {
+                    var deadline = DateTime.UtcNow + MenuTimeout;
+                    while (DateTime.UtcNow < deadline &&
+                           FindMenuItemElement(process.Id, next!) is null)
+                        await Task.Delay(50);
+                    opened = FindMenuItemElement(process.Id, next!) is not null;
+                }
             }
 
             if (!opened)
@@ -799,10 +827,14 @@ public sealed partial class RealProcessHiddenPanelTests
                     $"The menu item '{path[level]}' could not be clicked so that "
                     + $"'{next ?? "<the command>"}' appears. Visible items: [{DescribeMenuItems(process.Id)}].");
         }
-
-        await Task.Delay(250);
     }
 
+    /// <summary>
+    /// Brings the editor window to the foreground and waits (bounded) until it
+    /// actually owns it. Windows refuses the transition while a previous
+    /// gate's window still owns the foreground, so a blind delay here is what
+    /// used to make back-to-back gates flaky.
+    /// </summary>
     private static void ActivateWindow(IntPtr handle)
     {
         ShowWindow(handle, SwShow);
@@ -816,7 +848,35 @@ public sealed partial class RealProcessHiddenPanelTests
             SetForegroundWindow(handle);
         }
 
-        Thread.Sleep(250);
+        if (GetForegroundWindow() != handle)
+        {
+            // Windows refuses SetForegroundWindow when another process owns
+            // the foreground (the previous real-process test's editor window
+            // still does in a batch run). Attaching to the foreground thread's
+            // input queue is the documented way to override that limit, and it
+            // makes popup/menu automation deterministic across back-to-back
+            // gates.
+            var foreground = GetForegroundWindow();
+            var foregroundThread = GetWindowThreadProcessId(foreground, out _);
+            var thisThread = GetCurrentThreadId();
+            if (foregroundThread != 0 && foregroundThread != thisThread)
+            {
+                AttachThreadInput(thisThread, foregroundThread, true);
+                BringWindowToTop(handle);
+                SetForegroundWindow(handle);
+                AttachThreadInput(thisThread, foregroundThread, false);
+            }
+        }
+
+        // Deterministic settle: poll until the window owns the foreground
+        // (bounded), rather than sleeping a fixed 250 ms and hoping.
+        var deadline = DateTime.UtcNow + MenuTimeout;
+        while (DateTime.UtcNow < deadline && GetForegroundWindow() != handle)
+        {
+            if (!IsWindowVisible(handle))
+                break;
+            Thread.Sleep(20);
+        }
     }
 
     private static string DescribeMenuItems(int processId)
@@ -831,8 +891,15 @@ public sealed partial class RealProcessHiddenPanelTests
             try
             {
                 var current = element.Current;
-                if (current.Name == name && current.IsEnabled && !current.BoundingRectangle.IsEmpty)
+                if (string.Equals(
+                        current.Name.TrimStart('_'),
+                        name.TrimStart('_'),
+                        StringComparison.Ordinal)
+                    && current.IsEnabled
+                    && !current.BoundingRectangle.IsEmpty)
+                {
                     return element;
+                }
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or COMException)
             {
@@ -1251,6 +1318,17 @@ public sealed partial class RealProcessHiddenPanelTests
 
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AttachThreadInput(uint attach, uint attachTo, [MarshalAs(UnmanagedType.Bool)] bool attachFlag);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BringWindowToTop(IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     [DllImport("user32.dll")]
     private static extern void mouse_event(

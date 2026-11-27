@@ -1,18 +1,18 @@
 /**
  * @file test_editor_capi.cpp
- * @brief EditorBridge C-ABI 契约测试（AV-005 Phase 0 Evidence Gate）
+ * @brief EditorBridge C-ABI 契约测试（AV-005 Phase 0 Evidence Gate�?
  *
- * 验证：句柄生命周期 / 工程打开 / 实体 CRUD / 事件回调 / 错误通道。
- * 走真实 DLL 导出（链接 EditorBridge），路径与 gate 相同的 GP01 工程。
+ * 验证：句柄生命周�?/ 工程打开 / 实体 CRUD / 事件回调 / 错误通道�?
+ * 走真�?DLL 导出（链�?EditorBridge），路径�?gate 相同�?GP01 工程�?
  */
 
 #include <gtest/gtest.h>
 #include "editor_bridge/capi.h"
 #include "Engine/Application.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
-// HRC-3 P1：production render 的像素证据需要读回 presentation target。
-// P1 阶段**刻意不新增 C 导出**（那是 P2 的 additive Fetch op），因此这里白色盒地
-// 包含 bridge 内部头，只为 native contract test 取证。managed 侧通道留给 P2。
+// HRC-3 P1：production render 的像素证据需要读�?presentation target�?
+// P1 阶段**刻意不新�?C 导出**（那�?P2 �?additive Fetch op），因此这里白色盒地
+// 包含 bridge 内部头，只为 native contract test 取证。managed 侧通道留给 P2�?
 #include "EngineHost.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/LogRing.h"
@@ -65,15 +65,15 @@ protected:
     static constexpr const char* kManifest = "assets/gp01/manifest.json";
     static constexpr const char* kScene    = "assets/gp01/Main.scene";
 
-    /// 写类用例的隔离 scratch。布局：<scratch>/assets/gp01/<GP01 内容>。
-    /// 注意：MakeScratchFacing() 会把 CWD 切到 scratch 根，因此切完后
-    /// 一律用 kManifest/kScene（相对路径），它们会精确落到副本上。
-    // gate_p2 曾被 ASan 僵尸进程锁为 CWD（ledger §6 同类），换名避开；
-    // 每个用例仍 remove_all + 重拷贝，保证隔离。
+    /// 写类用例的隔�?scratch。布局�?scratch>/assets/gp01/<GP01 内容>�?
+    /// 注意：MakeScratchFacing() 会把 CWD 切到 scratch 根，因此切完�?
+    /// 一律用 kManifest/kScene（相对路径），它们会精确落到副本上�?
+    // gate_p2 曾被 ASan 僵尸进程锁为 CWD（ledger §6 同类），换名避开�?
+    // 每个用例�?remove_all + 重拷贝，保证隔离�?
     static constexpr const char* kScratchDir = "gp01_editor_scratch/gate_p3";
 
-    /// 复制 repo GP01 到 scratch（保留 assets/gp01 前缀）并切 CWD 到 scratch 根。
-    /// 返回先前的 CWD 供还原。
+    /// 复制 repo GP01 �?scratch（保�?assets/gp01 前缀）并�?CWD �?scratch 根�?
+    /// 返回先前�?CWD 供还原�?
     static std::string MakeScratchFacing();
 
     EditorSessionHandle m_Session = nullptr;
@@ -107,7 +107,7 @@ TEST(EngineHostAbiTest, ResultLayout) {
 }
 
 TEST(EngineHostAbiTest, LogRecordLayoutIsFrozen) {
-    // T-6-B A-10：自然对齐、2392B，不得 pack(1)。
+    // T-6-B A-10：自然对齐�?392B，不�?pack(1)�?
     EXPECT_EQ(sizeof(EngineLogRecordV1), 2392u);
     EXPECT_EQ(alignof(EngineLogRecordV1), 8u);
     EXPECT_EQ(offsetof(EngineLogRecordV1, sequence), 0u);
@@ -139,10 +139,10 @@ TEST(EngineHostAbiTest, LogPollStatsLayoutIsFrozen) {
 }
 
 TEST(EngineHostAbiTest, T6BIncrementKeepsFrozenSurfaces) {
-    // T-6-B 只做 additive：EV_COUNT / RuntimeResult 不变。
+    // T-6-B 只做 additive：EV_COUNT / RuntimeResult 不变�?
     EXPECT_EQ(EV_COUNT, 14);
     EXPECT_EQ(sizeof(RuntimeResult), 76u);
-    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, (1 << 16) | 20);
+    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, (1 << 16) | 28);
 }
 
 TEST(EngineHostAbiTest, SkeletonLifecycle) {
@@ -682,7 +682,7 @@ TEST(EngineHostAbiTest, LogPollValidationAndBootstrapSmoke) {
                   ENGINE_HOST_LOG_POLL_BUFFER_BYTES - 1, &stats, &result), -1);
     EXPECT_EQ(result.status, ENGINE_HOST_STATUS_INVALID_STATE);
 
-    // 正常 poll：返回值 = 记录数（0..32）；stats/result 契约
+    // 正常 poll：返回�?= 记录数（0..32）；stats/result 契约
     const int32_t count = EngineHost_PollEngineLogs(
         host, 0, buffer.data(), static_cast<int32_t>(buffer.size()), &stats,
         &result);
@@ -691,7 +691,7 @@ TEST(EngineHostAbiTest, LogPollValidationAndBootstrapSmoke) {
     EXPECT_EQ(result.status, ENGINE_HOST_STATUS_SUCCESS);
     EXPECT_EQ(stats.structSize, sizeof(EngineLogPollStatsV1));
     EXPECT_EQ(stats.recordCount, static_cast<uint32_t>(count));
-    // EngineHost 初始化 Application，Log::Init 的 bootstrap 日志必然存在
+    // EngineHost 初始�?Application，Log::Init �?bootstrap 日志必然存在
     EXPECT_GE(stats.newestSequence, 1u);
     EXPECT_GE(stats.oldestSequence, 1u);
     if (count > 0) {
@@ -712,7 +712,7 @@ TEST(EngineHostAbiTest, LogPollValidationAndBootstrapSmoke) {
 
     EngineHost_Destroy(host);
 
-    // 销毁后：注册表拒绝，不访问已释放内存
+    // 销毁后：注册表拒绝，不访问已释放内�?
     result = {};
     EXPECT_EQ(EngineHost_PollEngineLogs(host, 0, buffer.data(),
                                         static_cast<int32_t>(buffer.size()),
@@ -733,7 +733,7 @@ TEST(EngineHostAbiTest, B3CursorAndBatch) {
     EngineHostHandle host = EngineHost_Create(&result);
     ASSERT_NE(host, nullptr);
 
-    // 1) 第一次 poll（afterSequence=0）取回 bootstrap 日志
+    // 1) 第一�?poll（afterSequence=0）取�?bootstrap 日志
     int32_t count = EngineHost_PollEngineLogs(
         host, 0, buffer.data(), static_cast<int32_t>(buffer.size()), &stats, &result);
     ASSERT_GE(count, 0);
@@ -743,7 +743,7 @@ TEST(EngineHostAbiTest, B3CursorAndBatch) {
     uint64_t oldest0 = stats.oldestSequence;
     EXPECT_GE(oldest0, 1u);
 
-    // 2) afterSequence 推进：全部消费
+    // 2) afterSequence 推进：全部消�?
     uint64_t seq = 0;
     int total = 0;
     do {
@@ -760,7 +760,7 @@ TEST(EngineHostAbiTest, B3CursorAndBatch) {
     } while (stats.recordCount == 32);
     EXPECT_GE(total, 1);
 
-    // 3) 全部消费后：空队列返回 0 + SUCCESS
+    // 3) 全部消费后：空队列返�?0 + SUCCESS
     int32_t empty = EngineHost_PollEngineLogs(
         host, cursor, buffer.data(), static_cast<int32_t>(buffer.size()), &stats, &result);
     EXPECT_EQ(empty, 0);
@@ -769,7 +769,7 @@ TEST(EngineHostAbiTest, B3CursorAndBatch) {
     EXPECT_EQ(stats.nextSequence, cursor);
 
     // 4) afterSequence 推进 1 条：cursor 前进
-    //    （ring 中至少有 bootstrap 日志；取 oldest 之前的 0 应返回全部）
+    //    （ring 中至少有 bootstrap 日志；取 oldest 之前�?0 应返回全部）
     int32_t nAll = EngineHost_PollEngineLogs(
         host, 0, buffer.data(), static_cast<int32_t>(buffer.size()), &stats, &result);
     EXPECT_GE(nAll, 0);
@@ -788,7 +788,7 @@ TEST(EngineHostAbiTest, B3Concurrency) {
     ASSERT_NE(host, nullptr);
 
     std::atomic<bool> stop{false};
-    // poll-only 并发：验证 PollEngineLogs 在多线程下不崩溃/数据竞争
+    // poll-only 并发：验�?PollEngineLogs 在多线程下不崩溃/数据竞争
     std::vector<std::thread> pollers;
     for (int t = 0; t < 4; ++t) {
         pollers.emplace_back([&]() {
@@ -871,7 +871,7 @@ TEST(EngineHostAbiTest, B3DestroyRejectsPoll) {
 
     EngineHost_Destroy(host);
 
-    // 销毁后：注册表拒绝，不访问已释放内存
+    // 销毁后：注册表拒绝，不访问已释放内�?
     result = {};
     EXPECT_EQ(EngineHost_PollEngineLogs(host, 0, buffer.data(),
                                         static_cast<int32_t>(buffer.size()),
@@ -880,7 +880,7 @@ TEST(EngineHostAbiTest, B3DestroyRejectsPoll) {
 }
 
 TEST(EngineHostAbiTest, B3PreInitBoundary) {
-    // A-2：EngineHost 创建后 bootstrap 日志可读；创建前不保证 ring 存在
+    // A-2：EngineHost 创建�?bootstrap 日志可读；创建前不保�?ring 存在
     RuntimeResult result = {};
     EngineLogPollStatsV1 stats = {};
     std::vector<uint8_t> buffer(ENGINE_HOST_LOG_POLL_BUFFER_BYTES, 0);
@@ -893,7 +893,7 @@ TEST(EngineHostAbiTest, B3PreInitBoundary) {
         host, 0, buffer.data(), static_cast<int32_t>(buffer.size()), &stats, &result);
     EXPECT_GE(n, 0);
     EXPECT_EQ(result.status, ENGINE_HOST_STATUS_SUCCESS);
-    // bootstrap 日志至少 1 条（Log::Init 之后）
+    // bootstrap 日志至少 1 条（Log::Init 之后�?
     EXPECT_GE(stats.newestSequence, 1u);
 
     EngineHost_Destroy(host);
@@ -906,7 +906,7 @@ TEST_F(EditorBridgeTest, OpenProjectRoundTrip) {
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
     const int32_t entities = EditorSession_GetEntityCount(m_Session);
-    EXPECT_EQ(entities, 10);                       // GP01 基线：10 objects
+    EXPECT_EQ(entities, 10);                       // GP01 基线�?0 objects
     EXPECT_GE(EditorSession_GetAssetCount(m_Session), 33);   // 33 assets
 
     ASSERT_FALSE(events.empty());
@@ -922,7 +922,7 @@ TEST_F(EditorBridgeTest, CreateEntityAndEvents) {
 
     const int32_t before = EditorSession_GetEntityCount(m_Session);
     const int32_t idx = EditorSession_CreateEntity(m_Session, "Probe");
-    EXPECT_EQ(idx, before);                        // 追加到末尾
+    EXPECT_EQ(idx, before);                        // 追加到末�?
     EXPECT_EQ(EditorSession_GetEntityCount(m_Session), before + 1);
 
     char name[64] = {};
@@ -930,7 +930,7 @@ TEST_F(EditorBridgeTest, CreateEntityAndEvents) {
               static_cast<int32_t>(strlen("Probe")));
     EXPECT_STREQ(name, "Probe");
 
-    // 空名 → 自动命名 Entity_N（首个不跳号，GP-DX 语义）
+    // 空名 �?自动命名 Entity_N（首个不跳号，GP-DX 语义�?
     const int32_t idx2 = EditorSession_CreateEntity(m_Session, nullptr);
     char name2[64] = {};
     EditorSession_GetEntityName(m_Session, idx2, name2, sizeof(name2));
@@ -997,7 +997,7 @@ TEST_F(EditorBridgeTest, TransformRoundTrip) {
     EditorSession_SetEventCallback(m_Session, &CaptureCallback, &events);
 
     float pos[3] = {};
-    // Player 是场景内已知实体；先按名定位（GG1 契约路径）
+    // Player 是场景内已知实体；先按名定位（GG1 契约路径�?
     int playerIdx = -1;
     for (int32_t i = 0; i < EditorSession_GetEntityCount(m_Session); ++i) {
         char name[64] = {};
@@ -1012,13 +1012,13 @@ TEST_F(EditorBridgeTest, TransformRoundTrip) {
 
     float back[3] = {};
     EXPECT_EQ(EditorSession_GetEntityPosition(m_Session, playerIdx, back), 0);
-    EXPECT_NEAR(back[2], moved[2], 1e-4f);   // 写后读一致
+    EXPECT_NEAR(back[2], moved[2], 1e-4f);   // 写后读一�?
 
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().type, EV_ENTITY_MOVED);
     EXPECT_NE(events.back().payload.find("idx="), std::string::npos);
 
-    // 越界写拒绝
+    // 越界写拒�?
     const float junk[3] = {0, 0, 0};
     EXPECT_NE(EditorSession_SetEntityPosition(m_Session, 9999, junk), 0);
 }
@@ -1056,7 +1056,7 @@ TEST_F(EditorBridgeTest, DeleteEntityAndEvent) {
     EXPECT_EQ(EditorSession_DeleteEntity(m_Session, 0), 0);
     EXPECT_EQ(EditorSession_GetEntityCount(m_Session), before - 1);
 
-    // 越界 / 空会话拒绝
+    // 越界 / 空会话拒�?
     EXPECT_NE(EditorSession_DeleteEntity(m_Session, 9999), 0);
 
     EXPECT_EQ(events[0].type, EV_ENTITY_DELETED);
@@ -1078,18 +1078,18 @@ TEST_F(EditorBridgeTest, RenameEntityRules) {
     EXPECT_EQ(events[0].type, EV_ENTITY_RENAMED);
     EXPECT_NE(events[0].payload.find("new=HeroRenamed"), std::string::npos);
 
-    // 空名拒绝；越界拒绝
+    // 空名拒绝；越界拒�?
     EXPECT_NE(EditorSession_RenameEntity(m_Session, 0, "   "), 0);
     EXPECT_NE(EditorSession_RenameEntity(m_Session, 9999, "X"), 0);
     char name2[64] = {};
     EditorSession_GetEntityName(m_Session, 0, name2, sizeof(name2));
-    EXPECT_STREQ(name2, "HeroRenamed");   // 失败的写不生效
+    EXPECT_STREQ(name2, "HeroRenamed");   // 失败的写不生�?
 }
 
 TEST_F(EditorBridgeTest, AssignSpriteTwiceIdempotentTexture) {
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
-    // 找第一个 Texture 资产
+    // 找第一�?Texture 资产
     const int32_t n = EditorSession_GetAssetCount(m_Session);
     int texIdx = -1;
     for (int32_t i = 0; i < n; ++i)
@@ -1102,21 +1102,21 @@ TEST_F(EditorBridgeTest, AssignSpriteTwiceIdempotentTexture) {
     events.clear();
 
     EXPECT_EQ(EditorSession_AssignSprite(m_Session, texIdx, 0), 0);
-    // 先取回再断言：EXPECT_EQ 两实参求值顺序未定义，不能在同表达式里
-    // 用 strlen(spritePath) 与返回值比对。
+    // 先取回再断言：EXPECT_EQ 两实参求值顺序未定义，不能在同表达式�?
+    // �?strlen(spritePath) 与返回值比对�?
     const int32_t spriteLen =
         EditorSession_GetEntitySprite(m_Session, 0, spritePath,
                                       sizeof(spritePath));
     EXPECT_EQ(spriteLen, static_cast<int32_t>(strlen(spritePath)));
     EXPECT_GT(std::strlen(spritePath), 0u);
 
-    // 重复 assign 幂等：仍是同一路径，不再叠加组件
+    // 重复 assign 幂等：仍是同一路径，不再叠加组�?
     EXPECT_EQ(EditorSession_AssignSprite(m_Session, texIdx, 0), 0);
     char again[256] = {};
     EditorSession_GetEntitySprite(m_Session, 0, again, sizeof(again));
     EXPECT_STREQ(spritePath, again);
 
-    // 非 Texture 资产拒绝
+    // �?Texture 资产拒绝
     int scriptIdx = -1;
     for (int32_t i = 0; i < n; ++i)
         if (EditorSession_GetAssetType(m_Session, i) == 1) { scriptIdx = i; break; }
@@ -1128,9 +1128,9 @@ TEST_F(EditorBridgeTest, AssignSpriteTwiceIdempotentTexture) {
 
 TEST_F(EditorBridgeTest, ScriptBindingContract) {
     // P3-B：实体级 scriptGuid 绑定是序列化契约内数据（场景 JSON "script"），
-    // 只写 binding 表 + dirty + 事件。持久化证据 = 落盘 JSON 含 script 字段
-    // （同测试内 Destroy+Create 二次会话在 ASan/Windows 下会触发 GL 上下文
-    // 重建死锁，ledger §6 僵尸模式 —— 重开一致性由 AV-G2 gate 覆盖）。
+    // 只写 binding �?+ dirty + 事件。持久化证据 = 落盘 JSON �?script 字段
+    // （同测试�?Destroy+Create 二次会话�?ASan/Windows 下会触发 GL 上下�?
+    // 重建死锁，ledger §6 僵尸模式 —�?重开一致性由 AV-G2 gate 覆盖）�?
     const std::string oldcwd = MakeScratchFacing();
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
@@ -1144,7 +1144,7 @@ TEST_F(EditorBridgeTest, ScriptBindingContract) {
         if (EditorSession_GetAssetType(m_Session, i) == 0) { texIdx = i; break; }
     ASSERT_GE(texIdx, 0);
 
-    // GP01 场景里 Director(0) 已绑定 game.lua；选一个未绑定的实体验证 assign
+    // GP01 场景�?Director(0) 已绑�?game.lua；选一个未绑定的实体验�?assign
     int target = -1;
     for (int32_t i = 0; i < EditorSession_GetEntityCount(m_Session); ++i) {
         char buf[256] = {};
@@ -1166,12 +1166,12 @@ TEST_F(EditorBridgeTest, ScriptBindingContract) {
     EXPECT_NE(after[0], '\0');
     EXPECT_EQ(events[0].type, EV_ENTITY_SCRIPT_ASSIGNED);
 
-    // 非 Script 资产拒绝（Texture 不能 Assign 为脚本）
+    // �?Script 资产拒绝（Texture 不能 Assign 为脚本）
     EXPECT_NE(EditorSession_AssignScript(m_Session, texIdx, target), 0);
     EXPECT_EQ(EditorSession_IsDirty(m_Session), 1);
 
-    // Save → 读回场景 JSON：脚本 GUID 出现次数从 1（Director）变为 2
-    // （目标实体也带 script 字段 = 真实落盘证据）
+    // Save �?读回场景 JSON：脚�?GUID 出现次数�?1（Director）变�?2
+    // （目标实体也�?script 字段 = 真实落盘证据�?
     char scriptGuidHex[64] = {};
     ASSERT_GE(EditorSession_GetAssetGuid(m_Session, scriptIdx, scriptGuidHex,
                                          sizeof(scriptGuidHex)), 0);
@@ -1195,7 +1195,7 @@ TEST_F(EditorBridgeTest, ScriptBindingContract) {
 
 TEST_F(EditorBridgeTest, ScriptReadWriteViaRegistry) {
     const std::string oldcwd = MakeScratchFacing();
-    // CWD 已在 scratch 根：相对路径落到副本，写操作不污染 repo 资产
+    // CWD 已在 scratch 根：相对路径落到副本，写操作不污�?repo 资产
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
     const int32_t n = EditorSession_GetAssetCount(m_Session);
@@ -1204,7 +1204,7 @@ TEST_F(EditorBridgeTest, ScriptReadWriteViaRegistry) {
         if (EditorSession_GetAssetType(m_Session, i) == 1) { scriptIdx = i; break; }
     ASSERT_GE(scriptIdx, 0);
 
-    // game.lua 现为 ~12.6KB：缓冲必须大于文件，否则按 cap-1 截断
+    // game.lua 现为 ~12.6KB：缓冲必须大于文件，否则�?cap-1 截断
     char original[16384] = {};
     ASSERT_GE(EditorSession_ScriptRead(m_Session, scriptIdx, original,
                                        sizeof(original)), 0);
@@ -1220,7 +1220,7 @@ TEST_F(EditorBridgeTest, ScriptReadWriteViaRegistry) {
               static_cast<int32_t>(edited.size()));
     EXPECT_STREQ(reread, edited.c_str());
 
-    // 非脚本资产拒绝
+    // 非脚本资产拒�?
     int texIdx = -1;
     for (int32_t i = 0; i < n; ++i)
         if (EditorSession_GetAssetType(m_Session, i) == 0) { texIdx = i; break; }
@@ -1228,20 +1228,20 @@ TEST_F(EditorBridgeTest, ScriptReadWriteViaRegistry) {
     EXPECT_LT(EditorSession_ScriptRead(m_Session, texIdx, original,
                                        sizeof(original)), 0);
 
-    // 本轮改写在 scratch 副本上可丢弃；还原 CWD 而不必还原原文
+    // 本轮改写�?scratch 副本上可丢弃；还�?CWD 而不必还原原�?
     (void)oldcwd;
     std::filesystem::current_path(oldcwd);
 }
 
 TEST_F(EditorBridgeTest, ImportAssetContract) {
-    // P3-C：Import 幂等 + 事件 + 持久化（SaveManifest 落盘 GUID 稳定）。
+    // P3-C：Import 幂等 + 事件 + 持久化（SaveManifest 落盘 GUID 稳定）�?
     const std::string oldcwd = MakeScratchFacing();
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
     const int32_t before = EditorSession_GetAssetCount(m_Session);
     ASSERT_GT(before, 0);
 
-    // 复制一个已有纹理到 scratch 的新路径作为导入源（文件必须真实存在）
+    // 复制一个已有纹理到 scratch 的新路径作为导入源（文件必须真实存在�?
     namespace fs = std::filesystem;
     const char* importPath = "assets/gp01/tex/imported_tex.png";
     fs::copy("assets/gp01/tex/pad.png", importPath,
@@ -1267,13 +1267,13 @@ TEST_F(EditorBridgeTest, ImportAssetContract) {
     EXPECT_EQ(again, idx);
     EXPECT_EQ(EditorSession_GetAssetCount(m_Session), before + 1);
 
-    // 文件不存在 → 拒绝（不登记、不假成功）
+    // 文件不存�?�?拒绝（不登记、不假成功）
     EXPECT_LT(EditorSession_ImportAsset(m_Session,
                                         "assets/gp01/tex/no_such_file.png", 0), 0);
     // 非法类型拒绝
     EXPECT_LT(EditorSession_ImportAsset(m_Session, importPath, 42), 0);
 
-    // 持久化证据：Save → 读回 manifest，GUID 出现
+    // 持久化证据：Save �?读回 manifest，GUID 出现
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
     {
         std::ifstream f("assets/gp01/manifest.json", std::ios::binary);
@@ -1291,10 +1291,10 @@ TEST_F(EditorBridgeTest, ImportAssetContract) {
 }
 
 TEST_F(EditorBridgeTest, AssetIndexStableAcrossImports) {
-    // P3-C 契约：资产 index 在会话内必须稳定。ContentRegistry::GetAllEntries()
+    // P3-C 契约：资�?index 在会话内必须稳定。ContentRegistry::GetAllEntries()
     // 迭代 unordered_map，二次导入触发重排会让旧 index 指向别的资产
-    // （实证：导入纹理后导入脚本，rename 落到了 game.lua）。bridge 层按 GUID
-    // 排序兜底 → 新增/改名不位移既有索引。
+    // （实证：导入纹理后导入脚本，rename 落到�?game.lua）。bridge 层按 GUID
+    // 排序兜底 �?新增/改名不位移既有索引�?
     const std::string oldcwd = MakeScratchFacing();
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
@@ -1330,11 +1330,11 @@ TEST_F(EditorBridgeTest, AssetIndexStableAcrossImports) {
 }
 
 TEST_F(EditorBridgeTest, RenameAssetKeepsGuidAndBinding) {
-    // P3-C：Rename 改路径不改 GUID（DL-02：绑定稳定）。
+    // P3-C：Rename 改路径不�?GUID（DL-02：绑定稳定）�?
     const std::string oldcwd = MakeScratchFacing();
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
-    // 找一个脚本资产做 rename 目标（game.lua）
+    // 找一个脚本资产做 rename 目标（game.lua�?
     const int32_t n = EditorSession_GetAssetCount(m_Session);
     int scriptIdx = -1;
     for (int32_t i = 0; i < n; ++i)
@@ -1362,7 +1362,7 @@ TEST_F(EditorBridgeTest, RenameAssetKeepsGuidAndBinding) {
     ASSERT_GE(events.size(), 1u);
     EXPECT_EQ(events[0].type, EV_ASSET_RENAMED);
 
-    // GUID 不变，路径变为 game_v2.lua（扩展名按原文件补全）
+    // GUID 不变，路径变�?game_v2.lua（扩展名按原文件补全�?
     char newGuid[64] = {};
     ASSERT_GE(EditorSession_GetAssetGuid(m_Session, scriptIdx, newGuid,
                                          sizeof(newGuid)), 0);
@@ -1373,7 +1373,7 @@ TEST_F(EditorBridgeTest, RenameAssetKeepsGuidAndBinding) {
     EXPECT_NE(std::string(newPath).find("game_v2.lua"), std::string::npos)
         << "path must reflect new basename, got: " << newPath;
 
-    // 物理文件确实改名（Save 后读回可验证）
+    // 物理文件确实改名（Save 后读回可验证�?
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
     {
         std::ifstream f("assets/gp01/manifest.json", std::ios::binary);
@@ -1393,9 +1393,9 @@ TEST_F(EditorBridgeTest, RenameAssetKeepsGuidAndBinding) {
 
 TEST_F(EditorBridgeTest, DirtyStateContract) {
     const std::string oldcwd = MakeScratchFacing();
-    // CWD 已在 scratch 根：SaveProject 会真实写盘，落在副本上
+    // CWD 已在 scratch 根：SaveProject 会真实写盘，落在副本�?
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
-    EXPECT_EQ(EditorSession_IsDirty(m_Session), 0);   // 打开即 Clean
+    EXPECT_EQ(EditorSession_IsDirty(m_Session), 0);   // 打开�?Clean
 
     float pos[3] = {};
     int playerIdx = -1;
@@ -1410,19 +1410,19 @@ TEST_F(EditorBridgeTest, DirtyStateContract) {
     EXPECT_EQ(EditorSession_SetEntityPosition(m_Session, playerIdx, moved), 0);
     EXPECT_EQ(EditorSession_IsDirty(m_Session), 1);   // Edit -> Dirty
 
-    // Save 会写回磁盘（因此这里必须真实保存再恢复，保证后续用例基线干净）
+    // Save 会写回磁盘（因此这里必须真实保存再恢复，保证后续用例基线干净�?
         EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
         EXPECT_EQ(EditorSession_IsDirty(m_Session), 0);   // Save -> Clean
-        // HRC-3 P1.1 / B2-L4：与本文件其它所有 MakeScratchFacing() 调用点一致地恢复 CWD。
-        // 本用例此前**只**取 oldcwd 而从不恢复，导致进程 CWD 泄漏到 kScratchDir，
-        // 之后所有使用相对路径 assets/gp01/... 的用例都在 scratch 副本里解析资产。
+        // HRC-3 P1.1 / B2-L4：与本文件其它所�?MakeScratchFacing() 调用点一致地恢复 CWD�?
+        // 本用例此�?*�?*�?oldcwd 而从不恢复，导致进程 CWD 泄漏�?kScratchDir�?
+        // 之后所有使用相对路�?assets/gp01/... 的用例都�?scratch 副本里解析资产�?
         (void)oldcwd;
         std::filesystem::current_path(oldcwd);
     }
 
 // ── Phase 3-D (P3-D)：Runtime Play / Reload(_PERSIST) / Stop / 错误恢复 ──
 
-/// 把一段 Lua 写入 scratch（适用 CWD 已在 scratch 根时）。
+/// 把一�?Lua 写入 scratch（适用 CWD 已在 scratch 根时）�?
 static void WriteScratchScript(const char* rel, const std::string& content) {
     std::filesystem::create_directories(
         std::filesystem::path(rel).parent_path());
@@ -1430,7 +1430,7 @@ static void WriteScratchScript(const char* rel, const std::string& content) {
     f << content;
 }
 
-/// 找（可选的）脚本资产索引：按 registry 序第一个 Script；未找到返回 -1。
+/// 找（可选的）脚本资产索引：�?registry 序第一�?Script；未找到返回 -1�?
 static int FindScriptIndex(EditorSessionHandle s) {
     const int32_t n = EditorSession_GetAssetCount(s);
     for (int32_t i = 0; i < n; ++i)
@@ -1442,7 +1442,7 @@ TEST_F(EditorBridgeTest, RuntimePlayReloadPersistStop) {
     const std::string oldcwd = MakeScratchFacing();
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
 
-    // 导入一个 _PERSIST 探针脚本（D3b gold：初次 1 → Reload 后 2）
+    // 导入一�?_PERSIST 探针脚本（D3b gold：初�?1 �?Reload �?2�?
     const char* probeRel = "assets/gp01/scripts/probe.lua";
     WriteScratchScript(probeRel,
         "_PERSIST = _PERSIST or {}\n"
@@ -1452,7 +1452,7 @@ TEST_F(EditorBridgeTest, RuntimePlayReloadPersistStop) {
     ASSERT_GE(probeIdx, 0);
 
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 0);
-    // Play 前取 _PERSIST 探针：非运行态返回默认值
+    // Play 前取 _PERSIST 探针：非运行态返回默认�?
     EXPECT_EQ(EditorSession_RuntimePersistInt(m_Session, "n", 42), 42);
 
     EXPECT_EQ(EditorSession_Play(m_Session, probeIdx), 1);
@@ -1465,13 +1465,13 @@ TEST_F(EditorBridgeTest, RuntimePlayReloadPersistStop) {
     EXPECT_EQ(EditorSession_RuntimePersistInt(m_Session, "n", 0), 1)
         << "fresh play: _PERSIST.n must be 1";
 
-    // Reload：保留 _PERSIST → n=2（S4）
+    // Reload：保�?_PERSIST �?n=2（S4�?
     EXPECT_EQ(EditorSession_Reload(m_Session), 1);
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 1);
     EXPECT_EQ(EditorSession_RuntimePersistInt(m_Session, "n", 0), 2)
         << "reload must preserve _PERSIST (1 -> 2)";
 
-    // Stop → 回编辑态
+    // Stop �?回编辑�?
     EditorSession_Stop(m_Session);
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 0);
     EXPECT_EQ(EditorSession_GetRuntimeStats(m_Session, &stats), 1);
@@ -1496,16 +1496,16 @@ TEST_F(EditorBridgeTest, RuntimePlayDirectorAndTick) {
     EXPECT_EQ(rollbackStats.script_valid, 0);
     EXPECT_EQ(rollbackStats.hud_dirty, 0);
 
-    // assetIndex<0 = 项目 director（场景首个 scriptGuid → game.lua），应可跑
+    // assetIndex<0 = 项目 director（场景首�?scriptGuid �?game.lua），应可�?
     EXPECT_EQ(EditorSession_Play(m_Session, -1), 1);
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 1);
-    // OnUpdate 单帧推进（无输入 provider → input.is_down=false，安全）
+    // OnUpdate 单帧推进（无输入 provider �?input.is_down=false，安全）
     EditorSession_RuntimeTick(m_Session, 0.016f);
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 1);
 
     EditorSession_Stop(m_Session);
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 0);
-    // Reload 在非运行态被拒
+    // Reload 在非运行态被�?
     EXPECT_EQ(EditorSession_Reload(m_Session), 0);
 
     (void)oldcwd;
@@ -1543,13 +1543,13 @@ TEST_F(EditorBridgeTest, RuntimeLuaErrorRecovery) {
     EXPECT_EQ(failedStats.hud_dirty, 0);
     EXPECT_EQ(failedStats.stop_count, 0u);
 
-    // 修复后 Play 恢复
+    // 修复�?Play 恢复
     WriteScratchScript("assets/gp01/broken.lua",
         "_PERSIST = _PERSIST or {}\nfunction OnUpdate(dt) end\n");
     EXPECT_EQ(EditorSession_Play(m_Session, brokenIdx), 1);
     EXPECT_EQ(EditorSession_IsPlaying(m_Session), 1);
 
-    // ── 运行中途把脚本改成语法错误 → Reload 失败（加载即 pcall 捕获），Session 存活 ──
+    // ── 运行中途把脚本改成语法错误 �?Reload 失败（加载即 pcall 捕获），Session 存活 ──
     WriteScratchScript("assets/gp01/broken.lua",
         "function broke( end end end\n");
     EXPECT_EQ(EditorSession_Reload(m_Session), 0);
@@ -1557,7 +1557,7 @@ TEST_F(EditorBridgeTest, RuntimeLuaErrorRecovery) {
     EXPECT_GT(EditorSession_GetRuntimeError(m_Session, err, sizeof(err)), 0)
         << "Lua load error must be surfaced after failed reload";
 
-    // 修复 → Reload 恢复
+    // 修复 �?Reload 恢复
     WriteScratchScript("assets/gp01/broken.lua",
         "_PERSIST = _PERSIST or {}\nfunction OnUpdate(dt) end\n");
     EXPECT_EQ(EditorSession_Reload(m_Session), 1);
@@ -1580,7 +1580,7 @@ TEST_F(EditorBridgeTest, RuntimeLuaErrorRecovery) {
 }
 
 TEST_F(EditorBridgeTest, MissingGuidAssetWarnsAndEntityRemains) {
-    // AV-G3 E3：场景引用 registry 不存在的 GUID → 契约内告警 + 实体保留 + Editor 可用。
+    // AV-G3 E3：场景引�?registry 不存在的 GUID �?契约内告�?+ 实体保留 + Editor 可用�?
     const std::string oldcwd = MakeScratchFacing();
 
     namespace fs = std::filesystem;
@@ -1610,17 +1610,17 @@ TEST_F(EditorBridgeTest, MissingGuidAssetWarnsAndEntityRemains) {
     EXPECT_EQ(EditorSession_GetEntityScript(m_Session, ghost, scr, sizeof(scr)), 0);
     EXPECT_EQ(scr[0], '\0') << "dangling script GUID -> no binding, entity remains";
 
-    // 告警可读（E3 观察通道）
+    // 告警可读（E3 观察通道�?
     char warn[1024] = {};
     EXPECT_GT(EditorSession_GetWarnings(m_Session, warn, sizeof(warn)), 0);
     EXPECT_NE(std::strstr(warn, "missing"), nullptr);
     EXPECT_NE(std::strstr(warn, "GhostDangling"), nullptr);
 
-    // Editor 仍可用（可保存回写 E3.scene）
+    // Editor 仍可用（可保存回�?E3.scene�?
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
     EXPECT_TRUE(std::filesystem::exists("assets/gp01/E3.scene"));
 
-    // 干净工程打开 → 无告警
+    // 干净工程打开 �?无告�?
     EXPECT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
     warn[0] = '\0';
     EXPECT_EQ(EditorSession_GetWarnings(m_Session, warn, sizeof(warn)), 0);
@@ -1632,18 +1632,18 @@ TEST_F(EditorBridgeTest, MissingGuidAssetWarnsAndEntityRemains) {
 std::string EditorBridgeTest::MakeScratchFacing() {
     namespace fs = std::filesystem;
     fs::remove_all(kScratchDir);
-    // 目标：<scratch>/assets/gp01/<内容>
+    // 目标�?scratch>/assets/gp01/<内容>
     const fs::path dst = fs::path(kScratchDir) / "assets" / "gp01";
     fs::create_directories(dst);
     fs::copy("assets/gp01", dst,
              fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     const std::string old = fs::current_path().string();
-    fs::current_path(kScratchDir);   // 让 assets/gp01/... 落点到副本
+    fs::current_path(kScratchDir);   // �?assets/gp01/... 落点到副�?
     return old;
 }
 
 // ════════════════════════════════════════════════════════════
-// F1：Component Contract v1 — Camera 合同组件（生命周期/边界/落盘/重启）
+// F1：Component Contract v1 �?Camera 合同组件（生命周�?边界/落盘/重启�?
 // ════════════════════════════════════════════════════════════
 
 static int FindEntityIndexByName(EditorSessionHandle s, const char* target) {
@@ -1673,11 +1673,11 @@ TEST_F(EditorBridgeTest, F1CameraComponentLifecycle) {
               static_cast<int32_t>(std::strlen("Camera")));
     EXPECT_STREQ(tn, "Camera");
 
-    // 重复 Add 幂等：仍是 1 份，不叠加
+    // 重复 Add 幂等：仍�?1 份，不叠�?
     EXPECT_EQ(EditorSession_AddComponent(m_Session, idx, "Camera"), 0);
     EXPECT_EQ(EditorSession_GetComponentCount(m_Session, idx), 1);
 
-    // 反射属性读写（zoom / enabled / viewport / bounds）
+    // 反射属性读写（zoom / enabled / viewport / bounds�?
     char v[256] = {};
     EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
                                                  "zoom", v, sizeof(v)),
@@ -1713,7 +1713,7 @@ TEST_F(EditorBridgeTest, F1CameraComponentLifecycle) {
 
     EXPECT_EQ(EditorSession_IsDirty(m_Session), 1);
 
-    // 移除：处理 -> 无，计数归零
+    // 移除：处�?-> 无，计数归零
     EXPECT_EQ(EditorSession_RemoveComponent(m_Session, idx, "Camera"), 0);
     EXPECT_EQ(EditorSession_HasComponent(m_Session, idx, "Camera"), 0);
     EXPECT_EQ(EditorSession_GetComponentCount(m_Session, idx), 0);
@@ -1728,22 +1728,22 @@ TEST_F(EditorBridgeTest, F1ComponentContractNegativePaths) {
     const int32_t idx = EditorSession_CreateEntity(m_Session, "Neg");
     ASSERT_GE(idx, 0);
 
-    // 未知契约类型拒绝（Add / Has / property 任一）
+    // 未知契约类型拒绝（Add / Has / property 任一�?
     EXPECT_LT(EditorSession_AddComponent(m_Session, idx, "Nope"), 0);
     EXPECT_EQ(EditorSession_HasComponent(m_Session, idx, "Nope"), 0);
     EXPECT_LT(EditorSession_RemoveComponent(m_Session, idx, "Nope"), 0);
 
-    // 越界实体 / 空会话
+    // 越界实体 / 空会�?
     EXPECT_LT(EditorSession_AddComponent(m_Session, 99999, "Camera"), 0);
     EXPECT_LT(EditorSession_GetComponentProperty(m_Session, 99999, "Camera",
                                                  "zoom", nullptr, 0), 0);
 
-    // 音符挂载前 SetComponentProperty 拒绝
+    // 音符挂载�?SetComponentProperty 拒绝
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
                                                  "zoom", "5"), 0);
     EXPECT_EQ(EditorSession_AddComponent(m_Session, idx, "Camera"), 0);
 
-    // 未知属性 / 坏值 / 不可写 拒绝
+    // 未知属�?/ 坏�?/ 不可�?拒绝
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
                                                  "nope", "1"), 0);
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
@@ -1751,7 +1751,7 @@ TEST_F(EditorBridgeTest, F1ComponentContractNegativePaths) {
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
                                                  "enabled", "maybe"), 0);
 
-    // 失败写不改值
+    // 失败写不改�?
     char v[64] = {};
     EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
                                                  "zoom", v, sizeof(v)),
@@ -1779,7 +1779,7 @@ TEST_F(EditorBridgeTest, F1CameraSaveLoadColdRestart) {
                                                  "bounds", "1 2 3 4"), 0);
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
 
-    // 落盘证据：场景 JSON 含 components[] 且 Camera 类型的值
+    // 落盘证据：场�?JSON �?components[] �?Camera 类型的�?
     {
         std::ifstream f("assets/gp01/Main.scene", std::ios::binary);
         ASSERT_TRUE(f.good());
@@ -1792,7 +1792,7 @@ TEST_F(EditorBridgeTest, F1CameraSaveLoadColdRestart) {
         EXPECT_NE(text.find("\"zoom\": 3"), std::string::npos);
     }
 
-    // 冷重启等价：重新 OpenProject 走 LoadSnapshotFromFile→Instantiate 重建
+    // 冷重启等价：重新 OpenProject �?LoadSnapshotFromFile→Instantiate 重建
     EXPECT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
     const int32_t reloadIdx = FindEntityIndexByName(m_Session, "CameraRig");
     ASSERT_GE(reloadIdx, 0);
@@ -1821,7 +1821,7 @@ TEST_F(EditorBridgeTest, F1CameraSaveLoadColdRestart) {
 
 TEST_F(EditorBridgeTest, F1UnknownComponentTypeLoadWarnsAndEntityRemains) {
     const std::string oldcwd = MakeScratchFacing();
-    // 场景引用一个未注册的契约组件类型 → 契约：告警 + 实体照常加载 + 无该组件
+    // 场景引用一个未注册的契约组件类�?�?契约：告�?+ 实体照常加载 + 无该组件
     WriteScratchScript("assets/gp01/F1Neg.scene",
         std::string("{\n")
         + "  \"format\": \"engine.scene\", \"version\": 1,\n"
@@ -1846,9 +1846,9 @@ TEST_F(EditorBridgeTest, F1UnknownComponentTypeLoadWarnsAndEntityRemains) {
 }
 
 // ════════════════════════════════════════════════════════════
-// F2：Collider Contract（F2-A 声明式上卷）—— 生命周期/边界/落盘/冷重启
-//   不绑定 Physics（F2-B 才做）；验证多字段(Box) / 多类型(Bool/String/Float/Int)
-//   反射与 components[] 组件化往返，证明 F1 模板非 Camera 特例。
+// F2：Collider Contract（F2-A 声明式上卷）—�?生命周期/边界/落盘/冷重�?
+//   不绑�?Physics（F2-B 才做）；验证多字�?Box) / 多类�?Bool/String/Float/Int)
+//   反射�?components[] 组件化往返，证明 F1 模板�?Camera 特例�?
 // ════════════════════════════════════════════════════════════
 
 TEST_F(EditorBridgeTest, F2ColliderContractLifecycle) {
@@ -1867,11 +1867,11 @@ TEST_F(EditorBridgeTest, F2ColliderContractLifecycle) {
               static_cast<int32_t>(std::strlen("Collider")));
     EXPECT_STREQ(tn, "Collider");
 
-    // 重复 Add 幂等：仍是 1 份，不叠加（单实例语义）
+    // 重复 Add 幂等：仍�?1 份，不叠加（单实例语义）
     EXPECT_EQ(EditorSession_AddComponent(m_Session, idx, "Collider"), 0);
     EXPECT_EQ(EditorSession_GetComponentCount(m_Session, idx), 1);
 
-    // 默认值
+    // 默认�?
     char v[256] = {};
     EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Collider",
                                                  "shape", v, sizeof(v)),
@@ -1884,7 +1884,7 @@ TEST_F(EditorBridgeTest, F2ColliderContractLifecycle) {
                                                  "enabled", v, sizeof(v)),
               static_cast<int32_t>(std::strlen("true")));
 
-    // 多字段写读：切 Box + 半宽半高 + 传感器 + 碰撞配置（四类型全覆盖）
+    // 多字段写读：�?Box + 半宽半高 + 传感�?+ 碰撞配置（四类型全覆盖）
     EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Collider",
                                                  "shape", "Box"), 0);
     EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Collider",
@@ -1925,7 +1925,7 @@ TEST_F(EditorBridgeTest, F2ColliderContractLifecycle) {
 
     EXPECT_EQ(EditorSession_IsDirty(m_Session), 1);
 
-    // 移除：处理 -> 无，计数归零
+    // 移除：处�?-> 无，计数归零
     EXPECT_EQ(EditorSession_RemoveComponent(m_Session, idx, "Collider"), 0);
     EXPECT_EQ(EditorSession_HasComponent(m_Session, idx, "Collider"), 0);
     EXPECT_EQ(EditorSession_GetComponentCount(m_Session, idx), 0);
@@ -1965,7 +1965,7 @@ TEST_F(EditorBridgeTest, F2ColliderSaveLoadColdRestart) {
                                                  "radius", "2.25"), 0);
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
 
-    // 落盘证据：场景 JSON 含 components[] 中 Collider 及其参数
+    // 落盘证据：场�?JSON �?components[] �?Collider 及其参数
     {
         std::ifstream f("assets/gp01/Main.scene", std::ios::binary);
         ASSERT_TRUE(f.good());
@@ -1980,7 +1980,7 @@ TEST_F(EditorBridgeTest, F2ColliderSaveLoadColdRestart) {
         EXPECT_NE(text.find("\"radius\": 2.25"), std::string::npos);
     }
 
-    // 冷重启等价：重新 OpenProject → Deserialize → Attach 还原
+    // 冷重启等价：重新 OpenProject �?Deserialize �?Attach 还原
     EXPECT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
     const int32_t reloadIdx = FindEntityIndexByName(m_Session, "ColRig");
     ASSERT_GE(reloadIdx, 0);
@@ -2035,18 +2035,18 @@ TEST_F(EditorBridgeTest, F2ColliderNegativePaths) {
     const int32_t idx = EditorSession_CreateEntity(m_Session, "ColNeg");
     ASSERT_GE(idx, 0);
 
-    // 未知契约类型拒绝（Add）
+    // 未知契约类型拒绝（Add�?
     EXPECT_LT(EditorSession_AddComponent(m_Session, idx, "Nope"), 0);
 
     // 越界实体
     EXPECT_LT(EditorSession_AddComponent(m_Session, 99999, "Collider"), 0);
 
-    // 挂载前 SetComponentProperty 拒绝
+    // 挂载�?SetComponentProperty 拒绝
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Collider",
                                                  "radius", "5"), 0);
     EXPECT_EQ(EditorSession_AddComponent(m_Session, idx, "Collider"), 0);
 
-    // 未知属性 / 坏值拒绝（浮点、形状、布尔）
+    // 未知属�?/ 坏值拒绝（浮点、形状、布尔）
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Collider",
                                                  "nope", "1"), 0);
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Collider",
@@ -2056,7 +2056,7 @@ TEST_F(EditorBridgeTest, F2ColliderNegativePaths) {
     EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Collider",
                                                  "isSensor", "maybe"), 0);
 
-    // 失败写不改值（shape 仍为默认 Circle）
+    // 失败写不改值（shape 仍为默认 Circle�?
     char v[64] = {};
     EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Collider",
                                                  "shape", v, sizeof(v)),
@@ -2072,7 +2072,7 @@ TEST_F(EditorBridgeTest, F2ColliderNegativePaths) {
     }
 
 // ════════════════════════════════════════════════════════════
-// T-1-B：RigidBody 序列化 / 冷启（三字段 components[]）
+// T-1-B：RigidBody 序列�?/ 冷启（三字段 components[]�?
 // ════════════════════════════════════════════════════════════
 
 TEST_F(EditorBridgeTest, T1BRigidBodySaveLoadColdRestart) {
@@ -2090,7 +2090,7 @@ TEST_F(EditorBridgeTest, T1BRigidBodySaveLoadColdRestart) {
                                                  "angularDamping", "0.5"), 0);
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
 
-    // 落盘证据：RigidBody 三字段进入 components[]，且无运行时句柄。
+    // 落盘证据：RigidBody 三字段进�?components[]，且无运行时句柄�?
     {
         std::ifstream f("assets/gp01/Main.scene", std::ios::binary);
         ASSERT_TRUE(f.good());
@@ -2104,7 +2104,7 @@ TEST_F(EditorBridgeTest, T1BRigidBodySaveLoadColdRestart) {
         EXPECT_EQ(text.find("\"bodyID\""), std::string::npos);
     }
 
-    // 冷重启等价：重新 OpenProject → LoadSnapshotFromFile → Instantiate。
+    // 冷重启等价：重新 OpenProject �?LoadSnapshotFromFile �?Instantiate�?
     EXPECT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
     const int32_t reloadIdx = FindEntityIndexByName(m_Session, "RigidRig");
     ASSERT_GE(reloadIdx, 0);
@@ -2123,8 +2123,8 @@ TEST_F(EditorBridgeTest, T1BRigidBodySaveLoadColdRestart) {
                                                  "angularDamping", v, sizeof(v)), 0);
     EXPECT_NEAR(std::stof(v), 0.5f, 1e-5f);
 
-    // T-1-A 过渡数据：空 data 必须可加载为默认值，而不是 DataBad。
-    // 先移除 scratch 内的 revision，让 OpenProject 走 legacy scene 路径。
+    // T-1-A 过渡数据：空 data 必须可加载为默认值，而不�?DataBad�?
+    // 先移�?scratch 内的 revision，让 OpenProject �?legacy scene 路径�?
     {
         std::error_code ec;
         std::filesystem::remove_all(".engine-content", ec);
@@ -2241,7 +2241,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
     ASSERT_GE(importedScript, 0);
     ASSERT_EQ(EditorSession_SaveProject(m_Session), 1);
 
-    // 冷启动：重新打开 revision，实体与脚本资产仍在。
+    // 冷启动：重新打开 revision，实体与脚本资产仍在�?
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
     const int32_t reloadedBody = FindEntityIndexByName(m_Session, "T1F_Body");
     ASSERT_GE(reloadedBody, 0);
@@ -2290,7 +2290,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
                                                  "motionType", v, sizeof(v)), 0);
     EXPECT_STREQ(v, "Dynamic");
 
-    // 再次 Play：新的运行时从编辑态重建，不得复用上次 body 句柄。
+    // 再次 Play：新的运行时从编辑态重建，不得复用上次 body 句柄�?
     ASSERT_EQ(EditorSession_Play(m_Session, scriptIdx), 1);
     for (int i = 0; i < 30; ++i) EditorSession_RuntimeTick(m_Session, 1.0f / 60.0f);
     EXPECT_LT(EditorSession_RuntimePersistInt(m_Session, "y_milli", -1), 3000);
@@ -2302,43 +2302,43 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
 }
 
     // ================================================================
-    // HRC-3 P1（V1-a）：production scene render 的 native contract test
+    // HRC-3 P1（V1-a）：production scene render �?native contract test
     //
     // 证明两件事（缺一不可）：
-    //   1. production render 路径**真的执行了**，且画的是 session 的真实 renderable；
-    //   2. presentation target 的像素**确定性地**不同于 clear-only 帧。
+    //   1. production render 路径**真的执行�?*，且画的�?session 的真�?renderable�?
+    //   2. presentation target 的像�?*确定性地**不同�?clear-only 帧�?
     //
     // 语义纪律（见 A3→HRC-3 契约）：
-    // - "像素 ≠ clear color" 只有在**前置条件成立**时才是场景内容证据：fixture 必须含
-    //   至少一个真实 SpriteComponent，且 production render 是唯一能产出该帧的路径。
-    //   前置不成立时报 "insufficient scene content" 失败，**不制造通过**。
-    // - 64×64 探针 FBO（G2P-01）与 presentation target 完全独立，本测试不碰探针语义。
+    // - "像素 �?clear color" 只有�?*前置条件成立**时才是场景内容证据：fixture 必须�?
+    //   至少一个真�?SpriteComponent，且 production render 是唯一能产出该帧的路径�?
+    //   前置不成立时�?"insufficient scene content" 失败�?*不制造通过**�?
+    // - 64×64 探针 FBO（G2P-01）与 presentation target 完全独立，本测试不碰探针语义�?
     // ================================================================
-    // HRC-3 P1：production render · 验收（**已激活**，P1 CLOSED）
-    // 历史：B1 为"合法 draw 却不产生任何片元"，根因是 presentation FBO 的
+    // HRC-3 P1：production render · 验收�?*已激�?*，P1 CLOSED�?
+    // 历史：B1 �?合法 draw 却不产生任何片元"，根因是 presentation FBO �?
     // Clear() 内部 Unbind 导致渲染画进默认帧缓冲；B2 为跨 host 拆除顺序 +
-    // DirtyStateContract 的 CWD 泄漏（测试隔离缺陷）。二者均已修复并验证。
-    // 门控 kEnableProductionSceneRender 现为 true，详见
-    // docs/Editor-Avalonia-HRC3-P1-Investigation-Report.md。
-    // 不允许用 clear-only 帧 / default quad / 合成图案伪造 scene proof。
+    // DirtyStateContract �?CWD 泄漏（测试隔离缺陷）。二者均已修复并验证�?
+    // 门控 kEnableProductionSceneRender 现为 true，详�?
+    // docs/Editor-Avalonia-HRC3-P1-Investigation-Report.md�?
+    // 不允许用 clear-only �?/ default quad / 合成图案伪�?scene proof�?
     TEST(EngineHostAbiTest, ProductionSceneFrameRendersSessionContent) {
         ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
         auto result = RuntimeResult{};
         EngineHostHandle handle = EngineHost_Create(&result);
         ASSERT_NE(handle, nullptr);
         auto* host = static_cast<editor_bridge::EngineHost*>(handle);
-        // RuntimeResult 不带诊断字符串（诊断走 EngineHost_GetLastDiagnostic 独立缓冲）。
+        // RuntimeResult 不带诊断字符串（诊断�?EngineHost_GetLastDiagnostic 独立缓冲）�?
         char diagnostic[256] = {};
         const auto lastDiagnostic = [&]() {
             EngineHost_GetLastDiagnostic(handle, diagnostic, sizeof(diagnostic));
             return std::string(diagnostic);
         };
 
-        // presentation target 的尺寸来自 capi.h 单一来源（D4 已后置 ⇒ 固定尺寸）。
+        // presentation target 的尺寸来�?capi.h 单一来源（D4 已后�?�?固定尺寸）�?
         EXPECT_EQ(host->PresentationTargetWidth(), ENGINE_HOST_PRESENTATION_WIDTH);
         EXPECT_EQ(host->PresentationTargetHeight(), ENGINE_HOST_PRESENTATION_HEIGHT);
 
-        // 未打开 project 时不渲染任何内容（不是失败，也不是"渲染了空帧"）。
+        // 未打开 project 时不渲染任何内容（不是失败，也不�?渲染了空�?）�?
         EXPECT_EQ(host->LastProductionRenderableCount(), 0u);
 
         ASSERT_EQ(EngineHost_OpenProject(handle,
@@ -2348,10 +2348,10 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             << "gp01 open failed: " << lastDiagnostic();
         ASSERT_EQ(EngineHost_PumpOneFrame(handle, 0.016f, &result), 0)
             << "first frame failed: " << lastDiagnostic();
-    // HRC-3 P1（激活时修正的用例期望缺陷）：本用例不进入 play，按 HRC-2 冻结的 frame 契约，
-    // 帧状态是 SKIPPED_NOT_PLAYING（1）而不是 SUCCESS（0）——两者都是**非失败**状态。
-    // 原断言 `== SUCCESS` 把"未在播放"误当成失败。此处只断言"不是失败"，
-    // 不改动 HRC-2 的状态语义；"渲染未退化为 clear-only"由下面的 renderables>0 与像素断言承担。
+    // HRC-3 P1（激活时修正的用例期望缺陷）：本用例不进�?play，按 HRC-2 冻结�?frame 契约�?
+    // 帧状态是 SKIPPED_NOT_PLAYING�?）而不�?SUCCESS�?）——两者都�?*非失�?*状态�?
+    // 原断言 `== SUCCESS` �?未在播放"误当成失败。此处只断言"不是失败"�?
+    // 不改�?HRC-2 的状态语义；"渲染未退化为 clear-only"由下面的 renderables>0 与像素断言承担�?
     EXPECT_TRUE(result.status == ENGINE_HOST_STATUS_SUCCESS ||
                 result.status == ENGINE_HOST_STATUS_SKIPPED_NOT_PLAYING)
         << "production render must not degrade into a failure-free clear-only frame; status="
@@ -2363,7 +2363,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             << "insufficient scene content: gp01 produced 0 renderables, so a "
                "pixel-difference assertion would be meaningless";
 
-        // 再 pump 一帧，让 presentation target 一定有稳定内容。
+        // �?pump 一帧，�?presentation target 一定有稳定内容�?
         ASSERT_EQ(EngineHost_PumpOneFrame(handle, 0.016f, &result), 0)
             << "second frame failed: " << lastDiagnostic();
         EXPECT_GT(host->LastProductionRenderableCount(), 0u);
@@ -2378,11 +2378,11 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             << expectedBytes << ")";
         ASSERT_FALSE(pixels.empty());
 
-        // production render 之前我们把 target 清成 (0.05, 0.05, 0.07, 1.0)。
-        // 统计"既不是 clear color 也不是纯黑"的像素数量：真实 sprite 帧必须有。
-        const uint8_t clearR = 13, clearG = 13, clearB = 18;   // 0.05/0.05/0.07 → 13/13/18
+        // production render 之前我们�?target 清成 (0.05, 0.05, 0.07, 1.0)�?
+        // 统计"既不�?clear color 也不是纯�?的像素数量：真实 sprite 帧必须有�?
+        const uint8_t clearR = 13, clearG = 13, clearB = 18;   // 0.05/0.05/0.07 �?13/13/18
         size_t contentPixels = 0;
-        std::map<uint32_t, size_t> histogram;   // 颜色 → 像素数（诊断用）
+        std::map<uint32_t, size_t> histogram;   // 颜色 �?像素数（诊断用）
         for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
             const int r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
             const uint32_t key = (static_cast<uint32_t>(r) << 16) |
@@ -2394,7 +2394,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             const bool isBlack = r <= 2 && g <= 2 && b <= 2;
             if (!isClear && !isBlack) ++contentPixels;
         }
-        // 诊断：把出现最多的几种颜色写进失败信息，避免"0 像素"无从判断。
+        // 诊断：把出现最多的几种颜色写进失败信息，避�?0 像素"无从判断�?
         std::string histogramText;
         {
             std::vector<std::pair<size_t, uint32_t>> top;   // (count, color)
@@ -2408,13 +2408,13 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
                 histogramText += std::string(" #") + buf + "=" + std::to_string(top[i].first);
             }
         }
-        // 阈值取"确定但不为零"：清屏帧恒为 0，任何真实绘制都远大于此。
+        // 阈值取"确定但不为零"：清屏帧恒为 0，任何真实绘制都远大于此�?
         EXPECT_GT(contentPixels, static_cast<size_t>(1000))
             << "presentation frame carries no scene content (" << contentPixels
-            << " non-background pixels) — clear-only success is not acceptable (P1-H5). "
+            << " non-background pixels) �?clear-only success is not acceptable (P1-H5). "
             << "renderables=" << renderables << " top colors:" << histogramText;
 
-        // determinism：同一状态再读一次，内容像素数必须完全一致（非 flaky）。
+        // determinism：同一状态再读一次，内容像素数必须完全一致（�?flaky）�?
         std::vector<uint8_t> pixelsAgain;
         ASSERT_GT(host->ReadPresentationPixels(pixelsAgain), 0);
         EXPECT_EQ(pixelsAgain, pixels) << "presentation readback is not deterministic";
@@ -2425,19 +2425,19 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
     // ================================================================
     // HRC-3 P2：Atomic Frame Fetch / ABI v1.2（native contract 层）
     //
-    // 分层：本文件只证明 **native** 契约。
-    // managed mirror / viewport UI gate 属于后续层，不在此混合。
+    // 分层：本文件只证�?**native** 契约�?
+    // managed mirror / viewport UI gate 属于后续层，不在此混合�?
     // ================================================================
 
     TEST(EngineHostAbiTest, P2AbiVersionIncrementIsAdditiveOnly) {
-        // 版本演进：v1.2 加 P2 fetch op；v1.3 加 PICK；v1.4 reserved->entity_index；
-        // v1.5 加 SET_VIEWPORT_SIZE 并把容量常量拆成"默认/最大"；
-        // v1.6（M1-A）追加 RootedOpen 导出；
-        // v1.7（M1-E）追加 EditorSession_ReattachAsset 导出；
+        // 版本演进：v1.2 �?P2 fetch op；v1.3 �?PICK；v1.4 reserved->entity_index�?
+        // v1.5 �?SET_VIEWPORT_SIZE 并把容量常量拆成"默认/最�?�?
+        // v1.6（M1-A）追�?RootedOpen 导出�?
+        // v1.7（M1-E）追�?EditorSession_ReattachAsset 导出�?
         // v1.8（M1-F）追加测试专用故障注入钩子；
-        // v1.9（T-6-B）追加 EngineHost_PollEngineLogs 与自然对齐日志 POD；
-        // 均不新增 op、不改既有结构体与取值。始终 append-only。
-        EXPECT_EQ(ENGINE_HOST_ABI_VERSION, (1 << 16) | 20);
+        // v1.9（T-6-B）追�?EngineHost_PollEngineLogs 与自然对齐日�?POD�?
+        // 均不新增 op、不改既有结构体与取值。始�?append-only�?
+        EXPECT_EQ(ENGINE_HOST_ABI_VERSION, (1 << 16) | 28);
         EXPECT_EQ(ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 28);
         EXPECT_EQ(ENGINE_HOST_OP_PICK, 29);
         EXPECT_EQ(ENGINE_HOST_OP_SET_VIEWPORT_SIZE, 30);
@@ -2457,16 +2457,32 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         EXPECT_EQ(ENGINE_HOST_OP_PREVIEW_PREFAB_RECONCILIATION, 67);
         EXPECT_EQ(ENGINE_HOST_OP_APPLY_PREFAB_RECONCILIATION, 68);
         EXPECT_EQ(ENGINE_HOST_OP_RESOLVE_RECONCILIATION_CONFLICT, 69);
-        EXPECT_EQ(ENGINE_HOST_OP_COUNT,
-                  ENGINE_HOST_OP_RESOLVE_RECONCILIATION_CONFLICT + 1);
-        EXPECT_EQ(ENGINE_HOST_OP_COUNT, 70);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_COMPONENT_COUNT_BY_ID, 70);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_COMPONENT_TYPE_AT_BY_ID, 71);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_COMPONENT_PROPERTY_BY_ID, 72);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_COMPONENT_PROPERTY_BY_ID, 73);
+        EXPECT_EQ(ENGINE_HOST_OP_MOVE_ENTITY_SIBLING, 74);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_VIEWPORT_GRID, 76);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS, 77);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_VIEW_MODE, 78);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_VIEW_MODE, 79);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_DRAW_CALLS, 80);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_FLY_SPEED, 81);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_FLY_SPEED, 82);
+        EXPECT_EQ(ENGINE_HOST_OP_APPLY_SCENE_PROJECTION, 83);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA, 84);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE, 85);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_GAME_VIEW, 86);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_GAME_VIEW_FRAME, 87);
+        EXPECT_EQ(ENGINE_HOST_OP_COUNT, ENGINE_HOST_OP_GET_GAME_VIEW_FRAME + 1);
+        EXPECT_EQ(ENGINE_HOST_OP_COUNT, 88);
         // 既有 status 取值不变，新值是追加
         EXPECT_EQ(ENGINE_HOST_STATUS_EDIT_ACCEPTED, 10);
         EXPECT_EQ(ENGINE_HOST_STATUS_NO_NEW_FRAME, 11);
         EXPECT_EQ(ENGINE_HOST_STATUS_PICK_BUSY, 12);
-        // RuntimeResult 仍是 76B（ABI increment 不得改结构体）
+        // RuntimeResult 仍是 76B（ABI increment 不得改结构体�?
         EXPECT_EQ(sizeof(RuntimeResult), 76u);
-        // Slice E：容量按**最大尺寸**计算（默认尺寸仍是 800x600）。
+        // Slice E：容量按**最大尺�?*计算（默认尺寸仍�?800x600）�?
         EXPECT_EQ(ENGINE_HOST_FRAME_PACKET_HEADER_BYTES, 16);
         EXPECT_EQ(ENGINE_HOST_PRESENTATION_WIDTH, 800);
         EXPECT_EQ(ENGINE_HOST_PRESENTATION_HEIGHT, 600);
@@ -2474,9 +2490,9 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         EXPECT_EQ(ENGINE_HOST_PRESENTATION_MAX_HEIGHT, 1080);
         EXPECT_EQ(ENGINE_HOST_FRAME_PACKET_MAX_BYTES,
                   16 + ENGINE_HOST_PRESENTATION_MAX_WIDTH * ENGINE_HOST_PRESENTATION_MAX_HEIGHT * 4);
-        // `..._BYTES` 在 v1.5 起是**最大容量**的别名。
+        // `..._BYTES` �?v1.5 起是**最大容�?*的别名�?
         EXPECT_EQ(ENGINE_HOST_FRAME_PACKET_BYTES, ENGINE_HOST_FRAME_PACKET_MAX_BYTES);
-        // 单帧所需字节数随尺寸变化（默认尺寸仍是原来的 1,920,016）。
+        // 单帧所需字节数随尺寸变化（默认尺寸仍是原来的 1,920,016）�?
         EXPECT_EQ(ENGINE_HOST_FRAME_PACKET_BYTES_FOR(800, 600), 1920016);
     }
 
@@ -2495,8 +2511,8 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             EXPECT_EQ(bad.status, ENGINE_HOST_STATUS_INVALID_STATE);
         }
 
-        // -- 未开项目（因此还没有任何帧）：同样必须是明确的"没有新帧"，而不是失败，
-        //    而且一个字节都不能写。fetch 本身不是错误，只是此刻不存在可交出的新帧。
+        // -- 未开项目（因此还没有任何帧）：同样必须是明确�?没有新帧"，而不是失败，
+        //    而且一个字节都不能写。fetch 本身不是错误，只是此刻不存在可交出的新帧�?
         {
             std::vector<uint8_t> noFrame(ENGINE_HOST_FRAME_PACKET_BYTES, 0xCD);
             auto r = RuntimeResult{};
@@ -2551,8 +2567,8 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
                                                 0, nullptr, nullptr, nullptr,
                                                 packet.data(),
                                                 static_cast<int32_t>(packet.size()), &r);
-            // v1.5：Fetch 返回的是**该帧实际字节数**（header 里的尺寸），
-            // 而不是最大容量。调用方按最大容量分配、按返回字节数使用。
+            // v1.5：Fetch 返回的是**该帧实际字节�?*（header 里的尺寸），
+            // 而不是最大容量。调用方按最大容量分配、按返回字节数使用�?
             ASSERT_EQ(rc, ENGINE_HOST_FRAME_PACKET_BYTES_FOR(ENGINE_HOST_PRESENTATION_WIDTH,
                                                           ENGINE_HOST_PRESENTATION_HEIGHT));
             ASSERT_EQ(r.status, ENGINE_HOST_STATUS_SUCCESS);
@@ -2565,11 +2581,11 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             EXPECT_EQ(w, ENGINE_HOST_PRESENTATION_WIDTH);
             EXPECT_EQ(h, ENGINE_HOST_PRESENTATION_HEIGHT);
             EXPECT_GT(frameId, 0u) << "frame_id must correspond to a completed frame";
-            // 原子性：packet 的 frame_id 必须等于本次 runtime 记录的 frame_id
+            // 原子性：packet �?frame_id 必须等于本次 runtime 记录�?frame_id
             EXPECT_EQ(frameId, frameResult.frame_id);
             firstFrameId = frameId;
 
-            // 像素必须是真的 scene 内容（P1 已证明的 800x600 presentation FBO）
+            // 像素必须是真�?scene 内容（P1 已证明的 800x600 presentation FBO�?
             int32_t nonClear = 0;
             for (size_t i = ENGINE_HOST_FRAME_PACKET_HEADER_BYTES; i + 3 < packet.size(); i += 4) {
                 const int rr = packet[i], gg = packet[i + 1], bb = packet[i + 2];
@@ -2580,7 +2596,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             EXPECT_GT(nonClear, 0) << "frame packet must carry real rendered scene content";
         }
 
-        // -- 不再泵帧：明确"没有新帧"，不静默重发旧像素 --
+        // -- 不再泵帧：明�?没有新帧"，不静默重发旧像�?--
         {
             std::fill(packet.begin(), packet.end(), 0xCD);
             auto r = RuntimeResult{};
@@ -2605,8 +2621,8 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
                                                 0, nullptr, nullptr, nullptr,
                                                 packet.data(),
                                                 static_cast<int32_t>(packet.size()), &r);
-            // v1.5：Fetch 返回的是**该帧实际字节数**（header 里的尺寸），
-            // 而不是最大容量。调用方按最大容量分配、按返回字节数使用。
+            // v1.5：Fetch 返回的是**该帧实际字节�?*（header 里的尺寸），
+            // 而不是最大容量。调用方按最大容量分配、按返回字节数使用�?
             ASSERT_EQ(rc, ENGINE_HOST_FRAME_PACKET_BYTES_FOR(ENGINE_HOST_PRESENTATION_WIDTH,
                                                           ENGINE_HOST_PRESENTATION_HEIGHT));
             ASSERT_EQ(r.status, ENGINE_HOST_STATUS_SUCCESS);

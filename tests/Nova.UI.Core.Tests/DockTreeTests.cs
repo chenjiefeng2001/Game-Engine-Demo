@@ -6,13 +6,18 @@ namespace Nova.UI.Core.Tests;
 public sealed class DockTreeTests
 {
     private static readonly DockNodeId MainId = new("dock.main");
+    private static readonly DockNodeId RightSplitId = new("dock.split.right");
+    private static readonly DockNodeId CenterSplitId = new("dock.split.center");
     private static readonly DockNodeId LeftGroupId = new("dock.tabs.left");
     private static readonly DockNodeId SceneGroupId = new("dock.tabs.scene");
     private static readonly DockNodeId BottomGroupId = new("dock.tabs.bottom");
-    private static readonly PanelInstanceId Assets = new("editor.assets");
+    private static readonly DockNodeId RightGroupId = new("dock.tabs.right");
+    private static readonly PanelInstanceId Timeline = new("plugin.timeline.panel");
     private static readonly PanelInstanceId Missing = new("editor.missing");
 
-    // WM-01: default layout loads and validates without a revision concept.
+    // WM-01: the golden four-region layout loads and validates without a
+    // revision concept: Hierarchy 22 / Scene+Console 54 / Inspector 24 across,
+    // and Scene 76 / Console 24 down.
     [TestMethod]
     public void Wm01_default_tree_validates()
     {
@@ -20,23 +25,37 @@ public sealed class DockTreeTests
         var validation = tree.Validate();
 
         Assert.IsTrue(validation.IsValid, validation.Summary);
-        Assert.AreEqual(4, tree.EnumeratePanels().Count());
-        Assert.AreEqual(4, tree.EnumeratePanels().Distinct().Count());
+        Assert.AreEqual(5, tree.EnumeratePanels().Count());
+        Assert.AreEqual(5, tree.EnumeratePanels().Distinct().Count());
         Assert.AreEqual(64, tree.Digest.Length);
 
         var main = RequireSplit(tree.Root);
         Assert.AreEqual(MainId, main.Id);
         Assert.AreEqual(DockOrientation.Horizontal, main.Orientation);
-        Assert.AreEqual(0.28d, main.FirstWeight, 1e-9);
+        Assert.AreEqual(0.22d, main.FirstWeight, 1e-9);
+        Assert.AreEqual(0.78d, main.SecondWeight, 1e-9);
+        Assert.AreEqual(LeftGroupId, RequireGroup(main.First).Id);
+        AssertPanels(new[] { DockPanelIds.Hierarchy }, RequireGroup(main.First).Panels);
 
-        var center = RequireSplit(main.Second);
+        var right = RequireSplit(main.Second);
+        Assert.AreEqual(RightSplitId, right.Id);
+        Assert.AreEqual(DockOrientation.Horizontal, right.Orientation);
+        Assert.AreEqual(54d / 78d, right.FirstWeight, 1e-9);
+
+        var center = RequireSplit(right.First);
+        Assert.AreEqual(CenterSplitId, center.Id);
         Assert.AreEqual(DockOrientation.Vertical, center.Orientation);
-        Assert.AreEqual(0.75d, center.FirstWeight, 1e-9);
+        Assert.AreEqual(0.76d, center.FirstWeight, 1e-9);
+        Assert.AreEqual(0.24d, center.SecondWeight, 1e-9);
         AssertPanels(new[] { DockPanelIds.Scene }, RequireGroup(center.First).Panels);
         AssertPanels(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             RequireGroup(center.Second).Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, RequireGroup(center.Second).ActivePanel);
+        Assert.AreEqual(DockPanelIds.Console, RequireGroup(center.Second).ActivePanel);
+
+        var inspector = RequireGroup(right.Second);
+        Assert.AreEqual(RightGroupId, inspector.Id);
+        AssertPanels(new[] { DockPanelIds.Inspector }, inspector.Panels);
 
         Assert.AreEqual(tree.Digest, DockTree.CreateDefault().Digest);
         Assert.AreEqual(tree.Digest, DockTree.ComputeDigest(tree.Root));
@@ -254,7 +273,7 @@ public sealed class DockTreeTests
 
         var rightRoot = RequireSplit(rightTree.Root);
         Assert.AreEqual(MainId, rightRoot.Id);
-        Assert.IsInstanceOfType(rightRoot.Second, typeof(DockTabGroupNode));
+        Assert.AreEqual(RightSplitId, RequireSplit(rightRoot.Second).Id);
         var rightEdge = RequireSplit(rightRoot.First);
         Assert.AreEqual(new DockNodeId("dock.split.1"), rightEdge.Id);
         Assert.AreEqual(DockOrientation.Horizontal, rightEdge.Orientation);
@@ -285,7 +304,7 @@ public sealed class DockTreeTests
             new DockTarget.Edge(LeftGroupId, DockEdge.Right));
         Assert.IsTrue(repeat.Success, repeat.Diagnostic);
         Assert.AreEqual(rightTree.Digest, repeat.Tree!.Digest);
-        Assert.AreEqual(4, right.EnumeratePanels().Count());
+        Assert.AreEqual(5, right.EnumeratePanels().Count());
         Assert.AreEqual(SceneGroupId, right.FindGroup(SceneGroupId)!.Id);
     }
 
@@ -373,22 +392,22 @@ public sealed class DockTreeTests
     {
         var tree = DockTree.CreateDefault();
 
-        var first = tree.ActivateTab(BottomGroupId, DockPanelIds.Console);
+        var first = tree.ActivateTab(BottomGroupId, DockPanelIds.Assets);
         Assert.IsTrue(first.Success, first.Diagnostic);
         Assert.IsTrue(first.Tree!.Validate().IsValid);
         Assert.AreEqual(
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             first.Tree.FindGroup(BottomGroupId)!.ActivePanel);
 
         var digest = first.Tree.Digest;
         AssertFailure(
-            first.Tree.ActivateTab(BottomGroupId, DockPanelIds.Console),
+            first.Tree.ActivateTab(BottomGroupId, DockPanelIds.Assets),
             DockError.AlreadyInState,
             first.Tree,
             "repeat activation");
         Assert.AreEqual(digest, first.Tree.Digest);
         Assert.AreEqual(
-            DockPanelIds.Inspector,
+            DockPanelIds.Console,
             tree.FindGroup(BottomGroupId)!.ActivePanel);
     }
 
@@ -445,12 +464,14 @@ public sealed class DockTreeTests
             tree,
             "resize with an invalid weight");
         AssertFailure(
-            tree.AddPanel(DockPanelIds.Console, new DockTarget.Center(BottomGroupId)),
+            tree.AddPanel(DockPanelIds.Assets, new DockTarget.Center(BottomGroupId)),
             DockError.DuplicatePanel,
             tree,
             "add an existing panel instance");
         AssertFailure(
-            tree.AddPanel(Assets, new DockTarget.Invalid("not droppable")),
+            tree.AddPanel(
+                new PanelInstanceId("plugin.orphan"),
+                new DockTarget.Invalid("not droppable")),
             DockError.InvalidTarget,
             tree,
             "add with an invalid target");
@@ -474,13 +495,13 @@ public sealed class DockTreeTests
         var tree = DockTree.CreateDefault();
         var digest = tree.Digest;
 
-        var added = tree.AddPanel(Assets, new DockTarget.Center(BottomGroupId));
+        var added = tree.AddPanel(Timeline, new DockTarget.Center(BottomGroupId));
         Assert.IsTrue(added.Success, added.Diagnostic);
 
         Assert.AreEqual(digest, tree.Digest);
-        Assert.AreEqual(4, tree.EnumeratePanels().Count());
+        Assert.AreEqual(5, tree.EnumeratePanels().Count());
         Assert.AreNotEqual(digest, added.Tree!.Digest);
-        Assert.AreEqual(5, added.Tree.EnumeratePanels().Count());
+        Assert.AreEqual(6, added.Tree.EnumeratePanels().Count());
     }
 
     [TestMethod]
@@ -489,23 +510,23 @@ public sealed class DockTreeTests
         var tree = DockTree.CreateDefault();
         var before = tree.Digest;
 
-        var appended = tree.AddPanel(Assets, new DockTarget.Center(BottomGroupId));
+        var appended = tree.AddPanel(Timeline, new DockTarget.Center(BottomGroupId));
         Assert.IsTrue(appended.Success, appended.Diagnostic);
         var appendedTree = appended.Tree!;
         Assert.IsTrue(appendedTree.Validate().IsValid);
         var bottom = appendedTree.FindGroup(BottomGroupId)!;
         AssertPanels(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console, Assets },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets, Timeline },
             bottom.Panels);
-        Assert.AreEqual(Assets, bottom.ActivePanel);
-        Assert.AreEqual(5, appendedTree.EnumeratePanels().Count());
+        Assert.AreEqual(Timeline, bottom.ActivePanel);
+        Assert.AreEqual(6, appendedTree.EnumeratePanels().Count());
         Assert.AreEqual(before, tree.Digest);
         Assert.AreNotEqual(before, appendedTree.Digest);
 
-        var inserted = tree.AddPanel(Assets, new DockTarget.Center(BottomGroupId, 1));
+        var inserted = tree.AddPanel(Timeline, new DockTarget.Center(BottomGroupId, 1));
         Assert.IsTrue(inserted.Success, inserted.Diagnostic);
         AssertPanels(
-            new[] { DockPanelIds.Inspector, Assets, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, Timeline, DockPanelIds.Assets },
             inserted.Tree!.FindGroup(BottomGroupId)!.Panels);
 
         AssertFailure(
@@ -514,7 +535,7 @@ public sealed class DockTreeTests
             tree,
             "add an empty panel id");
         AssertFailure(
-            tree.AddPanel(Assets, new DockTarget.Center(new DockNodeId("dock.tabs.missing"))),
+            tree.AddPanel(Timeline, new DockTarget.Center(new DockNodeId("dock.tabs.missing"))),
             DockError.TargetGone,
             tree,
             "add to a missing group");
@@ -525,11 +546,11 @@ public sealed class DockTreeTests
     {
         var tree = DockTree.Create(Group("dock.root", DockPanelIds.Hierarchy));
 
-        var result = tree.AddPanel(Assets, new DockTarget.Edge(new DockNodeId("dock.root"), DockEdge.Top));
+        var result = tree.AddPanel(Timeline, new DockTarget.Edge(new DockNodeId("dock.root"), DockEdge.Top));
         Assert.IsTrue(result.Success, result.Diagnostic);
         var root = RequireSplit(result.Tree!.Root);
         Assert.AreEqual(DockOrientation.Vertical, root.Orientation);
-        AssertPanels(new[] { Assets }, RequireGroup(root.First).Panels);
+        AssertPanels(new[] { Timeline }, RequireGroup(root.First).Panels);
         AssertPanels(new[] { DockPanelIds.Hierarchy }, RequireGroup(root.Second).Panels);
         Assert.IsTrue(result.Tree.Validate().IsValid);
     }
@@ -547,15 +568,15 @@ public sealed class DockTreeTests
         AssertPanels(new[] { DockPanelIds.Hierarchy, DockPanelIds.Console }, left.Panels);
         Assert.AreEqual(DockPanelIds.Console, left.ActivePanel);
         var bottom = acrossTree.FindGroup(BottomGroupId)!;
-        AssertPanels(new[] { DockPanelIds.Inspector }, bottom.Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
-        Assert.AreEqual(4, acrossTree.EnumeratePanels().Count());
+        AssertPanels(new[] { DockPanelIds.Assets }, bottom.Panels);
+        Assert.AreEqual(DockPanelIds.Assets, bottom.ActivePanel);
+        Assert.AreEqual(5, acrossTree.EnumeratePanels().Count());
 
-        var within = tree.MovePanel(DockPanelIds.Inspector, new DockTarget.Center(BottomGroupId, 1));
+        var within = tree.MovePanel(DockPanelIds.Assets, new DockTarget.Center(BottomGroupId, 0));
         Assert.IsTrue(within.Success, within.Diagnostic);
         var reordered = within.Tree!.FindGroup(BottomGroupId)!;
-        AssertPanels(new[] { DockPanelIds.Console, DockPanelIds.Inspector }, reordered.Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, reordered.ActivePanel);
+        AssertPanels(new[] { DockPanelIds.Assets, DockPanelIds.Console }, reordered.Panels);
+        Assert.AreEqual(DockPanelIds.Assets, reordered.ActivePanel);
     }
 
     [TestMethod]
@@ -564,21 +585,22 @@ public sealed class DockTreeTests
         var tree = DockTree.CreateDefault();
 
         var result = tree.MovePanel(
-            DockPanelIds.Inspector,
+            DockPanelIds.Assets,
             new DockTarget.Edge(BottomGroupId, DockEdge.Right));
         Assert.IsTrue(result.Success, result.Diagnostic);
         var moved = result.Tree!;
         Assert.IsTrue(moved.Validate().IsValid);
 
         var main = RequireSplit(moved.Root);
-        var center = RequireSplit(main.Second);
+        var right = RequireSplit(main.Second);
+        var center = RequireSplit(right.First);
         var split = RequireSplit(center.Second);
         Assert.AreEqual(DockOrientation.Horizontal, split.Orientation);
         var survivor = RequireGroup(split.First);
         Assert.AreEqual(BottomGroupId, survivor.Id);
         AssertPanels(new[] { DockPanelIds.Console }, survivor.Panels);
         Assert.AreEqual(DockPanelIds.Console, survivor.ActivePanel);
-        AssertPanels(new[] { DockPanelIds.Inspector }, RequireGroup(split.Second).Panels);
+        AssertPanels(new[] { DockPanelIds.Assets }, RequireGroup(split.Second).Panels);
     }
 
     [TestMethod]
@@ -586,16 +608,16 @@ public sealed class DockTreeTests
     {
         var tree = DockTree.CreateDefault();
 
-        var result = tree.ReorderTab(DockPanelIds.Console, BottomGroupId, 0);
+        var result = tree.ReorderTab(DockPanelIds.Assets, BottomGroupId, 0);
         Assert.IsTrue(result.Success, result.Diagnostic);
         var reordered = result.Tree!;
         Assert.IsTrue(reordered.Validate().IsValid);
         var bottom = reordered.FindGroup(BottomGroupId)!;
-        AssertPanels(new[] { DockPanelIds.Console, DockPanelIds.Inspector }, bottom.Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
+        AssertPanels(new[] { DockPanelIds.Assets, DockPanelIds.Console }, bottom.Panels);
+        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
 
         AssertFailure(
-            reordered.ReorderTab(DockPanelIds.Console, BottomGroupId, 0),
+            reordered.ReorderTab(DockPanelIds.Assets, BottomGroupId, 0),
             DockError.AlreadyInState,
             reordered,
             "repeat reorder");
@@ -605,7 +627,7 @@ public sealed class DockTreeTests
             reordered,
             "reorder a panel outside the group");
         AssertFailure(
-            reordered.ReorderTab(DockPanelIds.Console, new DockNodeId("dock.tabs.missing"), 0),
+            reordered.ReorderTab(DockPanelIds.Assets, new DockNodeId("dock.tabs.missing"), 0),
             DockError.TargetGone,
             reordered,
             "reorder in a missing group");
@@ -624,16 +646,19 @@ public sealed class DockTreeTests
 
         var bottom = merged.FindGroup(BottomGroupId)!;
         AssertPanels(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console, DockPanelIds.Scene },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets, DockPanelIds.Scene },
             bottom.Panels);
-        Assert.AreEqual(DockPanelIds.Inspector, bottom.ActivePanel);
+        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
         Assert.IsNull(merged.FindGroup(SceneGroupId));
-        Assert.AreEqual(4, merged.EnumeratePanels().Count());
-        Assert.AreEqual(4, merged.EnumeratePanels().Distinct().Count());
+        Assert.AreEqual(5, merged.EnumeratePanels().Count());
+        Assert.AreEqual(5, merged.EnumeratePanels().Distinct().Count());
 
         var main = RequireSplit(merged.Root);
         Assert.AreEqual(LeftGroupId, RequireGroup(main.First).Id);
-        Assert.AreEqual(BottomGroupId, RequireGroup(main.Second).Id);
+        var right = RequireSplit(main.Second);
+        Assert.AreEqual(RightSplitId, right.Id);
+        Assert.AreEqual(BottomGroupId, RequireGroup(right.First).Id);
+        Assert.AreEqual(RightGroupId, RequireGroup(right.Second).Id);
         Assert.AreEqual(before, tree.Digest);
         Assert.AreNotEqual(before, merged.Digest);
 
@@ -695,11 +720,14 @@ public sealed class DockTreeTests
         Assert.IsTrue(removed.Validate().IsValid);
 
         Assert.IsNull(removed.FindGroup(SceneGroupId));
-        Assert.AreEqual(3, removed.EnumeratePanels().Count());
+        Assert.AreEqual(4, removed.EnumeratePanels().Count());
         var main = RequireSplit(removed.Root);
         Assert.AreEqual(LeftGroupId, RequireGroup(main.First).Id);
-        Assert.AreEqual(BottomGroupId, RequireGroup(main.Second).Id);
-        Assert.AreEqual(DockPanelIds.Inspector, RequireGroup(main.Second).ActivePanel);
+        var right = RequireSplit(main.Second);
+        var bottom = RequireGroup(right.First);
+        Assert.AreEqual(BottomGroupId, bottom.Id);
+        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
+        AssertPanels(new[] { DockPanelIds.Inspector }, RequireGroup(right.Second).Panels);
 
         AssertFailure(
             removed.RemovePanel(DockPanelIds.Scene),

@@ -28,8 +28,8 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(1, harness.Coordinator.HostCount);
         Assert.IsTrue(harness.MainHost.IsVisible);
         Assert.IsTrue(harness.MainHost.IsHealthy);
-        Assert.AreEqual(4, harness.Views.CallCount);
-        Assert.AreEqual(4, harness.Registry.Count);
+        Assert.AreEqual(5, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
         Assert.IsNotNull(harness.MainHost.FindNode(MainSplit));
 
         var token = GetToken(harness.MainHost);
@@ -53,8 +53,8 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(1, result.Workspace.FloatingRoots.Count);
         Assert.AreEqual(Float1, result.Workspace.FloatingRoots[0].Id);
         Assert.AreEqual(FloatBounds, result.Workspace.FloatingRoots[0].Bounds);
-        Assert.AreEqual(4, harness.Views.CallCount);
-        Assert.AreEqual(4, harness.Registry.Count);
+        Assert.AreEqual(5, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
 
         var sceneAfter = RequireRegistration(harness.Registry, DockPanelIds.Scene);
         Assert.AreSame(sceneBefore.Host, sceneAfter.Host);
@@ -94,7 +94,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsNull(harness.Coordinator.FindHost(DockRootHostId.ForFloat(Float1)));
         Assert.IsFalse(floatHost.IsVisible);
         Assert.IsNull(floatHost.Current);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         var sceneAfter = RequireRegistration(harness.Registry, DockPanelIds.Scene);
         Assert.AreSame(scene.Host, sceneAfter.Host);
@@ -137,7 +137,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsFalse(sourceHost.IsVisible);
         Assert.IsNull(sourceHost.Current);
         Assert.IsTrue(targetHost.IsHealthy);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
         Assert.AreSame(
             scene.Host,
@@ -162,7 +162,7 @@ public sealed class DockWorkspaceCoordinatorTests
         var result = harness.Coordinator.ActivateTab(
             DockRootHostId.Main,
             BottomGroup,
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             mainToken);
 
         Assert.IsTrue(result.Success, result.Diagnostic);
@@ -174,7 +174,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(floatToken, GetToken(floatHost));
         Assert.AreSame(floatNode, floatHost.FindNode(Float1Group));
         Assert.AreSame(scene.View, floatHost.FindPanel(DockPanelIds.Scene));
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
     }
 
@@ -211,7 +211,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(1, fake!.PrepareCount);
         Assert.AreEqual(0, fake.ApplyCount);
         Assert.AreEqual(1, fake.DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(tokenBefore, GetToken(harness.MainHost));
         Assert.IsTrue(harness.MainHost.IsVisible);
         Assert.IsTrue(harness.MainHost.IsHealthy);
@@ -282,8 +282,8 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreSame(
             scene.Host,
             RequireRegistration(harness.Registry, DockPanelIds.Scene).Host);
-        Assert.AreEqual(4, harness.Registry.Count);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         var explicitMerge = harness.Coordinator.MergeFloatRoot(
             Float1,
@@ -342,8 +342,8 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(1, refused.Workspace.FloatingRoots.Count);
         Assert.AreEqual(2, harness.Coordinator.HostCount);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
-        Assert.AreEqual(4, harness.Registry.Count);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         main.ShowResult = null;
         var retried = harness.Coordinator.Retry(DockRootHostId.Main);
@@ -363,7 +363,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreSame(
             scene.Host,
             FindTabItem(harness.MainHost, LeftGroup, DockPanelIds.Scene).Content);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]
@@ -381,7 +381,7 @@ public sealed class DockWorkspaceCoordinatorTests
             Assert.AreEqual(0, harness.Coordinator.Workspace.Revision);
             Assert.AreEqual(0, harness.Coordinator.Workspace.FloatingRoots.Count);
             Assert.AreEqual(1, harness.Coordinator.HostCount);
-            Assert.AreEqual(4, harness.Views.CallCount);
+            Assert.AreEqual(5, harness.Views.CallCount);
         }
 
         FakeRootHost? invalid = null;
@@ -462,7 +462,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreSame(
             scene.Host,
             FindTabItem(harness.MainHost, LeftGroup, DockPanelIds.Scene).Content);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]
@@ -540,7 +540,7 @@ public sealed class DockWorkspaceCoordinatorTests
             harness.Coordinator.Workspace.FloatingRoots[0].Root.EnumeratePanels().ToArray());
         Assert.AreEqual(1, ((FakePanelView)scene.View!).DisposeCount);
         Assert.AreEqual(0, ((FakePanelView)inspector.View!).DisposeCount);
-        Assert.AreEqual(3, harness.Registry.Count);
+        Assert.AreEqual(4, harness.Registry.Count);
         Assert.IsTrue(floatHost.IsHealthy);
         Assert.AreEqual(mainToken, GetToken(harness.MainHost));
 
@@ -552,8 +552,8 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsNull(harness.Coordinator.FindHost(DockRootHostId.ForFloat(Float1)));
         Assert.IsFalse(floatHost.IsVisible);
         Assert.AreEqual(1, ((FakePanelView)inspector.View!).DisposeCount);
-        Assert.AreEqual(2, harness.Registry.Count);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(3, harness.Registry.Count);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(mainToken, GetToken(harness.MainHost));
     }
 
@@ -566,14 +566,15 @@ public sealed class DockWorkspaceCoordinatorTests
                      DockPanelIds.Scene,
                      DockPanelIds.Inspector,
                      DockPanelIds.Console,
+                     DockPanelIds.Assets,
                  })
         {
             Assert.IsTrue(harness.Coordinator.FloatPanel(panel, FloatBounds).Success);
         }
 
         Assert.AreEqual(1, harness.Coordinator.Workspace.MainRoot.EnumeratePanels().Count());
-        Assert.AreEqual(3, harness.Coordinator.Workspace.FloatingRoots.Count);
-        Assert.AreEqual(4, harness.Coordinator.HostCount);
+        Assert.AreEqual(4, harness.Coordinator.Workspace.FloatingRoots.Count);
+        Assert.AreEqual(5, harness.Coordinator.HostCount);
         var workspace = harness.Coordinator.Workspace;
         var mainToken = GetToken(harness.MainHost);
         var floatTokens = new List<DockApplyToken>();
@@ -591,7 +592,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(DockWorkspaceError.WouldEmptyMainRoot, closed.ModelError);
         Assert.AreSame(workspace, harness.Coordinator.Workspace);
         Assert.AreEqual(mainToken, GetToken(harness.MainHost));
-        Assert.AreEqual(4, harness.Registry.Count);
+        Assert.AreEqual(5, harness.Registry.Count);
 
         var floated = harness.Coordinator.MovePanel(
             DockPanelIds.Hierarchy,
@@ -601,9 +602,9 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsFalse(floated.ModelCommitted);
         Assert.AreEqual(DockWorkspaceError.WouldEmptyMainRoot, floated.ModelError);
         Assert.AreSame(workspace, harness.Coordinator.Workspace);
-        Assert.AreEqual(3, harness.Coordinator.Workspace.FloatingRoots.Count);
-        Assert.AreEqual(4, harness.Coordinator.HostCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(4, harness.Coordinator.Workspace.FloatingRoots.Count);
+        Assert.AreEqual(5, harness.Coordinator.HostCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(mainToken, GetToken(harness.MainHost));
         for (var index = 0; index < workspace.FloatingRoots.Count; index++)
         {
@@ -647,7 +648,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreSame(mainNode, harness.MainHost.FindNode(MainSplit));
         Assert.AreSame(floatNode, floatHost.FindNode(Float1Group));
         Assert.AreSame(scene.View, floatHost.FindPanel(DockPanelIds.Scene));
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.IsTrue(floatHost.IsVisible);
 
         var invalid = harness.Coordinator.UpdateFloatBounds(
@@ -746,7 +747,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreSame(float2Node, float2Host.FindNode(Float2Group));
         Assert.AreEqual(degradedRevision, harness.Coordinator.Workspace.Revision);
         Assert.AreEqual(degradedDigest, harness.Coordinator.Workspace.Digest);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]
@@ -787,7 +788,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsFalse(fake.IsHealthy);
         Assert.AreSame(fake, harness.Coordinator.FindHost(floatHostId));
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         fake.RetryResult = null;
         var recovered = harness.Coordinator.Retry(floatHostId);
@@ -797,7 +798,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsTrue(fake.IsVisible);
         Assert.AreEqual(floatHostId, GetToken(fake).HostId);
         Assert.AreEqual(1, harness.Coordinator.Workspace.Revision);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]
@@ -865,7 +866,7 @@ public sealed class DockWorkspaceCoordinatorTests
         var accepted = harness.Coordinator.ActivateTab(
             DockRootHostId.Main,
             BottomGroup,
-            DockPanelIds.Console,
+            DockPanelIds.Assets,
             mainToken);
 
         Assert.IsTrue(accepted.Success, accepted.Diagnostic);
@@ -894,7 +895,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsFalse(floatHost.IsVisible);
         Assert.IsFalse(harness.MainHost.IsHealthy);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         mainFailure.AlwaysFail = false;
         var retried = harness.Coordinator.Retry(DockRootHostId.Main);
@@ -906,7 +907,7 @@ public sealed class DockWorkspaceCoordinatorTests
             scene.Host,
             FindTabItem(harness.MainHost, LeftGroup, DockPanelIds.Scene).Content);
         Assert.AreEqual(2, harness.Coordinator.Workspace.Revision);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]
@@ -979,8 +980,8 @@ public sealed class DockWorkspaceCoordinatorTests
         });
         using var harness = CreateHarness(views);
 
-        Assert.AreEqual(4, views.CallCount);
-        Assert.AreEqual(4, harness.Registry.Count);
+        Assert.AreEqual(5, views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
         Assert.IsTrue(harness.Registry.TryGet(DockPanelIds.Console, out var failed));
         Assert.IsTrue(failed.Failed);
         Assert.IsNotNull(harness.MainHost.Current);
@@ -995,8 +996,8 @@ public sealed class DockWorkspaceCoordinatorTests
         var retried = harness.Coordinator.Retry(DockRootHostId.Main);
 
         Assert.IsTrue(retried.Success, retried.Diagnostic);
-        Assert.AreEqual(5, views.CallCount);
-        Assert.AreEqual(4, harness.Registry.Count);
+        Assert.AreEqual(6, views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
         Assert.IsTrue(harness.Registry.TryGet(DockPanelIds.Console, out var recovered));
         Assert.IsFalse(recovered.Failed);
         Assert.IsNotNull(recovered.View);
@@ -1013,7 +1014,7 @@ public sealed class DockWorkspaceCoordinatorTests
         var repeated = harness.Coordinator.Retry(DockRootHostId.Main);
 
         Assert.IsTrue(repeated.Success);
-        Assert.AreEqual(5, views.CallCount);
+        Assert.AreEqual(6, views.CallCount);
         Assert.AreEqual(retriedToken, GetToken(harness.MainHost));
     }
 
@@ -1044,7 +1045,7 @@ public sealed class DockWorkspaceCoordinatorTests
             Assert.AreEqual(0, harness.Coordinator.Workspace.FloatingRoots.Count);
             Assert.AreEqual(1, fake!.CloseCount);
             Assert.AreEqual(1, fake.DisposeCount);
-            Assert.AreEqual(3, harness.Registry.Count);
+            Assert.AreEqual(4, harness.Registry.Count);
             Assert.AreEqual(1, ((FakePanelView)scene.View!).DisposeCount);
         }
 
@@ -1065,7 +1066,7 @@ public sealed class DockWorkspaceCoordinatorTests
             StringAssert.Contains(
                 harness.Registry.LastDiagnostic ?? string.Empty,
                 "editor.console");
-            Assert.AreEqual(3, harness.Registry.Count);
+            Assert.AreEqual(4, harness.Registry.Count);
             Assert.AreEqual(1, ((FakePanelView)console.View!).DisposeCount);
             Assert.AreEqual(0, ((FakePanelView)inspector.View!).DisposeCount);
             Assert.IsTrue(harness.MainHost.IsHealthy);
@@ -1078,7 +1079,7 @@ public sealed class DockWorkspaceCoordinatorTests
         using var harness = CreateHarness();
         var console = RequireRegistration(harness.Registry, DockPanelIds.Console);
         var view = (FakePanelView)console.View!;
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         var hidden = harness.Coordinator.HidePanel(DockPanelIds.Console);
 
@@ -1086,23 +1087,23 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsTrue(hidden.ModelCommitted);
         var group = harness.Coordinator.Workspace.MainRoot.FindGroup(BottomGroup)!;
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector },
+            new[] { DockPanelIds.Assets },
             group.VisiblePanels.ToArray());
         CollectionAssert.AreEqual(
             new[] { DockPanelIds.Console },
             group.HiddenPanels.ToArray());
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             group.Panels.ToArray());
-        Assert.AreEqual(DockPanelIds.Inspector, group.ActivePanel);
-        Assert.AreEqual(3, harness.Registry.Count);
+        Assert.AreEqual(DockPanelIds.Assets, group.ActivePanel);
+        Assert.AreEqual(4, harness.Registry.Count);
         Assert.IsFalse(harness.Registry.TryGet(DockPanelIds.Console, out _));
         Assert.IsNull(harness.MainHost.FindPanel(DockPanelIds.Console));
         Assert.AreEqual(
             1,
             ((TabControl)harness.MainHost.FindNode(BottomGroup)!).Items.Count);
         Assert.AreEqual(1, view.DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.IsTrue(harness.MainHost.IsHealthy);
 
         var repeated = harness.Coordinator.HidePanel(DockPanelIds.Console);
@@ -1116,11 +1117,11 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsTrue(shown.Success, shown.Diagnostic);
         group = harness.Coordinator.Workspace.MainRoot.FindGroup(BottomGroup)!;
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             group.VisiblePanels.ToArray());
         Assert.AreEqual(0, group.HiddenPanels.Count);
-        Assert.AreEqual(DockPanelIds.Inspector, group.ActivePanel);
-        Assert.AreEqual(5, harness.Views.CallCount);
+        Assert.AreEqual(DockPanelIds.Assets, group.ActivePanel);
+        Assert.AreEqual(6, harness.Views.CallCount);
         var recreated = RequireRegistration(harness.Registry, DockPanelIds.Console);
         Assert.AreNotSame(view, recreated.View);
         Assert.AreEqual(0, ((FakePanelView)recreated.View!).DisposeCount);
@@ -1151,11 +1152,11 @@ public sealed class DockWorkspaceCoordinatorTests
             harness.Coordinator.Workspace.EnumeratePanels().Contains(DockPanelIds.Console));
         var group = harness.Coordinator.Workspace.MainRoot.FindGroup(BottomGroup)!;
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector },
+            new[] { DockPanelIds.Assets },
             group.Panels.ToArray());
-        Assert.AreEqual(3, harness.Registry.Count);
+        Assert.AreEqual(4, harness.Registry.Count);
         Assert.AreEqual(1, view.DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.IsTrue(harness.MainHost.IsHealthy);
     }
 
@@ -1172,7 +1173,7 @@ public sealed class DockWorkspaceCoordinatorTests
             canCreate: instance => instance != UnknownPanel);
         using var harness = CreateHarness(views, workspace: workspace);
 
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
         var registration = RequireRegistration(harness.Registry, UnknownPanel);
         Assert.IsNull(registration.View);
         Assert.IsTrue(registration.Unresolved);
@@ -1187,7 +1188,7 @@ public sealed class DockWorkspaceCoordinatorTests
             harness.Coordinator.ActivateTab(
                 DockRootHostId.Main,
                 BottomGroup,
-                DockPanelIds.Inspector,
+                DockPanelIds.Assets,
                 GetToken(harness.MainHost)).Success);
         var activated = harness.Coordinator.ActivateTab(
             DockRootHostId.Main,
@@ -1196,18 +1197,18 @@ public sealed class DockWorkspaceCoordinatorTests
             GetToken(harness.MainHost));
         Assert.IsTrue(activated.Success, activated.Diagnostic);
         Assert.IsTrue(harness.MainHost.IsHealthy);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
 
         var retried = harness.Coordinator.Retry(DockRootHostId.Main);
         Assert.IsTrue(retried.Success, retried.Diagnostic);
         Assert.IsTrue(harness.MainHost.IsHealthy);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
         RequirePlaceholder(harness.MainHost, BottomGroup, UnknownPanel);
 
         var moved = harness.Coordinator.MovePanel(
             UnknownPanel, new DockTarget.Center(SceneGroup));
         Assert.IsTrue(moved.Success, moved.Diagnostic);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
         Assert.IsTrue(harness.MainHost.IsHealthy);
         var sceneGroup = harness.Coordinator.Workspace.MainRoot.FindGroup(SceneGroup)!;
         CollectionAssert.AreEqual(
@@ -1219,7 +1220,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsTrue(hidden.Success, hidden.Diagnostic);
         Assert.IsFalse(harness.Registry.TryGet(UnknownPanel, out _));
         Assert.IsTrue(harness.MainHost.IsHealthy);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
 
         var shown = harness.Coordinator.ShowPanel(UnknownPanel);
         Assert.IsTrue(shown.Success, shown.Diagnostic);
@@ -1228,14 +1229,14 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsNull(restored.View);
         Assert.AreNotSame(registration.Host, restored.Host);
         RequirePlaceholder(harness.MainHost, SceneGroup, UnknownPanel);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
 
         var closed = harness.Coordinator.ClosePanel(UnknownPanel);
         Assert.IsTrue(closed.Success, closed.Diagnostic);
         Assert.IsFalse(
             harness.Coordinator.Workspace.EnumeratePanels().Contains(UnknownPanel));
-        Assert.AreEqual(3, harness.Registry.Count);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, harness.Registry.Count);
+        Assert.AreEqual(4, views.CallCount);
         Assert.IsTrue(harness.MainHost.IsHealthy);
     }
 
@@ -1265,7 +1266,7 @@ public sealed class DockWorkspaceCoordinatorTests
 
         Assert.IsTrue(retry.Success, retry.Diagnostic);
         Assert.IsTrue(harness.MainHost.IsHealthy);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.IsNull(harness.MainHost.FindPanel(DockPanelIds.Console));
         Assert.AreEqual(
             1,
@@ -1292,7 +1293,7 @@ public sealed class DockWorkspaceCoordinatorTests
             1,
             ((TabControl)floatHost.FindNode(Float1Group)!).Items.Count);
         Assert.IsFalse(harness.Registry.TryGet(DockPanelIds.Console, out _));
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
 
         var redocked = harness.Coordinator.ReDockFloatRoot(Float1);
 
@@ -1315,7 +1316,7 @@ public sealed class DockWorkspaceCoordinatorTests
             scene.View,
             RequireRegistration(harness.Registry, DockPanelIds.Scene).View);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.IsTrue(harness.MainHost.IsHealthy);
     }
 
@@ -1331,7 +1332,7 @@ public sealed class DockWorkspaceCoordinatorTests
             instance => new FakePanelView($"View {instance}"),
             canCreate: instance => instance != UnknownPanel);
         using var harness = CreateHarness(views, workspace: workspace);
-        Assert.AreEqual(3, views.CallCount);
+        Assert.AreEqual(4, views.CallCount);
         Assert.IsTrue(RequireRegistration(harness.Registry, UnknownPanel).Unresolved);
 
         var reset = harness.Coordinator.RestoreDefault();
@@ -1344,14 +1345,15 @@ public sealed class DockWorkspaceCoordinatorTests
                 DockPanelIds.Scene,
                 DockPanelIds.Inspector,
                 DockPanelIds.Console,
+                DockPanelIds.Assets,
             },
             harness.Coordinator.Workspace.EnumeratePanels().ToArray());
         Assert.AreEqual(0, harness.Coordinator.Workspace.EnumerateHiddenPanels().Count());
         Assert.IsFalse(
             harness.Coordinator.Workspace.EnumeratePanels().Contains(UnknownPanel));
         Assert.IsFalse(harness.Registry.TryGet(UnknownPanel, out _));
-        Assert.AreEqual(4, harness.Registry.Count);
-        Assert.AreEqual(4, views.CallCount);
+        Assert.AreEqual(5, harness.Registry.Count);
+        Assert.AreEqual(5, views.CallCount);
         Assert.AreEqual(0, harness.Registry.ReleaseFailureCount);
         Assert.IsNotNull(harness.MainHost.FindPanel(DockPanelIds.Console));
         Assert.IsTrue(harness.MainHost.IsHealthy);
@@ -1378,7 +1380,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.AreEqual(
             1,
             ((TabControl)harness.MainHost.FindNode(BottomGroup)!).Items.Count);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.IsTrue(harness.MainHost.IsHealthy);
     }
 
@@ -1406,7 +1408,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsFalse(harness.Coordinator.CanUndoLayout, "the baseline is the oldest entry");
         Assert.IsTrue(harness.Coordinator.CanRedoLayout, "the undone change stays redoable");
         Assert.AreEqual(1, harness.Coordinator.HostCount, "the replayed floating host is gone");
-        Assert.AreEqual(4, harness.Views.CallCount, "the floated view was never released");
+        Assert.AreEqual(5, harness.Views.CallCount, "the floated view was never released");
         Assert.IsNotNull(harness.MainHost.FindPanel(DockPanelIds.Scene));
     }
 
@@ -1449,7 +1451,7 @@ public sealed class DockWorkspaceCoordinatorTests
         var activated = harness.Coordinator.ActivateTab(
             DockRootHostId.Main,
             BottomGroup,
-            DockPanelIds.Console);
+            DockPanelIds.Assets);
 
         Assert.IsTrue(activated.Success, activated.Diagnostic);
         Assert.AreEqual(1, activated.Workspace.Revision, "activation is a commit");
@@ -1599,7 +1601,7 @@ public sealed class DockWorkspaceCoordinatorTests
         Assert.IsTrue(
             undone.Workspace.EnumeratePanels().Contains(DockPanelIds.Console),
             "the closed panel's identity is back in its group");
-        Assert.AreEqual(5, harness.Views.CallCount, "the registry creates a fresh view");
+        Assert.AreEqual(6, harness.Views.CallCount, "the registry creates a fresh view");
         var restored = RequireRegistration(harness.Registry, DockPanelIds.Console);
         Assert.AreNotSame(closedView, restored.View, "a released view is never reused");
         Assert.AreEqual(0, ((FakePanelView)restored.View!).DisposeCount);

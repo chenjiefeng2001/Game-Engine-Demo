@@ -43,7 +43,7 @@ public sealed class DockFloatWindowLifecycleTests
         Assert.AreSame(scene.View, host.FindPanel(DockPanelIds.Scene));
         Assert.IsNotNull(host.FindNode(Float1Group));
         Assert.IsNull(harness.MainHost.FindPanel(DockPanelIds.Scene));
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
         Assert.AreNotEqual(mainToken, GetToken(harness.MainHost));
     }
@@ -68,7 +68,7 @@ public sealed class DockFloatWindowLifecycleTests
         var host = RequireFloatHost(harness, Float1);
         var scene = RequireRegistration(harness.Registry, DockPanelIds.Scene);
         Assert.AreSame(scene.View, host.FindPanel(DockPanelIds.Scene));
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
         var floatTabs = (TabControl)host.FindNode(Float1Group)!;
         var floatTab = floatTabs.Items.OfType<TabItem>().Single();
@@ -102,7 +102,7 @@ public sealed class DockFloatWindowLifecycleTests
         Assert.AreEqual(mainToken, GetToken(harness.MainHost));
         Assert.AreSame(node, host.FindNode(Float1Group));
         Assert.AreSame(view, host.FindPanel(DockPanelIds.Scene));
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]
@@ -127,7 +127,7 @@ public sealed class DockFloatWindowLifecycleTests
             scene.Host,
             RequireRegistration(harness.Registry, DockPanelIds.Scene).Host);
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         var bottom = harness.Coordinator.Workspace.MainRoot.FindGroup(
             new DockNodeId("dock.tabs.left"));
         CollectionAssert.AreEqual(
@@ -187,7 +187,7 @@ public sealed class DockFloatWindowLifecycleTests
         var host = RequireFloatHost(harness, Float1);
         Assert.IsFalse(host.IsHealthy);
         Assert.IsTrue(harness.Coordinator.HasDegradedHosts);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
         var scene = RequireRegistration(harness.Registry, DockPanelIds.Scene);
         var mainToken = GetToken(harness.MainHost);
 
@@ -203,7 +203,7 @@ public sealed class DockFloatWindowLifecycleTests
         Assert.AreEqual(mainToken, GetToken(harness.MainHost));
         Assert.AreSame(scene.View, host.FindPanel(DockPanelIds.Scene));
         Assert.AreEqual(0, ((FakePanelView)scene.View!).DisposeCount);
-        Assert.AreEqual(4, harness.Views.CallCount);
+        Assert.AreEqual(5, harness.Views.CallCount);
     }
 
     [TestMethod]

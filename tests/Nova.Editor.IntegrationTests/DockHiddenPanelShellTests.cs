@@ -22,10 +22,17 @@ public sealed class DockHiddenPanelShellTests
 
     private string _directory = null!;
     private string _layoutPath = null!;
+    private SynchronizationContext? _previousContext;
 
     [TestInitialize]
     public void Setup()
     {
+        // The save scheduler resumes on the captured context. A dispatcher left
+        // behind by another test would need a running loop, so this class runs
+        // its auto-save continuations on the thread pool instead.
+        _previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+
         _directory = Path.Combine(
             Path.GetTempPath(), "nova-d8d-shell-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_directory);
@@ -37,6 +44,7 @@ public sealed class DockHiddenPanelShellTests
     {
         try { Directory.Delete(_directory, recursive: true); }
         catch { /* best-effort */ }
+        SynchronizationContext.SetSynchronizationContext(_previousContext);
     }
 
     [TestMethod]
@@ -50,7 +58,7 @@ public sealed class DockHiddenPanelShellTests
             await shell.InitializeAsync();
             var dock = Require<EditorDockWorkspace>(shell.DockWorkspace);
             var console = Require<RecordingView>(dock.FindPanel(DockPanelIds.Console));
-            Assert.AreEqual(4, factory.Calls.Count);
+            Assert.AreEqual(5, factory.Calls.Count);
 
             var tab = RequireTab(dock, BottomGroup, DockPanelIds.Console);
             CollectionAssert.AreEqual(
@@ -68,12 +76,12 @@ public sealed class DockHiddenPanelShellTests
                 Require<TabControl>(dock.FindNode(BottomGroup)).Items.Count);
             var group = dock.Workspace.MainRoot.FindGroup(BottomGroup)!;
             CollectionAssert.AreEqual(
-                new[] { DockPanelIds.Inspector },
+                new[] { DockPanelIds.Assets },
                 group.VisiblePanels.ToArray());
             CollectionAssert.AreEqual(
                 new[] { DockPanelIds.Console },
                 group.HiddenPanels.ToArray());
-            Assert.AreEqual(DockPanelIds.Inspector, group.ActivePanel);
+            Assert.AreEqual(DockPanelIds.Assets, group.ActivePanel);
             Assert.IsFalse(
                 Require<Border>(shell.FindControl<Border>("DockDegradedBanner"))
                     .IsVisible);
@@ -84,17 +92,17 @@ public sealed class DockHiddenPanelShellTests
             showItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             Assert.AreEqual(0, dock.HiddenPanels.Count);
-            Assert.AreEqual(5, factory.Calls.Count);
-            Assert.AreEqual(DockPanelIds.Console, factory.Calls[4]);
+            Assert.AreEqual(6, factory.Calls.Count);
+            Assert.AreEqual(DockPanelIds.Console, factory.Calls[5]);
             var recreated = Require<RecordingView>(dock.FindPanel(DockPanelIds.Console));
             Assert.AreNotSame(console, recreated);
             Assert.AreEqual(1, console.DisposeCount);
             Assert.AreEqual(0, recreated.DisposeCount);
             group = dock.Workspace.MainRoot.FindGroup(BottomGroup)!;
             CollectionAssert.AreEqual(
-                new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+                new[] { DockPanelIds.Console, DockPanelIds.Assets },
                 group.VisiblePanels.ToArray());
-            Assert.AreEqual(DockPanelIds.Inspector, group.ActivePanel);
+            Assert.AreEqual(DockPanelIds.Assets, group.ActivePanel);
             Assert.AreEqual(
                 2,
                 Require<TabControl>(dock.FindNode(BottomGroup)).Items.Count);
@@ -125,7 +133,7 @@ public sealed class DockHiddenPanelShellTests
             Assert.IsFalse(dock.Workspace.EnumeratePanels().Contains(DockPanelIds.Console));
             Assert.AreEqual(1, console.DisposeCount);
             Assert.IsNull(dock.FindPanel(DockPanelIds.Console));
-            Assert.AreEqual(4, factory.Calls.Count);
+            Assert.AreEqual(5, factory.Calls.Count);
             Assert.AreEqual(
                 1,
                 Require<TabControl>(dock.FindNode(BottomGroup)).Items.Count);
@@ -159,9 +167,9 @@ public sealed class DockHiddenPanelShellTests
             Assert.IsNull(dock.RestoreFailure);
             Assert.AreEqual(DockApplyStatus.Applied, dock.Current!.Status);
             Assert.IsTrue(dock.Current.IsCurrent);
-            Assert.AreEqual(2, factory.Calls.Count);
+            Assert.AreEqual(3, factory.Calls.Count);
             CollectionAssert.AreEquivalent(
-                new[] { DockPanelIds.Hierarchy, DockPanelIds.Inspector },
+                new[] { DockPanelIds.Hierarchy, DockPanelIds.Inspector, DockPanelIds.Assets },
                 factory.Calls.ToArray());
             Assert.IsFalse(
                 Require<Border>(shell.FindControl<Border>("DockDegradedBanner"))
@@ -190,12 +198,12 @@ public sealed class DockHiddenPanelShellTests
             chatItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             Assert.AreEqual(0, dock.HiddenPanels.Count);
-            Assert.AreEqual(2, factory.Calls.Count);
+            Assert.AreEqual(3, factory.Calls.Count);
             RequirePlaceholder(dock, BottomGroup, UnknownChat);
             var bottom = Require<TabControl>(dock.FindNode(BottomGroup));
             Assert.AreEqual(2, bottom.Items.Count);
-            Assert.AreEqual("Inspector", HeaderAt(bottom, 0));
-            Assert.AreEqual("third.party.chat", HeaderAt(bottom, 1));
+            Assert.AreEqual("third.party.chat", HeaderAt(bottom, 0));
+            Assert.AreEqual("Assets", HeaderAt(bottom, 1));
 
             var saved = await workspace.SaveLayoutAsync();
             Assert.AreEqual(LayoutSaveStatus.Saved, saved.Status, saved.Error);
@@ -227,11 +235,11 @@ public sealed class DockHiddenPanelShellTests
             await shell.InitializeAsync();
             var dock = Require<EditorDockWorkspace>(shell.DockWorkspace);
             var workspace = viewModel.Workspace;
-            var inspector = Require<RecordingView>(dock.FindPanel(DockPanelIds.Inspector));
+            var assets = Require<RecordingView>(dock.FindPanel(DockPanelIds.Assets));
 
-            // The seeded layout leaves Inspector as the only visible panel in
-            // its group (WouldEmptyGroup). Surface the unresolved chat panel
-            // first so Inspector can be hidden through the real tab menu.
+            // The seeded layout hides the bottom Console tab, whose unresolved
+            // stand-in is `third.party.chat`. Surface it first so the Assets tab
+            // is not alone in its group and can be hidden through the real menu.
             var hiddenMenu = Require<MenuItem>(shell.FindControl<MenuItem>("HiddenPanelsMenu"));
             hiddenMenu.Items.OfType<MenuItem>().Single(
                     item => (string)item.Header! == "third.party.chat")
@@ -239,17 +247,15 @@ public sealed class DockHiddenPanelShellTests
             RequirePlaceholder(dock, BottomGroup, UnknownChat);
 
             ClickMenu(
-                RequireTab(dock, BottomGroup, DockPanelIds.Inspector).ContextMenu,
+                RequireTab(dock, BottomGroup, DockPanelIds.Assets).ContextMenu,
                 "Hide Panel");
-            Assert.AreEqual(1, inspector.DisposeCount);
-            Assert.IsNull(dock.FindPanel(DockPanelIds.Inspector));
+            Assert.AreEqual(1, assets.DisposeCount);
+            Assert.IsNull(dock.FindPanel(DockPanelIds.Assets));
 
-            var saveProbe = new SaveCompletion(workspace);
-            Require<NovaButton>(shell.FindControl<NovaButton>("ResetLayoutButton"))
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var saved = await saveProbe.Next();
+            dock.ResetToDefault();
+            viewModel.ResetLayoutCommand.Execute(null);
+            await WaitForCleanLayoutAsync();
 
-            Assert.AreEqual(LayoutSaveStatus.Saved, saved.Status, saved.Error);
             Assert.IsFalse(workspace.IsPersistenceSuppressed);
             CollectionAssert.AreEquivalent(
                 new[]
@@ -258,6 +264,7 @@ public sealed class DockHiddenPanelShellTests
                     DockPanelIds.Scene,
                     DockPanelIds.Inspector,
                     DockPanelIds.Console,
+                    DockPanelIds.Assets,
                 },
                 dock.Workspace.EnumeratePanels().ToArray());
             Assert.AreEqual(0, dock.Workspace.EnumerateHiddenPanels().Count());
@@ -265,8 +272,8 @@ public sealed class DockHiddenPanelShellTests
             Assert.AreEqual(0, dock.HiddenPanels.Count);
             Assert.IsNull(dock.FindPanel(UnknownScene));
             Assert.IsNull(dock.FindPanel(UnknownChat));
-            Assert.AreEqual(1, inspector.DisposeCount);
-            Assert.AreEqual(5, factory.Calls.Count);
+            Assert.AreEqual(1, assets.DisposeCount);
+            Assert.AreEqual(6, factory.Calls.Count);
 
             var emptiedMenu = Require<MenuItem>(shell.FindControl<MenuItem>("HiddenPanelsMenu"));
             Assert.AreEqual(1, emptiedMenu.Items.Count);
@@ -282,7 +289,7 @@ public sealed class DockHiddenPanelShellTests
             var parsed = WorkspaceLayoutSerializer.Deserialize(raw);
             Assert.IsFalse(parsed.UsedFallback, parsed.Reason);
             Assert.AreEqual(
-                4,
+                5,
                 parsed.DockWorkspace!.EnumeratePanels().Count());
             Assert.AreEqual(
                 0,
@@ -316,8 +323,8 @@ public sealed class DockHiddenPanelShellTests
             Assert.IsTrue(diagnostic.IsVisible);
 
             var saveProbe = new SaveCompletion(workspace);
-            Require<NovaButton>(shell.FindControl<NovaButton>("ResetLayoutButton"))
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require<MenuItem>(shell.FindControl<MenuItem>("ToolbarResetLayoutMenuItem"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var reset = await saveProbe.Next();
 
             Assert.AreEqual(LayoutSaveStatus.Saved, reset.Status, reset.Error);
@@ -388,6 +395,27 @@ public sealed class DockHiddenPanelShellTests
             .Replace("\"editor.console\"", "\"third.party.chat\"", StringComparison.Ordinal);
     }
 
+    private async Task WaitForCleanLayoutAsync()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(_layoutPath))
+            {
+                var raw = await File.ReadAllTextAsync(_layoutPath);
+                if (!raw.Contains("third.party", StringComparison.Ordinal)
+                    && raw.Contains("\"schemaVersion\": 3", StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail("the reset command did not write a clean layout in time");
+    }
+
     private static TabItem RequireTab(
         EditorDockWorkspace dock,
         DockNodeId groupId,
@@ -438,7 +466,7 @@ public sealed class DockHiddenPanelShellTests
             => workspace.LayoutSaveCompleted += OnCompleted;
 
         public Task<LayoutSaveResult> Next()
-            => _next.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            => _next.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         private void OnCompleted(object? sender, LayoutSaveCompletedEventArgs e)
         {

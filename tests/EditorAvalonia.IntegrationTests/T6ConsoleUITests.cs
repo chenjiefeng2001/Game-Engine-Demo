@@ -144,6 +144,10 @@ public sealed class T6ConsoleUITests
             UseShellExecute = false,
             WorkingDirectory = repo,
         };
+        // VP8-B：工作区偏好是独立持久文件，隔离到 scratch（这个 gate 有自己的
+        // 最小 launch helper，不走 ViewportUiHarness）。
+        psi.Environment["AVALONIA_VIEWPORT_WORKSPACE_PATH"] =
+            Path.Combine(scratch, "viewport_workspace.json");
         psi.ArgumentList.Add("--t6ui-host");
         psi.ArgumentList.Add(scratch);
         return Process.Start(psi)

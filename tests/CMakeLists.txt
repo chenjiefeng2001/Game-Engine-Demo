@@ -109,6 +109,7 @@ add_executable(test_content
     test_content/PrefabApplyCandidateTest.cpp
     test_content/PrefabApplyRecordTest.cpp
     test_content/PrefabReconciliationTest.cpp
+    test_content/EditorCameraExternalInputTest.cpp
     test_content/RigidBodySerializationTest.cpp
     test_content/ColliderSerializationTest.cpp
     test_content/ContentPipelineTest.cpp
@@ -171,6 +172,13 @@ add_executable(test_bridge
     test_bridge/test_mesh_runtime_host.cpp
     ../bridge/src/EditorSession.cpp
     test_bridge/test_scene_composition.cpp
+    test_bridge/test_scene_projection.cpp
+    test_bridge/test_viewport_retirement.cpp
+    test_bridge/test_viewport_camera_runtime_release.cpp
+    test_bridge/test_viewport_pick_lifecycle_release.cpp
+    test_bridge/test_viewport_hover.cpp
+    test_bridge/test_gizmo_depth.cpp
+    test_bridge/test_viewport_runtime_contract.cpp
     test_bridge/test_prefab_asset.cpp
     test_bridge/test_prefab_instance.cpp
 )
@@ -189,7 +197,7 @@ target_link_libraries(test_bridge PRIVATE EditorBridge EngineCore GTest::gtest_m
 # 包含 bridge 内部头。这**不改变 C ABI**，只是测试取证通道。
 target_include_directories(test_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bridge/src ${CMAKE_CURRENT_SOURCE_DIR}/../engine/include ${CMAKE_CURRENT_SOURCE_DIR}/../engine/src)
 add_test(NAME test_bridge COMMAND test_bridge)
-set_tests_properties(test_bridge PROPERTIES TIMEOUT 120)
+set_tests_properties(test_bridge PROPERTIES TIMEOUT 300)
 
 # ── HRC-3 D3：pick request/result transport contract（ABI v1.3）──
 # 刻意**独立成 target**，不并入 test_bridge：
@@ -239,8 +247,23 @@ target_link_libraries(test_pick PRIVATE EngineCore GTest::gtest_main)
 add_test(NAME test_pick COMMAND test_pick)
 # GL context 创建 + 双精灵渲染 + 逐像素 readback，比纯 CPU 测试慢
 set_tests_properties(test_pick PROPERTIES TIMEOUT 180)
-add_executable(test_hrc
-    test_hrc/test_hrc.cpp
+
+# UI-BATCH-1 gate: the whole GameHUD frame must reach the GPU as ONE
+# DrawElements. Native-only (OpenGLGraphicsFactory persistent context +
+# GameHUD + IPrimitiveBatch + IRenderContext::GetAndResetDrawCallCount),
+# so a regression that re-adds per-line Commit() fails with a count > 1.
+add_executable(test_ui_frame
+    test_ui_frame/HudBatchTest.cpp
+    test_ui_frame/UIGridTest.cpp
+    test_ui_frame/LayoutKernelTest.cpp
+    main.cpp
+)
+target_link_libraries(test_ui_frame PRIVATE ${COMMON_LIBS} glfw)
+target_include_directories(test_ui_frame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine/src)
+add_test(NAME test_ui_frame COMMAND test_ui_frame)
+set_tests_properties(test_ui_frame PROPERTIES TIMEOUT 180)
+
+add_executable(test_hrc    test_hrc/test_hrc.cpp
 )
 target_link_libraries(test_hrc PRIVATE EditorBridge GTest::gtest_main)
 add_test(NAME test_hrc COMMAND test_hrc)
@@ -330,6 +353,7 @@ add_test(NAME test_io COMMAND test_io)
 # OpenGLGraphicsFactory 的隐藏上下文与 OpenGLFramebuffer 的像素回读。
 add_executable(test_debugdraw
     test_debugdraw/test_debugdraw.cpp
+    test_debugdraw/ScreenGizmoGeometryTest.cpp
     main.cpp
 )
 target_link_libraries(test_debugdraw PRIVATE ${COMMON_LIBS} glfw)

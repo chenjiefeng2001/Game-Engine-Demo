@@ -122,11 +122,11 @@ public sealed class DockLayoutFaultMatrixTests
 
         var pointer = NewPointer();
         LayoutMain(dock);
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(490, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
         Assert.IsTrue(dock.IsDragging, "the real pointer opened a drag session");
         dock.Root.RaiseEvent(new PointerCaptureLostEventArgs(dock.Root, pointer));
-        Release(dock.Root, new Point(300, 615), pointer);
+        Release(dock.Root, new Point(300, 628), pointer);
 
         Assert.IsFalse(dock.IsDragging);
         Assert.AreEqual(baseline, dock.Workspace.Digest, "a lost capture committed no move");
@@ -146,7 +146,7 @@ public sealed class DockLayoutFaultMatrixTests
         pointer = NewPointer();
         LayoutMain(dock);
         Press(dock.Root, new Point(640, 15), pointer);
-        Move(dock.Root, new Point(500, 615), pointer);
+        Move(dock.Root, new Point(500, 628), pointer);
 
         Assert.IsTrue(dock.IsDragging, "a second session opened");
         Assert.IsFalse(dock.CanUndoLayout, "a drag session blocks undo");
@@ -160,7 +160,7 @@ public sealed class DockLayoutFaultMatrixTests
         Assert.AreEqual(cursor, dock.Workspace.Digest, "the layout stayed at the cursor");
         Assert.AreEqual(revision, dock.Revision, "and the revision stayed put");
 
-        Release(dock.Root, new Point(500, 615), pointer);
+        Release(dock.Root, new Point(500, 628), pointer);
 
         var dragged = dock.Workspace.Digest;
         Assert.AreNotEqual(cursor, dragged, "the release committed the move once");
@@ -200,16 +200,16 @@ public sealed class DockLayoutFaultMatrixTests
         Assert.AreEqual(0, dock.FloatCount, "the re-dock closed the floating root");
         var group = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Scene, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Scene, DockPanelIds.Assets },
             group.Panels.ToArray(),
             "and dropped the panel into the requested slot");
         Assert.AreEqual(
             2,
             WalkLayoutHistory(dock, reDocked, baseline),
             "the float and the re-dock are two separate entries");
-        Assert.AreEqual(4, views.Calls.Count, "no replay rebuilt a single panel view");
+        Assert.AreEqual(5, views.Calls.Count, "no replay rebuilt a single panel view");
         CollectionAssert.AreEqual(
-            new int[] { 0, 0, 0, 0 },
+            new int[] { 0, 0, 0, 0, 0 },
             views.Views.Select(view => view.DisposeCount).ToArray(),
             "and none of them was released on the way");
 
@@ -248,13 +248,13 @@ public sealed class DockLayoutFaultMatrixTests
         var pointer = NewPointer();
         LayoutMain(dock);
         Press(dock.Root, new Point(640, 15), pointer);
-        Move(dock.Root, new Point(640, 615), pointer);
-        Release(dock.Root, new Point(640, 615), pointer);
+        Move(dock.Root, new Point(490, 628), pointer);
+        Release(dock.Root, new Point(490, 628), pointer);
 
         var moved = dock.Workspace.Digest;
         var group = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Scene, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Scene, DockPanelIds.Assets },
             group.Panels.ToArray(),
             "the real drop put the scene tab between the bottom panels");
 
@@ -285,7 +285,7 @@ public sealed class DockLayoutFaultMatrixTests
         Assert.AreEqual(hidden, dock.Workspace.Digest, "undo returned the pre-close layout");
         group = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Scene, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Scene, DockPanelIds.Assets },
             group.Panels.ToArray(),
             "identity and order came back in their recorded slots");
         CollectionAssert.AreEqual(
@@ -373,9 +373,9 @@ public sealed class DockLayoutFaultMatrixTests
 
         var pointer = NewPointer();
         LayoutMain(dock);
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
-        Release(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(490, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
+        Release(dock.Root, new Point(300, 628), pointer);
 
         Assert.IsTrue(dock.RemovePanel(DockPanelIds.Inspector).Success);
         var newest = dock.Workspace.Digest;

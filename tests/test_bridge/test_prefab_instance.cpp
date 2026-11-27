@@ -1700,3 +1700,436 @@ TEST_F(PrefabInstanceTest, ReconciliationStatusAndPreviewJson) {
     }
     EXPECT_TRUE(takeLatest);
 }
+
+TEST_F(PrefabInstanceTest, ReconciliationResolutionModesSurviveColdRestart) {
+    const int32_t rootIndex = m_Session.CreateEntity("ModesRoot");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const int32_t prefabIndex =
+        m_Session.CreatePrefabFromEntity(rootId, "ModesPrefab");
+    ASSERT_GE(prefabIndex, 0) << m_Session.GetLastError();
+    uint64_t publisher = 0;
+    uint64_t instanceRoot = 0;
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &publisher))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &instanceRoot))
+        << m_Session.GetLastError();
+
+    float sourcePos[3] = {5.f, 6.f, 0.f};
+    float localPos[3] = {3.f, 4.f, 0.f};
+    float zero[3] = {0.f, 0.f, 0.f};
+    float one[3] = {1.f, 1.f, 1.f};
+    ASSERT_TRUE(m_Session.SetEntityTransformById(publisher, sourcePos, zero, one));
+    ASSERT_TRUE(m_Session.SaveProject());
+    ASSERT_TRUE(m_Session.ApplyPrefabOverrides(publisher))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.SetEntityTransformById(instanceRoot, localPos, zero, one));
+
+    Engine::Content::PrefabReconciliationPlan plan;
+    ASSERT_TRUE(m_Session.PreviewPrefabReconciliation(instanceRoot, &plan))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(plan.hasConflicts);
+    ASSERT_TRUE(m_Session.PersistPrefabReconciliationConflicts(instanceRoot, plan))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ResolvePrefabReconciliationConflict(
+        instanceRoot, "field:1:Transform:position.x", "keep_local",
+        nlohmann::json()))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ResolvePrefabReconciliationConflict(
+        instanceRoot, "field:1:Transform:position.y", "manual_edit",
+        nlohmann::json(4.0)))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ExecutePrefabReconciliation(instanceRoot))
+        << m_Session.GetLastError();
+
+    Engine::PrefabInstanceMetadata reconciled;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        instanceRoot, &reconciled));
+    EXPECT_EQ(reconciled.syncState, Engine::Content::PrefabSyncState::Overrides);
+    ASSERT_EQ(reconciled.overrides.size(), 2u);
+    EXPECT_EQ(reconciled.overrides[0].field, "position.x");
+    EXPECT_EQ(reconciled.overrides[0].value, 3.0);
+    EXPECT_EQ(reconciled.overrides[1].field, "position.y");
+    EXPECT_EQ(reconciled.overrides[1].value, 4.0);
+    EXPECT_FALSE(reconciled.reconciliation.has_value());
+    ASSERT_TRUE(m_Session.SaveProject());
+
+    editor_bridge::EditorSession reopened;
+    ASSERT_TRUE(reopened.OpenProjectRooted(
+        m_Root.string(), "assets/gp01/manifest.json", "assets/gp01/Main.scene"))
+        << reopened.GetLastError();
+    Engine::PrefabInstanceMetadata restored;
+    ASSERT_TRUE(reopened.GetEditScene()->GetPrefabInstanceMetadata(
+        instanceRoot, &restored));
+    EXPECT_EQ(restored.sourceDigest, reconciled.sourceDigest);
+    EXPECT_EQ(restored.sourcePath, reconciled.sourcePath);
+    EXPECT_EQ(restored.syncState, Engine::Content::PrefabSyncState::Overrides);
+    ASSERT_EQ(restored.overrides.size(), 2u);
+    EXPECT_EQ(restored.overrides[0].value, 3.0);
+    EXPECT_EQ(restored.overrides[1].value, 4.0);
+    EXPECT_EQ(restored.localToScene.size(), 1u);
+    EXPECT_EQ(reopened.GetEditScene()->FindByEntityId(instanceRoot)
+                  ->GetTransform().GetPosition().x, 3.f);
+    EXPECT_EQ(reopened.GetEditScene()->FindByEntityId(instanceRoot)
+                  ->GetTransform().GetPosition().y, 4.f);
+}
+
+TEST_F(PrefabInstanceTest, TakeSourceResolutionSurvivesColdRestart) {
+    const int32_t rootIndex = m_Session.CreateEntity("TakeRoot");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const int32_t prefabIndex =
+        m_Session.CreatePrefabFromEntity(rootId, "TakePrefab");
+    ASSERT_GE(prefabIndex, 0) << m_Session.GetLastError();
+    uint64_t publisher = 0;
+    uint64_t instanceRoot = 0;
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &publisher))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &instanceRoot))
+        << m_Session.GetLastError();
+    float sourcePos[3] = {5.f, 0.f, 0.f};
+    float localPos[3] = {3.f, 0.f, 0.f};
+    float zero[3] = {0.f, 0.f, 0.f};
+    float one[3] = {1.f, 1.f, 1.f};
+    ASSERT_TRUE(m_Session.SetEntityTransformById(publisher, sourcePos, zero, one));
+    ASSERT_TRUE(m_Session.SaveProject());
+    ASSERT_TRUE(m_Session.ApplyPrefabOverrides(publisher))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.SetEntityTransformById(instanceRoot, localPos, zero, one));
+
+    Engine::Content::PrefabReconciliationPlan plan;
+    ASSERT_TRUE(m_Session.PreviewPrefabReconciliation(instanceRoot, &plan))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(plan.hasConflicts);
+    ASSERT_TRUE(m_Session.PersistPrefabReconciliationConflicts(instanceRoot, plan))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ResolvePrefabReconciliationConflict(
+        instanceRoot, "field:1:Transform:position.x", "take_source",
+        nlohmann::json()))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ExecutePrefabReconciliation(instanceRoot))
+        << m_Session.GetLastError();
+
+    Engine::PrefabInstanceMetadata reconciled;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        instanceRoot, &reconciled));
+    EXPECT_TRUE(reconciled.overrides.empty());
+    EXPECT_EQ(reconciled.syncState, Engine::Content::PrefabSyncState::Clean);
+    ASSERT_TRUE(m_Session.SaveProject());
+
+    editor_bridge::EditorSession reopened;
+    ASSERT_TRUE(reopened.OpenProjectRooted(
+        m_Root.string(), "assets/gp01/manifest.json", "assets/gp01/Main.scene"))
+        << reopened.GetLastError();
+    Engine::PrefabInstanceMetadata restored;
+    ASSERT_TRUE(reopened.GetEditScene()->GetPrefabInstanceMetadata(
+        instanceRoot, &restored));
+    EXPECT_TRUE(restored.overrides.empty());
+    EXPECT_EQ(restored.sourceDigest, reconciled.sourceDigest);
+    EXPECT_EQ(restored.localToScene.size(), 1u);
+    EXPECT_EQ(reopened.GetEditScene()->FindByEntityId(instanceRoot)
+                  ->GetTransform().GetPosition().x, 5.f);
+}
+
+TEST_F(PrefabInstanceTest, RepeatedReconciliationIsStableAndInstanceScoped) {
+    const int32_t rootIndex = m_Session.CreateEntity("ScopeRoot");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const int32_t prefabIndex =
+        m_Session.CreatePrefabFromEntity(rootId, "ScopePrefab");
+    ASSERT_GE(prefabIndex, 0) << m_Session.GetLastError();
+    uint64_t publisher = 0;
+    uint64_t first = 0;
+    uint64_t second = 0;
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &publisher))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &first))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &second))
+        << m_Session.GetLastError();
+    float sourcePos[3] = {5.f, 0.f, 0.f};
+    float zero[3] = {0.f, 0.f, 0.f};
+    float one[3] = {1.f, 1.f, 1.f};
+    ASSERT_TRUE(m_Session.SetEntityTransformById(publisher, sourcePos, zero, one));
+    ASSERT_TRUE(m_Session.SaveProject());
+    ASSERT_TRUE(m_Session.ApplyPrefabOverrides(publisher))
+        << m_Session.GetLastError();
+
+    Engine::PrefabInstanceMetadata secondBefore;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        second, &secondBefore));
+    ASSERT_TRUE(m_Session.ExecutePrefabReconciliation(first))
+        << m_Session.GetLastError();
+    Engine::PrefabInstanceMetadata firstAfter;
+    Engine::PrefabInstanceMetadata secondAfter;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        first, &firstAfter));
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        second, &secondAfter));
+    EXPECT_NE(firstAfter.sourceDigest, secondAfter.sourceDigest);
+    EXPECT_EQ(secondAfter.sourceDigest, secondBefore.sourceDigest);
+    EXPECT_EQ(m_Session.GetEditScene()->FindByEntityId(second)
+                  ->GetTransform().GetPosition().x, 0.f);
+
+    ASSERT_TRUE(m_Session.ExecutePrefabReconciliation(first))
+        << m_Session.GetLastError();
+    Engine::PrefabInstanceMetadata repeated;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        first, &repeated));
+    EXPECT_EQ(repeated.sourceDigest, firstAfter.sourceDigest);
+    EXPECT_EQ(repeated.localToScene, firstAfter.localToScene);
+    EXPECT_EQ(m_Session.GetEditScene()->FindByEntityId(first)
+                  ->GetTransform().GetPosition().x, 5.f);
+
+    ASSERT_TRUE(m_Session.ExecutePrefabReconciliation(second))
+        << m_Session.GetLastError();
+    Engine::PrefabInstanceMetadata secondReconciled;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        second, &secondReconciled));
+    EXPECT_EQ(secondReconciled.sourceDigest, firstAfter.sourceDigest);
+    EXPECT_EQ(m_Session.GetEditScene()->FindByEntityId(second)
+                  ->GetTransform().GetPosition().x, 5.f);
+    EXPECT_NE(firstAfter.localToScene.at(1), secondReconciled.localToScene.at(1));
+
+    ASSERT_TRUE(m_Session.SaveProject());
+    editor_bridge::EditorSession reopened;
+    ASSERT_TRUE(reopened.OpenProjectRooted(
+        m_Root.string(), "assets/gp01/manifest.json", "assets/gp01/Main.scene"))
+        << reopened.GetLastError();
+    Engine::PrefabInstanceMetadata reopenedFirst;
+    Engine::PrefabInstanceMetadata reopenedSecond;
+    ASSERT_TRUE(reopened.GetEditScene()->GetPrefabInstanceMetadata(
+        first, &reopenedFirst));
+    ASSERT_TRUE(reopened.GetEditScene()->GetPrefabInstanceMetadata(
+        second, &reopenedSecond));
+    EXPECT_EQ(reopenedFirst.sourceDigest, firstAfter.sourceDigest);
+    EXPECT_EQ(reopenedSecond.sourceDigest, firstAfter.sourceDigest);
+    EXPECT_NE(reopenedFirst.localToScene.at(1), reopenedSecond.localToScene.at(1));
+}
+
+TEST_F(PrefabInstanceTest, ExecutorRejectsExternalChildBeforeDeletingMappedSubtree) {
+    const int32_t rootIndex = m_Session.CreateEntity("GuardRoot");
+    const int32_t childIndex = m_Session.CreateEntity("GuardChild");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const uint64_t childId = m_Session.GetEntitySceneId(childIndex);
+    ASSERT_TRUE(m_Session.SetEntityParent(childId, rootId, 0));
+    const int32_t prefabIndex =
+        m_Session.CreatePrefabFromEntity(rootId, "GuardPrefab");
+    ASSERT_GE(prefabIndex, 0) << m_Session.GetLastError();
+    uint64_t publisher = 0;
+    uint64_t instanceRoot = 0;
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &publisher))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &instanceRoot))
+        << m_Session.GetLastError();
+    float four[3] = {4.f, 0.f, 0.f};
+    float zero[3] = {0.f, 0.f, 0.f};
+    float one[3] = {1.f, 1.f, 1.f};
+    ASSERT_TRUE(m_Session.SetEntityTransformById(publisher, four, zero, one));
+    ASSERT_TRUE(m_Session.SaveProject());
+    ASSERT_TRUE(m_Session.ApplyPrefabOverrides(publisher))
+        << m_Session.GetLastError();
+
+    const std::string latestPath = AssetPath(m_Session, prefabIndex);
+    ASSERT_FALSE(latestPath.empty());
+    std::ifstream input(m_Root / latestPath, std::ios::binary);
+    ASSERT_TRUE(input.good());
+    nlohmann::json doc;
+    input >> doc;
+    input.close();
+    auto& entities = doc["entities"];
+    nlohmann::json kept = nlohmann::json::array();
+    for (const auto& entity : entities)
+        if (entity["localId"].get<uint64_t>() != 2) kept.push_back(entity);
+    doc["entities"] = std::move(kept);
+    Write(m_Root / latestPath, doc.dump(2));
+
+    Engine::PrefabInstanceMetadata before;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(
+        instanceRoot, &before));
+    const uint64_t mappedChild = before.localToScene.at(2);
+    auto extra = std::make_shared<Engine::GameObject>("ExternalChild");
+    std::string addError;
+    ASSERT_TRUE(m_Session.GetEditScene()->AddEntity(extra, instanceRoot, &addError))
+        << addError;
+    const uint64_t externalChild = extra->GetSceneEntityId();
+
+    EXPECT_FALSE(m_Session.ExecutePrefabReconciliation(instanceRoot));
+    EXPECT_NE(m_Session.GetLastError().find("subtree/mapping"), std::string::npos)
+        << m_Session.GetLastError();
+    auto* scene = m_Session.GetEditScene();
+    EXPECT_NE(scene->FindByEntityId(mappedChild), nullptr);
+    EXPECT_EQ(scene->GetParentEntityId(mappedChild), instanceRoot);
+    EXPECT_NE(scene->FindByEntityId(externalChild), nullptr);
+    EXPECT_EQ(scene->GetParentEntityId(externalChild), instanceRoot);
+    Engine::PrefabInstanceMetadata after;
+    ASSERT_TRUE(scene->GetPrefabInstanceMetadata(instanceRoot, &after));
+    EXPECT_EQ(after.sourceDigest, before.sourceDigest);
+    EXPECT_EQ(after.localToScene, before.localToScene);
+}
+
+TEST_F(PrefabInstanceTest, G8IntegratedHierarchyPrefabWorkflow) {
+    const int32_t rootIndex = m_Session.CreateEntity("G8Root");
+    const int32_t childIndex = m_Session.CreateEntity("G8Child");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const uint64_t childId = m_Session.GetEntitySceneId(childIndex);
+    ASSERT_TRUE(m_Session.SetEntityParent(childId, rootId, 0));
+    const int32_t beforeCount = m_Session.GetTotalEntityCount();
+
+    uint64_t duplicateRoot = 0;
+    ASSERT_TRUE(m_Session.DuplicateEntityById(rootId, true, &duplicateRoot))
+        << m_Session.GetLastError();
+    ASSERT_NE(duplicateRoot, 0u);
+    EXPECT_NE(duplicateRoot, rootId);
+    EXPECT_EQ(m_Session.GetTotalEntityCount(), beforeCount + 2);
+    ASSERT_TRUE(m_Session.BeginSceneEdit("G8 delete duplicate"));
+    ASSERT_TRUE(m_Session.DeleteEntityById(duplicateRoot));
+    ASSERT_EQ(m_Session.GetTotalEntityCount(), beforeCount);
+    ASSERT_TRUE(m_Session.CommitSceneEdit());
+    ASSERT_TRUE(m_Session.UndoSceneEdit());
+    EXPECT_EQ(m_Session.GetTotalEntityCount(), beforeCount + 2);
+    ASSERT_TRUE(m_Session.RedoSceneEdit());
+    EXPECT_EQ(m_Session.GetTotalEntityCount(), beforeCount);
+
+    const int32_t prefabIndex =
+        m_Session.CreatePrefabFromEntity(rootId, "G8Prefab");
+    ASSERT_GE(prefabIndex, 0) << m_Session.GetLastError();
+    uint64_t first = 0;
+    uint64_t second = 0;
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &first))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.InstantiatePrefab(prefabIndex, 0, &second))
+        << m_Session.GetLastError();
+    ASSERT_NE(first, 0u);
+    ASSERT_NE(second, 0u);
+    EXPECT_NE(first, second);
+    Engine::PrefabInstanceMetadata firstMeta;
+    Engine::PrefabInstanceMetadata secondMeta;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(first,
+                                                                    &firstMeta));
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(second,
+                                                                     &secondMeta));
+    ASSERT_EQ(firstMeta.localToScene.size(), 2u);
+    ASSERT_EQ(secondMeta.localToScene.size(), 2u);
+    EXPECT_NE(firstMeta.localToScene.at(1), secondMeta.localToScene.at(1));
+    EXPECT_NE(firstMeta.localToScene.at(2), secondMeta.localToScene.at(2));
+
+    float six[3] = {6.f, 0.f, 0.f};
+    float two[3] = {2.f, 0.f, 0.f};
+    float zero[3] = {0.f, 0.f, 0.f};
+    float one[3] = {1.f, 1.f, 1.f};
+    ASSERT_TRUE(m_Session.SetEntityTransformById(first, six, zero, one));
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(first,
+                                                                    &firstMeta));
+    ASSERT_EQ(firstMeta.overrides.size(), 1u);
+    ASSERT_TRUE(m_Session.RevertPrefabOverride(first, 1, "Transform",
+                                                "position.x"));
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(first,
+                                                                    &firstMeta));
+    EXPECT_TRUE(firstMeta.overrides.empty());
+    EXPECT_EQ(m_Session.GetEditScene()->FindByEntityId(first)
+                  ->GetTransform().GetPosition().x, 0.f);
+    ASSERT_TRUE(m_Session.SetEntityTransformById(first, six, zero, one));
+    ASSERT_TRUE(m_Session.SaveProject());
+    ASSERT_TRUE(m_Session.ApplyPrefabOverrides(first))
+        << m_Session.GetLastError();
+
+    ASSERT_TRUE(m_Session.SetEntityTransformById(second, two, zero, one));
+    Engine::Content::PrefabReconciliationPlan plan;
+    ASSERT_TRUE(m_Session.PreviewPrefabReconciliation(second, &plan))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(plan.hasConflicts);
+    ASSERT_TRUE(m_Session.PersistPrefabReconciliationConflicts(second, plan))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ResolvePrefabReconciliationConflict(
+        second, "field:1:Transform:position.x", "keep_local",
+        nlohmann::json()))
+        << m_Session.GetLastError();
+    ASSERT_TRUE(m_Session.ExecutePrefabReconciliation(second))
+        << m_Session.GetLastError();
+
+    Engine::PrefabInstanceMetadata applied;
+    Engine::PrefabInstanceMetadata reconciled;
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(first,
+                                                                    &applied));
+    ASSERT_TRUE(m_Session.GetEditScene()->GetPrefabInstanceMetadata(second,
+                                                                     &reconciled));
+    EXPECT_EQ(applied.sourceDigest, reconciled.sourceDigest);
+    EXPECT_TRUE(applied.overrides.empty());
+    ASSERT_EQ(reconciled.overrides.size(), 1u);
+    EXPECT_EQ(reconciled.overrides[0].value, 2.0);
+    EXPECT_EQ(m_Session.GetEditScene()->FindByEntityId(first)
+                  ->GetTransform().GetPosition().x, 6.f);
+    EXPECT_EQ(m_Session.GetEditScene()->FindByEntityId(second)
+                  ->GetTransform().GetPosition().x, 2.f);
+
+    ASSERT_TRUE(m_Session.SaveProject());
+    editor_bridge::EditorSession reopened;
+    ASSERT_TRUE(reopened.OpenProjectRooted(
+        m_Root.string(), "assets/gp01/manifest.json", "assets/gp01/Main.scene"))
+        << reopened.GetLastError();
+    Engine::PrefabInstanceMetadata reopenedFirst;
+    Engine::PrefabInstanceMetadata reopenedSecond;
+    ASSERT_TRUE(reopened.GetEditScene()->GetPrefabInstanceMetadata(
+        first, &reopenedFirst));
+    ASSERT_TRUE(reopened.GetEditScene()->GetPrefabInstanceMetadata(
+        second, &reopenedSecond));
+    EXPECT_EQ(reopenedFirst.sourceDigest, applied.sourceDigest);
+    EXPECT_EQ(reopenedSecond.sourceDigest, applied.sourceDigest);
+    EXPECT_TRUE(reopenedFirst.overrides.empty());
+    ASSERT_EQ(reopenedSecond.overrides.size(), 1u);
+    EXPECT_EQ(reopenedSecond.overrides[0].value, 2.0);
+    EXPECT_NE(reopenedFirst.localToScene.at(1), reopenedSecond.localToScene.at(1));
+    EXPECT_EQ(reopened.GetEditScene()->FindByEntityId(first)
+                  ->GetTransform().GetPosition().x, 6.f);
+    EXPECT_EQ(reopened.GetEditScene()->FindByEntityId(second)
+                  ->GetTransform().GetPosition().x, 2.f);
+}
+
+TEST_F(PrefabInstanceTest, SiblingReorderPersistsAndSupportsUndoRedo) {
+    const int32_t rootIndex = m_Session.CreateEntity("ReorderRoot");
+    const int32_t firstIndex = m_Session.CreateEntity("ReorderA");
+    const int32_t secondIndex = m_Session.CreateEntity("ReorderB");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const uint64_t firstId = m_Session.GetEntitySceneId(firstIndex);
+    const uint64_t secondId = m_Session.GetEntitySceneId(secondIndex);
+    ASSERT_TRUE(m_Session.SetEntityParent(firstId, rootId, 0));
+    ASSERT_TRUE(m_Session.SetEntityParent(secondId, rootId, 0));
+    ASSERT_TRUE(m_Session.MoveEntitySibling(firstId, 1));
+    EXPECT_EQ(m_Session.GetEntityChildId(rootId, 0), secondId);
+    EXPECT_EQ(m_Session.GetEntityChildId(rootId, 1), firstId);
+    ASSERT_TRUE(m_Session.UndoSceneEdit());
+    EXPECT_EQ(m_Session.GetEntityChildId(rootId, 0), firstId);
+    EXPECT_EQ(m_Session.GetEntityChildId(rootId, 1), secondId);
+    ASSERT_TRUE(m_Session.RedoSceneEdit());
+    EXPECT_EQ(m_Session.GetEntityChildId(rootId, 0), secondId);
+    ASSERT_TRUE(m_Session.SaveProject());
+
+    editor_bridge::EditorSession reopened;
+    ASSERT_TRUE(reopened.OpenProjectRooted(
+        m_Root.string(), "assets/gp01/manifest.json", "assets/gp01/Main.scene"))
+        << reopened.GetLastError();
+    EXPECT_EQ(reopened.GetEntityChildId(rootId, 0), secondId);
+    EXPECT_EQ(reopened.GetEntityChildId(rootId, 1), firstId);
+}
+
+TEST_F(PrefabInstanceTest, IdBasedComponentAccessEditsChildEntity) {
+    const int32_t rootIndex = m_Session.CreateEntity("IdComponentRoot");
+    const int32_t childIndex = m_Session.CreateEntity("IdComponentChild");
+    const uint64_t rootId = m_Session.GetEntitySceneId(rootIndex);
+    const uint64_t childId = m_Session.GetEntitySceneId(childIndex);
+    ASSERT_EQ(m_Session.GetComponentCountById(childId), 0);
+    ASSERT_TRUE(m_Session.AddComponent(childIndex, "Mesh"));
+    ASSERT_TRUE(m_Session.SetEntityParent(childId, rootId, 0));
+    EXPECT_GE(m_Session.GetComponentCountById(childId), 1);
+    std::string type;
+    ASSERT_TRUE(m_Session.GetComponentTypeAtById(childId, 0, &type));
+    EXPECT_EQ(type, "Mesh");
+    std::string guid;
+    ASSERT_TRUE(m_Session.GetComponentPropertyById(childId, "Mesh",
+                                                     "meshGuid", &guid));
+    ASSERT_FALSE(guid.empty());
+    ASSERT_TRUE(m_Session.SetComponentPropertyById(
+        childId, "Mesh", "meshGuid",
+        "11111111111111111111111111111111"));
+    ASSERT_TRUE(m_Session.GetComponentPropertyById(childId, "Mesh",
+                                                     "meshGuid", &guid));
+    EXPECT_EQ(guid, "11111111111111111111111111111111");
+}
