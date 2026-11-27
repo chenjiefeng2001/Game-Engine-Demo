@@ -8,10 +8,12 @@ namespace Nova.UI.Controls.Tests;
 public sealed class DockProjectionTests
 {
     private static readonly DockNodeId MainSplit = new("dock.main");
+    private static readonly DockNodeId RightSplit = new("dock.split.right");
     private static readonly DockNodeId CenterSplit = new("dock.split.center");
     private static readonly DockNodeId LeftGroup = new("dock.tabs.left");
     private static readonly DockNodeId SceneGroup = new("dock.tabs.scene");
     private static readonly DockNodeId BottomGroup = new("dock.tabs.bottom");
+    private static readonly DockNodeId RightGroup = new("dock.tabs.right");
 
     [TestMethod]
     public void Projection_maps_split_orientation_order_and_weights()
@@ -23,26 +25,32 @@ public sealed class DockProjectionTests
 
         Assert.AreEqual(DockApplyStatus.Applied, result.Status);
         Assert.IsTrue(result.IsCurrent);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         var main = RequireNode<Grid>(projector, MainSplit);
         Assert.AreEqual(2, main.ColumnDefinitions.Count);
         Assert.AreEqual(GridUnitType.Star, main.ColumnDefinitions[0].Width.GridUnitType);
-        Assert.AreEqual(0.28, main.ColumnDefinitions[0].Width.Value, 1e-9);
-        Assert.AreEqual(0.72, main.ColumnDefinitions[1].Width.Value, 1e-9);
+        Assert.AreEqual(0.22, main.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(0.78, main.ColumnDefinitions[1].Width.Value, 1e-9);
         Assert.AreEqual(0, Grid.GetColumn(main.Children[0]));
         Assert.AreEqual(1, Grid.GetColumn(main.Children[1]));
 
+        var right = RequireNode<Grid>(projector, RightSplit);
+        Assert.AreEqual(2, right.ColumnDefinitions.Count);
+        Assert.AreEqual(54d / 78d, right.ColumnDefinitions[0].Width.Value, 1e-9);
+        Assert.AreEqual(24d / 78d, right.ColumnDefinitions[1].Width.Value, 1e-9);
+
         var center = RequireNode<Grid>(projector, CenterSplit);
         Assert.AreEqual(2, center.RowDefinitions.Count);
-        Assert.AreEqual(0.75, center.RowDefinitions[0].Height.Value, 1e-9);
-        Assert.AreEqual(0.25, center.RowDefinitions[1].Height.Value, 1e-9);
+        Assert.AreEqual(0.76, center.RowDefinitions[0].Height.Value, 1e-9);
+        Assert.AreEqual(0.24, center.RowDefinitions[1].Height.Value, 1e-9);
         Assert.AreEqual(0, Grid.GetRow(center.Children[0]));
         Assert.AreEqual(1, Grid.GetRow(center.Children[1]));
 
         Assert.IsNotNull(projector.FindNode(LeftGroup) as TabControl);
         Assert.IsNotNull(projector.FindNode(SceneGroup) as TabControl);
         Assert.IsNotNull(projector.FindNode(BottomGroup) as TabControl);
+        Assert.IsNotNull(projector.FindNode(RightGroup) as TabControl);
 
         var sceneView = FindFakePanel(projector, DockPanelIds.Scene);
         var resized = Require(tree.ResizeSplit(MainSplit, 1, 3));
@@ -52,7 +60,7 @@ public sealed class DockProjectionTests
         main = RequireNode<Grid>(projector, MainSplit);
         Assert.AreEqual(0.25, main.ColumnDefinitions[0].Width.Value, 1e-9);
         Assert.AreEqual(0.75, main.ColumnDefinitions[1].Width.Value, 1e-9);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
         Assert.AreSame(sceneView, projector.FindPanel(DockPanelIds.Scene));
     }
 
@@ -63,37 +71,37 @@ public sealed class DockProjectionTests
         using var projector = CreateProjector(out var factory);
         projector.Apply(tree);
 
-        var inspector = projector.FindPanel(DockPanelIds.Inspector);
+        var assets = projector.FindPanel(DockPanelIds.Assets);
         var console = projector.FindPanel(DockPanelIds.Console);
-        Assert.IsNotNull(inspector);
+        Assert.IsNotNull(assets);
         Assert.IsNotNull(console);
 
         var tabs = RequireNode<TabControl>(projector, BottomGroup);
         Assert.AreEqual(2, tabs.Items.Count);
-        Assert.AreEqual(DockPanelIds.Inspector, TagAt(tabs, 0));
-        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 1));
+        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 0));
+        Assert.AreEqual(DockPanelIds.Assets, TagAt(tabs, 1));
         Assert.AreEqual(0, tabs.SelectedIndex);
 
-        var activated = Require(tree.ActivateTab(BottomGroup, DockPanelIds.Console));
+        var activated = Require(tree.ActivateTab(BottomGroup, DockPanelIds.Assets));
         var applied = projector.Apply(activated);
 
         Assert.AreEqual(DockApplyStatus.Applied, applied.Status);
         tabs = RequireNode<TabControl>(projector, BottomGroup);
         Assert.AreEqual(1, tabs.SelectedIndex);
-        Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
+        Assert.AreSame(assets, projector.FindPanel(DockPanelIds.Assets));
         Assert.AreSame(console, projector.FindPanel(DockPanelIds.Console));
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         var reordered = Require(
-            activated.ReorderTab(DockPanelIds.Console, BottomGroup, 0));
+            activated.ReorderTab(DockPanelIds.Assets, BottomGroup, 0));
         projector.Apply(reordered);
 
         tabs = RequireNode<TabControl>(projector, BottomGroup);
-        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 0));
-        Assert.AreEqual(DockPanelIds.Inspector, TagAt(tabs, 1));
+        Assert.AreEqual(DockPanelIds.Assets, TagAt(tabs, 0));
+        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 1));
         Assert.AreEqual(0, tabs.SelectedIndex);
-        Assert.AreSame(console, projector.FindPanel(DockPanelIds.Console));
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreSame(assets, projector.FindPanel(DockPanelIds.Assets));
+        Assert.AreEqual(5, factory.CallCount);
     }
 
     [TestMethod]
@@ -110,19 +118,19 @@ public sealed class DockProjectionTests
         Assert.AreEqual(2, tabs.Items.Count);
         Assert.AreEqual("Same title", ((TabItem)tabs.Items[0]!).Header);
         Assert.AreEqual("Same title", ((TabItem)tabs.Items[1]!).Header);
-        Assert.AreEqual(DockPanelIds.Inspector, TagAt(tabs, 0));
-        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 1));
+        Assert.AreEqual(DockPanelIds.Console, TagAt(tabs, 0));
+        Assert.AreEqual(DockPanelIds.Assets, TagAt(tabs, 1));
 
-        var inspector = FindFakePanel(projector, DockPanelIds.Inspector);
         var console = FindFakePanel(projector, DockPanelIds.Console);
-        Assert.AreNotSame(inspector, console);
+        var assets = FindFakePanel(projector, DockPanelIds.Assets);
+        Assert.AreNotSame(console, assets);
 
-        var removed = Require(tree.RemovePanel(DockPanelIds.Inspector));
+        var removed = Require(tree.RemovePanel(DockPanelIds.Assets));
         projector.Apply(removed);
 
-        Assert.AreEqual(1, inspector.DisposeCount);
+        Assert.AreEqual(1, assets.DisposeCount);
         Assert.AreEqual(0, console.DisposeCount);
-        Assert.IsNull(projector.FindPanel(DockPanelIds.Inspector));
+        Assert.IsNull(projector.FindPanel(DockPanelIds.Assets));
         Assert.AreSame(console, projector.FindPanel(DockPanelIds.Console));
         Assert.AreEqual(DockPanelIds.Console, TagAt(RequireNode<TabControl>(projector, BottomGroup), 0));
     }
@@ -144,7 +152,7 @@ public sealed class DockProjectionTests
         Assert.AreEqual(first.CommittedDigest, second.CommittedDigest);
         Assert.AreSame(main, projector.FindNode(MainSplit));
         Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
     }
 
     [TestMethod]
@@ -155,28 +163,28 @@ public sealed class DockProjectionTests
         projector.Apply(tree);
 
         var console = FindFakePanel(projector, DockPanelIds.Console);
-        var inspector = FindFakePanel(projector, DockPanelIds.Inspector);
+        var assets = FindFakePanel(projector, DockPanelIds.Assets);
 
         var withoutConsole = Require(tree.RemovePanel(DockPanelIds.Console));
         projector.Apply(withoutConsole);
 
         Assert.AreEqual(1, console.DisposeCount);
-        Assert.AreEqual(0, inspector.DisposeCount);
+        Assert.AreEqual(0, assets.DisposeCount);
         Assert.IsNull(projector.FindPanel(DockPanelIds.Console));
         Assert.AreEqual(1, RequireNode<TabControl>(projector, BottomGroup).Items.Count);
 
-        var withoutBoth = Require(withoutConsole.RemovePanel(DockPanelIds.Inspector));
+        var withoutBoth = Require(withoutConsole.RemovePanel(DockPanelIds.Assets));
         projector.Apply(withoutBoth);
 
-        Assert.AreEqual(1, inspector.DisposeCount);
+        Assert.AreEqual(1, assets.DisposeCount);
         Assert.IsNull(projector.FindNode(BottomGroup));
         Assert.IsNull(projector.FindNode(CenterSplit));
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         var repeated = projector.Apply(withoutBoth);
         Assert.AreEqual(DockApplyStatus.Unchanged, repeated.Status);
         Assert.AreEqual(1, console.DisposeCount);
-        Assert.AreEqual(1, inspector.DisposeCount);
+        Assert.AreEqual(1, assets.DisposeCount);
     }
 
     [TestMethod]
@@ -195,7 +203,7 @@ public sealed class DockProjectionTests
             new DockTarget.Center(SceneGroup)));
         projector.Apply(moved);
 
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
         Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
         Assert.AreSame(scene, projector.FindPanel(DockPanelIds.Scene));
         Assert.AreSame(console, projector.FindPanel(DockPanelIds.Console));
@@ -208,8 +216,9 @@ public sealed class DockProjectionTests
         Assert.AreEqual(1, sceneTabs.SelectedIndex);
 
         var bottomTabs = RequireNode<TabControl>(projector, BottomGroup);
-        Assert.AreEqual(1, bottomTabs.Items.Count);
+        Assert.AreEqual(2, bottomTabs.Items.Count);
         Assert.AreEqual(DockPanelIds.Console, TagAt(bottomTabs, 0));
+        Assert.AreEqual(DockPanelIds.Assets, TagAt(bottomTabs, 1));
 
         var removed = Require(moved.RemovePanel(DockPanelIds.Inspector));
         projector.Apply(removed);
@@ -240,7 +249,7 @@ public sealed class DockProjectionTests
         Assert.AreEqual(applied.CommittedDigest, repeated.CommittedDigest);
         Assert.AreSame(main, projector.FindNode(MainSplit));
         Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
         Assert.AreEqual(tree.Digest, repeated.CommittedDigest);
     }
 
@@ -259,7 +268,7 @@ public sealed class DockProjectionTests
         Assert.AreEqual(DockApplyStatus.Applied, result.Status);
         Assert.IsTrue(result.IsCurrent);
         Assert.AreEqual(2, result.Generation);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
         Assert.AreEqual(2, interceptor.Tokens.Select(token => token.Generation).Distinct().Count());
         Assert.IsNotNull(projector.FindNode(MainSplit));
         Assert.IsNotNull(projector.FindNode(BottomGroup));
@@ -281,7 +290,7 @@ public sealed class DockProjectionTests
         Assert.IsNotNull(inspector);
         Assert.IsNotNull(console);
 
-        var treeB = Require(treeA.ActivateTab(BottomGroup, DockPanelIds.Console));
+        var treeB = Require(treeA.ActivateTab(BottomGroup, DockPanelIds.Assets));
         interceptor.AlwaysFail = true;
 
         var degraded = projector.Apply(treeB);
@@ -296,12 +305,12 @@ public sealed class DockProjectionTests
         var placeholder = ((ContentControl)projector.Root).Content as TextBlock;
         Assert.IsNotNull(placeholder);
         Assert.AreEqual("DockProjectionDegraded", placeholder.Name);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         var repeated = projector.Apply(treeB);
         Assert.AreEqual(DockApplyStatus.Degraded, repeated.Status);
         Assert.AreEqual(degraded.Generation, repeated.Generation);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         interceptor.AlwaysFail = false;
         var retried = projector.Retry();
@@ -311,7 +320,7 @@ public sealed class DockProjectionTests
         Assert.AreEqual(treeB.Digest, retried.CommittedDigest);
         Assert.AreEqual(treeB.Digest, retried.AppliedDigest);
         Assert.AreEqual(degraded.Generation + 1, retried.Generation);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
         Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
         Assert.AreSame(console, projector.FindPanel(DockPanelIds.Console));
 
@@ -337,7 +346,7 @@ public sealed class DockProjectionTests
         Assert.AreEqual(DockApplyStatus.Applied, applied.Status);
         Assert.IsTrue(applied.IsCurrent);
         CollectionAssert.Contains(applied.PanelFailures.ToList(), DockPanelIds.Console);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
         Assert.IsNull(projector.FindPanel(DockPanelIds.Console));
         var inspector = projector.FindPanel(DockPanelIds.Inspector);
         var scene = projector.FindPanel(DockPanelIds.Scene);
@@ -348,7 +357,7 @@ public sealed class DockProjectionTests
         var repeated = projector.Apply(tree);
         Assert.AreEqual(DockApplyStatus.Unchanged, repeated.Status);
         CollectionAssert.Contains(repeated.PanelFailures.ToList(), DockPanelIds.Console);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         failConsole = false;
         var retried = projector.Retry();
@@ -357,7 +366,7 @@ public sealed class DockProjectionTests
         Assert.IsTrue(retried.IsCurrent);
         Assert.AreEqual(2, retried.Generation);
         Assert.AreEqual(0, retried.PanelFailures.Count);
-        Assert.AreEqual(5, factory.CallCount);
+        Assert.AreEqual(6, factory.CallCount);
         Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
         Assert.AreSame(scene, projector.FindPanel(DockPanelIds.Scene));
         Assert.IsNotNull(projector.FindPanel(DockPanelIds.Console));
@@ -381,7 +390,7 @@ public sealed class DockProjectionTests
         var applied = projector.Apply(tree);
         var inspector = projector.FindPanel(DockPanelIds.Inspector);
         Assert.IsNotNull(inspector);
-        Assert.AreEqual(4, factory.CallCount);
+        Assert.AreEqual(5, factory.CallCount);
 
         var retried = projector.Retry();
 
@@ -389,7 +398,7 @@ public sealed class DockProjectionTests
         Assert.IsTrue(retried.IsCurrent);
         Assert.AreEqual(1, retried.PanelFailures.Count);
         CollectionAssert.Contains(retried.PanelFailures.ToList(), DockPanelIds.Console);
-        Assert.AreEqual(5, factory.CallCount);
+        Assert.AreEqual(6, factory.CallCount);
         Assert.AreSame(inspector, projector.FindPanel(DockPanelIds.Inspector));
         Assert.IsNull(projector.FindPanel(DockPanelIds.Console));
         Assert.AreEqual(
@@ -412,6 +421,7 @@ public sealed class DockProjectionTests
             FindFakePanel(projector, DockPanelIds.Scene),
             FindFakePanel(projector, DockPanelIds.Inspector),
             FindFakePanel(projector, DockPanelIds.Console),
+            FindFakePanel(projector, DockPanelIds.Assets),
         };
 
         projector.Dispose();

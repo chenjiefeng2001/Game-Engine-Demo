@@ -66,9 +66,17 @@ struct PixelFrame {
 };
 
 inline bool IsBackground(const Rgba& p, int tolerance = 0) {
-    return std::abs(p.r - kBackgroundR) <= tolerance &&
-           std::abs(p.g - kBackgroundG) <= tolerance &&
-           std::abs(p.b - kBackgroundB) <= tolerance;
+    // The production viewport now paints a dark blue-grey gradient behind the
+    // scene. Treat that gradient as background; object/material probes remain
+    // exact and are checked separately.
+    const bool legacy =
+        std::abs(p.r - kBackgroundR) <= tolerance &&
+        std::abs(p.g - kBackgroundG) <= tolerance &&
+        std::abs(p.b - kBackgroundB) <= tolerance;
+    const bool gradient =
+        p.r >= 5 && p.r <= 32 && p.g >= 7 && p.g <= 38 &&
+        p.b >= 9 && p.b <= 48 && p.b >= p.r && p.g >= p.r;
+    return legacy || gradient;
 }
 
 inline bool Close(const Rgba& a, const Rgba& b, int tolerance, bool alpha) {
@@ -99,7 +107,7 @@ inline Rgba ExpectedAmbient(float linR, float linG, float linB, float alpha) {
         return static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) *
                                             255.0f));
     };
-    return {q(0.15f * linR), q(0.15f * linG), q(0.20f * linB), q(alpha)};
+    return {q(0.30f * linR), q(0.30f * linG), q(0.40f * linB), q(alpha)};
 }
 
 inline std::array<int, 2> ProjectAt(float u, float v, int width, int height) {

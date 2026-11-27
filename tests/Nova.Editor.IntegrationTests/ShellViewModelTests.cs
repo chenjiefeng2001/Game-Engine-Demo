@@ -136,7 +136,7 @@ public sealed class ShellViewModelTests
 
         Assert.IsFalse(workspace.IsOpen);
         Assert.IsNull(vm.SelectedNode);
-        Assert.AreEqual(0, vm.Roots.Count);
+        Assert.AreEqual(0, vm.Hierarchy.TotalCount);
         Assert.AreEqual(0, vm.Properties.Count);
         Assert.AreEqual("No project open", vm.SceneLabel);
     }

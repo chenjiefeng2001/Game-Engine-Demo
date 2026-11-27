@@ -1,5 +1,6 @@
 using System.Text;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Nova.Editor.Services;
 using Nova.Editor.Services.Layout;
 using Nova.Editor.Views;
@@ -8,6 +9,7 @@ using Nova.Editor.Views.ViewModels;
 using Nova.UI.Controls;
 using Nova.UI.Core.Docking;
 using Nova.UI.Core.Layout;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -51,16 +53,16 @@ public sealed class EditorSaveStatusTests
         {
             await shell.InitializeAsync();
 
-            var saveButton = Require<NovaButton>(shell.FindControl<NovaButton>("SaveLayoutButton"));
-            Assert.AreSame(
-                viewModel.SaveLayoutCommand,
-                saveButton.Command,
-                "The toolbar button must stay wired to the production save command.");
+            var saveButton = Require<MenuItem>(shell.FindControl<MenuItem>("ToolbarSaveLayoutMenuItem"));
+            Assert.AreEqual(
+                NovaStrings.Get("shell.toolbar.save-layout"),
+                (string)saveButton.Header!,
+                "The toolbar menu carries the production save entry.");
 
             var status = Require<TextBlock>(shell.FindControl<TextBlock>("SaveStatusText"));
             var selection = Require<TextBlock>(shell.FindControl<TextBlock>("StatusText"));
 
-            saveButton.Command!.Execute(null);
+            saveButton.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             Assert.AreEqual(
                 "Layout saved",
@@ -87,10 +89,10 @@ public sealed class EditorSaveStatusTests
         {
             await shell.InitializeAsync();
             var dock = Require<EditorDockWorkspace>(shell.DockWorkspace);
-            var saveButton = Require<NovaButton>(shell.FindControl<NovaButton>("SaveLayoutButton"));
+            var saveButton = Require<MenuItem>(shell.FindControl<MenuItem>("ToolbarSaveLayoutMenuItem"));
             var status = Require<TextBlock>(shell.FindControl<TextBlock>("SaveStatusText"));
 
-            saveButton.Command!.Execute(null);
+            saveButton.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await WaitForStatusAsync(status, text => text == "Layout saved", "the first save");
             var bytesAfterSave = await File.ReadAllBytesAsync(_layoutPath);
 
@@ -101,7 +103,7 @@ public sealed class EditorSaveStatusTests
             {
                 Assert.IsTrue(dock.HidePanel(DockPanelIds.Console).Success);
 
-                saveButton.Command!.Execute(null);
+                saveButton.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
                 await WaitForStatusAsync(
                     status,
@@ -117,7 +119,7 @@ public sealed class EditorSaveStatusTests
                 "A failed save must leave the previous layout byte-identical.");
 
             // The same production button, now unblocked, reports success.
-            saveButton.Command!.Execute(null);
+            saveButton.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             Assert.AreEqual(
                 "Layout saved",
@@ -147,7 +149,7 @@ public sealed class EditorSaveStatusTests
         {
             await shell.InitializeAsync();
             var dock = Require<EditorDockWorkspace>(shell.DockWorkspace);
-            var saveButton = Require<NovaButton>(shell.FindControl<NovaButton>("SaveLayoutButton"));
+            var saveButton = Require<MenuItem>(shell.FindControl<MenuItem>("ToolbarSaveLayoutMenuItem"));
             var status = Require<TextBlock>(shell.FindControl<TextBlock>("SaveStatusText"));
 
             // Startup with unresolved panels must not claim a saved layout.
@@ -168,7 +170,7 @@ public sealed class EditorSaveStatusTests
                 status.Text!.Contains("Layout saved", StringComparison.Ordinal),
                 "A suppressed automatic save must not report a saved layout.");
 
-            saveButton.Command!.Execute(null);
+            saveButton.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             Assert.AreEqual(
                 "Layout saved",

@@ -99,6 +99,7 @@ public sealed class B6MeshEditorUITests
             WaitForValue(main, "ScaleX", "2.0");
             WaitForViewportNonClear(main, minimum: 20000, UiTimeout);
 
+
             var editorHandle = new IntPtr(main!.Current.NativeWindowHandle);
             ShowWindow(editorHandle, SwRestore);
             keybd_event(VkMenu, 0, 0, UIntPtr.Zero);
@@ -655,6 +656,367 @@ public sealed class B6MeshEditorUITests
             else Console.WriteLine("[G7UI] SCRATCH PRESERVED: " + scratch);
         }
     }
+    [TestMethod]
+    public void Prefab_keep_local_reconciliation_survives_editor_restart()
+    {
+        try { _ = AutomationElement.RootElement; }
+        catch (Exception ex)
+        {
+            Assert.Inconclusive("UI Automation is unavailable (interactive desktop required): " + ex.Message);
+        }
+
+        string repo = LocateRepoRoot();
+        string editor = LocateEditorExe(repo);
+        string scratch = Path.Combine(Path.GetTempPath(),
+            "engine_g7persist_" + Guid.NewGuid().ToString("N"));
+        Process? process = null;
+        bool passed = false;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(scratch, "assets", "gp01"));
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "manifest.json"),
+                "{\"version\":1,\"assets\":[]}");
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "Main.scene"),
+                "{\"format\":\"engine.scene\",\"version\":1,\"entities\":[]}");
+            PrepareReconciliationProject(scratch, conflict: true);
+
+            process = Launch(editor, repo, scratch);
+            AutomationElement main = WaitForMainWindow(process, UiTimeout);
+            SelectFirstHierarchyItem(main);
+            WaitUntil(() =>
+            {
+                var status = FindByAutomationId(main, "PrefabReconciliationStatus");
+                return status is not null && SafeName(status).Contains("Out of date");
+            }, UiTimeout, "Prefab reconciliation out-of-date status");
+
+            ClickWhenEnabled(main, "PreviewReconciliationBtn");
+            WaitUntil(() =>
+            {
+                var conflicts = FindByAutomationId(main, "PrefabConflictList");
+                return conflicts is not null &&
+                       Descendants(conflicts, ControlType.ListItem).Count > 0;
+            }, UiTimeout, "Prefab reconciliation conflict list");
+            ClickWhenEnabled(main, "KeepLocalConflictBtn");
+            WaitUntil(() =>
+            {
+                var list = FindByAutomationId(main, "PrefabConflictList");
+                return list is null || Descendants(list, ControlType.ListItem).Count == 0;
+            }, UiTimeout, "Keep Local clears the conflict");
+            ClickWhenEnabled(main, "ApplyReconciliationBtn");
+            WaitUntil(() =>
+            {
+                var status = FindByAutomationId(main, "PrefabReconciliationStatus");
+                return status is not null && SafeName(status).Contains("Up to date");
+            }, UiTimeout, "Keep Local reconciliation applied");
+            WaitForValue(main, "PosX", "3.0");
+            ClickWhenEnabled(main, "SaveProjectBtn");
+            Thread.Sleep(1000);
+
+            CloseProcess(ref process);
+            process = Launch(editor, repo, scratch);
+            main = WaitForMainWindow(process, UiTimeout);
+            SelectFirstHierarchyItem(main);
+            WaitUntil(() =>
+            {
+                var status = FindByAutomationId(main, "PrefabReconciliationStatus");
+                return status is not null && SafeName(status).Contains("Up to date");
+            }, UiTimeout, "restored reconciliation status");
+            WaitForValue(main, "PosX", "3.0");
+            var instanceStatus = FindByAutomationId(main, "PrefabInstanceStatus");
+            Assert.IsTrue(instanceStatus is not null &&
+                          SafeName(instanceStatus).Contains("overrides"),
+                          "Keep Local Override must survive restart");
+            passed = true;
+        }
+        finally
+        {
+            CloseProcess(ref process);
+            if (passed) TryDelete(scratch);
+            else Console.WriteLine("[G7PERSIST] SCRATCH PRESERVED: " + scratch);
+        }
+    }
+    [TestMethod]
+    public void Prefab_lifecycle_create_instantiate_and_restart()
+    {
+        try { _ = AutomationElement.RootElement; }
+        catch (Exception ex)
+        {
+            Assert.Inconclusive("UI Automation is unavailable (interactive desktop required): " + ex.Message);
+        }
+
+        string repo = LocateRepoRoot();
+        string editor = LocateEditorExe(repo);
+        string scratch = Path.Combine(Path.GetTempPath(),
+            "engine_g8ui_" + Guid.NewGuid().ToString("N"));
+        Process? process = null;
+        bool passed = false;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(scratch, "assets", "gp01"));
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "manifest.json"),
+                "{\"version\":1,\"assets\":[]}");
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "Main.scene"),
+                "{\"format\":\"engine.scene\",\"version\":1,\"entities\":[]}");
+            PrepareLifecycleProject(scratch);
+
+            process = Launch(editor, repo, scratch);
+            AutomationElement main = WaitForMainWindow(process, UiTimeout);
+            SelectFirstHierarchyItem(main);
+            SetValue(main, "PrefabNameBox", "UiLifecyclePrefab");
+            ClickWhenEnabled(main, "CreatePrefabBtn");
+
+            SelectTab(main, "Asset Browser");
+            SelectAssetBySuffix(main, ".prefab.json");
+            ClickWhenEnabled(main, "InstantiatePrefabBtn");
+            WaitUntil(() =>
+            {
+                var hierarchy = FindByAutomationId(main, "HierarchyList");
+                return hierarchy is not null &&
+                       Descendants(hierarchy, ControlType.ListItem).Count >= 4;
+            }, UiTimeout, "instantiated Prefab hierarchy");
+
+            ClickWhenEnabled(main, "SaveProjectBtn");
+
+            Thread.Sleep(1000);
+            CloseProcess(ref process);
+            process = Launch(editor, repo, scratch);
+            main = WaitForMainWindow(process, UiTimeout);
+            var hierarchyAfter = WaitFor(() => FindByAutomationId(main, "HierarchyList"),
+                                         UiTimeout, "HierarchyList after restart");
+            WaitUntil(() => Descendants(hierarchyAfter, ControlType.ListItem).Count >= 4,
+                      UiTimeout, "restored Prefab hierarchy");
+            SelectTab(main, "Asset Browser");
+
+            WaitUntil(() =>
+            {
+                var assets = FindByAutomationId(main, "AssetList");
+                return assets is not null && Descendants(assets, ControlType.ListItem)
+                    .Any(i => SafeName(i).Contains("UiLifecyclePrefab",
+                                               StringComparison.OrdinalIgnoreCase));
+            }, UiTimeout, "restored Prefab asset row");
+            passed = true;
+        }
+        finally
+        {
+            CloseProcess(ref process);
+            if (passed) TryDelete(scratch);
+            else Console.WriteLine("[G8UI] SCRATCH PRESERVED: " + scratch);
+        }
+    }
+    [TestMethod]
+    public void Responsive_layout_modes_keep_panels_accessible()
+    {
+        try { _ = AutomationElement.RootElement; }
+        catch (Exception ex)
+        {
+            Assert.Inconclusive("UI Automation is unavailable (interactive desktop required): " + ex.Message);
+        }
+
+        string repo = LocateRepoRoot();
+        string editor = LocateEditorExe(repo);
+        string scratch = Path.Combine(Path.GetTempPath(),
+            "engine_uir_" + Guid.NewGuid().ToString("N"));
+        Process? process = null;
+        bool passed = false;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(scratch, "assets", "gp01"));
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "manifest.json"),
+                "{\"version\":1,\"assets\":[]}");
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "Main.scene"),
+                "{\"format\":\"engine.scene\",\"version\":1,\"entities\":[]}");
+
+            process = Launch(editor, repo, scratch);
+            AutomationElement main = WaitForMainWindow(process, UiTimeout);
+            IntPtr hwnd = new IntPtr(main.Current.NativeWindowHandle);
+
+            SetWindowSize(hwnd, 900, 600);
+            WaitUntil(() =>
+            {
+                var badge = FindByAutomationId(main, "LayoutModeBadge");
+                return badge is not null && SafeName(badge).Contains("Compact");
+            }, UiTimeout, "compact layout mode");
+            ClickWhenEnabled(main, "CompactInspectorBtn");
+            WaitUntil(() =>
+            {
+                var badge = FindByAutomationId(main, "LayoutModeBadge");
+                return badge is not null && SafeName(badge).Contains("Inspector");
+            }, UiTimeout, "compact Inspector mode");
+            var inspector = FindByAutomationId(main, "InspectorScroll");
+            Assert.IsTrue(inspector is not null && !inspector.Current.IsOffscreen,
+                "compact Inspector must be accessible");
+            CaptureLayoutScreenshot(main, repo, "compact-inspector");
+
+            ClickWhenEnabled(main, "CompactAssetsBtn");
+            WaitUntil(() =>
+            {
+                var badge = FindByAutomationId(main, "LayoutModeBadge");
+                return badge is not null && SafeName(badge).Contains("Assets");
+            }, UiTimeout, "compact Assets mode");
+            var assets = FindByAutomationId(main, "AssetList");
+            Assert.IsTrue(assets is not null && !assets.Current.IsOffscreen,
+                "compact AssetBrowser must be accessible");
+            CaptureLayoutScreenshot(main, repo, "compact-assets");
+
+            SetWindowSize(hwnd, 1440, 900);
+            WaitUntil(() =>
+            {
+                var badge = FindByAutomationId(main, "LayoutModeBadge");
+                return badge is not null && SafeName(badge).Contains("Standard");
+            }, UiTimeout, "standard layout mode");
+            var hierarchy = FindByAutomationId(main, "HierarchyList");
+            inspector = FindByAutomationId(main, "InspectorScroll");
+            Assert.IsTrue(hierarchy is not null && !hierarchy.Current.IsOffscreen,
+                "standard Hierarchy must be accessible");
+            Assert.IsTrue(inspector is not null && !inspector.Current.IsOffscreen,
+                "standard Inspector must be accessible");
+            var left = hierarchy.Current.BoundingRectangle;
+            var right = inspector.Current.BoundingRectangle;
+            Assert.IsTrue(left.Right <= right.Left + 1,
+                "Hierarchy and Inspector bounds must not overlap");
+            WaitUntil(() =>
+            {
+                var stats = FindByAutomationId(main, "ViewportFrameStats");
+                var match = Regex.Match(SafeName(stats), @"(\d+)x(\d+)$");
+                return match.Success && int.Parse(match.Groups[1].Value) > 800;
+            }, UiTimeout, "viewport frame adapts beyond default 800");
+            CaptureLayoutScreenshot(main, repo, "standard");
+
+            SetWindowSize(hwnd, 1680, 1000);
+            WaitUntil(() =>
+            {
+                var badge = FindByAutomationId(main, "LayoutModeBadge");
+                return badge is not null && SafeName(badge).Contains("Wide");
+            }, UiTimeout, "wide layout mode");
+            WaitUntil(() =>
+            {
+                var stats = FindByAutomationId(main, "ViewportFrameStats");
+                var match = Regex.Match(SafeName(stats), @"(\d+)x(\d+)$");
+                return match.Success && int.Parse(match.Groups[1].Value) > 1000;
+            }, UiTimeout, "wide viewport frame adapts beyond 1000");
+            CaptureLayoutScreenshot(main, repo, "wide");
+
+            CloseProcess(ref process);
+            process = Launch(editor, repo, scratch);
+            main = WaitForMainWindow(process, UiTimeout);
+            WaitUntil(() =>
+            {
+                var badge = FindByAutomationId(main, "LayoutModeBadge");
+                return badge is not null && SafeName(badge).Contains("Wide");
+            }, UiTimeout, "persisted wide layout mode");
+            passed = true;
+        }
+        finally
+        {
+            CloseProcess(ref process);
+            if (passed) TryDelete(scratch);
+            else Console.WriteLine("[UIR] SCRATCH PRESERVED: " + scratch);
+        }
+    }
+    private static void CaptureLayoutScreenshot(AutomationElement window,
+                                                string repo, string name)
+    {
+        try
+        {
+            var bounds = window.Current.BoundingRectangle;
+            int width = Math.Max(1, (int)bounds.Width);
+            int height = Math.Max(1, (int)bounds.Height);
+            string dir = Path.Combine(repo, "artifacts", "ui-r");
+            Directory.CreateDirectory(dir);
+            using var bitmap = new System.Drawing.Bitmap(width, height);
+            using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+            graphics.CopyFromScreen((int)bounds.X, (int)bounds.Y, 0, 0,
+                                    new System.Drawing.Size(width, height));
+            bitmap.Save(Path.Combine(dir, name + ".png"),
+                        System.Drawing.Imaging.ImageFormat.Png);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[UIR] screenshot " + name + " failed: " + ex.Message);
+        }
+    }
+    private static void SetWindowSize(IntPtr hwnd, int width, int height)
+    {
+        ShowWindow(hwnd, SwRestore);
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height,
+                     SwpNoMove | SwpNoZOrder | SwpNoActivate);
+        Thread.Sleep(500);
+    }
+    [TestMethod]
+    public void Hierarchy_projection_refresh_has_no_duplicate_rows()
+    {
+        try { _ = AutomationElement.RootElement; }
+        catch (Exception ex)
+        {
+            Assert.Inconclusive("UI Automation is unavailable (interactive desktop required): " + ex.Message);
+        }
+
+        string repo = LocateRepoRoot();
+        string editor = LocateEditorExe(repo);
+        string scratch = Path.Combine(Path.GetTempPath(),
+            "engine_hr2_" + Guid.NewGuid().ToString("N"));
+        Process? process = null;
+        bool passed = false;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(scratch, "assets", "gp01"));
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "manifest.json"),
+                "{\"version\":1,\"assets\":[]}");
+            File.WriteAllText(Path.Combine(scratch, "assets", "gp01", "Main.scene"),
+                "{\"format\":\"engine.scene\",\"version\":1,\"entities\":[]}");
+
+            process = Launch(editor, repo, scratch);
+            AutomationElement main = WaitForMainWindow(process, UiTimeout);
+            AutomationElement list = WaitFor(() => FindByAutomationId(main, "HierarchyList"),
+                UiTimeout, "HierarchyList");
+            ClickWhenEnabled(main, "HierarchyCreateEntityBtn");
+            WaitUntil(() => Descendants(list, ControlType.ListItem).Count == 1,
+                UiTimeout, "one hierarchy row");
+            SelectFirstHierarchyItem(main);
+            ClickWhenEnabled(main, "HierarchyCreateChildBtn");
+            WaitUntil(() => Descendants(list, ControlType.ListItem).Count == 2,
+                UiTimeout, "child hierarchy row");
+            ClickWhenEnabled(main, "HierarchyOutdentBtn");
+            ClickWhenEnabled(main, "HierarchyDuplicateEntityBtn");
+            WaitUntil(() => Descendants(list, ControlType.ListItem).Count == 3,
+                UiTimeout, "duplicated hierarchy row");
+            var items = Descendants(list, ControlType.ListItem);
+            var labels = items.Select(ItemText).ToList();
+            Assert.AreEqual(3, labels.Count, "exact visible row count after refresh");
+            Assert.AreEqual(3, labels.Distinct(StringComparer.Ordinal).Count(),
+                "projection refresh must not create duplicate rows");
+            passed = true;
+        }
+        finally
+        {
+            CloseProcess(ref process);
+            if (passed) TryDelete(scratch);
+            else Console.WriteLine("[HR2UI] SCRATCH PRESERVED: " + scratch);
+        }
+    }
+    private static void PrepareLifecycleProject(string scratch)
+    {
+        Assert.AreEqual(1, EditorBridgeApi.EditorBridge_RegisterMainThread());
+        IntPtr session = EditorBridgeApi.EditorSession_Create();
+        Assert.AreNotEqual(IntPtr.Zero, session);
+        try
+        {
+            Assert.IsTrue(EditorBridgeApi.EditorSession_OpenProjectRooted(session,
+                scratch, "assets/gp01/manifest.json", "assets/gp01/Main.scene"));
+            int root = EditorBridgeApi.EditorSession_CreateEntity(session, "LifecycleRoot");
+            int child = EditorBridgeApi.EditorSession_CreateEntity(session, "LifecycleChild");
+            Assert.IsTrue(root >= 0 && child >= 0, "create hierarchy failed");
+            ulong rootId = EditorBridgeApi.EditorSession_GetEntitySceneId(session, root);
+            ulong childId = EditorBridgeApi.EditorSession_GetEntitySceneId(session, child);
+            Assert.AreEqual(0, EditorBridgeApi.EditorSession_SetEntityParent(
+                session, childId, rootId, 0));
+            Assert.IsTrue(EditorBridgeApi.EditorSession_SaveProject(session));
+        }
+        finally
+        {
+            EditorBridgeApi.EditorSession_Destroy(session);
+        }
+    }
     private static void PrepareReconciliationProject(string scratch, bool conflict)
     {
         Assert.AreEqual(1, EditorBridgeApi.EditorBridge_RegisterMainThread());
@@ -888,12 +1250,21 @@ public sealed class B6MeshEditorUITests
     private static extern bool SetForegroundWindow(IntPtr handle);
 
     [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter,
+                                              int x, int y, int cx, int cy, uint flags);
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+
+    [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr handle, int command);
 
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 
     private const int SwRestore = 9;
+    private const byte VkControl = 0x11;
+    private const byte VkA = 0x41;
     private const byte VkMenu = 0x12;
     private const uint KeyEventKeyUp = 0x0002;
     private const uint WmMouseMove = 0x0200;
@@ -1026,6 +1397,17 @@ public sealed class B6MeshEditorUITests
             UseShellExecute = false,
             WorkingDirectory = repo,
         };
+        string layoutState = Path.Combine(scratch, "layout-state.json");
+        psi.Environment["AVALONIA_LAYOUT_STATE_PATH"] = layoutState;
+        if (!File.Exists(layoutState))
+            File.WriteAllText(layoutState,
+                "{\"Width\":1440,\"Height\":900,\"Maximized\":false," +
+                "\"HierarchyWidth\":240,\"InspectorWidth\":320," +
+                "\"BottomHeight\":220,\"CompactPanel\":\"Hierarchy\"}");
+        // VP8-B：工作区偏好是独立持久文件，隔离到 scratch，避免读到其它 gate
+        // 或用户真实配置里残留的网格 / 轴柄 / 吸附设置。
+        psi.Environment["AVALONIA_VIEWPORT_WORKSPACE_PATH"] =
+            Path.Combine(scratch, "viewport_workspace.json");
         psi.ArgumentList.Add("--m1import-host");
         psi.ArgumentList.Add(scratch);
         return Process.Start(psi)

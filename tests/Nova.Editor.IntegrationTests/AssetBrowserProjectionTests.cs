@@ -1,0 +1,120 @@
+using Nova.Editor.Views.ViewModels;
+using Nova.UI.Avalonia.Icons;
+
+namespace Nova.Editor.IntegrationTests;
+
+[TestClass]
+public sealed class AssetBrowserProjectionTests
+{
+    private string _directory = null!;
+
+    [TestInitialize]
+    public void Setup()
+    {
+        _directory = Path.Combine(
+            Path.GetTempPath(), "nova-assets-b", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_directory);
+        Directory.CreateDirectory(Path.Combine(_directory, "sub"));
+        Directory.CreateDirectory(Path.Combine(_directory, "sub", "deep"));
+        File.WriteAllText(Path.Combine(_directory, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(_directory, "b.png"), "b");
+        File.WriteAllText(Path.Combine(_directory, "sub", "c.lua"), "c");
+        File.WriteAllText(Path.Combine(_directory, "sub", "d.wav"), "d");
+        File.WriteAllText(Path.Combine(_directory, "sub", "deep", "e.scene"), "e");
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        try { Directory.Delete(_directory, recursive: true); }
+        catch { /* best effort */ }
+    }
+
+    [TestMethod]
+    public void Folder_tree_lists_every_directory_and_the_root_is_selected()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+
+        CollectionAssert.AreEqual(
+            new[] { "sub", "deep" },
+            vm.Folders.Skip(1).Select(row => row.Name).ToArray());
+        Assert.AreEqual(1, vm.Folders.Skip(1).First().Depth);
+        Assert.AreEqual(2, vm.Folders.Last().Depth);
+        Assert.AreEqual(vm.Folders[0], vm.SelectedFolder);
+        Assert.IsTrue(vm.HasRoot);
+    }
+
+    [TestMethod]
+    public void Root_cards_show_folders_then_files_with_type_icons()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+
+        CollectionAssert.AreEqual(
+            new[] { "sub", "a.txt", "b.png" },
+            vm.Cards.Select(card => card.Name).ToArray());
+        Assert.AreEqual(NovaIconKind.Folder, vm.Cards[0].Icon);
+        Assert.AreEqual(NovaIconKind.File, vm.Cards[1].Icon);
+        Assert.AreEqual(NovaIconKind.Image, vm.Cards[2].Icon);
+        Assert.AreEqual("PNG", vm.Cards[2].KindLabel);
+    }
+
+    [TestMethod]
+    public void Activating_a_folder_card_navigates_into_it()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+        var sub = vm.Cards.Single(card => card.Name == "sub");
+
+        vm.Activate(sub);
+
+        Assert.AreEqual("sub", vm.SelectedFolder!.Name);
+        CollectionAssert.AreEqual(
+            new[] { "deep", "c.lua", "d.wav" },
+            vm.Cards.Select(card => card.Name).ToArray());
+        Assert.AreEqual(NovaIconKind.Script, vm.Cards[1].Icon);
+        Assert.AreEqual(NovaIconKind.Audio, vm.Cards[2].Icon);
+        Assert.AreEqual(Path.Combine("sub", "c.lua"), vm.Cards[1].RelativePath);
+    }
+
+    [TestMethod]
+    public void Search_spans_the_tree_and_keeps_relative_context()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+
+        vm.SearchText = "E.SCENE";
+
+        Assert.AreEqual(1, vm.Cards.Count);
+        Assert.AreEqual(NovaIconKind.Scene, vm.Cards[0].Icon);
+        Assert.AreEqual(Path.Combine("sub", "deep", "e.scene"), vm.Cards[0].RelativePath);
+    }
+
+    [TestMethod]
+    public void Zoom_is_clamped_and_resizes_the_grid_tiles()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+        var initial = vm.TileWidth;
+
+        vm.Zoom = 1.5;
+        Assert.AreEqual(180d, vm.TileWidth, 1e-9);
+        Assert.AreEqual(45d, vm.TileHeight, 1e-9);
+
+        vm.Zoom = 9;
+        Assert.AreEqual(1.6d, vm.Zoom, 1e-9);
+        Assert.AreEqual(120d * 1.6d, vm.TileWidth, 1e-9);
+        Assert.AreNotEqual(initial, vm.TileWidth);
+
+        vm.Zoom = 0.1;
+        Assert.AreEqual(0.75d, vm.Zoom, 1e-9);
+    }
+
+    [TestMethod]
+    public void Cards_publish_the_documented_drag_payload_prefix()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+
+        Assert.AreEqual("nova/asset-path", AssetBrowserViewModel.DragFormat);
+        Assert.AreEqual(
+            "nova/asset-path:" + vm.Cards[0].RelativePath,
+            vm.Cards[0].DragPayload);
+        StringAssert.StartsWith(vm.Cards[0].DragPayload, AssetBrowserViewModel.DragFormat + ":");
+    }
+}

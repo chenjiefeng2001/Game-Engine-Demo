@@ -17,6 +17,7 @@ public sealed class DockDragTests
     private static readonly DockNodeId LeftGroup = new("dock.tabs.left");
     private static readonly DockNodeId SceneGroup = new("dock.tabs.scene");
     private static readonly DockNodeId BottomGroup = new("dock.tabs.bottom");
+    private static readonly DockNodeId RightSplit = new("dock.split.right");
 
     [TestMethod]
     public void Same_group_drag_reorders_tabs_with_one_commit_and_reuses_views()
@@ -33,27 +34,27 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(500, 615), pointer);
+        Press(dock.Root, new Point(490, 628), pointer);
+        Move(dock.Root, new Point(500, 628), pointer);
 
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
 
-        Move(dock.Root, new Point(300, 615), pointer);
-        Release(dock.Root, new Point(300, 615), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
+        Release(dock.Root, new Point(300, 628), pointer);
 
         var bottom = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Console, DockPanelIds.Inspector },
+            new[] { DockPanelIds.Assets, DockPanelIds.Console },
             bottom.Panels.ToArray());
-        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
+        Assert.AreEqual(DockPanelIds.Assets, bottom.ActivePanel);
         Assert.AreEqual(generation + 1, dock.Current!.Generation);
         Assert.AreEqual(1, stateChanges);
         Assert.AreEqual(dock.Tree.Digest, dock.Current.CommittedDigest);
         Assert.IsTrue(dock.Current.IsCurrent);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
         foreach (var view in views.Values)
             Assert.AreEqual(0, ((RecordingView)view).DisposeCount);
@@ -75,19 +76,19 @@ public sealed class DockDragTests
         MovePanelByDrag(
             dock, pointer,
             new Point(640, 15),
-            new Point(640, 615));
+            new Point(490, 628));
 
         Assert.IsNull(dock.Tree.FindGroup(SceneGroup));
         Assert.IsNull(dock.Tree.FindGroup(CenterSplit));
         var bottom = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Scene, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Scene, DockPanelIds.Assets },
             bottom.Panels.ToArray());
         Assert.AreEqual(DockPanelIds.Scene, bottom.ActivePanel);
         Assert.AreEqual(generation + 1, dock.Current!.Generation);
         Assert.AreEqual(1, stateChanges);
         Assert.IsTrue(dock.Current.IsCurrent);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
         foreach (var view in views.Values)
             Assert.AreEqual(0, ((RecordingView)view).DisposeCount);
@@ -105,7 +106,7 @@ public sealed class DockDragTests
 
         MovePanelByDrag(
             dock, pointer,
-            new Point(930, 615),
+            new Point(700, 628),
             new Point(20, 400));
 
         var main = Require<DockSplitNode>(dock.Tree.Root);
@@ -118,15 +119,15 @@ public sealed class DockDragTests
         Assert.AreEqual(0.5d, split.SecondWeight, 1e-9);
         var moved = Require<DockTabGroupNode>(split.First);
         Assert.AreEqual(new DockNodeId("dock.tabs.1"), moved.Id);
-        CollectionAssert.AreEqual(new[] { DockPanelIds.Console }, moved.Panels.ToArray());
-        Assert.AreEqual(DockPanelIds.Console, moved.ActivePanel);
+        CollectionAssert.AreEqual(new[] { DockPanelIds.Assets }, moved.Panels.ToArray());
+        Assert.AreEqual(DockPanelIds.Assets, moved.ActivePanel);
         var left = Require<DockTabGroupNode>(split.Second);
         Assert.AreEqual(LeftGroup, left.Id);
         CollectionAssert.AreEqual(new[] { DockPanelIds.Hierarchy }, left.Panels.ToArray());
         var bottom = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
-        CollectionAssert.AreEqual(new[] { DockPanelIds.Inspector }, bottom.Panels.ToArray());
+        CollectionAssert.AreEqual(new[] { DockPanelIds.Console }, bottom.Panels.ToArray());
         Assert.IsTrue(dock.Tree.Validate().IsValid);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -143,18 +144,25 @@ public sealed class DockDragTests
         MovePanelByDrag(
             dock, pointer,
             new Point(140, 15),
-            new Point(640, 580));
+            new Point(490, 590));
 
+        // Moving the only Hierarchy panel away removes the left group; the two
+        // remaining branches collapse, so `dock.split.right` becomes the root.
         var root = Require<DockSplitNode>(dock.Tree.Root);
-        Assert.AreEqual(CenterSplit, root.Id);
-        Assert.AreEqual(DockOrientation.Vertical, root.Orientation);
+        Assert.AreEqual(RightSplit, root.Id);
+        Assert.AreEqual(DockOrientation.Horizontal, root.Orientation);
         Assert.AreEqual(
-            0.75d,
+            54d / 78d,
             root.FirstWeight,
             1e-9,
             "the surviving parent split keeps its own weights");
-        Assert.AreEqual(0.25d, root.SecondWeight, 1e-9);
-        var split = Require<DockSplitNode>(root.First);
+        Assert.AreEqual(24d / 78d, root.SecondWeight, 1e-9);
+        var center = Require<DockSplitNode>(root.First);
+        Assert.AreEqual(CenterSplit, center.Id);
+        Assert.AreEqual(DockOrientation.Vertical, center.Orientation);
+        Assert.AreEqual(0.76d, center.FirstWeight, 1e-9);
+        Assert.AreEqual(0.24d, center.SecondWeight, 1e-9);
+        var split = Require<DockSplitNode>(center.First);
         Assert.AreEqual(new DockNodeId("dock.split.1"), split.Id);
         Assert.AreEqual(DockOrientation.Vertical, split.Orientation);
         Assert.AreEqual(0.5d, split.FirstWeight, 1e-9);
@@ -167,13 +175,13 @@ public sealed class DockDragTests
         CollectionAssert.AreEqual(
             new[] { DockPanelIds.Hierarchy }, moved.Panels.ToArray());
         Assert.AreEqual(DockPanelIds.Hierarchy, moved.ActivePanel);
-        var bottom = Require<DockTabGroupNode>(root.Second);
+        var bottom = Require<DockTabGroupNode>(center.Second);
         Assert.AreEqual(BottomGroup, bottom.Id);
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels.ToArray());
         Assert.IsTrue(dock.Tree.Validate().IsValid);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -191,14 +199,14 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
         Move(dock.Root, new Point(640, 700), pointer);
         Release(dock.Root, new Point(640, 700), pointer);
 
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current!.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -216,15 +224,15 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
         dock.Root.RaiseEvent(new PointerCaptureLostEventArgs(dock.Root, pointer));
-        Release(dock.Root, new Point(300, 615), pointer);
+        Release(dock.Root, new Point(300, 628), pointer);
 
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current!.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -242,15 +250,15 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
         Move(dock.Root, new Point(1400, 1000), pointer);
         Release(dock.Root, new Point(1400, 1000), pointer);
 
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current!.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -267,8 +275,8 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
 
         var resized = Require<DockTree>(
             dock.Tree.ResizeSplit(MainSplit, 0.3d, 0.7d).Tree);
@@ -277,16 +285,16 @@ public sealed class DockDragTests
         Assert.AreEqual(generation + 1, applied.Generation);
         Layout(Require<Grid>(dock.FindNode(MainSplit)));
 
-        Release(dock.Root, new Point(320, 615), pointer);
+        Release(dock.Root, new Point(320, 628), pointer);
 
         var bottom = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels.ToArray());
         Assert.AreEqual(resized.Digest, dock.Tree.Digest);
         Assert.AreEqual(generation + 1, dock.Current!.Generation);
         Assert.AreEqual(1, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -304,8 +312,8 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
 
         interceptor.AlwaysFail = true;
         var resized = Require<DockTree>(
@@ -317,13 +325,13 @@ public sealed class DockDragTests
         Assert.AreEqual(generation + 2, degraded.Generation);
         Assert.AreEqual(1, stateChanges);
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(300, 615), pointer);
-        Release(dock.Root, new Point(300, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
+        Release(dock.Root, new Point(300, 628), pointer);
 
         var bottom = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels.ToArray());
         Assert.AreEqual(resized.Digest, dock.Tree.Digest);
         Assert.AreEqual(generation + 2, dock.Current!.Generation);
@@ -336,9 +344,9 @@ public sealed class DockDragTests
         Assert.IsFalse(dock.IsDegraded);
         Assert.IsTrue(dock.Current!.IsCurrent);
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Inspector, DockPanelIds.Console },
+            new[] { DockPanelIds.Console, DockPanelIds.Assets },
             bottom.Panels.ToArray());
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -355,24 +363,24 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
 
-        var activated = dock.ActivateTab(BottomGroup, DockPanelIds.Console);
+        var activated = dock.ActivateTab(BottomGroup, DockPanelIds.Assets);
         Assert.IsTrue(activated.Success, activated.Diagnostic);
         Assert.AreEqual(generation + 1, dock.Current!.Generation);
         Layout(Require<Grid>(dock.FindNode(MainSplit)));
 
-        Move(dock.Root, new Point(300, 615), pointer);
-        Release(dock.Root, new Point(300, 615), pointer);
+        Move(dock.Root, new Point(300, 628), pointer);
+        Release(dock.Root, new Point(300, 628), pointer);
 
         var bottom = Require<DockTabGroupNode>(dock.Tree.FindGroup(BottomGroup));
         CollectionAssert.AreEqual(
-            new[] { DockPanelIds.Console, DockPanelIds.Inspector },
+            new[] { DockPanelIds.Assets, DockPanelIds.Console },
             bottom.Panels.ToArray());
-        Assert.AreEqual(DockPanelIds.Console, bottom.ActivePanel);
+        Assert.AreEqual(DockPanelIds.Assets, bottom.ActivePanel);
         Assert.AreEqual(generation + 2, dock.Current!.Generation);
         Assert.AreEqual(2, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -390,14 +398,14 @@ public sealed class DockDragTests
         var views = SnapshotViews(dock);
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(932, 616), pointer);
-        Release(dock.Root, new Point(932, 616), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(702, 629), pointer);
+        Release(dock.Root, new Point(702, 629), pointer);
 
         Assert.AreEqual(digest, dock.Tree.Digest);
         Assert.AreEqual(generation, dock.Current!.Generation);
         Assert.AreEqual(0, stateChanges);
-        Assert.AreEqual(4, factory.Calls.Count);
+        Assert.AreEqual(5, factory.Calls.Count);
         AssertViewsAreSame(dock, views);
     }
 
@@ -410,12 +418,12 @@ public sealed class DockDragTests
         Layout(Require<Grid>(dock.FindNode(MainSplit)));
         var pointer = NewPointer();
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(500, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(500, 628), pointer);
 
         Assert.IsTrue(dock.IsDragging);
 
-        Release(dock.Root, new Point(500, 615), pointer);
+        Release(dock.Root, new Point(500, 628), pointer);
         Assert.IsFalse(dock.IsDragging);
     }
 
@@ -430,14 +438,14 @@ public sealed class DockDragTests
 
         Assert.IsTrue(dock.Capture().CanPersist);
 
-        Press(dock.Root, new Point(930, 615), pointer);
-        Move(dock.Root, new Point(500, 615), pointer);
+        Press(dock.Root, new Point(700, 628), pointer);
+        Move(dock.Root, new Point(500, 628), pointer);
 
         var blocked = dock.Capture();
         Assert.IsFalse(blocked.CanPersist);
         StringAssert.Contains(blocked.Reason, "drag");
 
-        Release(dock.Root, new Point(500, 615), pointer);
+        Release(dock.Root, new Point(500, 628), pointer);
         var settled = dock.Capture();
         Assert.IsTrue(settled.CanPersist, settled.Reason);
     }

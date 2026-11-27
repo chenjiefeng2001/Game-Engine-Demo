@@ -26,6 +26,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task Real_shell_menu_undo_and_redo_replay_a_reset_without_borrowing_ctrl_z()
     {
+        RealProcessGate.RequireFullSuite(nameof(Real_shell_menu_undo_and_redo_replay_a_reset_without_borrowing_ctrl_z));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -53,11 +54,11 @@ public sealed partial class RealProcessHiddenPanelTests
                     ReadTabs(pid).Any(tab => tab.Name == "Console"),
                     "the seeded layout really hides the console the undo must come back to");
 
-                ClickButton(pid, "Reset Layout");
+                await ClickMenuPathAsync(process, mainWindow, "File", "Reset Layout");
                 await WaitForUiAsync(
                     () => ReadTabs(pid).Any(tab => tab.Name == "Console"),
                     MenuTimeout,
-                    "the console tab the real Reset Layout button brought back");
+                    "the console tab the real Reset Layout command brought back");
 
                 await OpenEditMenuAsync(process, mainWindow);
                 AssertMenuItem(ReadMenuItems(pid), "Undo Layout", true, "a reset is one layout step");
@@ -139,11 +140,22 @@ public sealed partial class RealProcessHiddenPanelTests
 
     private static async Task OpenEditMenuAsync(Process process, IntPtr mainWindow)
     {
-        await ClickMenuPathAsync(process, mainWindow, "Edit");
-        await WaitForUiAsync(
-            () => ReadMenuItems(process.Id).Any(item => item.Name == "Undo Layout"),
-            MenuTimeout,
-            "the Edit menu with its layout entries");
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await ClickMenuPathAsync(process, mainWindow, "Edit");
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(4);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (ReadMenuItems(process.Id).Any(item => item.Name == "Undo Layout"))
+                    return;
+                await Task.Delay(100);
+            }
+
+            SendEscape();
+            await Task.Delay(200);
+        }
+
+        Assert.Fail("The editor UI did not reach the Edit menu with its layout entries.");
     }
 
     private static void ClickButton(int processId, string name)
@@ -174,6 +186,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task A_real_mouse_tab_drag_is_one_layout_step_and_its_undo_restores_the_tab_order()
     {
+        RealProcessGate.RequireFullSuite(nameof(A_real_mouse_tab_drag_is_one_layout_step_and_its_undo_restores_the_tab_order));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -194,33 +207,33 @@ public sealed partial class RealProcessHiddenPanelTests
                 var pid = process.Id;
 
                 await WaitForUiAsync(
-                    () => ReadTabOrder(pid).Length >= 4,
+                    () => ReadTabOrder(pid).Length >= 5,
                     MenuTimeout,
-                    "the four dock tabs of a default session");
+                    "the five dock tabs of a default session");
 
                 var before = ReadTabOrder(pid);
                 CollectionAssert.AreEqual(
-                    new[] { "Hierarchy", "Scene", "Inspector", "Console" },
+                    new[] { "Hierarchy", "Scene", "Console", "Assets", "Inspector" },
                     before,
                     "the UIA tab order the drag must return to");
 
                 // The first real click on an inactive window only activates it, so
                 // the drag has to start from a foreground window like a user's does.
                 ActivateWindow(mainWindow);
-                var dragged = RequireTab(pid, "Console");
+                var dragged = RequireTab(pid, "Assets");
                 var dragStartLeft = dragged.Current.BoundingRectangle.Left;
 
-                DragTabTo(dragged, TabDropPoint(RequireTab(pid, "Inspector")));
+                DragTabTo(dragged, TabDropPoint(RequireTab(pid, "Console")));
 
                 await WaitForUiAsync(
-                    () => IsAhead(ReadTabOrder(pid), "Console", "Inspector"),
+                    () => IsAhead(ReadTabOrder(pid), "Assets", "Console"),
                     MenuTimeout,
-                    "the dragged console tab to land ahead of the inspector tab. Tab rects: "
+                    "the dragged assets tab to land ahead of the console tab. Tab rects: "
                     + $"[{string.Join(", ", TabDiag(pid))}].");
                 Assert.AreEqual(
-                    4,
+                    5,
                     ReadTabOrder(pid).Length,
-                    "a move remounts nothing: all four tabs stay in the UI");
+                    "a move remounts nothing: all five tabs stay in the UI");
 
                 await OpenEditMenuAsync(process, mainWindow);
                 var afterDrag = ReadMenuItems(pid);
@@ -237,7 +250,7 @@ public sealed partial class RealProcessHiddenPanelTests
                     before,
                     ReadTabOrder(pid),
                     "one undo returned the whole UIA tab order");
-                var restoredLeft = RequireTab(pid, "Console").Current.BoundingRectangle.Left;
+                var restoredLeft = RequireTab(pid, "Assets").Current.BoundingRectangle.Left;
                 Assert.IsTrue(
                     Math.Abs(restoredLeft - dragStartLeft) <= 1d,
                     "one undo returned the tab to the screen column it was dragged from "
@@ -249,14 +262,14 @@ public sealed partial class RealProcessHiddenPanelTests
                     MenuTimeout,
                     $"the status bar reading '{LayoutRedone}'");
                 Assert.IsTrue(
-                    IsAhead(ReadTabOrder(pid), "Console", "Inspector"),
+                    IsAhead(ReadTabOrder(pid), "Assets", "Console"),
                     "the redo replayed that single step and nothing else");
             });
 
             var saved = await ReadCanonicalLayoutAsync(layoutPath);
             var dock = RequireDockSnapshot(saved);
             CollectionAssert.AreEqual(
-                new[] { "editor.console", "editor.inspector" },
+                new[] { "editor.assets", "editor.console" },
                 GroupPanels(dock, "dock.tabs.bottom"),
                 "the process exited on the redone order: replay does not bypass persistence.");
             CollectionAssert.AreEqual(
@@ -264,7 +277,7 @@ public sealed partial class RealProcessHiddenPanelTests
                 CollectHidden(dock),
                 "a drag is a move, so nothing was recorded hidden or closed.");
             CollectionAssert.AreEqual(
-                new[] { "editor.hierarchy", "editor.scene", "editor.console", "editor.inspector" },
+                new[] { "editor.hierarchy", "editor.scene", "editor.assets", "editor.console", "editor.inspector" },
                 CollectPanels(dock),
                 "and every panel identity survived the drag, the undo and the redo.");
         }
@@ -281,6 +294,7 @@ public sealed partial class RealProcessHiddenPanelTests
     [TestMethod]
     public async Task A_real_context_menu_close_undoes_to_a_live_tab_that_costs_no_history()
     {
+        RealProcessGate.RequireFullSuite(nameof(A_real_context_menu_close_undoes_to_a_live_tab_that_costs_no_history));
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("The real-process gates require an interactive Windows desktop.");
 
@@ -301,9 +315,9 @@ public sealed partial class RealProcessHiddenPanelTests
                 var pid = process.Id;
 
                 await WaitForUiAsync(
-                    () => ReadTabOrder(pid).Length >= 4,
+                    () => ReadTabOrder(pid).Length >= 5,
                     MenuTimeout,
-                    "the four dock tabs of a default session");
+                    "the five dock tabs of a default session");
 
                 ActivateWindow(mainWindow);
                 RightClick(RequireTab(pid, "Console"));

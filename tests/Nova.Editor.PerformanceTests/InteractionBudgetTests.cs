@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Nova.Editor.Services.Commands;
 using Nova.Editor.Services.Model;
+using Nova.UI.Core.Hierarchy;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.State;
 using Nova.UI;
@@ -122,6 +123,89 @@ public sealed class InteractionBudgetTests
         var total = sw.Elapsed.TotalMilliseconds;
         TestContext.WriteLine($"10k indexed lookups = {total:F3} ms");
         Assert.IsTrue(total < 500, $"indexed lookup budget exceeded: {total:F3} ms");
+    }
+
+    [TestMethod]
+    public void Hierarchy_flatten_of_10k_nodes_p95_is_under_16ms()
+    {
+        var model = BuildHierarchy(10_000);
+        var samples = new List<double>(200);
+
+        for (var i = 0; i < 200; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            var rows = model.Flatten();
+            sw.Stop();
+            Assert.AreEqual(10_001, rows.Count);
+            samples.Add(sw.Elapsed.TotalMilliseconds);
+        }
+
+        var p95 = Percentile(samples, 0.95);
+        TestContext.WriteLine($"10k hierarchy flatten p95 = {p95:F3} ms");
+        Assert.IsTrue(p95 < 16, $"p95 {p95:F3} ms exceeded the 16 ms frame budget");
+    }
+
+    [TestMethod]
+    public void Hierarchy_search_filter_over_10k_nodes_p95_is_under_16ms()
+    {
+        var model = BuildHierarchy(10_000);
+        var query = HierarchySearchQuery.Parse("entity 42");
+        var samples = new List<double>(200);
+
+        for (var i = 0; i < 200; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            var rows = model.Flatten(query);
+            sw.Stop();
+            Assert.IsTrue(rows.Count > 0);
+            samples.Add(sw.Elapsed.TotalMilliseconds);
+        }
+
+        var p95 = Percentile(samples, 0.95);
+        TestContext.WriteLine($"10k hierarchy search p95 = {p95:F3} ms");
+        Assert.IsTrue(p95 < 16, $"p95 {p95:F3} ms exceeded the 16 ms frame budget");
+    }
+
+    [TestMethod]
+    public void Hierarchy_incremental_add_and_remove_p95_is_under_16ms()
+    {
+        var model = BuildHierarchy(10_000);
+        var samples = new List<double>(400);
+
+        for (var i = 0; i < 200; i++)
+        {
+            var id = $"perf.added.{i}";
+            var sw = Stopwatch.StartNew();
+            model.Upsert(new HierarchyNodeRecord(id, $"Added {i}", "Entity", "scene.root", 10_000 + i));
+            sw.Stop();
+            samples.Add(sw.Elapsed.TotalMilliseconds);
+
+            sw.Restart();
+            model.Remove(id);
+            sw.Stop();
+            samples.Add(sw.Elapsed.TotalMilliseconds);
+        }
+
+        var p95 = Percentile(samples, 0.95);
+        TestContext.WriteLine($"10k hierarchy incremental p95 = {p95:F3} ms");
+        Assert.IsTrue(p95 < 16, $"p95 {p95:F3} ms exceeded the 16 ms frame budget");
+    }
+
+    private static HierarchyProjection BuildHierarchy(int count)
+    {
+        var model = new HierarchyProjection();
+        model.Upsert(new HierarchyNodeRecord("scene.root", "Root", "Scene", null, 0));
+        for (var i = 0; i < count; i++)
+        {
+            model.Upsert(new HierarchyNodeRecord(
+                $"entity.{i}",
+                $"Entity {i}",
+                i % 7 == 0 ? "Light" : "Entity",
+                "scene.root",
+                i));
+        }
+
+        return model;
     }
 
     private static double Percentile(List<double> samples, double percentile)
