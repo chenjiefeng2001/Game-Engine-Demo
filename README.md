@@ -428,7 +428,7 @@ cmake --build build --target AudioPhysicsSandbox
 - 实体：`GameObject` — 组件化 `shared_ptr<Component>` 容器
 - 变换：`TransformComponent`（Quat）+ `TransformSystem`（版本号批处理）
 - 事件：`EventBus` — 类型安全 Pub/Sub
-- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.28 / 88 ops，详见 `docs/UI-EC-Delivery-Status.md`）
+- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.28 / 88 ops，详见 `docs/Project-Gap-Register.md`）
 
 ### `ECS` 分支（实验性）
 **ECS 架构实验分支** — 使用 Archetype-based 数据导向设计，同步 master 分支所有物理改进。
@@ -573,8 +573,7 @@ UI Core 207/207、UI Controls 119/119、Performance 15/15、非 real-process Int
 254/254；real-process 全量 28/28（两次干净批次），FastSmoke 4/4（约 1 分钟）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-- 交付状态：[docs/EC-ALIGN-Delivery-Status.md](docs/EC-ALIGN-Delivery-Status.md)
-  · [docs/UI-EC-Delivery-Status.md](docs/UI-EC-Delivery-Status.md)
+- 交付/差距台账：[docs/Project-Gap-Register.md](docs/Project-Gap-Register.md)
 - 设计说明：[docs/Nova-UI-v0.2-Editor-Foundation.md](docs/Nova-UI-v0.2-Editor-Foundation.md)
 - UI 规范：[docs/ui-spec/README.md](docs/ui-spec/README.md)
 - 架构决策：[docs/decisions/ADR-001-ui-foundation-scope.md](docs/decisions/ADR-001-ui-foundation-scope.md)
@@ -583,7 +582,7 @@ UI Core 207/207、UI Controls 119/119、Performance 15/15、非 real-process Int
 - 生命周期切片：[docs/Nova-UI-Lifecycle-v0.1.md](docs/Nova-UI-Lifecycle-v0.1.md)
 
 EC-06..EC-09（3D/材质/物理编辑、项目构建、高级模块、最终验收）仍未闭合；
-详见 `docs/Project-Gap-Register.md` 与 `docs/EC-ALIGN-Delivery-Status.md`。
+详见 `docs/Project-Gap-Register.md`。
 
 ---
 
