@@ -717,7 +717,7 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
         foreach (var row in Rows)
             row.IsSelected = _selection.Contains(row.Id);
 
-        Raise(nameof(SelectedCount));        Raise(nameof(FooterText));
+        Raise(nameof(SelectedCount)); Raise(nameof(FooterText));
         Raise(nameof(CanCreatePrefab));
     }
 
