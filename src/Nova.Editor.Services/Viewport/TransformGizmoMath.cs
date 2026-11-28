@@ -52,11 +52,19 @@ public static class TransformGizmoMath
 {
     public const float HandleLengthPixels = 84f;
     public const float HitThresholdPixels = 12f;
+    public const float MinHandlePixels = 38f;
+    public const float MaxHandlePixels = 70f;
+    public const float HandleSizeFactor = 0.09f;
+    public const float CenterHitRadiusPixels = 9f;
+    public const float MinimumAxisPixels = 6f;
     public const float TranslatePixelsPerUnit = 90f;
     public const float RotateDegreesPerPixel = 0.5f;
     public const float ScalePixelsPerFactor = 90f;
     public const float MinimumScaleFactor = 0.01f;
-    private const float MinimumAxisPixels = 6f;
+
+    public static float ClampHandleLength(float minViewportDimension)
+        => Math.Clamp(minViewportDimension * HandleSizeFactor,
+                      MinHandlePixels, MaxHandlePixels);
 
     public static GizmoWorldTransform WorldTransform(SceneNode node)
     {
@@ -214,7 +222,7 @@ public static class TransformGizmoMath
         axes = default;
         if (!TryProject(viewProjection, worldOrigin, width, height, out var origin))
             return false;
-        var handleLength = Math.Clamp(Math.Min(width, height) * 0.09f, 38f, 70f);
+        var handleLength = ClampHandleLength(Math.Min(width, height));
         var worldX = Vector3.UnitX;
         var worldY = Vector3.UnitY;
         var worldZ = Vector3.UnitZ;
@@ -241,7 +249,7 @@ public static class TransformGizmoMath
         out GizmoHit hit)
     {
         hit = default;
-        if ((pointer - axes.Origin).Length() <= 9f * scaling)
+        if ((pointer - axes.Origin).Length() <= CenterHitRadiusPixels * scaling)
         {
             hit = new GizmoHit(-1, Vector2.Zero, IsCenter: true);
             return true;
