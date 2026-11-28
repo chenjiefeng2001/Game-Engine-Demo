@@ -423,6 +423,45 @@ public sealed class NativeViewportSession : IDisposable
         return sceneEntityId != 0 ? ViewportPickOutcome.Hit : ViewportPickOutcome.NotReady;
     }
 
+    public bool RequestRegionPick(float x0, float y0, float x1, float y1)
+    {
+        if (!IsOpen || _disposed ||
+            !float.IsFinite(x0) || !float.IsFinite(y0) ||
+            !float.IsFinite(x1) || !float.IsFinite(y1))
+            return false;
+
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpPick, EditorBridgeApi.PickArgRegion, 0,
+            null, null, null, new[] { x0, y0, x1, y1 }, ref result);
+        return code > 0 && result.Status == EditorBridgeApi.StatusEditAccepted;
+    }
+
+    public ViewportRegionPickResult TryFetchRegionPick()
+    {
+        var empty = new ViewportRegionPickResult(
+            ViewportRegionPickOutcome.Pending, 0, Array.Empty<ulong>());
+        if (!IsOpen || _disposed)
+            return empty with { Outcome = ViewportRegionPickOutcome.Fault };
+
+        // One fetch with full capacity: the native host reports total_count and
+        // only consumes the result when the buffer can hold every entity.
+        var buffer = new byte[EditorBridgeApi.RegionPickHeaderBytes +
+                              EditorBridgeApi.RegionPickMaxEntities *
+                              EditorBridgeApi.RegionPickEntityBytes];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpFetchViewportRegionPickResult, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < 0 || result.Status == EditorBridgeApi.StatusNoNewFrame)
+            return empty;
+
+        if (result.Status != EditorBridgeApi.StatusSuccess ||
+            !RegionPickResultDecoder.TryDecode(buffer, code, out var decoded, out _))
+            return empty with { Outcome = ViewportRegionPickOutcome.Fault };
+        return decoded;
+    }
+
     private void DispatchCameraInput(float dt)
     {
         float[] input;
