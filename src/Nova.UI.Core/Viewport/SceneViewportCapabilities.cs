@@ -130,6 +130,8 @@ public sealed record SceneViewportCapabilities(
     /// v1.28 op count; anything older falls back to the offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 28) && opCount >= 88 ? EngineHost : Offline;
+        => abiVersion >= ((1 << 16) | 29) && opCount >= 90 ? EngineHost
+         : abiVersion >= ((1 << 16) | 28) && opCount >= 88 ? EngineHost
+         : Offline;
 
 }

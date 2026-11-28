@@ -392,6 +392,32 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             : NovaStrings.Get("viewport.readback.sync");
         GameViewFrameIdText.Text = NovaStrings.Format(
             "viewport.game-view.frame-readout", frame.FrameId, modeText);
+
+        // v1.29: camera banner is driven by the native runtime binding, not by
+        // editor camera state. It updates only after a frame was accepted.
+        if (_source is not null &&
+            _source.TryGetRuntimeGameCamera(out var camera) &&
+            _source.Capabilities.SupportsPictureInPicture)
+        {
+            GameViewCameraBanner.IsVisible = true;
+            if (camera.HasRuntimeCamera && !camera.IsFallback &&
+                ViewModel?.Workspace.SceneProjection is { } projection &&
+                projection.TryGetManagedId(camera.ActiveCameraId, out var managedId) &&
+                ViewModel.Workspace.Document.Find(managedId) is { } node)
+            {
+                GameViewCameraText.Text = NovaStrings.Format(
+                    "viewport.game-view.camera", node.Name);
+            }
+            else
+            {
+                GameViewCameraText.Text = NovaStrings.Get(
+                    "viewport.game-view.camera-fallback");
+            }
+        }
+        else
+        {
+            GameViewCameraBanner.IsVisible = false;
+        }
     }
 
     // ── Geometry / resize ────────────────────────────────────────────────

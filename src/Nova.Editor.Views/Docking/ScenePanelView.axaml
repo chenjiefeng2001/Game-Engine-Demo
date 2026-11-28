@@ -114,6 +114,17 @@
                            Classes="nova-muted"
                            FontSize="{DynamicResource Nova.Number.font.size.xs}" />
               </Border>
+              <Border x:Name="GameViewCameraBanner"
+                      HorizontalAlignment="Right" VerticalAlignment="Top"
+                      Margin="6" Padding="6,2"
+                      Background="{DynamicResource Nova.Brush.color.bg.canvas}"
+                      CornerRadius="3"
+                      IsVisible="False">
+                <TextBlock x:Name="GameViewCameraText"
+                           Classes="nova-muted"
+                           FontSize="{DynamicResource Nova.Number.font.size.xs}"
+                           AutomationProperties.AutomationId="GameViewCameraText" />
+              </Border>
               <Border HorizontalAlignment="Right" VerticalAlignment="Bottom"
                       Margin="6" Padding="6,2"
                       Background="{DynamicResource Nova.Brush.color.bg.canvas}"

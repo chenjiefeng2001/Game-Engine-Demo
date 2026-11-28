@@ -236,6 +236,36 @@ public sealed class NativeViewportSession : IDisposable
     }
 
     /// <summary>Pumps one frame; returns true when the frame id advanced.</summary>
+    /// <summary>
+    /// Reconciles the managed transport state machine against the native
+    /// authoritative observation. A native Stopped always wins; a native
+    /// Playing also wins so an external teardown can never leave the UI stale.
+    /// </summary>
+    public bool ReconcileTransport()
+    {
+        if (!TryGetTransportState(out var native))
+            return false;
+
+        LastNativeTransport = native;
+        if (native.State == TransportState.Stopped &&
+            _transportState != TransportState.Stopped)
+        {
+            _transportState = TransportState.Stopped;
+            _stepPending = false;
+            return true;
+        }
+        if (native.State == TransportState.Playing &&
+            _transportState is TransportState.Stopped or TransportState.Paused or
+                              TransportState.Stopping or TransportState.Pausing)
+        {
+            _transportState = TransportState.Playing;
+            return true;
+        }
+        return false;
+    }
+
+    public NativeTransportSnapshot LastNativeTransport { get; private set; }
+
     public bool Pump(float deltaSeconds)
     {
         if (!IsOpen || _disposed)
@@ -265,6 +295,7 @@ public sealed class NativeViewportSession : IDisposable
 
         var advanced = result.FrameId != LastFrameId;
         LastFrameId = result.FrameId;
+        if (advanced) ReconcileTransport();
         return advanced;
     }
 
@@ -384,7 +415,6 @@ public sealed class NativeViewportSession : IDisposable
         sceneEntityId = 0;
         if (!IsOpen || _disposed)
             return ViewportPickOutcome.Fault;
-
         var buffer = new byte[PickPacketBytes];
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Fetch(
@@ -460,6 +490,63 @@ public sealed class NativeViewportSession : IDisposable
             !RegionPickResultDecoder.TryDecode(buffer, code, out var decoded, out _))
             return empty with { Outcome = ViewportRegionPickOutcome.Fault };
         return decoded;
+    }
+
+    /// <summary>
+    /// v1.29 fetch: native-authoritative runtime Game Camera binding.
+    /// </summary>
+    public bool TryGetRuntimeGameCamera(out RuntimeGameCameraSnapshot snapshot)
+    {
+        snapshot = default;
+        if (!IsOpen || _disposed)
+            return false;
+
+        var buffer = new byte[48];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetRuntimeGameCamera, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code != buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var state = System.Runtime.InteropServices.MemoryMarshal.Read<EditorBridgeApi.RuntimeGameCameraStateV1>(buffer);
+        if (state.StructSize != 48 || state.Version != 1)
+            return false;
+
+        snapshot = new RuntimeGameCameraSnapshot(
+            state.HasRuntimeCamera != 0,
+            state.IsFallback != 0,
+            state.ActiveCameraId,
+            state.SceneGeneration);
+        return true;
+    }
+
+    /// <summary>
+    /// v1.29 fetch: native-authoritative transport state and counters.
+    /// </summary>
+    public bool TryGetTransportState(out NativeTransportSnapshot snapshot)
+    {
+        snapshot = default;
+        if (!IsOpen || _disposed)
+            return false;
+
+        var buffer = new byte[32];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetTransportState, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code != buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var state = System.Runtime.InteropServices.MemoryMarshal.Read<EditorBridgeApi.TransportStateV1>(buffer);
+        if (state.StructSize != 32 || state.Version != 1 || state.State > 2)
+            return false;
+
+        snapshot = new NativeTransportSnapshot(
+            (TransportState)(int)state.State,
+            state.PlayCount, state.StopCount, state.PauseCount, state.StepCount,
+            state.Generation);
+        return true;
     }
 
     private void DispatchCameraInput(float dt)
