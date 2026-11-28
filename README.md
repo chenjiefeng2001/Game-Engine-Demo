@@ -428,7 +428,7 @@ cmake --build build --target AudioPhysicsSandbox
 - 实体：`GameObject` — 组件化 `shared_ptr<Component>` 容器
 - 变换：`TransformComponent`（Quat）+ `TransformSystem`（版本号批处理）
 - 事件：`EventBus` — 类型安全 Pub/Sub
-- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.28 / 88 ops，详见 `docs/Project-Gap-Register.md`）
+- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.29 / 90 ops，详见 `docs/Project-Gap-Register.md`）
 
 ### `ECS` 分支（实验性）
 **ECS 架构实验分支** — 使用 Archetype-based 数据导向设计，同步 master 分支所有物理改进。

@@ -558,7 +558,7 @@ typedef int32_t EngineHostStage;
 /// v1.27 -> v1.28 (EC-ALIGN): additive Game View/PiP second surface ops
 /// 86 SET_GAME_VIEW (enable + dimensions) and 87 GET_GAME_VIEW_FRAME.
 /// Existing exports, structs, ops and status values stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 28)
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 29)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -790,7 +790,14 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.28 additive Fetch-only: the latest Game View frame using the same
     /// width/height/frame_id/RGBA packet layout as GET_PRESENTATION_FRAME.
     ENGINE_HOST_OP_GET_GAME_VIEW_FRAME = 87,
-    ENGINE_HOST_OP_COUNT = 88
+    /// v1.29 additive Fetch-only: RuntimeGameCameraStateV1 (48 bytes).
+    /// Reports the runtime scene camera resolved for Game View and whether
+    /// the editor camera is used as a fallback. No dispatch op or scene write.
+    ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA = 88,
+    /// v1.29 additive Fetch-only: TransportStateV1 (32 bytes).
+    /// Native-authoritative playback state and counters; read-only.
+    ENGINE_HOST_OP_GET_TRANSPORT_STATE = 89,
+    ENGINE_HOST_OP_COUNT = 90
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -978,6 +985,29 @@ typedef struct SceneProjectionStateV1 {
     uint32_t entity_count;
     uint32_t reserved;
 } SceneProjectionStateV1;
+
+/// v1.29: runtime camera binding for the Game View surface. Fixed 48B.
+typedef struct RuntimeGameCameraStateV1 {
+    uint32_t struct_size;          ///< sizeof == 48
+    uint32_t version;              ///< 1
+    uint32_t has_runtime_camera;   ///< 1 when an enabled scene Camera was found
+    uint32_t is_fallback;          ///< 1 when the editor camera is used
+    uint64_t active_camera_id;     ///< stable scene entity id, 0 when fallback
+    uint64_t scene_generation;     ///< generation this binding was resolved on
+    uint32_t reserved[4];
+} RuntimeGameCameraStateV1;
+
+/// v1.29: native-authoritative transport observation. Fixed 32B.
+typedef struct TransportStateV1 {
+    uint32_t struct_size;          ///< sizeof == 32
+    uint32_t version;              ///< 1
+    uint32_t state;                ///< 0 Stopped, 1 Playing, 2 Paused
+    uint32_t play_count;           ///< successful Play transitions
+    uint32_t stop_count;           ///< successful Stop transitions
+    uint32_t pause_count;          ///< successful Pause transitions
+    uint32_t step_count;           ///< accepted Step frames
+    uint32_t generation;           ///< monotonic observation generation
+} TransportStateV1;
 #pragma pack(pop)
 
 static_assert(sizeof(RenderFrameMetadataV1) == 64,
@@ -992,6 +1022,10 @@ static_assert(sizeof(SceneProjectionStateV1) == 40,
               "SceneProjectionStateV1 must remain 40B");
 static_assert(offsetof(SceneProjectionStateV1, applied_revision) == 8,
               "SceneProjectionStateV1 frozen offset");
+static_assert(sizeof(RuntimeGameCameraStateV1) == 48,
+              "RuntimeGameCameraStateV1 must be 48B");
+static_assert(sizeof(TransportStateV1) == 32,
+              "TransportStateV1 must be 32B");
 static_assert(offsetof(SceneProjectionStateV1, entity_count) == 32,
               "SceneProjectionStateV1 frozen offset");
 
