@@ -178,6 +178,7 @@ add_executable(test_bridge
     test_bridge/test_viewport_pick_lifecycle_release.cpp
     test_bridge/test_viewport_hover.cpp
     test_bridge/test_gizmo_depth.cpp
+    test_bridge/test_runtime_observation.cpp
     test_bridge/test_viewport_runtime_contract.cpp
     test_bridge/test_prefab_asset.cpp
     test_bridge/test_prefab_instance.cpp

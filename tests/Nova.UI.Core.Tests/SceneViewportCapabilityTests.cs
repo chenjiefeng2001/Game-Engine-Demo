@@ -54,8 +54,10 @@ public sealed class SceneViewportCapabilityTests
     }
 
     [TestMethod]
-    public void Abi_negotiation_accepts_only_v128_with_88_ops()
+    public void Abi_negotiation_accepts_v129_and_legacy_v128()
     {
+        Assert.AreSame(SceneViewportCapabilities.EngineHost,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 29, 90));
         Assert.AreSame(SceneViewportCapabilities.EngineHost,
             SceneViewportCapabilities.FromAbi((1 << 16) | 28, 88));
         Assert.AreSame(SceneViewportCapabilities.Offline,

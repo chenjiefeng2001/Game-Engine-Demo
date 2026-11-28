@@ -280,8 +280,8 @@ public sealed class ScenePersistenceTests
     [TestMethod]
     public void Managed_abi_mirror_pins_v127_layouts()
     {
-        Assert.AreEqual((1 << 16) | 28, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(88, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 29, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(90, EditorBridgeApi.OpCount);
         Assert.AreEqual(83, EditorBridgeApi.OpApplySceneProjection);
         Assert.AreEqual(84, EditorBridgeApi.OpGetRenderFrameMetadata);
         Assert.AreEqual(85, EditorBridgeApi.OpGetSceneProjectionState);
