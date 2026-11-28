@@ -5,8 +5,8 @@
 - Authority: one continuous authorization for EC-00 through EC-09, with ABI
   backward compatibility, old-project readability, third-party dirty state
   preservation and no Git commit/push/merge/tag unless separately authorized.
-- Input baseline: `docs/UI-Editor-Panel-Component-Audit.md`
-  (HEAD `bb76cea` + uncommitted F4/UI work).
+- Input baseline: the committed source tree at HEAD `bb76cea` (component
+  contracts in `src/Nova.UI.Core/Capabilities` and `ComponentRegistry.cs`).
 - Decision record: `docs/decisions/ADR-002-ui-ec-scene-authority-and-abi.md`.
 
 ## 1. Target
@@ -144,7 +144,8 @@ registry/state-machine invariants. No tests for trivial getters/private mapping.
 > EC-03 managed prefab core and EC-04 transport core are implemented; the
 > remaining work under those packages (nested/duplicate/revision conflict,
 > Game View/runtime-state separation) is recorded in
-> `docs/UI-EC-Delivery-Status.md`.
+> Current EC delivery facts are registered in `docs/Project-Gap-Register.md`;
+> the frozen ABI surface is `bridge/include/editor_bridge/capi.h`.
 
 ### EC-02 Asset import / preview / DnD
 

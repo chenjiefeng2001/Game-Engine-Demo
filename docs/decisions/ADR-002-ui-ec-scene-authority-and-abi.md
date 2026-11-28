@@ -82,7 +82,7 @@ could add component authoring.
 The authority decision is now implemented end to end. `SceneDocument` is the
 edit authority; native scene v2 is rebuilt through ABI v1.27 ops 83..85 and
 saved with existing op 18. A managed sidecar preserves editor-only state across
-restart. See `docs/EC-ALIGN-Delivery-Status.md` for the delivered surface,
+restart. See `docs/Project-Gap-Register.md` for the delivered surface,
 proof, and remaining gaps (gizmo write, second surface, cross-domain asset
 reconciliation).
 

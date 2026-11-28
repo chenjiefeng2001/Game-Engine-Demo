@@ -44,10 +44,10 @@ of which 195 are the crash dumps in §4.
 ### 2.2 Documentation (must ship; see §3 for the risk)
 
 59 untracked documents, partitioned so the counts sum exactly to 59:
-29 `UI-VP*`, 5 `UI-Viewport*` (F1–F4 plus `UI-Viewport-Delivery-Status.md`),
-11 `P8-G*`, 6 `UI-HR*` plus `UI-Hierarchy-Reconstruction-Delivery-Status.md`,
+29 `UI-VP*`, 5 `UI-Viewport*` (F1–F4 plus `Project-Gap-Register.md`),
+11 `P8-G*`, 6 `UI-HR*` plus `Project-Gap-Register.md`,
 and 7 `UI-R*` = five `UI-R0…R6*` + `UI-RA-Grid-Responsive-Contract.md` +
-`UI-Responsive-Layout-Delivery-Status.md`.
+`Project-Gap-Register.md`.
 Two tracked documents are modified: `docs/P8-Scene-Composition-Delivery-Status.md`
 (+29/−6) and `docs/Project-Gap-Register.md` (+2/−2, invariant preserved).
 
@@ -72,9 +72,9 @@ worktrees are pre-existing environment state, not viewport deliverables.
 contains no VP0–VP9 closure record, no viewport contract, no delivery-status
 index — the phases would be CLOSED in the working tree and invisible to anyone
 else. Any meaningful RC freeze must include the 59 untracked documents, or at
-minimum the 29 `UI-VP*` files plus `UI-Viewport-Delivery-Status.md`.
+minimum the 29 `UI-VP*` files plus `Project-Gap-Register.md`.
 
-The F1 audit (`docs/UI-Viewport-F1-Closure-Audit.md` §1) additionally records one
+The F1 audit (`tests/Nova.Editor.IntegrationTests` §1) additionally records one
 header that was never updated at closure:
 `docs/UI-VP7-Editor-Integration-Contract.md` still says `FROZEN / IN PROGRESS`
 while its closure doc and the index say CLOSED — COMPLETE. That header should be
@@ -142,7 +142,7 @@ Each commit message should cite the closure document it implements, not a vague
 | `GetComponentPropertyById` collapses a negative bridge code into `string.Empty` | `editor_avalonia/Services/EditorHostService.cs:2395` | **CLOSED 2026-11-24** | Negative codes now return `null`; empty/whitespace stay real values. Boundary: `editor_avalonia/Services/ComponentPropertyBoundary.cs`; Nova text null rejection: `PropertyDefinition.TryCoerce`; record: `docs/UI-Viewport-F4-Finalization.md`. |
 | `ResolvePendingSelectionIntent` does not feed the selection service, so `SelectionCountBadge` reads `0` after an asset-browser add | `editor_avalonia/ViewModels/MainViewModel.cs:2810-2830` | **CLOSED 2026-11-24** | Resolution feeds `HierarchySelectionService` first; Nova footer prune/echo fix in `HierarchyPanelViewModel`; UIA gate: `RealProcessF4Tests`; record: `docs/UI-Viewport-F4-Finalization.md`. |
 | `docs/UI-VP7-Editor-Integration-Contract.md` header still says `FROZEN / IN PROGRESS` | header line of that file | open — documentation cosmetics | Deliberately untouched by this track; a future handoff may correct the header only (no behaviour claim). |
-| Two sub-part records carry headers that predate their parent phase's closure: `UI-VP1-B-Camera-State-Integration.md` (`PARTIAL`, "VP1 cannot close") and `UI-VP3-C-Hover-Picking.md` (`NATIVE VERIFIED`, pixel evidence native-only) | those two files' header lines | closed by later parts, header stale | Superseded by `UI-VP1-D/E` and `UI-VP3-D` respectively; listed in `docs/UI-Viewport-F1-Closure-Audit.md` §1 and deliberately left verbatim. |
+| Two sub-part records carry headers that predate their parent phase's closure: `UI-VP1-B-Camera-State-Integration.md` (`PARTIAL`, "VP1 cannot close") and `UI-VP3-C-Hover-Picking.md` (`NATIVE VERIFIED`, pixel evidence native-only) | those two files' header lines | closed by later parts, header stale | Superseded by `UI-VP1-D/E` and `UI-VP3-D` respectively; listed in `tests/Nova.Editor.IntegrationTests` §1 and deliberately left verbatim. |
 | `crashes/` untracked and un-ignored (195 files, 1.83 GB) | repository root | decided — exclude | Must not be committed; durable exclusion needs authorization (§4). |
 
 No row in this ledger is an open managed-test failure. The `98 / 98 / 0` result in

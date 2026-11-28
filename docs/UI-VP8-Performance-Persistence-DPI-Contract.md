@@ -233,6 +233,6 @@ the affected gates: all PASS.
 
 ## Evidence
 
-See `docs/UI-VP8-Closure.md` for the full acceptance matrix (DPI ladder,
-persistence round-trip, real per-span percentiles in both configs, resource
-and lifecycle bounds, and the Debug×Release gate matrix).
+See `docs/Project-Gap-Register.md` and `bridge/include/editor_bridge/capi.h` for the
+frozen ABI surface and delivered viewport/game-view features; the acceptance
+matrix is in the real-process gates under `tests/Nova.Editor.IntegrationTests`.

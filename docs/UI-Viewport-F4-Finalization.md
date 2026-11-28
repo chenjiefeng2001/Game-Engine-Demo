@@ -163,11 +163,11 @@ the standalone flake re-run; no source changed after these pins.
 
 ## VP6 closure check
 
-`docs/UI-VP6-Closure.md` independently records **CLOSED / PASS — ACCEPTED**
+`docs/Project-Gap-Register.md` independently records **CLOSED / PASS — ACCEPTED**
 (2026-11-17, ABI v1.25/78) with its own focused suite, native test and real UIA
-evidence. The status table in `docs/UI-Viewport-Delivery-Status.md` lists VP6 as
-CLOSED with that document as dependency. This record does not infer VP6 from any
-later PASS; the phase closure stands on its own evidence.
+evidence. The status is registered in `docs/Project-Gap-Register.md`; the underlying
+behaviour is gated by `tests/Nova.Editor.IntegrationTests/SceneViewportWiringTests.cs`.
+This record does not infer VP6 from any later PASS; the phase closure stands on its own evidence.
 
 ## Working-tree handoff (no Git action)
 
@@ -199,7 +199,7 @@ payload is:
   test `.csproj` link entries and the shared `FindMenuItemElement` normalization;
 - docs: `docs/UI-Viewport-F4-Finalization.md`,
   `docs/UI-Viewport-F4-Repository-Handoff.md`,
-  `docs/UI-Viewport-Delivery-Status.md`, `docs/Project-Gap-Register.md`.
+  `docs/Project-Gap-Register.md`, `docs/Project-Gap-Register.md`.
 
 No reset, clean, checkout, stage, commit, merge, tag or push was performed.
 `crashes/` and the dirty submodule worktrees were not touched.
