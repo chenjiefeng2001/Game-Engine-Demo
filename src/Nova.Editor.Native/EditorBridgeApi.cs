@@ -8,8 +8,8 @@ namespace Nova.Editor.Native;
 /// </summary>
 internal static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 28;
-    public const int OpCount = 88;
+    public const int ExpectedAbiVersion = (1 << 16) | 29;
+    public const int OpCount = 90;
 
     public const int MaxFrameWidth = 1920;
     public const int MaxFrameHeight = 1080;
@@ -47,6 +47,8 @@ internal static class EditorBridgeApi
     public const int OpGetSceneProjectionState = 85;
     public const int OpSetGameView = 86;
     public const int OpGetGameViewFrame = 87;
+    public const int OpGetRuntimeGameCamera = 88;
+    public const int OpGetTransportState = 89;
 
     public static int MaxPacketBytes =>
         FrameHeaderBytes + MaxFrameWidth * MaxFrameHeight * 4;
@@ -69,6 +71,31 @@ internal static class EditorBridgeApi
         public uint DiagnosticTruncated;
         public float RawDtSeconds;
         public float EffectiveDtSeconds;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct RuntimeGameCameraStateV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint HasRuntimeCamera;
+        public uint IsFallback;
+        public ulong ActiveCameraId;
+        public ulong SceneGeneration;
+        public uint Reserved0, Reserved1, Reserved2, Reserved3;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct TransportStateV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint State;
+        public uint PlayCount;
+        public uint StopCount;
+        public uint PauseCount;
+        public uint StepCount;
+        public uint Generation;
     }
 
     [StructLayout(LayoutKind.Sequential)]

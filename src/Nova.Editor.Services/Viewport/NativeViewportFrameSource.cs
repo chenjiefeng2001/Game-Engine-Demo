@@ -28,6 +28,18 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
 
     public double LastFrameSeconds => _session.LastFrameSeconds;
 
+    public bool TryGetRuntimeGameCamera(out RuntimeGameCameraSnapshot camera)
+    {
+        camera = default;
+        return !_disposed && _session.TryGetRuntimeGameCamera(out camera);
+    }
+
+    public bool TryGetTransportState(out NativeTransportSnapshot state)
+    {
+        state = default;
+        return !_disposed && _session.TryGetTransportState(out state);
+    }
+
     public ulong LastFrameId => _session.LastFrameId;
 
     public int FrameFetchBufferAllocations => _session.FrameFetchBufferAllocations;

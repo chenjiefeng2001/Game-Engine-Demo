@@ -169,6 +169,18 @@ public interface IViewportFrameSource
     /// <summary>Last pump's frame time in seconds (0 when unknown).</summary>
     double LastFrameSeconds { get; }
 
+    bool TryGetRuntimeGameCamera(out RuntimeGameCameraSnapshot camera)
+    {
+        camera = default;
+        return false;
+    }
+
+    bool TryGetTransportState(out NativeTransportSnapshot state)
+    {
+        state = default;
+        return false;
+    }
+
     // EC-04 transport. Default implementations keep offline/fake sources inert;
     // the native EngineHost adapter overrides them with Play/Stop/PumpOneFrame.
     TransportState TransportState => TransportState.Stopped;
