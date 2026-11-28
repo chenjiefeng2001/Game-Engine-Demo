@@ -49,6 +49,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private Point _pickOrigin;
     private bool _pickArmed;
     private int _pickPendingFrames;
+    private bool _marqueeArmed;
+    private Point _marqueeOrigin;
+    private Point _marqueeCurrent;
+    private int _marqueePendingFrames;
+    private bool _marqueeAdditive;
+    private bool _marqueeToggle;
     private bool _gizmoDragging;
     private GizmoHit _gizmoHit;
     private Point _gizmoStartPointer;
@@ -283,6 +289,29 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             }
         }
 
+        if (_marqueePendingFrames > 0 && _source.Capabilities.SupportsRegionPick)
+        {
+            var region = _source.TryFetchRegionPick();
+            if (region.Outcome == ViewportRegionPickOutcome.Completed)
+            {
+                ApplyMarqueeSelection(region.EntityIds);
+                _viewModel?.SetDelta(NovaStrings.Format(
+                    "viewport.marquee.result", region.EntityIds.Length));
+                _marqueePendingFrames = 0;
+            }
+            else if (region.Outcome != ViewportRegionPickOutcome.Pending)
+            {
+                // Stale/Failed/Overflow/Fault are terminal; keep the previous
+                // selection and report once rather than spinning forever.
+                _marqueePendingFrames = 0;
+                _viewModel?.SetDelta(NovaStrings.Get("viewport.marquee.unavailable"));
+            }
+            else
+            {
+                --_marqueePendingFrames;
+            }
+        }
+
         // v1.26 op 80: real per-frame submission count from the host. The
         // non-destructive read keeps the in-engine HUD's reset untouched.
         int? drawCalls = _lastPresentedFrame?.Metadata is { } metadata
@@ -293,6 +322,44 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _viewModel?.RefreshCameraSnapshot();
 
         ScheduleNextFrame();
+    }
+
+    private void ApplyMarqueeSelection(ulong[] sceneIds)
+    {
+        var projection = ViewModel?.Workspace.SceneProjection;
+        var selection = ViewModel?.Workspace.Selection;
+        if (projection is null || selection is null)
+            return;
+
+        var managed = new List<UiId>();
+        foreach (var sceneId in sceneIds)
+        {
+            if (projection.TryGetManagedId(sceneId, out var id))
+                managed.Add(id);
+        }
+
+        var current = selection.SelectedIds.ToArray();
+        UiId[] next;
+        if (!_marqueeAdditive && !_marqueeToggle)
+        {
+            next = managed.ToArray();
+        }
+        else if (_marqueeToggle)
+        {
+            var set = current.ToHashSet();
+            foreach (var id in managed)
+            {
+                if (!set.Add(id)) set.Remove(id);
+            }
+            next = set.ToArray();
+        }
+        else
+        {
+            next = current.Concat(managed).Distinct().ToArray();
+        }
+
+        selection.SetSelection(next, next.Length > 0 ? next[0] : null);
+        _source?.SetSelection(sceneIds);
     }
 
     private void Present(ViewportFrame frame, bool async)
@@ -413,6 +480,20 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
         if (point.Properties.IsLeftButtonPressed && TryBeginGizmoDrag(point.Position))
         {
+            e.Pointer.Capture(ViewportCanvas);
+            e.Handled = true;
+            return;
+        }
+
+        if (point.Properties.IsLeftButtonPressed &&
+            _source is { Capabilities.SupportsRegionPick: true } &&
+            !_pickArmed)
+        {
+            _marqueeArmed = true;
+            _marqueeOrigin = point.Position;
+            _marqueeCurrent = point.Position;
+            _marqueeAdditive = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            _marqueeToggle = e.KeyModifiers.HasFlag(KeyModifiers.Control);
             e.Pointer.Capture(ViewportCanvas);
             e.Handled = true;
             return;
@@ -670,15 +751,40 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        if (_marqueeArmed)
+        {
+            _marqueeCurrent = point.Position;
+            UpdateMarqueeOverlay();
+            return;
+        }
+
         if (_pickArmed && Distance(point.Position, _pickOrigin) > 4d)
             _pickArmed = false;
     }
 
+    private void UpdateMarqueeOverlay()
+    {
+        var x = Math.Min(_marqueeOrigin.X, _marqueeCurrent.X);
+        var y = Math.Min(_marqueeOrigin.Y, _marqueeCurrent.Y);
+        var width = Math.Abs(_marqueeCurrent.X - _marqueeOrigin.X);
+        var height = Math.Abs(_marqueeCurrent.Y - _marqueeOrigin.Y);
+        MarqueeOverlay.IsVisible = true;
+        MarqueeOverlay.Margin = new Thickness(x, y, 0, 0);
+        MarqueeOverlay.Width = width;
+        MarqueeOverlay.Height = height;
+    }
+
     private void OnCanvasPointerExited(object? sender, PointerEventArgs e)
-        => ReleasePointerInput();
+    {
+        if (!_marqueeArmed)
+            ReleasePointerInput();
+    }
 
     private void OnCanvasPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
-        => ReleasePointerInput();
+    {
+        if (!_marqueeArmed)
+            ReleasePointerInput();
+    }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
         => ReleasePointerInput();
@@ -689,6 +795,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _orbiting = false;
         _pickArmed = false;
         _pickPendingFrames = 0;
+        _marqueeArmed = false;
+        _marqueePendingFrames = 0;
+        MarqueeOverlay.IsVisible = false;
         _source?.ReleaseCameraInput();
         _viewModel?.SetDelta(string.Empty);
     }
@@ -711,6 +820,26 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _source?.CameraButton(2, false);
             _source?.ReleaseCameraInput();
             e.Pointer.Capture(null);
+            return;
+        }
+
+        if (_marqueeArmed)
+        {
+            _marqueeArmed = false;
+            MarqueeOverlay.IsVisible = false;
+            var scale = ViewportGrid.RenderScaling;
+            var x0 = (float)(Math.Min(_marqueeOrigin.X, _marqueeCurrent.X) * scale);
+            var y0 = (float)(Math.Min(_marqueeOrigin.Y, _marqueeCurrent.Y) * scale);
+            var x1 = (float)(Math.Max(_marqueeOrigin.X, _marqueeCurrent.X) * scale);
+            var y1 = (float)(Math.Max(_marqueeOrigin.Y, _marqueeCurrent.Y) * scale);
+            if (x1 - x0 >= 3f && y1 - y0 >= 3f &&
+                _source is { Capabilities.SupportsRegionPick: true } &&
+                _source.RequestRegionPick(x0, y0, x1, y1))
+            {
+                _marqueePendingFrames = 8;
+            }
+            e.Pointer.Capture(null);
+            e.Handled = true;
             return;
         }
 
