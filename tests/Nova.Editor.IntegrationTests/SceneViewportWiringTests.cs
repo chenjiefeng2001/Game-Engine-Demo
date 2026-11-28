@@ -121,6 +121,37 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Region_pick_contract_is_inert_offline_and_live_on_engine_host()
+    {
+        var offline = new OfflineFrameSource();
+        IViewportFrameSource offlineSource = offline;
+        Assert.IsFalse(offlineSource.Capabilities.SupportsRegionPick);
+        Assert.IsFalse(offlineSource.RequestRegionPick(0, 0, 10, 10));
+        Assert.AreEqual(ViewportRegionPickOutcome.Pending,
+            offlineSource.TryFetchRegionPick().Outcome);
+
+        var live = new FakeFrameSource(SceneViewportCapabilities.EngineHost);
+        Assert.IsTrue(live.Capabilities.SupportsRegionPick);
+        Assert.IsTrue(live.RequestRegionPick(1, 2, 30, 40));
+        CollectionAssert.AreEqual(new float[] { 1, 2, 30, 40 }, live.LastRegion);
+    }
+
+    [TestMethod]
+    public void Region_pick_result_exposes_entities_and_frame_id_to_the_seam()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.RegionResult = new(
+            ViewportRegionPickOutcome.Completed, 77, new ulong[] { 11, 12 });
+
+        var result = fixture.Source.TryFetchRegionPick();
+
+        Assert.AreEqual(ViewportRegionPickOutcome.Completed, result.Outcome);
+        Assert.AreEqual(77UL, result.FrameId);
+        CollectionAssert.AreEqual(new ulong[] { 11, 12 }, result.EntityIds);
+        Assert.IsTrue(fixture.Source.Capabilities.SupportsRegionPick);
+    }
+
+    [TestMethod]
     public void Picture_in_picture_toggle_reaches_the_frame_source()
     {
         using var fixture = new Fixture();
@@ -186,6 +217,28 @@ public sealed class SceneViewportWiringTests
         }
     }
 
+    private sealed class OfflineFrameSource : IViewportFrameSource
+    {
+        public bool IsAvailable => false;
+        public ISceneViewportCapabilities Capabilities => SceneViewportCapabilities.Offline;
+        public string BackendName => "offline";
+        public ulong LastFrameId => 0;
+        public double LastFrameSeconds => 0;
+        public bool TryPump(double deltaSeconds) => false;
+        public bool TryFetchFrame(out ViewportFrame? frame) { frame = null; return false; }
+        public bool TryResize(int width, int height) => false;
+        public bool SetGrid(bool visible, float cellSize, float opacity) => false;
+        public bool SetOverlays(int mask) => false;
+        public bool TryGetCamera(out ViewportCameraState camera) { camera = default; return false; }
+        public bool TrySetCamera(ViewportCameraState camera) => false;
+        public void CameraPointerDelta(float dx, float dy) { }
+        public void CameraWheel(float delta) { }
+        public void CameraHover(float x, float y, bool inside) { }
+        public void CameraKey(char key, bool down) { }
+        public void CameraArrow(int direction, bool down) { }
+        public void ReleaseCameraInput() { }
+    }
+
     private sealed class FakeFrameSource(ISceneViewportCapabilities capabilities)
         : IViewportFrameSource, IDisposable
     {
@@ -209,6 +262,19 @@ public sealed class SceneViewportWiringTests
         public bool GameViewEnabled { get; private set; }
         public int GameViewWidth { get; private set; }
         public int GameViewHeight { get; private set; }
+        public float[]? LastRegion { get; private set; }
+        public int RegionRequests { get; private set; }
+        public ViewportRegionPickResult RegionResult { get; set; } = new(
+            ViewportRegionPickOutcome.Pending, 0, Array.Empty<ulong>());
+
+        public bool RequestRegionPick(float x0, float y0, float x1, float y1)
+        {
+            RegionRequests++;
+            LastRegion = new[] { x0, y0, x1, y1 };
+            return true;
+        }
+
+        public ViewportRegionPickResult TryFetchRegionPick() => RegionResult;
 
         private bool _flySpeedKnown;
 
