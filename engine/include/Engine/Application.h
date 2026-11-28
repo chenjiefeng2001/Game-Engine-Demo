@@ -127,7 +127,8 @@ public:
    bool RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                uint32_t targetWidth, uint32_t targetHeight,
                                float32 deltaSeconds = 1.0f / 60.0f,
-                               bool drawEditorOverlays = true);
+                               bool drawEditorOverlays = true,
+                               EditorCamera *cameraOverride = nullptr);
    /// Draws the gradient + infinite XZ grid backdrop into the currently bound
    /// presentation target. Call after the FBO clear and before the 2D/3D passes.
    void RenderProductionViewportBackground(uint32_t width, uint32_t height);
