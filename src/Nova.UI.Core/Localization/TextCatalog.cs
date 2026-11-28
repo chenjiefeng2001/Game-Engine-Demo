@@ -131,6 +131,8 @@ public static class TextCatalogFactory
         yield return New("transport.edit-lock.banner", "READ-ONLY: runtime is active");
         yield return New("viewport.pick.busy", "Pick busy");
         yield return New("viewport.pick.unavailable", "Pick unavailable");
+        yield return New("viewport.marquee.unavailable", "Marquee select unavailable");
+        yield return New("viewport.marquee.result", "{0} selected by marquee");
         yield return New("viewport.game-view", "GAME");
         yield return New("shell.view.game-view-pip", "_Game View (PiP)");
         yield return New("shell.toolbar.layout", "Layout");

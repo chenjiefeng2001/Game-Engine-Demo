@@ -258,6 +258,14 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             ? Miss(out sceneEntityId)
             : _session.TryFetchPick(out sceneEntityId);
 
+    public bool RequestRegionPick(float x0, float y0, float x1, float y1)
+        => !_disposed && _session.RequestRegionPick(x0, y0, x1, y1);
+
+    public ViewportRegionPickResult TryFetchRegionPick()
+        => _disposed
+            ? new(ViewportRegionPickOutcome.Fault, 0, Array.Empty<ulong>())
+            : _session.TryFetchRegionPick();
+
     public void SetSelection(IReadOnlyList<ulong> sceneEntityIds)
     {
         if (!_disposed) _session.SetSelection(sceneEntityIds);

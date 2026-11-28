@@ -150,6 +150,16 @@ public interface IViewportFrameSource
     }
 
     /// <summary>
+    /// Requests a marquee pick in framebuffer top-left canonical pixels. Uses
+    /// the frozen PICK op with arg0 = 1 and the existing region fetch op; no
+    /// new bridge op is introduced. Default implementations stay inert.
+    /// </summary>
+    bool RequestRegionPick(float x0, float y0, float x1, float y1) => false;
+
+    ViewportRegionPickResult TryFetchRegionPick()
+        => new(ViewportRegionPickOutcome.Pending, 0, Array.Empty<ulong>());
+
+    /// <summary>
     /// Pushes the native scene entity ids that should receive the selection
     /// outline. This uses the existing op-31 payload version 2; it is not a new
     /// bridge op.

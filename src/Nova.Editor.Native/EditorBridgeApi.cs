@@ -26,6 +26,14 @@ internal static class EditorBridgeApi
     public const int OpGetEditorViewProjection = 46;
     public const int OpGetEntitySceneId = 47;
     public const int OpFetchViewportRegionPickResult = 75;
+    public const int PickArgRegion = 1;
+    public const int RegionPickHeaderBytes = 64;
+    public const int RegionPickEntityBytes = 8;
+    public const int RegionPickMaxEntities = 4096;
+    public const uint RegionPickCompleted = 0;
+    public const uint RegionPickStale = 1;
+    public const uint RegionPickFailed = 2;
+    public const uint RegionPickOverflow = 3;
     public const int OpSetViewportGrid = 76;
     public const int OpSetViewportOverlays = 77;
     public const int OpSetViewMode = 78;
