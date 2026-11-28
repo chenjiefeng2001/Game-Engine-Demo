@@ -369,9 +369,9 @@ private:
     // ── A7 op-dispatch seam ────────────────────────────────
     static bool IsKnownOp(int32_t op) noexcept;
     static bool RequiresGraphicsContext(int32_t op) noexcept;
-    /// HRC-3 P2：只能经 `EngineHost_Fetch` 使用、不得经 `EngineHost_Dispatch` 的 op。
     static bool IsFetchOnlyOp(int32_t op) noexcept;
     static int32_t FetchCapacityForOp(int32_t op) noexcept;
+    /// HRC-3 P2：只能经 `EngineHost_Fetch` 使用、不得经 `EngineHost_Dispatch` 的 op。
 
     /// HRC-3 P2：取整个 presentation 帧（Fetch-only）。必须在 runtime 线程执行
     /// （由 Fetch 的 Submit 保证），GL 读回在该线程内 make-current 后完成。
@@ -385,7 +385,16 @@ private:
                                    RuntimeResult* result);
     int32_t FetchGameViewFrame(uint8_t* outBuffer, int32_t capacity,
                                RuntimeResult* result);
+    int32_t FetchRuntimeGameCamera(uint8_t* outBuffer, int32_t capacity,
+                                   RuntimeResult* result);
+    int32_t FetchTransportState(uint8_t* outBuffer, int32_t capacity,
+                                RuntimeResult* result);
     bool RenderGameViewSurface();
+    /// v1.29: resolves the presentation scene's enabled Camera component into
+    /// an independent EditorCamera. Returns false when no usable camera exists.
+    bool ResolveRuntimeGameCamera(Engine::Scene* scene,
+                                  uint32_t width, uint32_t height,
+                                  uint64_t sceneGeneration);
     void TeardownGameViewSurface() noexcept;
     int32_t FetchAsyncPresentationFrame(uint8_t* outBuffer, int32_t capacity,
                                         RuntimeResult* result);
@@ -573,6 +582,25 @@ private:
     std::atomic<bool> m_GameViewEnabled{false};
     std::atomic<uint64_t> m_GameViewFrameId{0};
     std::atomic<uint64_t> m_GameViewLastFetchedFrameId{0};
+
+    // v1.29: runtime Game Camera binding, resolved from the presentation
+    // scene's enabled Camera component. Owned by EngineHost so the editor
+    // production camera is never mutated by the Game View surface.
+    struct GameCameraBinding {
+        std::unique_ptr<Engine::EditorCamera> camera;
+        uint64_t sceneEntityId = 0;
+        uint64_t sceneGeneration = 0;
+        bool hasRuntimeCamera = false;
+        bool isFallback = true;
+    };
+    GameCameraBinding m_GameCamera;
+
+    // v1.29: native-authoritative transport counters.
+    std::atomic<uint32_t> m_PlayCount{0};
+    std::atomic<uint32_t> m_StopCount{0};
+    std::atomic<uint32_t> m_PauseCount{0};
+    std::atomic<uint32_t> m_StepCount{0};
+    std::atomic<uint32_t> m_TransportGeneration{0};
     struct RetiredPresentationSurface {
         std::unique_ptr<Engine::OpenGLFramebuffer> fbo;
         uint64_t surfaceGeneration = 0;

@@ -1235,9 +1235,14 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                          uint32_t targetWidth,
                                          uint32_t targetHeight,
                                          float32 deltaSeconds,
-                                         bool drawEditorOverlays) {
+                                         bool drawEditorOverlays,
+                                         EditorCamera *cameraOverride) {
   m_Production3DRenderableCount = 0;
   m_LastProductionUsedRenderGraph = false;
+
+  EditorCamera *activeCamera =
+      cameraOverride ? cameraOverride : m_Production3DCamera.get();
+  if (!activeCamera) return false;
 
   if (!m_Production3DRenderReady && !InitProduction3DRenderResources(context)) {
     return false;
@@ -1257,21 +1262,22 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   }
 
   // ???? 2. ??????????????? 3D ??????????
-  m_Production3DCamera->SetViewportSize(
-      static_cast<float>(targetWidth), static_cast<float>(targetHeight));
-  m_Production3DCamera->SetExternalInput(m_ProductionCameraInput);
-  m_Production3DCamera->SetActive(true);
-  m_Production3DCamera->ProcessInput(deltaSeconds);
-  m_Production3DCamera->OnUpdate(deltaSeconds);
-  // ????????????????????
-  m_ProductionCameraInput.mouseDeltaX = 0.0f;
-  m_ProductionCameraInput.mouseDeltaY = 0.0f;
-  m_ProductionCameraInput.mouseWheel = 0.0f;
+  if (!cameraOverride) {
+    activeCamera->SetViewportSize(
+        static_cast<float>(targetWidth), static_cast<float>(targetHeight));
+    activeCamera->SetExternalInput(m_ProductionCameraInput);
+    activeCamera->SetActive(true);
+    activeCamera->ProcessInput(deltaSeconds);
+    activeCamera->OnUpdate(deltaSeconds);
+    m_ProductionCameraInput.mouseDeltaX = 0.0f;
+    m_ProductionCameraInput.mouseDeltaY = 0.0f;
+    m_ProductionCameraInput.mouseWheel = 0.0f;
+  }
 
   const Mat4 viewMat =
-      *reinterpret_cast<const Mat4 *>(m_Production3DCamera->GetViewMatrixPtr());
+      *reinterpret_cast<const Mat4 *>(activeCamera->GetViewMatrixPtr());
   const Mat4 projMat =
-      *reinterpret_cast<const Mat4 *>(m_Production3DCamera->GetProjectionMatrixPtr());
+      *reinterpret_cast<const Mat4 *>(activeCamera->GetProjectionMatrixPtr());
 
   // C5-1: DebugDraw BeginFrame before scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
@@ -1333,7 +1339,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
             m_GL->DepthFunc(GL_LESS);
           }
           m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
-              m_Production3DCamera->GetPosition());
+              activeCamera->GetPosition());
           // UI-EC EC-05: the debug view mode is scoped to the visible mesh
           // pass; the Object-ID pick pass below must stay solid.
           context.SetViewMode(m_ProductionViewMode);
@@ -1396,7 +1402,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     m_GL->DepthFunc(GL_LESS);
     m_GL->DepthMask(GL_TRUE);
     m_Production3DMeshRenderer->SetCameraMatrices(
-        viewMat, projMat, m_Production3DCamera->GetPosition());
+        viewMat, projMat, activeCamera->GetPosition());
     m_ProductionMeshPickEntityCount =
         m_Production3DMeshRenderer->RenderObjectIds(
             meshObjects, m_ProductionMeshPickShader);

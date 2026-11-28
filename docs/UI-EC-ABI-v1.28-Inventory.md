@@ -1,7 +1,7 @@
 # UI-EC ABI v1.28 Inventory (88 ops)
 
 - Previous: v1.27 / 86 ops (`docs/UI-EC-ABI-v1.27-Inventory.md`)
-- Current: v1.28 / 88 ops
+- Current: v1.28 / 88 ops (superseded by v1.29 / 90 ops — `docs/UI-EC-ABI-v1.29-Inventory.md`)
 - Compatibility: append-only. Ops 0..85, exports, status values, packet layouts,
   `RuntimeResult` (76B) and `RenderFrameMetadataV1` (64B) / `SceneProjectionStateV1`
   (40B) are unchanged.

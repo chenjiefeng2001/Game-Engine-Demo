@@ -22,6 +22,7 @@
 #include "Engine/Scripting/GameplayAPI.h"
 #include "Engine/Scripting/ScriptAPI.h"
 #include "EditorSession.h"
+#include "Engine/Core/GameObject/CameraComponent.h"
 
 
 #include <charconv>
@@ -1252,6 +1253,8 @@ int32_t EngineHost::Play(int32_t assetIndex, RuntimeResult* result) {
                                error.c_str());
             return -1;
         }
+        ++m_PlayCount;
+        ++m_TransportGeneration;
         if (!m_GraphicsFactory->UncurrentPersistentContext()) {
             FillRejectedResult(result,
                                ENGINE_HOST_STATUS_GL_FAILED,
@@ -1363,6 +1366,8 @@ int32_t EngineHost::Stop(RuntimeResult* result) {
             return -1;
         }
         m_Session->Stop();
+        ++m_StopCount;
+        ++m_TransportGeneration;
         if (!m_GraphicsFactory->UncurrentPersistentContext()) {
             FillRejectedResult(result,
                                ENGINE_HOST_STATUS_GL_FAILED,
@@ -2491,7 +2496,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            op == ENGINE_HOST_OP_GET_FLY_SPEED ||
            op == ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA ||
            op == ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE ||
-           op == ENGINE_HOST_OP_GET_GAME_VIEW_FRAME;
+           op == ENGINE_HOST_OP_GET_GAME_VIEW_FRAME ||
+           op == ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA ||
+           op == ENGINE_HOST_OP_GET_TRANSPORT_STATE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -2508,6 +2515,10 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return ENGINE_HOST_FRAME_PACKET_BYTES;
     case ENGINE_HOST_OP_GET_GAME_VIEW_FRAME:
         return ENGINE_HOST_FRAME_PACKET_BYTES;
+    case ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA:
+        return static_cast<int32_t>(sizeof(RuntimeGameCameraStateV1));
+    case ENGINE_HOST_OP_GET_TRANSPORT_STATE:
+        return static_cast<int32_t>(sizeof(TransportStateV1));
     case ENGINE_HOST_OP_GET_ENTITY_NAME:
     case ENGINE_HOST_OP_GET_ASSET_PATH:
     case ENGINE_HOST_OP_GET_ASSET_GUID:
@@ -3051,6 +3062,10 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         if (arg0 == 1)
             return FetchAsyncGameViewFrame(outBuffer, capacity, result);
         return FetchGameViewFrame(outBuffer, capacity, result);
+    case ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA:
+        return FetchRuntimeGameCamera(outBuffer, capacity, result);
+    case ENGINE_HOST_OP_GET_TRANSPORT_STATE:
+        return FetchTransportState(outBuffer, capacity, result);
     case ENGINE_HOST_OP_GET_COMPONENT_TYPE_AT_BY_ID: {
         uint64_t id = 0;
         if (!ParseU64(strArg ? strArg : "", &id))
@@ -3894,6 +3909,105 @@ int32_t EngineHost::FetchGameViewFrame(uint8_t* outBuffer, int32_t capacity,
     return required;
 }
 
+bool EngineHost::ResolveRuntimeGameCamera(Engine::Scene* scene,
+                                          uint32_t width, uint32_t height,
+                                          uint64_t sceneGeneration) {
+    if (!scene) return false;
+    for (Engine::GameObject* object : scene->GetAllEntities()) {
+        if (!object || !object->IsActiveInHierarchy()) continue;
+        auto* cameraComponent = object->GetComponent<Engine::CameraComponent>();
+        if (!cameraComponent || !cameraComponent->IsEnabled()) continue;
+
+        const auto& transform = object->GetTransform();
+        const Engine::Vec3 position = transform.GetPosition();
+        const Engine::Vec3 forward = transform.GetForward();
+        if (!std::isfinite(forward.x) || !std::isfinite(forward.y) ||
+            !std::isfinite(forward.z)) continue;
+        const float horizontal = std::sqrt(forward.x * forward.x +
+                                           forward.z * forward.z);
+        if (horizontal < 1e-5f) continue;
+
+        auto camera = std::make_unique<Engine::EditorCamera>();
+        camera->SetExternalInputMode(true);
+        camera->SetActive(true);
+        camera->SetViewportSize(static_cast<float32>(width),
+                                static_cast<float32>(height));
+        camera->SetPosition(position);
+        camera->SetYaw(std::atan2(forward.x, forward.z) *
+                       180.0f / 3.14159265358979323846f);
+        camera->SetPitch(std::atan2(forward.y, horizontal) *
+                         180.0f / 3.14159265358979323846f);
+        camera->SetDistance(0.0f);
+        camera->SetFieldOfView(60.0f);
+        camera->SetClipPlanes(0.1f, 1000.0f);
+        if (cameraComponent->GetZoom() > 0.0f)
+            camera->SetOrthographicSize(cameraComponent->GetZoom());
+        camera->OnUpdate(0.0f);
+
+        m_GameCamera.camera = std::move(camera);
+        m_GameCamera.sceneEntityId = object->GetSceneEntityId();
+        m_GameCamera.sceneGeneration = sceneGeneration;
+        m_GameCamera.hasRuntimeCamera = true;
+        m_GameCamera.isFallback = false;
+        return true;
+    }
+
+    m_GameCamera.camera.reset();
+    m_GameCamera.sceneEntityId = 0;
+    m_GameCamera.sceneGeneration = sceneGeneration;
+    m_GameCamera.hasRuntimeCamera = false;
+    m_GameCamera.isFallback = true;
+    return false;
+}
+
+int32_t EngineHost::FetchRuntimeGameCamera(uint8_t* outBuffer, int32_t capacity,
+                                           RuntimeResult* result) {
+    if (capacity < static_cast<int32_t>(sizeof(RuntimeGameCameraStateV1))) {
+        if (result) FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+            ENGINE_HOST_STAGE_EDIT, "output buffer is smaller than the runtime camera state");
+        return -1;
+    }
+    RuntimeGameCameraStateV1 state{};
+    state.struct_size = sizeof(RuntimeGameCameraStateV1);
+    state.version = 1;
+    state.has_runtime_camera = m_GameCamera.hasRuntimeCamera ? 1u : 0u;
+    state.is_fallback = m_GameCamera.isFallback ? 1u : 0u;
+    state.active_camera_id = m_GameCamera.sceneEntityId;
+    state.scene_generation = m_GameCamera.sceneGeneration;
+    std::memcpy(outBuffer, &state, sizeof(state));
+    if (result) {
+        SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT,
+                  0, nullptr, m_State.load());
+    }
+    return static_cast<int32_t>(sizeof(state));
+}
+
+int32_t EngineHost::FetchTransportState(uint8_t* outBuffer, int32_t capacity,
+                                        RuntimeResult* result) {
+    if (capacity < static_cast<int32_t>(sizeof(TransportStateV1))) {
+        if (result) FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+            ENGINE_HOST_STAGE_EDIT, "output buffer is smaller than the transport state");
+        return -1;
+    }
+    TransportStateV1 state{};
+    state.struct_size = sizeof(TransportStateV1);
+    state.version = 1;
+    const bool playing = m_Session && m_Session->IsPlaying();
+    // The native host has no Pause primitive yet; pause is managed frame gating.
+    state.state = playing ? 1u : 0u;
+    state.play_count = m_PlayCount.load();
+    state.stop_count = m_StopCount.load();
+    state.pause_count = m_PauseCount.load();
+    state.step_count = m_StepCount.load();
+    state.generation = m_TransportGeneration.load();
+    std::memcpy(outBuffer, &state, sizeof(state));
+    if (result) {
+        SetResult(result, ENGINE_HOST_STATUS_SUCCESS, ENGINE_HOST_STAGE_EDIT,
+                  0, nullptr, m_State.load());
+    }
+    return static_cast<int32_t>(sizeof(state));
+}
+
 bool EngineHost::RenderGameViewSurface() {
     bool enabled = false;
     uint32_t width = 0, height = 0;
@@ -3934,10 +4048,15 @@ bool EngineHost::RenderGameViewSurface() {
         }
     }
 
-    // Game View is the projection of the same presentation scene without editor
-    // chrome: no grid, no overlays, no selection/hover fill, no gizmo, and no
-    // Object-ID pass. The 3D camera state is shared with the editor viewport, so
-    // the game surface must not advance it a second time this frame.
+    // v1.29: Game View uses its own runtime camera resolved from an enabled
+    // scene Camera component; the editor production camera is never advanced.
+    ResolveRuntimeGameCamera(scene, width, height,
+                             m_ViewportRuntime.SceneGeneration());
+    Engine::EditorCamera* gameCamera =
+        m_GameCamera.hasRuntimeCamera && m_GameCamera.camera
+            ? m_GameCamera.camera.get()
+            : nullptr;
+
     m_Application->SetProductionPickPassEnabled(false);
     m_Application->SetProduction3DPickEnabled(false);
     // Clear() internally unbinds, so clear before binding (same invariant as the
@@ -3951,13 +4070,12 @@ bool EngineHost::RenderGameViewSurface() {
         *m_RenderContext, *scene, width, height);
     const bool rendered3D = m_Application->RenderProduction3DFrame(
         *m_RenderContext, *scene, width, height, /*deltaSeconds=*/0.0f,
-        /*drawEditorOverlays=*/false);
+        /*drawEditorOverlays=*/false, /*cameraOverride=*/gameCamera);
     m_GameViewFbo->Unbind();
     m_Application->SetProductionRenderTargetFbo(
         m_PresentationFbo->GetFramebufferID());
-    // The 3D camera is shared: RenderProduction3DFrame retargeted its viewport
-    // to the PiP size. Restore the editor aspect so the next frame's projection
-    // and the gizmo projection seam (op 46) do not inherit the small surface.
+    // A runtime camera owns its own viewport; the editor camera was not touched
+    // by this render. Keep its aspect synchronized for the next presentation.
     if (auto* camera = m_Application->GetProduction3DCameraMutable()) {
         camera->SetViewportSize(
             static_cast<float>(m_PresentationFbo->GetWidth()),
