@@ -83,6 +83,15 @@
             <Image x:Name="ViewportImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" />
           </ContentControl>
 
+          <Border x:Name="MarqueeOverlay"
+                  IsHitTestVisible="False"
+                  IsVisible="False"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Top"
+                  BorderBrush="{DynamicResource Nova.Brush.color.accent}"
+                  BorderThickness="1"
+                  Background="{DynamicResource Nova.Brush.color.bg.hover}" />
+
           <Border x:Name="GameViewPip"
                   Width="320"
                   Height="180"
@@ -393,6 +402,7 @@
                            ToolTip.Tip="{loc:Text viewport.stats.draw-calls}"
                            IsVisible="{Binding Layout.ShowDrawCalls}" />
                 <TextBlock Grid.Column="3" x:Name="ViewportDeltaText" Text="{Binding DeltaText}" Classes="nova-stat"
+                           AutomationProperties.AutomationId="ViewportDeltaText"
                            IsVisible="{Binding HasDelta}" />
                 <TextBlock Grid.Column="4" x:Name="ViewportFrameIdText"
                            Text="{loc:Text viewport.stats.frame-id}"
