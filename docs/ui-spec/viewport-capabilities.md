@@ -2,7 +2,7 @@
 
 > EC-ALIGN update (2026-11-25): the engine-host profile now also exposes scene
 > projection + selection mapping + Save Scene + async PBO readback. Ops 83..85
-> are documented in `capi.h` and `docs/EC-ALIGN-Delivery-Status.md`. The legacy
+> are documented in `capi.h` and `docs/Project-Gap-Register.md`. The legacy
 > table below is retained as the v1.26 baseline; where it says selection mapping
 > is unavailable, that statement is superseded by v1.28.
 
