@@ -13,6 +13,7 @@ namespace Nova.Editor.App;
 public sealed class MainWindow : Window
 {
     private readonly EditorWorkspace _workspace;
+    private readonly EditorShellViewModel _viewModel;
     private readonly EditorShellView _shell;
     private bool _closeConfirmed;
     private bool _closing;
@@ -27,7 +28,8 @@ public sealed class MainWindow : Window
         Height = workspace.Layout.WindowHeight;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        _shell = new EditorShellView(new EditorShellViewModel(workspace));
+        _viewModel = new EditorShellViewModel(workspace, ShowUnsavedSceneDialogAsync);
+        _shell = new EditorShellView(_viewModel);
         Content = _shell;
 
         workspace.LayoutChanged += OnLayoutChanged;
@@ -48,20 +50,41 @@ public sealed class MainWindow : Window
         else Dispatcher.UIThread.Post(Apply);
     }
 
-    private async void OnClosing(object? sender, WindowClosingEventArgs e)
+    private async Task<UnsavedSceneDecision> ShowUnsavedSceneDialogAsync()
+    {
+        var dialog = new UnsavedSceneWindow();
+        var decision = await dialog.ShowDialog<UnsavedSceneDecision?>(this);
+        return decision ?? UnsavedSceneDecision.Cancel;
+    }
+
+    private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         if (_closeConfirmed)
             return;
 
-        // The first close is always deferred; the actual close repeats after the
-        // shutdown sequence, including when the save or initialization fails.
+        // The event only cancels and posts the workflow. Confirmation and saving
+        // run after Avalonia has completely unwound the close request.
         e.Cancel = true;
         if (_closing)
             return;
 
         _closing = true;
+        Dispatcher.UIThread.Post(() => _ = CompleteClosingAsync());
+    }
+
+    private async Task CompleteClosingAsync()
+    {
+        var canClose = false;
         try
         {
+            if (!await _viewModel.ConfirmUnsavedSceneAsync())
+                return;
+
+            // Confirmation and the first asynchronous shutdown step must be
+            // atomic from the authoring model's perspective. Otherwise an edit
+            // made while the shell initializes would be silently discarded.
+            _workspace.BeginShutdownAuthoring();
+            canClose = true;
             await _shell.InitializeAsync();
 
             // The snapshot must be immutable and captured while hosts are still
@@ -92,8 +115,13 @@ public sealed class MainWindow : Window
         }
         finally
         {
-            _closeConfirmed = true;
-            Close();
+            _closing = false;
         }
+
+        if (!canClose)
+            return;
+
+        _closeConfirmed = true;
+        Close();
     }
 }

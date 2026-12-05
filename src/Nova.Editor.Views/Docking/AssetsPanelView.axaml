@@ -4,9 +4,13 @@
              xmlns:loc="using:Nova.UI.Avalonia.Localization"
              xmlns:icons="using:Nova.UI.Avalonia.Icons"
              xmlns:vm="using:Nova.Editor.Views.ViewModels"
+             xmlns:conv="using:Nova.Editor.Views.Docking"
              x:Class="Nova.Editor.Views.Docking.AssetsPanelView"
              x:CompileBindings="True"
              x:DataType="vm:AssetBrowserViewModel">
+  <UserControl.Resources>
+    <conv:AssetThumbnailConverter x:Key="AssetThumbnail" />
+  </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="Border.asset-card.selected">
       <Setter Property="Background" Value="{DynamicResource Nova.Brush.color.bg.selected}" />
@@ -16,7 +20,7 @@
   <Border Classes="nova-panel" Padding="0">
     <DockPanel>
       <Border DockPanel.Dock="Top" Padding="8,6,8,4">
-        <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto"
+        <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto"
                        ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}">
           <icons:NovaPathIcon Grid.Column="0"
                               Kind="Folder"
@@ -34,19 +38,43 @@
                   Classes="nova-subtle"
                   ToolTip.Tip="{loc:Text assets.import.tip}"
                   AutomationProperties.Name="{loc:Text assets.import}"
+                  IsEnabled="{Binding CanImport}"
                   Click="OnImportClick">
             <icons:NovaPathIcon Kind="Plus" Width="14" Height="14" />
           </Button>
-          <nova:NovaTextField Grid.Column="3"
+          <Button Grid.Column="3"
+                  x:Name="AssetsRefreshButton"
+                  Classes="nova-subtle"
+                  ToolTip.Tip="{loc:Text assets.refresh.tip}"
+                  AutomationProperties.Name="{loc:Text assets.refresh}"
+                  Command="{Binding RefreshCommand}"
+                  IsEnabled="{Binding IsIdle}">
+            <icons:NovaPathIcon Kind="Refresh" Width="14" Height="14" />
+          </Button>
+          <Button Grid.Column="4"
+                  x:Name="AssetsAssignButton"
+                  Classes="nova-subtle"
+                  Content="{loc:Text assets.assign}"
+                  ToolTip.Tip="{loc:Text assets.assign}"
+                  AutomationProperties.Name="{loc:Text assets.assign}"
+                  Command="{Binding AssignSelectedCommand}"
+                  IsEnabled="{Binding HasSelection}" />
+          <ComboBox Grid.Column="5"
+                    x:Name="AssetsSortBox"
+                    Width="112"
+                    ItemsSource="{Binding SortOptions}"
+                    SelectedItem="{Binding SelectedSortOption, Mode=TwoWay}"
+                    ToolTip.Tip="{loc:Text assets.sort}" />
+          <nova:NovaTextField Grid.Column="6"
                               x:Name="AssetsSearchBox"
                               Watermark="{loc:Text assets.search.watermark}"
                               Text="{Binding SearchText, Mode=TwoWay}" />
-          <TextBlock Grid.Column="4"
+          <TextBlock Grid.Column="7"
                      x:Name="AssetsZoomLabel"
                      Text="{loc:Text assets.zoom}"
                      Classes="nova-muted"
                      VerticalAlignment="Center" />
-          <Slider Grid.Column="5"
+          <Slider Grid.Column="8"
                   x:Name="AssetsZoomSlider"
                   Width="96"
                   Minimum="0.75"
@@ -54,10 +82,57 @@
                   TickFrequency="0.05"
                   Value="{Binding Zoom, Mode=TwoWay}"
                   VerticalAlignment="Center" />
+          <Button Grid.Column="9"
+                  x:Name="AssetsMoreButton"
+                  Classes="nova-subtle"
+                  ToolTip.Tip="{loc:Text assets.more}"
+                  AutomationProperties.Name="{loc:Text assets.more}">
+            <icons:NovaPathIcon Kind="DotsHorizontal" Width="14" Height="14" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight">
+                <StackPanel Width="260"
+                            Spacing="{DynamicResource Nova.Number.spacing.xs}">
+                  <TextBlock Text="{loc:Text assets.create-folder}"
+                             Classes="nova-section-title" />
+                  <nova:NovaTextField x:Name="AssetsNewFolderBox"
+                                      Watermark="{loc:Text assets.create-folder.name}"
+                                      Text="{Binding NewFolderName, Mode=TwoWay}" />
+                  <Button x:Name="AssetsCreateFolderButton"
+                          Classes="nova-chip"
+                          Content="{loc:Text assets.create-folder}"
+                          Command="{Binding CreateFolderCommand}" />
+                  <TextBlock Text="{loc:Text assets.rename}"
+                             Classes="nova-section-title" />
+                  <nova:NovaTextField x:Name="AssetsRenameBox"
+                                      Watermark="{loc:Text assets.rename.name}"
+                                      Text="{Binding RenameDraft, Mode=TwoWay}" />
+                  <Button x:Name="AssetsRenameButton"
+                          Classes="nova-chip"
+                          Content="{loc:Text assets.rename}"
+                          Command="{Binding RenameSelectedCommand}" />
+                  <Button x:Name="AssetsReimportButton"
+                          Classes="nova-chip"
+                          Content="{loc:Text assets.reimport}"
+                          Command="{Binding ReimportSelectedCommand}" />
+                  <Button x:Name="AssetsDeleteButton"
+                          Classes="nova-chip"
+                          Content="{loc:Text assets.delete}"
+                          Command="{Binding DeleteSelectedCommand}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
         </nova:NovaGrid>
       </Border>
 
       <nova:NovaDivider DockPanel.Dock="Top" />
+
+      <Border DockPanel.Dock="Top" Padding="8,0,8,4">
+        <TextBlock x:Name="AssetsBreadcrumb"
+                   Text="{Binding FolderPathText}"
+                   Classes="nova-muted"
+                   TextTrimming="CharacterEllipsis" />
+      </Border>
 
       <Border DockPanel.Dock="Bottom" Classes="nova-status" Padding="8,0">
         <StackPanel Orientation="Horizontal" Spacing="12">
@@ -68,10 +143,14 @@
                      Text="{Binding ImportMessage}"
                      Classes="nova-muted"
                      TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="AssetsImportProgressText"
+                     Text="{Binding ImportStatus}"
+                     Classes="nova-muted"
+                     TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </Border>
 
-      <Grid ColumnDefinitions="150,1,*,1,240">
+      <Grid x:Name="AssetsBodyGrid" ColumnDefinitions="150,3,*,3,240">
         <!-- Folder tree navigation. -->
         <ListBox Grid.Column="0"
                  x:Name="AssetsTree"
@@ -91,14 +170,25 @@
               <nova:NovaGrid ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}"
                              Margin="{Binding Indent}"
                              AutomationProperties.Name="{Binding AutomationName}">
-                <nova:NovaGrid ColumnDefinitions="Auto,*"
+                <nova:NovaGrid ColumnDefinitions="14,Auto,*"
                                ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
-                  <icons:NovaPathIcon Grid.Column="0"
+                  <Button Grid.Column="0"
+                          Width="14"
+                          Height="14"
+                          Padding="0"
+                          Background="Transparent"
+                          BorderThickness="0"
+                          IsVisible="{Binding HasChildren}"
+                          AutomationProperties.Name="{Binding ExpandAutomationName}"
+                          Click="OnFolderToggleClick">
+                    <icons:NovaPathIcon Kind="{Binding ExpandIcon}" Width="10" Height="10" />
+                  </Button>
+                  <icons:NovaPathIcon Grid.Column="1"
                                       Kind="{Binding Icon}"
                                       Width="14"
                                       Height="14"
                                       Foreground="{DynamicResource Nova.Brush.color.fg.muted}" />
-                  <TextBlock Grid.Column="1"
+                  <TextBlock Grid.Column="2"
                              Text="{Binding Name}"
                              VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis" />
@@ -108,7 +198,14 @@
           </ListBox.ItemTemplate>
         </ListBox>
 
-        <Border Grid.Column="1" Background="{DynamicResource Nova.Brush.color.border}" />
+        <Grid Grid.Column="1">
+          <Border Width="1"
+                  HorizontalAlignment="Center"
+                  Background="{DynamicResource Nova.Brush.color.border}" />
+          <Thumb x:Name="AssetsTreeSplitter"
+                 Background="Transparent"
+                 DragDelta="OnAssetsTreeSplitterDragDelta" />
+        </Grid>
 
         <!-- Responsive card grid; read-only, drag payload published. -->
         <Panel Grid.Column="2"
@@ -120,21 +217,67 @@
                      Classes="nova-muted"
                      Margin="12"
                      TextWrapping="Wrap"
-                     IsVisible="{Binding !HasRoot}" />
-          <ScrollViewer HorizontalScrollBarVisibility="Disabled"
-                        IsVisible="{Binding HasRoot}">
-            <ItemsControl x:Name="AssetsGrid"
-                          ItemsSource="{Binding Cards}"
-                          DoubleTapped="OnGridDoubleTapped">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <nova:NovaResponsiveGrid Spacing="8"
+                     IsVisible="{Binding IsEmptyStateVisible}" />
+          <StackPanel HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Spacing="{DynamicResource Nova.Number.spacing.xs}"
+                      IsVisible="{Binding IsScanning}">
+            <TextBlock Text="{Binding ScanStatus}"
+                       Classes="nova-muted"
+                       HorizontalAlignment="Center" />
+            <ProgressBar Width="180"
+                         Height="3"
+                         Minimum="0"
+                         Maximum="1"
+                         Value="{Binding ScanProgress}" />
+          </StackPanel>
+          <ListBox x:Name="AssetsGrid"
+                   ItemsSource="{Binding Cards}"
+                   SelectionMode="Multiple"
+                   SelectionChanged="OnGridSelectionChanged"
+                   KeyDown="OnGridKeyDown"
+                   DoubleTapped="OnGridDoubleTapped"
+                   IsVisible="{Binding HasRoot}"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   Padding="0">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+              </Style>
+              <Style Selector="ListBoxItem:selected">
+                <Setter Property="Background" Value="Transparent" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="{loc:Text assets.assign}"
+                          Command="{Binding AssignSelectedCommand}" />
+                <MenuItem Header="{loc:Text assets.copy-path}"
+                          Command="{Binding CopySelectedPathCommand}" />
+                <MenuItem Header="{loc:Text assets.reveal}"
+                          Command="{Binding RevealSelectedCommand}" />
+                <Separator />
+                <MenuItem Header="{loc:Text assets.reimport}"
+                          Command="{Binding ReimportSelectedCommand}" />
+                <MenuItem Header="{loc:Text assets.delete}"
+                          Command="{Binding DeleteSelectedCommand}" />
+              </ContextMenu>
+            </ListBox.ContextMenu>
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <nova:NovaVirtualizingGrid Spacing="8"
+                                           BufferRows="2"
                                            TileWidth="{Binding TileWidth}"
                                            TileHeight="{Binding TileHeight}" />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:AssetCardViewModel">
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:AssetCardViewModel">
                   <Border x:Name="AssetCard"
                           Classes="asset-card"
                           Classes.selected="{Binding IsSelected}"
@@ -147,27 +290,61 @@
                           ToolTip.Tip="{Binding RelativePath}"
                           AutomationProperties.Name="{Binding AutomationName}">
                     <nova:NovaGrid ColumnDefinitions="Auto,*"
+                                   RowDefinitions="Auto,Auto"
                                    ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+                      <Image Grid.Column="0"
+                             Grid.RowSpan="2"
+                             Width="28"
+                             Height="28"
+                             Stretch="UniformToFill"
+                             IsVisible="{Binding IsImage}"
+                             Source="{Binding ThumbnailPath, Converter={StaticResource AssetThumbnail}}"
+                             VerticalAlignment="Center" />
                       <icons:NovaPathIcon Grid.Column="0"
+                                          Grid.RowSpan="2"
                                           Kind="{Binding Icon}"
                                           Width="14"
                                           Height="14"
+                                          IsVisible="{Binding !IsImage}"
                                           VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1"
+                                 Grid.Row="0"
                                  Text="{Binding Name}"
-                                 Classes="nova-muted"
                                  VerticalAlignment="Center"
                                  TextWrapping="NoWrap"
                                  TextTrimming="CharacterEllipsis" />
+                      <StackPanel Grid.Column="1"
+                                  Grid.Row="1"
+                                  Orientation="Horizontal"
+                                  Spacing="{DynamicResource Nova.Number.spacing.xs}">
+                        <TextBlock Text="{Binding KindLabel}"
+                                   Classes="nova-muted"
+                                   FontSize="{DynamicResource Nova.Number.font.size.xs}" />
+                        <TextBlock Text="{Binding SizeText}"
+                                   Classes="nova-muted"
+                                   FontSize="{DynamicResource Nova.Number.font.size.xs}"
+                                   IsVisible="{Binding HasSize}" />
+                        <TextBlock Text="{Binding DependencyText}"
+                                   Foreground="{DynamicResource Nova.Brush.color.warning}"
+                                   FontSize="{DynamicResource Nova.Number.font.size.xs}"
+                                   IsVisible="{Binding HasMissingDependencies}"
+                                   TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
                     </nova:NovaGrid>
                   </Border>
                 </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
+              </ListBox.ItemTemplate>
+          </ListBox>
         </Panel>
 
-        <Border Grid.Column="3" Background="{DynamicResource Nova.Brush.color.border}" />
+        <Grid Grid.Column="3">
+          <Border Width="1"
+                  HorizontalAlignment="Center"
+                  Background="{DynamicResource Nova.Brush.color.border}" />
+          <Thumb x:Name="AssetsPreviewSplitter"
+                 Background="Transparent"
+                 DragDelta="OnAssetsPreviewSplitterDragDelta" />
+        </Grid>
 
         <!-- EC-02 preview pane: real metadata from the asset catalog, not a
              fabricated thumbnail. -->

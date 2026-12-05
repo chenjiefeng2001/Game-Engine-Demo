@@ -1,0 +1,59 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:nova="using:Nova.UI.Controls"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
+             x:Class="Nova.Editor.Views.Docking.CommandPaletteView"
+             x:CompileBindings="True"
+             x:DataType="vm:CommandPaletteViewModel">
+
+  <Border Classes="nova-elevated"
+          BorderBrush="{DynamicResource Nova.Brush.color.border}"
+          BorderThickness="1"
+          CornerRadius="6"
+          Padding="12"
+          Width="520"
+          MaxHeight="440">
+    <nova:NovaGrid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+      <TextBlock Grid.Row="0"
+                 Text="{Binding Title}"
+                 Classes="nova-title"
+                 AutomationProperties.Name="{Binding Title}" />
+
+      <TextBox x:Name="SearchBox"
+               Grid.Row="1"
+               Watermark="{Binding Watermark}"
+               Text="{Binding SearchText, Mode=TwoWay}"
+               KeyDown="OnSearchKeyDown"
+               AutomationProperties.Name="{loc:Text command.palette.a11y.search}"
+               AutomationProperties.AutomationId="nova.command.palette.search" />
+
+      <Grid Grid.Row="2">
+        <ListBox x:Name="CommandList"
+                 ItemsSource="{Binding Entries}"
+                 SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
+                 DoubleTapped="OnCommandDoubleTapped"
+                 AutomationProperties.Name="{loc:Text command.palette.a11y.list}"
+                 AutomationProperties.AutomationId="nova.command.palette.list">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding DisplayLabel}"
+                         TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Text="{Binding EmptyText}"
+                   Classes="nova-muted"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   IsVisible="{Binding !HasEntries}"
+                   AutomationProperties.AutomationId="nova.command.palette.empty" />
+      </Grid>
+
+      <TextBlock Grid.Row="3"
+                 Text="{Binding HintText}"
+                 Classes="nova-muted"
+                 TextTrimming="CharacterEllipsis" />
+    </nova:NovaGrid>
+  </Border>
+</UserControl>

@@ -1,3 +1,6 @@
+using System.Collections.Specialized;
+using System.Diagnostics;
+using System.IO;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -5,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Nova.Editor.Services.Assets;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI.Avalonia;
 using Nova.UI.Avalonia.Docking;
@@ -13,9 +17,9 @@ using Nova.UI.Core.Localization;
 namespace Nova.Editor.Views.Docking;
 
 /// <summary>
-/// Read-only asset browser: folder tree plus a responsive card grid with search
-/// and zoom. Cards publish a text drag payload; there is no editor drop target
-/// yet, so starting a drag never mutates disk or the scene.
+/// Asset browser view: folder tree plus a responsive card grid with search,
+/// sort, zoom, preview, import, guarded move/CRUD and keyboard selection. Cards
+/// publish the shared drag payload consumed by the hierarchy and inspector.
 /// </summary>
 public partial class AssetsPanelView : UserControl, IDockPanelView
 {
@@ -25,8 +29,23 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
     private AssetCardViewModel? _dragCard;
     private bool _dragArmed;
     private bool _disposed;
+    private bool _syncingSelection;
+    private FileSystemWatcher? _watcher;
+    private DispatcherTimer? _watchDebounce;
+    private double _wideTreeWidth = 150d;
+    private double _widePreviewWidth = 240d;
+    private bool _treeCollapsedByWidth;
+    private bool _previewCollapsedByWidth;
 
     public AssetsPanelView() => InitializeComponent();
+
+    /// <summary>Reveals the search box after an Inspector Browse request.</summary>
+    public void FocusSearch()
+    {
+        if (_disposed) return;
+        AssetsSearchBox.Focus();
+        AssetsSearchBox.SelectAll();
+    }
 
     public AssetsPanelView(EditorShellViewModel viewModel) : this()
     {
@@ -44,6 +63,25 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
         NovaAutomation.SetName(AssetsZoomSlider, "assets.zoom");
         NovaAutomation.SetAutomationId(AssetsImportButton, "nova.assets.import");
         NovaAutomation.SetName(AssetsImportButton, "assets.import");
+        NovaAutomation.SetAutomationId(AssetsRefreshButton, "nova.assets.refresh");
+        NovaAutomation.SetName(AssetsRefreshButton, "assets.refresh");
+        NovaAutomation.SetAutomationId(AssetsAssignButton, "nova.assets.assign");
+        NovaAutomation.SetName(AssetsAssignButton, "assets.assign");
+        NovaAutomation.SetAutomationId(AssetsSortBox, "nova.assets.sort");
+        NovaAutomation.SetName(AssetsSortBox, "assets.sort");
+        NovaAutomation.SetAutomationId(AssetsMoreButton, "nova.assets.more");
+        NovaAutomation.SetName(AssetsMoreButton, "assets.more");
+        NovaAutomation.SetAutomationId(AssetsCreateFolderButton, "nova.assets.create-folder");
+        NovaAutomation.SetName(AssetsCreateFolderButton, "assets.create-folder");
+        NovaAutomation.SetAutomationId(AssetsRenameButton, "nova.assets.rename");
+        NovaAutomation.SetName(AssetsRenameButton, "assets.rename");
+        NovaAutomation.SetAutomationId(AssetsReimportButton, "nova.assets.reimport");
+        NovaAutomation.SetName(AssetsReimportButton, "assets.reimport");
+        NovaAutomation.SetAutomationId(AssetsDeleteButton, "nova.assets.delete");
+        NovaAutomation.SetName(AssetsDeleteButton, "assets.delete");
+        NovaAutomation.SetAutomationId(AssetsBodyGrid, "nova.assets.body");
+        NovaAutomation.SetAutomationId(AssetsTreeSplitter, "nova.assets.tree.splitter");
+        NovaAutomation.SetAutomationId(AssetsPreviewSplitter, "nova.assets.preview.splitter");
         NovaAutomation.SetAutomationId(AssetsPreviewTitle, "nova.assets.preview.title");
         NovaAutomation.SetAutomationId(AssetsPreviewEmpty, "nova.assets.preview.empty");
         NovaAutomation.SetLiveSetting(AssetsFooterText, AutomationLiveSetting.Polite);
@@ -52,12 +90,17 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
         AssetsGrid.AddHandler(PointerPressedEvent, OnGridPointerPressed, RoutingStrategies.Tunnel);
         AssetsGrid.AddHandler(PointerMovedEvent, OnGridPointerMoved, RoutingStrategies.Tunnel);
         AssetsGrid.AddHandler(PointerReleasedEvent, OnGridPointerReleased, RoutingStrategies.Tunnel);
+        viewModel.Assets.SelectedCards.CollectionChanged += OnSelectedCardsChanged;
+        viewModel.Assets.CopyTextRequested += OnCopyTextRequested;
+        viewModel.Assets.RevealRequested += OnRevealRequested;
+        SizeChanged += OnAssetsPanelSizeChanged;
 
         // The folder tree is a filesystem snapshot; reading it must never block
-        // startup, so the first scan runs after the visual tree is up.
+        // startup. The first scan is the one async catalog scan for this panel.
         Dispatcher.UIThread.Post(
-            () => ViewModel?.Assets.Rebuild(),
+            () => _ = ViewModel?.Assets.RebuildAsync(),
             DispatcherPriority.Background);
+        StartWatcher();
     }
 
     public EditorShellViewModel? ViewModel { get; }
@@ -74,7 +117,219 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
             return;
 
         _disposed = true;
+        _watchDebounce?.Stop();
+        _watchDebounce = null;
+        _watcher?.Dispose();
+        _watcher = null;
+        SizeChanged -= OnAssetsPanelSizeChanged;
+        if (ViewModel is { } viewModel)
+        {
+            viewModel.Assets.SelectedCards.CollectionChanged -= OnSelectedCardsChanged;
+            viewModel.Assets.CopyTextRequested -= OnCopyTextRequested;
+            viewModel.Assets.RevealRequested -= OnRevealRequested;
+        }
         DataContext = null;
+    }
+
+    private void StartWatcher()
+    {
+        if (Assets is not { HasRoot: true } assets)
+            return;
+
+        try
+        {
+            _watcher = new FileSystemWatcher(assets.RootPath)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName
+                               | NotifyFilters.DirectoryName
+                               | NotifyFilters.LastWrite
+                               | NotifyFilters.Size,
+                EnableRaisingEvents = true,
+            };
+            _watcher.Changed += OnFileSystemChanged;
+            _watcher.Created += OnFileSystemChanged;
+            _watcher.Deleted += OnFileSystemChanged;
+            _watcher.Renamed += OnFileSystemRenamed;
+            _watchDebounce = new DispatcherTimer(
+                TimeSpan.FromMilliseconds(350),
+                DispatcherPriority.Background,
+                (_, _) =>
+                {
+                    _watchDebounce?.Stop();
+                    if (!_disposed)
+                        _ = ViewModel?.Assets.RebuildAsync();
+                });
+        }
+        catch (Exception ex) when (ex is IOException
+                                       or UnauthorizedAccessException
+                                       or ArgumentException)
+        {
+            _watcher?.Dispose();
+            _watcher = null;
+        }
+    }
+
+    private void OnFileSystemChanged(object sender, FileSystemEventArgs e)
+        => ScheduleWatcherRefresh();
+
+    private void OnFileSystemRenamed(object sender, RenamedEventArgs e)
+        => ScheduleWatcherRefresh();
+
+    private void ScheduleWatcherRefresh()
+    {
+        if (_disposed || _watchDebounce is null)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed || _watchDebounce is null)
+                return;
+            _watchDebounce.Stop();
+            _watchDebounce.Start();
+        });
+    }
+
+    private void OnAssetsPanelSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        var width = e.NewSize.Width;
+        if (width <= 0d)
+            return;
+
+        if (width < 520d && !_previewCollapsedByWidth)
+        {
+            _widePreviewWidth = AssetsBodyGrid.ColumnDefinitions[4].Width.Value;
+            AssetsBodyGrid.ColumnDefinitions[4].Width = new GridLength(0d);
+            _previewCollapsedByWidth = true;
+        }
+        else if (width >= 520d && _previewCollapsedByWidth)
+        {
+            AssetsBodyGrid.ColumnDefinitions[4].Width = new GridLength(
+                Math.Max(160d, _widePreviewWidth));
+            _previewCollapsedByWidth = false;
+        }
+
+        if (width < 340d && !_treeCollapsedByWidth)
+        {
+            _wideTreeWidth = AssetsBodyGrid.ColumnDefinitions[0].Width.Value;
+            AssetsBodyGrid.ColumnDefinitions[0].Width = new GridLength(0d);
+            _treeCollapsedByWidth = true;
+        }
+        else if (width >= 340d && _treeCollapsedByWidth)
+        {
+            AssetsBodyGrid.ColumnDefinitions[0].Width = new GridLength(
+                Math.Max(110d, _wideTreeWidth));
+            _treeCollapsedByWidth = false;
+        }
+    }
+
+    private void OnAssetsTreeSplitterDragDelta(object? sender, VectorEventArgs e)
+    {
+        var column = AssetsBodyGrid.ColumnDefinitions[0];
+        column.Width = new GridLength(Math.Clamp(
+            column.Width.Value + e.Vector.X, 110d, 340d));
+    }
+
+    private void OnAssetsPreviewSplitterDragDelta(object? sender, VectorEventArgs e)
+    {
+        var column = AssetsBodyGrid.ColumnDefinitions[4];
+        column.Width = new GridLength(Math.Clamp(
+            column.Width.Value - e.Vector.X, 160d, 420d));
+    }
+
+    private void OnFolderToggleClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: AssetRowViewModel folder })
+        {
+            Assets?.ToggleFolder(folder);
+            e.Handled = true;
+        }
+    }
+
+    private void OnGridSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSelection || Assets is not { } assets)
+            return;
+
+        var selected = AssetsGrid.SelectedItems?
+            .OfType<AssetCardViewModel>()
+            .ToArray() ?? [];
+        assets.SetSelectedCards(selected, AssetsGrid.SelectedItem as AssetCardViewModel);
+    }
+
+    private void OnSelectedCardsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_syncingSelection || Assets is not { } assets)
+            return;
+
+        _syncingSelection = true;
+        try
+        {
+            if (AssetsGrid.SelectedItems is { } selected)
+            {
+                selected.Clear();
+                foreach (var card in assets.SelectedCards)
+                    selected.Add(card);
+            }
+        }
+        finally
+        {
+            _syncingSelection = false;
+        }
+    }
+
+    private void OnGridKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Assets is not { } assets)
+            return;
+
+        if (e.Key == Key.C && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (assets.CopySelectedPathCommand.CanExecute(null))
+                assets.CopySelectedPathCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key != Key.Enter)
+            return;
+
+        if (assets.SelectedCard is { IsFolder: true } folder)
+            assets.Activate(folder);
+        else if (assets.AssignSelectedCommand.CanExecute(null))
+            assets.AssignSelectedCommand.Execute(null);
+
+        e.Handled = true;
+    }
+
+    private async void OnCopyTextRequested(string text)
+    {
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is not null)
+                await clipboard.SetTextAsync(text);
+        }
+        catch
+        {
+            // Clipboard access can fail on a locked-down desktop.
+        }
+    }
+
+    private void OnRevealRequested(string path)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            ViewModel?.Workspace.Log.Warning(NovaStrings.Format(
+                "assets.reveal.failed", ex.Message));
+        }
     }
 
     private void OnGridPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -83,9 +338,10 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
             return;
 
         _dragCard = FindCard(e.Source);
-        _dragArmed = _dragCard is not null;
+        // Folder cards are navigation targets, not movable catalog records.
+        _dragArmed = _dragCard is { IsFolder: false };
         _dragOrigin = e.GetPosition(AssetsGrid);
-        if (_dragCard is not null)
+        if (_dragCard is not null && !_dragCard.IsSelected)
             Assets?.SelectCard(_dragCard);
     }
 
@@ -129,6 +385,13 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
         {
             Title = NovaStrings.Get("assets.import"),
             AllowMultiple = true,
+            FileTypeFilter = AssetCatalog.ImportableExtensions
+                .Select(extension => new FilePickerFileType(
+                    extension.TrimStart('.').ToUpperInvariant())
+                {
+                    Patterns = ["*" + extension],
+                })
+                .ToArray(),
         });
         var paths = files
             .Select(file => file.TryGetLocalPath())
@@ -136,7 +399,7 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
             .Cast<string>()
             .ToArray();
         if (paths.Length > 0)
-            Assets.Import(paths);
+            await Assets.ImportAsync(paths);
     }
 
     private void OnGridDragOver(object? sender, DragEventArgs e)
