@@ -137,4 +137,17 @@ public static class NovaCommandIds
     public static readonly UiId Stop = new("transport.stop");
     public static readonly UiId ToggleGameView = new("view.toggle-game");
     public static readonly UiId AddComponent = new("component.add");
+
+    // Viewport tool/view commands. They are registered by the shell so the
+    // toolbar, command palette, shortcuts and automation all share one
+    // descriptor instead of hard-coding gesture switch cases.
+    public static readonly UiId ViewportSelectTool = new("viewport.tool.select");
+    public static readonly UiId ViewportMoveTool = new("viewport.tool.move");
+    public static readonly UiId ViewportRotateTool = new("viewport.tool.rotate");
+    public static readonly UiId ViewportScaleTool = new("viewport.tool.scale");
+    public static readonly UiId ViewportFrameSelected = new("viewport.frame-selected");
+    public static readonly UiId ViewportFrameAll = new("viewport.frame-all");
+    public static readonly UiId ViewportToggleProjection = new("viewport.toggle-projection");
+    public static readonly UiId ViewportCycleSpace = new("viewport.cycle-space");
+    public static readonly UiId ViewportToggleMeasure = new("viewport.toggle-measure");
 }

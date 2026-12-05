@@ -26,4 +26,15 @@ public sealed class ViewportOrbitDragTests
             (0f, 0f),
             ViewportOrbitDrag.Resolve(4d, double.PositiveInfinity));
     }
+
+    [TestMethod]
+    public void ResolveRoll_uses_horizontal_drag_only()
+    {
+        Assert.AreEqual(0.3f * 10f, ViewportOrbitDrag.ResolveRoll(10d), 1e-4f,
+            "roll shares the orbit sensitivity on the horizontal axis");
+        Assert.AreEqual(-0.3f * 25f, ViewportOrbitDrag.ResolveRoll(-25d), 1e-4f,
+            "dragging left must roll the negative way");
+        Assert.AreEqual(0f, ViewportOrbitDrag.ResolveRoll(double.NaN),
+            "non-finite deltas are ignored");
+    }
 }

@@ -2578,6 +2578,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnAxisTripodOrbitDragged(object? sender, AxisTripodOrbitEventArgs e)
     {
+        if (e.Roll)
+        {
+            _viewModel?.RollCamera(ViewportOrbitDrag.ResolveRoll(e.DeltaX));
+            return;
+        }
+
         var (yawDelta, pitchDelta) = ViewportOrbitDrag.Resolve(e.DeltaX, e.DeltaY);
         _viewModel?.OrbitCamera(yawDelta, pitchDelta);
     }

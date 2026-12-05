@@ -2082,6 +2082,31 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Applies a camera roll delta (Shift+drag on the axis tripod). Roll is
+    /// independent of yaw/pitch, so orbiting and rolling never fight; the
+    /// value is wrapped to the same [-180, 180] range the native camera uses.
+    /// </summary>
+    public bool RollCamera(float rollDelta)
+    {
+        if (!Capabilities.SupportsCameraState || !float.IsFinite(rollDelta))
+            return false;
+        if (!TryReadActiveCamera(out var camera))
+            return false;
+
+        ExitCameraView();
+        var roll = NormalizeDegrees(camera.Roll + rollDelta);
+        if (!TryWriteActiveCamera(camera with { Roll = roll }))
+            return false;
+
+        Set(ref _cameraRoll, roll);
+        SetDelta(NovaStrings.Format(
+            "viewport.roll.preview",
+            roll.ToString(
+                "0.#", System.Globalization.CultureInfo.InvariantCulture)));
+        return true;
+    }
+
     /// <summary>NumPad 5: switch between perspective and orthographic.</summary>
     public bool ToggleProjection()
     {
