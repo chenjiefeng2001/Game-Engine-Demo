@@ -3,26 +3,27 @@ using Nova.Editor.Native;
 namespace Nova.Editor.IntegrationTests;
 
 /// <summary>
-/// The native outline pass accepts a fixed number of ids. The managed session
-/// must truncate rather than overrun, and it must keep the ordering that puts
-/// the primary selection first (the gizmo basis comes from index 0).
+/// The bridge accepts a bounded selection payload. The managed session must
+/// truncate rather than overrun, and it must keep the ordering that puts the
+/// primary selection first (the gizmo basis comes from index 0). The native
+/// outline itself is no longer capped at 64: it binary-searches a sorted SSBO.
 /// </summary>
 [TestClass]
 public sealed class SelectionOutlineCapTests
 {
     [TestMethod]
-    public void Selection_outline_caps_at_sixty_four_without_corrupting_the_selection()
+    public void Selection_payload_caps_at_the_bridge_bound_without_corrupting_the_selection()
     {
-        Assert.AreEqual(64, NativeViewportSession.SelectionCapacity);
+        Assert.AreEqual(4096, NativeViewportSession.SelectionCapacity);
 
-        var ids = Enumerable.Range(1, 70)
+        var ids = Enumerable.Range(1, 4100)
             .Select(index => (ulong)index)
             .ToArray();
         var trimmed = NativeViewportSession.TrimSelection(ids);
 
-        Assert.AreEqual(64, trimmed.Length,
-            "the payload must not grow past the native outline capacity");
-        for (var i = 0; i < 64; i++)
+        Assert.AreEqual(4096, trimmed.Length,
+            "the payload must not grow past the bridge's accepted bound");
+        for (var i = 0; i < 4096; i++)
         {
             Assert.AreEqual(ids[i], trimmed[i],
                 $"selection slot {i} must keep the original id and order");

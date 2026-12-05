@@ -24,6 +24,7 @@
 #include "Engine/Editor/EditorCameraInput.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
+#include <cstddef>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -289,7 +290,11 @@ public:
   }
   void RenderProductionObjectIdHighlight(uint32_t pickTextureId,
                                          uint32_t width, uint32_t height);
-  static constexpr uint32_t kMaxSelectionHighlightIds = 64;
+  // The outline selection set is uploaded as an SSBO, so it is no longer
+  // bounded by a uniform-array limit. Only the gizmo pivot solver still caps
+  // its median input; that cap is unrelated to how many objects can be
+  // outlined.
+  static constexpr uint32_t kMaxSelectionHighlightPivots = 64;
   void SetSelectionHighlightObjectIds(const std::vector<uint32_t>& objectIds);
   uint32_t SelectionHighlightCountForTesting() const noexcept {
     return m_SelectionHighlightCount;
@@ -573,7 +578,12 @@ private:
   ScreenGizmoProbe m_ScreenGizmoProbe{};
   uint32_t m_HoverHighlightEntityId = 0;
   uint32_t m_SelectionHighlightCount = 0;
-  uint32_t m_SelectionHighlightObjectIds[kMaxSelectionHighlightIds]{};
+  // Managed selection order (primary first) feeds the gizmo pivot/basis; the
+  // sorted copy feeds the fragment shader's binary search.
+  std::vector<uint32_t> m_SelectionHighlightObjectIds;
+  std::vector<uint32_t> m_SelectionHighlightSortedIds;
+  uint32_t m_SelectionHighlightSsbo = 0;
+  size_t m_SelectionHighlightSsboBytes = 0;
 
   LoopMode m_LoopMode = LoopMode::Variable;
   bool m_Headless = false;

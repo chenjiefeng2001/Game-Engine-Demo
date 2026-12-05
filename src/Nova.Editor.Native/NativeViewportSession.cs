@@ -443,8 +443,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>
     /// Selection for the native outline pass. The ids are native scene entity
     /// ids, sent through the existing op-31 payload version 2; no new op.
-    /// Exact ids travel in strArg, so the capacity is the outline capacity, not
-    /// the 16 float slots.
+    /// Exact ids travel in strArg, so the capacity is a sanity bound rather
+    /// than the legacy 16 float slots. The native outline itself is unbounded
+    /// because the fragment shader binary-searches a sorted SSBO.
     /// </summary>
     public void SetSelection(IReadOnlyList<ulong> sceneEntityIds)
     {
@@ -455,9 +456,9 @@ public sealed class NativeViewportSession : IDisposable
     }
 
     /// <summary>
-    /// Truncates the selection to the native outline capacity while preserving
-    /// order, so the primary (first) id survives and extra ids are dropped
-    /// instead of corrupting the payload.
+    /// Truncates the selection to the bridge's accepted payload bound while
+    /// preserving order, so the primary (first) id survives and extra ids are
+    /// dropped instead of corrupting the payload.
     /// </summary>
     internal static ulong[] TrimSelection(IReadOnlyList<ulong> sceneEntityIds)
     {
@@ -468,8 +469,8 @@ public sealed class NativeViewportSession : IDisposable
         return copy;
     }
 
-    /// <summary>Must match kMaxSelectionHighlightIds in the native host.</summary>
-    public const int SelectionCapacity = 64;
+    /// <summary>Must match kMaxSelectionSceneIds in the native bridge host.</summary>
+    public const int SelectionCapacity = 4096;
 
     /// <summary>
     /// Gizmo presentation state rides in the existing op-31 arg1 slot: bit 0
