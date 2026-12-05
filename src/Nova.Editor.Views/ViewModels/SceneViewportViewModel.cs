@@ -1,5 +1,6 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Model;
+using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
 using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Localization;
@@ -21,6 +22,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 {
     private readonly EditorWorkspace _workspace;
     private readonly EventHandler _onSceneProjectionChanged;
+    private readonly EventHandler<SelectionChangedEventArgs> _onSelectionChanged;
     private SceneViewportTool _tool = SceneViewportTool.Select;
     private SceneViewportSpace _space = SceneViewportSpace.World;
     private SceneViewportPivotMode _pivotMode = SceneViewportPivotMode.Median;
@@ -31,6 +33,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private SceneViewportSelectionShape _selectionShape =
         SceneViewportSelectionShape.Box;
     private bool _selectThrough;
+    private bool _encloseSelection;
     private Vector3? _surfacePoint;
     private double _cursorX;
     private double _cursorY;
@@ -97,7 +100,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 CloseGameDebugMenu();
             }
         };
+        _onSelectionChanged = (_, _) =>
+        {
+            // The Bounding Box Center pivot is a managed AABB result pushed
+            // through the native cursor channel. Without this refresh the
+            // drawn gizmo would stay at the previous selection's center.
+            if (PivotMode == SceneViewportPivotMode.Bounds)
+                PushGizmoState();
+        };
         _workspace.SceneProjectionChanged += _onSceneProjectionChanged;
+        _workspace.Selection.Changed += _onSelectionChanged;
         Layout = SceneViewportOverlayLayout.Compute(0d, Capabilities);
         _runtimePump = new DispatcherTimer(
             TimeSpan.FromMilliseconds(16),
@@ -295,6 +307,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _disposed = true;
         _runtimePump.Stop();
         _workspace.SceneProjectionChanged -= _onSceneProjectionChanged;
+        _workspace.Selection.Changed -= _onSelectionChanged;
     }
 
     private void PumpRuntime()
@@ -439,6 +452,18 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         set => Set(ref _selectThrough, value);
     }
 
+    /// <summary>
+    /// Marquee membership rule. Contact keeps the native depth-tested "any
+    /// pixel inside the region" behavior; Enclose additionally requires the
+    /// projected selection AABB to sit fully inside the region (Blender
+    /// enclose-style box select).
+    /// </summary>
+    public bool EncloseSelection
+    {
+        get => _encloseSelection;
+        set => Set(ref _encloseSelection, value);
+    }
+
     /// <summary>The normal used by Normal orientation for the current source.</summary>
     public Vector3? NormalOrientationNormal =>
         _normalSource == SceneViewportNormalSource.Vertex
@@ -500,6 +525,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SceneViewportPivotMode.Median,
         SceneViewportPivotMode.Active,
         SceneViewportPivotMode.Individual,
+        SceneViewportPivotMode.Bounds,
         SceneViewportPivotMode.Cursor,
     ];
 
@@ -508,6 +534,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SceneViewportPivotMode.Active => NovaStrings.Get("viewport.pivot.active"),
         SceneViewportPivotMode.Individual =>
             NovaStrings.Get("viewport.pivot.individual"),
+        SceneViewportPivotMode.Bounds => NovaStrings.Get("viewport.pivot.bounds"),
         SceneViewportPivotMode.Cursor => NovaStrings.Get("viewport.pivot.cursor"),
         _ => NovaStrings.Get("viewport.pivot.median"),
     };
@@ -1262,6 +1289,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var primaryPivot = PivotMode is SceneViewportPivotMode.Active
             or SceneViewportPivotMode.Individual;
         var cursorPivot = PivotMode == SceneViewportPivotMode.Cursor;
+        var gizmoCursor = CursorPosition;
+        if (PivotMode == SceneViewportPivotMode.Bounds &&
+            TryGetSelectionBoundsCenter(out var boundsCenter))
+        {
+            // The native cursor-pivot channel is the only explicit pivot the
+            // frozen ABI exposes. Reusing it keeps the drawn gizmo on the same
+            // AABB center as the managed hit test without adding an op.
+            gizmoCursor = boundsCenter;
+            cursorPivot = true;
+        }
         GizmoBasis? gimbal = null;
         if (SceneViewportGizmoPolicy.UsesNormalAxes(Tool, Space) &&
             NormalOrientationNormal is { } surfaceNormal)
@@ -1274,9 +1311,25 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             gimbal = TransformGizmoMath.GimbalBasis(primaryNode);
         }
-        source.SetGizmoCursor(CursorPosition);
+        source.SetGizmoCursor(gizmoCursor);
         source.SetGizmoBasis(gimbal);
         source.SetGizmoState((int)Tool, local, view, primaryPivot, cursorPivot);
+    }
+
+    private bool TryGetSelectionBoundsCenter(out Vector3 center)
+    {
+        center = Vector3.Zero;
+        var nodes = _workspace.Selection.SelectedIds
+            .Select(_workspace.Document.Find)
+            .Where(node => node is not null &&
+                !ReferenceEquals(node, _workspace.Document.Root))
+            .Select(node => node!)
+            .ToArray();
+        if (nodes.Length == 0 ||
+            !SelectionBounds.TryCompute(nodes, out var min, out var max))
+            return false;
+        center = SelectionBounds.Center(min, max);
+        return true;
     }
 
     /// <summary>Read-only camera snapshot for the axis tripod; never writes back.</summary>
@@ -1472,29 +1525,18 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return false;
 
         ExitCameraView();
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        var maxScale = 0.5f;
+        if (!SelectionBounds.TryCompute(nodes, out var min, out var max))
+            return false;
+
+        // For a single selected root, keep its own origin as the focus (the
+        // old behavior); the radius accounts for the real component extents.
         var singleRoot = roots.Count == 1
             ? TransformGizmoMath.WorldTransform(roots[0])
             : default;
-        foreach (var node in nodes)
-        {
-            var world = TransformGizmoMath.WorldTransform(node);
-            min = Vector3.Min(min, world.Position);
-            max = Vector3.Max(max, world.Position);
-            maxScale = Math.Max(maxScale,
-                Math.Max(Math.Abs(world.Scale.X),
-                    Math.Max(Math.Abs(world.Scale.Y), Math.Abs(world.Scale.Z))));
-        }
-
-        // For a single selected root, keep its own origin as the focus (the
-        // old behavior); the radius still accounts for its descendants/scale.
         var center = roots.Count == 1
             ? singleRoot.Position
-            : (min + max) * 0.5f;
-        var extent = (max - min).Length();
-        var radius = Math.Max(0.5f, Math.Max(extent * 0.5f, maxScale * 0.5f));
+            : SelectionBounds.Center(min, max);
+        var radius = SelectionBounds.Radius(min, max);
 
         var camera = TryReadActiveCamera(out var current)
             ? current

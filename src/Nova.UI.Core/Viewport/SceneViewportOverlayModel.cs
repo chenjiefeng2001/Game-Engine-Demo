@@ -28,12 +28,13 @@ public readonly record struct GizmoBasis(
         System.Numerics.Vector3.UnitZ);
 }
 
-/// <summary>Gizmo pivot origin (Blender-style Median / Active / Individual / Cursor).</summary>
+/// <summary>Gizmo pivot origin (Blender-style Median / Active / Individual / Bounds / Cursor).</summary>
 public enum SceneViewportPivotMode
 {
     Median,
     Active,
     Individual,
+    Bounds,
     Cursor,
 }
 

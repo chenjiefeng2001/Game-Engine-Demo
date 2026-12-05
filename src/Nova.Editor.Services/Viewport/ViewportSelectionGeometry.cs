@@ -52,6 +52,31 @@ public readonly record struct ViewportSelectionRegion(
         _ => false,
     };
 
+    /// <summary>
+    /// Enclose rule: the projected screen AABB must sit fully inside the
+    /// gesture. Box regions are exact; circle is convex so checking the four
+    /// corners is sufficient; concave lasso outlines use the same corners plus
+    /// the center as a conservative approximation.
+    /// </summary>
+    public bool ContainsBounds(Vector2 min, Vector2 max)
+    {
+        var corners = new[]
+        {
+            new Vector2(min.X, min.Y),
+            new Vector2(max.X, min.Y),
+            new Vector2(min.X, max.Y),
+            new Vector2(max.X, max.Y),
+        };
+        foreach (var corner in corners)
+        {
+            if (!Contains(corner))
+                return false;
+        }
+        if (Shape == SceneViewportSelectionShape.Lasso)
+            return Contains((min + max) * 0.5f);
+        return true;
+    }
+
     private Vector2 BoundsMin()
     {
         var points = Points;
