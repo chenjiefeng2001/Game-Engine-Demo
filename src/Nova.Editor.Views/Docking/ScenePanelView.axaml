@@ -787,7 +787,7 @@
                                  IsEnabled="{Binding SupportsCameraState}"
                                  AxisClicked="OnAxisTripodClicked"
                                  OrbitDragged="OnAxisTripodOrbitDragged"
-                                 ToolTip.Tip="{loc:Text viewport.axis.tripod}"
+                                 ToolTip.Tip="{loc:Text viewport.axis.tripod.hint}"
                                  AutomationProperties.Name="{loc:Text viewport.axis.tripod}" />
               </Border>
             </nova:NovaGrid>

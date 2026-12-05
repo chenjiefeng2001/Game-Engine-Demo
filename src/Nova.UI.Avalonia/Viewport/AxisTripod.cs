@@ -19,11 +19,14 @@ public sealed class AxisTripodEventArgs(int axis) : EventArgs
 /// <c>ViewportOrbitDrag.Resolve</c> so the tripod shares the native
 /// Alt+LMB orbit sensitivity.
 /// </summary>
-public sealed class AxisTripodOrbitEventArgs(double deltaX, double deltaY) : EventArgs
+public sealed class AxisTripodOrbitEventArgs(double deltaX, double deltaY, bool roll = false) : EventArgs
 {
     public double DeltaX { get; } = deltaX;
 
     public double DeltaY { get; } = deltaY;
+
+    /// <summary>Shift+drag rolls the camera instead of orbiting it.</summary>
+    public bool Roll { get; } = roll;
 }
 
 /// <summary>
@@ -215,8 +218,11 @@ public sealed class AxisTripod : Control
         {
             var delta = point - _lastPoint;
             if (delta.X != 0d || delta.Y != 0d)
+            {
+                var roll = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
                 OrbitDragged?.Invoke(this,
-                    new AxisTripodOrbitEventArgs(delta.X, delta.Y));
+                    new AxisTripodOrbitEventArgs(delta.X, delta.Y, roll));
+            }
         }
 
         _lastPoint = point;

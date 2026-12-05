@@ -409,6 +409,10 @@ public static class TextCatalogFactory
         yield return New("viewport.tool.move", "Move");
         yield return New("viewport.tool.rotate", "Rotate");
         yield return New("viewport.tool.scale", "Scale");
+        yield return New("viewport.command.category", "Viewport");
+        yield return New("viewport.command.toggle-projection", "Toggle Projection");
+        yield return New("viewport.command.cycle-space", "Cycle Gizmo Space");
+        yield return New("viewport.command.toggle-measure", "Toggle Ruler");
         yield return New("viewport.tool.select.tip", "Select (Q)");
         yield return New("viewport.tool.move.tip", "Move (W)");
         yield return New("viewport.tool.rotate.tip", "Rotate (E)");
@@ -466,6 +470,8 @@ public static class TextCatalogFactory
         yield return New("viewport.gizmo.toggle", "Show gizmo");
         yield return New("viewport.gizmo.always", "Gizmo visibility is native-owned in this ABI slice");
         yield return New("viewport.axis.tripod", "Axis tripod");
+        yield return New("viewport.axis.tripod.hint",
+            "Click an axis to snap the view; drag to orbit; Shift+drag to roll");
         yield return New("viewport.grid.toggle", "Show grid");
         yield return New("viewport.grid.plane", "Grid plane");
         yield return New("viewport.overlay.origin", "Origin axes");
@@ -501,6 +507,7 @@ public static class TextCatalogFactory
         yield return New("viewport.axis.z", "Look down Z");
         yield return New("viewport.axis.preview", "Axis view: {0}");
         yield return New("viewport.axis.preview-opposite", "Opposite axis view: {0}");
+        yield return New("viewport.roll.preview", "Roll: {0}");
         yield return New("viewport.overflow", "More");
         yield return New("viewport.overflow.tip", "More viewport options");
         yield return New("viewport.capability.unavailable", "Not exposed by ABI v1.25");

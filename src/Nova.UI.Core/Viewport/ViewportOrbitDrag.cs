@@ -12,6 +12,12 @@ public static class ViewportOrbitDrag
     public const double DegreesPerPixel = 0.3d;
 
     /// <summary>
+    /// Roll is slightly slower than yaw/pitch because it is a secondary
+    /// gesture; horizontal drag only, matching the tripod's Shift+drag hint.
+    /// </summary>
+    public const double RollDegreesPerPixel = 0.3d;
+
+    /// <summary>
     /// Converts a pointer delta in DIPs to camera yaw/pitch deltas in degrees.
     /// Non-finite input is ignored instead of poisoning the camera.
     /// </summary>
@@ -26,4 +32,13 @@ public static class ViewportOrbitDrag
             (float)(deltaX * DegreesPerPixel),
             (float)(-deltaY * DegreesPerPixel));
     }
+
+    /// <summary>
+    /// Converts a horizontal pointer delta to a camera roll delta in degrees.
+    /// Non-finite input is ignored instead of poisoning the camera.
+    /// </summary>
+    public static float ResolveRoll(double deltaX)
+        => double.IsFinite(deltaX)
+            ? (float)(deltaX * RollDegreesPerPixel)
+            : 0f;
 }
