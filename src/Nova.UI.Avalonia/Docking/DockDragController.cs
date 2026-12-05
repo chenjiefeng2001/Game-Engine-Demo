@@ -19,15 +19,10 @@ internal sealed class DockDragController : IDisposable
     private const double TopEdgeBand = 10d;
     private const double EdgeBand = 48d;
 
-    private static readonly IBrush AccentBrush =
-        new SolidColorBrush(Color.FromArgb(230, 62, 140, 220));
-    private static readonly IBrush GhostBackground =
-        new SolidColorBrush(Color.FromArgb(224, 36, 40, 46));
-    private static readonly IBrush DropFill =
-        new SolidColorBrush(Color.FromArgb(56, 62, 140, 220));
-    private static readonly IBrush DropBorder =
-        new SolidColorBrush(Color.FromArgb(220, 62, 140, 220));
-
+    private readonly IBrush _accentBrush;
+    private readonly IBrush _ghostBackground;
+    private readonly IBrush _dropFill;
+    private readonly IBrush _dropBorder;
     private readonly ContentControl _root;
     private readonly DockWorkspaceProjector _projector;
     private PendingDrag? _pending;
@@ -51,6 +46,10 @@ internal sealed class DockDragController : IDisposable
     {
         _root = root ?? throw new ArgumentNullException(nameof(root));
         _projector = projector ?? throw new ArgumentNullException(nameof(projector));
+        _accentBrush = ThemeBrush("Nova.Brush.color.accent", 230, Color.Parse("#3E8CDC"));
+        _ghostBackground = ThemeBrush("Nova.Brush.color.bg.elevated", 224, Color.Parse("#24282E"));
+        _dropFill = ThemeBrush("Nova.Brush.color.accent", 56, Color.Parse("#3E8CDC"));
+        _dropBorder = ThemeBrush("Nova.Brush.color.accent", 220, Color.Parse("#3E8CDC"));
         _root.Focusable = true;
         _root.AddHandler(
             InputElement.PointerPressedEvent,
@@ -678,8 +677,8 @@ internal sealed class DockDragController : IDisposable
         _dropHint = new Border
         {
             Name = "DockDropPreview",
-            Background = DropFill,
-            BorderBrush = DropBorder,
+            Background = _dropFill,
+            BorderBrush = _dropBorder,
             BorderThickness = new Thickness(2),
             IsHitTestVisible = false,
             IsVisible = false,
@@ -688,15 +687,15 @@ internal sealed class DockDragController : IDisposable
         {
             Name = "DockDropInsertion",
             Width = 3,
-            Background = DropBorder,
+            Background = _dropBorder,
             IsHitTestVisible = false,
             IsVisible = false,
         };
         _ghost = new Border
         {
             Name = "DockDragGhost",
-            Background = GhostBackground,
-            BorderBrush = DropBorder,
+            Background = _ghostBackground,
+            BorderBrush = _dropBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(3),
             Padding = new Thickness(10, 4),
@@ -965,6 +964,19 @@ internal sealed class DockDragController : IDisposable
         var dx = first.X - second.X;
         var dy = first.Y - second.Y;
         return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static IBrush ThemeBrush(string key, byte alpha, Color fallback)
+    {
+        if (Application.Current is { } app &&
+            app.TryFindResource(key, out var value) &&
+            value is ISolidColorBrush brush)
+        {
+            var color = brush.Color;
+            return new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
+        }
+
+        return new SolidColorBrush(Color.FromArgb(alpha, fallback.R, fallback.G, fallback.B));
     }
 
     private sealed class PendingDrag(

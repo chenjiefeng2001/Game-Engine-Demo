@@ -19,6 +19,7 @@ public enum NovaIconKind
     Unlock,
     Plus,
     DotsHorizontal,
+    DotsVertical,
     Search,
     Select,
     Move,
@@ -48,8 +49,16 @@ public enum NovaIconKind
     Step,
     Undo,
     Redo,
+    Refresh,
     Warning,
     Error,
+    Mesh,
+    Physics,
+    Collider,
+    Copy,
+    Paste,
+    Tag,
+    Layers,
 }
 
 public static class NovaIconGeometries
@@ -75,6 +84,11 @@ public static class NovaIconGeometries
         "F0 M2.6,7 A1.3,1.3 0 1 0 5.2,7 A1.3,1.3 0 1 0 2.6,7 Z "
         + "M5.7,7 A1.3,1.3 0 1 0 8.3,7 A1.3,1.3 0 1 0 5.7,7 Z "
         + "M8.8,7 A1.3,1.3 0 1 0 11.4,7 A1.3,1.3 0 1 0 8.8,7 Z";
+
+    public const string DotsVertical =
+        "F0 M7,2.6 A1.3,1.3 0 1 0 7,5.2 A1.3,1.3 0 1 0 7,2.6 Z "
+        + "M7,5.7 A1.3,1.3 0 1 0 7,8.3 A1.3,1.3 0 1 0 7,5.7 Z "
+        + "M7,8.8 A1.3,1.3 0 1 0 7,11.4 A1.3,1.3 0 1 0 7,8.8 Z";
     public const string Search =
         "F0 M6,2.2 A3.8,3.8 0 1 0 6,9.8 A3.8,3.8 0 1 0 6,2.2 Z "
         + "M5,5.4 A2.6,2.6 0 1 1 5,8.6 A2.6,2.6 0 1 1 5,5.4 Z "
@@ -186,6 +200,41 @@ public static class NovaIconGeometries
         + "M4.9,5.7 L5.7,4.9 L9.1,8.3 L8.3,9.1 Z "
         + "M8.3,4.9 L9.1,5.7 L5.7,9.1 L4.9,8.3 Z";
 
+    public const string Mesh =
+        "F0 M7,0.8 L13,4.2 L13,9.8 L7,13.2 L1,9.8 L1,4.2 Z "
+        + "M7,2.6 L3,4.9 L3,9.1 L7,11.4 L11,9.1 L11,4.9 Z "
+        + "M6.4,4.6 L7.6,4.6 L7.6,7.4 L10.5,9.2 L9.9,10.2 L7.6,8.9 L7.6,11.4 "
+        + "L6.4,11.4 L6.4,8.9 L4.1,10.2 L3.5,9.2 L6.4,7.4 Z";
+
+    public const string Physics =
+        "F0 M7,1 L12.5,4 L12.5,10 L7,13 L1.5,10 L1.5,4 Z "
+        + "M7,3 L3.5,5 L7,7 L10.5,5 Z "
+        + "M3,6.2 L6,7.9 L6,11 L3,9.3 Z "
+        + "M8,7.9 L11,6.2 L11,9.3 L8,11 Z";
+
+    public const string Collider =
+        "F0 M2,2 L5,2 L5,3 L2,3 Z M7,2 L12,2 L12,3 L7,3 Z "
+        + "M2,5 L3,5 L3,8 L2,8 Z M11,5 L12,5 L12,8 L11,8 Z "
+        + "M2,10 L7,10 L7,11 L2,11 Z M9,10 L12,10 L12,11 L9,11 Z "
+        + "M5,4 L6,4 L6,7 L5,7 Z M8,7 L9,7 L9,9 L8,9 Z";
+
+    public const string Copy =
+        "F0 M4,3 L10,3 L10,11 L4,11 Z M5.2,4.2 L5.2,9.8 L8.8,9.8 L8.8,4.2 Z "
+        + "M2,5 L3.2,5 L3.2,12 L9,12 L9,13 L2,13 Z";
+
+    public const string Paste =
+        "F0 M3,3 L11,3 L11,12 L3,12 Z M4.2,4.2 L4.2,10.8 L9.8,10.8 L9.8,4.2 Z "
+        + "M5,1 L9,1 L9,3 L5,3 Z";
+
+    public const string Tag =
+        "F0 M2,2 L8,2 L12,6 L7,12 L2,7 Z "
+        + "M5,4 A1,1 0 1 0 5,6 A1,1 0 1 0 5,4 Z";
+
+    public const string Layers =
+        "F0 M7,1 L13,4.2 L7,7.4 L1,4.2 Z "
+        + "M1,6.4 L7,9.6 L13,6.4 L13,8.1 L7,11.3 L1,8.1 Z "
+        + "M1,9.9 L7,13.1 L13,9.9 L13,11.6 L7,14.8 L1,11.6 Z";
+
     public const string Undo =
         "M6.2,3.2 L6.2,5.1 C9.4,5.1 11.6,6.9 11.6,9.4 C11.6,10.2 11.4,10.9 11.1,11.5 "
         + "L9.8,10.6 C10,10.2 10.1,9.8 10.1,9.4 C10.1,7.8 8.7,6.7 6.2,6.7 L6.2,8.6 L2.4,5.9 Z";
@@ -193,6 +242,8 @@ public static class NovaIconGeometries
     public const string Redo =
         "M7.8,3.2 L7.8,5.1 C4.6,5.1 2.4,6.9 2.4,9.4 C2.4,10.2 2.6,10.9 2.9,11.5 "
         + "L4.2,10.6 C4,10.2 3.9,9.8 3.9,9.4 C3.9,7.8 5.3,6.7 7.8,6.7 L7.8,8.6 L11.6,5.9 Z";
+
+    public const string Refresh = Redo;
 
     public const string Play = "M3,1.5 L12,7 L3,12.5 Z";
 
@@ -214,6 +265,7 @@ public static class NovaIconGeometries
         NovaIconKind.Unlock => Unlock,
         NovaIconKind.Plus => Plus,
         NovaIconKind.DotsHorizontal => DotsHorizontal,
+        NovaIconKind.DotsVertical => DotsVertical,
         NovaIconKind.Search => Search,
         NovaIconKind.Select => Select,
         NovaIconKind.Move => Move,
@@ -238,11 +290,19 @@ public static class NovaIconGeometries
         NovaIconKind.Close => Close,
         NovaIconKind.Undo => Undo,
         NovaIconKind.Redo => Redo,
+        NovaIconKind.Refresh => Refresh,
         NovaIconKind.Play => Play,
         NovaIconKind.Pause => Pause,
         NovaIconKind.Step => Step,
         NovaIconKind.Warning => Warning,
         NovaIconKind.Error => Error,
+        NovaIconKind.Mesh => Mesh,
+        NovaIconKind.Physics => Physics,
+        NovaIconKind.Collider => Collider,
+        NovaIconKind.Copy => Copy,
+        NovaIconKind.Paste => Paste,
+        NovaIconKind.Tag => Tag,
+        NovaIconKind.Layers => Layers,
         _ => ChevronRight,
     };
 }

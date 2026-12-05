@@ -1,18 +1,21 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Nova.UI.Core.Localization;
 using Nova.UI.Core.Tokens;
 
 namespace Nova.UI.Controls;
 
 /// <summary>
-/// Inline Vector3 editor: one row, three equal axis columns, each an 18 DIP
-/// colored axis label plus a numeric field. Dragging an axis label scrubs the
-/// value (Shift gives 0.1x precision); invalid text is rejected by the field and
-/// marked with the shared invalid border instead of permanent range copy.
+/// Inline Vector3 editor: one row, three equal axis columns. Each colored axis
+/// letter is embedded inside the left border of its number field so the control
+/// shares the same left/right edges as every scalar row. Dragging an axis letter
+/// scrubs the value (Shift gives 0.1x precision); invalid text is rejected by the
+/// field and marked with the shared invalid border instead of range copy.
 /// </summary>
 public class NovaVector3Field : UserControl
 {
@@ -46,6 +49,10 @@ public class NovaVector3Field : UserControl
     public static readonly StyledProperty<string> AxisLabelProperty =
         AvaloniaProperty.Register<NovaVector3Field, string>(nameof(AxisLabel), string.Empty);
 
+    /// <summary>Aggregated validation state propagated to all axis fields.</summary>
+    public static readonly StyledProperty<bool> IsInvalidProperty =
+        AvaloniaProperty.Register<NovaVector3Field, bool>(nameof(IsInvalid));
+
     private static readonly IBrush XBrush = new SolidColorBrush(Color.Parse("#E05252"));
     private static readonly IBrush YBrush = new SolidColorBrush(Color.Parse("#4CAF50"));
     private static readonly IBrush ZBrush = new SolidColorBrush(Color.Parse("#42A5F5"));
@@ -58,6 +65,8 @@ public class NovaVector3Field : UserControl
     private AxisEntry? _scrubAxis;
     private double _scrubStartX;
     private double _scrubStartValue;
+    private double? _scrubValue;
+    private bool _isScrubbing;
 
     public NovaVector3Field()
     {
@@ -100,6 +109,12 @@ public class NovaVector3Field : UserControl
         {
             // Headless hosts without a cursor factory keep the default cursor.
         }
+    }
+
+    public bool IsInvalid
+    {
+        get => GetValue(IsInvalidProperty);
+        set => SetValue(IsInvalidProperty, value);
     }
 
     public double? X
@@ -156,11 +171,23 @@ public class NovaVector3Field : UserControl
         set => SetValue(AxisLabelProperty, value);
     }
 
+    /// <summary>True while a pointer scrub is previewing a value.</summary>
+    public bool IsScrubbing => _isScrubbing;
+
+    /// <summary>The value currently previewed by a scrub; null when idle.</summary>
+    public double? CurrentScrubValue => _scrubValue;
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
 
-        if (change.Property == IsZVisibleProperty)
+        if (change.Property == IsInvalidProperty)
+        {
+            _xAxis.Field.IsInvalid = IsInvalid;
+            _yAxis.Field.IsInvalid = IsInvalid;
+            _zAxis.Field.IsInvalid = IsInvalid;
+        }
+        else if (change.Property == IsZVisibleProperty)
         {
             _zAxis.Cell.IsVisible = IsZVisible;
             _zColumn.Width = IsZVisible
@@ -185,17 +212,6 @@ public class NovaVector3Field : UserControl
         Grid host)
     {
         var cell = new Grid();
-        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var label = new TextBlock
-        {
-            Text = axis,
-            Foreground = brush,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
 
         var field = new NovaNumberField
         {
@@ -204,8 +220,12 @@ public class NovaVector3Field : UserControl
             Maximum = Maximum,
             Step = Step,
             Format = Format,
+            CommitOnLostFocus = false,
             MinWidth = 0,
-            Padding = new Thickness(4, 2),
+            // The axis letter is painted inside the field's left border. Keeping
+            // the gutter inside the input means three vector fields start and end
+            // on exactly the same vertical lines as every scalar row.
+            Padding = new Thickness(18, 0, 4, 0),
         };
         field.Bind(
             NovaNumberField.ValueProperty,
@@ -223,16 +243,35 @@ public class NovaVector3Field : UserControl
             NovaNumberField.FormatProperty,
             new Binding(nameof(Format)) { Source = this });
 
+        var label = new TextBlock
+        {
+            Text = axis,
+            Foreground = brush,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(6, 0, 0, 0),
+            Width = 12,
+            Background = Brushes.Transparent,
+            Focusable = true,
+        };
+
         var entry = new AxisEntry(cell, label, field, property);
         label.PointerPressed += (_, e) => BeginScrub(entry, e);
         label.PointerMoved += (_, e) => ContinueScrub(e);
         label.PointerReleased += (_, e) => EndScrub(e);
-        label.PointerCaptureLost += (_, _) => _scrubAxis = null;
+        label.PointerCaptureLost += (_, _) => CancelScrub();
+        label.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _scrubAxis is not null)
+            {
+                CancelScrub();
+                e.Handled = true;
+            }
+        };
 
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(field, 1);
-        cell.Children.Add(label);
         cell.Children.Add(field);
+        cell.Children.Add(label);
 
         Grid.SetColumn(cell, column);
         host.Children.Add(cell);
@@ -269,6 +308,9 @@ public class NovaVector3Field : UserControl
         _scrubAxis = axis;
         _scrubStartX = e.GetPosition(this).X;
         _scrubStartValue = GetValue(axis.Property) ?? 0d;
+        _scrubValue = _scrubStartValue;
+        _isScrubbing = true;
+        axis.Label.Focus();
         e.Pointer.Capture((IInputElement?)e.Source);
         e.Handled = true;
     }
@@ -288,24 +330,49 @@ public class NovaVector3Field : UserControl
             Minimum,
             Maximum);
 
-        SetCurrentValue(axis.Property, (double?)value);
+        // Preview only: the visual edit text changes, but the binding and the
+        // model stay put until the pointer is released.
+        _scrubValue = value;
+        axis.Field.SetPreview(value);
         e.Handled = true;
     }
 
     private void EndScrub(PointerReleasedEventArgs e)
     {
-        if (_scrubAxis is not null)
+        if (_scrubAxis is { } axis)
         {
+            var value = _scrubValue ?? _scrubStartValue;
             _scrubAxis = null;
+            _isScrubbing = false;
+            _scrubValue = null;
+            SetCurrentValue(axis.Property, (double?)value);
             e.Pointer.Capture(null);
             e.Handled = true;
         }
     }
 
+    /// <summary>
+    /// Cancels a scrub without writing the model, restoring the axis field's
+    /// visible value from the current binding (used by Escape and capture loss).
+    /// </summary>
+    private void CancelScrub()
+    {
+        if (_scrubAxis is not { } axis)
+            return;
+
+        axis.Field.SetPreview(GetValue(axis.Property));
+        _scrubAxis = null;
+        _isScrubbing = false;
+        _scrubValue = null;
+    }
+
     private void ApplyRangeToolTips()
     {
         var range = Minimum.HasValue || Maximum.HasValue
-            ? $"range {FormatBound(Minimum)} .. {FormatBound(Maximum)}"
+            ? NovaStrings.Format(
+                "inspector.range.tip",
+                FormatBound(Minimum),
+                FormatBound(Maximum))
             : null;
 
         Apply(_xAxis, "X", range);
@@ -318,6 +385,13 @@ public class NovaVector3Field : UserControl
                 ? name
                 : $"{AxisLabel} {name}";
             ToolTip.SetTip(axis.Field, tooltip is null ? label : $"{label} ({tooltip})");
+
+            // Each axis field is a separate editor; give it an explicit name and
+            // a stable, non-translated id so screen readers can tell them apart.
+            AutomationProperties.SetName(axis.Field, label);
+            AutomationProperties.SetAutomationId(
+                axis.Field,
+                "nova.vector3." + name.ToLowerInvariant());
         }
 
         static string FormatBound(double? value)
