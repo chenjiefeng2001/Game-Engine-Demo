@@ -29,6 +29,9 @@ namespace Engine {
 		virtual IRenderContext* GetContext() override { return m_Context.get(); }
 		/// UI-DPI-1: 由 content-scale 回调缓存的当前缩放，供 InitUI 推初值。
 		virtual float GetContentScale() const override { return m_ContentScale; }
+		/// 切换全屏；进入时记录窗口化位置/尺寸，退出时恢复。
+		virtual void SetFullscreen(bool fullscreen) override;
+		virtual bool IsFullscreen() const override { return m_Fullscreen; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) override
 		{
 			m_EventCallback = callback;
@@ -58,5 +61,12 @@ namespace Engine {
 		bool m_IsResizing = false;
 		// ── UI-DPI-1：当前显示器内容缩放（1.0 = 96 DPI） ──
 		float m_ContentScale = 1.0f;
+
+		// ── 全屏状态与窗口化恢复矩形 ──
+		bool m_Fullscreen = false;
+		int  m_WindowedX = 0;
+		int  m_WindowedY = 0;
+		int  m_WindowedWidth = 800;
+		int  m_WindowedHeight = 600;
 	};
 }

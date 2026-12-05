@@ -83,6 +83,21 @@ namespace RHI {
         const GPUMemoryConfig& config = GPUMemoryConfig{});
 
     /**
+     * @brief 创建绑定原生 GPU 句柄的 GPU 显存分配器
+     *
+     * 供已经持有 D3D12 设备的调用方使用。D3D12MA 后端必须提供 nativeDevice，
+     * nativeAdapter 可为空（将自动从 device 反查）。若请求 D3D12MA 但平台不支持
+     * 或没有可用设备，返回 nullptr 并记录错误，绝不静默回退到软件实现。
+     *
+     * 对 Fallback / VMA 后端，此重载委托给上面的 2 参数重载。
+     */
+    GPUMemoryAllocatorPtr CreateGPUMemoryAllocator(
+        AllocatorBackend backend,
+        const GPUMemoryConfig& config,
+        void* nativeDevice,
+        void* nativeAdapter);
+
+    /**
      * @brief 查询指定后端在当前平台是否可用
      * @param backend 后端类型
      * @return true 表示该后端已编译并可在当前运行时使用

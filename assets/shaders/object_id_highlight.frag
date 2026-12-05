@@ -1,6 +1,6 @@
 #version 460 core
 
-#define MAX_SELECTION_IDS 16
+#define MAX_SELECTION_IDS 64
 
 uniform highp isampler2D u_PickIds;
 uniform int u_HoverId;

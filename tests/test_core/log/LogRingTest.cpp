@@ -381,7 +381,7 @@ TEST(LogRingTest, ReusedSlotUnusedSpaceIsZeroed) {
     }
 }
 
-TEST(LogRingTest, NewlinesAreNormalized) {
+TEST(LogRingTest, NewlinesAreTrimmedButPreserved) {
     LogRing ring;
     ring.Push(2, 0, "", "", "line1\r\nline2\r\n");
     ring.Push(2, 0, "", "", "\r\n\r\n");
@@ -399,15 +399,28 @@ TEST(LogRingTest, NewlinesAreNormalized) {
     }
 
     ASSERT_EQ(all.size(), 3u);
-    EXPECT_EQ(std::string(all[0].message, all[0].messageLength), "line1  line2");
+    EXPECT_EQ(std::string(all[0].message, all[0].messageLength),
+              "line1\r\nline2");
     EXPECT_EQ(all[0].flags, 0);
     EXPECT_EQ(all[1].messageLength, 0u);
     EXPECT_EQ(all[1].flags, 0);
     EXPECT_EQ(std::string(all[2].message, all[2].messageLength), "no-newline");
 }
 
-TEST(LogRingTest, LevelIsClampedToCritical) {
+TEST(LogRingTest, V131MetadataRoundTrips) {
     LogRing ring;
+    ring.Push(2, 0, "c", "file.cpp:7", "message",
+              42, 9001, 12345, "frame one\nframe two");
+    const EngineLogRecord rec = PollOne(ring, 0);
+
+    EXPECT_EQ(rec.frameId, 42u);
+    EXPECT_EQ(rec.threadId, 9001u);
+    EXPECT_EQ(rec.contextId, 12345u);
+    EXPECT_EQ(std::string(rec.stack, rec.stackLength), "frame one\nframe two");
+    EXPECT_EQ(rec.reserved, 0u);
+}
+
+TEST(LogRingTest, LevelIsClampedToCritical) {    LogRing ring;
     ring.Push(200, 0, "c", "", "m");
     EXPECT_EQ(PollOne(ring, 0).level, 5);
 }
@@ -544,6 +557,40 @@ TEST_F(LogRingIntegrationTest, MacroLogCapturesSourceLocation) {
     const std::string source(rec->source, rec->sourceLength);
     EXPECT_NE(source.find("LogRingTest.cpp"), std::string::npos);
     EXPECT_NE(source.find(':'), std::string::npos);
+}
+
+TEST_F(LogRingIntegrationTest, MacroCarriesFrameContextAndStack) {
+    Engine::Log::SetFrameId(4242);
+    Engine::Log::SetContextId(77);
+    ENGINE_LOG_WARN("T6BMeta", "meta-marker-31");
+    ASSERT_TRUE(WaitForMessageContaining(s_Ring, "meta-marker-31"));
+
+    const auto rec = FindMessageContaining(s_Ring, "meta-marker-31");
+    ASSERT_TRUE(rec.has_value());
+    EXPECT_EQ(rec->frameId, 4242u);
+    EXPECT_EQ(rec->contextId, 77u);
+    EXPECT_NE(rec->threadId, 0u);
+    EXPECT_GT(rec->stackLength, 0u);
+
+    Engine::Log::SetFrameId(0);
+    Engine::Log::SetContextId(0);
+}
+
+TEST_F(LogRingIntegrationTest, InfoCarriesFrameAndContextWithoutStack) {
+    Engine::Log::SetFrameId(123);
+    Engine::Log::SetContextId(4);
+    Engine::Log::Info("info-meta-33");
+    ASSERT_TRUE(WaitForMessageContaining(s_Ring, "info-meta-33"));
+
+    const auto rec = FindMessageContaining(s_Ring, "info-meta-33");
+    ASSERT_TRUE(rec.has_value());
+    EXPECT_EQ(rec->frameId, 123u);
+    EXPECT_EQ(rec->contextId, 4u);
+    EXPECT_EQ(rec->stackLength, 0u);
+    EXPECT_EQ(rec->sourceLength, 0u);
+
+    Engine::Log::SetFrameId(0);
+    Engine::Log::SetContextId(0);
 }
 
 TEST_F(LogRingIntegrationTest, CategoryLoggerInheritsRingSinkExactlyOnce) {

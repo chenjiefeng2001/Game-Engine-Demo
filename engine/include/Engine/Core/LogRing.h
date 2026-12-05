@@ -27,13 +27,15 @@ inline constexpr size_t kLogRingCapacity  = 4096;
 inline constexpr size_t kLogCategoryBytes = 64;
 inline constexpr size_t kLogSourceBytes   = 256;
 inline constexpr size_t kLogMessageBytes  = 2048;
+inline constexpr size_t kLogStackBytes    = 4096;
 inline constexpr size_t kLogPollBatch     = 32;
 
 inline constexpr uint8_t kLogFlagCategoryTruncated = 0x01;
 inline constexpr uint8_t kLogFlagSourceTruncated   = 0x02;
 inline constexpr uint8_t kLogFlagMessageTruncated  = 0x04;
+inline constexpr uint8_t kLogFlagStackTruncated    = 0x08;
 
-/** 内部记录布局；字段偏移与 EngineLogRecordV1 冻结契约一致。 */
+/** 内部记录布局；字段偏移与 EngineLogRecordV1/V2 冻结契约一致。 */
 struct EngineLogRecord {
     uint64_t sequence{0};
     int64_t  timestampUtcUs{0};
@@ -45,10 +47,17 @@ struct EngineLogRecord {
     char     category[kLogCategoryBytes]{};
     char     source[kLogSourceBytes]{};
     char     message[kLogMessageBytes]{};
+    // v1.31 additive metadata (V1 is the 2392-byte prefix of this record).
+    uint64_t frameId{0};
+    uint64_t threadId{0};
+    uint64_t contextId{0};
+    uint32_t stackLength{0};
+    uint32_t reserved{0};
+    char     stack[kLogStackBytes]{};
 };
 
-static_assert(sizeof(EngineLogRecord) == 2392,
-              "EngineLogRecord layout is frozen by T-6-B A-10");
+static_assert(sizeof(EngineLogRecord) == 6520,
+              "EngineLogRecord layout is frozen by T-6-B A-10 / v1.31");
 static_assert(alignof(EngineLogRecord) == 8,
               "EngineLogRecord must use natural 8-byte alignment");
 static_assert(offsetof(EngineLogRecord, sequence) == 0, "frozen offset");
@@ -61,6 +70,12 @@ static_assert(offsetof(EngineLogRecord, messageLength) == 22, "frozen offset");
 static_assert(offsetof(EngineLogRecord, category) == 24, "frozen offset");
 static_assert(offsetof(EngineLogRecord, source) == 88, "frozen offset");
 static_assert(offsetof(EngineLogRecord, message) == 344, "frozen offset");
+static_assert(offsetof(EngineLogRecord, frameId) == 2392, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecord, threadId) == 2400, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecord, contextId) == 2408, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecord, stackLength) == 2416, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecord, reserved) == 2420, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecord, stack) == 2424, "frozen v1.31 offset");
 
 class LogRing {
 public:
@@ -80,11 +95,15 @@ public:
      * @brief 追加一条记录（多生产者安全）
      * @param level 0..5（Trace..Critical），超界钳制到 5
      * @param timestampUtcUs 源端 Unix epoch UTC 微秒
-     * @param message 已格式化 payload；尾部 CR/LF 去除、内部 CR/LF 转空格
+     * @param message 已格式化 payload；去除尾部 CR/LF，内部换行保留
      */
     void Push(uint8_t level, int64_t timestampUtcUs,
               std::string_view category, std::string_view source,
-              std::string_view message);
+              std::string_view message,
+              uint64_t frameId = 0,
+              uint64_t threadId = 0,
+              uint64_t contextId = 0,
+              std::string_view stack = {});
 
     /**
      * @brief 读取 sequence > afterSequence 的记录

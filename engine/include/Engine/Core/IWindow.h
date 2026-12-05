@@ -51,6 +51,10 @@ namespace Engine {
 		/// @brief 当前显示器的内容缩放（1.0 = 96 DPI，1.5 = 150%）
 		/// @note UI-DPI-1：UI 初始 scale 必须从窗口取，不得用后端默认值。
 		virtual float GetContentScale() const { return 1.0f; }
+		/// @brief 切换全屏；不支持的后端可以保持默认 no-op。
+		virtual void SetFullscreen(bool fullscreen) { (void)fullscreen; }
+		/// @brief 当前是否处于全屏。
+		virtual bool IsFullscreen() const { return false; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) = 0;
 		virtual void* GetNativeHandle() const = 0;
 	};

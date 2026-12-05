@@ -40,8 +40,10 @@
  */
 
 #include "Engine/Types.h"
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <spdlog/spdlog.h>
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/common.h>
@@ -82,35 +84,41 @@ public:
                      Level fileLevel    = Level::Debug);
     static void Shutdown();
 
-    // ── 全局日志（直接调用，不捕获 source_loc） ──
+    // ── 全局日志（保持既有调用点；source_loc 为空以维持旧语义） ──
     template<typename... Args>
     static void Trace(fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->trace(fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::trace, std::source_location{}, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void Debug(fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->debug(fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::debug, std::source_location{}, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void Info(fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->info(fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::info, std::source_location{}, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void Warn(fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->warn(fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::warn, std::source_location{}, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void Error(fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->error(fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::err, std::source_location{}, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void Critical(fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->critical(fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::critical, std::source_location{}, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     // ── 带 source_loc 的日志（由宏调用） ──
@@ -118,49 +126,43 @@ public:
     template<typename... Args>
     static void TraceLoc(const std::source_location& loc,
                          fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->log(spdlog::source_loc{
-            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-            spdlog::level::trace, fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::trace, loc, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void DebugLoc(const std::source_location& loc,
                          fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->log(spdlog::source_loc{
-            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-            spdlog::level::debug, fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::debug, loc, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void InfoLoc(const std::source_location& loc,
                         fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->log(spdlog::source_loc{
-            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-            spdlog::level::info, fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::info, loc, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void WarnLoc(const std::source_location& loc,
                         fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->log(spdlog::source_loc{
-            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-            spdlog::level::warn, fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::warn, loc, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void ErrorLoc(const std::source_location& loc,
                          fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->log(spdlog::source_loc{
-            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-            spdlog::level::err, fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::err, loc, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     template<typename... Args>
     static void CriticalLoc(const std::source_location& loc,
                             fmt::format_string<Args...> fmtStr, Args&&... args) {
-        GetDefaultLogger()->log(spdlog::source_loc{
-            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-            spdlog::level::critical, fmtStr, std::forward<Args>(args)...);
+        LogToCategory("Engine", spdlog::level::critical, loc, fmtStr,
+                      std::forward<Args>(args)...);
     }
 
     // ── 子系统 Logger（带 source_loc） ──
@@ -170,12 +172,23 @@ public:
                               spdlog::level::level_enum level,
                               const std::source_location& loc,
                               fmt::format_string<Args...> fmtStr, Args&&... args) {
+        // Preserve the old Log::Info/Debug-callers behavior: a global-engine
+        // log before explicit Init brings the default logger up.
+        if (!s_DefaultLogger && category == "Engine")
+            GetDefaultLogger();
+
         auto logger = Get(category);
-        if (logger) {
-            logger->log(spdlog::source_loc{
-                loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
-                level, fmtStr, std::forward<Args>(args)...);
-        }
+        if (!logger || !logger->should_log(level))
+            return;
+
+        // Format once: the ring gets the exact same payload as every spdlog
+        // sink, and the asynchronous sink later consumes the echo token instead
+        // of pushing a second ring record.
+        auto text = fmt::format(fmtStr, std::forward<Args>(args)...);
+        EmitStructured(category, level, loc, text);
+        logger->log(spdlog::source_loc{
+            loc.file_name(), static_cast<int>(loc.line()), loc.function_name()},
+            level, "{}", text);
     }
 
     // ── 按子系统获取独立 Logger ──
@@ -237,12 +250,43 @@ public:
      */
     static std::shared_ptr<LogRing> GetLogRing();
 
+    // ── Structured context (v1.31 additive metadata) ──
+    //
+    // Frame/context are process-wide because most engine loggers are async and
+    // the sink runs on a worker thread. The caller that owns the frame sets
+    // both before pumping; the ring records the current values.
+    static void SetFrameId(uint64_t frameId);
+    static uint64_t GetFrameId();
+    static void SetContextId(uint64_t contextId);
+    static uint64_t GetContextId();
+    static void SetStackCaptureEnabled(bool enabled);
+    static bool IsStackCaptureEnabled();
+
 private:
     static bool s_Initialized;
     static std::shared_ptr<spdlog::logger> s_DefaultLogger;
     static std::shared_ptr<MemoryHistorySink> s_MemorySink;
     static std::shared_ptr<LogRing> s_LogRing;
     static std::shared_ptr<LogRingSink> s_LogRingSink;
+
+    friend class LogRingSink;
+
+    /// Caller-side path: pushes the exact formatted payload plus frame/context
+    /// and (for warning/error) a real caller stack, then leaves an echo token
+    /// for the spdlog sink so the same message is not pushed twice.
+    static void EmitStructured(std::string_view category,
+                               spdlog::level::level_enum level,
+                               const std::source_location& loc,
+                               std::string_view message);
+
+    /// Async-sink fallback for direct logger->info() calls that do not pass
+    /// through LogToCategory. It consumes a matching caller echo if one exists.
+    static void EmitSinkFallback(std::string_view category,
+                                 uint8_t level,
+                                 std::string_view source,
+                                 std::string_view message,
+                                 int64_t timestampUtcUs,
+                                 uint64_t threadId);
 };
 
 // ============================================================
@@ -257,37 +301,55 @@ public:
     template<typename... Args>
     void Trace(fmt::format_string<Args...> fmt, Args&&... args) {
         EnsureLogger();
-        if (m_Logger) m_Logger->trace(fmt, std::forward<Args>(args)...);
+        if (m_Logger) {
+            Log::LogToCategory(m_Name, spdlog::level::trace, std::source_location{},
+                               fmt, std::forward<Args>(args)...);
+        }
     }
 
     template<typename... Args>
     void Debug(fmt::format_string<Args...> fmt, Args&&... args) {
         EnsureLogger();
-        if (m_Logger) m_Logger->debug(fmt, std::forward<Args>(args)...);
+        if (m_Logger) {
+            Log::LogToCategory(m_Name, spdlog::level::debug, std::source_location{},
+                               fmt, std::forward<Args>(args)...);
+        }
     }
 
     template<typename... Args>
     void Info(fmt::format_string<Args...> fmt, Args&&... args) {
         EnsureLogger();
-        if (m_Logger) m_Logger->info(fmt, std::forward<Args>(args)...);
+        if (m_Logger) {
+            Log::LogToCategory(m_Name, spdlog::level::info, std::source_location{},
+                               fmt, std::forward<Args>(args)...);
+        }
     }
 
     template<typename... Args>
     void Warn(fmt::format_string<Args...> fmt, Args&&... args) {
         EnsureLogger();
-        if (m_Logger) m_Logger->warn(fmt, std::forward<Args>(args)...);
+        if (m_Logger) {
+            Log::LogToCategory(m_Name, spdlog::level::warn, std::source_location{},
+                               fmt, std::forward<Args>(args)...);
+        }
     }
 
     template<typename... Args>
     void Error(fmt::format_string<Args...> fmt, Args&&... args) {
         EnsureLogger();
-        if (m_Logger) m_Logger->error(fmt, std::forward<Args>(args)...);
+        if (m_Logger) {
+            Log::LogToCategory(m_Name, spdlog::level::err, std::source_location{},
+                               fmt, std::forward<Args>(args)...);
+        }
     }
 
     template<typename... Args>
     void Critical(fmt::format_string<Args...> fmt, Args&&... args) {
         EnsureLogger();
-        if (m_Logger) m_Logger->critical(fmt, std::forward<Args>(args)...);
+        if (m_Logger) {
+            Log::LogToCategory(m_Name, spdlog::level::critical, std::source_location{},
+                               fmt, std::forward<Args>(args)...);
+        }
     }
 
     void SetLevel(Log::Level level) {
@@ -329,54 +391,36 @@ private:
 
 #define ENGINE_LOG_TRACE(category, ...) \
     do { \
-        if (auto _l_ = ::Engine::Log::Get(category)) { \
-            auto _loc_ = std::source_location::current(); \
-            _l_->log(spdlog::source_loc{_loc_.file_name(), static_cast<int>(_loc_.line()), _loc_.function_name()}, \
-                     spdlog::level::trace, __VA_ARGS__); \
-        } \
+        auto _loc_ = std::source_location::current(); \
+        ::Engine::Log::LogToCategory(category, spdlog::level::trace, _loc_, __VA_ARGS__); \
     } while (0)
 
 #define ENGINE_LOG_DEBUG(category, ...) \
     do { \
-        if (auto _l_ = ::Engine::Log::Get(category)) { \
-            auto _loc_ = std::source_location::current(); \
-            _l_->log(spdlog::source_loc{_loc_.file_name(), static_cast<int>(_loc_.line()), _loc_.function_name()}, \
-                     spdlog::level::debug, __VA_ARGS__); \
-        } \
+        auto _loc_ = std::source_location::current(); \
+        ::Engine::Log::LogToCategory(category, spdlog::level::debug, _loc_, __VA_ARGS__); \
     } while (0)
 
 #define ENGINE_LOG_INFO(category, ...) \
     do { \
-        if (auto _l_ = ::Engine::Log::Get(category)) { \
-            auto _loc_ = std::source_location::current(); \
-            _l_->log(spdlog::source_loc{_loc_.file_name(), static_cast<int>(_loc_.line()), _loc_.function_name()}, \
-                     spdlog::level::info, __VA_ARGS__); \
-        } \
+        auto _loc_ = std::source_location::current(); \
+        ::Engine::Log::LogToCategory(category, spdlog::level::info, _loc_, __VA_ARGS__); \
     } while (0)
 
 #define ENGINE_LOG_WARN(category, ...) \
     do { \
-        if (auto _l_ = ::Engine::Log::Get(category)) { \
-            auto _loc_ = std::source_location::current(); \
-            _l_->log(spdlog::source_loc{_loc_.file_name(), static_cast<int>(_loc_.line()), _loc_.function_name()}, \
-                     spdlog::level::warn, __VA_ARGS__); \
-        } \
+        auto _loc_ = std::source_location::current(); \
+        ::Engine::Log::LogToCategory(category, spdlog::level::warn, _loc_, __VA_ARGS__); \
     } while (0)
 
 #define ENGINE_LOG_ERROR(category, ...) \
     do { \
-        if (auto _l_ = ::Engine::Log::Get(category)) { \
-            auto _loc_ = std::source_location::current(); \
-            _l_->log(spdlog::source_loc{_loc_.file_name(), static_cast<int>(_loc_.line()), _loc_.function_name()}, \
-                     spdlog::level::err, __VA_ARGS__); \
-        } \
+        auto _loc_ = std::source_location::current(); \
+        ::Engine::Log::LogToCategory(category, spdlog::level::err, _loc_, __VA_ARGS__); \
     } while (0)
 
 #define ENGINE_LOG_CRITICAL(category, ...) \
     do { \
-        if (auto _l_ = ::Engine::Log::Get(category)) { \
-            auto _loc_ = std::source_location::current(); \
-            _l_->log(spdlog::source_loc{_loc_.file_name(), static_cast<int>(_loc_.line()), _loc_.function_name()}, \
-                     spdlog::level::critical, __VA_ARGS__); \
-        } \
+        auto _loc_ = std::source_location::current(); \
+        ::Engine::Log::LogToCategory(category, spdlog::level::critical, _loc_, __VA_ARGS__); \
     } while (0)

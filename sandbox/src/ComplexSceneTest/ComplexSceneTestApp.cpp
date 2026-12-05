@@ -658,7 +658,7 @@ void ComplexSceneTestApp::Run() {
     // 计数器此时已包含 3D / 粒子 / 贴花 与 HUD 的全部批次提交
     // （OpenGLPrimitiveBatch 把每次 DrawElements 记到所属 IRenderContext）。
     uint32 drawCalls = ctx ? ctx->GetAndResetDrawCallCount() : 0;
-    m_PerfWindow.FeedStats(dt * 1000.0f, drawCalls, (uint32)m_AllObjects.size(),
+    m_PerfWindow.FeedStats(dt * 1000.0f, drawCalls, 0,
                            0, 0, 0);
 
     // ── HUD 数据更新 ──

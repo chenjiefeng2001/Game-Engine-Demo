@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <string>
+#include <thread>
 
 namespace Engine {
 namespace {
@@ -62,20 +64,20 @@ LogRing::LogRing(size_t capacity)
 
 void LogRing::Push(uint8_t level, int64_t timestampUtcUs,
                    std::string_view category, std::string_view source,
-                   std::string_view message) {
-    std::string normalized;
-    if (message.find_first_of("\r\n") != std::string_view::npos) {
-        normalized.assign(message);
-        while (!normalized.empty() &&
-               (normalized.back() == '\r' || normalized.back() == '\n')) {
-            normalized.pop_back();
+                   std::string_view message,
+                   uint64_t frameId,
+                   uint64_t threadId,
+                   uint64_t contextId,
+                   std::string_view stack) {
+    // Trim trailing CR/LF so a sink that already formatted a line does not add
+    // an empty tail. Internal newlines are preserved: the console uses the
+    // first line for the row and shows the full multi-line body in Details.
+    if (!message.empty()
+        && (message.back() == '\r' || message.back() == '\n')) {
+        while (!message.empty()
+               && (message.back() == '\r' || message.back() == '\n')) {
+            message.remove_suffix(1);
         }
-        for (char& c : normalized) {
-            if (c == '\r' || c == '\n') {
-                c = ' ';
-            }
-        }
-        message = normalized;
     }
 
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -92,6 +94,15 @@ void LogRing::Push(uint8_t level, int64_t timestampUtcUs,
                                  rec.flags, kLogFlagSourceTruncated);
     rec.messageLength = CopyField(rec.message, kLogMessageBytes, message,
                                   rec.flags, kLogFlagMessageTruncated);
+    rec.frameId = frameId;
+    rec.threadId = threadId != 0
+        ? threadId
+        : static_cast<uint64_t>(std::hash<std::thread::id>{}(
+              std::this_thread::get_id()));
+    rec.contextId = contextId;
+    rec.stackLength = CopyField(rec.stack, kLogStackBytes, stack,
+                                rec.flags, kLogFlagStackTruncated);
+    rec.reserved = 0;
 
     m_WriteIndex = (m_WriteIndex + 1) % m_Capacity;
     if (m_Count < m_Capacity) {

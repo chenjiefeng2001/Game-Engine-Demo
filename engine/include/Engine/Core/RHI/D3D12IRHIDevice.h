@@ -6,10 +6,10 @@
  *
  * 设计要点：
  *   - D3D12MA (D3D12 Memory Allocator) 管理所有显存分配
- *   - 根签名 (Root Signature) 由 PSOCache 自动推导
- *   - 描述符堆 (Descriptor Heap) 按 Bindless 模式组织
- *   - 支持 Enhanced Barriers (D3D12 Enhanced Barriers) 自动转换
- *   - 支持 GPU-Based Validation (GBV) 调试
+ *   - 固定图形/计算根签名，着色器字节码由 D3D12ShaderRegistry 按 StringID 解析
+ *   - Shader-visible CBV/SRV/UAV 堆按帧分片，RTV/DSV 使用 CPU 堆空闲表
+ *   - 基础 Transition/UAV/Aliasing 屏障；不做 Enhanced Barriers 自动推导
+ *   - 设备移除检测（IsDeviceLost / GetDeviceRemovedReason），不做自动重建
  */
 
 #include "Engine/Core/RHI/IRHIDevice.h"
@@ -50,13 +50,32 @@ namespace RHI {
         const char* GetDeviceName() const override;
 
         bool Initialize(void* windowHandle, uint32_t width, uint32_t height);
-        /** 获取全局根签名（D3D12CommandList::Begin 需要绑定） */
+
+        /** 获取全局图形根签名（命令列表录制时绑定）。 */
         ID3D12RootSignature* GetGlobalRootSignature() const;
+
+        /** 获取计算根签名；未初始化时可能为 nullptr。 */
+        ID3D12RootSignature* GetComputeRootSignature() const;
+
+        /** 设备是否已被移除/重置。检测到后在 WaitIdle/Present 中快速失败。 */
+        bool IsDeviceLost() const noexcept;
+
+        /** 设备移除原因（仅 IsDeviceLost() 为真时有意义）。 */
+        const char* GetDeviceLostReason() const noexcept;
+
+        /** D3D12 在支持时间戳查询时返回 true。 */
+        bool SupportsGpuTimestamps() const override;
 
     private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         friend class D3D12SwapChain;
+        friend class D3D12CommandList;
+
+        D3D12_CPU_DESCRIPTOR_HANDLE GetTextureRtv(IRHITexture* texture);
+        D3D12_CPU_DESCRIPTOR_HANDLE GetTextureDsv(IRHITexture* texture);
+        void TransitionTexture(IRHITexture* texture, D3D12_RESOURCE_STATES state,
+                               ID3D12GraphicsCommandList* list);
     };
 
     // ══════════════════════════════════════════════════════
@@ -69,7 +88,10 @@ namespace RHI {
 
         void Begin() override;
         void End() override;
+        void Submit() override;
         void Reset() override;
+        void BeginRendering(const RenderTargetDesc& desc) override;
+        void EndRendering() override;
         void SetPipelineState(IRHIPipelineState* pso) override;
         void SetVertexBuffer(uint32 slot, IRHIBuffer* buf, uint32 stride, uint32 off) override;
         void SetIndexBuffer(IRHIBuffer* buf, uint32 off) override;
@@ -84,6 +106,12 @@ namespace RHI {
         void SetShaderResource(uint32 set, uint32 binding, IRHITexture* texture) override;
         void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override;
         void SetUnorderedAccess(uint32 slot, IRHIBuffer* buffer) override;
+        void SetComputeFloat(const char* name, float value) override;
+        void SetComputeVec3(const char* name, float x, float y, float z) override;
+        void SetComputeInt(const char* name, int32_t value) override;
+        uint32_t WriteTimestamp() override;
+        bool ResolveTimestampSpan(uint32 beginIdx, uint32 endIdx, double& outMs) override;
+        void ResetTimestamps() override;
         CommandListType GetType() const noexcept override;
         ID3D12GraphicsCommandList* GetNativeCommandList();
 
@@ -91,6 +119,9 @@ namespace RHI {
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         friend class D3D12Device;
+        friend class D3D12Queue;
+
+        uint32_t AllocateComputeUniform(const char* name, uint32_t count);
     };
 
     class D3D12Buffer final : public IRHIBuffer {
@@ -102,6 +133,7 @@ namespace RHI {
         void* GetNativeResource() const;
         ID3D12Resource* GetD3D12Resource() const;
         uint64_t GetGPUAddress() const;
+        void* GetMappedPtr() const noexcept override;
     private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
@@ -120,6 +152,8 @@ namespace RHI {
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         friend class D3D12Device;
+        friend class D3D12CommandList;
+        friend class D3D12SwapChain;
     };
 
     class D3D12PipelineState final : public IRHIPipelineState {

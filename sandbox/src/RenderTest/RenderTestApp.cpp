@@ -485,7 +485,13 @@ void RenderTestApp::Run() {
             uint32 dc = ctx->GetAndResetDrawCallCount();
             uint32 vc = ctx->GetAndResetVertexCount();
             uint32 tc = ctx->GetAndResetTriangleCount();
-            m_PerfWindow.FeedStats(dt*1000, dc, (uint32)m_SceneObjects.size(), 0, 0, 0);
+            const auto physicsStats = m_PhysicsWorld
+                ? m_PhysicsWorld->GetStats()
+                : IPhysicsWorld3D::Stats{};
+            m_PerfWindow.FeedStats(
+                dt * 1000, dc,
+                (uint32)(std::max)(0, physicsStats.activeBodyCount),
+                (uint32)(std::max)(0, physicsStats.constraintCount), 0, 0);
             m_PerfWindow.SetGeometryCount(vc, tc);
             m_PerfWindow.SetCPUTime(dt*1000);
 
