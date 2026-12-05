@@ -43,6 +43,8 @@
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/ColliderComponent.h"
+#include "Engine/Core/GameObject/CameraComponent.h"
+#include "Engine/Core/GameObject/LightComponent.h"
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -192,6 +194,9 @@ bool Application::InitWindow() {
     Log::Error("Failed to create window");
     return false;
   }
+  m_MenuManager.SetFullscreenChangedCallback([this](bool fullscreen) {
+    if (m_Window) m_Window->SetFullscreen(fullscreen);
+  });
   Log::Info("Window created {}x{}", 800, 600);
   return true;
 }
@@ -272,14 +277,25 @@ void Application::SetPlaying(bool playing) {
   if (m_IsPlaying == playing) return;
   m_IsPlaying = playing;
   if (playing) {
-    // 进入游戏运行模式 → 显示游戏主菜单
-    Log::Info("Game mode: PLAYING — activating MenuManager");
-    m_MenuManager.NavigateTo(MenuManager::Page::MainMenu);
+    // Production contract: entering Play does not force a menu page.
+    // The Game Debug flyout is the editor's runtime transport surface, and
+    // standalone games own their title/pause flow via GetMenuManager()
+    // (for example NavigateTo(Page::MainMenu)). Forcing MainMenu here would
+    // freeze the headless EngineHost runtime with no surface to interact with.
+    Log::Info("Game mode: PLAYING");
+    m_PauseController.ClearAll();
   } else {
     // 回到编辑模式 → 隐藏游戏菜单
-    Log::Info("Game mode: STOPPED — hiding MenuManager");
-    m_MenuManager.currentPage = MenuManager::Page::None;
+    Log::Info("Game mode: STOPPED");
+    m_MenuManager.FlushSettings();
+    m_MenuManager.Close();
+    m_PauseController.ClearAll();
+    Input::SetMenuBlockInput(false, false);
   }
+}
+
+bool Application::IsSimulationPaused() const {
+  return m_IsPlaying && m_PauseController.IsPaused();
 }
 
 // ============================================================
@@ -490,21 +506,81 @@ void Application::DispatchSubsystemUpdates(float32 dt) {
 
 void Application::InternalUpdate(float32 dt) {
   PROFILE_ZONE();
+  IInput* rawInput = Input::Get();
+
+  bool consoleCaptures = false;
   if (s_ConsolePanel) {
     // 使用直接的 Input 查询（绕过 s_BlockKeyboard，因为控制台切换必须始终响应）
-    if (IInput* rawInput = Input::Get()) {
-      if (rawInput->IsKeyPressed(KeyCode::GraveAccent)) {
-        s_ConsolePanel->ToggleVisibility();
-      }
+    if (rawInput && rawInput->IsKeyPressed(KeyCode::GraveAccent)) {
+      s_ConsolePanel->ToggleVisibility();
     }
 
     // 控制台激活时阻止游戏输入
-    bool consoleCaptures = s_ConsolePanel->IsCapturingInput();
+    consoleCaptures = s_ConsolePanel->IsCapturingInput();
     Input::SetBlockInput(consoleCaptures, consoleCaptures);
   }
 
+  // 菜单切换键使用物理边沿，忽略 GLFW_REPEAT；导航键仍允许 repeat。
+  const bool escapeDown = rawInput && rawInput->IsKeyDown(KeyCode::Escape);
+  const bool enterDown = rawInput && rawInput->IsKeyDown(KeyCode::Enter);
+  const bool spaceDown = rawInput && rawInput->IsKeyDown(KeyCode::Space);
+  const bool escapeEdge = escapeDown && !m_MenuEscapeDown;
+  const bool enterEdge = enterDown && !m_MenuEnterDown;
+  const bool spaceEdge = spaceDown && !m_MenuSpaceDown;
+  m_MenuEscapeDown = escapeDown;
+  m_MenuEnterDown = enterDown;
+  m_MenuSpaceDown = spaceDown;
+
+  // ── 阶段 0：菜单优先处理输入，避免同一按键同时驱动游戏与菜单 ──
+  // 菜单通过原始 IInput 读取按键，从而不受下面为游戏设置的菜单独占标志影响。
+  bool menuInteractive = false;
+  bool menuInteractiveAtStart = false;
+  if (m_IsPlaying) {
+    menuInteractiveAtStart = m_MenuManager.IsInteractiveMenuOpen();
+    const bool menuOpen =
+        m_MenuManager.IsVisible() &&
+        m_MenuManager.GetPage() != MenuManager::Page::None;
+
+    if (!consoleCaptures && rawInput) {
+      if (!menuOpen) {
+        if (escapeEdge) {
+          m_MenuManager.Open(MenuManager::Page::Pause);
+        }
+      } else {
+        if (rawInput->IsKeyPressed(KeyCode::Up))    m_MenuManager.OnKeyPressed(KeyCode::Up);
+        if (rawInput->IsKeyPressed(KeyCode::Down))  m_MenuManager.OnKeyPressed(KeyCode::Down);
+        if (rawInput->IsKeyPressed(KeyCode::Left))  m_MenuManager.OnKeyPressed(KeyCode::Left);
+        if (rawInput->IsKeyPressed(KeyCode::Right)) m_MenuManager.OnKeyPressed(KeyCode::Right);
+        if (rawInput->IsKeyPressed(KeyCode::W))     m_MenuManager.OnKeyPressed(KeyCode::W);
+        if (rawInput->IsKeyPressed(KeyCode::S))     m_MenuManager.OnKeyPressed(KeyCode::S);
+        if (escapeEdge)                             m_MenuManager.OnKeyPressed(KeyCode::Escape);
+        if (enterEdge)                              m_MenuManager.OnKeyPressed(KeyCode::Enter);
+        if (spaceEdge)                              m_MenuManager.OnKeyPressed(KeyCode::Space);
+      }
+    }
+
+    m_PauseController.SetReason(PauseReason::Console, consoleCaptures);
+    m_PauseController.SetReason(PauseReason::Menu, m_MenuManager.IsGameplayPaused());
+    m_PauseController.SetReason(
+        PauseReason::TimeScale, Time::GetTimeScale() <= 0.0f);
+    m_MenuManager.OnUpdate(dt);
+
+    // 交互菜单打开的整帧都冻结游戏输入；从 GameUI 按 ESC 打开暂停的那一帧
+    // 同样冻结，避免同一次按键先开菜单再触发游戏逻辑。
+    menuInteractive =
+        menuInteractiveAtStart || m_MenuManager.IsInteractiveMenuOpen();
+  } else {
+    m_PauseController.ClearAll();
+  }
+
+  Input::SetMenuBlockInput(menuInteractive && !consoleCaptures,
+                           menuInteractive && !consoleCaptures);
+
+  // 暂停时冻结模拟与子系统，但渲染、UI 与菜单输入继续。
+  if (IsSimulationPaused()) return;
+
   // ── 阶段 A：引擎级输入处理（串行） ──
-  // 注意：如果控制台激活，Input::IsKeyDown 等会因 SetBlockInput 自动返回 false
+  // 注意：如果控制台或交互菜单激活，Input::IsKeyDown 等会返回 false
   if (Input::IsKeyDown(KeyCode::W)) {
     // m_Camera->MoveForward(dt);
   }
@@ -517,27 +593,16 @@ void Application::InternalUpdate(float32 dt) {
   // m_Camera->Rotate(dx, dy);
 
   // ── 阶段 B：子类扩展 ──
-  OnUpdate(dt);
+  // 游戏运行时使用受 TimeScale 影响的 dt；编辑模式保持真实 dt。
+  // 传入的 dt 可能是 Fixed 模式的固定步长，因此乘 scale 而不是直接取
+  // Time::GetGameDeltaTime()，避免固定步长被真实帧间隔替换。
+  const float32 simDt = m_IsPlaying ? dt * Time::GetTimeScale() : dt;
+  OnUpdate(simDt);
 
   // ── 阶段 C：混合驱动调度 ──
   // 所有通过 RegisterUpdateSubsystem 注册的子系统按各自配置更新
   // 内部会利用 JobSystem::ParallelFor 对可并行的任务进行调度
-  DispatchSubsystemUpdates(dt);
-
-  // ── 阶段 D：更新游戏菜单状态（仅在游戏运行时执行） ──
-  if (m_IsPlaying) {
-    m_MenuManager.OnUpdate(dt);
-
-    // ── 转发按键到游戏菜单系统 ──
-    if (m_MenuManager.isVisible && m_MenuManager.currentPage != MenuManager::Page::None) {
-      if (Input::IsKeyPressed(KeyCode::Up))       m_MenuManager.OnKeyPressed(KeyCode::Up);
-      if (Input::IsKeyPressed(KeyCode::Down))     m_MenuManager.OnKeyPressed(KeyCode::Down);
-      if (Input::IsKeyPressed(KeyCode::Left))     m_MenuManager.OnKeyPressed(KeyCode::Left);
-      if (Input::IsKeyPressed(KeyCode::Right))    m_MenuManager.OnKeyPressed(KeyCode::Right);
-      if (Input::IsKeyPressed(KeyCode::Escape))   m_MenuManager.OnKeyPressed(KeyCode::Escape);
-      if (Input::IsKeyPressed(KeyCode::Enter))    m_MenuManager.OnKeyPressed(KeyCode::Enter);
-    }
-  }
+  DispatchSubsystemUpdates(simDt);
 
   // 注意：不在此处额外调用 WaitAll()。
   // DispatchSubsystemUpdates 已按阶段逐一等待完成，此处的显式同步是多余的，
@@ -1010,13 +1075,14 @@ Rendering::GraphRetirementTicket Application::GetProductionGraphRetirementTicket
       : Rendering::GraphRetirementTicket{};
 }
 void Application::SetProductionGridConfig(bool visible, float baseCellSize,
-                                          float opacity) {
+                                          float opacity, int32_t plane) {
   m_ProductionGridVisible = visible;
   m_ProductionGridBaseCellSize =
       std::clamp(std::isfinite(baseCellSize) ? baseCellSize : 1.0f,
                  0.01f, 1000.0f);
   m_ProductionGridOpacity =
       std::clamp(std::isfinite(opacity) ? opacity : 1.0f, 0.0f, 1.0f);
+  m_ProductionGridPlane = std::clamp(plane, 0, 2);
 }
 
 void Application::RenderProductionGrid(
@@ -1029,39 +1095,125 @@ void Application::RenderProductionGrid(
   while (cell < target && cell < 1000.0f) cell *= 2.0f;
   const float half = distance * 2.0f;
   const Engine::Vec3 focus = m_Production3DCamera->GetFocusPoint();
-  const float xMin = std::floor((focus.x - half) / cell) * cell;
-  const float xMax = std::ceil((focus.x + half) / cell) * cell;
-  const float zMin = std::floor((focus.z - half) / cell) * cell;
-  const float zMax = std::ceil((focus.z + half) / cell) * cell;
   const float opacity = m_ProductionGridOpacity;
 
   const Engine::Vec4 minor{0.30f, 0.30f, 0.34f, opacity * 0.35f};
   const Engine::Vec4 major{0.46f, 0.46f, 0.52f, opacity * 0.75f};
-  int xIndex = static_cast<int>(std::llround(xMin / cell));
-  for (float x = xMin; x <= xMax + cell * 0.5f; x += cell, ++xIndex) {
-    const Engine::Vec4 &color = (xIndex % 8 == 0) ? major : minor;
-    draw.Line(Engine::Vec3{x, 0.0f, zMin}, Engine::Vec3{x, 0.0f, zMax},
-              color);
+  const Engine::Vec4 xColor{0.62f, 0.24f, 0.26f, opacity};
+  const Engine::Vec4 yColor{0.24f, 0.60f, 0.30f, opacity};
+  const Engine::Vec4 zColor{0.22f, 0.36f, 0.68f, opacity};
+
+  // plane 0 = XZ, 1 = XY, 2 = YZ. The two in-plane axes are mapped to U/V;
+  // the remaining world axis stays at zero, so the grid passes through the
+  // origin exactly like the original ground grid.
+  int32_t uAxis = 0;
+  int32_t vAxis = 2;
+  Engine::Editor::GridPlaneAxes(m_ProductionGridPlane, &uAxis, &vAxis);
+  const float uFocus = uAxis == 0 ? focus.x : focus.y;
+  const float vFocus = vAxis == 1 ? focus.y : focus.z;
+  const float uMin = std::floor((uFocus - half) / cell) * cell;
+  const float uMax = std::ceil((uFocus + half) / cell) * cell;
+  const float vMin = std::floor((vFocus - half) / cell) * cell;
+  const float vMax = std::ceil((vFocus + half) / cell) * cell;
+
+  const auto point = [&](float u, float v) {
+    Engine::Vec3 p{0.0f, 0.0f, 0.0f};
+    if (uAxis == 0) p.x = u; else p.y = u;
+    if (vAxis == 1) p.y = v; else p.z = v;
+    return p;
+  };
+  const Engine::Vec4 &uColor = uAxis == 0 ? xColor : yColor;
+  const Engine::Vec4 &vColor = vAxis == 1 ? yColor : zColor;
+
+  int uIndex = static_cast<int>(std::llround(uMin / cell));
+  for (float u = uMin; u <= uMax + cell * 0.5f; u += cell, ++uIndex) {
+    const Engine::Vec4 &color = (uIndex % 8 == 0) ? major : minor;
+    draw.Line(point(u, vMin), point(u, vMax), color);
   }
-  int zIndex = static_cast<int>(std::llround(zMin / cell));
-  for (float z = zMin; z <= zMax + cell * 0.5f; z += cell, ++zIndex) {
-    const Engine::Vec4 &color = (zIndex % 8 == 0) ? major : minor;
-    draw.Line(Engine::Vec3{xMin, 0.0f, z}, Engine::Vec3{xMax, 0.0f, z},
-              color);
+  int vIndex = static_cast<int>(std::llround(vMin / cell));
+  for (float v = vMin; v <= vMax + cell * 0.5f; v += cell, ++vIndex) {
+    const Engine::Vec4 &color = (vIndex % 8 == 0) ? major : minor;
+    draw.Line(point(uMin, v), point(uMax, v), color);
   }
-  if (xMin <= 0.0f && xMax >= 0.0f) {
-    draw.Line(Engine::Vec3{xMin, 0.0f, 0.0f}, Engine::Vec3{xMax, 0.0f, 0.0f},
-              Engine::Vec4{0.62f, 0.24f, 0.26f, opacity});
+  if (uMin <= 0.0f && uMax >= 0.0f) {
+    draw.Line(point(0.0f, vMin), point(0.0f, vMax), vColor);
   }
-  if (zMin <= 0.0f && zMax >= 0.0f) {
-    draw.Line(Engine::Vec3{0.0f, 0.0f, zMin}, Engine::Vec3{0.0f, 0.0f, zMax},
-              Engine::Vec4{0.22f, 0.36f, 0.68f, opacity});
+  if (vMin <= 0.0f && vMax >= 0.0f) {
+    draw.Line(point(uMin, 0.0f), point(uMax, 0.0f), uColor);
   }
 }
 
 void Application::RenderProductionOverlays(
     Engine::Rendering::DebugDraw::DebugDraw &draw,
     const std::vector<GameObject *> &meshObjects, const Scene &scene) {
+  if ((m_ProductionOverlayMask & 64u) != 0) {
+    // Mesh vertex normals. Capped so a dense mesh cannot turn the overlay
+    // into a multi-thousand-line frame.
+    const Engine::Vec4 color{0.35f, 0.90f, 1.0f, 0.90f};
+    int budget = 2000;
+    for (GameObject *obj : meshObjects) {
+      if (budget <= 0) break;
+      if (!obj) continue;
+      auto *mc = obj->GetComponent<MeshComponent>();
+      if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
+      const auto mesh = mc->GetMesh();
+      if (!mesh) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      for (const auto &vertex : mesh->GetVertices()) {
+        if (budget <= 0) break;
+        --budget;
+        const Engine::Vec3 base{
+            world.data[0] * vertex.position.x +
+                world.data[4] * vertex.position.y +
+                world.data[8] * vertex.position.z + world.data[12],
+            world.data[1] * vertex.position.x +
+                world.data[5] * vertex.position.y +
+                world.data[9] * vertex.position.z + world.data[13],
+            world.data[2] * vertex.position.x +
+                world.data[6] * vertex.position.y +
+                world.data[10] * vertex.position.z + world.data[14]};
+        Engine::Vec3 normal{
+            world.data[0] * vertex.normal.x +
+                world.data[4] * vertex.normal.y +
+                world.data[8] * vertex.normal.z,
+            world.data[1] * vertex.normal.x +
+                world.data[5] * vertex.normal.y +
+                world.data[9] * vertex.normal.z,
+            world.data[2] * vertex.normal.x +
+                world.data[6] * vertex.normal.y +
+                world.data[10] * vertex.normal.z};
+        const float length = std::sqrt(normal.x * normal.x +
+                                       normal.y * normal.y +
+                                       normal.z * normal.z);
+        if (length < 1e-5f) continue;
+        const float scale = 0.2f / length;
+        draw.Line(base,
+                  Engine::Vec3{base.x + normal.x * scale,
+                               base.y + normal.y * scale,
+                               base.z + normal.z * scale},
+                  color);
+      }
+    }
+  }
+  if ((m_ProductionOverlayMask & 128u) != 0) {
+    // Parent/child relationship lines: one segment from each entity's world
+    // origin to its parent's world origin. Muted so it reads as hierarchy
+    // structure rather than a transform handle.
+    const Engine::Vec4 color{0.62f, 0.64f, 0.70f, 0.80f};
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      GameObject *parent = obj->GetParent();
+      if (!parent || !parent->IsActiveInHierarchy()) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const Engine::Mat4 &parentWorld =
+          parent->GetTransform().GetWorldMatrix();
+      draw.Line(
+          Engine::Vec3{parentWorld.data[12], parentWorld.data[13],
+                       parentWorld.data[14]},
+          Engine::Vec3{world.data[12], world.data[13], world.data[14]},
+          color);
+    }
+  }
   if ((m_ProductionOverlayMask & 2u) != 0) {
     const Engine::Vec4 color{0.25f, 0.80f, 1.0f, 0.95f};
     for (GameObject *obj : meshObjects) {
@@ -1143,6 +1295,110 @@ void Application::RenderProductionOverlays(
         draw.Line(p1, p2, color);
         draw.Line(p2, p3, color);
         draw.Line(p3, p0, color);
+      }
+    }
+  }
+
+  // bit3: camera body + four-edge frustum.
+  if ((m_ProductionOverlayMask & 8u) != 0) {
+    const Engine::Vec4 color{0.35f, 0.85f, 1.0f, 0.95f};
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *camera = obj->GetComponent<CameraComponent>();
+      if (!camera || !camera->IsEnabled()) continue;
+      auto &transform = obj->GetTransform();
+      const auto &world = transform.GetWorldMatrix();
+      const Engine::Vec3 pos{world.data[12], world.data[13], world.data[14]};
+      const Engine::Vec3 forward = Engine::Vec3::Normalize(transform.GetForward());
+      const Engine::Vec3 right = Engine::Vec3::Normalize(transform.GetRight());
+      const Engine::Vec3 up = Engine::Vec3::Normalize(transform.GetUp());
+      if (Engine::Vec3::LengthSq(forward) < 1e-6f ||
+          Engine::Vec3::LengthSq(right) < 1e-6f ||
+          Engine::Vec3::LengthSq(up) < 1e-6f)
+        continue;
+
+      constexpr float kNear = 0.35f;
+      constexpr float kFar = 4.0f;
+      constexpr float kAspect = 1.6f;
+      const float halfNear = std::tan(0.5235988f) * kNear;
+      const float halfFar = std::tan(0.5235988f) * kFar;
+      const Engine::Vec3 nearCentre = pos + forward * kNear;
+      const Engine::Vec3 farCentre = pos + forward * kFar;
+      const float xs[4] = {-1.f, 1.f, 1.f, -1.f};
+      const float ys[4] = {-1.f, -1.f, 1.f, 1.f};
+      Engine::Vec3 nearCorners[4];
+      Engine::Vec3 farCorners[4];
+      for (int i = 0; i < 4; ++i) {
+        nearCorners[i] = nearCentre + right * (xs[i] * halfNear * kAspect) +
+                         up * (ys[i] * halfNear);
+        farCorners[i] = farCentre + right * (xs[i] * halfFar * kAspect) +
+                        up * (ys[i] * halfFar);
+      }
+      for (int i = 0; i < 4; ++i) {
+        draw.Line(nearCorners[i], nearCorners[(i + 1) % 4], color);
+        draw.Line(farCorners[i], farCorners[(i + 1) % 4], color);
+        draw.Line(pos, nearCorners[i], color);
+        draw.Line(nearCorners[i], farCorners[i], color);
+      }
+      draw.Line(pos - right * 0.22f, pos + right * 0.22f, color);
+      draw.Line(pos - up * 0.22f, pos + up * 0.22f, color);
+      draw.Line(pos, pos + forward * 0.7f, color);
+    }
+  }
+
+  // bit4: directional rays or point-light radius rings.
+  if ((m_ProductionOverlayMask & 16u) != 0) {
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *light = obj->GetComponent<LightComponent>();
+      if (!light || !light->IsEnabled()) continue;
+      auto &transform = obj->GetTransform();
+      const auto &world = transform.GetWorldMatrix();
+      const Engine::Vec3 pos{world.data[12], world.data[13], world.data[14]};
+      const Engine::Vec3 forward = Engine::Vec3::Normalize(transform.GetForward());
+      const Engine::Vec4 tint{
+          std::clamp(light->Color.x, 0.0f, 1.0f),
+          std::clamp(light->Color.y, 0.0f, 1.0f),
+          std::clamp(light->Color.z, 0.0f, 1.0f), 0.95f};
+      const Engine::Vec4 crossColor{1.0f, 0.82f, 0.25f, 0.95f};
+      constexpr float kCross = 0.25f;
+      draw.Line(pos + Engine::Vec3{-kCross, 0, 0},
+                pos + Engine::Vec3{kCross, 0, 0}, crossColor);
+      draw.Line(pos + Engine::Vec3{0, -kCross, 0},
+                pos + Engine::Vec3{0, kCross, 0}, crossColor);
+      draw.Line(pos + Engine::Vec3{0, 0, -kCross},
+                pos + Engine::Vec3{0, 0, kCross}, crossColor);
+
+      if (light->Type == LightType::Directional) {
+        const Engine::Vec3 right = Engine::Vec3::Normalize(transform.GetRight());
+        const Engine::Vec3 up = Engine::Vec3::Normalize(transform.GetUp());
+        for (int i = -1; i <= 1; ++i) {
+          for (int j = -1; j <= 1; ++j) {
+            const Engine::Vec3 origin =
+                pos + right * (i * 0.45f) + up * (j * 0.45f);
+            const Engine::Vec3 tip = origin + forward * 2.2f;
+            draw.Line(origin, tip, tint);
+            draw.Line(tip, tip - forward * 0.35f + right * 0.18f, tint);
+            draw.Line(tip, tip - forward * 0.35f - right * 0.18f, tint);
+          }
+        }
+      } else {
+        const float radius = std::max(light->Radius, 0.25f);
+        constexpr int kSegments = 24;
+        for (int plane = 0; plane < 3; ++plane) {
+          Engine::Vec3 previous{};
+          for (int i = 0; i <= kSegments; ++i) {
+            const float angle = 6.28318530718f * i / kSegments;
+            const float c = std::cos(angle) * radius;
+            const float s = std::sin(angle) * radius;
+            Engine::Vec3 point = pos;
+            if (plane == 0) point = pos + Engine::Vec3{c, s, 0};
+            else if (plane == 1) point = pos + Engine::Vec3{c, 0, s};
+            else point = pos + Engine::Vec3{0, c, s};
+            if (i > 0) draw.Line(previous, point, tint);
+            previous = point;
+          }
+        }
       }
     }
   }
@@ -1236,7 +1492,10 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                          uint32_t targetHeight,
                                          float32 deltaSeconds,
                                          bool drawEditorOverlays,
-                                         EditorCamera *cameraOverride) {
+                                         EditorCamera *cameraOverride,
+                                         int32_t viewportX, int32_t viewportY,
+                                         uint32_t viewportWidth,
+                                         uint32_t viewportHeight) {
   m_Production3DRenderableCount = 0;
   m_LastProductionUsedRenderGraph = false;
 
@@ -1323,13 +1582,18 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       m_ProductionTransientHeap->Initialize(*m_ProductionRenderGraphDevice);
     }
 
+    // v1.34: RenderGraph can target a quad pane when the caller supplies the
+    // pane rectangle (native bottom-left coords). Zero size keeps full-frame.
+    const uint32_t vpWidth = viewportWidth > 0 ? viewportWidth : targetWidth;
+    const uint32_t vpHeight = viewportHeight > 0 ? viewportHeight : targetHeight;
     StringID sPresentation = StringID::Runtime("production.Presentation");
     m_ProductionRenderGraph->AddPass("DrawMesh",
         [&](Rendering::RenderPassBuilder& b) {
           b.ImportTexture(sPresentation, nullptr, m_ProductionRenderTargetFbo);
           b.WriteTexture(sPresentation);
-          b.SetViewport(0.0f, 0.0f,
-              static_cast<float>(targetWidth), static_cast<float>(targetHeight));
+          b.SetViewport(static_cast<float>(viewportX),
+              static_cast<float>(viewportY),
+              static_cast<float>(vpWidth), static_cast<float>(vpHeight));
         },
         [&](Engine::RHI::IRHICommandList&) {
           // RenderGraph binds the presentation FBO before this pass.
@@ -1360,6 +1624,10 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       // so DebugDraw can draw into it; EngineHost will Unbind afterwards.
       if (m_GL) {
         m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+        // The RenderGraph pass enables the scissor to confine its viewport. The
+        // viewport alone already clips debug overlays, so clear the flag to keep
+        // later clears/passes from being silently restricted.
+        m_GL->Disable(GL_SCISSOR_TEST);
       }
     } else {
       Log::Error("[P4-E B1] RenderGraph compile failed, using Direct Renderer");
@@ -1373,7 +1641,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       m_GL->DepthFunc(GL_LESS);
     }
     m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
-        m_Production3DCamera->GetPosition());
+        activeCamera->GetPosition());
     context.SetViewMode(m_ProductionViewMode);
     m_Production3DMeshRenderer->Render(meshObjects);
     context.SetViewMode(ViewMode::Normal);
@@ -1427,9 +1695,12 @@ void Application::SetSelectionHighlightObjectIds(
 }
 
 void Application::RenderProductionViewportBackground(uint32_t width,
-                                                     uint32_t height) {
+                                                     uint32_t height,
+                                                     EditorCamera *cameraOverride) {
+  EditorCamera *activeCamera =
+      cameraOverride ? cameraOverride : m_Production3DCamera.get();
   if (!m_GL || !m_ViewportGridShaderReady || !m_ViewportGridShader ||
-      m_ViewportGridVao == 0 || !m_Production3DCamera || width == 0 ||
+      m_ViewportGridVao == 0 || !activeCamera || width == 0 ||
       height == 0) {
     static bool loggedUnavailable = false;
     if (!loggedUnavailable) {
@@ -1441,9 +1712,9 @@ void Application::RenderProductionViewportBackground(uint32_t width,
 
   auto *shader = m_ViewportGridShader.get();
   const glm::mat4 viewProjection = glm::make_mat4(
-      m_Production3DCamera->GetViewProjectionMatrixPtr());
+      activeCamera->GetViewProjectionMatrixPtr());
   const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
-  const Engine::Vec3 position = m_Production3DCamera->GetPosition();
+  const Engine::Vec3 position = activeCamera->GetPosition();
 
   const GLenum colorBuffer[1] = {GL_COLOR_ATTACHMENT0};
   m_GL->DrawBuffers(1, colorBuffer);
@@ -1481,6 +1752,8 @@ void Application::RenderProductionViewportBackground(uint32_t width,
 void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
                                                     uint32_t width,
                                                     uint32_t height) {
+  if ((m_ProductionOverlayMask & 32u) != 0)
+    return;
   if (!m_GL || !m_ProductionHoverHighlightShader || m_HoverHighlightVao == 0 ||
       (m_HoverHighlightEntityId == 0 && m_SelectionHighlightCount == 0) ||
       pickTextureId == 0 || width == 0 || height == 0)
@@ -1538,26 +1811,46 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
 }
 
 void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
-                                              Scene &scene) {
+                                              Scene &scene,
+                                              EditorCamera *cameraOverride) {
   // A stale probe must never outlive the frame that produced it.
   m_ScreenGizmoProbe = ScreenGizmoProbe{};
-  if (!m_GL || !m_Production3DCamera || !m_ProductionDebugDrawReady ||
-      !m_ProductionDebugDraw || m_SelectionHighlightCount == 0 || width == 0 ||
+  const bool cursorPivot = (m_ProductionGizmoFlags & 0x40) != 0;
+  const EditorCamera *gizmoCamera =
+      cameraOverride ? cameraOverride : m_Production3DCamera.get();
+  if (!m_GL || !gizmoCamera || !m_ProductionDebugDrawReady ||
+      !m_ProductionDebugDraw ||
+      (m_SelectionHighlightCount == 0 && !cursorPivot) || width == 0 ||
       height == 0) {
     return;
   }
+  if (((m_ProductionGizmoFlags >> 1) & 0x3) == 0) {
+    // Select tool: selection outline/hover is enough; do not present a
+    // non-interactive transform gizmo.
+    return;
+  }
 
-  glm::vec3 pivot{0.0f};
-  int pivotCount = 0;
+  Engine::Vec3 pivotPositions[64]{};
+  uint32_t pivotCount = 0;
   for (uint32_t index = 0; index < m_SelectionHighlightCount; ++index) {
     auto *object = scene.FindByID(m_SelectionHighlightObjectIds[index]);
     if (!object) continue;
     const auto &world = object->GetTransform().GetWorldMatrix();
-    pivot += glm::vec3(world.data[12], world.data[13], world.data[14]);
-    ++pivotCount;
+    if (pivotCount < 64) {
+      pivotPositions[pivotCount++] = Engine::Vec3{
+          world.data[12], world.data[13], world.data[14]};
+    }
   }
-  if (pivotCount == 0) return;
-  pivot /= static_cast<float>(pivotCount);
+  if (!cursorPivot && pivotCount == 0) return;
+  // Median uses the average of all selected objects. Active and Individual
+  // draw the single gizmo at the primary selection, matching the managed hit
+  // test and the per-object Individual transform semantics. Cursor uses the
+  // explicit scene cursor and can be shown even with an empty selection.
+  const Engine::Vec3 pivotPoint = cursorPivot
+      ? m_ProductionCursorPosition
+      : Engine::Editor::ScreenGizmoSelectionPivot(
+            pivotPositions, pivotCount, (m_ProductionGizmoFlags & 0x20) != 0);
+  const glm::vec3 pivot(pivotPoint.x, pivotPoint.y, pivotPoint.z);
 
   // M2.2: the gizmo is authored in pixels but placed in world space on the
   // plane through the pivot (normal = camera forward). That keeps the handle
@@ -1565,10 +1858,44 @@ void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
   // hidden, instead of a managed 2D overlay that can never be occluded.
   Engine::Editor::ScreenGizmoCamera camera{};
   std::memcpy(camera.viewProjection.data,
-              m_Production3DCamera->GetViewProjectionMatrixPtr(),
+              gizmoCamera->GetViewProjectionMatrixPtr(),
               sizeof(float32) * 16);
-  camera.position = m_Production3DCamera->GetPosition();
-  camera.forward = m_Production3DCamera->GetForwardVector();
+  camera.position = gizmoCamera->GetPosition();
+  camera.forward = gizmoCamera->GetForwardVector();
+  camera.tool = std::clamp((m_ProductionGizmoFlags >> 1) & 0x3, 0, 3);
+  if (m_ProductionGizmoBasisValid) {
+    // Gimbal orientation: the managed side sends the three Euler-ring axes in
+    // the op-31 strArg `;g=` suffix, so the drawn basis is exactly the one the
+    // hit test uses.
+    camera.axisX = m_ProductionGizmoBasisX;
+    camera.axisY = m_ProductionGizmoBasisY;
+    camera.axisZ = m_ProductionGizmoBasisZ;
+  } else if ((m_ProductionGizmoFlags & 0x1) != 0) {
+    // Local gizmo basis comes from the first selected object. Selection order
+    // is primary-first from the managed side, so this is the active element.
+    for (uint32_t index = 0; index < m_SelectionHighlightCount; ++index) {
+      auto *object = scene.FindByID(m_SelectionHighlightObjectIds[index]);
+      if (!object) continue;
+      const auto &world = object->GetTransform().GetWorldMatrix();
+      const auto basis = [&](int column, Engine::Vec3 fallback) {
+        Engine::Vec3 axis{world.data[column * 4 + 0],
+                          world.data[column * 4 + 1],
+                          world.data[column * 4 + 2]};
+        const float length = Engine::Vec3::Length(axis);
+        return length > 1e-5f ? axis * (1.0f / length) : fallback;
+      };
+      camera.axisX = basis(0, Engine::Vec3{1.0f, 0.0f, 0.0f});
+      camera.axisY = basis(1, Engine::Vec3{0.0f, 1.0f, 0.0f});
+      camera.axisZ = basis(2, Engine::Vec3{0.0f, 0.0f, 1.0f});
+      break;
+    }
+  } else if ((m_ProductionGizmoFlags & 0x10) != 0) {
+    // View orientation: X follows screen right, Y screen up, Z the camera
+    // forward. The managed hit test derives the same basis from the same
+    // view-projection matrix, so the drawn and draggable axes cannot drift.
+    Engine::Editor::ScreenGizmoViewBasis(camera.forward, &camera.axisX,
+                                         &camera.axisY, &camera.axisZ);
+  }
   camera.viewportWidth = static_cast<float32>(width);
   camera.viewportHeight = static_cast<float32>(height);
 
@@ -1754,10 +2081,24 @@ void Application::Run() {
         calibrateCounter = 0;
       }
 
-      acc += dt;
+      // 累加器始终使用真实帧间隔；时间缩放由 InternalUpdate 内对每个固定
+      // 步长的乘法体现，否则 Fixed 模式会把 TimeScale 应用两次。
+      acc = IsSimulationPaused() ? 0.0 : acc + static_cast<float64>(dt);
+
+      // 暂停时必须每帧推进一次菜单/输入，即使固定步长累加器为 0；
+      // 否则 Fixed 模式下 ESC 无法恢复，菜单动画也会停住。
+      if (IsSimulationPaused()) {
+        InternalUpdate(0.0f);
+      }
+
       int32 iterations = 0;
-      while (acc >= fixedDt && iterations < maxIter) {
+      while (!IsSimulationPaused() && acc >= fixedDt && iterations < maxIter) {
         InternalUpdate(fixedDt);
+        if (IsSimulationPaused()) {
+          // 菜单在本帧打开了暂停：丢弃积压时间，避免恢复时补帧。
+          acc = 0.0;
+          break;
+        }
         acc -= fixedDt;
         ++iterations;
       }
@@ -1839,7 +2180,7 @@ void Application::Run() {
         OnImGui();
 
         // ── 绘制内置游戏菜单（仅在游戏运行状态下渲染） ──
-        if (m_IsPlaying && m_MenuManager.isVisible)
+        if (m_IsPlaying && m_MenuManager.IsVisible())
           m_MenuManager.OnImGui();
       } else {
         // ── 传统 Dockspace 工作台 ──
@@ -1857,7 +2198,7 @@ void Application::Run() {
         OnImGui();
 
         // ── 绘制内置游戏菜单（仅在游戏运行状态下渲染） ──
-        if (m_IsPlaying && m_MenuManager.isVisible)
+        if (m_IsPlaying && m_MenuManager.IsVisible())
           m_MenuManager.OnImGui();
 
         dockspace.End();

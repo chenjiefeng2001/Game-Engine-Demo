@@ -119,12 +119,20 @@ namespace Engine {
         }
 
         ImGui::End();
+    }
 
-        // 以下渲染调试功能已移至 Renderer Debug 面板
-        //（在 EngineEditor::OnImGui() 中，仅在 Play 模式下显示）
-        // 包括：View Modes / Buffer Visualization / Lighting & Shadows
-        //       Geometry & Culling / Post-Processing / Textures & Assets
-        //       Helper Toggles
+    void PerformanceWindow::DrawDebugPanels() {
+        // Only groups with a real consumer are exposed here. Lighting,
+        // geometry and post-processing flags still have no renderer consumer,
+        // so exposing their checkboxes would be a false affordance. Their draw
+        // methods remain available for the sandbox integration that owns the
+        // data (see _3DTestApp).
+        if (ImGui::CollapsingHeader("View Modes"))
+            DrawViewModes();
+        if (ImGui::CollapsingHeader("Buffer Visualization"))
+            DrawBufferVisualization();
+        if (ImGui::CollapsingHeader("Textures & Assets"))
+            DrawTexturesAndAssets();
     }
 
     // ── 1. FPS / Frame Time ──────────────────────────────────────
@@ -1862,17 +1870,17 @@ namespace Engine {
             // 单帧步进按钮
             if (ImGui::Button("Step One Frame", ImVec2(140, 0))) {
                 ht->stepOneFrame = true;
-                ht->pauseRendering = false;
+                ht->pauseRendering = true;
             }
 
             if (ht->pauseRendering) {
                 ImGui::TextColored(ImVec4(1,0.5f,0,1),
-                                   "⏸ Rendering PAUSED. Toggle off or use Step.");
+                                   "[PAUSED] Rendering paused. Toggle off or use Step.");
             }
 
             if (ht->stepOneFrame) {
                 ImGui::TextColored(ImVec4(0,1,0.5f,1),
-                                   "▶ Stepping one frame...");
+                                   "[STEP] Rendering one frame...");
             }
 
             ImGui::Spacing();

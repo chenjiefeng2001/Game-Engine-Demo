@@ -14,6 +14,7 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Core/LogRing.h"
 #include "Engine/ConsoleLog.h"
+#include "Engine/Debug/StackTrace.h"
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -22,6 +23,8 @@
 #include <spdlog/common.h>
 #include <spdlog/details/thread_pool.h>
 #include <algorithm>
+#include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -32,6 +35,57 @@
 #include <iostream>  // std::cerr。此前依赖 spdlog 间接引入，单独编译会失败。
 
 namespace Engine {
+namespace {
+
+std::atomic<uint64_t> g_FrameId{0};
+std::atomic<uint64_t> g_ContextId{0};
+std::atomic<bool> g_StackCapture{true};
+
+struct RingEcho {
+    std::string category;
+    std::string source;
+    std::string message;
+    uint8_t level = 0;
+};
+
+std::mutex g_EchoMutex;
+std::deque<RingEcho> g_Echoes;
+
+uint8_t MapLevel(spdlog::level::level_enum level) {
+    switch (level) {
+        case spdlog::level::trace: return 0;
+        case spdlog::level::debug: return 1;
+        case spdlog::level::info:  return 2;
+        case spdlog::level::warn:  return 3;
+        case spdlog::level::err:   return 4;
+        default:                   return 5;
+    }
+}
+
+bool ConsumeEcho(std::string_view category,
+                 std::string_view source,
+                 std::string_view message,
+                 uint8_t level) {
+    std::lock_guard<std::mutex> lock(g_EchoMutex);
+    for (auto it = g_Echoes.begin(); it != g_Echoes.end(); ++it) {
+        if (it->level != level
+            || std::string_view(it->category) != category
+            || std::string_view(it->source) != source
+            || std::string_view(it->message) != message) {
+            continue;
+        }
+        g_Echoes.erase(it);
+        return true;
+    }
+    return false;
+}
+
+void ClearEchoes() {
+    std::lock_guard<std::mutex> lock(g_EchoMutex);
+    g_Echoes.clear();
+}
+
+} // namespace
 
 // ============================================================
 // MemoryHistorySink — 内存环形缓冲区 Sink
@@ -189,24 +243,16 @@ protected:
                 ? std::string_view{}
                 : std::string_view(msg.payload.data(), msg.payload.size());
 
-        m_Ring->Push(MapLevel(msg.level), timestampUtcUs, category, source,
-                     message);
+        // Caller-side structured logs already pushed the record and left an
+        // echo token; only direct logger->info() calls reach this fallback.
+        Log::EmitSinkFallback(category, MapLevel(msg.level), source, message,
+                              timestampUtcUs,
+                              static_cast<uint64_t>(msg.thread_id));
     }
 
     void flush_() override {}
 
 private:
-    static uint8_t MapLevel(spdlog::level::level_enum level) {
-        switch (level) {
-            case spdlog::level::trace: return 0;
-            case spdlog::level::debug: return 1;
-            case spdlog::level::info:  return 2;
-            case spdlog::level::warn:  return 3;
-            case spdlog::level::err:   return 4;
-            default:                   return 5;
-        }
-    }
-
     std::shared_ptr<LogRing> m_Ring;
 };
 
@@ -225,6 +271,89 @@ std::shared_ptr<MemoryHistorySink> Log::s_MemorySink = nullptr;
 std::shared_ptr<LogRing> Log::s_LogRing = nullptr;
 std::shared_ptr<LogRingSink> Log::s_LogRingSink = nullptr;
 static std::mutex s_LoggerMutex;
+
+void Log::SetFrameId(uint64_t frameId) {
+    g_FrameId.store(frameId, std::memory_order_relaxed);
+}
+
+uint64_t Log::GetFrameId() {
+    return g_FrameId.load(std::memory_order_relaxed);
+}
+
+void Log::SetContextId(uint64_t contextId) {
+    g_ContextId.store(contextId, std::memory_order_relaxed);
+}
+
+uint64_t Log::GetContextId() {
+    return g_ContextId.load(std::memory_order_relaxed);
+}
+
+void Log::SetStackCaptureEnabled(bool enabled) {
+    g_StackCapture.store(enabled, std::memory_order_relaxed);
+}
+
+bool Log::IsStackCaptureEnabled() {
+    return g_StackCapture.load(std::memory_order_relaxed);
+}
+
+void Log::EmitStructured(std::string_view category,
+                         spdlog::level::level_enum level,
+                         const std::source_location& loc,
+                         std::string_view message) {
+    auto ring = GetLogRing();
+    if (!ring)
+        return;
+
+    std::string sourceStorage;
+    std::string_view source;
+    if (loc.file_name() != nullptr && loc.file_name()[0] != '\0') {
+        sourceStorage = fmt::format("{}:{}", loc.file_name(),
+                                    static_cast<int>(loc.line()));
+        source = sourceStorage;
+    }
+
+    std::string stack;
+    if (IsStackCaptureEnabled() && level >= spdlog::level::warn) {
+        // Include the logging helper frames: inlining varies by compiler, and
+        // the source column already identifies the user call site. Better a
+        // useful frame list than an empty stack after over-skipping.
+        stack = StackTrace::CaptureAndFormat(2, 24);
+    }
+
+    // Install the echo before the ring record: a synchronous logger can invoke
+    // the sink as soon as logger->log() runs, and must always find the token.
+    {
+        std::lock_guard<std::mutex> lock(g_EchoMutex);
+        if (g_Echoes.size() >= 8192)
+            g_Echoes.pop_front();
+        g_Echoes.push_back(RingEcho{
+            std::string(category), std::string(source), std::string(message),
+            MapLevel(level)});
+    }
+
+    const int64_t timestampUtcUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    ring->Push(MapLevel(level), timestampUtcUs, category, source, message,
+               GetFrameId(), 0, GetContextId(), stack);
+}
+
+void Log::EmitSinkFallback(std::string_view category,
+                           uint8_t level,
+                           std::string_view source,
+                           std::string_view message,
+                           int64_t timestampUtcUs,
+                           uint64_t threadId) {
+    if (ConsumeEcho(category, source, message, level))
+        return;
+
+    auto ring = GetLogRing();
+    if (!ring)
+        return;
+
+    ring->Push(level, timestampUtcUs, category, source, message,
+               GetFrameId(), threadId, GetContextId());
+}
 
 // ============================================================
 // 生命周期
@@ -316,6 +445,9 @@ void Log::Shutdown() {
     // T-6-B：ring 可随 Shutdown 停止/清空；host 不持有 sink 指针，无 UAF。
     s_LogRingSink.reset();
     s_LogRing.reset();
+    ClearEchoes();
+    SetFrameId(0);
+    SetContextId(0);
     s_Initialized = false;
 }
 

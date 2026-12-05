@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include "Engine/Core/Content/ContentAsset.h"
 #include "Engine/Core/Content/SceneSerializerV1.h"
+#include "Engine/Core/GameObject/SpriteComponent.h"
 #include "Engine/Core/Scene/Scene.h"
 #include "Engine/Core/Resources/ResourceGUID.h"
 #include "Engine/Core/RenderResources/TextureManager.h"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <limits>
 #include <set>
 
 extern "C" {
@@ -133,6 +135,180 @@ TEST(SceneRoundTrip, R10_R11_RoundTrip_SemanticEquality) {
     ASSERT_TRUE(LoadSnapshotFromFile(P("rt.scene"), snapB, err)) << err;
     ExpectSemanticEqual(snapA, snapB);
     EXPECT_EQ(SerializeSnapshot(snapA).dump(), SerializeSnapshot(snapB).dump());
+}
+
+TEST(SceneSerializerV1Contract, SpritePresentationRoundTripAndLegacyDefaults) {
+    const ResourceGUID texture = ResourceGUID::FromHex(
+        "00112233445566778899aabbccddeeff");
+    const nlohmann::json source = {
+        {"format", "engine.scene"},
+        {"version", 2},
+        {"entities", {
+            nlohmann::json{{"id", uint64_t{1}}, {"name", "custom"},
+                           {"sprite", texture.ToHex()},
+                           {"spriteVisible", false}, {"spriteLayer", -3}},
+            nlohmann::json{{"id", uint64_t{2}}, {"name", "legacy"},
+                           {"sprite", texture.ToHex()}}
+        }}
+    };
+
+    SceneSnapshot loaded;
+    std::string err;
+    ASSERT_TRUE(DeserializeSnapshot(source, loaded, err)) << err;
+    ASSERT_EQ(loaded.entities.size(), 2u);
+    EXPECT_FALSE(loaded.entities[0].spriteVisible);
+    EXPECT_EQ(loaded.entities[0].spriteLayer, -3);
+    EXPECT_TRUE(loaded.entities[1].spriteVisible);
+    EXPECT_EQ(loaded.entities[1].spriteLayer, 1);
+
+    const nlohmann::json serialized = SerializeSnapshot(loaded);
+    EXPECT_EQ(serialized["entities"][0]["spriteVisible"], false);
+    EXPECT_EQ(serialized["entities"][0]["spriteLayer"], -3);
+    EXPECT_EQ(serialized["entities"][1].value("spriteVisible", true), true);
+    EXPECT_EQ(serialized["entities"][1].value("spriteLayer", 1), 1);
+
+    ContentRegistry registry;
+    ASSERT_TRUE(registry.RegisterExplicit(
+        texture, "assets/textures/test.png", AssetType::Texture));
+    StubGraphicsFactory gfx;
+    TextureManager textures(gfx);
+    Scene scene;
+    const LoadResult instantiated = InstantiateScene(
+        loaded, scene, textures, registry);
+    ASSERT_TRUE(instantiated.ok);
+    auto* customObject = scene.FindByEntityId(1);
+    auto* legacyObject = scene.FindByEntityId(2);
+    ASSERT_NE(customObject, nullptr);
+    ASSERT_NE(legacyObject, nullptr);
+    auto* custom = customObject->GetComponent<SpriteComponent>();
+    auto* legacy = legacyObject->GetComponent<SpriteComponent>();
+    ASSERT_NE(custom, nullptr);
+    ASSERT_NE(legacy, nullptr);
+    EXPECT_FALSE(custom->IsVisible());
+    EXPECT_EQ(custom->GetSortingLayer(), -3);
+    EXPECT_TRUE(legacy->IsVisible());
+    EXPECT_EQ(legacy->GetSortingLayer(), 1);
+
+    const SceneSnapshot recaptured = CaptureSceneById(scene, instantiated.bindingsById);
+    ASSERT_EQ(recaptured.entities.size(), 2u);
+    EXPECT_FALSE(recaptured.entities[0].spriteVisible);
+    EXPECT_EQ(recaptured.entities[0].spriteLayer, -3);
+    EXPECT_TRUE(recaptured.entities[1].spriteVisible);
+    EXPECT_EQ(recaptured.entities[1].spriteLayer, 1);
+}
+
+TEST(SceneSerializerV1Contract, SpritePresentationWrongTypesAreRejected) {
+    const auto frame = [](const nlohmann::json& entity) {
+        return nlohmann::json{
+            {"format", "engine.scene"}, {"version", 2},
+            {"entities", nlohmann::json::array({entity})}
+        };
+    };
+    SceneSnapshot snap;
+    std::string err;
+    EXPECT_FALSE(DeserializeSnapshot(frame(
+        nlohmann::json{{"id", uint64_t{1}}, {"name", "bad"},
+                       {"spriteVisible", "false"}}), snap, err));
+    EXPECT_NE(err.find("spriteVisible"), std::string::npos);
+    EXPECT_TRUE(snap.entities.empty());
+
+    EXPECT_FALSE(DeserializeSnapshot(frame(
+        nlohmann::json{{"id", uint64_t{1}}, {"name", "bad"},
+                       {"spriteLayer", 1.5}}), snap, err));
+    EXPECT_NE(err.find("spriteLayer"), std::string::npos);
+    EXPECT_TRUE(snap.entities.empty());
+
+    EXPECT_FALSE(DeserializeSnapshot(frame(
+        nlohmann::json{{"id", uint64_t{1}}, {"name", "bad"},
+                       {"spriteLayer", std::numeric_limits<uint64_t>::max()}}),
+        snap, err));
+    EXPECT_NE(err.find("out of range"), std::string::npos);
+    EXPECT_TRUE(snap.entities.empty());
+}
+
+TEST(SceneSerializerV1Contract, ActiveSelfRoundTripCaptureInstantiateAndFileReopen) {
+    SceneSnapshot source;
+    source.version = 2;
+    SerializedEntity inactive;
+    inactive.name = "Inactive";
+    inactive.entityId = 1;
+    inactive.activeSelf = false;
+    source.entities.push_back(inactive);
+    SerializedEntity legacy;
+    legacy.name = "Legacy";
+    legacy.entityId = 2;
+    source.entities.push_back(legacy);
+
+    const nlohmann::json serialized = SerializeSnapshot(source);
+    ASSERT_EQ(serialized["entities"].size(), 2u);
+    EXPECT_EQ(serialized["entities"][0]["activeSelf"], false);
+    EXPECT_EQ(serialized["entities"][1]["activeSelf"], true);
+
+    SceneSnapshot loaded;
+    std::string err;
+    ASSERT_TRUE(DeserializeSnapshot(serialized, loaded, err)) << err;
+    ASSERT_EQ(loaded.entities.size(), 2u);
+    EXPECT_FALSE(loaded.entities[0].activeSelf);
+    EXPECT_TRUE(loaded.entities[1].activeSelf);
+
+    StubGraphicsFactory gfx;
+    TextureManager textures(gfx);
+    ContentRegistry registry;
+    Scene scene;
+    const LoadResult instantiated = InstantiateScene(loaded, scene, textures, registry);
+    ASSERT_TRUE(instantiated.ok);
+    auto* first = scene.FindByEntityId(1);
+    auto* second = scene.FindByEntityId(2);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_FALSE(first->IsActive());
+    EXPECT_TRUE(second->IsActive());
+
+    // Toggle both local states and prove CaptureSceneById owns ActiveSelf rather
+    // than deriving it from components or effective hierarchy activity.
+    first->SetActive(true);
+    second->SetActive(false);
+    const SceneSnapshot captured = CaptureSceneById(scene, instantiated.bindingsById);
+    ASSERT_EQ(captured.entities.size(), 2u);
+    EXPECT_TRUE(captured.entities[0].activeSelf);
+    EXPECT_FALSE(captured.entities[1].activeSelf);
+
+    const std::string path = P("active_self.scene");
+    ASSERT_TRUE(SaveSnapshotToFile(captured, path));
+    SceneSnapshot reopened;
+    ASSERT_TRUE(LoadSnapshotFromFile(path, reopened, err)) << err;
+    ASSERT_EQ(reopened.entities.size(), 2u);
+    EXPECT_TRUE(reopened.entities[0].activeSelf);
+    EXPECT_FALSE(reopened.entities[1].activeSelf);
+
+    Scene coldScene;
+    const LoadResult cold = InstantiateScene(reopened, coldScene, textures, registry);
+    ASSERT_TRUE(cold.ok);
+    ASSERT_NE(coldScene.FindByEntityId(1), nullptr);
+    ASSERT_NE(coldScene.FindByEntityId(2), nullptr);
+    EXPECT_TRUE(coldScene.FindByEntityId(1)->IsActive());
+    EXPECT_FALSE(coldScene.FindByEntityId(2)->IsActive());
+}
+
+TEST(SceneSerializerV1Contract, ActiveSelfWrongTypesAreRejectedFailClean) {
+    const auto frame = [](const nlohmann::json& value) {
+        return nlohmann::json{
+            {"format", "engine.scene"}, {"version", 2},
+            {"entities", nlohmann::json::array({
+                nlohmann::json{{"id", uint64_t{1}}, {"name", "bad"},
+                               {"activeSelf", value}}
+            })}
+        };
+    };
+    SceneSnapshot snap;
+    std::string err;
+    for (const auto& value : nlohmann::json::array({
+             nlohmann::json("false"), nlohmann::json(0), nlohmann::json(nullptr),
+             nlohmann::json::array({false})})) {
+        EXPECT_FALSE(DeserializeSnapshot(frame(value), snap, err));
+        EXPECT_NE(err.find("activeSelf"), std::string::npos);
+        EXPECT_TRUE(snap.entities.empty());
+    }
 }
 
 // === Ring12: Adversarial ===

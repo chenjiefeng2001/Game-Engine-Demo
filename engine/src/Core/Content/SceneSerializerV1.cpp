@@ -17,6 +17,7 @@
 
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -40,6 +41,7 @@ nlohmann::json SerializeSnapshot(const SceneSnapshot& snap) {
         nlohmann::json je = {
             { "name", e.name },
             { "position", { e.px, e.py, e.pz } },
+            { "activeSelf", e.activeSelf },
         };
         if (snap.version >= 2) {
             je["id"] = e.entityId;
@@ -85,6 +87,8 @@ nlohmann::json SerializeSnapshot(const SceneSnapshot& snap) {
         if (!(e.sx == 1.f && e.sy == 1.f && e.sz == 1.f))
             je["scale"] = { e.sx, e.sy, e.sz };
         if (!e.spriteGuid.IsNull()) je["sprite"] = e.spriteGuid.ToHex();
+        je["spriteVisible"] = e.spriteVisible;
+        je["spriteLayer"] = e.spriteLayer;
         if (!e.scriptGuid.IsNull()) je["script"] = e.scriptGuid.ToHex();
         // 契约组件（F1-D）：type = 稳定类型名，data = 组件 Serialize 产出
         if (!e.components.empty()) {
@@ -327,6 +331,14 @@ bool DeserializeSnapshot(const nlohmann::json& j, SceneSnapshot& out,
             }
         }
         se.name = e["name"].get<std::string>();
+        if (e.contains("activeSelf")) {
+            if (!e["activeSelf"].is_boolean()) {
+                err = "activeSelf must be a boolean";
+                out = {};
+                return false;
+            }
+            se.activeSelf = e["activeSelf"].get<bool>();
+        }
         if (e.contains("position") && e["position"].is_array()
                 && e["position"].size() >= 3) {
             // 元素类型必须都是数值。position 是**可选**的实体级数据，
@@ -357,6 +369,40 @@ bool DeserializeSnapshot(const nlohmann::json& j, SceneSnapshot& out,
         }
         if (e.contains("sprite") && e["sprite"].is_string())
             se.spriteGuid = ResourceGUID::FromHex(e["sprite"].get<std::string>());
+        if (e.contains("spriteVisible")) {
+            if (!e["spriteVisible"].is_boolean()) {
+                err = "spriteVisible must be a boolean";
+                out = {};
+                return false;
+            }
+            se.spriteVisible = e["spriteVisible"].get<bool>();
+        }
+        if (e.contains("spriteLayer")) {
+            const auto& layer = e["spriteLayer"];
+            if (!layer.is_number_integer() && !layer.is_number_unsigned()) {
+                err = "spriteLayer must be an integer";
+                out = {};
+                return false;
+            }
+            if (layer.is_number_unsigned()) {
+                const auto value = layer.get<uint64_t>();
+                if (value > static_cast<uint64_t>(
+                                std::numeric_limits<int32_t>::max())) {
+                    err = "spriteLayer is out of range";
+                    out = {};
+                    return false;
+                }
+            } else {
+                const auto value = layer.get<int64_t>();
+                if (value < std::numeric_limits<int32_t>::min() ||
+                    value > std::numeric_limits<int32_t>::max()) {
+                    err = "spriteLayer is out of range";
+                    out = {};
+                    return false;
+                }
+            }
+            se.spriteLayer = layer.get<int32_t>();
+        }
         if (e.contains("script") && e["script"].is_string())
             se.scriptGuid = ResourceGUID::FromHex(e["script"].get<std::string>());
         // 契约组件（F1-D）：未知类型保留数据但不在加载层扩展（负路径在
@@ -517,6 +563,7 @@ SceneSnapshot CaptureSceneById(
         e.entityId = obj.GetSceneEntityId();
         e.parentId = obj.GetParent() ? obj.GetParent()->GetSceneEntityId() : 0;
         e.name = obj.GetName();
+        e.activeSelf = obj.IsActive();
         const Vec3 p = obj.GetTransform().GetPosition();
         e.px = p.x; e.py = p.y; e.pz = p.z;
         const Quat q = obj.GetTransform().GetRotationQuat();
@@ -541,6 +588,10 @@ SceneSnapshot CaptureSceneById(
         if (binding != bindings.end()) {
             e.spriteGuid = binding->second.spriteGuid;
             e.scriptGuid = binding->second.scriptGuid;
+        }
+        if (const auto* sprite = obj.GetComponent<SpriteComponent>()) {
+            e.spriteVisible = sprite->IsVisible();
+            e.spriteLayer = sprite->GetSortingLayer();
         }
         obj.ForEachComponent([&e](const Component& c) {
             const char* tn = c.GetComponentTypeName();
@@ -599,6 +650,7 @@ LoadResult InstantiateScene(const SceneSnapshot& snap, Scene& outScene,
         obj->GetTransform().SetPosition(e.px, e.py, e.pz);
         obj->GetTransform().SetRotationQuat(Quat(e.rx, e.ry, e.rz, e.rw));
         obj->GetTransform().SetScale(Vec3(e.sx, e.sy, e.sz));
+        obj->SetActive(e.activeSelf);
 
         EntityContentBinding binding;
 
@@ -616,6 +668,8 @@ LoadResult InstantiateScene(const SceneSnapshot& snap, Scene& outScene,
                 } else {
                     auto* spr = obj->AddComponent<SpriteComponent>();
                     spr->SetTexture(texMgr, path);
+                    spr->SetVisible(e.spriteVisible);
+                    spr->SetSortingLayer(e.spriteLayer);
                     binding.spriteGuid = e.spriteGuid;
                 }
             }

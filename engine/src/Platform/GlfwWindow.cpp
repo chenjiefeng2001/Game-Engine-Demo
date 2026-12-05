@@ -282,6 +282,34 @@ namespace Engine {
 		}
 	}
 
+	void GlfwWindow::SetFullscreen(bool fullscreen)
+	{
+		if (m_OwnerThreadId != std::this_thread::get_id()) return;
+		if (!m_Window || fullscreen == m_Fullscreen) return;
+
+		if (fullscreen) {
+			GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+			if (!monitor) return;
+			const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+			if (!mode) return;
+
+			glfwGetWindowPos(m_Window, &m_WindowedX, &m_WindowedY);
+			glfwGetWindowSize(m_Window, &m_WindowedWidth, &m_WindowedHeight);
+			// 防止最小化时把 0 尺寸记成恢复矩形。
+			if (m_WindowedWidth <= 0 || m_WindowedHeight <= 0) {
+				m_WindowedWidth = 800;
+				m_WindowedHeight = 600;
+			}
+			glfwSetWindowMonitor(m_Window, monitor, 0, 0,
+			                     mode->width, mode->height, mode->refreshRate);
+		} else {
+			glfwSetWindowMonitor(m_Window, nullptr,
+			                     m_WindowedX, m_WindowedY,
+			                     m_WindowedWidth, m_WindowedHeight, 0);
+		}
+		m_Fullscreen = fullscreen;
+	}
+
 	//Register the GLFW Recall
 
 	void GlfwWindow::OnMouseMove(double x, double y) {

@@ -23,36 +23,8 @@
 namespace Engine {
 namespace RHI {
 
-bool IsBackendAvailable(Backend b) noexcept {
-    switch (b) {
-        // GL46Device 的实现始终参与编译；是否有可用 context 是运行期问题，
-        // 由调用方通过 InitializeWithGLContext 保证。
-        case Backend::OpenGL46:
-            return true;
-        case Backend::Vulkan:
-            return HasVulkanSupport();
-        case Backend::D3D12:
-#if defined(ENGINE_HAS_D3D12) && defined(_WIN32)
-            return HasD3D12Support();
-#else
-            return false;
-#endif
-        case Backend::Metal:
-        case Backend::Null:
-            return false;
-        default:
-            return false;
-    }
-}
-
-Backend GetDefaultBackend() noexcept {
-    // 策略顺序：优先具备完整运行时验证路径的后端。
-    // 注意当前**没有任何生产代码调用本函数**（真正的调用方在 RHIWindow / Application，
-    // 属 HRC 所有），因此这个顺序目前只是占位，不改变任何现有行为。
-    if (IsBackendAvailable(Backend::Vulkan))   return Backend::Vulkan;
-    if (IsBackendAvailable(Backend::D3D12))    return Backend::D3D12;
-    return Backend::OpenGL46;
-}
+// IsBackendAvailable / GetDefaultBackend 由 RHIBackend.cpp 单一实现（声明在
+// RHIBackend.h）。此处曾重复定义导致 LNK4006；已删除重复定义。
 
 std::unique_ptr<IRHIDevice> CreateRHIDevice(Backend backend,
                                             void* windowHandle,

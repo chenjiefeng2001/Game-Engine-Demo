@@ -338,6 +338,14 @@ namespace Engine {
             }
         });
 
+        // The dedicated view-mode panel is opt-in from Renderer Debug; keep it
+        // hidden until the user opens it so it cannot float over the editor.
+        m_ViewModePanel.SetVisible(false);
+        m_ViewModePanel.SetModeChangeCallback([this](ViewMode mode) {
+            if (auto* ctx = m_App ? m_App->GetRenderContext() : nullptr)
+                ctx->SetViewMode(mode);
+        });
+
         // P1-c：Toolbar Reset Layout 按钮已摘除（与 View>Reset Layout 构成
         // 同类双入口，GP-DX-011 CAT 族）—— 布局重置唯一入口 = View 菜单。
 
@@ -688,6 +696,18 @@ namespace Engine {
                 ImGui::Text("Vertices:    %u", ctx->GetAndResetVertexCount());
                 ImGui::Text("Triangles:   %u", ctx->GetAndResetTriangleCount());
             }
+
+            if (m_Performance) {
+                ImGui::Separator();
+                m_Performance->DrawDebugPanels();
+            }
+
+            ImGui::Separator();
+            bool viewModeVisible = m_ViewModePanel.IsVisible();
+            if (ImGui::Checkbox("View Mode Panel", &viewModeVisible))
+                m_ViewModePanel.SetVisible(viewModeVisible);
+            m_ViewModePanel.OnImGui();
+
             ImGui::End();
         }
 
@@ -724,6 +744,10 @@ namespace Engine {
     }
     void EngineEditor::DrawPerformanceWindow() {
         if (m_Performance) { ImGui::Begin("Performance"); m_Performance->OnImGui(); ImGui::End(); }
+    }
+
+    void EngineEditor::DrawViewModeWindow() {
+        m_ViewModePanel.OnImGui();
     }
     void EngineEditor::DrawContentBrowserWindow() { m_ContentBrowser.OnImGui(); }
     void EngineEditor::DrawAssetBrowserWindow()   { m_AssetBrowser.OnImGui(); }

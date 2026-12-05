@@ -108,8 +108,18 @@ void GL46CommandList::SetPrimitiveTopology(PrimitiveTopology) {}
 void GL46CommandList::DrawIndexed(uint32, uint32, uint32) {}
 void GL46CommandList::Draw(uint32, uint32) {}
 void GL46CommandList::DrawIndexedIndirect(IRHIBuffer*, uint32) {}
-void GL46CommandList::SetViewport(const Viewport&) {}
-void GL46CommandList::SetScissorRect(const Rect&) {}
+void GL46CommandList::SetViewport(const Viewport& vp) {
+    if (!m_GL) return;
+    m_GL->Viewport(static_cast<GLint>(vp.x), static_cast<GLint>(vp.y),
+                   static_cast<GLsizei>(vp.width),
+                   static_cast<GLsizei>(vp.height));
+}
+
+void GL46CommandList::SetScissorRect(const Rect& rect) {
+    if (!m_GL) return;
+    m_GL->Enable(GL_SCISSOR_TEST);
+    m_GL->Scissor(rect.x, rect.y, rect.width, rect.height);
+}
 
 void GL46CommandList::BindNativeFramebuffer(uintptr_t nativeHandle) {
     if (m_GL) {

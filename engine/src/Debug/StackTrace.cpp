@@ -36,11 +36,16 @@ namespace Engine {
             if (ntdll)
                 s_RtlCapturePtr = (void*)GetProcAddress(ntdll, "RtlCaptureStackBackTrace");
 
+            // Symbol initialization is best-effort. Another component (e.g.
+            // CrashHandler) may already own the process symbol handler; in that
+            // case SymInitialize returns false but raw address capture still
+            // works and ResolveSymbol falls back to hex addresses.
             HANDLE proc = GetCurrentProcess();
             SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-            ok = SymInitialize(proc, nullptr, TRUE);
+            SymInitialize(proc, nullptr, TRUE);
+            ok = s_RtlCapturePtr != nullptr;
         }
-        return ok && s_RtlCapturePtr != nullptr;
+        return ok;
     }
 
     // 函数指针类型

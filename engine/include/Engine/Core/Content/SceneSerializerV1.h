@@ -69,11 +69,18 @@ namespace Engine::Content {
         float        rx = 0.f, ry = 0.f, rz = 0.f, rw = 1.f;
         float        sx = 1.f, sy = 1.f, sz = 1.f;
         ResourceGUID spriteGuid;   // Null = none
+        // Additive sprite presentation. Legacy scenes without these fields
+        // retain the projection-compatible defaults visible=true/layer=1.
+        bool        spriteVisible = true;
+        int32_t     spriteLayer = 1;
         ResourceGUID scriptGuid;   // Null = none
         std::vector<SerializedComponent> components;
         uint64       entityId = 0;
         uint64       parentId = 0;
         std::optional<SerializedPrefabInstance> prefabInstance;
+        // Additive local activation state. Kept at the end so existing member
+        // offsets stay stable; legacy snapshots default to active.
+        bool         activeSelf = true;
     };
 
     struct SceneSnapshot {

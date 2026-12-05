@@ -54,6 +54,13 @@ struct ScreenGizmoCamera {
     Vec3 position{};
     /// Normalized camera forward; the gizmo plane normal.
     Vec3 forward{0.0f, 0.0f, -1.0f};
+    /// Gizmo basis. World axes by default; the host fills the primary
+    /// selection's normalized world basis for Local space / Scale.
+    Vec3 axisX{1.0f, 0.0f, 0.0f};
+    Vec3 axisY{0.0f, 1.0f, 0.0f};
+    Vec3 axisZ{0.0f, 0.0f, 1.0f};
+    /// 0 select, 1 move, 2 rotate, 3 scale. Plane handles are move-only.
+    int32_t tool = 1;
     float32 viewportWidth = 1.0f;
     float32 viewportHeight = 1.0f;
 };
@@ -105,6 +112,20 @@ bool UnprojectScreenGizmoPoint(const Mat4& viewProjection,
 /// framebuffer pixels; when null no axis/core is highlighted.
 bool BuildScreenGizmoFrame(const ScreenGizmoCamera& camera, const Vec3& pivot,
                            const Vec2* hover, ScreenGizmoFrame* out);
+
+/// View-orientation basis: X = camera right, Y = camera up, Z = camera
+/// forward. Falls back to the world basis when `forward` is degenerate.
+void ScreenGizmoViewBasis(const Vec3& forward, Vec3* axisX, Vec3* axisY,
+                          Vec3* axisZ);
+
+/// Selection pivot: arithmetic mean of `positions`, or the first (primary)
+/// entry when `primaryOnly` is set. Returns zero for an empty selection.
+Vec3 ScreenGizmoSelectionPivot(const Vec3* positions, size_t count,
+                               bool primaryOnly);
+
+/// Maps a grid plane (0 XZ, 1 XY, 2 YZ) to the two in-plane world axes.
+/// Values outside the range fall back to XZ.
+void GridPlaneAxes(int32_t plane, int32_t* uAxis, int32_t* vAxis);
 
 struct ScreenGizmoPassStats {
     uint32 visibleLines = 0;

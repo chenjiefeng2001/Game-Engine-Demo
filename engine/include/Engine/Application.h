@@ -12,6 +12,7 @@
 #include "Engine/Core/SubsystemConfig.h"
 #include "Engine/Core/JobSystem.h"
 #include "Engine/Core/MenuManager.h"
+#include "Engine/Core/PauseController.h"
 #include "Engine/Core/Scene/SceneManager.h"
 #include "Engine/PerformanceWindow.h"
 #include "Engine/Types.h"
@@ -98,6 +99,10 @@ public:
   bool IsInitialized() const { return m_Initialized; }
   bool IsHeadless() const { return m_Headless; }
 
+  /// Monotonic application frame counter used by structured logging. It
+  /// advances once per PumpOneFrame, independent of render success.
+  uint64_t GetFrameCount() const { return m_FrameCount; }
+
   // ── HRC-3 P1：production-owned scene render（headless 也能真的画场景）──
   //
   // 语义：把 session 场景里的**真实 renderable**（SpriteComponent）经由 production
@@ -128,14 +133,29 @@ public:
                                uint32_t targetWidth, uint32_t targetHeight,
                                float32 deltaSeconds = 1.0f / 60.0f,
                                bool drawEditorOverlays = true,
-                               EditorCamera *cameraOverride = nullptr);
+                               EditorCamera *cameraOverride = nullptr,
+                               int32_t viewportX = 0,
+                               int32_t viewportY = 0,
+                               uint32_t viewportWidth = 0,
+                               uint32_t viewportHeight = 0);
+   /// v1.34: the optional viewport rectangle above is in the presentation
+   /// target's native (bottom-left) coordinates. A zero width/height keeps the
+   /// historical full-frame viewport. The RenderGraph mesh pass uses it so quad
+   /// panes no longer need to fall back to the Direct renderer.
    /// Draws the gradient + infinite XZ grid backdrop into the currently bound
    /// presentation target. Call after the FBO clear and before the 2D/3D passes.
-   void RenderProductionViewportBackground(uint32_t width, uint32_t height);
+   /// `cameraOverride` renders the backdrop from an alternate camera (quad view);
+   /// null keeps the live production camera.
+   void RenderProductionViewportBackground(uint32_t width, uint32_t height,
+                                           EditorCamera *cameraOverride = nullptr);
    /// Draws the screen-space selection gizmo from the 2D sprite camera. Call
    /// after the highlight pass so the handles sit above the selected outline.
+   /// v1.34: `cameraOverride` targets one quad pane; the caller sets the GL
+   /// viewport/scissor to that pane and passes its size, so the gizmo projects
+   /// with the pane camera instead of the live slot. Null keeps the live camera.
    void RenderProductionScreenGizmo(uint32_t width, uint32_t height,
-                                     Scene &scene);
+                                     Scene &scene,
+                                     EditorCamera *cameraOverride = nullptr);
   /// Anchor the screen-space selection gizmo at the last successful pick
   /// pixel. The 2D sprite anchor and the 3D camera are separate spaces.
   void SetScreenGizmoAnchor(float x, float y, bool valid) {
@@ -190,12 +210,30 @@ public:
   }
 
   // VP5: production world grid drawn through the depth-tested DebugDraw pass.
-  void SetProductionGridConfig(bool visible, float baseCellSize, float opacity);
+  void SetProductionGridConfig(bool visible, float baseCellSize, float opacity,
+                               int32_t plane = 0);
+  /// Op-31 arg1: bit0 local axes, bits1..2 tool, bit4 View, bit5 primary
+  /// pivot, bit6 3D-cursor pivot.
+  void SetProductionGizmoFlags(int32_t flags) { m_ProductionGizmoFlags = flags; }
+  void SetProductionCursorPosition(const Vec3 &position) {
+    m_ProductionCursorPosition = position;
+  }
+  void SetProductionGizmoBasis(const Vec3 &x, const Vec3 &y, const Vec3 &z,
+                               bool valid) {
+    m_ProductionGizmoBasisX = x;
+    m_ProductionGizmoBasisY = y;
+    m_ProductionGizmoBasisZ = z;
+    m_ProductionGizmoBasisValid = valid;
+  }
   bool ProductionGridVisible() const { return m_ProductionGridVisible; }
   float ProductionGridBaseCellSize() const { return m_ProductionGridBaseCellSize; }
   float ProductionGridOpacity() const { return m_ProductionGridOpacity; }
 
-  // VP6: production editor overlays (bit0 origin, bit1 mesh bounds, bit2 colliders).
+  // VP6: production editor overlays.
+  // bit0 origin, bit1 mesh bounds, bit2 colliders, bit3 camera frustums,
+  // bit4 light proxies, bit5 hides the selection outline, bit6 vertex normals,
+  // bit7 parent/child relationship lines. The mask travels through the
+  // existing op-77 payload; no ABI structure or op-count change.
   void SetProductionOverlays(uint32_t mask) { m_ProductionOverlayMask = mask; }
   uint32_t ProductionOverlayMask() const { return m_ProductionOverlayMask; }
 
@@ -250,7 +288,7 @@ public:
   }
   void RenderProductionObjectIdHighlight(uint32_t pickTextureId,
                                          uint32_t width, uint32_t height);
-  static constexpr uint32_t kMaxSelectionHighlightIds = 16;
+  static constexpr uint32_t kMaxSelectionHighlightIds = 64;
   void SetSelectionHighlightObjectIds(const std::vector<uint32_t>& objectIds);
   uint32_t SelectionHighlightCountForTesting() const noexcept {
     return m_SelectionHighlightCount;
@@ -281,9 +319,25 @@ public:
   bool IsPlaying() const { return m_IsPlaying; }
   /**
    * @brief 设置游戏播放状态
-   * @param playing true = 进入游戏运行模式（激活 MenuManager），false = 回到编辑模式
+   *
+   * 进入 Play 只切换运行时标志与暂停原因，不会自动打开任何菜单页：
+   * 生产编辑器由 Game Debug flyout 承担 transport 控制，独立游戏通过
+   * GetMenuManager().NavigateTo(...) 自行拥有标题/暂停流程。
+   *
+   * @param playing true = 进入游戏运行模式，false = 回到编辑模式
    */
   void SetPlaying(bool playing);
+
+  /** 运行时菜单（供子类配置文案、设置回调和持久化路径）。 */
+  MenuManager& GetMenuManager() { return m_MenuManager; }
+  const MenuManager& GetMenuManager() const { return m_MenuManager; }
+
+  /** 引擎级暂停原因集合。 */
+  PauseController& GetPauseController() { return m_PauseController; }
+  const PauseController& GetPauseController() const { return m_PauseController; }
+
+  /** 当前模拟是否被菜单、控制台或其它原因冻结。 */
+  bool IsSimulationPaused() const;
 
   /**
    * @brief 获取渲染插值因子（Fixed 模式下用于视觉平滑）
@@ -389,6 +443,7 @@ protected:
   OrthographicCamera m_Camera; // 直接成员，零动态分配
   PerformanceWindow m_PerfWindow;
   MenuManager m_MenuManager;
+  PauseController m_PauseController;
 
       /** 视口面板（编辑器嵌入） */
   ViewportPanel m_ViewportPanel{"Viewport"};
@@ -415,6 +470,11 @@ protected:
   // ── 混合驱动调度内部锁 ──
   bool m_InsideDispatch = false;
 
+  // ── 菜单切换键的物理边沿状态（忽略 GLFW_REPEAT） ──
+  bool m_MenuEscapeDown = false;
+  bool m_MenuEnterDown = false;
+  bool m_MenuSpaceDown = false;
+
 private:
   // ── 引擎内置初始化步骤 ──
   bool InitWindow();
@@ -433,6 +493,7 @@ private:
   // ── 内部循环 ──
   void InternalUpdate(float32 dt);
   void InternalRender();
+  uint64_t m_FrameCount = 0;
 
   // ── HRC-3 P1：production render 资源（惰性创建，见公开接口注释）──
   std::shared_ptr<class Shader> m_ProductionSpriteShader;
@@ -451,7 +512,14 @@ private:
   bool m_ProductionGridVisible = false;
   float m_ProductionGridBaseCellSize = 1.0f;
   float m_ProductionGridOpacity = 1.0f;
-  uint32_t m_ProductionOverlayMask = 1u;   // origin enabled by default
+  int32_t m_ProductionGridPlane = 0; // 0 XZ, 1 XY, 2 YZ
+  int32_t m_ProductionGizmoFlags = 0x8 | (1 << 1); // valid flag + move tool
+  Vec3 m_ProductionCursorPosition{};
+  Vec3 m_ProductionGizmoBasisX{1.0f, 0.0f, 0.0f};
+  Vec3 m_ProductionGizmoBasisY{0.0f, 1.0f, 0.0f};
+  Vec3 m_ProductionGizmoBasisZ{0.0f, 0.0f, 1.0f};
+  bool m_ProductionGizmoBasisValid = false;
+  uint32_t m_ProductionOverlayMask = 1u | 8u | 16u; // origin + camera + light proxies
   ViewMode m_ProductionViewMode = ViewMode::Normal;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(

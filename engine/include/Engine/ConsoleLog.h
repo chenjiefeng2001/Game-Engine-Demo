@@ -61,18 +61,21 @@ inline uint32 LogLevelColor(LogLevel level) {
 
 #define LOG_INFO(msg)                                                          \
   do {                                                                         \
-    if (auto _cl_ = ::Engine::Log::GetDefaultLogger())                         \
-      _cl_->log(spdlog::level::info, "{}", (msg));                             \
+    auto _loc_ = std::source_location::current();                              \
+    ::Engine::Log::LogToCategory("Engine", spdlog::level::info, _loc_,        \
+                                 "{}", (msg));                                 \
   } while (0)
 
 #define LOG_WARN(msg)                                                          \
   do {                                                                         \
-    if (auto _cl_ = ::Engine::Log::GetDefaultLogger())                         \
-      _cl_->log(spdlog::level::warn, "{}", (msg));                             \
+    auto _loc_ = std::source_location::current();                              \
+    ::Engine::Log::LogToCategory("Engine", spdlog::level::warn, _loc_,        \
+                                 "{}", (msg));                                 \
   } while (0)
 
 #define LOG_ERROR(msg)                                                         \
   do {                                                                         \
-    if (auto _cl_ = ::Engine::Log::GetDefaultLogger())                         \
-      _cl_->log(spdlog::level::err, "{}", (msg));                              \
+    auto _loc_ = std::source_location::current();                              \
+    ::Engine::Log::LogToCategory("Engine", spdlog::level::err, _loc_,         \
+                                 "{}", (msg));                                 \
   } while (0)

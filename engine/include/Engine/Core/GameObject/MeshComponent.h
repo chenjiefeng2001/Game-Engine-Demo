@@ -133,11 +133,21 @@ namespace Engine {
 
         void Serialize(nlohmann::json& json) const override {
             if (!m_MeshGuid.IsNull()) json["meshGuid"] = m_MeshGuid.ToHex();
+            json["visible"] = m_Visible;
         }
 
         bool Deserialize(const nlohmann::json& json) override {
             m_MeshGuid = ResourceGUID::Null;
-            if (!json.contains("meshGuid")) return true;
+            m_Visible = true; // legacy component data had no visible field
+            bool visible = true;
+            if (json.contains("visible")) {
+                if (!json["visible"].is_boolean()) return false;
+                visible = json["visible"].get<bool>();
+            }
+            if (!json.contains("meshGuid")) {
+                m_Visible = visible;
+                return true;
+            }
             if (!json["meshGuid"].is_string()) return false;
             const std::string hex = json["meshGuid"].get<std::string>();
             if (hex.size() != 32) return false;
@@ -146,12 +156,11 @@ namespace Engine {
                 if (!std::isxdigit(u)) return false;
             }
             const ResourceGUID parsed = ResourceGUID::FromHex(hex);
-            if (parsed.IsNull()) {
-                const bool explicitNull =
-                    hex.find_first_not_of('0') == std::string::npos;
-                return explicitNull;
-            }
+            if (parsed.IsNull() &&
+                hex.find_first_not_of('0') != std::string::npos)
+                return false;
             m_MeshGuid = parsed;
+            m_Visible = visible;
             return true;
         }
 
