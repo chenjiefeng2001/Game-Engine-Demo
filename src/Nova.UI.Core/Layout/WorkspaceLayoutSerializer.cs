@@ -141,9 +141,8 @@ public static class WorkspaceLayoutSerializer
                 return LayoutDeserializeResult.Ok(migrated, DockWorkspace.CreateDefault());
             }
 
-            if (parsed.SchemaVersion != 2
-                && parsed.SchemaVersion != WorkspaceLayout.HiddenPanelsSchemaVersion
-                && parsed.SchemaVersion != WorkspaceLayout.CurrentSchemaVersion)
+            if (parsed.SchemaVersion < 2
+                || parsed.SchemaVersion > WorkspaceLayout.CurrentSchemaVersion)
             {
                 return LayoutDeserializeResult.Fallback(
                     WorkspaceLayout.Default,

@@ -4,6 +4,7 @@ using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
 using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Localization;
+using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
@@ -48,6 +49,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private bool _measureActive;
     private Vector3? _measureStart;
     private Vector3? _measureEnd;
+    private bool _applyingWorkspaceViewportState;
     private bool _snapEnabled;
     private float _snapStep = 0.25f;
     private SceneViewportSnapMode _snapMode = SceneViewportSnapMode.Absolute;
@@ -117,6 +119,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             (_, _) => PumpRuntime());
         _runtimePump.Stop();
         SyncSourceState();
+        ApplyWorkspaceViewportState(_workspace.Layout.Viewport);
     }
 
     public ISceneViewportCapabilities Capabilities
@@ -835,6 +838,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         get => (_overlayMask & 128) != 0;
         set => OverlayMask = value ? _overlayMask | 128 : _overlayMask & ~128;
+    }
+
+    /// <summary>
+    /// Empty-object axis crosses (bit 8). Native side draws a small
+    /// screen-constant cross at every active entity without a renderable,
+    /// collider, light or camera component.
+    /// </summary>
+    public bool ShowEmptyOverlay
+    {
+        get => (_overlayMask & 256) != 0;
+        set => OverlayMask = value ? _overlayMask | 256 : _overlayMask & ~256;
     }
 
     public float FieldOfView
@@ -1738,6 +1752,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             _measureStart = null;
             _measureEnd = null;
             RaiseMeasureChanged();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1748,6 +1763,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool MeasureHasStart => _measureStart.HasValue;
 
     public bool MeasureHasEnd => _measureEnd.HasValue;
+
+    /// <summary>
+    /// Ruler mode shows the in-progress points; a completed persisted segment
+    /// stays visible after leaving ruler mode so a restart does not hide it.
+    /// </summary>
+    public bool MeasureVisible
+        => _measureActive || (_measureStart.HasValue && _measureEnd.HasValue);
 
     public double? MeasureDistance
         => _measureStart is { } start && _measureEnd is { } end
@@ -1775,6 +1797,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             _measureEnd = null;
         }
         RaiseMeasureChanged();
+        PersistWorkspaceViewportState();
         return true;
     }
 
@@ -1785,6 +1808,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _measureStart = null;
         _measureEnd = null;
         RaiseMeasureChanged();
+        PersistWorkspaceViewportState();
     }
 
     /// <summary>Leaves ruler mode and drops the pending/committed segment.</summary>
@@ -1797,9 +1821,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(MeasureHasStart));
         Raise(nameof(MeasureHasEnd));
         Raise(nameof(MeasureDistance));
+        Raise(nameof(MeasureVisible));
     }
 
-    // ── Camera bookmarks (session-only) ────────────────────────────────
+    // ── Camera bookmarks (persisted with layout schema v5) ─────────────
 
     public ObservableCollection<ViewportCameraBookmark> CameraBookmarks { get; } = [];
 
@@ -1822,6 +1847,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             snapshot);
         CameraBookmarks.Add(bookmark);
         SelectedCameraBookmark = bookmark;
+        PersistWorkspaceViewportState();
         SetDelta(bookmark.Name);
         return true;
     }
@@ -1855,7 +1881,110 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SelectedCameraBookmark = CameraBookmarks.Count == 0
             ? null
             : CameraBookmarks[Math.Min(index, CameraBookmarks.Count - 1)];
+        PersistWorkspaceViewportState();
         return true;
+    }
+
+    /// <summary>
+    /// Restores camera bookmarks and the completed ruler segment from a
+    /// workspace layout. Safe to call repeatedly; it is idempotent and does
+    /// not schedule another save.
+    /// </summary>
+    public void ApplyWorkspaceViewportState(ViewportWorkspaceState? state)
+    {
+        // OnLayoutChanged fires for every dock/layout edit; reloading the same
+        // bookmark list would reset the selected bookmark and cause visible
+        // churn, so an idempotent guard keeps the current authoring state.
+        if (SameViewportState(CaptureWorkspaceViewportState(), state))
+            return;
+
+        _applyingWorkspaceViewportState = true;
+        try
+        {
+            CameraBookmarks.Clear();
+            if (state?.Bookmarks is { } bookmarks)
+            {
+                foreach (var bookmark in bookmarks)
+                {
+                    if (string.IsNullOrWhiteSpace(bookmark.Name))
+                        continue;
+                    CameraBookmarks.Add(bookmark);
+                }
+            }
+
+            SelectedCameraBookmark = CameraBookmarks.Count == 0
+                ? null
+                : CameraBookmarks[^1];
+
+            _measureStart = state?.MeasureStart?.ToVector();
+            _measureEnd = state?.MeasureEnd?.ToVector();
+            RaiseMeasureChanged();
+        }
+        finally
+        {
+            _applyingWorkspaceViewportState = false;
+        }
+    }
+
+    private static bool SameViewportState(
+        ViewportWorkspaceState? left,
+        ViewportWorkspaceState? right)
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left is null || right is null)
+            return false;
+
+        var leftBookmarks = left.Bookmarks ?? Array.Empty<ViewportCameraBookmark>();
+        var rightBookmarks = right.Bookmarks ?? Array.Empty<ViewportCameraBookmark>();
+        if (leftBookmarks.Count != rightBookmarks.Count)
+            return false;
+        for (var i = 0; i < leftBookmarks.Count; i++)
+        {
+            if (!string.Equals(
+                    leftBookmarks[i].Name,
+                    rightBookmarks[i].Name,
+                    StringComparison.Ordinal)
+                || leftBookmarks[i].Snapshot != rightBookmarks[i].Snapshot)
+            {
+                return false;
+            }
+        }
+
+        return left.MeasureStart == right.MeasureStart
+            && left.MeasureEnd == right.MeasureEnd;
+    }
+
+    /// <summary>
+    /// Snapshot of the authoring state worth persisting. Returns null when
+    /// there is nothing to store, so the layout JSON stays free of empty
+    /// viewport blocks. Half-open ruler segments are intentionally dropped.
+    /// </summary>
+    public ViewportWorkspaceState? CaptureWorkspaceViewportState()
+    {
+        var bookmarks = CameraBookmarks.Where(bookmark => bookmark is not null)
+            .ToArray();
+        var hasSegment = _measureStart is { } start && _measureEnd is { } end;
+        if (bookmarks.Length == 0 && !hasSegment)
+            return null;
+
+        return new ViewportWorkspaceState
+        {
+            Bookmarks = bookmarks.Length == 0 ? null : bookmarks,
+            MeasureStart = hasSegment
+                ? ViewportMeasurePoint.FromVector(_measureStart!.Value)
+                : null,
+            MeasureEnd = hasSegment
+                ? ViewportMeasurePoint.FromVector(_measureEnd!.Value)
+                : null,
+        };
+    }
+
+    private void PersistWorkspaceViewportState()
+    {
+        if (_applyingWorkspaceViewportState)
+            return;
+        _workspace.UpdateViewportState(CaptureWorkspaceViewportState());
     }
 
     /// <summary>

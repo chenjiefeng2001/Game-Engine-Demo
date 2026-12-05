@@ -152,6 +152,13 @@ public sealed class SceneViewportChromeTests
         scene.ShowRelationshipOverlay = false;
         Assert.AreEqual(6, scene.OverlayMask);
         Assert.IsFalse(scene.ShowRelationshipOverlay);
+
+        scene.ShowEmptyOverlay = true;
+        Assert.AreEqual(262, scene.OverlayMask);
+        Assert.IsTrue(scene.ShowEmptyOverlay);
+        scene.ShowEmptyOverlay = false;
+        Assert.AreEqual(6, scene.OverlayMask);
+        Assert.IsFalse(scene.ShowEmptyOverlay);
     }
 
     [TestMethod]

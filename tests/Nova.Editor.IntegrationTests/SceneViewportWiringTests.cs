@@ -1,6 +1,7 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.ViewModels;
+using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
 using System.Numerics;
 
@@ -945,6 +946,40 @@ public sealed class SceneViewportWiringTests
             SceneViewportRenderMode.Shaded,
             SceneViewportRenderMode.ToViewMode("Material Preview"),
             "unsupported modes must not reach the native boundary");
+    }
+
+    [TestMethod]
+    public void Viewport_bookmarks_and_ruler_segment_survive_a_new_view_model()
+    {
+        using var fixture = new Fixture();
+        var snapshot = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            1f, 2f, 3f, 10f, -15f, 9f, 55f, 4f, 0.05f, 500f, 0.25f);
+        Assert.IsTrue(fixture.Source.TrySetCameraSnapshot(snapshot));
+        Assert.IsTrue(fixture.Scene.SaveCameraBookmark());
+
+        fixture.Scene.MeasureActive = true;
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(1f, 2f, 3f)));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(4f, 6f, 3f)));
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.AreEqual(1, stored!.Bookmarks!.Count);
+        Assert.AreEqual(snapshot, stored.Bookmarks[0].Snapshot);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(1f, 2f, 3f), stored.MeasureStart);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(4f, 6f, 3f), stored.MeasureEnd);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.AreEqual(1, restored.CameraBookmarks.Count);
+        Assert.AreEqual(
+            stored.Bookmarks[0].Name, restored.CameraBookmarks[0].Name);
+        Assert.AreEqual(
+            stored.Bookmarks[0].Snapshot, restored.CameraBookmarks[0].Snapshot);
+        Assert.IsTrue(restored.MeasureVisible,
+            "a completed ruler segment stays visible after restore");
+        Assert.AreEqual(5d, restored.MeasureDistance!.Value, 1e-4);
     }
 
     private sealed class Fixture : IDisposable

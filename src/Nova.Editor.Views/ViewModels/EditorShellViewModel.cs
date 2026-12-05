@@ -2382,6 +2382,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     private void OnLayoutChanged(object? sender, LayoutChangedEventArgs e)
         => RunOnUI(() =>
         {
+            Scene.ApplyWorkspaceViewportState(e.Layout.Viewport);
             Raise(nameof(Layout));
             RaiseCommandStates();
         });
