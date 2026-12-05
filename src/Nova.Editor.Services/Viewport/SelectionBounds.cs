@@ -1,0 +1,127 @@
+using System.Globalization;
+using System.Numerics;
+using Nova.Editor.Services.Model;
+
+namespace Nova.Editor.Services.Viewport;
+
+/// <summary>
+/// Conservative world-space AABB for the editor selection.
+///
+/// The managed document owns transforms and component metadata, not mesh vertex
+/// data, so the extents come from component metadata: collider half sizes when
+/// present, otherwise the unit footprint of sprite/mesh renderers and small
+/// icons for cameras/lights. That is exact for unit quads/cubes and
+/// conservative for other assets, which is what frame-selected fitting and the
+/// bounding-box-center pivot need.
+/// </summary>
+public static class SelectionBounds
+{
+    public static bool TryCompute(IEnumerable<SceneNode> nodes,
+        out Vector3 min, out Vector3 max)
+    {
+        min = new Vector3(float.MaxValue);
+        max = new Vector3(float.MinValue);
+        var any = false;
+        foreach (var node in nodes)
+        {
+            if (!TryComputeNode(node, out var nodeMin, out var nodeMax))
+                continue;
+            min = Vector3.Min(min, nodeMin);
+            max = Vector3.Max(max, nodeMax);
+            any = true;
+        }
+
+        if (!any || min.X > max.X)
+        {
+            min = Vector3.Zero;
+            max = Vector3.Zero;
+            return false;
+        }
+        return true;
+    }
+
+    public static bool TryComputeNode(SceneNode node, out Vector3 min,
+        out Vector3 max)
+    {
+        var world = TransformGizmoMath.WorldTransform(node);
+        var half = LocalHalfExtents(node);
+        var scaled = new Vector3(
+            MathF.Abs(half.X * world.Scale.X),
+            MathF.Abs(half.Y * world.Scale.Y),
+            MathF.Abs(half.Z * world.Scale.Z));
+        var rotated = Vector3.Abs(Vector3.Transform(scaled, world.Rotation));
+        min = world.Position - rotated;
+        max = world.Position + rotated;
+        return
+            float.IsFinite(min.X) && float.IsFinite(min.Y) && float.IsFinite(min.Z) &&
+            float.IsFinite(max.X) && float.IsFinite(max.Y) && float.IsFinite(max.Z);
+    }
+
+    public static Vector3 Center(Vector3 min, Vector3 max) => (min + max) * 0.5f;
+
+    /// <summary>Radius of the world AABB diagonal; never zero for fitting.</summary>
+    public static float Radius(Vector3 min, Vector3 max)
+        => MathF.Max(0.5f, (max - min).Length() * 0.5f);
+
+    /// <summary>Eight world-space corners, ordered min/min/min first.</summary>
+    public static IEnumerable<Vector3> Corners(Vector3 min, Vector3 max)
+    {
+        for (var index = 0; index < 8; index++)
+        {
+            yield return new Vector3(
+                (index & 1) == 0 ? min.X : max.X,
+                (index & 2) == 0 ? min.Y : max.Y,
+                (index & 4) == 0 ? min.Z : max.Z);
+        }
+    }
+
+    private static Vector3 LocalHalfExtents(SceneNode node)
+    {
+        if (node.HasComponent(SceneComponentTypes.Collider))
+        {
+            var shape = Text(node, "collider.shape", "Box");
+            if (string.Equals(shape, "Circle", StringComparison.OrdinalIgnoreCase))
+            {
+                var radius = (float)Number(node, "collider.radius", 0.5d);
+                return new Vector3(radius, radius, radius);
+            }
+
+            var halfX = (float)Number(node, "collider.halfX", 0.5d);
+            var halfY = (float)Number(node, "collider.halfY", 0.5d);
+            return new Vector3(halfX, halfY, halfY);
+        }
+
+        if (node.HasComponent(SceneComponentTypes.Sprite))
+            return new Vector3(0.5f, 0.5f, 0f);
+        if (node.HasComponent(SceneComponentTypes.Mesh) ||
+            node.HasComponent(SceneComponentTypes.MeshRenderer))
+            return new Vector3(0.5f, 0.5f, 0.5f);
+        if (node.HasComponent(SceneComponentTypes.Camera))
+            return new Vector3(0.25f, 0.2f, 0.3f);
+        if (node.HasComponent(SceneComponentTypes.Light))
+            return new Vector3(0.25f, 0.25f, 0.25f);
+        return new Vector3(0.5f, 0.5f, 0.5f);
+    }
+
+    private static double Number(SceneNode node, string key, double fallback)
+    {
+        var value = node.GetProperty(key);
+        return value switch
+        {
+            null => fallback,
+            double d => double.IsFinite(d) ? d : fallback,
+            float f => float.IsFinite(f) ? f : fallback,
+            int i => i,
+            long l => l,
+            string s when double.TryParse(s, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var parsed) &&
+                double.IsFinite(parsed) => parsed,
+            _ => fallback,
+        };
+    }
+
+    private static string Text(SceneNode node, string key, string fallback)
+        => node.GetProperty(key) is string value && !string.IsNullOrWhiteSpace(value)
+            ? value
+            : fallback;
+}

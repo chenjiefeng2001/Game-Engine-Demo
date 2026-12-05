@@ -42,6 +42,7 @@
 #include "Engine/Rendering/TransientHeap.h"
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Core/GameObject/SpriteComponent.h"
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/CameraComponent.h"
 #include "Engine/Core/GameObject/LightComponent.h"
@@ -57,6 +58,7 @@
 #include <chrono>
 #include <cmath>
 #include <algorithm>
+#include <cstdio>
 
 namespace Engine {
 
@@ -1256,6 +1258,30 @@ void Application::RenderProductionOverlays(
       for (const auto &edge : edges)
         draw.Line(corners[edge[0]], corners[edge[1]], color);
     }
+
+    // Sprite renderers have no vertex buffer to measure, so their local
+    // footprint is the unit quad the batch path draws. This closes the old
+    // "bounds overlay only covers MeshComponent" gap for 2D entities.
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      if (obj->GetComponent<MeshComponent>() != nullptr) continue;
+      auto *sprite = obj->GetComponent<SpriteComponent>();
+      if (!sprite || !sprite->IsVisible()) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const float localX[4] = {-0.5f, 0.5f, 0.5f, -0.5f};
+      const float localY[4] = {-0.5f, -0.5f, 0.5f, 0.5f};
+      Engine::Vec3 corners[4];
+      for (int corner = 0; corner < 4; ++corner) {
+        const float lx = localX[corner];
+        const float ly = localY[corner];
+        corners[corner] = Engine::Vec3{
+            world.data[0] * lx + world.data[4] * ly + world.data[12],
+            world.data[1] * lx + world.data[5] * ly + world.data[13],
+            world.data[2] * lx + world.data[6] * ly + world.data[14]};
+      }
+      for (int edge = 0; edge < 4; ++edge)
+        draw.Line(corners[edge], corners[(edge + 1) % 4], color);
+    }
   }
   if ((m_ProductionOverlayMask & 4u) != 0) {
     const Engine::Vec4 color{1.0f, 0.72f, 0.20f, 0.95f};
@@ -1319,9 +1345,24 @@ void Application::RenderProductionOverlays(
 
       constexpr float kNear = 0.35f;
       constexpr float kFar = 4.0f;
-      constexpr float kAspect = 1.6f;
+      // The component-owned viewport is the only aspect data the editor
+      // projection already carries. Prefer it over the old fixed 1.6 so the
+      // drawn frustum matches a 16:9 or custom camera rectangle.
+      float aspect = 1.6f;
+      {
+        float viewportX = 0.f;
+        float viewportY = 0.f;
+        float viewportW = 0.f;
+        float viewportH = 0.f;
+        if (std::sscanf(camera->GetViewport().c_str(), "%f %f %f %f",
+                        &viewportX, &viewportY, &viewportW, &viewportH) == 4 &&
+            viewportW > 1.f && viewportH > 1.f) {
+          aspect = viewportW / viewportH;
+        }
+      }
       const float halfNear = std::tan(0.5235988f) * kNear;
       const float halfFar = std::tan(0.5235988f) * kFar;
+      const float kAspect = aspect;
       const Engine::Vec3 nearCentre = pos + forward * kNear;
       const Engine::Vec3 farCentre = pos + forward * kFar;
       const float xs[4] = {-1.f, 1.f, 1.f, -1.f};

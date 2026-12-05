@@ -346,7 +346,7 @@
                     </nova:NovaGrid>
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -493,6 +493,9 @@
                                     IsEnabled="{Binding SupportsViewportLayout}"
                                     IsVisible="{Binding QuadView}"
                                     AutomationProperties.Name="{loc:Text viewport.layout.active}" />
+                          <CheckBox Grid.Row="34"
+                                    Content="{loc:Text viewport.selection.enclose}"
+                                    IsChecked="{Binding EncloseSelection, Mode=TwoWay}" />
                         </nova:NovaGrid>
                       </Flyout>
                     </Button.Flyout>

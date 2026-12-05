@@ -426,6 +426,7 @@ public static class TextCatalogFactory
         yield return New("viewport.pivot.median", "Median");
         yield return New("viewport.pivot.active", "Active");
         yield return New("viewport.pivot.individual", "Individual");
+        yield return New("viewport.pivot.bounds", "Bounding box center");
         yield return New("viewport.pivot.cursor", "3D Cursor");
         yield return New("viewport.cursor.title", "3D cursor");
         yield return New("viewport.cursor.reset", "Reset cursor to origin");
@@ -478,6 +479,7 @@ public static class TextCatalogFactory
         yield return New("viewport.normal.source", "Normal source");
         yield return New("viewport.selection.shape", "Selection shape");
         yield return New("viewport.selection.through", "Select through");
+        yield return New("viewport.selection.enclose", "Enclose selection");
         yield return New("viewport.camera.options", "Camera");
         yield return New("viewport.camera.options.tip", "Camera settings");
         yield return New("viewport.camera.fov", "Field of view");

@@ -342,6 +342,61 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Bounds_pivot_sends_the_selection_aabb_center_to_the_backend()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        var enemy = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.enemy"))!;
+        fixture.Workspace.Selection.SetSelection(
+            new[] { player.Id, enemy.Id }, player.Id);
+
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Bounds;
+        Assert.IsTrue(fixture.Source.LastGizmoCursorPivot);
+        Assert.IsFalse(fixture.Source.LastGizmoPrimaryPivot);
+        // Sprite half extents: player (2.5, 0) and enemy (-3, 1) union to
+        // [-3.5..3, -0.5..1.5], whose center is (-0.25, 0.5, 0).
+        Assert.AreEqual(new Vector3(-0.25f, 0.5f, 0f),
+            fixture.Source.LastGizmoCursor!.Value);
+
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Cursor;
+        Assert.AreEqual(fixture.Scene.CursorPosition,
+            fixture.Source.LastGizmoCursor!.Value);
+    }
+
+    [TestMethod]
+    public void Bounds_pivot_refreshes_when_the_selection_changes()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        var enemy = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.enemy"))!;
+
+        fixture.Workspace.Selection.SetSelection(
+            new[] { player.Id }, player.Id);
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Bounds;
+        Assert.AreEqual(new Vector3(2.5f, 0f, 0f),
+            fixture.Source.LastGizmoCursor!.Value);
+
+        fixture.Workspace.Selection.SetSelection(
+            new[] { enemy.Id }, enemy.Id);
+        Assert.AreEqual(new Vector3(-3f, 1f, 0f),
+            fixture.Source.LastGizmoCursor!.Value,
+            "a selection change must refresh the AABB center");
+    }
+
+    [TestMethod]
+    public void Enclose_selection_is_exposed_to_the_view()
+    {
+        using var fixture = new Fixture();
+        Assert.IsFalse(fixture.Scene.EncloseSelection);
+        fixture.Scene.EncloseSelection = true;
+        Assert.IsTrue(fixture.Scene.EncloseSelection);
+    }
+
+    [TestMethod]
     public void Snap_mode_and_steps_are_exposed_and_clamped()
     {
         using var fixture = new Fixture();

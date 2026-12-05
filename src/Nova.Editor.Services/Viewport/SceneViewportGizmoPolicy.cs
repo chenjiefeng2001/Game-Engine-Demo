@@ -71,16 +71,26 @@ public static class SceneViewportGizmoPolicy
 
     /// <summary>
     /// Resolves the single gizmo pivot for the current mode. Median averages
-    /// the selection; Active/Individual use the primary; Cursor uses the
-    /// explicit scene cursor.
+    /// the selection; Active/Individual use the primary; Bounds uses the
+    /// selection AABB center; Cursor uses the explicit scene cursor.
     /// </summary>
     public static Vector3 ResolvePivot(
         SceneViewportPivotMode mode, Vector3 median, Vector3 primary,
         Vector3 cursor)
+        => ResolvePivot(mode, median, primary, cursor, primary);
+
+    /// <summary>
+    /// Overload used when the caller can supply the selection AABB center.
+    /// Callers without bounds data keep the old primary fallback behavior.
+    /// </summary>
+    public static Vector3 ResolvePivot(
+        SceneViewportPivotMode mode, Vector3 median, Vector3 primary,
+        Vector3 cursor, Vector3 bounds)
         => mode switch
         {
             SceneViewportPivotMode.Median => median,
             SceneViewportPivotMode.Cursor => cursor,
+            SceneViewportPivotMode.Bounds => bounds,
             _ => primary,
         };
 
