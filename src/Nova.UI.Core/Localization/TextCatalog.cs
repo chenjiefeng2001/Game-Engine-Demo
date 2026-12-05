@@ -472,6 +472,9 @@ public static class TextCatalogFactory
         yield return New("viewport.axis.tripod", "Axis tripod");
         yield return New("viewport.axis.tripod.hint",
             "Click an axis to snap the view; drag to orbit; Shift+drag to roll");
+        yield return New("viewport.cube", "View cube");
+        yield return New("viewport.cube.hint",
+            "Click a face to snap the view; drag to orbit; Shift+drag to roll");
         yield return New("viewport.grid.toggle", "Show grid");
         yield return New("viewport.grid.plane", "Grid plane");
         yield return New("viewport.overlay.origin", "Origin axes");
@@ -493,6 +496,9 @@ public static class TextCatalogFactory
         yield return New("viewport.camera.ortho", "Orthographic");
         yield return New("viewport.camera.ortho-size", "Orthographic size");
         yield return New("viewport.camera.auto-perspective", "Auto perspective");
+        yield return New("viewport.camera.turntable", "Turntable orbit");
+        yield return New("viewport.camera.turntable.hint",
+            "On: orbit around world up. Off: trackball around the current view axes");
         yield return New("viewport.camera.near", "Near clip");
         yield return New("viewport.camera.far", "Far clip");
         yield return New("viewport.camera.roll", "Roll (deg)");

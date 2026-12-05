@@ -106,11 +106,14 @@ public sealed class AxisTripod : Control
             Math.Cos(pitch) * Math.Cos(yaw),
             Math.Sin(pitch),
             Math.Cos(pitch) * Math.Sin(yaw));
-        var right = Vector3.Cross(Vector3.Up, forward);
+        // Screen right is cross(forward, worldUp), matching the native camera
+        // and the view-cube maths. The previous cross(worldUp, forward) order
+        // mirrored every axis horizontally.
+        var right = Vector3.Cross(forward, Vector3.Up);
         if (right.LengthSquared < 1e-6)
             right = Vector3.Right;
         right = Vector3.Normalize(right);
-        var up = Vector3.Normalize(Vector3.Cross(forward, right));
+        var up = Vector3.Normalize(Vector3.Cross(right, forward));
 
         var axes = new (int Axis, Vector3 Direction, Color Color, string Label)[]
         {

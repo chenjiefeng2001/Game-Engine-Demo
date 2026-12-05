@@ -664,7 +664,7 @@
                     </nova:NovaGrid>
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.camera}"
@@ -707,6 +707,10 @@
                           <CheckBox Grid.Row="14" Content="{loc:Text viewport.camera.auto-perspective}"
                                     IsChecked="{Binding AutoPerspective}"
                                     IsEnabled="{Binding SupportsCameraState}" />
+                          <CheckBox Grid.Row="15" Content="{loc:Text viewport.camera.turntable}"
+                                    IsChecked="{Binding TurntableOrbit}"
+                                    IsEnabled="{Binding SupportsCameraState}"
+                                    ToolTip.Tip="{loc:Text viewport.camera.turntable.hint}" />
                         </nova:NovaGrid>
                       </Flyout>
                     </Button.Flyout>
@@ -726,7 +730,7 @@
                     </nova:NovaGrid>
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="210">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.camera.fov}" Classes="nova-muted" />
@@ -769,6 +773,10 @@
                           <CheckBox Grid.Row="11" Content="{loc:Text viewport.camera.auto-perspective}"
                                     IsChecked="{Binding AutoPerspective}"
                                     IsEnabled="{Binding SupportsCameraState}" />
+                          <CheckBox Grid.Row="12" Content="{loc:Text viewport.camera.turntable}"
+                                    IsChecked="{Binding TurntableOrbit}"
+                                    IsEnabled="{Binding SupportsCameraState}"
+                                    ToolTip.Tip="{loc:Text viewport.camera.turntable.hint}" />
                         </nova:NovaGrid>
                       </Flyout>
                     </Button.Flyout>
@@ -780,15 +788,29 @@
                       Background="Transparent"
                       IsVisible="{Binding !Layout.Compact}"
                       HorizontalAlignment="Right">
-                <view:AxisTripod x:Name="ViewportAxisTripod"
+                <StackPanel Orientation="Vertical"
+                            Spacing="6"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
+                  <view:ViewCube x:Name="ViewportViewCube"
                                  Width="64" Height="64"
                                  CameraYaw="{Binding CameraYaw}"
                                  CameraPitch="{Binding CameraPitch}"
                                  IsEnabled="{Binding SupportsCameraState}"
-                                 AxisClicked="OnAxisTripodClicked"
+                                 FaceClicked="OnViewCubeFaceClicked"
                                  OrbitDragged="OnAxisTripodOrbitDragged"
-                                 ToolTip.Tip="{loc:Text viewport.axis.tripod.hint}"
-                                 AutomationProperties.Name="{loc:Text viewport.axis.tripod}" />
+                                 ToolTip.Tip="{loc:Text viewport.cube.hint}"
+                                 AutomationProperties.Name="{loc:Text viewport.cube}" />
+                  <view:AxisTripod x:Name="ViewportAxisTripod"
+                                   Width="64" Height="64"
+                                   CameraYaw="{Binding CameraYaw}"
+                                   CameraPitch="{Binding CameraPitch}"
+                                   IsEnabled="{Binding SupportsCameraState}"
+                                   AxisClicked="OnAxisTripodClicked"
+                                   OrbitDragged="OnAxisTripodOrbitDragged"
+                                   ToolTip.Tip="{loc:Text viewport.axis.tripod.hint}"
+                                   AutomationProperties.Name="{loc:Text viewport.axis.tripod}" />
+                </StackPanel>
               </Border>
             </nova:NovaGrid>
 
