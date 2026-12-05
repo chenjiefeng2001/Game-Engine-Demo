@@ -1,4 +1,5 @@
 using Nova.Editor.Services;
+using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
@@ -24,6 +25,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private readonly EditorWorkspace _workspace;
     private readonly EventHandler _onSceneProjectionChanged;
     private readonly EventHandler<SelectionChangedEventArgs> _onSelectionChanged;
+    private AssetMeshBoundsProvider? _meshBoundsProvider;
+    private AssetCatalog? _meshBoundsCatalog;
     private SceneViewportTool _tool = SceneViewportTool.Select;
     private SceneViewportSpace _space = SceneViewportSpace.World;
     private SceneViewportPivotMode _pivotMode = SceneViewportPivotMode.Median;
@@ -1330,6 +1333,40 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         source.SetGizmoState((int)Tool, local, view, primaryPivot, cursorPivot);
     }
 
+    /// <summary>
+    /// Mesh vertex bounds are available only when a scanned asset catalog is
+    /// attached. The provider is recreated if the workspace swaps catalogs, so
+    /// its cache never outlives the files it was built from.
+    /// </summary>
+    private IMeshBoundsProvider? MeshBoundsProvider
+    {
+        get
+        {
+            var catalog = _workspace.AssetCatalog;
+            if (catalog is null || !catalog.HasRoot)
+                return null;
+            if (!ReferenceEquals(_meshBoundsCatalog, catalog))
+            {
+                _meshBoundsCatalog = catalog;
+                _meshBoundsProvider = new AssetMeshBoundsProvider(catalog);
+            }
+            return _meshBoundsProvider;
+        }
+    }
+
+    /// <summary>
+    /// Selection AABB with real mesh vertex extents when the mesh asset can be
+    /// resolved; falls back to component metadata for arbitrary/non-OBJ assets.
+    /// </summary>
+    public bool TryComputeSelectionBounds(IEnumerable<SceneNode> nodes,
+        out Vector3 min, out Vector3 max)
+        => SelectionBounds.TryCompute(nodes, out min, out max, MeshBoundsProvider);
+
+    public bool TryComputeNodeBounds(SceneNode node, out Vector3 min,
+        out Vector3 max)
+        => SelectionBounds.TryComputeNode(node, out min, out max,
+            MeshBoundsProvider);
+
     private bool TryGetSelectionBoundsCenter(out Vector3 center)
     {
         center = Vector3.Zero;
@@ -1340,7 +1377,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             .Select(node => node!)
             .ToArray();
         if (nodes.Length == 0 ||
-            !SelectionBounds.TryCompute(nodes, out var min, out var max))
+            !TryComputeSelectionBounds(nodes, out var min, out var max))
             return false;
         center = SelectionBounds.Center(min, max);
         return true;
@@ -1539,7 +1576,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return false;
 
         ExitCameraView();
-        if (!SelectionBounds.TryCompute(nodes, out var min, out var max))
+        if (!TryComputeSelectionBounds(nodes, out var min, out var max))
             return false;
 
         // For a single selected root, keep its own origin as the focus (the

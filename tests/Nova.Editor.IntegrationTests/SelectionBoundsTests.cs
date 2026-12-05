@@ -80,10 +80,54 @@ public sealed class SelectionBoundsTests
     }
 
     [TestMethod]
+    public void Mesh_vertex_bounds_use_asymmetric_local_extents()
+    {
+        var node = Node("bounds.obj", "Obj", new Vector3(5f, 0f, 0f));
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        var provider = new FixedMeshBoundsProvider(
+            new Vector3(-1f, -2f, -3f), new Vector3(2f, 1f, 4f));
+
+        Assert.IsTrue(SelectionBounds.TryComputeNode(
+            node, out var min, out var max, provider));
+        Assert.AreEqual(new Vector3(4f, -2f, -3f), min,
+            "the mesh-local min must be translated, not centered on the pivot");
+        Assert.AreEqual(new Vector3(7f, 1f, 4f), max);
+    }
+
+    [TestMethod]
+    public void Mesh_provider_falls_back_when_it_has_no_bounds()
+    {
+        var node = Node("bounds.fallback", "Fallback", Vector3.Zero);
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        var provider = new FixedMeshBoundsProvider(
+            new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f),
+            available: false);
+
+        Assert.IsTrue(SelectionBounds.TryComputeNode(
+            node, out var min, out var max, provider));
+        Assert.AreEqual(new Vector3(-0.5f, -0.5f, -0.5f), min,
+            "missing mesh bounds keep the conservative unit footprint");
+        Assert.AreEqual(new Vector3(0.5f, 0.5f, 0.5f), max);
+    }
+
+    [TestMethod]
     public void Empty_selection_returns_false()
     {
         Assert.IsFalse(SelectionBounds.TryCompute(
             Array.Empty<SceneNode>(), out _, out _));
+    }
+
+    private sealed class FixedMeshBoundsProvider(
+        Vector3 localMin, Vector3 localMax, bool available = true)
+        : IMeshBoundsProvider
+    {
+        public bool TryGetNodeBounds(SceneNode node, out Vector3 min,
+            out Vector3 max)
+        {
+            min = localMin;
+            max = localMax;
+            return available;
+        }
     }
 
     private static SceneNode Node(string id, string name, Vector3 position)
