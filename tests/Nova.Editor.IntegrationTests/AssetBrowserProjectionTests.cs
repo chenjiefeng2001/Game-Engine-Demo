@@ -76,6 +76,21 @@ public sealed class AssetBrowserProjectionTests
     }
 
     [TestMethod]
+    public void Folder_expand_state_filters_the_flat_tree()
+    {
+        var vm = new AssetBrowserViewModel(_directory);
+        Assert.IsTrue(vm.Folders.Any(folder => folder.Name == "sub"));
+
+        vm.ToggleFolder(vm.Folders[0]);
+
+        Assert.IsFalse(vm.Folders.Any(folder => folder.Name == "sub"));
+
+        vm.ToggleFolder(vm.Folders[0]);
+
+        Assert.IsTrue(vm.Folders.Any(folder => folder.Name == "sub"));
+    }
+
+    [TestMethod]
     public void Search_spans_the_tree_and_keeps_relative_context()
     {
         var vm = new AssetBrowserViewModel(_directory);
@@ -95,7 +110,7 @@ public sealed class AssetBrowserProjectionTests
 
         vm.Zoom = 1.5;
         Assert.AreEqual(180d, vm.TileWidth, 1e-9);
-        Assert.AreEqual(45d, vm.TileHeight, 1e-9);
+        Assert.AreEqual(72d, vm.TileHeight, 1e-9);
 
         vm.Zoom = 9;
         Assert.AreEqual(1.6d, vm.Zoom, 1e-9);

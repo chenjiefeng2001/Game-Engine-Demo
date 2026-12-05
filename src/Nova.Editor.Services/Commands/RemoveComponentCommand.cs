@@ -1,22 +1,40 @@
+using System.Globalization;
+using System.Text.Json;
 using Nova.Editor.Services.Model;
 using Nova.UI;
 
 namespace Nova.Editor.Services.Commands;
 
 /// <summary>
-/// EC-01 detach-component transaction. Captures the component's display index
-/// and every owned property value so undo restores the exact card order and
-/// values instead of re-seeding schema defaults.
+/// EC-01 detach-component transaction. Captures the component's display index,
+/// opaque native payload and every owned property value so undo restores the
+/// exact card order and values instead of re-seeding schema defaults.
 /// </summary>
 public sealed class RemoveComponentCommand : IUndoableCommand
 {
+    private sealed record NativeOverrideOwner(SceneNode Root, NativePrefabInstance Original);
+
     private readonly SceneDocument _document;
     private readonly SceneNode _node;
     private readonly string _componentType;
     private readonly PropertyDefinition[] _definitions;
     private readonly Dictionary<string, object?> _removedValues = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object?> _removedPropertyOverrides = new(StringComparer.Ordinal);
     private readonly bool _hadPrefabOverride;
     private readonly object? _oldPrefabOverride;
+    private static readonly string[] SpriteNativeStateKeys =
+    [
+        "native.spriteGuid",
+        "native.spriteVisible",
+        "native.spriteLayer",
+        "native.spriteVisibilityManaged",
+        "native.spriteLayerManaged",
+    ];
+    private readonly Dictionary<string, object?> _removedSpriteNativeState = new(StringComparer.Ordinal);
+    private readonly List<NativeOverrideOwner> _prunedOverrideOwners = new();
+    private bool _hadNativeComponent;
+    private string? _removedNativeType;
+    private JsonElement? _removedNativeComponent;
     private int _index;
 
     public RemoveComponentCommand(
@@ -58,9 +76,48 @@ public sealed class RemoveComponentCommand : IUndoableCommand
             .FirstOrDefault(pair => string.Equals(
                 pair.component, _componentType, StringComparison.Ordinal)).index;
         _removedValues.Clear();
+        _removedPropertyOverrides.Clear();
+        _removedSpriteNativeState.Clear();
+        _prunedOverrideOwners.Clear();
+        _removedNativeType = NativeComponentType(_componentType);
+        _hadNativeComponent = _removedNativeType is { } nativeType
+            && !_node.Components.Any(component =>
+                !string.Equals(component, _componentType, StringComparison.Ordinal)
+                && string.Equals(NativeComponentType(component), nativeType, StringComparison.Ordinal))
+            && _node.NativeComponents.ContainsKey(nativeType);
+        _removedNativeComponent = _hadNativeComponent
+            ? _node.CloneNativeComponent(_removedNativeType!)
+            : null;
+
+        // Native prefab override records live on the owning instance root, not
+        // on the node they describe. Prune the envelope there so a later native
+        // projection cannot resurrect records for a component that no longer
+        // exists (SceneProjectionSerializer only filters by mapped local id).
+        if (_removedNativeType is { } overrideType)
+            PruneNativeOverrides(overrideType);
+
+        if (_hadNativeComponent)
+            _node.RemoveNativeComponent(_removedNativeType!);
+        if (string.Equals(_componentType, SceneComponentTypes.Sprite, StringComparison.Ordinal))
+        {
+            foreach (var key in SpriteNativeStateKeys)
+            {
+                if (!_node.HasProperty(key))
+                    continue;
+                _removedSpriteNativeState[key] = _node.GetProperty(key);
+                _node.RemoveProperty(key);
+            }
+        }
 
         foreach (var definition in _definitions)
         {
+            var overrideKey = "property:" + definition.Key;
+            if (_node.PrefabOverrides.ContainsKey(overrideKey))
+            {
+                _removedPropertyOverrides[overrideKey] = _node.PrefabOverrides[overrideKey];
+                _node.RemovePrefabOverride(overrideKey);
+            }
+
             if (!_node.HasProperty(definition.Key))
                 continue;
 
@@ -76,8 +133,18 @@ public sealed class RemoveComponentCommand : IUndoableCommand
     public void Undo()
     {
         _node.InsertComponent(_index, _componentType);
+        if (_hadNativeComponent
+            && _removedNativeType is { } nativeType
+            && _removedNativeComponent is { } nativeComponent)
+        {
+            _node.SetNativeComponent(nativeType, nativeComponent);
+        }
+        foreach (var (key, value) in _removedSpriteNativeState)
+            _node.SetProperty(key, value);
         foreach (var (key, value) in _removedValues)
             _node.SetProperty(key, value);
+        foreach (var (key, value) in _removedPropertyOverrides)
+            _node.SetPrefabOverride(key, value);
         if (_node.IsPrefabInstance)
         {
             if (_hadPrefabOverride)
@@ -85,5 +152,54 @@ public sealed class RemoveComponentCommand : IUndoableCommand
             else
                 _node.RemovePrefabOverride("component:" + _componentType);
         }
+
+        // Restore the exact original envelope object (including every record)
+        // for each captured instance root. Nested roots are handled per node.
+        foreach (var (root, original) in _prunedOverrideOwners)
+            root.NativePrefab = original;
     }
+
+    private void PruneNativeOverrides(string nativeType)
+    {
+        if (string.IsNullOrWhiteSpace(_node.PrefabLocalId)
+            || !ulong.TryParse(_node.PrefabLocalId, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var localId)
+            || localId == 0)
+        {
+            return;
+        }
+
+        for (var owner = _node; owner is not null; owner = owner.Parent)
+        {
+            if (owner.NativePrefab is not { } envelope)
+                continue;
+            if (_node.PrefabSourceId is { } sourceId && envelope.PrefabId != sourceId)
+                continue;
+            if (!envelope.LocalToScene.ContainsKey(localId))
+                continue;
+
+            var removed = false;
+            var remaining = new List<NativePrefabOverride>(envelope.Overrides.Count);
+            foreach (var record in envelope.Overrides)
+            {
+                if (record.LocalId == localId
+                    && string.Equals(record.Component, nativeType, StringComparison.Ordinal))
+                {
+                    removed = true;
+                    continue;
+                }
+                remaining.Add(record);
+            }
+            if (!removed)
+                continue;
+
+            _prunedOverrideOwners.Add(new NativeOverrideOwner(owner, envelope));
+            owner.NativePrefab = envelope.WithOverrides(remaining);
+        }
+    }
+
+    private static string? NativeComponentType(string componentType)
+        => string.Equals(componentType, SceneComponentTypes.MeshRenderer, StringComparison.Ordinal)
+            ? SceneComponentTypes.Mesh
+            : componentType;
 }

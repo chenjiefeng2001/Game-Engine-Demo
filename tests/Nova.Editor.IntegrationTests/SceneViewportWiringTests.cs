@@ -2,6 +2,7 @@ using Nova.Editor.Services;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI.Core.Viewport;
+using System.Numerics;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -23,10 +24,352 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(1, fixture.Source.GridCalls);
         Assert.IsTrue(fixture.Source.LastGridVisible);
         Assert.AreEqual(1, fixture.Source.OverlayCalls);
-        Assert.AreEqual(1, fixture.Source.LastOverlayMask);
+        Assert.AreEqual(25, fixture.Source.LastOverlayMask);
         // v1.26: the initial render mode is pushed after the host is attached.
         Assert.AreEqual(1, fixture.Source.ViewModeCalls);
         Assert.AreEqual(SceneViewportRenderMode.Shaded, fixture.Source.LastViewMode);
+    }
+
+    [TestMethod]
+    public void Gizmo_state_follows_space_orientation_and_scale()
+    {
+        using var fixture = new Fixture();
+
+        Assert.AreEqual(1, fixture.Source.GizmoCalls);
+        Assert.AreEqual((int)SceneViewportTool.Select, fixture.Source.LastGizmoTool);
+        Assert.IsFalse(fixture.Source.LastGizmoLocal);
+        Assert.IsFalse(fixture.Source.LastGizmoView);
+
+        fixture.Scene.Tool = SceneViewportTool.Move;
+        Assert.AreEqual((int)SceneViewportTool.Move, fixture.Source.LastGizmoTool);
+        Assert.IsFalse(fixture.Source.LastGizmoLocal);
+
+        fixture.Scene.Space = SceneViewportSpace.Local;
+        Assert.IsTrue(fixture.Source.LastGizmoLocal);
+        Assert.IsFalse(fixture.Source.LastGizmoView);
+
+        fixture.Scene.Space = SceneViewportSpace.View;
+        Assert.IsFalse(fixture.Source.LastGizmoLocal,
+            "view orientation is not local space");
+        Assert.IsTrue(fixture.Source.LastGizmoView,
+            "view orientation follows the camera basis");
+
+        fixture.Scene.Space = SceneViewportSpace.World;
+        fixture.Scene.Tool = SceneViewportTool.Scale;
+        Assert.IsTrue(
+            fixture.Source.LastGizmoLocal,
+            "scale always uses the primary's local axes");
+        Assert.IsFalse(fixture.Source.LastGizmoView,
+            "scale ignores view orientation");
+
+        fixture.Scene.Tool = SceneViewportTool.Rotate;
+        Assert.IsFalse(fixture.Source.LastGizmoLocal);
+        Assert.IsFalse(fixture.Source.LastGizmoView);
+    }
+
+    [TestMethod]
+    public void Pivot_mode_marks_the_primary_pivot_for_native_drawing()
+    {
+        using var fixture = new Fixture();
+        Assert.IsFalse(fixture.Source.LastGizmoPrimaryPivot,
+            "median is the default and averages all selected objects");
+
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Active;
+        Assert.IsTrue(fixture.Source.LastGizmoPrimaryPivot);
+
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Individual;
+        Assert.IsTrue(fixture.Source.LastGizmoPrimaryPivot);
+
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Median;
+        Assert.IsFalse(fixture.Source.LastGizmoPrimaryPivot);
+    }
+
+    [TestMethod]
+    public void Align_view_to_selected_camera_writes_the_camera_snapshot()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 5f, 0f, 0f, 10f);
+        var camera = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.main-camera"))!;
+        fixture.Workspace.Selection.Select(camera.Id);
+
+        Assert.IsTrue(fixture.Scene.AlignViewToSelectedCamera());
+        var snapshot = fixture.Source.LastCameraSnapshot!.Value;
+        Assert.AreEqual(0f, snapshot.FocusX, 1e-4f);
+        Assert.AreEqual(0f, snapshot.FocusY, 1e-4f);
+        Assert.AreEqual(0f, snapshot.FocusZ, 1e-4f,
+            "camera at z=-10 looking +Z focuses the origin at distance 10");
+        Assert.AreEqual(90f, snapshot.Yaw, 1e-4f);
+        Assert.AreEqual(0f, snapshot.Pitch, 1e-4f);
+        Assert.AreEqual(60f, snapshot.FieldOfView, 1e-4f);
+        Assert.AreEqual(90f, fixture.Scene.CameraYaw, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Camera_view_toggle_enters_and_restores_the_previous_snapshot()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 5f, 30f, 10f, 12f);
+        Assert.IsTrue(fixture.Source.TrySetCameraSnapshot(new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            1f, 2f, 3f, 30f, 10f, 12f, 60f, 5f, 0.1f, 1000f)));
+        var camera = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.main-camera"))!;
+        fixture.Workspace.Selection.Select(camera.Id);
+
+        Assert.IsTrue(fixture.Scene.ToggleCameraView());
+        Assert.IsTrue(fixture.Scene.CameraViewActive);
+        Assert.AreEqual(16d / 9d, fixture.Scene.CameraViewAspect, 1e-9);
+        Assert.AreEqual(90f, fixture.Source.LastCameraSnapshot!.Value.Yaw, 1e-4f);
+
+        Assert.IsTrue(fixture.Scene.ToggleCameraView());
+        Assert.IsFalse(fixture.Scene.CameraViewActive);
+        var restored = fixture.Source.LastCameraSnapshot!.Value;
+        Assert.AreEqual(30f, restored.Yaw, 1e-4f);
+        Assert.AreEqual(1f, restored.FocusX, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Navigation_leaves_camera_view_without_undoing_the_move()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 5f, 30f, 10f, 12f);
+        var camera = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.main-camera"))!;
+        fixture.Workspace.Selection.Select(camera.Id);
+
+        Assert.IsTrue(fixture.Scene.AlignViewToSelectedCamera());
+        Assert.IsTrue(fixture.Scene.CameraViewActive);
+
+        Assert.IsTrue(fixture.Scene.OrbitCamera(15f, 0f));
+        Assert.IsFalse(fixture.Scene.CameraViewActive);
+        Assert.AreEqual(105f, fixture.Source.Camera.Yaw, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Quad_view_exits_camera_view()
+    {
+        using var fixture = new Fixture(quadLayout: true);
+        var camera = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.main-camera"))!;
+        fixture.Workspace.Selection.Select(camera.Id);
+
+        Assert.IsTrue(fixture.Scene.AlignViewToSelectedCamera());
+        Assert.IsTrue(fixture.Scene.CameraViewActive);
+
+        fixture.Scene.QuadView = true;
+        Assert.IsFalse(fixture.Scene.CameraViewActive);
+    }
+
+    [TestMethod]
+    public void Camera_view_uses_the_camera_viewport_aspect()
+    {
+        using var fixture = new Fixture();
+        var camera = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.main-camera"))!;
+        camera.SetProperty("camera.viewport", "0 0 1000 1000");
+        fixture.Workspace.Selection.Select(camera.Id);
+
+        Assert.IsTrue(fixture.Scene.AlignViewToSelectedCamera());
+        Assert.AreEqual(1d, fixture.Scene.CameraViewAspect, 1e-9);
+    }
+
+    [TestMethod]
+    public void Align_view_without_a_camera_reports_the_reason()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        fixture.Workspace.Selection.Select(player.Id);
+
+        Assert.IsFalse(fixture.Scene.AlignViewToSelectedCamera());
+        StringAssert.Contains(fixture.Scene.DeltaText, "Camera");
+    }
+
+    [TestMethod]
+    public void Gimbal_orientation_sends_an_explicit_basis()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        player.SetProperty("rotation.y", 90d);
+        fixture.Workspace.Selection.Select(player.Id);
+        fixture.Scene.Tool = SceneViewportTool.Move;
+        fixture.Scene.Space = SceneViewportSpace.Gimbal;
+
+        Assert.IsNotNull(fixture.Source.LastGizmoBasis);
+        Assert.AreEqual(-1f, fixture.Source.LastGizmoBasis!.Value.X.Z, 1e-4f);
+
+        fixture.Scene.Space = SceneViewportSpace.World;
+        Assert.IsNull(fixture.Source.LastGizmoBasis);
+    }
+
+    [TestMethod]
+    public void Grid_plane_reaches_the_frame_source()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.GridPlane = SceneViewportGridPlane.XY;
+        Assert.AreEqual(1, fixture.Source.LastGridPlane);
+
+        fixture.Scene.GridPlane = SceneViewportGridPlane.YZ;
+        Assert.AreEqual(2, fixture.Source.LastGridPlane);
+    }
+
+    [TestMethod]
+    public void Camera_bookmarks_capture_and_restore_the_snapshot()
+    {
+        using var fixture = new Fixture();
+        var saved = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            1f, 2f, 3f, 45f, 10f, 12f, 70f, 5f, 0.1f, 1000f);
+        fixture.Source.TrySetCameraSnapshot(saved);
+
+        Assert.IsTrue(fixture.Scene.SaveCameraBookmark());
+        Assert.AreEqual(1, fixture.Scene.CameraBookmarks.Count);
+        Assert.AreEqual("View 1", fixture.Scene.SelectedCameraBookmark!.Name);
+        Assert.AreEqual(saved, fixture.Scene.SelectedCameraBookmark.Snapshot);
+
+        fixture.Source.TrySetCameraSnapshot(saved with { FocusX = 99f, Yaw = 0f });
+        Assert.IsTrue(fixture.Scene.ApplySelectedCameraBookmark());
+        Assert.AreEqual(saved, fixture.Source.LastCameraSnapshot);
+
+        Assert.IsTrue(fixture.Scene.DeleteSelectedCameraBookmark());
+        Assert.AreEqual(0, fixture.Scene.CameraBookmarks.Count);
+        Assert.IsNull(fixture.Scene.SelectedCameraBookmark);
+    }
+
+    [TestMethod]
+    public void Smooth_view_defers_the_camera_until_the_transition_advances()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.SmoothView = true;
+        var start = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            0f, 0f, 0f, 0f, 0f, 10f, 60f, 5f, 0.1f, 1000f);
+        fixture.Source.TrySetCameraSnapshot(start);
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        fixture.Workspace.Selection.Select(player.Id);
+
+        Assert.IsTrue(fixture.Scene.FocusSelected());
+        Assert.IsTrue(fixture.Scene.IsCameraTransitionActive);
+        Assert.AreEqual(start, fixture.Source.LastCameraSnapshot);
+
+        fixture.Scene.AdvanceCameraTransition(1.0);
+        Assert.IsFalse(fixture.Scene.IsCameraTransitionActive);
+        Assert.AreNotEqual(
+            start.FocusX, fixture.Source.LastCameraSnapshot!.Value.FocusX);
+    }
+
+    [TestMethod]
+    public void Normal_orientation_sends_the_picked_surface_basis()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.Tool = SceneViewportTool.Move;
+        fixture.Scene.SetSurfaceNormal(Vector3.UnitZ);
+        fixture.Scene.Space = SceneViewportSpace.Normal;
+
+        Assert.IsNotNull(fixture.Source.LastGizmoBasis);
+        Assert.AreEqual(1f, fixture.Source.LastGizmoBasis!.Value.Z.Z, 1e-4f);
+
+        fixture.Scene.Space = SceneViewportSpace.World;
+        Assert.IsNull(fixture.Source.LastGizmoBasis);
+    }
+
+    [TestMethod]
+    public void Camera_roll_round_trips_through_the_source()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 5f, 0f, 0f, 10f,
+            Roll: 30f);
+        fixture.Scene.RefreshCameraSnapshot();
+        Assert.AreEqual(30f, fixture.Scene.CameraRoll, 1e-4f);
+
+        fixture.Scene.CameraRoll = 15f;
+        Assert.AreEqual(15f, fixture.Source.Camera.Roll, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Local_view_isolates_the_selection_and_restores_on_exit()
+    {
+        using var fixture = new Fixture();
+        Assert.IsFalse(fixture.Scene.LocalView);
+        Assert.IsFalse(fixture.Workspace.SceneProjection!.IsIsolating);
+
+        fixture.Workspace.Selection.Clear();
+        fixture.Scene.LocalView = true;
+        Assert.IsFalse(fixture.Scene.LocalView,
+            "Local View needs a selection to isolate");
+        Assert.IsFalse(fixture.Workspace.SceneProjection.IsIsolating);
+
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        fixture.Workspace.Selection.Select(player.Id);
+        fixture.Scene.LocalView = true;
+        Assert.IsTrue(fixture.Scene.LocalView);
+        Assert.IsTrue(fixture.Workspace.SceneProjection.IsIsolating);
+
+        fixture.Scene.LocalView = false;
+        Assert.IsFalse(fixture.Scene.LocalView);
+        Assert.IsFalse(fixture.Workspace.SceneProjection.IsIsolating);
+    }
+
+    [TestMethod]
+    public void Cursor_pivot_sends_the_explicit_cursor_to_the_backend()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Cursor;
+        fixture.Scene.CursorX = 1.5;
+        fixture.Scene.CursorY = -2.0;
+        fixture.Scene.CursorZ = 3.25;
+
+        Assert.IsFalse(fixture.Source.LastGizmoPrimaryPivot,
+            "cursor pivot must not fall back to the primary selection");
+        Assert.IsTrue(fixture.Source.LastGizmoCursorPivot);
+        Assert.AreEqual(
+            new Vector3(1.5f, -2f, 3.25f),
+            fixture.Source.LastGizmoCursor!.Value);
+
+        fixture.Scene.ResetCursor();
+        Assert.AreEqual(Vector3.Zero, fixture.Source.LastGizmoCursor!.Value);
+
+        fixture.Scene.PivotMode = SceneViewportPivotMode.Median;
+        Assert.IsFalse(fixture.Source.LastGizmoCursorPivot);
+    }
+
+    [TestMethod]
+    public void Snap_mode_and_steps_are_exposed_and_clamped()
+    {
+        using var fixture = new Fixture();
+        Assert.AreEqual(SceneViewportSnapMode.Absolute, fixture.Scene.SnapMode);
+
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Incremental;
+        Assert.AreEqual("Incremental", fixture.Scene.SnapModeLabel);
+
+        fixture.Scene.RotationSnapDegrees = 500f;
+        Assert.AreEqual(90f, fixture.Scene.RotationSnapDegrees, 1e-4f);
+        fixture.Scene.ScaleSnapStep = -1f;
+        Assert.AreEqual(0.01f, fixture.Scene.ScaleSnapStep, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Orthographic_size_round_trips_through_the_camera_source()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionOrthographic, 60f, 5f, 0f, 0f, 10f);
+
+        fixture.Scene.OrthographicSize = 12.5f;
+
+        Assert.AreEqual(1, fixture.Source.SetCameraCalls);
+        Assert.AreEqual(12.5f, fixture.Source.Camera.OrthographicSize, 1e-4f);
+
+        fixture.Scene.OrthographicSize = 1000f;
+        Assert.AreEqual(500f, fixture.Source.Camera.OrthographicSize, 1e-4f);
     }
 
     [TestMethod]
@@ -81,6 +424,53 @@ public sealed class SceneViewportWiringTests
 
         fixture.Scene.ShowBoundsOverlay = true;
         Assert.AreEqual(7, fixture.Source.LastOverlayMask);
+
+        fixture.Scene.ShowNormalOverlay = true;
+        Assert.AreEqual(71, fixture.Source.LastOverlayMask,
+            "normals are bit 6, separate from the selection-hide bit 5");
+    }
+
+    [TestMethod]
+    public void Focus_selected_writes_the_node_position_into_a_camera_snapshot()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        fixture.Workspace.Selection.Select(player.Id);
+
+        Assert.IsTrue(fixture.Scene.FocusSelected());
+        Assert.IsNotNull(fixture.Source.LastCameraSnapshot);
+        var snapshot = fixture.Source.LastCameraSnapshot!.Value;
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.x")),
+            snapshot.FocusX, 1e-4f);
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.y")),
+            snapshot.FocusY, 1e-4f);
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.z")),
+            snapshot.FocusZ, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Frame_selected_uses_the_selection_bounds_not_a_fixed_distance()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        player.SetProperty("scale.x", 100d);
+        player.SetProperty("scale.y", 100d);
+        player.SetProperty("scale.z", 100d);
+        fixture.Workspace.Selection.Select(player.Id);
+
+        Assert.IsTrue(fixture.Scene.FocusSelected());
+        var snapshot = fixture.Source.LastCameraSnapshot!.Value;
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.x")),
+            snapshot.FocusX, 1e-4f,
+            "the single selection still focuses its own origin");
+        Assert.IsTrue(snapshot.Distance > 40f,
+            "the distance must follow the 100-unit bounds, not the fixed 8");
     }
 
     [TestMethod]
@@ -118,6 +508,214 @@ public sealed class SceneViewportWiringTests
         fixture.Scene.SetCameraAxis(2);
         Assert.AreEqual(90f, fixture.Source.Camera.Yaw, 1e-3f);
         Assert.AreEqual("Axis view: Z", fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Camera_axis_presets_support_the_opposite_side()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 0f, 0f, 10f);
+
+        fixture.Scene.SetCameraAxis(0, negative: true);
+        Assert.AreEqual(180f, fixture.Source.Camera.Yaw, 1e-3f);
+        Assert.AreEqual(0f, fixture.Source.Camera.Pitch, 1e-3f);
+        Assert.AreEqual("Opposite axis view: X", fixture.Scene.DeltaText);
+
+        fixture.Scene.SetCameraAxis(2, negative: true);
+        Assert.AreEqual(-90f, fixture.Source.Camera.Yaw, 1e-3f);
+        Assert.AreEqual(0f, fixture.Source.Camera.Pitch, 1e-3f);
+
+        fixture.Scene.SetCameraAxis(1, negative: true);
+        Assert.AreEqual(0f, fixture.Source.Camera.Yaw, 1e-3f);
+        Assert.AreEqual(89.9f, fixture.Source.Camera.Pitch, 1e-3f);
+    }
+
+    [TestMethod]
+    public void Numpad_orbit_steps_clamp_pitch_and_wrap_yaw()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 0f, 0f, 10f);
+
+        Assert.IsTrue(fixture.Scene.OrbitCamera(0f, 120f));
+        Assert.AreEqual(89f, fixture.Source.Camera.Pitch, 1e-3f);
+
+        Assert.IsTrue(fixture.Scene.OrbitCamera(200f, 0f));
+        Assert.AreEqual(-160f, fixture.Source.Camera.Yaw, 1e-3f);
+
+        Assert.IsTrue(fixture.Scene.OrbitCamera(-15f, -15f));
+        Assert.AreEqual(-175f, fixture.Source.Camera.Yaw, 1e-3f);
+        Assert.AreEqual(74f, fixture.Source.Camera.Pitch, 1e-3f);
+    }
+
+    [TestMethod]
+    public void Numpad_five_toggles_the_projection_and_reports_it()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 0f, 0f, 10f);
+
+        Assert.IsTrue(fixture.Scene.ToggleProjection());
+        Assert.AreEqual(ViewportCameraState.ProjectionOrthographic,
+            fixture.Source.Camera.Projection);
+        Assert.AreEqual("Orthographic", fixture.Scene.DeltaText);
+
+        Assert.IsTrue(fixture.Scene.ToggleProjection());
+        Assert.AreEqual(ViewportCameraState.ProjectionPerspective,
+            fixture.Source.Camera.Projection);
+        Assert.AreEqual("Perspective", fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Auto_perspective_returns_to_perspective_when_keyboard_orbit_leaves_an_axis_view()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 0f, 0f, 10f);
+
+        Assert.IsFalse(fixture.Scene.AutoPerspective);
+        fixture.Scene.AutoPerspective = true;
+        fixture.Scene.SetCameraAxis(0);
+        Assert.IsTrue(fixture.Scene.Orthographic);
+
+        Assert.IsTrue(fixture.Scene.OrbitCamera(0f, -15f));
+        Assert.AreEqual(ViewportCameraState.ProjectionPerspective,
+            fixture.Source.Camera.Projection);
+        Assert.IsFalse(fixture.Scene.Orthographic);
+    }
+
+    [TestMethod]
+    public void Auto_perspective_off_keeps_an_orthographic_orbit_orthographic()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 0f, 0f, 10f);
+
+        fixture.Scene.SetCameraAxis(0);
+        Assert.IsTrue(fixture.Scene.OrbitCamera(0f, -15f));
+        Assert.AreEqual(ViewportCameraState.ProjectionOrthographic,
+            fixture.Source.Camera.Projection);
+        Assert.IsTrue(fixture.Scene.Orthographic);
+    }
+
+    [TestMethod]
+    public void Auto_perspective_returns_to_orthographic_when_a_step_lands_on_an_axis_view()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 0f, -15f, 10f);
+        fixture.Scene.AutoPerspective = true;
+
+        Assert.IsTrue(fixture.Scene.OrbitCamera(0f, 15f));
+        Assert.AreEqual(ViewportCameraState.ProjectionOrthographic,
+            fixture.Source.Camera.Projection);
+        Assert.IsTrue(fixture.Scene.Orthographic);
+    }
+
+    [TestMethod]
+    public void Auto_perspective_detects_a_native_mouse_orbit_while_polling()
+    {
+        using var fixture = new Fixture();
+        var camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionOrthographic, 60f, 8f, 30f, 20f, 10f);
+        fixture.Source.Camera = camera;
+        fixture.Scene.RefreshCameraSnapshot();
+        fixture.Scene.AutoPerspective = true;
+
+        // A camera that merely sits in an off-axis orthographic orientation is
+        // not an orbit: polling it again must not change the projection.
+        var writes = fixture.Source.SetCameraCalls;
+        fixture.Scene.RefreshCameraSnapshot();
+        Assert.AreEqual(ViewportCameraState.ProjectionOrthographic,
+            fixture.Source.Camera.Projection);
+        Assert.AreEqual(writes, fixture.Source.SetCameraCalls);
+
+        // Mouse orbit is native-owned, so a yaw change observed while polling
+        // is the signal that auto perspective has to act on.
+        fixture.Source.Camera = camera with { Yaw = 45f };
+        fixture.Scene.RefreshCameraSnapshot();
+
+        Assert.AreEqual(ViewportCameraState.ProjectionPerspective,
+            fixture.Source.Camera.Projection);
+        Assert.IsFalse(fixture.Scene.Orthographic);
+        Assert.AreEqual(writes + 1, fixture.Source.SetCameraCalls);
+    }
+
+    [TestMethod]
+    public void Quad_view_seeds_standard_panes_and_routes_edits_to_the_active_slot()
+    {
+        using var fixture = new Fixture(quadLayout: true);
+        fixture.Source.TrySetCameraSnapshot(new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            0f, 0f, 0f, 0f, 0f, 10f, 60f, 5f, 0.1f, 1000f));
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 5f, 0f, 0f, 10f);
+
+        Assert.IsTrue(fixture.Scene.SupportsViewportLayout);
+        Assert.IsFalse(fixture.Scene.QuadView);
+        Assert.AreEqual(1, fixture.Scene.ActiveViewportSlot);
+
+        fixture.Scene.QuadView = true;
+        Assert.IsTrue(fixture.Scene.QuadView);
+        Assert.IsTrue(fixture.Source.LastQuadLayout);
+        Assert.AreEqual(1, fixture.Source.LastActiveSlot);
+
+        // Seed panes 2..4 read as Top / Front / Right, matching Numpad 7/1/3.
+        Assert.IsTrue(fixture.Source.SlotCameras.TryGetValue(2, out var top));
+        Assert.AreEqual(0f, top.Yaw, 1e-2f);
+        Assert.AreEqual(-89.9f, top.Pitch, 1e-2f);
+        Assert.IsTrue(fixture.Source.SlotCameras.TryGetValue(3, out var front));
+        Assert.AreEqual(0f, front.Yaw, 1e-2f);
+        Assert.AreEqual(0f, front.Pitch, 1e-2f);
+        Assert.IsTrue(fixture.Source.SlotCameras.TryGetValue(4, out var right));
+        Assert.AreEqual(90f, right.Yaw, 1e-2f);
+
+        fixture.Scene.ActiveViewportSlot = 2;
+        Assert.AreEqual(2, fixture.Source.LastActiveSlot);
+
+        var liveWrites = fixture.Source.SetCameraCalls;
+        fixture.Scene.FieldOfView = 95;
+        Assert.IsTrue(fixture.Source.SlotCameras.TryGetValue(2, out var slot2));
+        Assert.AreEqual(95f, slot2.FieldOfView, 1e-3f);
+        Assert.AreEqual(liveWrites, fixture.Source.SetCameraCalls,
+            "slot-2 edits must not touch the live camera");
+
+        fixture.Scene.Orthographic = true;
+        Assert.AreEqual(ViewportCameraState.ProjectionOrthographic,
+            fixture.Source.SlotCameras[2].Projection);
+
+        fixture.Scene.ActiveViewportSlot = 1;
+        fixture.Scene.FieldOfView = 90;
+        Assert.AreEqual(90f, fixture.Source.Camera.FieldOfView, 1e-3f);
+        Assert.IsTrue(fixture.Source.SetCameraCalls > liveWrites,
+            "slot-1 edits go through the live camera path");
+
+        fixture.Scene.QuadView = false;
+        Assert.IsFalse(fixture.Scene.QuadView);
+        Assert.IsFalse(fixture.Source.LastQuadLayout);
+    }
+
+    [TestMethod]
+    public void Selection_payload_keeps_the_primary_entity_first()
+    {
+        using var fixture = new Fixture();
+        var projection = fixture.Workspace.SceneProjection!;
+        Assert.IsNotNull(projection);
+        var nodes = fixture.Workspace.Document.AllNodes()
+            .Where(node => !ReferenceEquals(node, fixture.Workspace.Document.Root))
+            .Take(2)
+            .ToArray();
+        Assert.AreEqual(2, nodes.Length);
+
+        fixture.Workspace.Selection.SetSelection(
+            new[] { nodes[0].Id, nodes[1].Id }, nodes[1].Id);
+
+        Assert.IsTrue(projection.TryGetNativeId(nodes[1].Id, out var primaryNative));
+        Assert.IsTrue(projection.TryGetNativeId(nodes[0].Id, out var secondaryNative));
+        CollectionAssert.AreEqual(
+            new[] { primaryNative, secondaryNative },
+            fixture.Source.LastSelection);
     }
 
     [TestMethod]
@@ -191,15 +789,87 @@ public sealed class SceneViewportWiringTests
         Assert.IsTrue(fixture.Scene.IsSelectTool);
     }
 
+    [TestMethod]
+    public void Normal_source_switches_between_face_and_vertex()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.Tool = SceneViewportTool.Move;
+        fixture.Scene.SetSurfaceNormal(Vector3.UnitZ);
+        fixture.Scene.SetVertexNormal(Vector3.UnitX);
+        fixture.Scene.Space = SceneViewportSpace.Normal;
+
+        Assert.AreEqual(1f, fixture.Source.LastGizmoBasis!.Value.Z.Z, 1e-4f,
+            "Face is the default normal source");
+
+        fixture.Scene.NormalSource = SceneViewportNormalSource.Vertex;
+        Assert.AreEqual(1f, fixture.Source.LastGizmoBasis!.Value.Z.X, 1e-4f,
+            "Vertex source sends the nearest vertex normal");
+
+        fixture.Scene.SetVertexNormal(null);
+        Assert.AreEqual(1f, fixture.Source.LastGizmoBasis!.Value.Z.Z, 1e-4f,
+            "a missing vertex normal falls back to the face normal");
+    }
+
+    [TestMethod]
+    public void Selection_shape_and_through_selection_are_exposed()
+    {
+        using var fixture = new Fixture();
+
+        Assert.AreEqual(
+            SceneViewportSelectionShape.Box, fixture.Scene.SelectionShape);
+        fixture.Scene.SelectionShape = SceneViewportSelectionShape.Lasso;
+        Assert.AreEqual(
+            SceneViewportSelectionShape.Lasso, fixture.Scene.SelectionShape);
+        fixture.Scene.SelectionShape = SceneViewportSelectionShape.Circle;
+        Assert.AreEqual(
+            SceneViewportSelectionShape.Circle, fixture.Scene.SelectionShape);
+
+        Assert.IsFalse(fixture.Scene.SelectThrough);
+        fixture.Scene.SelectThrough = true;
+        Assert.IsTrue(fixture.Scene.SelectThrough);
+    }
+
+    [TestMethod]
+    public void Render_modes_only_offer_engine_supported_values()
+    {
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "Shaded", "Wireframe", "Unlit", "Normals",
+                "Depth", "Albedo", "Lighting Only",
+            },
+            SceneViewportRenderMode.Names.ToArray());
+
+        Assert.AreEqual(
+            SceneViewportRenderMode.Normals,
+            SceneViewportRenderMode.ToViewMode("Normals"));
+        Assert.AreEqual(
+            SceneViewportRenderMode.LightingOnly,
+            SceneViewportRenderMode.ToViewMode("Lighting Only"));
+        Assert.AreEqual(
+            "Normals",
+            SceneViewportRenderMode.ToName(SceneViewportRenderMode.Normals));
+        Assert.AreEqual(
+            "Lighting Only",
+            SceneViewportRenderMode.ToName(
+                SceneViewportRenderMode.LightingOnly));
+        Assert.AreEqual(
+            SceneViewportRenderMode.Shaded,
+            SceneViewportRenderMode.ToViewMode("Material Preview"),
+            "unsupported modes must not reach the native boundary");
+    }
+
     private sealed class Fixture : IDisposable
     {
-        public Fixture(bool gizmo = true)
+        public Fixture(bool gizmo = true, bool quadLayout = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
             Workspace = EditorWorkspace.CreateSample(path);
-            Source = new FakeFrameSource(
-                SceneViewportCapabilities.EngineHost with { SupportsGizmoState = gizmo });
+            var profile = quadLayout
+                ? SceneViewportCapabilities.EngineHostQuad with { SupportsGizmoState = gizmo }
+                : SceneViewportCapabilities.EngineHost with { SupportsGizmoState = gizmo };
+            Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
             ViewModel = new EditorShellViewModel(Workspace);
             Scene = ViewModel.Scene;
@@ -250,12 +920,51 @@ public sealed class SceneViewportWiringTests
 
         public int GridCalls { get; private set; }
         public bool LastGridVisible { get; private set; }
+        public int LastGridPlane { get; private set; }
         public int OverlayCalls { get; private set; }
         public int LastOverlayMask { get; private set; }
         public int SetCameraCalls { get; private set; }
         public ViewportCameraState Camera { get; set; }
+
+        public void SetGizmoState(int tool, bool localAxes)
+            => SetGizmoState(tool, localAxes, viewAxes: false);
+
+        public void SetGizmoState(int tool, bool localAxes, bool viewAxes)
+            => SetGizmoState(tool, localAxes, viewAxes, primaryPivot: false);
+
+        public void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+            bool primaryPivot)
+            => SetGizmoState(
+                tool, localAxes, viewAxes, primaryPivot, cursorPivot: false);
+
+        public void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+            bool primaryPivot, bool cursorPivot)
+        {
+            GizmoCalls++;
+            LastGizmoTool = tool;
+            LastGizmoLocal = localAxes;
+            LastGizmoView = viewAxes;
+            LastGizmoPrimaryPivot = primaryPivot;
+            LastGizmoCursorPivot = cursorPivot;
+        }
+
+        public void SetGizmoCursor(Vector3 position)
+            => LastGizmoCursor = position;
+
+        public void SetGizmoBasis(GizmoBasis? basis)
+            => LastGizmoBasis = basis;
+
+        public ViewportCameraSnapshot? LastCameraSnapshot { get; private set; }
         public int ViewModeCalls { get; private set; }
         public int LastViewMode { get; private set; }
+        public int GizmoCalls { get; private set; }
+        public int LastGizmoTool { get; private set; }
+        public bool LastGizmoLocal { get; private set; }
+        public bool LastGizmoView { get; private set; }
+        public bool LastGizmoPrimaryPivot { get; private set; }
+        public bool LastGizmoCursorPivot { get; private set; }
+        public Vector3? LastGizmoCursor { get; private set; }
+        public GizmoBasis? LastGizmoBasis { get; private set; }
         public int FlySpeedCalls { get; private set; }
         public float LastFlySpeed { get; private set; }
         public int DrawCalls { get; set; }
@@ -264,6 +973,10 @@ public sealed class SceneViewportWiringTests
         public int GameViewHeight { get; private set; }
         public float[]? LastRegion { get; private set; }
         public int RegionRequests { get; private set; }
+        public ulong[] LastSelection { get; private set; } = Array.Empty<ulong>();
+
+        public void SetSelection(IReadOnlyList<ulong> sceneEntityIds)
+            => LastSelection = sceneEntityIds.ToArray();
         public ViewportRegionPickResult RegionResult { get; set; } = new(
             ViewportRegionPickOutcome.Pending, 0, Array.Empty<ulong>());
 
@@ -282,11 +995,17 @@ public sealed class SceneViewportWiringTests
         public bool TryFetchFrame(out ViewportFrame? frame) { frame = null; return false; }
         public bool TryResize(int width, int height) => true;
         public bool SetGrid(bool visible, float cellSize, float opacity)
+            => SetGrid(visible, cellSize, opacity, plane: 0);
+
+        public bool SetGrid(bool visible, float cellSize, float opacity, int plane)
         {
             GridCalls++;
             LastGridVisible = visible;
+            LastGridPlane = plane;
             return true;
         }
+
+        public bool ApplySceneProjection(string projectionJson) => true;
 
         public bool SetOverlays(int mask)
         {
@@ -297,6 +1016,56 @@ public sealed class SceneViewportWiringTests
 
         public bool TryGetCamera(out ViewportCameraState camera) { camera = Camera; return true; }
         public bool TrySetCamera(ViewportCameraState camera) { SetCameraCalls++; Camera = camera; return true; }
+
+        public bool TryGetCameraSnapshot(out ViewportCameraSnapshot camera)
+        {
+            if (LastCameraSnapshot is { } snapshot)
+            {
+                camera = snapshot;
+                return true;
+            }
+            camera = default;
+            return false;
+        }
+        public bool TrySetCameraSnapshot(ViewportCameraSnapshot camera)
+        {
+            LastCameraSnapshot = camera;
+            Camera = new ViewportCameraState(
+                camera.Projection, camera.FieldOfView, camera.OrthographicSize,
+                camera.Yaw, camera.Pitch, camera.Distance);
+            return true;
+        }
+
+        public int LayoutCalls { get; private set; }
+        public bool LastQuadLayout { get; private set; }
+        public int LastActiveSlot { get; private set; } = 1;
+        public Dictionary<int, ViewportCameraSnapshot> SlotCameras { get; } = new();
+
+        public bool TryGetViewportCameraSnapshot(
+            int slot, out ViewportCameraSnapshot camera)
+            => SlotCameras.TryGetValue(slot, out camera);
+
+        public bool TrySetViewportCameraSnapshot(
+            int slot, ViewportCameraSnapshot camera)
+        {
+            SlotCameras[slot] = camera;
+            return true;
+        }
+
+        public bool TrySetViewportLayout(bool quad, int activeSlot)
+        {
+            LayoutCalls++;
+            LastQuadLayout = quad;
+            LastActiveSlot = activeSlot;
+            return true;
+        }
+
+        public bool TryGetViewportLayout(out bool quad, out int activeSlot)
+        {
+            quad = LastQuadLayout;
+            activeSlot = LastActiveSlot;
+            return true;
+        }
 
         public bool SetViewMode(int viewMode)
         {

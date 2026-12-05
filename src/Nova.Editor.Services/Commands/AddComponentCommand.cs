@@ -15,6 +15,7 @@ public sealed class AddComponentCommand : IUndoableCommand
     private readonly string _componentType;
     private readonly PropertyDefinition[] _definitions;
     private readonly HashSet<string> _createdProperties = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object?> _removedPropertyOverrides = new(StringComparer.Ordinal);
     private readonly bool _hadPrefabOverride;
     private readonly object? _oldPrefabOverride;
 
@@ -56,8 +57,16 @@ public sealed class AddComponentCommand : IUndoableCommand
         if (_node.IsPrefabInstance)
             _node.SetPrefabOverride("component:" + _componentType, true);
         _createdProperties.Clear();
+        _removedPropertyOverrides.Clear();
         foreach (var definition in _definitions)
         {
+            var overrideKey = "property:" + definition.Key;
+            if (_node.PrefabOverrides.ContainsKey(overrideKey))
+            {
+                _removedPropertyOverrides[overrideKey] = _node.PrefabOverrides[overrideKey];
+                _node.RemovePrefabOverride(overrideKey);
+            }
+
             if (_node.HasProperty(definition.Key))
                 continue;
 
@@ -87,6 +96,9 @@ public sealed class AddComponentCommand : IUndoableCommand
             }
         }
 
+        foreach (var (key, value) in _removedPropertyOverrides)
+            _node.SetPrefabOverride(key, value);
+        _removedPropertyOverrides.Clear();
         _createdProperties.Clear();
     }
 }

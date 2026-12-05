@@ -87,7 +87,11 @@ public sealed class PrefabCatalog
             FullPath = HasRoot ? Path.Combine(RootPath, relativePath) : string.Empty,
         };
         asset.Revision = ComputeRevision(template);
-        Save(asset);
+
+        // Persist the detached source before linking the live instance or
+        // registering the asset. A failed write must leave both untouched.
+        if (HasRoot && !Save(asset))
+            throw new IOException(asset.Error ?? "prefab source could not be saved");
 
         AssignLocalIds(source, "root");
         LinkInstance(source, asset.Id, isRoot: true);
@@ -130,14 +134,31 @@ public sealed class PrefabCatalog
         var template = CloneDetached(instanceRoot);
         PrepareTemplateFromInstance(template);
 
-        asset.Template = template;
-        asset.Revision = ComputeRevision(asset.Template);
-        Save(asset);
+        // Save a candidate asset first. The live template, instance revision and
+        // overrides remain unchanged until the source file is durably written.
+        var candidate = new PrefabAsset(asset.Id, asset.Name, asset.RelativePath, template)
+        {
+            FullPath = asset.FullPath,
+        };
+        candidate.Revision = ComputeRevision(template);
+        if (HasRoot && !Save(candidate))
+            throw new IOException(candidate.Error ?? "prefab source could not be saved");
+
+        asset.Template = candidate.Template;
+        asset.Revision = candidate.Revision;
+        asset.FullPath = candidate.FullPath;
+        asset.MissingSource = candidate.MissingSource;
+        asset.Error = candidate.Error;
         SetSourceRevision(instanceRoot, asset.Revision);
         ClearOverrides(instanceRoot);
     }
 
-    /// <summary>Restores every instance node from the prefab template.</summary>
+    /// <summary>
+    /// Restores every instance node from the prefab template. Revert is the
+    /// mirror of Apply: the child structure (additions, deletions and sibling
+    /// order) is prefab state too, so it is reconciled from the detached
+    /// template instead of only visiting nodes that already exist.
+    /// </summary>
     public void RevertOverrides(SceneNode instanceRoot, PrefabAsset asset)
     {
         ArgumentNullException.ThrowIfNull(instanceRoot);
@@ -146,22 +167,89 @@ public sealed class PrefabCatalog
             throw new InvalidOperationException(
                 $"prefab '{asset.Name}' is missing its source file");
 
-        foreach (var instance in Traverse(instanceRoot))
-        {
-            if (instance.PrefabLocalId is not { } localId
-                || FindTemplateNode(asset.Template, localId) is not { } template)
-            {
-                continue;
-            }
+        if (string.IsNullOrWhiteSpace(asset.Template.PrefabLocalId))
+            asset.Template.PrefabLocalId = "root";
+        EnsureLocalIds(asset.Template);
 
-            CopyState(template, instance);
-            instance.ClearPrefabOverrides();
+        CopyState(asset.Template, instanceRoot);
+        instanceRoot.ClearPrefabOverrides();
+        RevertChildren(asset.Template, instanceRoot, asset.Id, asset.Revision);
+
+        // Only after the structure matches the template does the recorded
+        // source revision advance; that is what clears the conflict.
+        SetSourceRevision(instanceRoot, asset.Revision);
+    }
+
+    /// <summary>
+    /// Reconciles one level of children by template-local id. Existing instance
+    /// nodes keep their UiId and all prefab identity metadata; surplus children
+    /// are removed and missing ones are cloned with fresh ids.
+    /// </summary>
+    private static void RevertChildren(
+        SceneNode template,
+        SceneNode instance,
+        Guid prefabId,
+        long revision)
+    {
+        var templateChildren = new List<(string LocalId, SceneNode Node)>();
+        var seenTemplateIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var child in template.Children)
+        {
+            if (child.PrefabLocalId is { } localId
+                && !string.IsNullOrWhiteSpace(localId)
+                && seenTemplateIds.Add(localId))
+            {
+                templateChildren.Add((localId, child));
+            }
         }
 
-        // The instance now matches the current template, so its recorded source
-        // revision must move with it; otherwise the conflict would survive the
-        // revert it was supposed to resolve.
-        SetSourceRevision(instanceRoot, asset.Revision);
+        var instanceByLocalId = new Dictionary<string, SceneNode>(StringComparer.Ordinal);
+        foreach (var child in instance.Children.ToArray())
+        {
+            if (child.PrefabLocalId is not { } localId
+                || !seenTemplateIds.Contains(localId)
+                || instanceByLocalId.ContainsKey(localId))
+            {
+                instance.RemoveChild(child);
+                continue;
+            }
+            instanceByLocalId[localId] = child;
+        }
+
+        for (var index = 0; index < templateChildren.Count; index++)
+        {
+            var (localId, templateChild) = templateChildren[index];
+            if (!instanceByLocalId.TryGetValue(localId, out var instanceChild))
+            {
+                instanceChild = SceneNodeCloner.CloneWithNewIds(templateChild);
+                instanceChild.PrefabLocalId = localId;
+                instanceChild.PrefabSourceId = prefabId;
+                instanceChild.PrefabSourceRevision = revision;
+                instanceChild.PrefabSourceDigest = instance.PrefabSourceDigest;
+                instanceChild.PrefabSourcePath = instance.PrefabSourcePath;
+                instanceChild.PrefabLegacySourceIdentity = instance.PrefabLegacySourceIdentity;
+                instanceChild.PrefabNativeSyncState = instance.PrefabNativeSyncState;
+                instanceChild.IsPrefabRoot = false;
+                instanceChild.NativePrefab = null;
+                instanceChild.ClearPrefabOverrides();
+                instanceByLocalId[localId] = instanceChild;
+            }
+
+            var currentIndex = instance.IndexOf(instanceChild);
+            if (currentIndex < 0)
+            {
+                instance.AddChild(instanceChild, index);
+            }
+            else if (currentIndex != index)
+            {
+                instance.RemoveChild(instanceChild);
+                instance.AddChild(instanceChild, index);
+            }
+
+            CopyState(templateChild, instanceChild);
+            instanceChild.ClearPrefabOverrides();
+            RevertChildren(templateChild, instanceChild, prefabId, revision);
+        }
     }
 
     /// <summary>Removes prefab identity from a subtree; the nodes become local.</summary>
@@ -225,10 +313,10 @@ public sealed class PrefabCatalog
     public void Register(PrefabAsset asset, bool save)
     {
         ArgumentNullException.ThrowIfNull(asset);
+        if (save && HasRoot && !Save(asset))
+            throw new IOException(asset.Error ?? "prefab source could not be saved");
         if (_prefabs.All(existing => existing.Id != asset.Id))
             _prefabs.Add(asset);
-        if (save)
-            Save(asset);
     }
 
     /// <summary>Marks a subtree as an instance of a prefab source.</summary>
@@ -428,10 +516,12 @@ public sealed class PrefabCatalog
     private static void CopyState(SceneNode from, SceneNode to)
     {
         to.Name = from.Name;
+        to.ActiveSelf = from.ActiveSelf;
         to.SetComponents(from.Components);
         to.ClearProperties();
         foreach (var (key, value) in from.Properties)
             to.SetProperty(key, value);
+        to.CopyNativeComponentsFrom(from.NativeComponents);
     }
 
     private static SceneNode CloneDetached(SceneNode source)
@@ -449,6 +539,8 @@ public sealed class PrefabCatalog
     {
         var json = EditorSceneSerializer.SerializeNode(template);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(json));
-        return BitConverter.ToInt64(hash, 0);
+        // Native scene v2 stores sourceRevision as a signed non-negative int64.
+        // Clear the sign bit so every SHA-256 prefix is a valid 63-bit revision.
+        return BitConverter.ToInt64(hash, 0) & long.MaxValue;
     }
 }

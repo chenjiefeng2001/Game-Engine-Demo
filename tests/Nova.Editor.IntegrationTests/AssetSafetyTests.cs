@@ -1,0 +1,442 @@
+using System.Collections.Concurrent;
+using Nova.Editor.Services;
+using Nova.Editor.Services.Assets;
+using Nova.Editor.Services.Viewport;
+using Nova.Editor.Views.ViewModels;
+
+namespace Nova.Editor.IntegrationTests;
+
+[TestClass]
+public sealed class AssetSafetyTests
+{
+    private string _root = null!;
+    private string _source = null!;
+
+    [TestInitialize]
+    public void Setup()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "nova-assets-safe", Guid.NewGuid().ToString("N"));
+        _source = Path.Combine(Path.GetTempPath(), "nova-assets-safe-src", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_root);
+        Directory.CreateDirectory(_source);
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
+        try { Directory.Delete(_source, recursive: true); } catch { /* best effort */ }
+    }
+
+    [TestMethod]
+    public void Path_policy_rejects_rooted_traversal_and_hidden_paths()
+    {
+        Assert.IsTrue(AssetPathPolicy.TryNormalize(
+            "sprites/player.png", out var normalized, out _));
+        Assert.AreEqual("sprites/player.png", normalized);
+
+        Assert.IsFalse(AssetPathPolicy.TryNormalize("C:/evil.png", out _, out var drive));
+        Assert.AreEqual(AssetPathError.Rooted, drive);
+
+        Assert.IsFalse(AssetPathPolicy.TryNormalize("../evil.png", out _, out var traversal));
+        Assert.AreEqual(AssetPathError.Traversal, traversal);
+
+        Assert.IsFalse(AssetPathPolicy.TryNormalize("a/../b.png", out _, out traversal));
+        Assert.AreEqual(AssetPathError.Traversal, traversal);
+
+        Assert.IsFalse(AssetPathPolicy.TryNormalize(".nova/assets.index.json", out _, out var hidden));
+        Assert.AreEqual(AssetPathError.Hidden, hidden);
+
+        Assert.IsFalse(AssetPathPolicy.TryNormalize("sprites/.hidden.png", out _, out hidden));
+        Assert.AreEqual(AssetPathError.Hidden, hidden);
+    }
+
+    [TestMethod]
+    public void Import_rejects_destination_escape()
+    {
+        var png = WritePng("hero.png");
+        var catalog = new AssetCatalog(_root);
+
+        var result = catalog.Import(png, "C:/evil.png");
+
+        Assert.IsFalse(result.Success);
+        Assert.IsFalse(File.Exists("C:/evil.png"));
+    }
+
+    [TestMethod]
+    public void Hidden_metadata_is_never_a_card_or_an_index_entry()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, ".nova"));
+        File.WriteAllText(
+            Path.Combine(_root, ".nova", "assets.index.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(_root, ".hidden"));
+        File.WriteAllText(Path.Combine(_root, ".hidden", "secret.png"), "x");
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "x");
+
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        Assert.AreEqual(1, catalog.Assets.Count);
+        Assert.AreEqual("hero.png", catalog.Assets[0].RelativePath);
+
+        var browser = new AssetBrowserViewModel(_root);
+        Assert.IsFalse(browser.Folders.Any(row => row.Name is ".nova" or ".hidden"));
+        Assert.IsFalse(browser.Cards.Any(card => card.Name is ".nova" or ".hidden"));
+
+        Assert.IsTrue(catalog.TrySaveIndex(out var error), error);
+        var index = File.ReadAllText(Path.Combine(_root, ".nova", "assets.index.json"));
+        Assert.IsFalse(index.Contains(".nova/assets.index.json", StringComparison.Ordinal));
+        Assert.IsFalse(index.Contains(".hidden/secret.png", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Index_write_failure_is_visible()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, ".nova"));
+        // A directory at the file target forces File.Move to fail deterministically.
+        Directory.CreateDirectory(Path.Combine(_root, ".nova", "assets.index.json"));
+
+        var catalog = new AssetCatalog(_root);
+        Assert.IsFalse(catalog.TrySaveIndex(out var error));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(error));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(catalog.LastIndexError));
+    }
+
+    [TestMethod]
+    public void Active_scene_manifest_and_prefab_are_protected_from_moves()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "assets", "gp01"));
+        File.WriteAllText(Path.Combine(_root, "assets", "gp01", "Main.scene"), "{}");
+        var catalog = new AssetCatalog(Path.Combine(_root, "assets"));
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"),
+            prefabRoot: Path.Combine(_root, "assets", "prefabs"));
+        workspace.AttachSceneStore(new ManagedSceneStore(
+            _root, "assets/gp01/Main.scene"));
+
+        Assert.IsNotNull(workspace.GetAssetMoveRejection("assets/gp01/Main.scene"));
+        Assert.IsNotNull(workspace.GetAssetMoveRejection("assets/gp01/manifest.json"));
+        Assert.IsNotNull(workspace.GetAssetMoveRejection("assets/prefabs/player.prefab"));
+
+        var result = workspace.MoveAsset(
+            catalog, "assets/gp01/Main.scene", "assets/moved/Main.scene");
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.Message!, "scene");
+    }
+
+    [TestMethod]
+    public void Keyboard_assign_path_uses_the_validated_workspace_transaction()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "x");
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        workspace.Selection.Select(player.Id);
+
+        var browser = new AssetBrowserViewModel(_root);
+        browser.AssignHandler = workspace.AssignAssetToSelection;
+        var card = browser.Cards.Single(item => item.Name == "hero.png");
+        browser.SelectCard(card);
+
+        Assert.IsTrue(browser.AssignSelectedCommand.CanExecute(null));
+        browser.AssignSelectedCommand.Execute(null);
+
+        Assert.AreEqual("hero.png", player.GetProperty("sprite.asset"));
+        Assert.IsTrue(workspace.History.UndoCount > 0);
+    }
+
+    [TestMethod]
+    public void Rename_delete_and_create_folder_are_undoable()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "hero");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var originalId = catalog.FindByRelativePath("hero.png")!.Id;
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+
+        Assert.IsTrue(workspace.CreateAssetFolder(catalog, "sprites").Success);
+        Assert.IsTrue(Directory.Exists(Path.Combine(_root, "sprites")));
+
+        workspace.History.Undo();
+        Assert.IsFalse(Directory.Exists(Path.Combine(_root, "sprites")));
+        workspace.History.Redo();
+        Assert.IsTrue(Directory.Exists(Path.Combine(_root, "sprites")));
+
+        var renamed = workspace.RenameAsset(catalog, "hero.png", "hero-2.png");
+        Assert.IsTrue(renamed.Success, renamed.Message);
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "hero-2.png")));
+
+        workspace.History.Undo();
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "hero.png")));
+
+        var deleted = workspace.DeleteAsset(catalog, "hero.png");
+        Assert.IsTrue(deleted.Success, deleted.Message);
+        Assert.IsFalse(File.Exists(Path.Combine(_root, "hero.png")));
+        Assert.IsNull(catalog.FindById(originalId));
+
+        workspace.History.Undo();
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "hero.png")));
+        Assert.AreEqual(originalId, catalog.FindByRelativePath("hero.png")!.Id);
+    }
+
+    [TestMethod]
+    public void Delete_rejects_an_asset_referenced_by_the_scene()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "hero");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        player.SetProperty("sprite.asset", "hero.png");
+
+        var result = workspace.DeleteAsset(catalog, "hero.png");
+
+        Assert.IsFalse(result.Success);
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "hero.png")));
+    }
+
+    [TestMethod]
+    public async Task Deferred_browser_scan_populates_cards_off_the_constructor()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "hero");
+        var browser = new AssetBrowserViewModel(_root, deferInitialScan: true);
+
+        Assert.AreEqual(0, browser.Cards.Count);
+        Assert.IsFalse(browser.HasCards);
+
+        await browser.RebuildAsync();
+
+        Assert.AreEqual(1, browser.Cards.Count);
+        Assert.IsTrue(browser.HasCards);
+        Assert.AreEqual("hero.png", browser.Cards[0].Name);
+    }
+
+    [TestMethod]
+    public void Asset_browser_state_round_trips_through_the_layout()
+    {
+        var state = new Nova.UI.Core.Layout.AssetBrowserState
+        {
+            SearchText = "hero",
+            FolderPath = "sprites",
+            Zoom = 1.4,
+            SortMode = "Size",
+        };
+        var layout = Nova.UI.Core.Layout.WorkspaceLayout.Default with
+        {
+            AssetBrowser = state,
+        };
+        var json = Nova.UI.Core.Layout.WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = Nova.UI.Core.Layout.WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.AreEqual("hero", parsed.Layout.AssetBrowser!.SearchText);
+        Assert.AreEqual("sprites", parsed.Layout.AssetBrowser.FolderPath);
+        Assert.AreEqual(1.4, parsed.Layout.AssetBrowser.Zoom, 0.001);
+        Assert.AreEqual("Size", parsed.Layout.AssetBrowser.SortMode);
+
+        var browser = new AssetBrowserViewModel(_root);
+        browser.ApplyState(state);
+        Assert.AreEqual("hero", browser.SearchText);
+        Assert.AreEqual(1.4, browser.Zoom, 0.001);
+        Assert.AreEqual(AssetSortMode.Size, browser.SortMode);
+    }
+
+    [TestMethod]
+    public void Asset_capabilities_follow_the_real_root()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        Assert.IsFalse(workspace.Capabilities.Supports(
+            Nova.UI.Core.Capabilities.EditorFeatureIds.AssetImport));
+
+        workspace.AssetRootPath = _root;
+
+        Assert.IsTrue(workspace.Capabilities.Supports(
+            Nova.UI.Core.Capabilities.EditorFeatureIds.AssetImport));
+        Assert.IsTrue(workspace.Capabilities.Supports(
+            Nova.UI.Core.Capabilities.EditorFeatureIds.AssetPreview));
+    }
+
+    [TestMethod]
+    public void Index_failure_reaches_the_browser_status()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "hero");
+        Directory.CreateDirectory(Path.Combine(_root, "target"));
+        Directory.CreateDirectory(Path.Combine(_root, ".nova"));
+        Directory.CreateDirectory(Path.Combine(_root, ".nova", "assets.index.json"));
+        var browser = new AssetBrowserViewModel(_root);
+
+        Assert.IsTrue(browser.MoveAsset("hero.png", "target"));
+        StringAssert.Contains(browser.ImportMessage, "index");
+    }
+
+    [TestMethod]
+    public void Undo_move_refreshes_the_asset_browser_projection()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "hero");
+        Directory.CreateDirectory(Path.Combine(_root, "moved"));
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var browser = new AssetBrowserViewModel(_root)
+        {
+            MoveHandler = workspace.MoveAsset,
+            MoveGuard = workspace.GetAssetMoveRejection,
+        };
+        browser.SelectCard(browser.Cards.Single(card => card.Name == "hero.png"));
+
+        Assert.IsTrue(browser.MoveAsset("hero.png", "moved"));
+        Assert.IsTrue(browser.Cards.Any(card => card.Name == "hero.png" && card.RelativePath == "hero.png") == false);
+
+        workspace.History.Undo();
+
+        Assert.IsTrue(browser.Cards.Any(card =>
+            card.Name == "hero.png" && card.RelativePath == "hero.png"));
+    }
+
+    [TestMethod]
+    public void Asset_catalog_and_preview_text_has_no_legacy_hardcoded_phrases()
+    {
+        var root = FindRepositoryRoot();
+        Assert.IsNotNull(root, "repository root");
+        var catalog = File.ReadAllText(Path.Combine(
+            root, "src", "Nova.Editor.Services", "Assets", "AssetCatalog.cs"));
+        var validator = File.ReadAllText(Path.Combine(
+            root, "src", "Nova.Editor.Services", "Assets", "AssetReferenceValidator.cs"));
+
+        foreach (var phrase in new[]
+                 {
+                     "no preview provider",
+                     "dimensions unavailable",
+                     "an image",
+                     "a mesh",
+                     "a material",
+                     "no importer",
+                 })
+        {
+            Assert.IsFalse(catalog.Contains(phrase, StringComparison.Ordinal), phrase);
+            Assert.IsFalse(validator.Contains(phrase, StringComparison.Ordinal), phrase);
+        }
+    }
+
+    [TestMethod]
+    public async Task Async_rebuild_keeps_the_catalog_consistent()
+    {
+        File.WriteAllText(Path.Combine(_root, "a.png"), "a");
+        File.WriteAllText(Path.Combine(_root, "b.png"), "b");
+        var catalog = new AssetCatalog(_root);
+
+        await catalog.RebuildAsync();
+
+        Assert.AreEqual(2, catalog.Assets.Count);
+        Assert.IsTrue(catalog.Assets.All(asset => asset.Exists));
+    }
+
+    [TestMethod]
+    public async Task Async_rebuild_reports_scan_progress()
+    {
+        for (var index = 0; index < 40; ++index)
+            File.WriteAllText(Path.Combine(_root, $"image-{index:00}.png"), "x");
+
+        var catalog = new AssetCatalog(_root);
+        var reports = new ConcurrentQueue<AssetScanProgress>();
+
+        await catalog.RebuildAsync(progress: new InlineProgress(reports));
+
+        Assert.AreEqual(40, catalog.Assets.Count);
+        Assert.IsFalse(reports.IsEmpty);
+        Assert.IsTrue(reports.Any(report => report.ScannedFiles == report.TotalFiles));
+    }
+
+    [TestMethod]
+    public void Junction_below_the_root_cannot_escape_the_catalog()
+    {
+        var outside = Path.Combine(
+            Path.GetTempPath(), "nova-assets-outside", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        var junction = Path.Combine(_root, "linked");
+        try
+        {
+            File.WriteAllText(Path.Combine(outside, "secret.png"), "secret");
+            if (!TryCreateJunction(junction, outside))
+                Assert.Inconclusive("Junction creation is unavailable in this environment.");
+
+            var escapePath = Path.Combine(junction, "secret.png");
+            Assert.IsTrue(AssetPathPolicy.ContainsReparsePoint(_root, escapePath));
+            Assert.IsFalse(AssetPathPolicy.IsSafeFullPath(_root, escapePath, out var error));
+            Assert.AreEqual(AssetPathError.ReparsePoint, error);
+
+            var catalog = new AssetCatalog(_root);
+            catalog.Rebuild();
+
+            Assert.IsFalse(catalog.Assets.Any(
+                asset => asset.RelativePath.Contains("secret", StringComparison.OrdinalIgnoreCase)));
+            Assert.ThrowsException<ArgumentException>(
+                () => catalog.Ensure("linked/secret.png"));
+        }
+        finally
+        {
+            try { Directory.Delete(junction); } catch { /* best effort */ }
+            try { Directory.Delete(outside, recursive: true); } catch { /* best effort */ }
+        }
+    }
+
+    private static bool TryCreateJunction(string linkPath, string targetPath)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(
+                "cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null)
+                return false;
+            process.WaitForExit(10000);
+            return process.ExitCode == 0 && Directory.Exists(linkPath);
+        }
+        catch (Exception ex) when (ex is IOException
+                                       or UnauthorizedAccessException
+                                       or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private sealed class InlineProgress(ConcurrentQueue<AssetScanProgress> reports)
+        : IProgress<AssetScanProgress>
+    {
+        public void Report(AssetScanProgress value) => reports.Enqueue(value);
+    }
+
+    private static string? FindRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Nova.sln")))
+                return directory.FullName;
+            directory = directory.Parent;
+        }
+        return null;
+    }
+
+    private string WritePng(string name)
+    {
+        var path = Path.Combine(_source, name);
+        var bytes = new byte[24];
+        bytes[0] = 0x89;
+        bytes[1] = (byte)'P';
+        bytes[2] = (byte)'N';
+        bytes[3] = (byte)'G';
+        bytes[12] = (byte)'I';
+        bytes[13] = (byte)'H';
+        bytes[14] = (byte)'D';
+        bytes[15] = (byte)'R';
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+}
