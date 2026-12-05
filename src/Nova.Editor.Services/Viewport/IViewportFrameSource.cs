@@ -1,3 +1,4 @@
+using System.Numerics;
 using Nova.UI.Core.Viewport;
 
 namespace Nova.Editor.Services.Viewport;
@@ -54,7 +55,50 @@ public interface IViewportFrameSource
 
     bool SetGrid(bool visible, float cellSize, float opacity);
 
+    /// <summary>Adds the grid plane (0 XZ, 1 XY, 2 YZ) in the existing arg0 slot.</summary>
+    bool SetGrid(bool visible, float cellSize, float opacity, int plane)
+        => SetGrid(visible, cellSize, opacity);
+
     bool SetOverlays(int mask);
+
+    /// <summary>
+    /// Presentation hint for the native gizmo: tool 0..3, whether the drawn
+    /// axes must follow the primary selection's local orientation, and whether
+    /// they must follow the editor camera basis (View). Implemented with the
+    /// existing op-31 arg1 slot, so the ABI signature is unchanged. Bit 3
+    /// marks that the extension flags are present.
+    /// </summary>
+    void SetGizmoState(int tool, bool localAxes) { }
+
+    /// <summary>Backends that understand View orientation override this.</summary>
+    void SetGizmoState(int tool, bool localAxes, bool viewAxes)
+        => SetGizmoState(tool, localAxes);
+
+    /// <summary>
+    /// Adds the pivot hint: Active/Individual draw the gizmo at the primary
+    /// selection instead of the median of all selected objects.
+    /// </summary>
+    void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+        bool primaryPivot)
+        => SetGizmoState(tool, localAxes, viewAxes);
+
+    /// <summary>
+    /// Adds the explicit 3D-cursor pivot. The cursor position travels in the
+    /// existing op-31 strArg as an optional <c>;c=x,y,z</c> suffix.
+    /// </summary>
+    void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+        bool primaryPivot, bool cursorPivot)
+        => SetGizmoState(tool, localAxes, viewAxes, primaryPivot);
+
+    /// <summary>Stores the scene cursor used by the 3D Cursor pivot mode.</summary>
+    void SetGizmoCursor(Vector3 position) { }
+
+    /// <summary>
+    /// Explicit Gimbal basis. The vectors travel in the existing op-31 strArg
+    /// as an optional <c>;g=9 floats</c> suffix; null restores the normal
+    /// Local/View/World basis selection.
+    /// </summary>
+    void SetGizmoBasis(GizmoBasis? basis) { }
 
     bool TryGetCamera(out ViewportCameraState camera);
 
@@ -67,6 +111,48 @@ public interface IViewportFrameSource
     }
 
     bool TrySetCameraSnapshot(ViewportCameraSnapshot camera) => false;
+
+    /// <summary>
+    /// v1.34: reads one of the four native camera slots (1 = live editor
+    /// camera). Backends without slots keep the default false.
+    /// </summary>
+    bool TryGetViewportCameraSnapshot(int slot, out ViewportCameraSnapshot camera)
+    {
+        camera = default;
+        return false;
+    }
+
+    /// <summary>v1.34: writes one of the four native camera slots.</summary>
+    bool TrySetViewportCameraSnapshot(int slot, ViewportCameraSnapshot camera)
+        => false;
+
+    /// <summary>v1.34: selects single/quad layout and the active pane.</summary>
+    bool TrySetViewportLayout(bool quad, int activeSlot) => false;
+
+    /// <summary>v1.34: reads the effective layout and active pane.</summary>
+    bool TryGetViewportLayout(out bool quad, out int activeSlot)
+    {
+        quad = false;
+        activeSlot = 1;
+        return false;
+    }
+
+    /// <summary>
+    /// v1.32: CPU ray-cast detail at a framebuffer pixel. Backends that have a
+    /// mesh scene override this; offline/fakes may leave it false.
+    /// </summary>
+    bool TryGetViewportPickDetail(float x, float y, out ViewportPickDetail detail)
+    {
+        detail = default;
+        return false;
+    }
+
+    /// <summary>v1.32: nearest vertex/edge snap targets for the hit triangle.</summary>
+    bool TryGetViewportSnapDetail(float x, float y, out ViewportSnapDetail detail)
+    {
+        detail = default;
+        return false;
+    }
 
     /// <summary>Persists the current native projection through native scene v2.</summary>
     bool TrySaveProject(out string? error)
@@ -92,6 +178,13 @@ public interface IViewportFrameSource
     }
 
     bool TryGetEditorViewProjection(float[] destination) => false;
+
+    /// <summary>
+    /// v1.34: view-projection of a specific camera slot/pane (1 = live editor
+    /// camera). Quad backends return the pane-sized matrix so managed gizmo and
+    /// marquee hit tests agree with the native per-pane projection.
+    /// </summary>
+    bool TryGetViewportViewProjection(int slot, float[] destination) => false;
 
     // EC-05 presentation state (ABI v1.26 ops 78..82). Default implementations
     // keep offline/fake sources inert, so a capability flip can never succeed
@@ -155,6 +248,15 @@ public interface IViewportFrameSource
     /// new bridge op is introduced. Default implementations stay inert.
     /// </summary>
     bool RequestRegionPick(float x0, float y0, float x1, float y1) => false;
+
+    /// <summary>
+    /// v1.33 shape-aware region pick over the same PICK op. <paramref name="maskKind"/>
+    /// is 1 (box), 2 (circle) or 3 (polygon). For a circle the values are
+    /// cx/cy/radius in slot 0..2; for a polygon they are the bounding rect and
+    /// <paramref name="polygonWire"/> carries "x,y;x,y;...". Default stays inert.
+    /// </summary>
+    bool RequestRegionPick(int maskKind, float a0, float a1, float a2,
+        float a3, string? polygonWire) => false;
 
     ViewportRegionPickResult TryFetchRegionPick()
         => new(ViewportRegionPickOutcome.Pending, 0, Array.Empty<ulong>());

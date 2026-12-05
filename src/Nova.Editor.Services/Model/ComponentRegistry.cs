@@ -1,4 +1,5 @@
 using Nova.UI.Core.Capabilities;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.Services.Model;
 
@@ -26,6 +27,7 @@ public enum ComponentFieldKind
     AssetReference,
     EntityReference,
     ReadOnly,
+    Text,
 }
 
 public sealed record ComponentFieldDescriptor(
@@ -66,22 +68,28 @@ public static class ComponentRegistry
     [
         new(
             SceneComponentTypes.Transform,
-            "Transform",
+            NovaStrings.Get("component.name.transform"),
             ComponentCategory.Core,
             CanAdd: false,
             CanRemove: false,
             AllowMultiple: false,
             CapabilityState.Supported,
-            UnavailableReason: "every entity owns exactly one Transform",
+            UnavailableReason: NovaStrings.Get("component.reason.transform"),
             Fields:
             [
-                new("position", "Position", ComponentFieldKind.Vector3, true),
-                new("rotation", "Rotation", ComponentFieldKind.Vector3, true),
-                new("scale", "Scale", ComponentFieldKind.Vector3, true),
+                new("position.x", NovaStrings.Get("inspector.prop.position-x"), ComponentFieldKind.Float, true),
+                new("position.y", NovaStrings.Get("inspector.prop.position-y"), ComponentFieldKind.Float, true),
+                new("position.z", NovaStrings.Get("inspector.prop.position-z"), ComponentFieldKind.Float, true),
+                new("rotation.x", NovaStrings.Get("inspector.prop.rotation-x"), ComponentFieldKind.Float, true),
+                new("rotation.y", NovaStrings.Get("inspector.prop.rotation-y"), ComponentFieldKind.Float, true),
+                new("rotation.z", NovaStrings.Get("inspector.prop.rotation-z"), ComponentFieldKind.Float, true),
+                new("scale.x", NovaStrings.Get("inspector.prop.scale-x"), ComponentFieldKind.Float, true),
+                new("scale.y", NovaStrings.Get("inspector.prop.scale-y"), ComponentFieldKind.Float, true),
+                new("scale.z", NovaStrings.Get("inspector.prop.scale-z"), ComponentFieldKind.Float, true),
             ]),
         new(
             SceneComponentTypes.Sprite,
-            "Sprite Renderer",
+            NovaStrings.Get("component.name.sprite-renderer"),
             ComponentCategory.Rendering,
             CanAdd: true,
             CanRemove: true,
@@ -90,14 +98,27 @@ public static class ComponentRegistry
             UnavailableReason: null,
             Fields:
             [
-                new("sprite.visible", "Visible", ComponentFieldKind.Boolean, true),
-                new("sprite.asset", "Sprite", ComponentFieldKind.AssetReference, true),
-                new("sprite.layer", "Sorting Layer", ComponentFieldKind.Enum, true,
+                new("sprite.visible", NovaStrings.Get("inspector.prop.visible"), ComponentFieldKind.Boolean, true),
+                new("sprite.asset", NovaStrings.Get("inspector.prop.asset"), ComponentFieldKind.AssetReference, true),
+                new("sprite.layer", NovaStrings.Get("inspector.prop.layer"), ComponentFieldKind.Enum, true,
                     ["Background", "Default", "Foreground", "UI"]),
             ]),
         new(
+            SceneComponentTypes.Script,
+            NovaStrings.Get("component.name.script"),
+            ComponentCategory.Gameplay,
+            CanAdd: true,
+            CanRemove: true,
+            AllowMultiple: false,
+            CapabilityState.Supported,
+            UnavailableReason: null,
+            Fields:
+            [
+                new("script.asset", NovaStrings.Get("inspector.prop.script"), ComponentFieldKind.AssetReference, true),
+            ]),
+        new(
             SceneComponentTypes.Camera,
-            "Camera",
+            NovaStrings.Get("component.name.camera"),
             ComponentCategory.Camera,
             CanAdd: true,
             CanRemove: true,
@@ -106,27 +127,31 @@ public static class ComponentRegistry
             UnavailableReason: null,
             Fields:
             [
-                new("camera.fov", "Field of View", ComponentFieldKind.Float, true),
-                new("camera.near", "Near", ComponentFieldKind.Float, true),
-                new("camera.far", "Far", ComponentFieldKind.Float, true),
+                new("camera.enabled", NovaStrings.Get("inspector.prop.enabled"), ComponentFieldKind.Boolean, true),
+                new("camera.zoom", NovaStrings.Get("inspector.prop.zoom"), ComponentFieldKind.Float, true),
+                new("camera.viewport", NovaStrings.Get("inspector.prop.viewport"), ComponentFieldKind.Text, true),
+                new("camera.bounds", NovaStrings.Get("inspector.prop.bounds"), ComponentFieldKind.Text, true),
             ]),
         new(
             SceneComponentTypes.Light,
-            "Light",
+            NovaStrings.Get("component.name.light"),
             ComponentCategory.Rendering,
             CanAdd: true,
             CanRemove: true,
-            AllowMultiple: true,
+            AllowMultiple: false,
             CapabilityState.Supported,
             UnavailableReason: null,
             Fields:
             [
-                new("light.color", "Color", ComponentFieldKind.Color, true),
-                new("light.intensity", "Intensity", ComponentFieldKind.Float, true),
+                new("light.type", NovaStrings.Get("inspector.prop.type"), ComponentFieldKind.Enum, true,
+                    ["Directional", "Point"]),
+                new("light.color", NovaStrings.Get("inspector.prop.color"), ComponentFieldKind.Color, true),
+                new("light.intensity", NovaStrings.Get("inspector.prop.intensity"), ComponentFieldKind.Float, true),
+                new("light.radius", NovaStrings.Get("inspector.prop.radius"), ComponentFieldKind.Float, true),
             ]),
         new(
             SceneComponentTypes.Mesh,
-            "Mesh",
+            NovaStrings.Get("component.name.mesh"),
             ComponentCategory.Rendering,
             CanAdd: true,
             CanRemove: true,
@@ -135,27 +160,29 @@ public static class ComponentRegistry
             UnavailableReason: null,
             Fields:
             [
-                new("mesh.asset", "Mesh", ComponentFieldKind.AssetReference, true),
-                new("mesh.visible", "Visible", ComponentFieldKind.Boolean, true),
+                new("mesh.asset", NovaStrings.Get("inspector.prop.mesh-asset"),
+                    ComponentFieldKind.AssetReference, true),
+                new("mesh.visible", NovaStrings.Get("inspector.prop.visible"), ComponentFieldKind.Boolean, true),
             ]),
         new(
             SceneComponentTypes.MeshRenderer,
-            "Mesh Renderer",
+            NovaStrings.Get("component.name.mesh-renderer"),
             ComponentCategory.Rendering,
-            CanAdd: true,
+            CanAdd: false,
             CanRemove: true,
             AllowMultiple: false,
             CapabilityState.Supported,
-            UnavailableReason: null,
+            UnavailableReason: NovaStrings.Get("component.reason.mesh-renderer"),
             Fields:
             [
-                new("meshRenderer.mesh", "Mesh", ComponentFieldKind.AssetReference, true),
-                new("meshRenderer.material", "Material", ComponentFieldKind.AssetReference, true),
-                new("meshRenderer.visible", "Visible", ComponentFieldKind.Boolean, true),
+                new("meshRenderer.mesh", NovaStrings.Get("inspector.prop.mesh"),
+                    ComponentFieldKind.AssetReference, true),
+                new("meshRenderer.visible", NovaStrings.Get("inspector.prop.visible"),
+                    ComponentFieldKind.Boolean, true),
             ]),
         new(
             SceneComponentTypes.Collider,
-            "Collider",
+            NovaStrings.Get("component.name.collider"),
             ComponentCategory.Physics,
             CanAdd: true,
             CanRemove: true,
@@ -164,17 +191,22 @@ public static class ComponentRegistry
             UnavailableReason: null,
             Fields:
             [
-                new("collider.shape", "Shape", ComponentFieldKind.Enum, true, ["Box", "Circle"]),
-                new("collider.radius", "Radius", ComponentFieldKind.Float, true),
-                new("collider.halfX", "Half X", ComponentFieldKind.Float, true),
-                new("collider.halfY", "Half Y", ComponentFieldKind.Float, true),
-                new("collider.isSensor", "Is Sensor", ComponentFieldKind.Boolean, true),
-                new("collider.category", "Category", ComponentFieldKind.Integer, true),
-                new("collider.mask", "Mask", ComponentFieldKind.Integer, true),
+                new("collider.enabled", NovaStrings.Get("inspector.prop.enabled"),
+                    ComponentFieldKind.Boolean, true),
+                new("collider.shape", NovaStrings.Get("inspector.prop.shape"), ComponentFieldKind.Enum, true,
+                    ["Box", "Circle"]),
+                new("collider.radius", NovaStrings.Get("inspector.prop.radius"), ComponentFieldKind.Float, true),
+                new("collider.halfX", NovaStrings.Get("inspector.prop.half-x"), ComponentFieldKind.Float, true),
+                new("collider.halfY", NovaStrings.Get("inspector.prop.half-y"), ComponentFieldKind.Float, true),
+                new("collider.isSensor", NovaStrings.Get("inspector.prop.is-sensor"),
+                    ComponentFieldKind.Boolean, true),
+                new("collider.category", NovaStrings.Get("inspector.prop.category"),
+                    ComponentFieldKind.Integer, true),
+                new("collider.mask", NovaStrings.Get("inspector.prop.mask"), ComponentFieldKind.Integer, true),
             ]),
         new(
             SceneComponentTypes.RigidBody,
-            "RigidBody",
+            NovaStrings.Get("component.name.rigidbody"),
             ComponentCategory.Physics,
             CanAdd: true,
             CanRemove: true,
@@ -183,21 +215,22 @@ public static class ComponentRegistry
             UnavailableReason: null,
             Fields:
             [
-                new("rigidbody.motionType", "Motion Type", ComponentFieldKind.Enum, true,
-                    ["Static", "Kinematic", "Dynamic"]),
-                new("rigidbody.mass", "Mass", ComponentFieldKind.Float, true),
-                new("rigidbody.linearDamping", "Linear Damping", ComponentFieldKind.Float, true),
-                new("rigidbody.angularDamping", "Angular Damping", ComponentFieldKind.Float, true),
+                new("rigidbody.motionType", NovaStrings.Get("inspector.prop.motion-type"),
+                    ComponentFieldKind.Enum, true, ["Static", "Kinematic", "Dynamic"]),
+                new("rigidbody.linearDamping", NovaStrings.Get("inspector.prop.linear-damping"),
+                    ComponentFieldKind.Float, true),
+                new("rigidbody.angularDamping", NovaStrings.Get("inspector.prop.angular-damping"),
+                    ComponentFieldKind.Float, true),
             ]),
         new(
             SceneComponentTypes.Physics3D,
-            "Physics 3D",
+            NovaStrings.Get("component.name.physics3d"),
             ComponentCategory.Physics,
             CanAdd: false,
             CanRemove: false,
             AllowMultiple: false,
             CapabilityState.BackendUnavailable,
-            UnavailableReason: "Physics3D is a world/body system, not an attachable editor component",
+            UnavailableReason: NovaStrings.Get("component.reason.physics3d"),
             Fields: [],
             Dependencies: [SceneComponentTypes.RigidBody]),
     ];

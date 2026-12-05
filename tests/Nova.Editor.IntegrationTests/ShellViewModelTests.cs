@@ -124,7 +124,8 @@ public sealed class ShellViewModelTests
     public void Shell_scene_and_close_commands_update_the_projection()
     {
         var workspace = EditorWorkspace.CreateSample(Path.Combine(Path.GetTempPath(), $"nova-vm-{Guid.NewGuid():N}.json"));
-        var vm = new EditorShellViewModel(workspace);
+        var vm = new EditorShellViewModel(
+            workspace, static () => Task.FromResult(UnsavedSceneDecision.Discard));
 
         vm.OpenArenaSceneCommand.Execute(null);
 

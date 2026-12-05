@@ -1,8 +1,40 @@
 using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Nova.UI.Core.Viewport;
 
 namespace Nova.Editor.Native;
+
+/// <summary>
+/// Decoded engine log row. Fields are already strings, so the shell maps them
+/// directly into <c>EditorLogEntry</c> without re-walking the raw ABI struct.
+/// </summary>
+public readonly record struct EngineLogRecordView(
+    ulong Sequence,
+    long TimestampUtcUs,
+    byte Level,
+    byte Flags,
+    string Category,
+    string Source,
+    string Message,
+    ulong FrameId = 0,
+    ulong ThreadId = 0,
+    ulong ContextId = 0,
+    string Stack = "")
+{
+    public bool IsVerbose => Level <= 1;
+}
+
+/// <summary>
+/// One poll's sequence accounting. <c>OldestSequence</c> is what lets the shell
+/// distinguish a real cursor gap from the ring's cumulative overwrite counter.
+/// </summary>
+public readonly record struct EngineLogPollInfo(
+    ulong NextSequence,
+    ulong DroppedTotal,
+    ulong OldestSequence,
+    ulong NewestSequence);
 
 /// <summary>
 /// Minimal EngineHost session for the Nova viewport. It reuses the existing
@@ -14,7 +46,15 @@ public sealed class NativeViewportSession : IDisposable
     private readonly IntPtr _host;
     private readonly byte[] _frameBuffer = new byte[EditorBridgeApi.MaxPacketBytes];
     private readonly byte[] _gameFrameBuffer = new byte[EditorBridgeApi.MaxPacketBytes];
+    private byte[] _frameRgba = Array.Empty<byte>();
+    private byte[] _gameFrameRgba = Array.Empty<byte>();
+    private readonly byte[] _logPollBuffer = GC.AllocateArray<byte>(
+        EditorBridgeApi.EngineLogPollBufferBytes, pinned: true);
+    private readonly byte[] _logPollBufferV2 = GC.AllocateArray<byte>(
+        EditorBridgeApi.EngineLogPollBufferV2Bytes, pinned: true);
+    private readonly object _logPollGate = new();
     private bool _disposed;
+    private bool? _supportsLogV2;
     private int _frameFetchAllocations;
     private readonly object _inputGate = new();
     private float _camDx, _camDy, _camWheel;
@@ -23,6 +63,13 @@ public sealed class NativeViewportSession : IDisposable
     private bool _camUp, _camDown, _camLeftKey, _camRightKey;
     private float _hoverX, _hoverY;
     private bool _hoverInside;
+    private int _gizmoTool;
+    private bool _gizmoLocalAxes;
+    private bool _gizmoViewAxes;
+    private bool _gizmoPrimaryPivot;
+    private bool _gizmoCursorPivot;
+    private Vector3 _gizmoCursor;
+    private GizmoBasis? _gizmoBasis;
     private ulong[] _selectionSceneIds = Array.Empty<ulong>();
     private TransportState _transportState = TransportState.Stopped;
     private bool _stepPending;
@@ -235,11 +282,13 @@ public sealed class NativeViewportSession : IDisposable
         return Encoding.UTF8.GetString(buffer, 0, Math.Min(length, buffer.Length)).TrimEnd('\0');
     }
 
-    /// <summary>Pumps one frame; returns true when the frame id advanced.</summary>
     /// <summary>
     /// Reconciles the managed transport state machine against the native
-    /// authoritative observation. A native Stopped always wins; a native
-    /// Playing also wins so an external teardown can never leave the UI stale.
+    /// authoritative observation. Native Stopped always wins. Native Paused
+    /// maps to the managed Paused state, but a native Playing observation does
+    /// <b>not</b> override a locally paused/stepping session: the editor's pause
+    /// is a managed frame-pump gate and the native runtime intentionally keeps
+    /// reporting Playing while it is frozen.
     /// </summary>
     public bool ReconcileTransport()
     {
@@ -247,21 +296,35 @@ public sealed class NativeViewportSession : IDisposable
             return false;
 
         LastNativeTransport = native;
-        if (native.State == TransportState.Stopped &&
-            _transportState != TransportState.Stopped)
-        {
-            _transportState = TransportState.Stopped;
+        var next = ResolveReconciledState(_transportState, native.State);
+        if (next == _transportState)
+            return false;
+
+        _transportState = next;
+        if (next is TransportState.Stopped or TransportState.Paused)
             _stepPending = false;
-            return true;
-        }
-        if (native.State == TransportState.Playing &&
-            _transportState is TransportState.Stopped or TransportState.Paused or
-                              TransportState.Stopping or TransportState.Pausing)
-        {
-            _transportState = TransportState.Playing;
-            return true;
-        }
-        return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Pure reconciliation rule shared with tests. Native Stopped wins; native
+    /// Paused promotes an active session; native Playing never downgrades a
+    /// locally paused/stepping session because the editor pause is a managed
+    /// frame-pump gate.
+    /// </summary>
+    internal static TransportState ResolveReconciledState(
+        TransportState current, TransportState native)
+    {
+        if (native == TransportState.Stopped && current != TransportState.Stopped)
+            return TransportState.Stopped;
+        if (native == TransportState.Paused &&
+            current is TransportState.Playing or TransportState.Starting or
+                              TransportState.Stopping)
+            return TransportState.Paused;
+        if (native == TransportState.Playing &&
+            current is TransportState.Stopped or TransportState.Stopping)
+            return TransportState.Playing;
+        return current;
     }
 
     public NativeTransportSnapshot LastNativeTransport { get; private set; }
@@ -380,17 +443,122 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>
     /// Selection for the native outline pass. The ids are native scene entity
     /// ids, sent through the existing op-31 payload version 2; no new op.
+    /// Exact ids travel in strArg, so the capacity is the outline capacity, not
+    /// the 16 float slots.
     /// </summary>
     public void SetSelection(IReadOnlyList<ulong> sceneEntityIds)
     {
         lock (_inputGate)
         {
-            var count = Math.Min(sceneEntityIds.Count, 16);
-            var copy = new ulong[count];
-            for (var i = 0; i < count; ++i)
-                copy[i] = sceneEntityIds[i];
-            _selectionSceneIds = copy;
+            _selectionSceneIds = TrimSelection(sceneEntityIds);
         }
+    }
+
+    /// <summary>
+    /// Truncates the selection to the native outline capacity while preserving
+    /// order, so the primary (first) id survives and extra ids are dropped
+    /// instead of corrupting the payload.
+    /// </summary>
+    internal static ulong[] TrimSelection(IReadOnlyList<ulong> sceneEntityIds)
+    {
+        var count = Math.Min(sceneEntityIds.Count, SelectionCapacity);
+        var copy = new ulong[count];
+        for (var i = 0; i < count; ++i)
+            copy[i] = sceneEntityIds[i];
+        return copy;
+    }
+
+    /// <summary>Must match kMaxSelectionHighlightIds in the native host.</summary>
+    public const int SelectionCapacity = 64;
+
+    /// <summary>
+    /// Gizmo presentation state rides in the existing op-31 arg1 slot: bit 0
+    /// local axes, bits 1..2 tool (0 select, 1 move, 2 rotate, 3 scale),
+    /// bit 3 extension-present marker, bit 4 view orientation.
+    /// </summary>
+    public void SetGizmoState(int tool, bool localAxes)
+        => SetGizmoState(tool, localAxes, viewAxes: false);
+
+    public void SetGizmoState(int tool, bool localAxes, bool viewAxes)
+        => SetGizmoState(tool, localAxes, viewAxes, primaryPivot: false);
+
+    public void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+        bool primaryPivot)
+        => SetGizmoState(
+            tool, localAxes, viewAxes, primaryPivot, cursorPivot: false);
+
+    public void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+        bool primaryPivot, bool cursorPivot)
+    {
+        lock (_inputGate)
+        {
+            _gizmoTool = Math.Clamp(tool, 0, 3);
+            _gizmoLocalAxes = localAxes;
+            _gizmoViewAxes = viewAxes;
+            _gizmoPrimaryPivot = primaryPivot;
+            _gizmoCursorPivot = cursorPivot;
+        }
+    }
+
+    public void SetGizmoCursor(Vector3 position)
+    {
+        lock (_inputGate)
+        {
+            _gizmoCursor = new Vector3(
+                FiniteOrZero(position.X), FiniteOrZero(position.Y),
+                FiniteOrZero(position.Z));
+        }
+    }
+
+    public void SetGizmoBasis(GizmoBasis? basis)
+    {
+        lock (_inputGate)
+        {
+            _gizmoBasis = basis;
+        }
+    }
+
+    private static float FiniteOrZero(float value)
+        => float.IsFinite(value) ? value : 0f;
+
+    /// <summary>
+    /// Encodes the gizmo presentation state into the existing op-31 arg1.
+    /// Bit 3 is the extension-present marker, bit 0 local, bits 1..2 tool,
+    /// bit 4 view orientation, bit 5 primary pivot, bit 6 cursor pivot.
+    /// </summary>
+    internal static int EncodeGizmoFlags(
+        int tool, bool localAxes, bool viewAxes, bool primaryPivot = false,
+        bool cursorPivot = false)
+        => 0x8 |
+           (localAxes ? 1 : 0) |
+           (Math.Clamp(tool, 0, 3) << 1) |
+           (viewAxes ? 0x10 : 0) |
+           (primaryPivot ? 0x20 : 0) |
+           (cursorPivot ? 0x40 : 0);
+
+    /// <summary>
+    /// Selection ids travel in op-31 strArg. When the cursor pivot is active,
+    /// the existing grammar gains an optional <c>;c=x,y,z</c> suffix; Gimbal
+    /// orientation adds <c>;g=x,y,z,x,y,z,x,y,z</c>. Legacy hosts/callers that
+    /// never send them keep the id-only list.
+    /// </summary>
+    internal static string EncodeSelectionText(
+        IReadOnlyList<ulong> sceneEntityIds, Vector3? cursor,
+        GizmoBasis? basis = null)
+    {
+        var text = string.Join(',', sceneEntityIds.Select(
+            id => id.ToString(CultureInfo.InvariantCulture)));
+        if (cursor is { } position)
+        {
+            text += FormattableString.Invariant(
+                $";c={position.X:0.######},{position.Y:0.######},{position.Z:0.######}");
+        }
+        if (basis is { } vectors)
+        {
+            text += FormattableString.Invariant(
+                $";g={vectors.X.X:0.######},{vectors.X.Y:0.######},{vectors.X.Z:0.######},{vectors.Y.X:0.######},{vectors.Y.Y:0.######},{vectors.Y.Z:0.######},{vectors.Z.X:0.######},{vectors.Z.Y:0.######},{vectors.Z.Z:0.######}");
+        }
+        return text;
     }
 
     public bool RequestPick(float x, float y)
@@ -455,15 +623,31 @@ public sealed class NativeViewportSession : IDisposable
 
     public bool RequestRegionPick(float x0, float y0, float x1, float y1)
     {
+        return RequestRegionPick(EditorBridgeApi.PickArgRegion, x0, y0, x1, y1, null);
+    }
+
+    /// <summary>
+    /// v1.33: submits a box (slot values are the rectangle), circle
+    /// (<paramref name="a0"/>=cx, <paramref name="a1"/>=cy,
+    /// <paramref name="a2"/>=radius) or polygon (slot values are the bounding
+    /// rect, <paramref name="polygonWire"/> carries "x,y;x,y;...") request.
+    /// All coordinates are canonical top-left framebuffer pixels.
+    /// </summary>
+    public bool RequestRegionPick(int maskKind, float a0, float a1, float a2,
+        float a3, string? polygonWire)
+    {
         if (!IsOpen || _disposed ||
-            !float.IsFinite(x0) || !float.IsFinite(y0) ||
-            !float.IsFinite(x1) || !float.IsFinite(y1))
+            !float.IsFinite(a0) || !float.IsFinite(a1) ||
+            !float.IsFinite(a2) || !float.IsFinite(a3))
+            return false;
+        if (maskKind == EditorBridgeApi.PickArgPolygon &&
+            string.IsNullOrWhiteSpace(polygonWire))
             return false;
 
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Dispatch(
-            _host, EditorBridgeApi.OpPick, EditorBridgeApi.PickArgRegion, 0,
-            null, null, null, new[] { x0, y0, x1, y1 }, ref result);
+            _host, EditorBridgeApi.OpPick, maskKind, 0,
+            polygonWire, null, null, new[] { a0, a1, a2, a3 }, ref result);
         return code > 0 && result.Status == EditorBridgeApi.StatusEditAccepted;
     }
 
@@ -522,6 +706,42 @@ public sealed class NativeViewportSession : IDisposable
     }
 
     /// <summary>
+    /// v1.33 fetch: GPU shared-texture capability. A successful fetch with
+    /// <c>Available == false</c> is the honest "keep the RGBA path" answer.
+    /// </summary>
+    public bool TryGetPresentationSharedTexture(
+        out PresentationSharedTextureSnapshot snapshot)
+    {
+        snapshot = default;
+        if (!IsOpen || _disposed)
+            return false;
+
+        var buffer = new byte[64];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetPresentationSharedTexture, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code != buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var state = System.Runtime.InteropServices.MemoryMarshal.Read<EditorBridgeApi.PresentationSharedTextureV1>(buffer);
+        if (state.StructSize != 64 || state.Version != 1)
+            return false;
+
+        snapshot = new PresentationSharedTextureSnapshot(
+            state.Backend,
+            state.Available != 0,
+            state.Handle,
+            state.Width,
+            state.Height,
+            state.Format,
+            state.Generation,
+            state.FrameId,
+            state.Status);
+        return true;
+    }
+
+    /// <summary>
     /// v1.29 fetch: native-authoritative transport state and counters.
     /// </summary>
     public bool TryGetTransportState(out NativeTransportSnapshot snapshot)
@@ -542,19 +762,204 @@ public sealed class NativeViewportSession : IDisposable
         if (state.StructSize != 32 || state.Version != 1 || state.State > 2)
             return false;
 
+        // ABI 0/1/2 must not be cast directly to the managed enum: the managed
+        // sequence includes Starting=1/Playing=2/Pausing=3/Paused=4. This
+        // explicitness is what keeps native Playing from being read as Starting
+        // and native Paused from being read as Playing.
         snapshot = new NativeTransportSnapshot(
-            (TransportState)(int)state.State,
+            MapNativeTransportState(state.State),
             state.PlayCount, state.StopCount, state.PauseCount, state.StepCount,
             state.Generation);
         return true;
+    }
+
+    /// <summary>
+    /// Native ABI transport codes (0 Stopped / 1 Playing / 2 Paused) mapped
+    /// explicitly to the managed enum. A direct cast would read 1 as Starting
+    /// and 2 as Playing.
+    /// </summary>
+    internal static TransportState MapNativeTransportState(uint rawState)
+        => rawState switch
+        {
+            1 => TransportState.Playing,
+            2 => TransportState.Paused,
+            _ => TransportState.Stopped,
+        };
+
+    /// <summary>
+    /// Drains up to 32 engine log records from the native LogRing. The buffer must
+    /// be pinned for the P/Invoke and while the records are marshalled because the
+    /// native ABI uses natural 8-byte alignment and fixed-size UTF-8 arrays.
+    /// </summary>
+    public bool TryPollEngineLogs(
+        ulong afterSequence,
+        out IReadOnlyList<EngineLogRecordView> records,
+        out EngineLogPollInfo info,
+        out string? error)
+    {
+        records = [];
+        info = default;
+        error = null;
+        if (_disposed || _host == IntPtr.Zero)
+        {
+            error = "the native host is unavailable";
+            return false;
+        }
+
+        // The poll buffer is session-scoped and permanently pinned; the 50 ms
+        // poll on a busy engine must not allocate 76.5 KB per tick. Poll and
+        // decode share one lock so a second poller cannot overwrite the buffer
+        // between the P/Invoke and the field reads.
+        lock (_logPollGate)
+        {
+            if (_disposed)
+            {
+                error = "the native host is unavailable";
+                return false;
+            }
+
+            EditorBridgeApi.EngineLogPollStatsV1 stats = default;
+            EditorBridgeApi.RuntimeResult result = default;
+            var useV2 = SupportsLogV2();
+            var buffer = useV2 ? _logPollBufferV2 : _logPollBuffer;
+            var code = useV2
+                ? EditorBridgeApi.EngineHost_PollEngineLogsV2(
+                    _host, afterSequence, buffer, buffer.Length, ref stats, ref result)
+                : EditorBridgeApi.EngineHost_PollEngineLogs(
+                    _host, afterSequence, buffer, buffer.Length, ref stats, ref result);
+            if (code < 0 || result.Status != EditorBridgeApi.StatusSuccess)
+            {
+                error = $"engine log poll rejected (status={result.Status}, code={code})";
+                return false;
+            }
+
+            var recordCount = (int)stats.RecordCount;
+            if (stats.StructSize != 40
+                || stats.RecordCount > EditorBridgeApi.EngineLogPollBatch
+                || recordCount < 0)
+            {
+                error = "engine log poll stats are invalid";
+                return false;
+            }
+
+            info = new EngineLogPollInfo(
+                stats.NextSequence,
+                stats.DroppedTotal,
+                stats.OldestSequence,
+                stats.NewestSequence);
+            records = recordCount == 0
+                ? []
+                : useV2
+                    ? ParseEngineLogRecordsV2(recordCount)
+                    : ParseEngineLogRecords(recordCount);
+            return true;
+        }
+    }
+
+    private bool SupportsLogV2()
+    {
+        if (_supportsLogV2 is { } cached)
+            return cached;
+
+        try
+        {
+            cached = EditorBridgeApi.EngineHost_GetApiVersion()
+                >= ((1 << 16) | 31);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            cached = false;
+        }
+        catch (DllNotFoundException)
+        {
+            cached = false;
+        }
+
+        _supportsLogV2 = cached;
+        return cached;
+    }
+
+    /// <summary>
+    /// Decodes the pinned buffer at the frozen offsets instead of
+    /// <c>Marshal.PtrToStructure</c>: no per-record struct marshalling and no
+    /// per-field byte[] copies beyond the three strings the UI actually shows.
+    /// The caller holds <c>_logPollGate</c> for the whole poll + decode.
+    /// </summary>
+    private List<EngineLogRecordView> ParseEngineLogRecords(int recordCount)
+    {
+        var parsed = new List<EngineLogRecordView>(recordCount);
+        for (var index = 0; index < recordCount; index++)
+        {
+            var offset = index * EditorBridgeApi.EngineLogRecordBytes;
+            var span = _logPollBuffer.AsSpan(offset, EditorBridgeApi.EngineLogRecordBytes);
+            parsed.Add(new EngineLogRecordView(
+                MemoryMarshal.Read<ulong>(span[..8]),
+                MemoryMarshal.Read<long>(span.Slice(8, 8)),
+                span[16],
+                span[17],
+                DecodeField(span, 24, MemoryMarshal.Read<ushort>(span.Slice(18, 2)), EditorBridgeApi.EngineLogCategoryBytes),
+                DecodeField(span, 88, MemoryMarshal.Read<ushort>(span.Slice(20, 2)), EditorBridgeApi.EngineLogSourceBytes),
+                DecodeField(span, 344, MemoryMarshal.Read<ushort>(span.Slice(22, 2)), EditorBridgeApi.EngineLogMessageBytes)));
+        }
+
+        return parsed;
+    }
+
+    /// <summary>
+    /// v1.31 decoder. The first 2392 bytes are the frozen V1 layout; the new
+    /// metadata starts at 2392 and the stack at 2424.
+    /// </summary>
+    private List<EngineLogRecordView> ParseEngineLogRecordsV2(int recordCount)
+    {
+        var parsed = new List<EngineLogRecordView>(recordCount);
+        for (var index = 0; index < recordCount; index++)
+        {
+            var offset = index * EditorBridgeApi.EngineLogRecordV2Bytes;
+            var span = _logPollBufferV2.AsSpan(offset, EditorBridgeApi.EngineLogRecordV2Bytes);
+            var stackLength = MemoryMarshal.Read<uint>(span.Slice(2416, 4));
+            var cappedStack = (int)Math.Min(stackLength, EditorBridgeApi.EngineLogStackBytes);
+            parsed.Add(new EngineLogRecordView(
+                MemoryMarshal.Read<ulong>(span[..8]),
+                MemoryMarshal.Read<long>(span.Slice(8, 8)),
+                span[16],
+                span[17],
+                DecodeField(span, 24, MemoryMarshal.Read<ushort>(span.Slice(18, 2)), EditorBridgeApi.EngineLogCategoryBytes),
+                DecodeField(span, 88, MemoryMarshal.Read<ushort>(span.Slice(20, 2)), EditorBridgeApi.EngineLogSourceBytes),
+                DecodeField(span, 344, MemoryMarshal.Read<ushort>(span.Slice(22, 2)), EditorBridgeApi.EngineLogMessageBytes),
+                MemoryMarshal.Read<ulong>(span.Slice(2392, 8)),
+                MemoryMarshal.Read<ulong>(span.Slice(2400, 8)),
+                MemoryMarshal.Read<ulong>(span.Slice(2408, 8)),
+                cappedStack == 0
+                    ? string.Empty
+                    : Encoding.UTF8.GetString(span.Slice(2424, cappedStack))));
+        }
+
+        return parsed;
+    }
+
+    private static string DecodeField(ReadOnlySpan<byte> record, int offset, ushort length, int maxLength)
+    {
+        if (length == 0)
+            return string.Empty;
+        var capped = Math.Min(Math.Min(length, maxLength), record.Length - offset);
+        return capped <= 0
+            ? string.Empty
+            : Encoding.UTF8.GetString(record.Slice(offset, capped));
     }
 
     private void DispatchCameraInput(float dt)
     {
         float[] input;
         string selectionText;
+        int callbackArg;
         lock (_inputGate)
         {
+            // Bit 3 marks the extension as present. Old callers pass 0 through
+            // arg1 and keep the legacy move-gizmo behavior. Bit 4 selects the
+            // camera basis (View orientation) instead of the selection basis.
+            callbackArg = EncodeGizmoFlags(
+                _gizmoTool, _gizmoLocalAxes, _gizmoViewAxes,
+                _gizmoPrimaryPivot, _gizmoCursorPivot);
             input = new float[39];
             input[0] = _camDx;
             input[1] = _camDy;
@@ -581,8 +986,10 @@ public sealed class NativeViewportSession : IDisposable
             input[22] = _selectionSceneIds.Length;
             for (var i = 0; i < _selectionSceneIds.Length && 23 + i < input.Length; ++i)
                 input[23 + i] = _selectionSceneIds[i];
-            selectionText = string.Join(',', _selectionSceneIds.Select(
-                id => id.ToString(CultureInfo.InvariantCulture)));
+            selectionText = EncodeSelectionText(
+                _selectionSceneIds,
+                _gizmoCursorPivot ? _gizmoCursor : null,
+                _gizmoBasis);
 
             _camDx = 0f;
             _camDy = 0f;
@@ -591,7 +998,7 @@ public sealed class NativeViewportSession : IDisposable
 
         var result = default(EditorBridgeApi.RuntimeResult);
         EditorBridgeApi.EngineHost_Dispatch(
-            _host, EditorBridgeApi.OpSetCameraInput, 2, 0,
+            _host, EditorBridgeApi.OpSetCameraInput, 2, callbackArg,
             selectionText, null, null, input, ref result);
     }
 
@@ -612,10 +1019,12 @@ public sealed class NativeViewportSession : IDisposable
         if (code < 0 || result.Status == EditorBridgeApi.StatusNoNewFrame || code == 0)
             return false;
 
-        if (!ViewportFrameCodec.TryDecode(_frameBuffer, code, out frame, out _))
+        if (!ViewportFrameCodec.TryDecode(
+                _frameBuffer, code, out frame, out _, _frameRgba))
             return false;
+        _frameRgba = frame!.Rgba;
 
-        if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame!.FrameId)
+        if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame.FrameId)
             frame = new ViewportFrame(frame.FrameId, frame.Width, frame.Height, frame.Rgba)
             {
                 Metadata = metadata,
@@ -647,10 +1056,12 @@ public sealed class NativeViewportSession : IDisposable
         if (code < 0)
             return false;
 
-        if (!ViewportFrameCodec.TryDecode(_frameBuffer, code, out frame, out _))
+        if (!ViewportFrameCodec.TryDecode(
+                _frameBuffer, code, out frame, out _, _frameRgba))
             return false;
+        _frameRgba = frame!.Rgba;
 
-        if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame!.FrameId)
+        if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame.FrameId)
             frame = new ViewportFrame(frame.FrameId, frame.Width, frame.Height, frame.Rgba)
             {
                 Metadata = metadata,
@@ -682,8 +1093,11 @@ public sealed class NativeViewportSession : IDisposable
             null, null, null, _gameFrameBuffer, _gameFrameBuffer.Length, ref result);
         if (code <= 0 || result.Status != EditorBridgeApi.StatusSuccess)
             return false;
-        return ViewportFrameCodec.TryDecode(
-            _gameFrameBuffer, code, out frame, out _);
+        if (!ViewportFrameCodec.TryDecode(
+                _gameFrameBuffer, code, out frame, out _, _gameFrameRgba))
+            return false;
+        _gameFrameRgba = frame!.Rgba;
+        return true;
     }
 
     public bool TryFetchGameViewFrameAsync(out ViewportFrame? frame, out bool pending)
@@ -703,8 +1117,11 @@ public sealed class NativeViewportSession : IDisposable
         }
         if (code <= 0 || result.Status != EditorBridgeApi.StatusSuccess)
             return false;
-        return ViewportFrameCodec.TryDecode(
-            _gameFrameBuffer, code, out frame, out _);
+        if (!ViewportFrameCodec.TryDecode(
+                _gameFrameBuffer, code, out frame, out _, _gameFrameRgba))
+            return false;
+        _gameFrameRgba = frame!.Rgba;
+        return true;
     }
 
     public bool TryResize(int width, int height)
@@ -719,14 +1136,14 @@ public sealed class NativeViewportSession : IDisposable
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
-    public bool SetGrid(bool visible, float cellSize, float opacity)
+    public bool SetGrid(bool visible, float cellSize, float opacity, int plane = 0)
     {
         if (!IsOpen || _disposed)
             return false;
 
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Dispatch(
-            _host, EditorBridgeApi.OpSetViewportGrid, 0, 0,
+            _host, EditorBridgeApi.OpSetViewportGrid, plane, 0,
             null, null, null,
             new[] { visible ? 1f : 0f, cellSize, opacity }, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
@@ -900,14 +1317,16 @@ public sealed class NativeViewportSession : IDisposable
         return true;
     }
 
-    public bool TryGetEditorViewProjection(float[] destination)
+    public bool TryGetEditorViewProjection(float[] destination, int slot = 1)
     {
         if (!IsOpen || _disposed || destination is null || destination.Length < 16)
             return false;
         var buffer = new byte[sizeof(float) * 16];
         var result = default(EditorBridgeApi.RuntimeResult);
+        // v1.34: arg0 = camera slot (1..4). Slot 1 keeps the historical live
+        // editor matrix; slots 2..4 are only meaningful in quad layout.
         var code = EditorBridgeApi.EngineHost_Fetch(
-            _host, EditorBridgeApi.OpGetEditorViewProjection, 0,
+            _host, EditorBridgeApi.OpGetEditorViewProjection, slot,
             null, null, null, buffer, buffer.Length, ref result);
         if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
             return false;
@@ -949,7 +1368,7 @@ public sealed class NativeViewportSession : IDisposable
 
         camera = new ViewportCameraState(
             state.Projection, state.FieldOfView, state.OrthographicSize,
-            state.Yaw, state.Pitch, state.Distance);
+            state.Yaw, state.Pitch, state.Distance, state.Roll);
         return true;
     }
 
@@ -976,6 +1395,7 @@ public sealed class NativeViewportSession : IDisposable
             : state.OrthographicSize;
         state.Yaw = camera.Yaw;
         state.Pitch = camera.Pitch;
+        state.Roll = camera.Roll;
         state.Distance = camera.Distance > 0f ? camera.Distance : state.Distance;
         return EditorBridgeApi.EngineHost_SetEditorCameraState(_host, ref state) == 0;
     }
@@ -996,7 +1416,8 @@ public sealed class NativeViewportSession : IDisposable
         camera = new ViewportCameraSnapshot(
             state.Projection, state.FocusX, state.FocusY, state.FocusZ,
             state.Yaw, state.Pitch, state.Distance, state.FieldOfView,
-            state.OrthographicSize, state.NearPlane, state.FarPlane);
+            state.OrthographicSize, state.NearPlane, state.FarPlane,
+            state.Roll);
         return true;
     }
 
@@ -1008,6 +1429,7 @@ public sealed class NativeViewportSession : IDisposable
             !float.IsFinite(camera.Pitch) || !float.IsFinite(camera.Distance) ||
             !float.IsFinite(camera.FieldOfView) || !float.IsFinite(camera.OrthographicSize) ||
             !float.IsFinite(camera.NearPlane) || !float.IsFinite(camera.FarPlane) ||
+            !float.IsFinite(camera.Roll) ||
             camera.Distance <= 0f || camera.FieldOfView <= 0f ||
             camera.OrthographicSize <= 0f || camera.NearPlane <= 0f ||
             camera.FarPlane <= camera.NearPlane ||
@@ -1031,8 +1453,166 @@ public sealed class NativeViewportSession : IDisposable
             OrthographicSize = camera.OrthographicSize,
             NearPlane = camera.NearPlane,
             FarPlane = camera.FarPlane,
+            Roll = camera.Roll,
         };
         return EditorBridgeApi.EngineHost_SetEditorCameraState(_host, ref state) == 0;
+    }
+
+    /// <summary>
+    /// v1.33: reads one of the four native camera slots (1 = live editor
+    /// camera). Untouched slots report the live camera so a new viewport pane
+    /// starts from the current framing.
+    /// </summary>
+    public bool TryGetViewportCameraSnapshot(
+        int slot, out ViewportCameraSnapshot camera)
+    {
+        camera = default;
+        if (!IsOpen || _disposed ||
+            slot < 1 || slot > EditorBridgeApi.ViewportSlotCount)
+            return false;
+
+        var state = new EditorBridgeApi.EditorCameraState
+        {
+            StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<EditorBridgeApi.EditorCameraState>(),
+        };
+        if (EditorBridgeApi.EngineHost_GetViewportCameraState(
+                _host, (uint)slot, ref state) != 0)
+            return false;
+
+        camera = new ViewportCameraSnapshot(
+            state.Projection, state.FocusX, state.FocusY, state.FocusZ,
+            state.Yaw, state.Pitch, state.Distance, state.FieldOfView,
+            state.OrthographicSize, state.NearPlane, state.FarPlane,
+            state.Roll);
+        return true;
+    }
+
+    /// <summary>v1.33: stores one of the four native camera slots.</summary>
+    public bool TrySetViewportCameraSnapshot(
+        int slot, ViewportCameraSnapshot camera)
+    {
+        if (!IsOpen || _disposed ||
+            slot < 1 || slot > EditorBridgeApi.ViewportSlotCount ||
+            !float.IsFinite(camera.FocusX) || !float.IsFinite(camera.FocusY) ||
+            !float.IsFinite(camera.FocusZ) || !float.IsFinite(camera.Yaw) ||
+            !float.IsFinite(camera.Pitch) || !float.IsFinite(camera.Distance) ||
+            !float.IsFinite(camera.FieldOfView) || !float.IsFinite(camera.OrthographicSize) ||
+            !float.IsFinite(camera.NearPlane) || !float.IsFinite(camera.FarPlane) ||
+            !float.IsFinite(camera.Roll) ||
+            camera.Distance <= 0f || camera.FieldOfView <= 0f ||
+            camera.OrthographicSize <= 0f || camera.NearPlane <= 0f ||
+            camera.FarPlane <= camera.NearPlane ||
+            (camera.Projection != ViewportCameraState.ProjectionPerspective &&
+             camera.Projection != ViewportCameraState.ProjectionOrthographic))
+        {
+            return false;
+        }
+
+        var state = new EditorBridgeApi.EditorCameraState
+        {
+            StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<EditorBridgeApi.EditorCameraState>(),
+            Projection = camera.Projection,
+            FocusX = camera.FocusX,
+            FocusY = camera.FocusY,
+            FocusZ = camera.FocusZ,
+            Yaw = camera.Yaw,
+            Pitch = camera.Pitch,
+            Distance = camera.Distance,
+            FieldOfView = camera.FieldOfView,
+            OrthographicSize = camera.OrthographicSize,
+            NearPlane = camera.NearPlane,
+            FarPlane = camera.FarPlane,
+            Roll = camera.Roll,
+        };
+        return EditorBridgeApi.EngineHost_SetViewportCameraState(
+            _host, (uint)slot, ref state) == 0;
+    }
+
+    /// <summary>
+    /// v1.34: selects single or quad presentation layout and the active pane.
+    /// Presentation state only; it never edits the scene document.
+    /// </summary>
+    public bool TrySetViewportLayout(bool quad, int activeSlot)
+    {
+        if (!IsOpen || _disposed ||
+            activeSlot < 1 || activeSlot > EditorBridgeApi.ViewportSlotCount)
+            return false;
+        return EditorBridgeApi.EngineHost_SetViewportLayout(
+            _host,
+            quad ? EditorBridgeApi.ViewportLayoutQuad
+                 : EditorBridgeApi.ViewportLayoutSingle,
+            activeSlot) == 0;
+    }
+
+    /// <summary>v1.34: reads the effective layout and active pane.</summary>
+    public bool TryGetViewportLayout(out bool quad, out int activeSlot)
+    {
+        quad = false;
+        activeSlot = 1;
+        if (!IsOpen || _disposed)
+            return false;
+        if (EditorBridgeApi.EngineHost_GetViewportLayout(
+                _host, out var layout, out var slot) != 0)
+            return false;
+        quad = layout == EditorBridgeApi.ViewportLayoutQuad;
+        activeSlot = slot;
+        return true;
+    }
+
+    public bool TryGetViewportPickDetail(
+        float x, float y, out ViewportPickDetail detail)
+    {
+        detail = default;
+        if (!IsOpen || _disposed)
+            return false;
+
+        var native = new EditorBridgeApi.ViewportPickDetailV1
+        {
+            StructSize = (uint)Marshal.SizeOf<EditorBridgeApi.ViewportPickDetailV1>(),
+        };
+        if (EditorBridgeApi.EngineHost_GetViewportPickDetail(
+                _host, x, y, ref native) != 0)
+        {
+            return false;
+        }
+
+        detail = new ViewportPickDetail(
+            native.FrameId, native.EntityId,
+            native.HitX, native.HitY, native.HitZ,
+            native.NormalX, native.NormalY, native.NormalZ,
+            native.Distance, native.Valid != 0);
+        return true;
+    }
+
+    public bool TryGetViewportSnapDetail(
+        float x, float y, out ViewportSnapDetail detail)
+    {
+        detail = default;
+        if (!IsOpen || _disposed)
+            return false;
+
+        var native = new EditorBridgeApi.ViewportSnapDetailV1
+        {
+            StructSize = (uint)Marshal.SizeOf<EditorBridgeApi.ViewportSnapDetailV1>(),
+        };
+        if (EditorBridgeApi.EngineHost_GetViewportSnapDetail(
+                _host, x, y, ref native) != 0)
+        {
+            return false;
+        }
+
+        detail = new ViewportSnapDetail(
+            native.FrameId, native.EntityId,
+            native.HitX, native.HitY, native.HitZ,
+            native.NormalX, native.NormalY, native.NormalZ,
+            native.VertexX, native.VertexY, native.VertexZ,
+            native.EdgeAX, native.EdgeAY, native.EdgeAZ,
+            native.EdgeBX, native.EdgeBY, native.EdgeBZ,
+            native.FaceX, native.FaceY, native.FaceZ,
+            native.Distance, (int)native.SnapKind, native.Valid != 0,
+            native.VertexNormalX, native.VertexNormalY,
+            native.VertexNormalZ);
+        return true;
     }
 
     public bool TrySaveProject(out string? error)
@@ -1058,25 +1638,28 @@ public sealed class NativeViewportSession : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        lock (_logPollGate)
+        {
+            if (_disposed)
+                return;
 
-        _disposed = true;
-        try
-        {
-            var result = default(EditorBridgeApi.RuntimeResult);
-            if (IsOpen)
-                EditorBridgeApi.EngineHost_CloseProject(_host, ref result);
-            EditorBridgeApi.EngineHost_Shutdown(_host, ref result);
-        }
-        catch
-        {
-            // Teardown diagnostics must not block the shell from closing.
-        }
-        finally
-        {
-            try { EditorBridgeApi.EngineHost_Destroy(_host); }
-            catch { /* ignore */ }
+            _disposed = true;
+            try
+            {
+                var result = default(EditorBridgeApi.RuntimeResult);
+                if (IsOpen)
+                    EditorBridgeApi.EngineHost_CloseProject(_host, ref result);
+                EditorBridgeApi.EngineHost_Shutdown(_host, ref result);
+            }
+            catch
+            {
+                // Teardown diagnostics must not block the shell from closing.
+            }
+            finally
+            {
+                try { EditorBridgeApi.EngineHost_Destroy(_host); }
+                catch { /* ignore */ }
+            }
         }
     }
 }

@@ -86,8 +86,8 @@ public sealed class WorkspaceCommandChainTests
         workspace.Document.RemoveNode(player);
 
         Assert.IsFalse(workspace.History.CanUndo);
-        Assert.ThrowsException<InvalidOperationException>(() => workspace.History.Undo());
-        Assert.AreEqual(1, workspace.History.UndoCount);
+        workspace.History.Undo(); // stale top is discarded instead of throwing
+        Assert.AreEqual(0, workspace.History.UndoCount);
         Assert.IsNull(workspace.Document.Find(player.Id));
     }
 

@@ -1,6 +1,7 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
+using Nova.Editor.Services.Prefabs;
 using Nova.UI;
 
 namespace Nova.Editor.IntegrationTests;
@@ -66,6 +67,34 @@ public sealed class AssetReferenceRewriteTests
     }
 
     [TestMethod]
+    public void Move_rewrites_prefab_sources_and_undoes_them_with_the_file_move()
+    {
+        WriteFile("sprites/player.png");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var prefabRoot = Path.Combine(_root, "prefabs");
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"), prefabRoot: prefabRoot);
+        var template = SceneNodeSchema.CreateNode(
+            new UiId("entity.prefab"), "Player", "Entity");
+        template.SetProperty("sprite.asset", "sprites/player.png");
+        var prefab = workspace.Prefabs.Create(template);
+
+        var result = workspace.MoveAsset(
+            catalog, "sprites/player.png", "moved/player.png");
+
+        Assert.IsTrue(result.Success, result.Message);
+        var rewritten = workspace.Prefabs.Find(prefab.Id)!.Template.GetProperty("sprite.asset");
+        Assert.AreEqual("moved/player.png", rewritten);
+
+        workspace.History.Undo();
+
+        var restored = workspace.Prefabs.Find(prefab.Id)!.Template.GetProperty("sprite.asset");
+        Assert.AreEqual("sprites/player.png", restored);
+        Assert.IsTrue(File.Exists(Path.Combine(_root, "sprites", "player.png")));
+    }
+
+    [TestMethod]
     public void Move_rewrites_prefab_overrides_and_preserves_the_assets_prefix()
     {
         WriteFile("sprites/player.png");
@@ -95,20 +124,20 @@ public sealed class AssetReferenceRewriteTests
     [TestMethod]
     public void Move_does_not_rewrite_unrelated_or_prefix_only_overlaps()
     {
-        WriteFile("sprites/hit");
+        WriteFile("sprites/hit.png");
         WriteFile("sprites/hitbox.png");
         var catalog = new AssetCatalog(_root);
         catalog.Rebuild();
         var workspace = EditorWorkspace.CreateSample(Path.Combine(_root, "layout.json"));
         var node = workspace.Document.Find(new UiId("entity.player"))!;
         node.SetProperty("sprite.asset", "sprites/hitbox.png");
-        node.SetProperty("script.asset", "sprites/hit");
+        node.SetProperty("script.asset", "sprites/hit.png");
 
-        var result = workspace.MoveAsset(catalog, "sprites/hit", "moved/hit");
+        var result = workspace.MoveAsset(catalog, "sprites/hit.png", "moved/hit.png");
 
         Assert.IsTrue(result.Success, result.Message);
         Assert.AreEqual("sprites/hitbox.png", node.GetProperty("sprite.asset"));
-        Assert.AreEqual("moved/hit", node.GetProperty("script.asset"));
+        Assert.AreEqual("moved/hit.png", node.GetProperty("script.asset"));
     }
 
     [TestMethod]

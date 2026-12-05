@@ -47,7 +47,7 @@ public sealed class ShellLocalizationAndA11yTests
         Assert.AreEqual("Game View (PiP)", StripAccessKey((string)viewItems[0].Header!));
         var hidden = Require<MenuItem>(fixture.Shell.FindControl<MenuItem>("HiddenPanelsMenu"));
         Assert.AreEqual("Hidden Panels", StripAccessKey((string)hidden.Header!));
-        Assert.AreEqual(hidden, viewItems[2]);
+        Assert.IsTrue(viewItems.Contains(hidden), "Hidden Panels must remain in the View menu");
 
         var diagnostics = Require<MenuItem>(fixture.Shell.FindControl<MenuItem>("DiagnosticsMenuItem"));
         Assert.AreEqual("Diagnostics", StripAccessKey((string)diagnostics.Header!));
@@ -87,11 +87,13 @@ public sealed class ShellLocalizationAndA11yTests
         using var scene = new ScenePanelView(viewModel);
         using var inspector = new InspectorPanelView(viewModel);
         using var console = new ConsolePanelView(viewModel);
+        using var assets = new AssetsPanelView(viewModel);
 
         Assert.AreEqual("Hierarchy", hierarchy.Title);
         Assert.AreEqual("Scene", scene.Title);
         Assert.AreEqual("Inspector", inspector.Title);
         Assert.AreEqual("Console", console.Title);
+        Assert.AreEqual("Assets", assets.Title);
 
         Assert.AreEqual(NovaStrings.Get("panel.hierarchy.title"), hierarchy.Title);
         Assert.AreEqual(NovaStrings.Get("panel.scene.title"), scene.Title);

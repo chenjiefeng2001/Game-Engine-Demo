@@ -41,15 +41,16 @@ public sealed class F4FinalizationTests
         Assert.AreEqual(canUndoBefore, workspace.History.CanUndo,
             "a rejected null write must not open a history entry");
 
-        // Empty is a real value and is preserved exactly.
+        // Empty is not a valid asset reference; the shared validator rejects it.
         var empty = workspace.TryEditProperty(id, "sprite.asset", string.Empty);
-        Assert.IsTrue(empty.Success, empty.Message);
-        Assert.AreEqual(string.Empty, node.GetProperty("sprite.asset"));
+        Assert.IsFalse(empty.Success);
+        StringAssert.Contains(empty.Message ?? string.Empty, "asset path");
+        Assert.AreEqual("sprites/arena.png", node.GetProperty("sprite.asset"));
 
-        // Whitespace is content, not "missing".
+        // Whitespace normalizes to empty and is rejected the same way.
         var whitespace = workspace.TryEditProperty(id, "sprite.asset", "  ");
-        Assert.IsTrue(whitespace.Success, whitespace.Message);
-        Assert.AreEqual("  ", node.GetProperty("sprite.asset"));
+        Assert.IsFalse(whitespace.Success);
+        Assert.AreEqual("sprites/arena.png", node.GetProperty("sprite.asset"));
 
         // A valid value round-trips and a repeated commit is a no-op.
         var valid = workspace.TryEditProperty(id, "sprite.asset", "sprites/f4.png");
@@ -66,17 +67,18 @@ public sealed class F4FinalizationTests
         Assert.IsFalse(tooLong.Success);
         Assert.AreEqual("sprites/f4.png", node.GetProperty("sprite.asset"));
 
-        // Undo restores the previous real value; the null write never entered.
+        // Undo restores the previous real value; the rejected writes never entered.
         Assert.IsTrue(workspace.History.CanUndo);
         workspace.History.Undo();
-        Assert.AreEqual("  ", node.GetProperty("sprite.asset"));
+        Assert.AreEqual("sprites/arena.png", node.GetProperty("sprite.asset"));
     }
 
     [TestMethod]
     public void F4_2_selection_count_tracks_live_nodes_across_the_edit_lifecycle()
     {
         var workspace = EditorWorkspace.CreateSample(_layoutPath);
-        var viewModel = new EditorShellViewModel(workspace);
+        var viewModel = new EditorShellViewModel(
+            workspace, static () => Task.FromResult(UnsavedSceneDecision.Discard));
         var hierarchy = viewModel.Hierarchy;
 
         Assert.AreEqual(1, hierarchy.SelectedCount);

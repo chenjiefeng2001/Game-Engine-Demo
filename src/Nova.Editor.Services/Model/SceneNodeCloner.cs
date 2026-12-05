@@ -18,6 +18,7 @@ public static class SceneNodeCloner
             source.Name,
             source.Type)
         {
+            ActiveSelf = source.ActiveSelf,
             PrefabSourceId = source.PrefabSourceId,
             PrefabLocalId = source.PrefabLocalId,
             PrefabSourceRevision = source.PrefabSourceRevision,
@@ -33,6 +34,7 @@ public static class SceneNodeCloner
             clone.AttachComponent(component);
         foreach (var (key, value) in source.Properties)
             clone.SetProperty(key, value);
+        clone.CopyNativeComponentsFrom(source.NativeComponents);
         clone.CopyPrefabOverridesFrom(source.PrefabOverrides);
 
         foreach (var child in source.Children)

@@ -73,7 +73,14 @@ public static class EditorSceneSerializer
         id = node.Id.Value,
         name = node.Name,
         type = node.Type,
+        activeSelf = node.ActiveSelf,
         components = node.Components.ToArray(),
+        nativeComponents = node.NativeComponentCount > 0
+            ? node.NativeComponents.ToDictionary(
+                pair => pair.Key,
+                pair => pair.Value.Clone(),
+                StringComparer.Ordinal)
+            : null,
         properties = node.Properties.ToDictionary(
             pair => pair.Key,
             pair => pair.Value,
@@ -108,6 +115,13 @@ public static class EditorSceneSerializer
         var type = RequireString(element, "type");
         var node = new SceneNode(new UiId(id), name, type);
 
+        if (element.TryGetProperty("activeSelf", out var activeSelf))
+        {
+            if (activeSelf.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidDataException($"node '{id}' activeSelf must be a boolean");
+            node.ActiveSelf = activeSelf.GetBoolean();
+        }
+
         if (element.TryGetProperty("components", out var components))
         {
             if (components.ValueKind != JsonValueKind.Array)
@@ -117,6 +131,32 @@ public static class EditorSceneSerializer
                 if (component.ValueKind != JsonValueKind.String)
                     throw new InvalidDataException($"node '{id}' component id must be a string");
                 node.AttachComponent(component.GetString()!);
+            }
+        }
+
+        // A legacy empty component list must not produce a schema rowless node.
+        // Migrate to the same defaults a newly created node would receive; the
+        // property pass below keeps any authored values intact.
+        if (node.Components.Count == 0)
+        {
+            foreach (var component in SceneNodeSchema.DefaultComponentsFor(type))
+            {
+                if (node.HasComponent(component)) continue;
+                node.AttachComponent(component);
+                SceneNodeSchema.ApplyDefaults(node, component);
+            }
+        }
+
+        if (element.TryGetProperty("nativeComponents", out var nativeComponents))
+        {
+            if (nativeComponents.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException($"node '{id}' nativeComponents must be an object");
+            foreach (var component in nativeComponents.EnumerateObject())
+            {
+                if (component.Value.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException(
+                        $"node '{id}' native component '{component.Name}' data must be an object");
+                node.SetNativeComponent(component.Name, component.Value);
             }
         }
 
@@ -194,6 +234,11 @@ public static class EditorSceneSerializer
             foreach (var child in children.EnumerateArray())
                 node.AddChild(FromDto(child));
         }
+
+        // Format-1 sidecars may predate a schema field. Fill only missing keys
+        // for attached known components; never overwrite authored values.
+        foreach (var component in node.Components)
+            SceneNodeSchema.ApplyDefaults(node, component);
 
         return node;
     }

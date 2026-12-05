@@ -3,6 +3,7 @@ using System.Text.Json;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Prefabs;
 using Nova.UI;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.Services.Viewport;
 
@@ -22,19 +23,36 @@ public static class NativeSceneDocumentLoader
         var root = sceneJson.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("native scene root must be an object");
-        var version = root.TryGetProperty("version", out var versionElement)
-            ? versionElement.GetInt32() : 1;
+        var version = 1;
+        if (root.TryGetProperty("version", out var versionElement))
+        {
+            if (versionElement.ValueKind != JsonValueKind.Number ||
+                !versionElement.TryGetInt32(out version))
+            {
+                throw new InvalidDataException("native scene version must be an integer");
+            }
+        }
         if (version is < 1 or > 2)
             throw new InvalidDataException($"unsupported native scene version {version}");
+        if (!root.TryGetProperty("entities", out var entities) ||
+            entities.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("native scene entities must be an array");
+        }
 
         var pathsByGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (manifestJson.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("native manifest root must be an object");
         if (manifestJson.RootElement.TryGetProperty("assets", out var assets) &&
             assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assets.EnumerateArray())
             {
-                if (asset.TryGetProperty("guid", out var guid) &&
-                    asset.TryGetProperty("path", out var path))
+                if (asset.ValueKind == JsonValueKind.Object &&
+                    asset.TryGetProperty("guid", out var guid) &&
+                    guid.ValueKind == JsonValueKind.String &&
+                    asset.TryGetProperty("path", out var path) &&
+                    path.ValueKind == JsonValueKind.String)
                 {
                     pathsByGuid[guid.GetString()!] = path.GetString()!;
                 }
@@ -47,53 +65,157 @@ public static class NativeSceneDocumentLoader
         var orderedEntities = new List<(JsonElement Entity, ulong Id)>();
         var prefabInstances = new List<(ulong RootId, NativePrefabInstance Instance)>();
         var entityIndex = 0;
-        foreach (var entity in root.GetProperty("entities").EnumerateArray())
+        foreach (var entity in entities.EnumerateArray())
         {
-            var name = entity.GetProperty("name").GetString()!;
-            var id = version >= 2
-                ? entity.GetProperty("id").GetUInt64()
-                : SceneProjectionIdentity.FromUiId(
+            if (entity.ValueKind != JsonValueKind.Object ||
+                !entity.TryGetProperty("name", out var nameElement) ||
+                nameElement.ValueKind != JsonValueKind.String)
+            {
+                throw new InvalidDataException("native scene entity name must be a string");
+            }
+            var name = nameElement.GetString()!;
+            ulong id;
+            if (version >= 2)
+            {
+                if (!entity.TryGetProperty("id", out var idElement) ||
+                    idElement.ValueKind != JsonValueKind.Number ||
+                    !idElement.TryGetUInt64(out id) || id == 0)
+                {
+                    throw new InvalidDataException($"native scene entity '{name}' id is invalid");
+                }
+            }
+            else
+            {
+                id = SceneProjectionIdentity.FromUiId(
                     new UiId($"legacy.{entityIndex}:{name}"));
-            orderedEntities.Add((entity, id));
+            }
+            if (!nodes.TryAdd(id, null!))
+                throw new InvalidDataException($"native scene duplicate entity id {id:x16}");
+
             var node = new SceneNode(new UiId($"native.{id:x16}"), name, "Entity");
+            if (entity.TryGetProperty("activeSelf", out var activeSelf))
+            {
+                if (activeSelf.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException(
+                        $"native scene entity '{name}' activeSelf must be boolean");
+                node.ActiveSelf = activeSelf.GetBoolean();
+            }
             node.AttachComponent(SceneComponentTypes.Transform);
+            SceneNodeSchema.ApplyDefaults(node, SceneComponentTypes.Transform);
             ApplyTransform(node, entity);
             nodes[id] = node;
 
             if (entity.TryGetProperty("sprite", out var sprite))
             {
+                if (sprite.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException($"native scene entity '{name}' sprite must be a string");
                 node.AttachComponent(SceneComponentTypes.Sprite);
                 SceneNodeSchema.ApplyDefaults(node, SceneComponentTypes.Sprite);
                 var guid = sprite.GetString()!;
                 if (pathsByGuid.TryGetValue(guid, out var path))
+                {
                     node.SetProperty("sprite.asset", path);
+                }
+                else
+                {
+                    // An unresolved native GUID is authoritative. Never replace
+                    // it with the schema's placeholder asset path.
+                    node.SetProperty("sprite.asset", string.Empty);
+                    node.SetProperty("native.spriteGuid", guid);
+                }
+
+                var visible = true;
+                if (entity.TryGetProperty("spriteVisible", out var visibleElement))
+                {
+                    if (visibleElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        throw new InvalidDataException($"native scene entity '{name}' spriteVisible must be boolean");
+                    visible = visibleElement.GetBoolean();
+                }
+                var layer = 1;
+                if (entity.TryGetProperty("spriteLayer", out var layerElement))
+                {
+                    if (layerElement.ValueKind != JsonValueKind.Number ||
+                        !layerElement.TryGetInt32(out layer))
+                        throw new InvalidDataException($"native scene entity '{name}' spriteLayer is invalid");
+                }
+                node.SetProperty("sprite.visible", visible);
+                node.SetProperty("sprite.layer", SpriteLayerName(layer));
+                node.SetProperty("native.spriteVisible", visible);
+                node.SetProperty("native.spriteLayer", (double)layer);
+                node.SetProperty("native.spriteVisibilityManaged", false);
+                node.SetProperty("native.spriteLayerManaged", false);
+                if (SpriteLayerName(layer) == "Default" && layer != 1)
+                {
+                    // Deterministic display form; the raw native layer stays in
+                    // native.spriteLayer, and the projection parses this string
+                    // back once the user edits the managed layer.
+                    node.SetProperty("sprite.layer.display",
+                        NovaStrings.Format("inspector.layer.custom", layer));
+                }
             }
             if (entity.TryGetProperty("script", out var script))
             {
+                if (script.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException($"native scene entity '{name}' script must be a string");
+                node.AttachComponent(SceneComponentTypes.Script);
+                SceneNodeSchema.ApplyDefaults(node, SceneComponentTypes.Script);
                 var guid = script.GetString()!;
                 if (pathsByGuid.TryGetValue(guid, out var path))
+                {
                     node.SetProperty("script.asset", path);
+                }
+                else
+                {
+                    node.SetProperty("script.asset", string.Empty);
+                    node.SetProperty("native.scriptGuid", guid);
+                }
             }
 
-            if (entity.TryGetProperty("components", out var components) &&
-                components.ValueKind == JsonValueKind.Array)
+            if (entity.TryGetProperty("components", out var components))
             {
+                if (components.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException($"native scene entity '{name}' components must be an array");
+                var componentTypes = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var component in components.EnumerateArray())
                 {
-                    var type = component.GetProperty("type").GetString()!;
-                    var data = component.GetProperty("data");
+                    if (component.ValueKind != JsonValueKind.Object ||
+                        !component.TryGetProperty("type", out var typeElement) ||
+                        typeElement.ValueKind != JsonValueKind.String ||
+                        string.IsNullOrWhiteSpace(typeElement.GetString()) ||
+                        !component.TryGetProperty("data", out var data) ||
+                        data.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new InvalidDataException(
+                            $"native scene entity '{name}' has a malformed component");
+                    }
+                    var type = typeElement.GetString()!;
+                    if (!componentTypes.Add(type))
+                        throw new InvalidDataException(
+                            $"native scene entity '{name}' has duplicate component '{type}'");
+
+                    // Preserve the complete native payload before mapping any
+                    // known fields into the managed sidecar.
+                    node.SetNativeComponent(type, data);
                     switch (type)
                     {
                         case SceneComponentTypes.Camera:
                             node.AttachComponent(type);
                             SceneNodeSchema.ApplyDefaults(node, type);
+                            // Legacy authoring fields stay in the sidecar; the
+                            // native CameraComponent contract is below.
                             CopyNumber(data, node, "fov", "camera.fov");
                             CopyNumber(data, node, "near", "camera.near");
                             CopyNumber(data, node, "far", "camera.far");
+                            CopyBool(data, node, "enabled", "camera.enabled");
+                            CopyNumber(data, node, "zoom", "camera.zoom");
+                            CopyString(data, node, "viewport", "camera.viewport");
+                            CopyString(data, node, "bounds", "camera.bounds");
                             break;
                         case SceneComponentTypes.Light:
                             node.AttachComponent(type);
                             SceneNodeSchema.ApplyDefaults(node, type);
+                            CopyString(data, node, "type", "light.type");
+                            CopyNumber(data, node, "radius", "light.radius");
                             CopyNumber(data, node, "intensity", "light.intensity");
                             if (data.TryGetProperty("color", out var color) &&
                                 color.ValueKind == JsonValueKind.Array && color.GetArrayLength() >= 3)
@@ -108,15 +230,21 @@ public static class NativeSceneDocumentLoader
                             node.AttachComponent(type);
                             SceneNodeSchema.ApplyDefaults(node, type);
                             if (data.TryGetProperty("meshGuid", out var meshGuid) &&
+                                meshGuid.ValueKind == JsonValueKind.String &&
                                 pathsByGuid.TryGetValue(meshGuid.GetString()!, out var meshPath))
                             {
                                 node.SetProperty("mesh.asset", meshPath);
+                            }
+                            else
+                            {
+                                node.SetProperty("mesh.asset", string.Empty);
                             }
                             CopyBool(data, node, "visible", "mesh.visible");
                             break;
                         case SceneComponentTypes.Collider:
                             node.AttachComponent(type);
                             SceneNodeSchema.ApplyDefaults(node, type);
+                            CopyBool(data, node, "enabled", "collider.enabled");
                             CopyString(data, node, "shape", "collider.shape");
                             CopyNumber(data, node, "radius", "collider.radius");
                             CopyNumber(data, node, "halfX", "collider.halfX");
@@ -149,25 +277,77 @@ public static class NativeSceneDocumentLoader
                 }
                 prefabInstances.Add((id, metadata));
             }
+            orderedEntities.Add((entity, id));
             entityIndex++;
         }
 
+        var parentById = new Dictionary<ulong, ulong>();
         foreach (var (entity, id) in orderedEntities)
         {
-            var node = nodes[id];
-            if (entity.TryGetProperty("parent", out var parent) &&
-                nodes.TryGetValue(parent.GetUInt64(), out var parentNode))
-            {
-                parentNode.AddChild(node);
-            }
-            else
-            {
-                documentRoot.AddChild(node);
-            }
+            if (!entity.TryGetProperty("parent", out var parent)) continue;
+            if (parent.ValueKind != JsonValueKind.Number || !parent.TryGetUInt64(out var parentId))
+                throw new InvalidDataException($"native scene entity {id:x16} parent is invalid");
+            if (parentId == 0) continue;
+            if (!nodes.ContainsKey(parentId))
+                throw new InvalidDataException(
+                    $"native scene entity {id:x16} parent {parentId:x16} does not exist");
+            parentById.Add(id, parentId);
         }
 
+        // Validate the complete graph before attaching anything. In particular,
+        // never turn a missing parent into an implicit root or leave a cycle as
+        // a partially attached managed tree.
+        var completed = new HashSet<ulong>();
+        foreach (var id in nodes.Keys)
+        {
+            var path = new HashSet<ulong>();
+            var cursor = id;
+            while (cursor != 0 && !completed.Contains(cursor))
+            {
+                if (!path.Add(cursor))
+                    throw new InvalidDataException("native scene parent cycle detected");
+                cursor = parentById.GetValueOrDefault(cursor);
+            }
+            completed.UnionWith(path);
+        }
+
+        foreach (var (_, id) in orderedEntities)
+        {
+            var node = nodes[id];
+            if (parentById.TryGetValue(id, out var parentId))
+                nodes[parentId].AddChild(node);
+            else
+                documentRoot.AddChild(node);
+        }
+
+        var childrenByParent = new Dictionary<ulong, List<ulong>>();
+        foreach (var (child, parent) in parentById)
+        {
+            if (!childrenByParent.TryGetValue(parent, out var siblings))
+                childrenByParent[parent] = siblings = new List<ulong>();
+            siblings.Add(child);
+        }
         foreach (var (rootId, metadata) in prefabInstances)
+        {
+            var subtree = new List<ulong>();
+            var pending = new Stack<ulong>();
+            pending.Push(rootId);
+            while (pending.Count > 0)
+            {
+                var current = pending.Pop();
+                subtree.Add(current);
+                if (childrenByParent.TryGetValue(current, out var children))
+                {
+                    foreach (var child in children)
+                        pending.Push(child);
+                }
+            }
+
+            if (!NativePrefabInstance.TryValidate(metadata, rootId, subtree, out var reason))
+                throw new InvalidDataException(
+                    $"native scene prefab instance {rootId:x16} is invalid: {reason}");
             ApplyPrefabInstance(nodes[rootId], metadata, nodes);
+        }
 
         return new SceneDocument(documentRoot);
     }
@@ -206,7 +386,10 @@ public static class NativeSceneDocumentLoader
             {
                 return false;
             }
-            localToScene[localId] = sceneId;
+            // JSON allows duplicate property names; the dictionary would hide
+            // them, so fail closed before the collapse.
+            if (!localToScene.TryAdd(localId, sceneId))
+                return false;
         }
         if (localToScene.Count == 0)
             return false;
@@ -284,7 +467,7 @@ public static class NativeSceneDocumentLoader
             Overrides = overrides,
             LocalToScene = localToScene,
         };
-        return true;
+        return NativePrefabInstance.TryValidate(metadata, out _);
     }
 
     private static void ApplyPrefabInstance(
@@ -341,6 +524,14 @@ public static class NativeSceneDocumentLoader
             _ => value.ValueKind == JsonValueKind.Number
                  && value.TryGetDouble(out var number) ? number : null,
         };
+
+    private static string SpriteLayerName(int layer) => layer switch
+    {
+        0 => "Background",
+        2 => "Foreground",
+        3 => "UI",
+        _ => "Default",
+    };
 
     private static void ApplyTransform(SceneNode node, JsonElement entity)
     {

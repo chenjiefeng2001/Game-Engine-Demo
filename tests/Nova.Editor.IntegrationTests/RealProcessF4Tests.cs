@@ -87,6 +87,8 @@ public sealed partial class RealProcessHiddenPanelTests
                     "a parseable footer after redo");
 
                 await ClickMenuPathAsync(process, mainWindow, "Scene", "Arena Only");
+                var unsaved = await WaitForUnsavedDialogAsync(pid);
+                ClickDialogButton(unsaved, "nova.unsaved.discard");
                 await WaitForUiAsync(
                     () => ReadSelectionFooter(pid) >= 0,
                     MenuTimeout,

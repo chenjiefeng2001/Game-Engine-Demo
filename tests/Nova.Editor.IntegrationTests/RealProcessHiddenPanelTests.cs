@@ -27,6 +27,7 @@ public sealed partial class RealProcessHiddenPanelTests
     private const uint MouseEventfLeftup = 0x0004;
     private const uint InputKeyboard = 1;
     private const ushort VkEscape = 0x1B;
+    private const ushort VkReturn = 0x0D;
     private const ushort VkMenu = 0x12;
     private const uint KeyeventfKeyup = 0x0002;
     private const int SwShow = 5;
@@ -629,14 +630,42 @@ public sealed partial class RealProcessHiddenPanelTests
 
             await interact(process, mainWindow);
 
-            var exitCode = await RealProcessHost.CloseGracefullyAsync(
-                process, mainWindow, ExitTimeout);
+            var exitCode = await CloseAfterInteractionAsync(process);
             Assert.AreEqual(0, exitCode, "The editor process reported a failing exit code.");
         }
         catch (AssertFailedException)
         {
             throw;
         }
+    }
+
+    private static async Task<int> CloseAfterInteractionAsync(Process process)
+    {
+        Assert.IsTrue(process.CloseMainWindow(), "WM_CLOSE was not posted to the editor window.");
+        var dialogDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!process.HasExited && DateTime.UtcNow < dialogDeadline)
+        {
+            if (FindUnsavedDialog(process.Id) is { } dialog)
+            {
+                // Tests not targeting the confirmation flow use Discard as
+                // deterministic cleanup. Dedicated unsaved tests drive all
+                // three choices explicitly before reaching this helper.
+                ClickDialogButton(dialog, "nova.unsaved.discard");
+                break;
+            }
+            await Task.Delay(100);
+        }
+
+        using var cancellation = new CancellationTokenSource(ExitTimeout);
+        try
+        {
+            await process.WaitForExitAsync(cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            Assert.Fail($"The editor process did not exit within {ExitTimeout.TotalSeconds:0}s.");
+        }
+        return process.ExitCode;
     }
 
     private static async Task AssertHiddenShellUiAsync(Process process, IntPtr mainWindow)
@@ -787,6 +816,15 @@ public sealed partial class RealProcessHiddenPanelTests
             for (var attempt = 0; attempt < 5 && !opened; attempt++)
             {
                 ActivateWindow(mainWindow);
+                if (level == 0)
+                {
+                    // A completed command or a missed click can leave a popup in
+                    // either state. Reset every root attempt so the next click
+                    // always opens rather than toggles the menu shut.
+                    SendEscape();
+                    await Task.Delay(100);
+                    ActivateWindow(mainWindow);
+                }
                 var element = FindMenuItemElement(process.Id, path[level]);
                 if (element is null)
                 {
@@ -1381,13 +1419,23 @@ public sealed partial class RealProcessHiddenPanelTests
 
     private static void SendEscape()
     {
-        var down = new NativeInput { Type = InputKeyboard, Data = new InputUnion { Keyboard = new KeyboardInput { VirtualKey = VkEscape } } };
-        var up = new NativeInput { Type = InputKeyboard, Data = new InputUnion { Keyboard = new KeyboardInput { VirtualKey = VkEscape, Flags = KeyeventfKeyup } } };
+        SendKey(VkEscape, "The escape keystroke could not be delivered to close the open menu.");
+    }
+
+    private static void SendEnter()
+    {
+        SendKey(VkReturn, "The Enter keystroke could not be delivered to the dialog.");
+    }
+
+    private static void SendKey(ushort virtualKey, string failureMessage)
+    {
+        var down = new NativeInput { Type = InputKeyboard, Data = new InputUnion { Keyboard = new KeyboardInput { VirtualKey = virtualKey } } };
+        var up = new NativeInput { Type = InputKeyboard, Data = new InputUnion { Keyboard = new KeyboardInput { VirtualKey = virtualKey, Flags = KeyeventfKeyup } } };
         var inputs = new[] { down, up };
         Assert.AreEqual(
             2u,
             SendInput(2u, inputs, Marshal.SizeOf<NativeInput>()),
-            "The escape keystroke could not be delivered to close the open menu.");
+            failureMessage);
         Thread.Sleep(200);
     }
 }

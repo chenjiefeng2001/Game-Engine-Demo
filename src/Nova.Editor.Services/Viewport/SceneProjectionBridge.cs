@@ -19,6 +19,7 @@ public sealed class SceneProjectionBridge : IDisposable
     private readonly IViewportFrameSource _source;
     private readonly SelectionService _selection;
     private readonly EditorLogService _log;
+    private readonly Action<string, string>? _reportError;
     private Dictionary<ulong, string> _previousEntities = new();
     private long _pendingRevision;
     private ulong _projectionGeneration;
@@ -26,17 +27,20 @@ public sealed class SceneProjectionBridge : IDisposable
     private bool _lastProjectionWasFull;
     private int _retryCooldown;
     private bool _disposed;
+    private IReadOnlySet<UiId>? _visibleEntities;
 
     public SceneProjectionBridge(
         SceneDocument document,
         IViewportFrameSource source,
         SelectionService selection,
-        EditorLogService log)
+        EditorLogService log,
+        Action<string, string>? reportError = null)
     {
         _document = document ?? throw new ArgumentNullException(nameof(document));
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _selection = selection ?? throw new ArgumentNullException(nameof(selection));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _reportError = reportError;
         Identity = new SceneProjectionIdentity();
         _document.Changed += OnDocumentChanged;
         _selection.Changed += OnSelectionChanged;
@@ -52,6 +56,23 @@ public sealed class SceneProjectionBridge : IDisposable
 
     public event EventHandler? PollCompleted;
 
+    /// <summary>
+    /// Transient Local View isolation. Passing null restores every entity.
+    /// Visibility is forced in the projection only; the document, undo history,
+    /// selection and saved scene are never modified.
+    /// </summary>
+    public void SetIsolation(IReadOnlySet<UiId>? visibleEntities)
+    {
+        if (_disposed)
+            return;
+        if (ReferenceEquals(_visibleEntities, visibleEntities))
+            return;
+        _visibleEntities = visibleEntities;
+        SyncFull();
+    }
+
+    public bool IsIsolating => _visibleEntities is not null;
+
     public void SyncFull()
     {
         if (_disposed) return;
@@ -59,14 +80,15 @@ public sealed class SceneProjectionBridge : IDisposable
         _projectionGeneration++;
         _lastProjectionWasFull = true;
         _previousEntities = SceneProjectionSerializer.BuildEntityMap(
-            _document, Identity);
+            _document, Identity, _visibleEntities);
         var json = SceneProjectionSerializer.SerializeFull(
-            _document, Identity, _document.Revision, _projectionGeneration);
+            _document, Identity, _document.Revision, _projectionGeneration,
+            _visibleEntities);
         if (!_source.ApplySceneProjection(json))
         {
             LastError = "native host rejected full snapshot";
             _retryCooldown = 60;
-            _log.Error($"scene projection: {LastError}");
+            ReportProjectionError(LastError);
             _dirty = true;
             return;
         }
@@ -103,7 +125,7 @@ public sealed class SceneProjectionBridge : IDisposable
             _retryCooldown = 60;
             _pendingRevision = 0;
             _dirty = true;
-            _log.Error($"scene projection: native execution failed: {error}");
+            ReportProjectionError($"native execution failed: {error}");
             if (!_lastProjectionWasFull)
                 SyncFull();
             return;
@@ -131,15 +153,16 @@ public sealed class SceneProjectionBridge : IDisposable
         var target = _document.Revision;
         var json = SceneProjectionSerializer.SerializePatch(
             _document, Identity, _previousEntities,
-            LastAppliedRevision, target, _projectionGeneration);
+            LastAppliedRevision, target, _projectionGeneration,
+            _visibleEntities);
         if (!_source.ApplySceneProjection(json))
         {
-            _log.Error("scene projection: patch rejected; retrying full snapshot");
+            ReportProjectionError("patch rejected; retrying full snapshot");
             SyncFull();
             return;
         }
         _previousEntities = SceneProjectionSerializer.BuildEntityMap(
-            _document, Identity);
+            _document, Identity, _visibleEntities);
         _pendingRevision = target;
         _dirty = false;
     }
@@ -227,6 +250,12 @@ public sealed class SceneProjectionBridge : IDisposable
     public bool TryGetNativeId(UiId id, out ulong nativeId)
         => Identity.TryGetNativeId(id, out nativeId);
 
+    private void ReportProjectionError(string message)
+    {
+        _log.Error($"scene projection: {message}");
+        _reportError?.Invoke("scene.projection", message);
+    }
+
     private void OnDocumentChanged(object? sender, EventArgs e)
     {
         if (_disposed) return;
@@ -244,18 +273,19 @@ public sealed class SceneProjectionBridge : IDisposable
         var target = _document.Revision;
         var json = SceneProjectionSerializer.SerializePatch(
             _document, Identity, _previousEntities,
-            LastAppliedRevision, target, _projectionGeneration);
+            LastAppliedRevision, target, _projectionGeneration,
+            _visibleEntities);
         if (!_source.ApplySceneProjection(json))
         {
             LastError = "native host rejected patch";
             _retryCooldown = 60;
-            _log.Error($"scene projection: {LastError}; retrying full snapshot");
+            ReportProjectionError($"{LastError}; retrying full snapshot");
             SyncFull();
             return;
         }
         LastError = null;
         _previousEntities = SceneProjectionSerializer.BuildEntityMap(
-            _document, Identity);
+            _document, Identity, _visibleEntities);
         _pendingRevision = target;
     }
 
@@ -264,8 +294,19 @@ public sealed class SceneProjectionBridge : IDisposable
 
     private void PushSelection()
     {
-        var nativeIds = new List<ulong>();
+        // The native gizmo uses the first selected object's basis for Local
+        // space, so preserve the active/primary item at index 0.
+        var ordered = new List<UiId>();
+        if (_selection.SelectedId is { } primary)
+            ordered.Add(primary);
         foreach (var id in _selection.SelectedIds)
+        {
+            if (id != _selection.SelectedId)
+                ordered.Add(id);
+        }
+
+        var nativeIds = new List<ulong>();
+        foreach (var id in ordered)
         {
             if (Identity.TryGetNativeId(id, out var nativeId))
                 nativeIds.Add(nativeId);

@@ -22,7 +22,17 @@ public sealed class PrefabAsset
     public string RelativePath { get; internal set; }
     public string FullPath { get; internal set; } = string.Empty;
     public SceneNode Template { get; internal set; }
-    public long Revision { get; internal set; }
+    private long _revision;
+    public long Revision
+    {
+        get => _revision;
+        internal set
+        {
+            if (value < 0)
+                throw new ArgumentOutOfRangeException(nameof(value), "prefab revision must be non-negative");
+            _revision = value;
+        }
+    }
     public bool MissingSource { get; internal set; }
     public string? Error { get; internal set; }
 
