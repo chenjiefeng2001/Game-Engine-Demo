@@ -2579,6 +2579,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnAxisTripodClicked(object? sender, AxisTripodEventArgs e)
         => _viewModel?.SetCameraAxis(e.Axis);
 
+    private void OnViewCubeFaceClicked(object? sender, ViewCubeFaceEventArgs e)
+        => _viewModel?.SetCameraAxis(e.Axis, e.Negative);
+
     private void OnAxisTripodOrbitDragged(object? sender, AxisTripodOrbitEventArgs e)
     {
         if (e.Roll)

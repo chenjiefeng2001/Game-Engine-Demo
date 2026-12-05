@@ -4,11 +4,11 @@ using Nova.UI.Core.Viewport;
 namespace Nova.UI.Core.Layout;
 
 /// <summary>
-/// Persisted viewport authoring state (layout schema v5): named camera
-/// bookmarks and the last completed ruler segment survive a restart. Tool
-/// mode, selection and live game-view state stay session-only on purpose.
-/// Kept in UI.Core so the layout serializer never depends on the Views
-/// assembly.
+/// Persisted viewport authoring state (layout schema v6): named camera
+/// bookmarks, the last completed ruler segment, and the orbit-style
+/// preference survive a restart. Tool mode, selection and live game-view state
+/// stay session-only on purpose. Kept in UI.Core so the layout serializer never
+/// depends on the Views assembly.
 /// </summary>
 public sealed record ViewportWorkspaceState
 {
@@ -20,6 +20,13 @@ public sealed record ViewportWorkspaceState
 
     /// <summary>End of the completed ruler segment; null when none is stored.</summary>
     public ViewportMeasurePoint? MeasureEnd { get; init; }
+
+    /// <summary>
+    /// True keeps the classic turntable orbit (yaw around world up). False
+    /// selects trackball orbit around the current screen axes. Missing fields
+    /// from older layouts default to turntable.
+    /// </summary>
+    public bool TurntableOrbit { get; init; } = true;
 }
 
 /// <summary>

@@ -128,14 +128,20 @@ public static class LayoutValidator
 
         var measureStart = NormalizeMeasurePoint(candidate.MeasureStart);
         var measureEnd = NormalizeMeasurePoint(candidate.MeasureEnd);
-        if (bookmarks.Length == 0 && measureStart is null && measureEnd is null)
+        if (bookmarks.Length == 0
+            && measureStart is null
+            && measureEnd is null
+            && candidate.TurntableOrbit)
+        {
             return null;
+        }
 
         return new ViewportWorkspaceState
         {
             Bookmarks = bookmarks.Length == 0 ? null : bookmarks,
             MeasureStart = measureStart,
             MeasureEnd = measureEnd,
+            TurntableOrbit = candidate.TurntableOrbit,
         };
     }
 

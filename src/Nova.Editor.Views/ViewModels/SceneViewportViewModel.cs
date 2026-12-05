@@ -72,6 +72,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private float _cameraYaw;
     private float _cameraPitch;
     private float _cameraRoll;
+    private bool _turntableOrbit = true;
     private float _cameraDistance = 10f;
     private float _orthographicSize = 5f;
     private float _nearPlane = 0.1f;
@@ -893,6 +894,23 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         get => _autoPerspective;
         set => Set(ref _autoPerspective, value);
+    }
+
+    /// <summary>
+    /// On: turntable orbit, where horizontal drag spins the view around world
+    /// up. Off: trackball orbit, where the drag axes follow the current screen
+    /// orientation and a pitched view can tumble instead of spinning in place.
+    /// The preference is persisted with the viewport authoring state.
+    /// </summary>
+    public bool TurntableOrbit
+    {
+        get => _turntableOrbit;
+        set
+        {
+            if (!Set(ref _turntableOrbit, value))
+                return;
+            PersistWorkspaceViewportState();
+        }
     }
 
     public float NearPlane
@@ -1955,6 +1973,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
             _measureStart = state?.MeasureStart?.ToVector();
             _measureEnd = state?.MeasureEnd?.ToVector();
+            Set(ref _turntableOrbit, state?.TurntableOrbit ?? true);
             RaiseMeasureChanged();
         }
         finally
@@ -1989,7 +2008,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
 
         return left.MeasureStart == right.MeasureStart
-            && left.MeasureEnd == right.MeasureEnd;
+            && left.MeasureEnd == right.MeasureEnd
+            && left.TurntableOrbit == right.TurntableOrbit;
     }
 
     /// <summary>
@@ -2002,7 +2022,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var bookmarks = CameraBookmarks.Where(bookmark => bookmark is not null)
             .ToArray();
         var hasSegment = _measureStart is { } start && _measureEnd is { } end;
-        if (bookmarks.Length == 0 && !hasSegment)
+        if (bookmarks.Length == 0 && !hasSegment && TurntableOrbit)
             return null;
 
         return new ViewportWorkspaceState
@@ -2014,6 +2034,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             MeasureEnd = hasSegment
                 ? ViewportMeasurePoint.FromVector(_measureEnd!.Value)
                 : null,
+            TurntableOrbit = TurntableOrbit,
         };
     }
 
@@ -2075,17 +2096,41 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// (NumPad 2/4/6/8). Pitch stays inside the same limit the native camera
     /// enforces so keyboard orbit cannot flip the view upside down.
     /// </summary>
+    /// <summary>
+    /// Orbits the camera by yaw/pitch degree deltas. Turntable mode (the
+    /// default) rotates around world up; trackball mode rotates around the
+    /// current screen axes and may therefore change roll. Pitch stays inside
+    /// the native limit so neither mode can flip the view upside down.
+    /// </summary>
     public bool OrbitCamera(float yawDelta, float pitchDelta)
     {
         if (!Capabilities.SupportsCameraState ||
+            !float.IsFinite(yawDelta) ||
+            !float.IsFinite(pitchDelta) ||
             !TryReadActiveCamera(out var camera))
         {
             return false;
         }
 
         ExitCameraView();
-        var yaw = NormalizeDegrees(camera.Yaw + yawDelta);
-        var pitch = Math.Clamp(camera.Pitch + pitchDelta, -89f, 89f);
+        float yaw;
+        float pitch;
+        float roll;
+        if (TurntableOrbit)
+        {
+            yaw = NormalizeDegrees(camera.Yaw + yawDelta);
+            pitch = Math.Clamp(camera.Pitch + pitchDelta, -89f, 89f);
+            roll = camera.Roll;
+        }
+        else
+        {
+            var orientation = ViewportTrackball.Orbit(
+                camera.Yaw, camera.Pitch, camera.Roll, yawDelta, pitchDelta);
+            yaw = orientation.Yaw;
+            pitch = orientation.Pitch;
+            roll = orientation.Roll;
+        }
+
         var projection = camera.Projection;
         if (ViewportAutoPerspective.ShouldSwitchToOrthographic(
                 _autoPerspective, yaw, pitch))
@@ -2101,6 +2146,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             Yaw = yaw,
             Pitch = pitch,
+            Roll = roll,
             Projection = projection,
         }))
         {
@@ -2109,6 +2155,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
         CameraYaw = yaw;
         CameraPitch = pitch;
+        Set(ref _cameraRoll, roll);
         if (projection != camera.Projection)
         {
             _orthographic =

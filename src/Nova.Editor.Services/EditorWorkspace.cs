@@ -1137,7 +1137,8 @@ public sealed class EditorWorkspace
         }
 
         return left.MeasureStart == right.MeasureStart
-            && left.MeasureEnd == right.MeasureEnd;
+            && left.MeasureEnd == right.MeasureEnd
+            && left.TurntableOrbit == right.TurntableOrbit;
     }
 
     private static bool SameConsoleState(ConsoleState? left, ConsoleState? right)

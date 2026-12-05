@@ -3,13 +3,14 @@ namespace Nova.UI.Core.Layout;
 /// <summary>
 /// Serializable workspace shell layout. Schema v3 adds optional hidden panels
 /// to tab groups; schema v5 adds persisted viewport bookmarks and the ruler
-/// segment; v1 shell fields and the v2 dock snapshot remain readable.
+/// segment; schema v6 adds the orbit-style preference; v1 shell fields and the
+/// v2 dock snapshot remain readable.
 /// </summary>
 public sealed record WorkspaceLayout
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
     public const int HiddenPanelsSchemaVersion = 3;
-    public const int ViewportStateSchemaVersion = 5;
+    public const int ViewportStateSchemaVersion = 6;
     public const int MinPanelWidth = 160;
     public const int MinPanelHeight = 120;
     public const int MinConsoleHeight = 80;
