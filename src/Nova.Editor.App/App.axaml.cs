@@ -6,6 +6,7 @@ using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
 using Nova.UI.Avalonia;
 using Nova.UI.Core.Viewport;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.App;
 
@@ -23,6 +24,7 @@ public partial class App : Application
             EditorWorkspace workspace;
             ManagedSceneStore? sceneStore = null;
             ManagedSceneSnapshot? sceneSnapshot = null;
+            var projectLoadFailed = false;
             if (root is not null)
             {
                 try
@@ -39,7 +41,12 @@ public partial class App : Application
                             document, layoutPath: FindLayoutPath(desktop.Args),
                             prefabRoot: prefabRoot);
                         workspace.AttachSceneStore(sceneStore);
-                        workspace.RestoreSceneState(sceneSnapshot);
+                        var restoredSnapshot = sceneSnapshot ?? new ManagedSceneSnapshot(
+                            document, document.Revision,
+                            sceneStore.ReadNativeRevision()?.Revision,
+                            NativeSyncPending: false, NeedsNativeResync: false,
+                            Camera: null, FlySpeed: null);
+                        workspace.RestoreSceneState(restoredSnapshot);
                         if (sceneSnapshot is { NeedsNativeResync: true })
                             workspace.Log.Warning("Scene restored from managed authoring state; native resync pending");
                     }
@@ -51,12 +58,13 @@ public partial class App : Application
                 }
                 catch (Exception ex)
                 {
+                    projectLoadFailed = true;
                     sceneStore = null;
                     sceneSnapshot = null;
                     workspace = EditorWorkspace.CreateSample(
                         FindLayoutPath(desktop.Args), prefabRoot: prefabRoot);
-                    workspace.Log.Info(
-                        $"project scene import failed ({ex.Message}); using offline sample");
+                    workspace.ReportError("project.load",
+                        NovaStrings.Format("project.load.failed", ex.Message));
                 }
             }
             else
@@ -64,7 +72,11 @@ public partial class App : Application
                 workspace = EditorWorkspace.CreateSample(
                     FindLayoutPath(desktop.Args), prefabRoot: prefabRoot);
             }
-            AttachEngineViewport(workspace, root);
+            workspace.AssetRootPath = root is null
+                ? string.Empty
+                : Path.Combine(root, "assets");
+            if (!projectLoadFailed)
+                AttachEngineViewport(workspace, root);
             NovaThemeAdapter.Apply(this, workspace.Theme.Current);
             desktop.MainWindow = new MainWindow(workspace);
 
@@ -90,19 +102,6 @@ public partial class App : Application
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// Attaches the project prefab store. The directory may not exist yet; the
-    /// first Create Prefab creates it, and tests keep using temp roots.
-    /// </summary>
-    private static void AttachPrefabRoot(EditorWorkspace workspace)
-    {
-        var root = FindRepositoryRoot();
-        if (root is null)
-            return;
-
-        workspace.AttachPrefabRoot(Path.Combine(root, "assets", "prefabs"));
     }
 
     /// <summary>

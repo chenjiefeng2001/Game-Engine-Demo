@@ -244,6 +244,29 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
         PushSelectionToWorkspace();
     }
 
+    /// <summary>
+    /// Ctrl+I in the hierarchy or viewport: select every visible row that was
+    /// not selected and deselect the ones that were. The previous primary is
+    /// kept only when it survives the inversion.
+    /// </summary>
+    public void InvertSelection()
+    {
+        var previousPrimary = _primary;
+        var previous = _selection.ToHashSet();
+        _selection.Clear();
+        foreach (var row in Rows)
+        {
+            if (!previous.Contains(row.Id))
+                _selection.Add(row.Id);
+        }
+
+        _primary = previousPrimary is { } kept && _selection.Contains(kept)
+            ? kept
+            : Rows.FirstOrDefault(row => _selection.Contains(row.Id))?.Id;
+        RaiseSelection();
+        PushSelectionToWorkspace();
+    }
+
     public void ToggleAt(int index)
     {
         if (index < 0 || index >= Rows.Count)
@@ -606,7 +629,22 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
         if (_model.ExpandAncestors(id))
             Project();
 
-        SelectOnly(id);
+        // Adopt the workspace's full selection. Collapsing an external
+        // multi-selection to just the primary would silently lose secondary ids
+        // (and make the Inspector's selection count disagree with the hierarchy).
+        var workspaceIds = _workspace.Selection.SelectedIds
+            .Select(selected => selected.Value)
+            .ToArray();
+        if (!_selection.SetEquals(workspaceIds)
+            || !string.Equals(_primary, id, StringComparison.Ordinal))
+        {
+            _selection.Clear();
+            foreach (var selected in workspaceIds)
+                _selection.Add(selected);
+            _primary = id;
+            RaiseSelection();
+        }
+
         RevealRequested?.Invoke(this, id);
     }
 
@@ -724,7 +762,20 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
     private void PushSelectionToWorkspace()
     {
         if (_primary is null)
+        {
+            // Inverting a fully selected hierarchy ends with no primary. Clear
+            // the workspace set too, otherwise the viewport keeps stale picks.
+            _syncing = true;
+            try
+            {
+                _workspace.Selection.Clear();
+            }
+            finally
+            {
+                _syncing = false;
+            }
             return;
+        }
 
         _syncing = true;
         try

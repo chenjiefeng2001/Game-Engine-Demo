@@ -4,9 +4,11 @@
              xmlns:loc="using:Nova.UI.Avalonia.Localization"
              xmlns:icons="using:Nova.UI.Avalonia.Icons"
              xmlns:vm="using:Nova.Editor.Views.ViewModels"
+              xmlns:docking="using:Nova.Editor.Views.Docking"
              x:Class="Nova.Editor.Views.EditorShellView"
              x:CompileBindings="True"
-             x:DataType="vm:EditorShellViewModel">
+             x:DataType="vm:EditorShellViewModel"
+              KeyDown="OnShellKeyDown">
 
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveSceneCommand}" />
@@ -15,30 +17,39 @@
     <KeyBinding Gesture="Ctrl+Shift+N" Command="{Binding AddNodeCommand}" />
     <KeyBinding Gesture="Delete" Command="{Binding DeleteNodeCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+T" Command="{Binding ToggleThemeCommand}" />
+    <KeyBinding Gesture="Ctrl+D" Command="{Binding DuplicateNodeCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveLayoutCommand}" />
   </UserControl.KeyBindings>
 
   <DockPanel>
     <Menu x:Name="ShellMenu" DockPanel.Dock="Top">
       <MenuItem Header="{loc:Text shell.file}">
-        <MenuItem Header="{loc:Text shell.file.save-scene}" Command="{Binding SaveSceneCommand}" />
-        <MenuItem Header="{loc:Text shell.file.save-layout}" Command="{Binding SaveLayoutCommand}" />
+        <MenuItem Header="{loc:Text shell.file.save-scene}" Command="{Binding SaveSceneCommand}"
+                  IsEnabled="{Binding CanSaveSceneRouter}" />
+        <MenuItem Header="{loc:Text shell.file.save-layout}" Command="{Binding SaveLayoutCommand}"
+                  IsEnabled="{Binding CanSaveLayoutRouter}" />
         <MenuItem Header="{loc:Text shell.file.reset-layout}" Click="OnResetLayout" />
         <Separator />
         <MenuItem Header="{loc:Text shell.file.close-project}" Command="{Binding CloseProjectCommand}" />
         <MenuItem Header="{loc:Text shell.file.exit}" Click="OnExit" />
       </MenuItem>
       <MenuItem Header="{loc:Text shell.edit}">
-        <MenuItem Header="{loc:Text shell.edit.undo}" Command="{Binding UndoCommand}" />
-        <MenuItem Header="{loc:Text shell.edit.redo}" Command="{Binding RedoCommand}" />
+        <MenuItem Header="{loc:Text shell.edit.undo}" Command="{Binding UndoCommand}"
+                    IsEnabled="{Binding CanUndo}" />
+        <MenuItem Header="{loc:Text shell.edit.redo}" Command="{Binding RedoCommand}"
+                    IsEnabled="{Binding CanRedo}" />
         <Separator />
         <MenuItem x:Name="UndoLayoutMenuItem" Header="{loc:Text shell.edit.undo-layout}" Command="{Binding UndoLayoutCommand}"
                   IsEnabled="{Binding CanUndoLayout}" />
         <MenuItem x:Name="RedoLayoutMenuItem" Header="{loc:Text shell.edit.redo-layout}" Command="{Binding RedoLayoutCommand}"
                   IsEnabled="{Binding CanRedoLayout}" />
         <Separator />
-        <MenuItem Header="{loc:Text shell.edit.add-entity}" Command="{Binding AddNodeCommand}" />
-        <MenuItem Header="{loc:Text shell.edit.duplicate-entity}" Command="{Binding DuplicateNodeCommand}" />
-        <MenuItem Header="{loc:Text shell.edit.delete-entity}" Command="{Binding DeleteNodeCommand}" />
+        <MenuItem Header="{loc:Text shell.edit.add-entity}" Command="{Binding AddNodeCommand}"
+                    IsEnabled="{Binding CanAddNode}" />
+        <MenuItem Header="{loc:Text shell.edit.duplicate-entity}" Command="{Binding DuplicateNodeCommand}"
+                    IsEnabled="{Binding CanDuplicateNode}" />
+        <MenuItem Header="{loc:Text shell.edit.delete-entity}" Command="{Binding DeleteNodeCommand}"
+                    IsEnabled="{Binding CanDeleteNode}" />
       </MenuItem>
       <MenuItem Header="{loc:Text shell.scene}">
         <MenuItem Header="{loc:Text shell.scene.main}" Command="{Binding OpenMainSceneCommand}" />
@@ -46,17 +57,61 @@
       </MenuItem>
       <MenuItem Header="{loc:Text shell.view}">
         <MenuItem Header="{loc:Text shell.view.game-view-pip}" Command="{Binding ToggleGameViewCommand}" />
-        <MenuItem Header="{loc:Text shell.view.toggle-theme}" Command="{Binding ToggleThemeCommand}" />
+        <MenuItem Header="{loc:Text shell.view.game-debug}"
+                  Command="{Binding ToggleGameDebugMenuCommand}"
+                  IsEnabled="{Binding CanToggleGameDebug}" />
+        <MenuItem Header="{loc:Text shell.view.toggle-theme}" Command="{Binding ToggleThemeCommand}"
+                    IsEnabled="{Binding CanToggleTheme}" />
+        <MenuItem Header="{loc:Text shell.view.toggle-hierarchy}" Command="{Binding ToggleHierarchyCommand}"
+                    IsEnabled="{Binding CanToggleHierarchy}" />
+        <MenuItem Header="{loc:Text shell.view.toggle-inspector}" Command="{Binding ToggleInspectorCommand}"
+                    IsEnabled="{Binding CanToggleInspector}" />
+        <MenuItem Header="{loc:Text shell.view.toggle-console}" Command="{Binding ToggleConsoleCommand}"
+                    IsEnabled="{Binding CanToggleConsole}" />
         <Separator />
         <MenuItem x:Name="HiddenPanelsMenu" Header="{loc:Text shell.view.hidden-panels}" />
         <MenuItem x:Name="DiagnosticsMenuItem"
                   Header="{loc:Text shell.view.diagnostics}"
-                  Command="{Binding ShowDiagnosticsCommand}" />
+                  Command="{Binding ShowDiagnosticsCommand}"
+                   IsEnabled="{Binding CanShowDiagnostics}" />
       </MenuItem>
       <MenuItem Header="{loc:Text shell.help}">
         <MenuItem Header="{loc:Text shell.help.about}" IsEnabled="False" />
       </MenuItem>
     </Menu>
+
+    <Border x:Name="ShellErrorBanner"
+            DockPanel.Dock="Top"
+            Classes="nova-elevated"
+            IsVisible="{Binding HasError}"
+            BorderBrush="{DynamicResource Nova.Brush.color.danger}"
+            BorderThickness="0,0,0,2"
+            Padding="10,6">
+      <nova:NovaGrid ColumnDefinitions="Auto,*,Auto"
+                     ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}">
+        <icons:NovaPathIcon Grid.Column="0"
+                            Kind="Warning"
+                            Width="16"
+                            Height="16"
+                            Foreground="{DynamicResource Nova.Brush.color.danger}"
+                            VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="{loc:Text editor.error.title}"
+                     Classes="nova-title" />
+          <TextBlock x:Name="ShellErrorText"
+                     Text="{Binding ErrorDetail}"
+                     AutomationProperties.Name="{Binding ErrorDetail}"
+                     Classes="nova-secondary"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+        <Button x:Name="DismissErrorButton"
+                Grid.Column="2"
+                Classes="nova-subtle"
+                Command="{Binding DismissErrorCommand}"
+                Content="{loc:Text editor.error.dismiss}"
+                VerticalAlignment="Center" />
+      </nova:NovaGrid>
+    </Border>
 
     <Border x:Name="ShellToolbar" DockPanel.Dock="Top" Classes="nova-toolbar">
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,4">
@@ -77,6 +132,14 @@
                   Command="{Binding RedoCommand}"
                   ToolTip.Tip="{loc:Text shell.toolbar.redo}">
             <icons:NovaPathIcon Kind="Redo" Width="14" Height="14" />
+          </Button>
+          <Button x:Name="CommandPaletteToolbarButton"
+                  Classes="nova-subtle"
+                  Width="24" Height="24"
+                  Padding="0"
+                  Command="{Binding CommandPalette.OpenCommand}"
+                  ToolTip.Tip="{loc:Text shell.toolbar.command-palette}">
+            <icons:NovaPathIcon Kind="Search" Width="14" Height="14" />
           </Button>
           <Border Width="1" Height="18" Classes="nova-divider" Margin="2,0" />
           <Button x:Name="AddEntityToolbarButton"
@@ -239,6 +302,14 @@
                            Click="OnRetryDockProjection"
                            HorizontalAlignment="Left" />
         </nova:NovaGrid>
+      </Border>
+      <Border x:Name="CommandPaletteOverlay"
+              IsVisible="{Binding CommandPalette.IsOpen}"
+              Background="{DynamicResource Nova.Brush.color.bg.elevated}"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              Padding="8">
+        <docking:CommandPaletteView DataContext="{Binding CommandPalette}" />
       </Border>
     </Grid>
   </DockPanel>
