@@ -2,9 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Interactivity;
 using Nova.UI.Core.State;
+using Nova.UI.Core.Tokens;
 
 namespace Nova.UI.Controls;
 
@@ -30,14 +32,25 @@ public class NovaNumberField : TextBox
     public static readonly StyledProperty<string> FormatProperty =
         AvaloniaProperty.Register<NovaNumberField, string>(nameof(Format), "0.###");
 
+    public static readonly StyledProperty<bool> IsInvalidProperty =
+        AvaloniaProperty.Register<NovaNumberField, bool>(nameof(IsInvalid));
+
+    public static readonly StyledProperty<bool> CommitOnLostFocusProperty =
+        AvaloniaProperty.Register<NovaNumberField, bool>(nameof(CommitOnLostFocus), true);
+
     private NumberEditState _edit;
     private bool _updating;
+    private bool _suppressNextBlurCommit;
 
     public NovaNumberField()
     {
         _edit = new NumberEditState(Format);
         Classes.Add(NovaControlClasses.NumberField);
         TextAlignment = TextAlignment.Right;
+        Height = NovaTokens.Dark.GetNumber(TokenKeys.ControlHeight);
+        MinHeight = Height;
+        Padding = new Thickness(8, 0);
+        VerticalContentAlignment = VerticalAlignment.Center;
     }
 
     protected override Type StyleKeyOverride => typeof(TextBox);
@@ -72,7 +85,21 @@ public class NovaNumberField : TextBox
         set => SetValue(FormatProperty, value);
     }
 
-    public bool IsInvalid => Classes.Contains(NovaControlClasses.Invalid);
+    public bool IsInvalid
+    {
+        get => GetValue(IsInvalidProperty);
+        set => SetValue(IsInvalidProperty, value);
+    }
+
+    /// <summary>
+    /// When false, losing focus leaves the draft text in place instead of
+    /// committing it. Inspectors discard the draft on a row/selection rebuild.
+    /// </summary>
+    public bool CommitOnLostFocus
+    {
+        get => GetValue(CommitOnLostFocusProperty);
+        set => SetValue(CommitOnLostFocusProperty, value);
+    }
 
     /// <summary>Raised only after a successful commit.</summary>
     public event EventHandler<double>? ValueCommitted;
@@ -83,9 +110,13 @@ public class NovaNumberField : TextBox
 
         if (change.Property == ValueProperty && !_updating)
         {
+            var valueChanged = !Nullable.Equals(
+                change.OldValue as double?, change.NewValue as double?);
             _edit.SetValue(Value);
             SetText(_edit.Text);
-            SetInvalid(false);
+            // A failed commit re-raises the unchanged model value; keep the
+            // invalid border until the next real value clears it.
+            if (valueChanged) SetInvalid(false);
         }
         else if (change.Property == FormatProperty && !_updating)
         {
@@ -97,15 +128,30 @@ public class NovaNumberField : TextBox
         }
         else if (change.Property == TextProperty && !_updating)
         {
+            // A new draft after Escape invalidates the old blur suppression.
+            _suppressNextBlurCommit = false;
             _edit.SetText(Text);
             SetInvalid(!_edit.HasValidValue && !string.IsNullOrWhiteSpace(Text));
+        }
+        else if (change.Property == IsInvalidProperty)
+        {
+            if (IsInvalid) Classes.Add(NovaControlClasses.Invalid);
+            else Classes.Remove(NovaControlClasses.Invalid);
         }
     }
 
     protected override void OnLostFocus(RoutedEventArgs e)
     {
         base.OnLostFocus(e);
-        Commit();
+
+        if (_suppressNextBlurCommit)
+        {
+            _suppressNextBlurCommit = false;
+            return;
+        }
+
+        if (CommitOnLostFocus)
+            Commit();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -128,6 +174,9 @@ public class NovaNumberField : TextBox
                 _edit.Revert();
                 SetText(_edit.Text);
                 SetInvalid(false);
+                // Escape is a rejection: do not let the subsequent blur commit
+                // the draft that was just discarded.
+                _suppressNextBlurCommit = true;
                 e.Handled = true;
                 return;
         }
@@ -148,6 +197,19 @@ public class NovaNumberField : TextBox
         SetCurrentValue(ValueProperty, value);
         ValueCommitted?.Invoke(this, value);
         return true;
+    }
+
+    /// <summary>
+    /// Updates only the visible edit text during a scrub. The bound
+    /// <see cref="ValueProperty"/> is untouched and no
+    /// <see cref="ValueCommitted"/> is raised, so a drag produces no undo entries.
+    /// The scrub owner commits once on release with
+    /// <c>SetCurrentValue(ValueProperty, value)</c>.
+    /// </summary>
+    public void SetPreview(double? value)
+    {
+        _edit.SetPreview(value);
+        SetText(_edit.Text);
     }
 
     public bool StepBy(double delta)
@@ -176,8 +238,5 @@ public class NovaNumberField : TextBox
     }
 
     private void SetInvalid(bool invalid)
-    {
-        if (invalid) Classes.Add(NovaControlClasses.Invalid);
-        else Classes.Remove(NovaControlClasses.Invalid);
-    }
+        => SetCurrentValue(IsInvalidProperty, invalid);
 }

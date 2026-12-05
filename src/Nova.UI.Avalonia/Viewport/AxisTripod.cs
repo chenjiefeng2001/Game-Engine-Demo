@@ -71,8 +71,10 @@ public sealed class AxisTripod : Control
         var radius = Math.Min(width, height) * 0.30;
         var opacity = IsEnabled ? 1d : 0.38d;
 
-        var disk = new SolidColorBrush(Color.FromArgb(34, 18, 24, 34));
-        var ring = new Pen(new SolidColorBrush(RingColor, 0.55 * opacity), 1);
+        var surface = ThemeColor("Nova.Brush.color.bg.elevated", Color.FromArgb(255, 18, 24, 34));
+        var ringColor = ThemeColor("Nova.Brush.color.border.strong", RingColor);
+        var disk = new SolidColorBrush(Color.FromArgb(42, surface.R, surface.G, surface.B));
+        var ring = new Pen(new SolidColorBrush(ringColor, 0.55 * opacity), 1);
         context.DrawEllipse(disk, ring, center, radius + 6, radius + 6);
 
         var yaw = CameraYaw * Math.PI / 180d;
@@ -119,7 +121,9 @@ public sealed class AxisTripod : Control
             var pen = new Pen(brush, 2.1, lineCap: PenLineCap.Round);
 
             context.DrawLine(pen, center, end);
-            context.DrawEllipse(brush, new Pen(new SolidColorBrush(Color.FromArgb(180, 10, 12, 16)), 1), end, 4.2, 4.2);
+            context.DrawEllipse(brush,
+                new Pen(new SolidColorBrush(ThemeColor("Nova.Brush.color.bg.canvas",
+                    Color.FromArgb(255, 10, 12, 16)), 0.85), 1), end, 4.2, 4.2);
 
             var label = new FormattedText(
                 axis.Label,
@@ -132,8 +136,23 @@ public sealed class AxisTripod : Control
             _tips.Add((axis.Axis, end));
         }
 
-        var core = new SolidColorBrush(Color.FromArgb((byte)(220 * opacity), 28, 34, 46));
-        context.DrawEllipse(core, new Pen(new SolidColorBrush(RingColor, 0.8 * opacity), 1), center, 3, 3);
+        var coreColor = ThemeColor("Nova.Brush.color.bg.panel", Color.FromArgb(255, 28, 34, 46));
+        var core = new SolidColorBrush(Color.FromArgb((byte)(220 * opacity),
+            coreColor.R, coreColor.G, coreColor.B));
+        context.DrawEllipse(core,
+            new Pen(new SolidColorBrush(ringColor, 0.8 * opacity), 1), center, 3, 3);
+    }
+
+    private static Color ThemeColor(string key, Color fallback)
+    {
+        if (Application.Current is { } app &&
+            app.TryFindResource(key, out var value) &&
+            value is ISolidColorBrush brush)
+        {
+            return brush.Color;
+        }
+
+        return fallback;
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

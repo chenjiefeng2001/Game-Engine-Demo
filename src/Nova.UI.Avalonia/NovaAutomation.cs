@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Nova.UI.Core.Localization;
@@ -25,6 +26,30 @@ public static class NovaAutomation
     {
         ArgumentNullException.ThrowIfNull(control);
         AutomationProperties.SetHelpText(control, NovaStrings.Get(textKey));
+    }
+
+    /// <summary>
+    /// Associates a visible label with its editor so screen readers announce the
+    /// two together. Avalonia exposes <c>AutomationProperties.SetLabeledBy</c>
+    /// since 11.x; the reflection probe keeps callers source-compatible with
+    /// builds that do not ship the helper by falling back to an explicit name.
+    /// </summary>
+    public static void SetLabeledBy(Control control, Control label, string fallbackName)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        ArgumentNullException.ThrowIfNull(label);
+
+        var setter = typeof(AutomationProperties)
+            .GetMethods()
+            .FirstOrDefault(method => method.Name == "SetLabeledBy"
+                                      && method.GetParameters().Length == 2);
+        if (setter is not null)
+        {
+            setter.Invoke(null, [control, label]);
+            return;
+        }
+
+        AutomationProperties.SetName(control, fallbackName);
     }
 
     public static void SetAutomationId(Control control, string id)

@@ -66,9 +66,10 @@ public sealed class ControlContractTests
 
         foreach (var cell in axes)
         {
-            Assert.AreEqual(18d, cell.ColumnDefinitions[0].Width.Value, 1e-9);
-            Assert.AreEqual(GridUnitType.Star, cell.ColumnDefinitions[1].Width.GridUnitType);
-            Assert.IsInstanceOfType(cell.Children[1], typeof(NovaNumberField));
+            var number = cell.Children.OfType<NovaNumberField>().Single();
+            Assert.AreEqual(18d, number.Padding.Left, 1e-9,
+                "the axis letter is embedded inside the field's left border");
+            Assert.IsInstanceOfType(cell.Children[1], typeof(TextBlock));
         }
 
         // The axis letter is the drag-scrub handle; the platform cursor is
@@ -76,6 +77,22 @@ public sealed class ControlContractTests
         var xLabel = axes[0].Children.OfType<TextBlock>().Single();
         Assert.IsNull(xLabel.Cursor);
         Assert.AreEqual("X", xLabel.Text);
+    }
+
+    [TestMethod]
+    public void Text_and_number_inputs_use_the_shared_24_dip_centered_slot()
+    {
+        var text = new NovaTextField();
+        var number = new NovaNumberField();
+
+        Assert.AreEqual(24d, text.Height, 1e-9);
+        Assert.AreEqual(24d, number.Height, 1e-9);
+        Assert.AreEqual(0d, text.Padding.Top, 1e-9);
+        Assert.AreEqual(0d, text.Padding.Bottom, 1e-9);
+        Assert.AreEqual(0d, number.Padding.Top, 1e-9);
+        Assert.AreEqual(0d, number.Padding.Bottom, 1e-9);
+        Assert.AreEqual(VerticalAlignment.Center, text.VerticalContentAlignment);
+        Assert.AreEqual(VerticalAlignment.Center, number.VerticalContentAlignment);
     }
 
     [TestMethod]

@@ -33,12 +33,10 @@ public class NovaToggle : CheckBox
     }
 }
 
-public class NovaSelect : ComboBox
+public class NovaSelect : NovaComboBox
 {
     public NovaSelect()
     {
         Classes.Add("nova-select");
     }
-
-    protected override Type StyleKeyOverride => typeof(ComboBox);
 }

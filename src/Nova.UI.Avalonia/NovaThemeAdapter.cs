@@ -1,8 +1,12 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
+using Avalonia.Data.Converters;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -175,6 +179,7 @@ public static class NovaThemeAdapter
         var sizeLg = tokens.GetNumber(TokenKeys.FontSizeLg);
         var height = tokens.GetNumber(TokenKeys.ControlHeight);
         var heightSm = tokens.GetNumber(TokenKeys.ControlHeightSm);
+        var heightLg = tokens.GetNumber(TokenKeys.ControlHeightLg);
         var paddingSm = new Thickness(tokens.GetNumber(TokenKeys.SpacingSm));
         var paddingMd = new Thickness(tokens.GetNumber(TokenKeys.SpacingMd));
         var splitterSize = tokens.GetNumber(TokenKeys.SplitterSize);
@@ -208,10 +213,12 @@ public static class NovaThemeAdapter
                 {
                     new Setter(TemplatedControl.BackgroundProperty, elevated),
                     new Setter(TemplatedControl.ForegroundProperty, fg),
-                    new Setter(TemplatedControl.BorderBrushProperty, border),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
                     new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(10, 4)),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
                     new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
                     new Setter(Animatable.TransitionsProperty, stateTransitions),
@@ -223,10 +230,12 @@ public static class NovaThemeAdapter
                 {
                     new Setter(TemplatedControl.BackgroundProperty, elevated),
                     new Setter(TemplatedControl.ForegroundProperty, fg),
-                    new Setter(TemplatedControl.BorderBrushProperty, border),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
                     new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(10, 4)),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
                     new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
                     new Setter(Animatable.TransitionsProperty, stateTransitions),
@@ -276,6 +285,7 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.BackgroundProperty, accent),
                     new Setter(TemplatedControl.BorderBrushProperty, accent),
                     new Setter(TemplatedControl.ForegroundProperty, onAccent),
+                    new Setter(TemplatedControl.MinHeightProperty, heightLg),
                 },
             },
             new Style(x => x.OfType<Button>().Class("nova-primary").Class(":pointerover"))
@@ -320,6 +330,34 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.ForegroundProperty, fg),
                 },
             },
+            // A field-shaped button shares the well frame used by text inputs and
+            // selects, so a popover-opening field does not read as a second button.
+            new Style(x => x.OfType<Button>().Class("nova-field"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BackgroundProperty, input),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
+                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
+                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(4)),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
+                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                    new Setter(TemplatedControl.MinHeightProperty, height),
+                },
+            },
+            new Style(x => x.OfType<Button>().Class("nova-field").Class(":pointerover"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BackgroundProperty, hover),
+                    new Setter(TemplatedControl.BorderBrushProperty, accent),
+                },
+            },
+            new Style(x => x.OfType<Button>().Class("nova-field").Class(":focus-visible"))
+            {
+                Setters = { new Setter(TemplatedControl.BorderBrushProperty, focus) },
+            },
 
             new Style(x => x.OfType<TextBox>())
             {
@@ -327,10 +365,11 @@ public static class NovaThemeAdapter
                 {
                     new Setter(TemplatedControl.BackgroundProperty, input),
                     new Setter(TemplatedControl.ForegroundProperty, fg),
-                    new Setter(TemplatedControl.BorderBrushProperty, border),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
                     new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
-                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 4)),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
                     new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
                     new Setter(TextBox.SelectionBrushProperty, selected),
@@ -353,9 +392,41 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.BorderBrushProperty, danger),
                 },
             },
+            new Style(x => x.OfType<TextBlock>().Class("nova-invalid"))
+            {
+                Setters = { new Setter(TextBlock.ForegroundProperty, danger) },
+            },
+            new Style(x => x.OfType<PathIcon>().Class("nova-invalid"))
+            {
+                Setters = { new Setter(PathIcon.ForegroundProperty, danger) },
+            },
             new Style(x => x.OfType<TextBox>().Class("nova-mono"))
             {
                 Setters = { new Setter(TemplatedControl.FontFamilyProperty, mono) },
+            },
+            // Single-line Nova inputs use the shared 24 DIP control height. The
+            // text presenter is centered by the template; vertical padding stays
+            // zero so glyph ascent/descent cannot push the value upwards.
+            new Style(x => x.OfType<TextBox>().Class("nova-text-field"))
+            {
+                Setters =
+                {
+                    new Setter(Layoutable.HeightProperty, height),
+                    new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
+                    new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                },
+            },
+            new Style(x => x.OfType<TextBox>().Class("nova-number-field"))
+            {
+                Setters =
+                {
+                    new Setter(Layoutable.HeightProperty, height),
+                    new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
+                    new Setter(TemplatedControl.FontFamilyProperty, mono),
+                    new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                },
             },
 
             new Style(x => x.OfType<ComboBox>())
@@ -364,16 +435,83 @@ public static class NovaThemeAdapter
                 {
                     new Setter(TemplatedControl.BackgroundProperty, input),
                     new Setter(TemplatedControl.ForegroundProperty, fg),
-                    new Setter(TemplatedControl.BorderBrushProperty, border),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
+                    new Setter(Layoutable.HeightProperty, height),
                     new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusMd),
+                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
                     new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
             new Style(x => x.OfType<ComboBox>().Class(":pointerover"))
             {
                 Setters = { new Setter(TemplatedControl.BorderBrushProperty, borderStrong) },
+            },
+            // Compact well select: 24 DIP frame, 12 DIP chevron, no Fluent 32 DIP
+            // minimum or embedded chrome.
+            new Style(x => x.OfType<ComboBox>().Class("nova-combo-box"))
+            {
+                Setters =
+                {
+                    new Setter(
+                        TemplatedControl.TemplateProperty,
+                        BuildComboBoxTemplate(fgMuted, elevated, border, hover)),
+                    new Setter(TemplatedControl.BackgroundProperty, input),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
+                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
+                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(4)),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
+                    new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(TemplatedControl.HeightProperty, height),
+                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                },
+            },
+            new Style(x => x.OfType<ComboBox>().Class("nova-combo-box").Class(":pointerover"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BackgroundProperty, hover),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
+                },
+            },
+            new Style(x => x.OfType<ComboBox>().Class("nova-combo-box").Class(":focus-visible"))
+            {
+                Setters = { new Setter(TemplatedControl.BorderBrushProperty, focus) },
+            },
+            new Style(x => x.OfType<ComboBox>().Class("nova-combo-box").Class(":disabled"))
+            {
+                Setters = { new Setter(TemplatedControl.OpacityProperty, 0.45) },
+            },
+
+            // Compact slider: 24 DIP row, 4 DIP track, 12 DIP thumb (14 on hover).
+            new Style(x => x.OfType<Slider>().Class("nova-slider"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.TemplateProperty, BuildSliderTemplate(accent, borderStrong)),
+                    new Setter(Layoutable.HeightProperty, height),
+                    new Setter(TemplatedControl.MinHeightProperty, height),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
+                    new Setter(TemplatedControl.BackgroundProperty, input),
+                    new Setter(TemplatedControl.ForegroundProperty, accent),
+                },
+            },
+            new Style(
+                x => x.OfType<Slider>()
+                    .Class("nova-slider")
+                    .Class(":pointerover")
+                    .Template()
+                    .Name("thumb"))
+            {
+                Setters =
+                {
+                    new Setter(Layoutable.WidthProperty, 14d),
+                    new Setter(Layoutable.HeightProperty, 14d),
+                    new Setter(TemplatedControl.BackgroundProperty, accentHover),
+                },
             },
 
             new Style(x => x.OfType<CheckBox>())
@@ -385,11 +523,60 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, heightSm),
                 },
             },
+            // Nova check boxes paint only a 14 DIP box. The Fluent template's
+            // full-row Border was the source of the blue/white bars behind labels.
+            new Style(x => x.OfType<CheckBox>().Class("nova-checkbox"))
+            {
+                Setters =
+                {
+                    new Setter(
+                        TemplatedControl.TemplateProperty,
+                        BuildCheckBoxTemplate(onAccent)),
+                    new Setter(TemplatedControl.MinWidthProperty, 22d),
+                    new Setter(TemplatedControl.MinHeightProperty, 22d),
+                    new Setter(TemplatedControl.HeightProperty, 22d),
+                    new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
+                    new Setter(TemplatedControl.BackgroundProperty, input),
+                    new Setter(TemplatedControl.BorderBrushProperty, borderStrong),
+                    new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
+                    new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(3)),
+                    new Setter(Animatable.TransitionsProperty, stateTransitions),
+                },
+            },
+            new Style(x => x.OfType<CheckBox>().Class("nova-checkbox").Class(":pointerover"))
+            {
+                Setters = { new Setter(TemplatedControl.BorderBrushProperty, accent) },
+            },
+            new Style(x => x.OfType<CheckBox>().Class("nova-checkbox").Class(":checked"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BackgroundProperty, accent),
+                    new Setter(TemplatedControl.BorderBrushProperty, accent),
+                },
+            },
+            new Style(
+                x => x.OfType<CheckBox>()
+                    .Class("nova-checkbox")
+                    .Class(":checked")
+                    .Class(":pointerover"))
+            {
+                Setters =
+                {
+                    new Setter(TemplatedControl.BackgroundProperty, accentHover),
+                    new Setter(TemplatedControl.BorderBrushProperty, accentHover),
+                },
+            },
+            new Style(x => x.OfType<CheckBox>().Class("nova-checkbox").Class(":disabled"))
+            {
+                Setters = { new Setter(TemplatedControl.OpacityProperty, 0.45) },
+            },
 
             new Style(x => x.OfType<ToggleButton>())
             {
                 Setters =
                 {
+                    new Setter(TemplatedControl.TemplateProperty, BuildToggleButtonTemplate()),
                     new Setter(TemplatedControl.BackgroundProperty, elevated),
                     new Setter(TemplatedControl.ForegroundProperty, fg),
                     new Setter(TemplatedControl.BorderBrushProperty, border),
@@ -398,6 +585,8 @@ public static class NovaThemeAdapter
                     new Setter(TemplatedControl.MinHeightProperty, heightSm),
                     new Setter(TemplatedControl.FontSizeProperty, sizeSm),
                     new Setter(TemplatedControl.CornerRadiusProperty, radiusSm),
+                    new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
+                    new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center),
                     new Setter(Animatable.TransitionsProperty, stateTransitions),
                 },
             },
@@ -684,6 +873,333 @@ public static class NovaThemeAdapter
         _ = radiusMd;
         return styles;
     }
+
+    private static FuncControlTemplate BuildCheckBoxTemplate(IBrush glyphBrush)
+        => new((control, scope) =>
+        {
+            var root = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+                Background = Brushes.Transparent,
+            };
+
+            var box = new Border
+            {
+                Name = "NovaCheckBoxBox",
+                Width = 14,
+                Height = 14,
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Bind(box, Border.BackgroundProperty, nameof(TemplatedControl.Background), control);
+            Bind(box, Border.BorderBrushProperty, nameof(TemplatedControl.BorderBrush), control);
+
+            var glyph = new global::Avalonia.Controls.Shapes.Path
+            {
+                Name = "NovaCheckCheckGlyph",
+                Data = Geometry.Parse("M 1,5 L 4,8 L 9,2"),
+                Stroke = glyphBrush,
+                StrokeThickness = 1.5,
+                StrokeLineCap = PenLineCap.Round,
+                StrokeJoin = PenLineJoin.Round,
+                Width = 10,
+                Height = 10,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            glyph.Bind(
+                Visual.IsVisibleProperty,
+                new Binding(nameof(CheckBox.IsChecked))
+                {
+                    Source = control,
+                    Converter = BoolTrue,
+                });
+            box.Child = glyph;
+            root.Children.Add(box);
+
+            var presenter = new ContentPresenter
+            {
+                Name = "PART_ContentPresenter",
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+            };
+            Bind(presenter, ContentPresenter.ContentProperty, nameof(ContentControl.Content), control);
+            Bind(presenter, ContentPresenter.ContentTemplateProperty, nameof(ContentControl.ContentTemplate), control);
+            scope.Register("PART_ContentPresenter", presenter);
+            Grid.SetColumn(presenter, 1);
+            root.Children.Add(presenter);
+
+            return root;
+        });
+
+    private static FuncControlTemplate BuildComboBoxTemplate(
+        IBrush arrowBrush,
+        IBrush popupBackground,
+        IBrush popupBorder,
+        IBrush hoverBackground)
+        => new((control, scope) =>
+        {
+            var root = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Background = Brushes.Transparent,
+            };
+
+            var frame = new Border
+            {
+                Name = "NovaComboBoxFrame",
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(1),
+            };
+            Bind(frame, Border.BackgroundProperty, nameof(TemplatedControl.Background), control);
+            Bind(frame, Border.BorderBrushProperty, nameof(TemplatedControl.BorderBrush), control);
+            Bind(frame, Border.BorderThicknessProperty, nameof(TemplatedControl.BorderThickness), control);
+            Bind(frame, Border.CornerRadiusProperty, nameof(TemplatedControl.CornerRadius), control);
+            Grid.SetColumnSpan(frame, 2);
+            root.Children.Add(frame);
+
+            var placeholder = new TextBlock
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                IsHitTestVisible = false,
+            };
+            Bind(placeholder, TextBlock.TextProperty, nameof(ComboBox.PlaceholderText), control);
+            Bind(placeholder, Layoutable.MarginProperty, nameof(TemplatedControl.Padding), control);
+            Bind(placeholder, TemplatedControl.ForegroundProperty, nameof(ComboBox.PlaceholderForeground), control);
+            placeholder.Bind(
+                Visual.IsVisibleProperty,
+                new Binding(nameof(ComboBox.SelectionBoxItem))
+                {
+                    Source = control,
+                    Converter = ObjectConverters.IsNull,
+                });
+            root.Children.Add(placeholder);
+
+            var presenter = new ContentPresenter
+            {
+                Name = "PART_ContentPresenter",
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            Bind(presenter, ContentPresenter.ContentProperty, nameof(ComboBox.SelectionBoxItem), control);
+            Bind(
+                presenter,
+                ContentPresenter.ContentTemplateProperty,
+                nameof(ComboBox.SelectionBoxItemTemplate),
+                control);
+            Bind(presenter, Layoutable.MarginProperty, nameof(TemplatedControl.Padding), control);
+            scope.Register("PART_ContentPresenter", presenter);
+            root.Children.Add(presenter);
+
+            var arrow = new PathIcon
+            {
+                Data = Geometry.Parse(
+                    "M1939 486L2029 576L1024 1581L19 576L109 486L1024 1401L1939 486Z"),
+                Width = 12,
+                Height = 12,
+                Foreground = arrowBrush,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+                IsHitTestVisible = false,
+            };
+            Grid.SetColumn(arrow, 1);
+            root.Children.Add(arrow);
+
+            var items = new ItemsPresenter
+            {
+                Name = "PART_ItemsPresenter",
+            };
+            Bind(items, ItemsPresenter.ItemsPanelProperty, nameof(ItemsControl.ItemsPanel), control);
+            scope.Register("PART_ItemsPresenter", items);
+            var scroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                Content = items,
+            };
+            var popupContent = new Border
+            {
+                Background = popupBackground,
+                BorderBrush = popupBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(4),
+                MaxHeight = 320,
+                Child = scroll,
+            };
+            var popup = new Popup
+            {
+                Name = "PART_Popup",
+                Placement = PlacementMode.BottomEdgeAlignedLeft,
+                PlacementTarget = frame,
+                IsLightDismissEnabled = true,
+                Child = popupContent,
+            };
+            popup.Bind(
+                Popup.IsOpenProperty,
+                new Binding(nameof(ComboBox.IsDropDownOpen))
+                {
+                    Source = control,
+                    Mode = BindingMode.TwoWay,
+                });
+            popup.Bind(
+                Popup.MinWidthProperty,
+                new Binding("Bounds.Width")
+                {
+                    Source = root,
+                });
+            scope.Register("PART_Popup", popup);
+            root.Children.Add(popup);
+
+            return root;
+        });
+
+    /// <summary>
+    /// Fluent's toggle template paints its own checked/hover fills and text
+    /// colour on the template content presenter, which leaks light-theme chrome
+    /// into the Nova pills. A single content presenter bound to the control's
+    /// own state keeps the token styles as the only source of truth.
+    /// </summary>
+    private static FuncControlTemplate BuildToggleButtonTemplate()
+        => new((control, scope) =>
+        {
+            var presenter = new ContentPresenter
+            {
+                Name = "PART_ContentPresenter",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+            };
+            Bind(presenter, ContentPresenter.BackgroundProperty, nameof(ToggleButton.Background), control);
+            Bind(presenter, ContentPresenter.BorderBrushProperty, nameof(ToggleButton.BorderBrush), control);
+            Bind(
+                presenter,
+                ContentPresenter.BorderThicknessProperty,
+                nameof(ToggleButton.BorderThickness),
+                control);
+            Bind(presenter, ContentPresenter.CornerRadiusProperty, nameof(ToggleButton.CornerRadius), control);
+            Bind(presenter, ContentPresenter.PaddingProperty, nameof(ToggleButton.Padding), control);
+            Bind(presenter, ContentPresenter.ContentProperty, nameof(ContentControl.Content), control);
+            Bind(
+                presenter,
+                ContentPresenter.ContentTemplateProperty,
+                nameof(ContentControl.ContentTemplate),
+                control);
+            Bind(
+                presenter,
+                ContentPresenter.HorizontalContentAlignmentProperty,
+                nameof(ContentControl.HorizontalContentAlignment),
+                control);
+            Bind(
+                presenter,
+                ContentPresenter.VerticalContentAlignmentProperty,
+                nameof(ContentControl.VerticalContentAlignment),
+                control);
+            Bind(presenter, ContentPresenter.ForegroundProperty, nameof(TemplatedControl.Foreground), control);
+            scope.Register("PART_ContentPresenter", presenter);
+            return presenter;
+        });
+
+    private static FuncControlTemplate BuildSliderTemplate(IBrush accent, IBrush track)
+        => new((control, scope) =>
+        {
+            var root = new Grid
+            {
+                Height = 24,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = Brushes.Transparent,
+            };
+
+            var decrease = new RepeatButton
+            {
+                Name = "PART_DecreaseButton",
+                Focusable = false,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Background = accent,
+                Template = BuildTrackBarTemplate(),
+            };
+            var increase = new RepeatButton
+            {
+                Name = "PART_IncreaseButton",
+                Focusable = false,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Background = track,
+                Template = BuildTrackBarTemplate(),
+            };
+            var thumb = new Thumb
+            {
+                Name = "thumb",
+                Width = 12,
+                Height = 12,
+                Background = accent,
+                Template = BuildThumbTemplate(),
+            };
+            var trackControl = new Track
+            {
+                Name = "PART_Track",
+                Orientation = Orientation.Horizontal,
+                Height = 24,
+                VerticalAlignment = VerticalAlignment.Center,
+                DecreaseButton = decrease,
+                IncreaseButton = increase,
+                Thumb = thumb,
+            };
+            scope.Register("PART_Track", trackControl);
+            scope.Register("PART_DecreaseButton", decrease);
+            scope.Register("PART_IncreaseButton", increase);
+            scope.Register("PART_Thumb", thumb);
+            Bind(trackControl, Track.MinimumProperty, nameof(Slider.Minimum), control);
+            Bind(trackControl, Track.MaximumProperty, nameof(Slider.Maximum), control);
+            Bind(trackControl, Track.ValueProperty, nameof(Slider.Value), control, BindingMode.TwoWay);
+            Bind(
+                trackControl,
+                Track.IsDirectionReversedProperty,
+                nameof(Slider.IsDirectionReversed),
+                control);
+
+            root.Children.Add(trackControl);
+            return root;
+        });
+
+    private static FuncControlTemplate BuildTrackBarTemplate()
+        => new((control, _) =>
+        {
+            var bar = new Border
+            {
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Bind(bar, Border.BackgroundProperty, nameof(TemplatedControl.Background), control);
+            return bar;
+        });
+
+    private static FuncControlTemplate BuildThumbTemplate()
+        => new((control, _) =>
+        {
+            var thumb = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+            };
+            Bind(thumb, Border.BackgroundProperty, nameof(TemplatedControl.Background), control);
+            return thumb;
+        });
+
+    private static void Bind(
+        AvaloniaObject target,
+        AvaloniaProperty property,
+        string path,
+        AvaloniaObject source,
+        BindingMode mode = BindingMode.OneWay)
+        => target.Bind(property, new Binding(path) { Source = source, Mode = mode });
+
+    private static readonly FuncValueConverter<bool?, bool> BoolTrue =
+        new(value => value == true);
 
     private static SolidColorBrush Brush(DesignTokenSet tokens, string key)
         => new(ParseColor(tokens.Get(key)));

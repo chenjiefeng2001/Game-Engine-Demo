@@ -42,6 +42,19 @@ public sealed class SceneFramePresenter
     }
 
     /// <summary>
+    /// True when the reusable bitmap cannot serve the incoming frame: the
+    /// surface does not exist yet, its pixel size changed, or the render
+    /// scaling moved enough to alter the DIP contract. Exposed so the reuse
+    /// rule is regression-tested without a live render backend.
+    /// </summary>
+    public static bool RequiresReallocation(
+        PixelSize? currentSize, double currentScale,
+        PixelSize size, double scale)
+        => currentSize is null
+           || currentSize.Value != size
+           || Math.Abs(currentScale - scale) > 0.0001d;
+
+    /// <summary>
     /// Writes one frame. Returns false for a stale frame id or a missing target;
     /// callers must not treat that as an error.
     /// </summary>
@@ -59,9 +72,8 @@ public sealed class SceneFramePresenter
         var scale = double.IsFinite(renderScaling) && renderScaling > 0d ? renderScaling : 1d;
         var size = new PixelSize(frame.Width, frame.Height);
 
-        if (_bitmap is null
-            || _bitmapSize != size
-            || Math.Abs(_bitmapScale - scale) > 0.0001d)
+        if (RequiresReallocation(
+                _bitmap is null ? null : _bitmapSize, _bitmapScale, size, scale))
         {
             _bitmap = new WriteableBitmap(
                 size,
@@ -74,18 +86,26 @@ public sealed class SceneFramePresenter
             Target.Source = _bitmap;
         }
 
-        // GL rows start bottom-left; Avalonia's WriteableBitmap is top-left.
+        // ViewportFrameCodec already flips GL's bottom-left rows. The common
+        // stride-equals-width*4 case is therefore one whole-buffer copy.
         using (var framebuffer = _bitmap.Lock())
         {
             var rowBytes = frame.Width * 4;
-            for (var y = 0; y < frame.Height; y++)
+            if (framebuffer.RowBytes == rowBytes)
             {
-                var sourceRow = frame.Height - 1 - y;
                 Marshal.Copy(
-                    frame.Rgba,
-                    sourceRow * rowBytes,
-                    framebuffer.Address + y * framebuffer.RowBytes,
-                    rowBytes);
+                    frame.Rgba, 0, framebuffer.Address, frame.Rgba.Length);
+            }
+            else
+            {
+                for (var y = 0; y < frame.Height; y++)
+                {
+                    Marshal.Copy(
+                        frame.Rgba,
+                        y * rowBytes,
+                        framebuffer.Address + y * framebuffer.RowBytes,
+                        rowBytes);
+                }
             }
         }
 
