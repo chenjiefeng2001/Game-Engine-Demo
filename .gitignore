@@ -85,6 +85,8 @@ content_scratch/
 script_gameplay_scratch/
 script_mvp_scratch/
 logs/
+# Generated asset identity/index sidecar; never commit it.
+.nova/
 *.scene
 *.manifest.json
 dx_golden_scratch/
