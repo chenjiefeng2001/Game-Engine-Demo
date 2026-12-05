@@ -1057,6 +1057,46 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(5d, restored.MeasureDistance!.Value, 1e-4);
     }
 
+    [TestMethod]
+    public void Turntable_orbit_is_default_and_trackball_tumbles_a_pitched_view()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective,
+            60f, 5f, 0f, -60f, 10f, 0f);
+        fixture.Scene.RefreshCameraSnapshot();
+
+        Assert.IsTrue(fixture.Scene.TurntableOrbit,
+            "turntable is the default orbit style");
+        Assert.IsTrue(fixture.Scene.OrbitCamera(5f, 0f));
+        Assert.AreEqual(5f, fixture.Source.Camera.Yaw, 1e-3f);
+        Assert.AreEqual(0f, fixture.Source.Camera.Roll, 1e-3f,
+            "turntable yaw leaves roll untouched");
+
+        fixture.Scene.TurntableOrbit = false;
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective,
+            60f, 5f, 0f, -60f, 10f, 0f);
+        Assert.IsTrue(fixture.Scene.OrbitCamera(5f, 0f));
+        Assert.AreNotEqual(0f, fixture.Source.Camera.Roll, 1e-3f,
+            "trackball rotates around screen axes, so a pitched horizontal " +
+            "drag introduces roll");
+    }
+
+    [TestMethod]
+    public void Turntable_preference_survives_a_new_view_model()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.TurntableOrbit = false;
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.IsFalse(stored!.TurntableOrbit);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.IsFalse(restored.TurntableOrbit);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public Fixture(bool gizmo = true, bool quadLayout = false)

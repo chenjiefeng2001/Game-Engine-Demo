@@ -1,6 +1,7 @@
 using Nova.UI.Core.Docking;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
+using System.Text.Json.Nodes;
 
 namespace Nova.UI.Core.Tests;
 
@@ -84,6 +85,7 @@ public sealed class LayoutSerializerTests
                 ],
                 MeasureStart = new ViewportMeasurePoint(1f, 2f, 3f),
                 MeasureEnd = new ViewportMeasurePoint(4f, 5f, 6f),
+                TurntableOrbit = false,
             },
         };
 
@@ -103,6 +105,51 @@ public sealed class LayoutSerializerTests
         Assert.AreEqual(
             new ViewportMeasurePoint(4f, 5f, 6f),
             viewport.MeasureEnd);
+        Assert.IsFalse(viewport.TurntableOrbit);
+    }
+
+    [TestMethod]
+    public void Orbit_style_alone_is_persisted()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState { TurntableOrbit = false },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNotNull(parsed.Layout.Viewport);
+        Assert.IsFalse(parsed.Layout.Viewport!.TurntableOrbit);
+        Assert.IsNull(parsed.Layout.Viewport.Bookmarks);
+    }
+
+    [TestMethod]
+    public void Schema_v5_viewport_without_orbit_style_defaults_to_turntable()
+    {
+        var snapshot = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            0f, 0f, 0f, 45f, -30f, 10f, 60f, 5f, 0.1f, 1000f, 0f);
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                Bookmarks = [new ViewportCameraBookmark("Saved", snapshot)],
+            },
+        };
+
+        var node = JsonNode.Parse(WorkspaceLayoutSerializer.Serialize(layout))!
+            .AsObject();
+        node["schemaVersion"] = 5;
+        node["viewport"]!.AsObject().Remove("turntableOrbit");
+
+        var parsed = WorkspaceLayoutSerializer.Deserialize(node.ToJsonString());
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNotNull(parsed.Layout.Viewport);
+        Assert.IsTrue(parsed.Layout.Viewport!.TurntableOrbit,
+            "older layouts default to turntable orbit");
     }
 
     [TestMethod]
