@@ -1,4 +1,7 @@
 #include "EngineHost.h"
+#include "PresentationSurfaceD3D12.h"
+#include "ViewportSelectionMask.h"
+#include <array>
 #include "Engine/Application.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
@@ -39,6 +42,7 @@
 #include <utility>
 
 namespace editor_bridge {
+namespace ViewportSelectionMask = EngineHostBridge::ViewportSelectionMask;
 namespace {
 #if ENGINE_HOST_DEBUG_CONTROL
 constexpr const char* kDebugRecreateOnce = "EDITOR_BRIDGE_DEBUG_RECREATE_ONCE";
@@ -181,6 +185,21 @@ int32_t StatusForStage(int32_t stage) noexcept {
     default:
         return ENGINE_HOST_STATUS_INIT_FAILED;
     }
+}
+
+bool IsValidEditorCameraState(const EditorCameraState& state) noexcept {
+    if (state.struct_size != sizeof(EditorCameraState)) return false;
+    if (state.projection < 0 || state.projection > 1) return false;
+    return std::isfinite(state.position_x) && std::isfinite(state.position_y) &&
+        std::isfinite(state.position_z) && std::isfinite(state.focus_x) &&
+        std::isfinite(state.focus_y) && std::isfinite(state.focus_z) &&
+        std::isfinite(state.yaw) && std::isfinite(state.pitch) &&
+        std::isfinite(state.distance) && state.distance > 0 &&
+        std::isfinite(state.field_of_view) && state.field_of_view > 0 &&
+        std::isfinite(state.orthographic_size) && state.orthographic_size > 0 &&
+        std::isfinite(state.near_plane) && state.near_plane > 0 &&
+        std::isfinite(state.far_plane) && state.far_plane > state.near_plane &&
+        std::isfinite(state.roll);
 }
 
 }
@@ -639,6 +658,10 @@ bool EngineHost::LastProductionUsedRenderGraphForTesting() const {
            : false;
 }
 
+uint32_t EngineHost::ProductionOverlayMaskForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayMask() : 0u;
+}
+
 size_t EngineHost::GpuMeshCountForTesting() const {
     auto* renderer =
         m_Application ? m_Application->GetProduction3DMeshRenderer() : nullptr;
@@ -864,6 +887,7 @@ bool EngineHost::TeardownRuntimeResources() noexcept {
     }
     m_LastProductionRenderableCount = 0;
     }
+    TeardownPresentationSurface();
 
     m_FboReady = false;
     m_FboId = 0;
@@ -889,6 +913,139 @@ bool EngineHost::TeardownRuntimeResources() noexcept {
     UpdateGlobalProofState();
     PublishSessionProofState();
     return success;
+}
+
+void EngineHost::TeardownPresentationSurface() noexcept {
+    try {
+        if (!m_PresentationSurface) return;
+        m_PresentationSurface.reset();
+        m_PresentHwnd = 0;
+        m_PresentWidth = 0;
+        m_PresentHeight = 0;
+        m_PresentStatus = 0;
+        ++m_PresentSurfaceGeneration;
+    } catch (...) {
+        // Fail-soft: teardown must never abort the GL runtime shutdown path.
+    }
+}
+
+int32_t EngineHost::ConfigurePresentationSurface(
+    int32_t backend, uint64_t hwnd, uint32_t width, uint32_t height,
+    RuntimeResult* result) {
+    if (backend == 0) {
+        TeardownPresentationSurface();
+        FillRejectedResult(result, ENGINE_HOST_STATUS_SUCCESS,
+                           ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                           "presentation surface detached");
+        return 0;
+    }
+    if (backend != 2 || hwnd == 0 || width == 0 || height == 0) {
+        m_PresentStatus = 1;
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                           "invalid presentation surface request");
+        return -1;
+    }
+
+    auto surface = EngineHostBridge::PresentationSurfaceD3D12::Create(hwnd, width, height);
+    if (!surface) {
+        m_PresentStatus = 1;
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                           "D3D12 presentation surface unavailable");
+        return -1;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_PresentationSurface = std::move(surface);
+        m_PresentHwnd = hwnd;
+        m_PresentWidth = width;
+        m_PresentHeight = height;
+    }
+    m_PresentStatus = 0;
+    ++m_PresentSurfaceGeneration;
+    FillRejectedResult(result, ENGINE_HOST_STATUS_SUCCESS,
+                       ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                       "D3D12 presentation surface attached");
+    return 0;
+}
+
+int32_t EngineHost::FetchPresentationSurfaceState(
+    uint8_t* out, int32_t capacity, RuntimeResult* result) {
+    if (!out || capacity < static_cast<int32_t>(sizeof(PresentationSurfaceStateV1))) {
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                           "presentation surface state capacity too small");
+        return -1;
+    }
+    PresentationSurfaceStateV1 state{};
+    state.struct_size = sizeof(state);
+    state.version = 1;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        state.backend = m_PresentationSurface ? 2u : 0u;
+        state.available = m_PresentationSurface ? 1u : 0u;
+        state.hwnd = m_PresentHwnd;
+        state.width = m_PresentWidth;
+        state.height = m_PresentHeight;
+    }
+    if (m_PresentationSurface) {
+        state.buffer_count = m_PresentationSurface->BufferCount();
+        state.back_buffer_index = m_PresentationSurface->BackBufferIndex();
+    }
+    state.surface_generation = m_PresentSurfaceGeneration;
+    state.frame_count = m_PresentCount.load(std::memory_order_acquire);
+    state.present_status = m_PresentStatus;
+    state.device_lost = m_PresentStatus == 2 ? 1u : 0u;
+    std::memcpy(out, &state, sizeof(state));
+    return static_cast<int32_t>(sizeof(state));
+}
+
+int32_t EngineHost::FetchPresentationSharedTexture(
+    uint8_t* out, int32_t capacity, RuntimeResult* result) {
+    if (!out || capacity <
+            static_cast<int32_t>(sizeof(PresentationSharedTextureV1))) {
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                           "presentation shared texture capacity too small");
+        return -1;
+    }
+    PresentationSharedTextureV1 state{};
+    state.struct_size = sizeof(state);
+    state.version = 1;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        state.backend = m_PresentationSurface ? 2u : 0u;
+        state.width = m_PresentWidth;
+        state.height = m_PresentHeight;
+    }
+    // The GL presentation target is published through a CPU readback, not a
+    // shareable GPU image. Report that honestly: status 1 tells the managed
+    // presenter to keep the RGBA path instead of waiting for a handle.
+    state.available = 0;
+    state.handle = 0;
+    state.format = 0;
+    state.generation = m_PresentSurfaceGeneration;
+    state.frame_id = m_FrameId.load();
+    state.status = 1;
+    std::memcpy(out, &state, sizeof(state));
+    return static_cast<int32_t>(sizeof(state));
+}
+
+void EngineHost::PresentD3D12Frame() noexcept {
+    auto* surface = m_PresentationSurface.get();
+    if (!surface) return;
+    try {
+        if (surface->Present()) {
+            m_PresentCount.fetch_add(1, std::memory_order_release);
+            m_PresentStatus = 0;
+        } else if (surface->IsDeviceLost()) {
+            m_PresentStatus = 2;
+        }
+    } catch (...) {
+        // Fail-soft: D3D12 present never aborts the GL frame publication.
+    }
 }
 
 void EngineHost::UpdateGlobalProofState() noexcept {
@@ -1192,6 +1349,7 @@ int32_t EngineHost::SubmitOpenProject(const char* projectRoot,
                                "runtime session is unavailable");
             return -1;
         }
+        Engine::Log::SetContextId(m_ViewportRuntime.SceneGeneration());
         const bool opened = root.empty()
                                 ? m_Session->OpenProject(manifest, scene)
                                 : m_Session->OpenProjectRooted(root, manifest,
@@ -1244,6 +1402,7 @@ int32_t EngineHost::Play(int32_t assetIndex, RuntimeResult* result) {
                                "runtime session is unavailable");
             return -1;
         }
+        Engine::Log::SetContextId(m_ViewportRuntime.SceneGeneration());
         if (!m_Session->Play(assetIndex)) {
             const std::string error = m_Session->GetLastError();
             if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
@@ -1299,6 +1458,7 @@ int32_t EngineHost::Reload(RuntimeResult* result) {
                                "injected reload failure");
             return -1;
         }
+        Engine::Log::SetContextId(m_ViewportRuntime.SceneGeneration());
         if (!m_Session->Reload()) {
             const std::string error = m_Session->GetRuntimeError();
             if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
@@ -1365,6 +1525,7 @@ int32_t EngineHost::Stop(RuntimeResult* result) {
                                "failed to make context current before stop");
             return -1;
         }
+        Engine::Log::SetContextId(m_ViewportRuntime.SceneGeneration());
         m_Session->Stop();
         ++m_StopCount;
         ++m_TransportGeneration;
@@ -1449,6 +1610,10 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         }
         const float effectiveDt = std::min(requestedDtSeconds,
                                              kMaxEffectiveDtSeconds);
+        // Structured console metadata: logs emitted during this pump carry the
+        // frame being published and the scene-generation context.
+        Engine::Log::SetFrameId(m_FrameId.load() + 1);
+        Engine::Log::SetContextId(m_ViewportRuntime.SceneGeneration());
         m_ReadbackVerified = false;
         m_LastFrameDrawCalls.store(0);
         m_FrameEntityCount = 0;
@@ -1525,6 +1690,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         float hoverX = 0.0f;
         float hoverY = 0.0f;
         bool hoverInside = false;
+        const bool quadLayout =
+            m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD;
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
             hoverX = m_HoverState.lastX;
@@ -1544,14 +1711,17 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                     : AnyMeshUnderPickRay(m_PickFrameRequest.x,
                                           m_PickFrameRequest.y);
                 m_LastPickCpuCandidate.store(candidate);
-                m_Application->SetProduction3DPickEnabled(candidate);
+                // Quad layout composites four Object-ID images into one
+                // attachment; a per-point CPU candidate cannot gate the other
+                // panes, so keep the GPU pass on and let the readback decide.
+                m_Application->SetProduction3DPickEnabled(quadLayout || candidate);
             } else if (hoverInside) {
                 // VP3-C: hover uses the same Object-ID pass but never enqueues
                 // a pick request, so capacity=1 / PICK_BUSY is unchanged.
                 m_Application->SetProductionPickPassEnabled(true);
                 const bool candidate = AnyMeshUnderPickRay(hoverX, hoverY);
                 m_LastPickCpuCandidate.store(candidate);
-                m_Application->SetProduction3DPickEnabled(candidate);
+                m_Application->SetProduction3DPickEnabled(quadLayout || candidate);
             } else {
                 m_LastPickCpuCandidate.store(false);
                 m_Application->SetProduction3DPickEnabled(false);
@@ -1596,10 +1766,15 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // the in-engine HUD.
             m_FrameDrawCallBaseline = m_RenderContext->GetDrawCallCount();
 
-            // P8-G9: gradient + infinite grid backdrop before 2D sprites/3D
-            // meshes. The native grid config is already the managed UI state.
-            m_Application->RenderProductionViewportBackground(
-                m_PresentationFbo->GetWidth(), m_PresentationFbo->GetHeight());
+            // P8-G9: gradient + infinite grid backdrop is drawn per pane below.
+            // Single layout draws it into the full frame; quad layout draws one
+            // grid per pane with that pane's camera so each view stays coherent.
+            const int32_t targetWidth =
+                static_cast<int32_t>(m_PresentationFbo->GetWidth());
+            const int32_t targetHeight =
+                static_cast<int32_t>(m_PresentationFbo->GetHeight());
+            auto& gl = m_GraphicsFactory->GetGLContext();
+            gl.Viewport(0, 0, targetWidth, targetHeight);
 
             // ── 回归断言（B1 的可执行守卫）────────────────────────────────────────
             // 就在渲染边界上验证"即将被写入的 draw target 确实是 presentation FBO"。
@@ -1623,29 +1798,172 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 }
             }
 
+            Engine::EditorCameraInput frameInput{};
             {
                 std::lock_guard<std::mutex> lock(m_Mutex);
+                frameInput = m_ProductionCameraInput;
                 m_Application->SetProductionCameraInput(m_ProductionCameraInput);
+                m_Application->SetProductionGizmoFlags(m_ProductionGizmoFlags);
+                m_Application->SetProductionCursorPosition(
+                    m_ProductionCursorPosition);
+                m_Application->SetProductionGizmoBasis(
+                    m_ProductionGizmoBasis[0], m_ProductionGizmoBasis[1],
+                    m_ProductionGizmoBasis[2], m_ProductionGizmoBasisValid);
                 m_ProductionCameraInput.mouseDeltaX = 0.0f;
                 m_ProductionCameraInput.mouseDeltaY = 0.0f;
                 m_ProductionCameraInput.mouseWheel = 0.0f;
                 m_ProductionCameraInputPending = false;
             }
-            const bool rendered2D = m_Application->RenderProductionFrame(
-                *m_RenderContext,
-                *frameScene,
-                m_PresentationFbo->GetWidth(),
-                m_PresentationFbo->GetHeight());
+            const int32_t activeSlot = m_ActiveViewportSlot.load();
+
+            // Single layout keeps the frozen pass order: backdrop -> 2D sprites
+            // -> 3D meshes. The backdrop is an opaque fullscreen pass, so it
+            // must run before RenderProductionFrame or it would paint over the
+            // sprite layer. Quad layout draws one backdrop per pane below.
+            Engine::EditorCamera* singleActiveCamera = nullptr;
+            if (!quadLayout && activeSlot > 1) {
+                singleActiveCamera = ResolveSlotCamera(activeSlot);
+                if (singleActiveCamera) {
+                    singleActiveCamera->SetViewportSize(
+                        static_cast<float>(targetWidth),
+                        static_cast<float>(targetHeight));
+                    singleActiveCamera->SetExternalInput(frameInput);
+                    singleActiveCamera->SetActive(true);
+                    singleActiveCamera->ProcessInput(effectiveDt);
+                    singleActiveCamera->OnUpdate(effectiveDt);
+                }
+            }
+            if (!quadLayout) {
+                m_Application->RenderProductionViewportBackground(
+                    targetWidth, targetHeight, singleActiveCamera);
+            }
+
+            // v1.34: single layout keeps one full-frame 2D pass. Quad defers the
+            // 2D pass into each pane below so it is not painted over by that
+            // pane's backdrop; the sprite camera then fits the pane aspect.
+            bool rendered2D = false;
+            if (!quadLayout) {
+                rendered2D = m_Application->RenderProductionFrame(
+                    *m_RenderContext,
+                    *frameScene,
+                    targetWidth,
+                    targetHeight);
+            }
             m_Application->SetProductionRenderTargetFbo(
                 m_PresentationFbo->GetFramebufferID());
             m_Application->SetProductionSurfaceGeneration(
                 m_ViewportRuntime.SurfaceGeneration());
-            const bool rendered3D = m_Application->RenderProduction3DFrame(
-                *m_RenderContext,
-                *frameScene,
-                m_PresentationFbo->GetWidth(),
-                m_PresentationFbo->GetHeight(),
-                effectiveDt);
+            bool rendered3D = false;
+            uint32_t rendered3DCount = 0;
+            if (quadLayout) {
+                // v1.34: compose four independent cameras into one presentation
+                // surface. Every pane renders its own backdrop + 3D pass; the
+                // active pane is the only one that consumes live navigation.
+                // RenderProduction3DFrame clears depth full-frame and toggles
+                // scissor internally, so the box + enable are re-applied per
+                // pane and the pane viewport confines rasterization.
+                //
+                // v1.34: the RenderGraph mesh pass now receives the pane rectangle
+                // in native bottom-left coordinates, so quad no longer forces the
+                // Direct renderer. Both paths confine rasterization to the pane.
+                for (int32_t slot = 1; slot <= ENGINE_HOST_VIEWPORT_SLOT_COUNT;
+                     ++slot) {
+                    int32_t px = 0;
+                    int32_t py = 0;
+                    int32_t pw = 0;
+                    int32_t ph = 0;
+                    PaneRect(slot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                             targetWidth, targetHeight, &px, &py, &pw, &ph);
+                    const int32_t glY = targetHeight - (py + ph);
+                    gl.Viewport(px, glY, pw, ph);
+                    gl.Scissor(px, glY, pw, ph);
+                    gl.Enable(GL_SCISSOR_TEST);
+                    gl.Clear(GL_DEPTH_BUFFER_BIT);
+
+                    Engine::EditorCamera* paneCamera = nullptr;
+                    if (slot == 1) {
+                        // Slot 1 is the application's live camera. When it is
+                        // active, pass null so RenderProduction3DFrame consumes
+                        // the frame input exactly as the single-view path does;
+                        // otherwise render through the override path so it does
+                        // not steal the active pane's navigation.
+                        Engine::EditorCamera* live =
+                            m_Application->GetProduction3DCameraMutable();
+                        if (live) {
+                            live->SetViewportSize(static_cast<float>(pw),
+                                                  static_cast<float>(ph));
+                            live->OnUpdate(0.0f);
+                        }
+                        paneCamera = slot == activeSlot ? nullptr : live;
+                    } else {
+                        paneCamera = ResolveSlotCamera(slot);
+                        if (paneCamera) {
+                            paneCamera->SetViewportSize(
+                                static_cast<float>(pw),
+                                static_cast<float>(ph));
+                            if (slot == activeSlot) {
+                                paneCamera->SetExternalInput(frameInput);
+                                paneCamera->SetActive(true);
+                                paneCamera->ProcessInput(effectiveDt);
+                                paneCamera->OnUpdate(effectiveDt);
+                            } else {
+                                paneCamera->OnUpdate(0.0f);
+                            }
+                        }
+                    }
+                    m_Application->RenderProductionViewportBackground(
+                        pw, ph, paneCamera);
+                    // The pane viewport/scissor confine the 2D pass; the ortho
+                    // sprite camera is rebuilt for the pane aspect inside.
+                    const bool pane2D = m_Application->RenderProductionFrame(
+                        *m_RenderContext, *frameScene,
+                        static_cast<uint32_t>(pw), static_cast<uint32_t>(ph));
+                    rendered2D = rendered2D || pane2D;
+                    const bool pane3D =
+                        m_Application->RenderProduction3DFrame(
+                            *m_RenderContext,
+                            *frameScene,
+                            pw,
+                            ph,
+                            effectiveDt,
+                            true,
+                            paneCamera,
+                            px,
+                            glY,
+                            static_cast<uint32_t>(pw),
+                            static_cast<uint32_t>(ph));
+                    rendered3D = rendered3D || pane3D;
+                    // Every pane renders the same mesh set; report the set size
+                    // once instead of multiplying it by the pane count.
+                    rendered3DCount =
+                        m_Application->LastProduction3DRenderableCount();
+                }
+                gl.Disable(GL_SCISSOR_TEST);
+                // Thin pane separators: 2 physical pixels so the split survives
+                // downscaling without stealing a meaningful part of the view.
+                gl.Enable(GL_SCISSOR_TEST);
+                gl.ClearColor(0.10f, 0.12f, 0.16f, 1.0f);
+                const int32_t midX = targetWidth / 2;
+                const int32_t midY = targetHeight / 2;
+                gl.Scissor(midX - 1, 0, 2, targetHeight);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.Scissor(0, midY - 1, targetWidth, 2);
+                gl.Clear(GL_COLOR_BUFFER_BIT);
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.ClearColor(0.05f, 0.05f, 0.07f, 1.0f);
+                gl.Viewport(0, 0, targetWidth, targetHeight);
+            } else {
+                rendered3D = m_Application->RenderProduction3DFrame(
+                    *m_RenderContext,
+                    *frameScene,
+                    targetWidth,
+                    targetHeight,
+                    effectiveDt,
+                    true,
+                    singleActiveCamera);
+                rendered3DCount =
+                    m_Application->LastProduction3DRenderableCount();
+            }
             // VP3-D: map shared-selection stable IDs to this frame's Object-ID
             // tokens before the combined highlight pass.
             UpdateSelectionHighlightTokens();
@@ -1680,12 +1998,46 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 m_PresentationFbo->GetWidth(),
                 m_PresentationFbo->GetHeight());
             // The screen-space handle is drawn after the outline so it is not
-            // tinted by the selection fill.
-            m_Application->SetScreenGizmoHover(hoverX, hoverY, hoverInside);
-            m_Application->RenderProductionScreenGizmo(
-                m_PresentationFbo->GetWidth(),
-                m_PresentationFbo->GetHeight(),
-                *frameScene);
+            // tinted by the selection fill. v1.34: in quad layout the gizmo
+            // follows the active pane camera inside that pane's rectangle, so
+            // the managed hit test (which now also uses the pane projection)
+            // and the native visual cannot drift apart.
+            if (quadLayout) {
+                int32_t gizmoX = 0;
+                int32_t gizmoY = 0;
+                int32_t gizmoWidth = 0;
+                int32_t gizmoHeight = 0;
+                PaneRect(activeSlot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                         targetWidth, targetHeight, &gizmoX, &gizmoY,
+                         &gizmoWidth, &gizmoHeight);
+                const int32_t gizmoGlY = targetHeight - (gizmoY + gizmoHeight);
+                gl.Viewport(gizmoX, gizmoGlY, gizmoWidth, gizmoHeight);
+                gl.Scissor(gizmoX, gizmoGlY, gizmoWidth, gizmoHeight);
+                gl.Enable(GL_SCISSOR_TEST);
+                const bool hoverInActivePane =
+                    hoverInside &&
+                    PaneAtPoint(hoverX, hoverY, targetWidth, targetHeight) ==
+                        activeSlot;
+                m_Application->SetScreenGizmoHover(
+                    hoverX - static_cast<float>(gizmoX),
+                    hoverY - static_cast<float>(gizmoY), hoverInActivePane);
+                Engine::EditorCamera* gizmoCamera =
+                    activeSlot == 1
+                        ? m_Application->GetProduction3DCameraMutable()
+                        : ResolveSlotCamera(activeSlot);
+                m_Application->RenderProductionScreenGizmo(
+                    static_cast<uint32_t>(gizmoWidth),
+                    static_cast<uint32_t>(gizmoHeight), *frameScene,
+                    gizmoCamera);
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.Viewport(0, 0, targetWidth, targetHeight);
+            } else {
+                m_Application->SetScreenGizmoHover(hoverX, hoverY, hoverInside);
+                m_Application->RenderProductionScreenGizmo(
+                    m_PresentationFbo->GetWidth(),
+                    m_PresentationFbo->GetHeight(),
+                    *frameScene);
+            }
             // UI-EC EC-05 (v1.26): publish this frame's submission count.
             // Non-destructive read: the HUD still owns the destructive reset.
             const uint32_t drawCallsNow = m_RenderContext->GetDrawCallCount();
@@ -1716,7 +2068,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             }
             m_LastProductionRenderableCount =
                 m_Application->LastProductionRenderableCount() +
-                m_Application->LastProduction3DRenderableCount();
+                rendered3DCount;
         }
 
         // ── HRC-3 D3：本帧 pick 的第二阶段 ──
@@ -1752,6 +2104,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             return -1;
         }
         ++m_FrameId;
+        Engine::Log::SetFrameId(m_FrameId.load());
         SetResult(result,
                   m_Session && m_Session->IsPlaying()
                       ? ENGINE_HOST_STATUS_SUCCESS
@@ -2105,8 +2458,12 @@ void EngineHost::RefreshEditorCameraSnapshot() {
     state.orthographic_size = camera->GetOrthographicSize();
     state.near_plane = camera->GetNearPlane();
     state.far_plane = camera->GetFarPlane();
-    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
-    m_LastCameraState = state;
+    state.roll = camera->GetRoll();
+    {
+        std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+        m_LastCameraState = state;
+    }
+    RefreshSlotCameraStates();
 }
 int32_t EngineHost::GetEditorCameraState(EditorCameraState* out) const {
     if (!out || out->struct_size != sizeof(EditorCameraState)) return -1;
@@ -2122,18 +2479,7 @@ ViewportResultEnvelope EngineHost::GetLastViewportResult() const {
 }
 
 int32_t EngineHost::SetEditorCameraState(const EditorCameraState& state) {
-    if (state.struct_size != sizeof(EditorCameraState)) return -1;
-    if (state.projection < 0 || state.projection > 1) return -1;
-    if (!std::isfinite(state.position_x) || !std::isfinite(state.position_y) ||
-        !std::isfinite(state.position_z) || !std::isfinite(state.focus_x) ||
-        !std::isfinite(state.focus_y) || !std::isfinite(state.focus_z) ||
-        !std::isfinite(state.yaw) || !std::isfinite(state.pitch) ||
-        !std::isfinite(state.distance) || state.distance <= 0 ||
-        !std::isfinite(state.field_of_view) || state.field_of_view <= 0 ||
-        !std::isfinite(state.orthographic_size) || state.orthographic_size <= 0 ||
-        !std::isfinite(state.near_plane) || state.near_plane <= 0 ||
-        !std::isfinite(state.far_plane) || state.far_plane <= state.near_plane)
-        return -1;
+    if (!IsValidEditorCameraState(state)) return -1;
     if (!m_ViewportRuntime.CanAcceptRequests()) return -1;
     std::lock_guard<std::mutex> lock(m_CameraStateMutex);
     auto previous = m_ViewportRuntime.FindOpen(ViewportRequestKind::CameraState);
@@ -2149,6 +2495,213 @@ int32_t EngineHost::SetEditorCameraState(const EditorCameraState& state) {
     m_CameraStatePending = true;
     return 0;
 }
+
+int32_t EngineHost::GetViewportCameraState(uint32_t viewportId,
+                                           EditorCameraState* out) const {
+    if (!out || viewportId == 0 ||
+        viewportId > ENGINE_HOST_VIEWPORT_SLOT_COUNT) {
+        return -1;
+    }
+    if (out->struct_size != sizeof(EditorCameraState)) return -1;
+    if (viewportId == 1) {
+        if (GetEditorCameraState(out) != 0) return -1;
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    const size_t slot = static_cast<size_t>(viewportId - 1);
+    if (m_ViewportCameraSlotSet[slot]) {
+        *out = m_ViewportCameraSlots[slot];
+    } else {
+        // An untouched slot reports the live camera so a new quad-view pane
+        // starts from the current framing rather than an arbitrary default.
+        if (m_LastCameraState.struct_size != sizeof(EditorCameraState))
+            return -1;
+        *out = m_LastCameraState;
+    }
+    return 0;
+}
+
+int32_t EngineHost::SetViewportCameraState(uint32_t viewportId,
+                                           const EditorCameraState& state) {
+    if (viewportId == 0 || viewportId > ENGINE_HOST_VIEWPORT_SLOT_COUNT)
+        return -1;
+    if (!IsValidEditorCameraState(state)) return -1;
+    if (viewportId == 1) return SetEditorCameraState(state);
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    const size_t slot = static_cast<size_t>(viewportId - 1);
+    m_ViewportCameraSlots[slot] = state;
+    m_ViewportCameraSlotSet[slot] = true;
+    // v1.34: the stored snapshot must win over any pending live navigation on
+    // the next frame, otherwise a managed write would be silently overwritten.
+    m_ViewportSlotCameraDirty[slot] = true;
+    return 0;
+}
+
+int32_t EngineHost::SetViewportLayout(int32_t layout, int32_t activeSlot) {
+    if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE &&
+        layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
+        return -1;
+    }
+    if (activeSlot < 1 || activeSlot > ENGINE_HOST_VIEWPORT_SLOT_COUNT)
+        return -1;
+    m_ViewportLayout.store(layout);
+    m_ActiveViewportSlot.store(activeSlot);
+    // Re-apply the stored slot snapshots when entering/switching the composed
+    // layout so panes show what the managed side last wrote, not a stale orbit.
+    {
+        std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+        for (size_t i = 1; i < ENGINE_HOST_VIEWPORT_SLOT_COUNT; ++i)
+            m_ViewportSlotCameraDirty[i] = true;
+    }
+    return 0;
+}
+
+int32_t EngineHost::GetViewportLayout(int32_t* outLayout,
+                                      int32_t* outActiveSlot) const {
+    if (!outLayout || !outActiveSlot) return -1;
+    *outLayout = m_ViewportLayout.load();
+    *outActiveSlot = m_ActiveViewportSlot.load();
+    return 0;
+}
+
+void EngineHost::ViewportLayoutForTest(int32_t* layout,
+                                       int32_t* activeSlot) const {
+    if (layout) *layout = m_ViewportLayout.load();
+    if (activeSlot) *activeSlot = m_ActiveViewportSlot.load();
+}
+
+void EngineHost::PaneRect(int32_t slot, int32_t layout, int32_t width,
+                          int32_t height, int32_t* x, int32_t* y,
+                          int32_t* outWidth, int32_t* outHeight) {
+    const int32_t fullX = 0;
+    const int32_t fullY = 0;
+    if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
+        if (x) *x = fullX;
+        if (y) *y = fullY;
+        if (outWidth) *outWidth = width;
+        if (outHeight) *outHeight = height;
+        return;
+    }
+    const int32_t halfWidth = width / 2;
+    const int32_t rightWidth = width - halfWidth;
+    const int32_t halfHeight = height / 2;
+    const int32_t bottomHeight = height - halfHeight;
+    const int32_t index = std::max(0, std::min(slot, ENGINE_HOST_VIEWPORT_SLOT_COUNT) - 1);
+    const bool right = (index % 2) != 0;
+    const bool bottom = index >= 2;
+    if (x) *x = right ? halfWidth : 0;
+    if (y) *y = bottom ? halfHeight : 0;
+    if (outWidth) *outWidth = right ? rightWidth : halfWidth;
+    if (outHeight) *outHeight = bottom ? bottomHeight : halfHeight;
+}
+
+int32_t EngineHost::PaneAtPoint(float x, float y, int32_t width,
+                                int32_t height) {
+    if (width <= 0 || height <= 0) return 1;
+    const bool right = x >= static_cast<float>(width) * 0.5f;
+    const bool bottom = y >= static_cast<float>(height) * 0.5f;
+    // Slots are 1 TL, 2 TR, 3 BL, 4 BR: the column adds 1, the row adds 2.
+    return (bottom ? 2 : 0) + (right ? 1 : 0) + 1;
+}
+
+void EngineHost::ViewportPaneRectForTest(int32_t slot, int32_t* x, int32_t* y,
+                                         int32_t* width,
+                                         int32_t* height) const {
+    PaneRect(slot, m_ViewportLayout.load(), PresentationTargetWidth(),
+             PresentationTargetHeight(), x, y, width, height);
+}
+
+namespace {
+void ApplyEditorCameraStateToCamera(Engine::EditorCamera& camera,
+                                    const EditorCameraState& state) {
+    camera.SetProjectionType(state.projection == 1
+        ? Engine::CameraProjectionType::Orthographic
+        : Engine::CameraProjectionType::Perspective);
+    camera.SetFocusPoint(Engine::Vec3(state.focus_x, state.focus_y, state.focus_z));
+    camera.SetYaw(state.yaw);
+    camera.SetPitch(state.pitch);
+    camera.SetRoll(state.roll);
+    camera.SetDistance(state.distance);
+    camera.SetFieldOfView(state.field_of_view);
+    camera.SetOrthographicSize(state.orthographic_size);
+    camera.SetClipPlanes(state.near_plane, state.far_plane);
+    camera.OnUpdate(0.0f);
+}
+
+EditorCameraState CaptureEditorCameraState(const Engine::EditorCamera& camera) {
+    EditorCameraState state{};
+    state.struct_size = sizeof(EditorCameraState);
+    state.state_revision = camera.GetStateRevision();
+    state.projection = camera.GetProjectionType() ==
+        Engine::CameraProjectionType::Orthographic ? 1 : 0;
+    const auto position = camera.GetPosition();
+    const auto focus = camera.GetFocusPoint();
+    state.position_x = position.x;
+    state.position_y = position.y;
+    state.position_z = position.z;
+    state.focus_x = focus.x;
+    state.focus_y = focus.y;
+    state.focus_z = focus.z;
+    state.yaw = camera.GetYaw();
+    state.pitch = camera.GetPitch();
+    state.distance = camera.GetDistance();
+    state.field_of_view = camera.GetFieldOfView();
+    state.orthographic_size = camera.GetOrthographicSize();
+    state.near_plane = camera.GetNearPlane();
+    state.far_plane = camera.GetFarPlane();
+    state.roll = camera.GetRoll();
+    return state;
+}
+} // namespace
+
+Engine::EditorCamera* EngineHost::ResolveSlotCamera(int32_t slot) {
+    if (slot <= 1 || slot > ENGINE_HOST_VIEWPORT_SLOT_COUNT) return nullptr;
+    const size_t index = static_cast<size_t>(slot - 1);
+    if (!m_ViewportSlotCameras[index]) {
+        auto camera = std::make_unique<Engine::EditorCamera>();
+        camera->SetExternalInputMode(true);
+        camera->SetViewportSize(1.0f, 1.0f);
+        m_ViewportSlotCameras[index] = std::move(camera);
+        m_ViewportSlotCameraDirty[index] = true;
+    }
+    Engine::EditorCamera* camera = m_ViewportSlotCameras[index].get();
+    EditorCameraState pending{};
+    bool applyPending = false;
+    {
+        std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+        if (m_ViewportSlotCameraDirty[index]) {
+            if (m_ViewportCameraSlotSet[index]) {
+                pending = m_ViewportCameraSlots[index];
+                applyPending = true;
+            } else if (m_LastCameraState.struct_size ==
+                       sizeof(EditorCameraState)) {
+                // Untouched slots start from the current framing so a newly
+                // enabled quad view is not four identical arbitrary cameras.
+                pending = m_LastCameraState;
+                applyPending = true;
+            }
+            m_ViewportSlotCameraDirty[index] = false;
+        }
+    }
+    if (applyPending) ApplyEditorCameraStateToCamera(*camera, pending);
+    if (const auto* live = m_Application ? m_Application->GetProduction3DCamera()
+                                        : nullptr) {
+        if (!m_ViewportCameraSlotSet[index])
+            camera->SetClipPlanes(live->GetNearPlane(), live->GetFarPlane());
+    }
+    return camera;
+}
+
+void EngineHost::RefreshSlotCameraStates() {
+    std::lock_guard<std::mutex> lock(m_CameraStateMutex);
+    for (size_t i = 1; i < ENGINE_HOST_VIEWPORT_SLOT_COUNT; ++i) {
+        if (!m_ViewportSlotCameras[i]) continue;
+        m_ViewportCameraSlots[i] =
+            CaptureEditorCameraState(*m_ViewportSlotCameras[i]);
+        m_ViewportCameraSlotSet[i] = true;
+    }
+}
+
 
 void EngineHost::ApplyPendingEditorCameraState() {
     EditorCameraState state{};
@@ -2170,6 +2723,7 @@ void EngineHost::ApplyPendingEditorCameraState() {
     camera->SetFocusPoint(Engine::Vec3(state.focus_x, state.focus_y, state.focus_z));
     camera->SetYaw(state.yaw);
     camera->SetPitch(state.pitch);
+    camera->SetRoll(state.roll);
     camera->SetDistance(state.distance);
     camera->SetFieldOfView(state.field_of_view);
     camera->SetOrthographicSize(state.orthographic_size);
@@ -2498,7 +3052,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            op == ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE ||
            op == ENGINE_HOST_OP_GET_GAME_VIEW_FRAME ||
            op == ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA ||
-           op == ENGINE_HOST_OP_GET_TRANSPORT_STATE;
+           op == ENGINE_HOST_OP_GET_TRANSPORT_STATE ||
+           op == ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE ||
+           op == ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -2519,6 +3075,10 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(RuntimeGameCameraStateV1));
     case ENGINE_HOST_OP_GET_TRANSPORT_STATE:
         return static_cast<int32_t>(sizeof(TransportStateV1));
+    case ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE:
+        return static_cast<int32_t>(sizeof(PresentationSurfaceStateV1));
+    case ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE:
+        return static_cast<int32_t>(sizeof(PresentationSharedTextureV1));
     case ENGINE_HOST_OP_GET_ENTITY_NAME:
     case ENGINE_HOST_OP_GET_ASSET_PATH:
     case ENGINE_HOST_OP_GET_ASSET_GUID:
@@ -2627,6 +3187,19 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
     };
 
     switch (op) {
+    case ENGINE_HOST_OP_SET_PRESENTATION_SURFACE: {
+        uint64_t hwnd = 0;
+        if (!ParseU64(strArg, &hwnd)) {
+            return failPresentation("set presentation surface: invalid HWND");
+        }
+        uint32_t width = 0, height = 0;
+        if (floatArg && std::isfinite(floatArg[0]) && std::isfinite(floatArg[1])
+            && floatArg[0] > 0.0f && floatArg[1] > 0.0f) {
+            width = static_cast<uint32_t>(std::lround(floatArg[0]));
+            height = static_cast<uint32_t>(std::lround(floatArg[1]));
+        }
+        return ConfigurePresentationSurface(arg0, hwnd, width, height, result);
+    }
     case ENGINE_HOST_OP_SET_GAME_VIEW: {
         const bool enabled = arg0 != 0;
         uint32_t width = 480, height = 270;
@@ -2918,7 +3491,7 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         if (!floatArg) return fail("set viewport grid: missing values");
         if (!m_Application) return fail("set viewport grid: runtime unavailable");
         m_Application->SetProductionGridConfig(
-            floatArg[0] != 0.0f, floatArg[1], floatArg[2]);
+            floatArg[0] != 0.0f, floatArg[1], floatArg[2], arg0);
         return 0;
     }
     case ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS: {
@@ -2984,6 +3557,10 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
 
     std::string value;
     switch (op) {
+    case ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE:
+        return FetchPresentationSurfaceState(outBuffer, capacity, result);
+    case ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE:
+        return FetchPresentationSharedTexture(outBuffer, capacity, result);
     case ENGINE_HOST_OP_GET_VIEW_MODE: {
         if (capacity < static_cast<int32_t>(sizeof(int32_t)))
             return fail("get view mode: output buffer too small");
@@ -3248,8 +3825,31 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
             return -1;
         }
         float viewProj[16] = {};
-        if (!m_Session->GetEditorViewProjection(viewProj))
-            return fail("get editor camera failed");
+        // v1.34: arg0 selects a quad pane (1..4). Slot 1 keeps the live editor
+        // camera; slots 2..4 report their own camera with pane-sized aspect.
+        // Single layout ignores arg0 and keeps the historical op output.
+        const int32_t slot = (arg0 >= 1 && arg0 <= ENGINE_HOST_VIEWPORT_SLOT_COUNT)
+                                 ? arg0 : 1;
+        if (m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD &&
+            slot > 1) {
+            Engine::EditorCamera* slotCamera = ResolveSlotCamera(slot);
+            if (!slotCamera) return fail("get viewport camera failed");
+            int32_t rectX = 0;
+            int32_t rectY = 0;
+            int32_t rectWidth = 0;
+            int32_t rectHeight = 0;
+            PaneRect(slot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                     PresentationTargetWidth(), PresentationTargetHeight(),
+                     &rectX, &rectY, &rectWidth, &rectHeight);
+            slotCamera->SetViewportSize(static_cast<float>(rectWidth),
+                                        static_cast<float>(rectHeight));
+            slotCamera->OnUpdate(0.0f);
+            std::memcpy(viewProj, slotCamera->GetViewProjectionMatrixPtr(),
+                        sizeof(viewProj));
+        } else {
+            if (!m_Session->GetEditorViewProjection(viewProj))
+                return fail("get editor camera failed");
+        }
         std::memcpy(outBuffer, viewProj, sizeof(viewProj));
         return static_cast<int32_t>(sizeof(viewProj));
     }
@@ -3312,10 +3912,31 @@ int32_t EngineHost::Dispatch(int32_t op,
           return EnqueueViewportResize(floatArg, result);
       }
       if (op == ENGINE_HOST_OP_SET_CAMERA_INPUT) {
-          return EnqueueCameraInput(floatArg, arg0, strArg, result);
+          return EnqueueCameraInput(floatArg, arg0, arg1, strArg, result);
       }
       if (op == ENGINE_HOST_OP_APPLY_SCENE_PROJECTION) {
           return EnqueueProjectionEdit(text, result);
+      }
+      // v1.30 additive: presentation surface configuration is independent of
+      // an editor session, so it must bypass RequireSessionForEdit.
+      if (op == ENGINE_HOST_OP_SET_PRESENTATION_SURFACE) {
+          return Submit([this, arg0, text, floatArg, result] {
+              uint64_t hwnd = 0;
+              if (!ParseU64(text.c_str(), &hwnd)) {
+                  FillRejectedResult(result,
+                      ENGINE_HOST_STATUS_INVALID_STATE,
+                      ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM,
+                      "set presentation surface: invalid HWND");
+                  return -1;
+              }
+              uint32_t width = 0, height = 0;
+              if (floatArg && std::isfinite(floatArg[0]) && std::isfinite(floatArg[1])
+                  && floatArg[0] > 0.0f && floatArg[1] > 0.0f) {
+                  width = static_cast<uint32_t>(std::lround(floatArg[0]));
+                  height = static_cast<uint32_t>(std::lround(floatArg[1]));
+              }
+              return ConfigurePresentationSurface(arg0, hwnd, width, height, result);
+          }, result, ENGINE_HOST_STAGE_ENGINE_SUBSYSTEM);
       }
       if (RequiresGraphicsContext(op)) {
         // HRC-3 D3：pick 走专用入口，capacity=1 的 busy 判定必须发生在入队**之前**。
@@ -3328,8 +3949,10 @@ int32_t EngineHost::Dispatch(int32_t op,
                                    "pick requires floatArg = [x, y]");
                 return -1;
             }
-            if (arg0 == ENGINE_HOST_PICK_ARG_REGION) {
-                return EnqueueRegionPickRequest(xy, result);
+            if (arg0 == ENGINE_HOST_PICK_ARG_REGION ||
+                arg0 == ENGINE_HOST_PICK_ARG_CIRCLE ||
+                arg0 == ENGINE_HOST_PICK_ARG_POLYGON) {
+                return EnqueueRegionPickRequest(xy, arg0, strArg, result);
             }
             return EnqueuePickRequest(xy[0], xy[1], result);
         }
@@ -4268,6 +4891,8 @@ int32_t EngineHost::Fetch(int32_t op,
         // projection state is all-zero and metadata describes the idle host.
         if (op != ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA &&
             op != ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE &&
+            op != ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE &&
+            op != ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE &&
             !RequireSessionForEdit(result)) return -1;
           const int32_t code = ExecuteFetchOp(op,
                                               arg0,
@@ -4319,7 +4944,12 @@ int32_t EngineHost::EnqueuePendingEdit(int32_t op,
                                        float ry0,
                                        float rx1,
                                        float ry1,
-                                       RuntimeResult* result) {
+                                       RuntimeResult* result,
+                                       int32_t maskKind,
+                                       float circleX,
+                                       float circleY,
+                                       float circleRadius,
+                                       std::vector<float> polygon) {
     PendingEdit edit;
     // D3-H8���ܾ����������ڼ�¼��mutation �ڽ�������У�ͬ FetchPickResult����
     // ������**����**��Ǳ��ȱ�ݣ�host ����������ʱ�ľܾ�·�������� D3 �أ�
@@ -4341,6 +4971,11 @@ int32_t EngineHost::EnqueuePendingEdit(int32_t op,
             edit.ry0 = ry0;
             edit.rx1 = rx1;
             edit.ry1 = ry1;
+            edit.maskKind = maskKind;
+            edit.circleX = circleX;
+            edit.circleY = circleY;
+            edit.circleRadius = circleRadius;
+            edit.polygon = std::move(polygon);
             m_PendingEdits.push_back(edit);
             // D3-H8-1：PICK 一旦**受理**就占据 capacity=1，
             // 此刻 request 仍在 pending 队列里、尚未 dispatch。
@@ -4499,12 +5134,22 @@ int32_t EngineHost::EnqueuePickRequest(float x, float y, RuntimeResult* result) 
 }
 
 int32_t EngineHost::EnqueueRegionPickRequest(const float* rect,
-                                             RuntimeResult* result) {
+                                              int32_t maskKind,
+                                              const char* polygonText,
+                                              RuntimeResult* result) {
     if (!rect || !std::isfinite(rect[0]) || !std::isfinite(rect[1]) ||
         !std::isfinite(rect[2]) || !std::isfinite(rect[3])) {
         FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
                            ENGINE_HOST_STAGE_EDIT,
                            "region pick requires four finite rectangle values");
+        return -1;
+    }
+    if (maskKind != 0 && maskKind != ENGINE_HOST_PICK_ARG_REGION &&
+        maskKind != ENGINE_HOST_PICK_ARG_CIRCLE &&
+        maskKind != ENGINE_HOST_PICK_ARG_POLYGON) {
+        FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                           ENGINE_HOST_STAGE_EDIT,
+                           "region pick mask kind is not supported");
         return -1;
     }
     if (!m_ViewportRuntime.CanAcceptRequests()) {
@@ -4514,12 +5159,60 @@ int32_t EngineHost::EnqueueRegionPickRequest(const float* rect,
         return -1;
     }
     if (RejectPickIfBusy(result)) return -1;
-    const float x0 = rect[0] < rect[2] ? rect[0] : rect[2];
-    const float y0 = rect[1] < rect[3] ? rect[1] : rect[3];
-    const float x1 = rect[0] < rect[2] ? rect[2] : rect[0];
-    const float y1 = rect[1] < rect[3] ? rect[3] : rect[1];
-    return EnqueuePendingEdit(ENGINE_HOST_OP_PICK, ENGINE_HOST_PICK_ARG_REGION,
-                              0, x0, y0, true, x0, y0, x1, y1, result);
+
+    float x0 = rect[0] < rect[2] ? rect[0] : rect[2];
+    float y0 = rect[1] < rect[3] ? rect[1] : rect[3];
+    float x1 = rect[0] < rect[2] ? rect[2] : rect[0];
+    float y1 = rect[1] < rect[3] ? rect[3] : rect[1];
+    float circleX = 0.0f;
+    float circleY = 0.0f;
+    float circleRadius = 0.0f;
+    std::vector<float> polygon;
+
+    if (maskKind == ENGINE_HOST_PICK_ARG_CIRCLE) {
+        circleX = rect[0];
+        circleY = rect[1];
+        circleRadius = rect[2];
+        if (!std::isfinite(circleRadius) || circleRadius < 0.0f) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT,
+                               "circle pick requires a finite non-negative radius");
+            return -1;
+        }
+        x0 = circleX - circleRadius;
+        y0 = circleY - circleRadius;
+        x1 = circleX + circleRadius;
+        y1 = circleY + circleRadius;
+    } else if (maskKind == ENGINE_HOST_PICK_ARG_POLYGON) {
+        std::string parseError;
+        if (!ViewportSelectionMask::ParsePolygon(polygonText, polygon,
+                                                 &parseError)) {
+            FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                               ENGINE_HOST_STAGE_EDIT, parseError.c_str());
+            return -1;
+        }
+        // Derive the readback bounds from the outline itself so a stale or
+        // inconsistent caller rectangle can never shrink the candidate set.
+        x0 = x1 = polygon[0];
+        y0 = y1 = polygon[1];
+        for (size_t i = 0; i + 1 < polygon.size(); i += 2) {
+            x0 = std::min(x0, polygon[i]);
+            x1 = std::max(x1, polygon[i]);
+            y0 = std::min(y0, polygon[i + 1]);
+            y1 = std::max(y1, polygon[i + 1]);
+        }
+    }
+
+    const int32_t opArg = maskKind == ENGINE_HOST_PICK_ARG_CIRCLE
+        ? ENGINE_HOST_PICK_ARG_CIRCLE
+        : maskKind == ENGINE_HOST_PICK_ARG_POLYGON
+            ? ENGINE_HOST_PICK_ARG_POLYGON
+            : ENGINE_HOST_PICK_ARG_REGION;
+
+    return EnqueuePendingEdit(ENGINE_HOST_OP_PICK, opArg, 0, x0, y0, true,
+                              x0, y0, x1, y1, result, opArg,
+                              circleX, circleY, circleRadius,
+                              std::move(polygon));
 }
 /// v1.4 / P-1：命中实体 ID → **当前场景快照**中的索引。
 ///
@@ -4582,6 +5275,7 @@ void EngineHost::SetProductionDebugDrawCallback(
 }
 
 int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersion,
+                                       int32_t gizmoFlags,
                                        const char* selectionSceneIdsText,
                                        RuntimeResult* result) {
     auto reject = [&](const char* diagnostic) -> int32_t {
@@ -4619,6 +5313,10 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersi
     float hoverX = 0.0f, hoverY = 0.0f;
     bool hoverInside = false;
     std::vector<uint64_t> selectionSceneIds;
+    bool hasCursorPosition = false;
+    Engine::Vec3 parsedCursorPosition{};
+    bool hasGizmoBasis = false;
+    Engine::Vec3 parsedGizmoBasis[3]{};
     if (payloadVersion >= 1) {
         if (!std::isfinite(values[19]) || !std::isfinite(values[20]) ||
             !std::isfinite(values[21]))
@@ -4631,19 +5329,30 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersi
         if (!std::isfinite(values[22]))
             return reject("selection count must be finite");
         const int32_t count = static_cast<int32_t>(values[22]);
-        if (count < 0 || count > 16)
+        // Exact ids use strArg; the float slots only carry the legacy 16.
+        if (count < 0 || count > 64 ||
+            (selectionSceneIdsText == nullptr && count > 16))
             return reject("selection count is out of range");
         selectionSceneIds.reserve(static_cast<size_t>(count));
         if (selectionSceneIdsText) {
             // Exact 64-bit ids travel in the existing strArg slot. The frozen
             // float payload remains compatible with older callers, but floats
-            // cannot round-trip SHA-derived 64-bit scene identities.
+            // cannot round-trip SHA-derived 64-bit scene identities. The same
+            // string may carry an optional `;c=x,y,z` 3D-cursor suffix used by
+            // the cursor pivot; legacy callers never include it.
             std::string_view text(selectionSceneIdsText);
+            std::string_view idText = text;
+            std::string_view cursorText;
+            const size_t separator = text.find(';');
+            if (separator != std::string_view::npos) {
+                idText = text.substr(0, separator);
+                cursorText = text.substr(separator + 1);
+            }
             size_t cursor = 0;
-            while (cursor < text.size()) {
-                const size_t comma = text.find(',', cursor);
-                const size_t end = comma == std::string_view::npos ? text.size() : comma;
-                const std::string_view token = text.substr(cursor, end - cursor);
+            while (cursor < idText.size()) {
+                const size_t comma = idText.find(',', cursor);
+                const size_t end = comma == std::string_view::npos ? idText.size() : comma;
+                const std::string_view token = idText.substr(cursor, end - cursor);
                 uint64_t id = 0;
                 const auto parsed = std::from_chars(token.data(), token.data() + token.size(), id);
                 if (token.empty() || parsed.ec != std::errc{} ||
@@ -4653,10 +5362,71 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersi
                 selectionSceneIds.push_back(id);
                 if (selectionSceneIds.size() > static_cast<size_t>(count))
                     return reject("selection count does not match id list");
-                cursor = end == text.size() ? end : end + 1;
+                cursor = end == idText.size() ? end : end + 1;
             }
             if (selectionSceneIds.size() != static_cast<size_t>(count))
                 return reject("selection count does not match id list");
+            const auto parseFloatList = [](
+                std::string_view payload, float* parsedValues, int wanted) {
+                const char* position = payload.data();
+                const char* limit = payload.data() + payload.size();
+                for (int index = 0; index < wanted; ++index) {
+                    auto parsed = std::from_chars(
+                        position, limit, parsedValues[index]);
+                    if (parsed.ec != std::errc{} || parsed.ptr == position ||
+                        !std::isfinite(parsedValues[index])) {
+                        return false;
+                    }
+                    position = parsed.ptr;
+                    if (index < wanted - 1) {
+                        if (position == limit || *position != ',')
+                            return false;
+                        ++position;
+                    }
+                }
+                return position == limit;
+            };
+
+            std::string_view suffix = cursorText;
+            while (!suffix.empty()) {
+                const size_t next = suffix.find(';');
+                const std::string_view segment =
+                    next == std::string_view::npos
+                        ? suffix
+                        : suffix.substr(0, next);
+                if (segment.size() >= 2 && segment.substr(0, 2) == "c=") {
+                    float cursorValues[3]{};
+                    if (!parseFloatList(
+                            segment.substr(2), cursorValues, 3)) {
+                        return reject("cursor payload is invalid");
+                    }
+                    parsedCursorPosition = Engine::Vec3{
+                        cursorValues[0], cursorValues[1], cursorValues[2]};
+                    hasCursorPosition = true;
+                } else if (segment.size() >= 2 &&
+                           segment.substr(0, 2) == "g=") {
+                    float basisValues[9]{};
+                    if (!parseFloatList(
+                            segment.substr(2), basisValues, 9)) {
+                        return reject("gizmo basis payload is invalid");
+                    }
+                    parsedGizmoBasis[0] = Engine::Vec3{
+                        basisValues[0], basisValues[1], basisValues[2]};
+                    parsedGizmoBasis[1] = Engine::Vec3{
+                        basisValues[3], basisValues[4], basisValues[5]};
+                    parsedGizmoBasis[2] = Engine::Vec3{
+                        basisValues[6], basisValues[7], basisValues[8]};
+                    for (const auto& axis : parsedGizmoBasis) {
+                        if (Engine::Vec3::Length(axis) < 1e-4f)
+                            return reject("gizmo basis payload is invalid");
+                    }
+                    hasGizmoBasis = true;
+                } else {
+                    return reject("gizmo payload segment is invalid");
+                }
+                if (next == std::string_view::npos) break;
+                suffix = suffix.substr(next + 1);
+            }
         } else {
             for (int32_t i = 0; i < count; ++i) {
                 const float raw = values[23 + i];
@@ -4670,12 +5440,21 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersi
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_ProductionCameraInput = input;
         m_ProductionCameraInputPending = true;
+        m_ProductionGizmoFlags = (gizmoFlags & 0x8) != 0
+                                     ? gizmoFlags
+                                     : (0x8 | (1 << 1));
         if (m_HoverState.lastX != hoverX || m_HoverState.lastY != hoverY ||
             m_HoverState.inside != hoverInside)
             ++m_HoverState.queryRevision;
         m_HoverState.lastX = hoverX;
         m_HoverState.lastY = hoverY;
         m_HoverState.inside = hoverInside;
+        if (hasCursorPosition)
+            m_ProductionCursorPosition = parsedCursorPosition;
+        m_ProductionGizmoBasis[0] = parsedGizmoBasis[0];
+        m_ProductionGizmoBasis[1] = parsedGizmoBasis[1];
+        m_ProductionGizmoBasis[2] = parsedGizmoBasis[2];
+        m_ProductionGizmoBasisValid = hasGizmoBasis;
         if (payloadVersion >= 2) m_SelectionSceneIds = std::move(selectionSceneIds);
     }
     if (result) {
@@ -5162,60 +5941,325 @@ int32_t EngineHost::ApplyPendingViewportSize(RuntimeResult* result) {
         ViewportCompletionStatus::Completed);
     return 0;
 }
-bool EngineHost::AnyMeshUnderPickRay(float x, float y) const {
-    if (!m_Application || !m_Session || !m_PresentationFbo) return false;
+int32_t EngineHost::GetViewportPickDetail(float x, float y,
+                                          ViewportPickDetailV1* out) {
+    if (!out || out->struct_size != sizeof(ViewportPickDetailV1)) return -1;
+    *out = ViewportPickDetailV1{};
+    out->struct_size = sizeof(ViewportPickDetailV1);
+    out->version = 1;
+    out->frame_id = m_FrameId.load();
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_Application || !m_Session || !m_PresentationFbo) return 0;
     Engine::Scene* scene = PresentationScene();
-    if (!scene) return false;
-    const auto* camera = m_Application->GetProduction3DCamera();
-    if (!camera) return false;
+    if (!scene) return 0;
+    Engine::Vec3 origin{};
+    Engine::Vec3 direction{};
+    if (!BuildViewportPickRay(x, y, &origin, &direction)) return 0;
+
+    float bestT = std::numeric_limits<float>::max();
+    Engine::Vec3 bestNormal{};
+    uint64_t bestEntity = 0;
+    int triangleBudget = 200000;
+    for (Engine::GameObject* object : scene->GetAllEntities()) {
+        if (triangleBudget <= 0) break;
+        if (!object || !object->IsActiveInHierarchy()) continue;
+        auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+        if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+            continue;
+        const auto mesh = meshComp->GetMesh();
+        if (!mesh || mesh->GetVertices().empty()) continue;
+        const auto& vertices = mesh->GetVertices();
+        const auto& indices = mesh->GetIndices();
+        if (indices.size() < 3) continue;
+        const Engine::Mat4& world = object->GetTransform().GetWorldMatrix();
+        const auto toWorld = [&](const Engine::Vertex3D& vertex) {
+            return Engine::Vec3{
+                world.data[0] * vertex.position.x +
+                    world.data[4] * vertex.position.y +
+                    world.data[8] * vertex.position.z + world.data[12],
+                world.data[1] * vertex.position.x +
+                    world.data[5] * vertex.position.y +
+                    world.data[9] * vertex.position.z + world.data[13],
+                world.data[2] * vertex.position.x +
+                    world.data[6] * vertex.position.y +
+                    world.data[10] * vertex.position.z + world.data[14]};
+        };
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            if (--triangleBudget <= 0) break;
+            const uint32_t i0 = indices[i];
+            const uint32_t i1 = indices[i + 1];
+            const uint32_t i2 = indices[i + 2];
+            if (i0 >= vertices.size() || i1 >= vertices.size() ||
+                i2 >= vertices.size()) {
+                continue;
+            }
+            const Engine::Vec3 a = toWorld(vertices[i0]);
+            const Engine::Vec3 b = toWorld(vertices[i1]);
+            const Engine::Vec3 c = toWorld(vertices[i2]);
+            const Engine::Vec3 edge1 = b - a;
+            const Engine::Vec3 edge2 = c - a;
+            const Engine::Vec3 p = Engine::Vec3::Cross(direction, edge2);
+            const float det = Engine::Vec3::Dot(edge1, p);
+            if (std::fabs(det) < 1e-7f) continue;
+            const float invDet = 1.0f / det;
+            const Engine::Vec3 s = origin - a;
+            const float u = Engine::Vec3::Dot(s, p) * invDet;
+            if (u < 0.0f || u > 1.0f) continue;
+            const Engine::Vec3 q = Engine::Vec3::Cross(s, edge1);
+            const float v = Engine::Vec3::Dot(direction, q) * invDet;
+            if (v < 0.0f || u + v > 1.0f) continue;
+            const float t = Engine::Vec3::Dot(edge2, q) * invDet;
+            if (t <= 1e-4f || t >= bestT) continue;
+            bestT = t;
+            bestEntity = object->GetID();
+            bestNormal = Engine::Vec3::Normalize(Engine::Vec3::Cross(edge1, edge2));
+            if (Engine::Vec3::Dot(bestNormal, direction) > 0.0f) {
+                bestNormal = Engine::Vec3{-bestNormal.x, -bestNormal.y,
+                                          -bestNormal.z};
+            }
+        }
+    }
+
+    if (bestEntity == 0) return 0;
+    out->entity_id = bestEntity;
+    out->hit_x = origin.x + direction.x * bestT;
+    out->hit_y = origin.y + direction.y * bestT;
+    out->hit_z = origin.z + direction.z * bestT;
+    out->normal_x = bestNormal.x;
+    out->normal_y = bestNormal.y;
+    out->normal_z = bestNormal.z;
+    out->distance = bestT;
+    out->valid = 1;
+    return 0;
+}
+
+int32_t EngineHost::GetViewportSnapDetail(float x, float y,
+                                          ViewportSnapDetailV1* out) {
+    if (!out || out->struct_size != sizeof(ViewportSnapDetailV1)) return -1;
+    *out = ViewportSnapDetailV1{};
+    out->struct_size = sizeof(ViewportSnapDetailV1);
+    out->version = 1;
+    out->frame_id = m_FrameId.load();
+
+    ViewportPickDetailV1 pick{};
+    pick.struct_size = sizeof(pick);
+    if (GetViewportPickDetail(x, y, &pick) != 0 || pick.valid == 0)
+        return 0;
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    Engine::Scene* scene = PresentationScene();
+    if (!scene) return 0;
+    Engine::GameObject* object = scene->FindByID(
+        static_cast<uint32_t>(pick.entity_id));
+    if (!object) return 0;
+    auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+    if (!meshComp || !meshComp->HasMesh()) return 0;
+    const auto mesh = meshComp->GetMesh();
+    if (!mesh || mesh->GetVertices().empty()) return 0;
+
+    const Engine::Mat4& world = object->GetTransform().GetWorldMatrix();
+    const auto toWorld = [&](const Engine::Vec3& p) {
+        return Engine::Vec3{
+            world.data[0] * p.x + world.data[4] * p.y +
+                world.data[8] * p.z + world.data[12],
+            world.data[1] * p.x + world.data[5] * p.y +
+                world.data[9] * p.z + world.data[13],
+            world.data[2] * p.x + world.data[6] * p.y +
+                world.data[10] * p.z + world.data[14]};
+    };
+    const Engine::Vec3 hit{pick.hit_x, pick.hit_y, pick.hit_z};
+
+    const auto toWorldDirection = [&](const Engine::Vec3& n) {
+        const Engine::Vec3 worldNormal{
+            world.data[0] * n.x + world.data[4] * n.y + world.data[8] * n.z,
+            world.data[1] * n.x + world.data[5] * n.y + world.data[9] * n.z,
+            world.data[2] * n.x + world.data[6] * n.y + world.data[10] * n.z};
+        const float lengthSq = Engine::Vec3::Dot(worldNormal, worldNormal);
+        if (lengthSq < 1e-8f) return Engine::Vec3{0.0f, 1.0f, 0.0f};
+        const float inv = 1.0f / std::sqrt(lengthSq);
+        return Engine::Vec3{worldNormal.x * inv, worldNormal.y * inv,
+                            worldNormal.z * inv};
+    };
+
+    Engine::Vec3 nearestVertex{};
+    Engine::Vec3 nearestVertexNormal{0.0f, 1.0f, 0.0f};
+    float vertexDistance = std::numeric_limits<float>::max();
+    for (const auto& vertex : mesh->GetVertices()) {
+        const Engine::Vec3 worldVertex = toWorld(vertex.position);
+        const Engine::Vec3 offset = worldVertex - hit;
+        const float distance = Engine::Vec3::Dot(offset, offset);
+        if (distance < vertexDistance) {
+            vertexDistance = distance;
+            nearestVertex = worldVertex;
+            nearestVertexNormal = toWorldDirection(vertex.normal);
+        }
+    }
+
+    Engine::Vec3 nearestEdgeA{};
+    Engine::Vec3 nearestEdgeB{};
+    Engine::Vec3 nearestEdgePoint{};
+    float edgeDistance = std::numeric_limits<float>::max();
+    const auto& indices = mesh->GetIndices();
+    const auto& vertices = mesh->GetVertices();
+    for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const uint32_t ids[3] = {indices[i], indices[i + 1], indices[i + 2]};
+        if (ids[0] >= vertices.size() || ids[1] >= vertices.size() ||
+            ids[2] >= vertices.size()) {
+            continue;
+        }
+        const Engine::Vec3 tri[3] = {toWorld(vertices[ids[0]].position),
+                                     toWorld(vertices[ids[1]].position),
+                                     toWorld(vertices[ids[2]].position)};
+        for (int e = 0; e < 3; ++e) {
+            const Engine::Vec3 a = tri[e];
+            const Engine::Vec3 b = tri[(e + 1) % 3];
+            const Engine::Vec3 ab = b - a;
+            const float lengthSq = Engine::Vec3::Dot(ab, ab);
+            if (lengthSq < 1e-8f) continue;
+            float t = Engine::Vec3::Dot(hit - a, ab) / lengthSq;
+            t = std::clamp(t, 0.0f, 1.0f);
+            const Engine::Vec3 point = a + ab * t;
+            const Engine::Vec3 offset = point - hit;
+            const float distance = Engine::Vec3::Dot(offset, offset);
+            if (distance < edgeDistance) {
+                edgeDistance = distance;
+                nearestEdgeA = a;
+                nearestEdgeB = b;
+                nearestEdgePoint = point;
+            }
+        }
+    }
+
+    out->entity_id = pick.entity_id;
+    out->hit_x = pick.hit_x;
+    out->hit_y = pick.hit_y;
+    out->hit_z = pick.hit_z;
+    out->normal_x = pick.normal_x;
+    out->normal_y = pick.normal_y;
+    out->normal_z = pick.normal_z;
+    out->vertex_x = nearestVertex.x;
+    out->vertex_y = nearestVertex.y;
+    out->vertex_z = nearestVertex.z;
+    out->edge_ax = nearestEdgeA.x;
+    out->edge_ay = nearestEdgeA.y;
+    out->edge_az = nearestEdgeA.z;
+    out->edge_bx = nearestEdgeB.x;
+    out->edge_by = nearestEdgeB.y;
+    out->edge_bz = nearestEdgeB.z;
+    out->face_x = nearestEdgePoint.x;
+    out->face_y = nearestEdgePoint.y;
+    out->face_z = nearestEdgePoint.z;
+    out->vertex_normal_x = nearestVertexNormal.x;
+    out->vertex_normal_y = nearestVertexNormal.y;
+    out->vertex_normal_z = nearestVertexNormal.z;
+    out->distance = pick.distance;
+    out->snap_kind = vertexDistance <= edgeDistance ? 1u : 2u;
+    out->valid = 1;
+    return 0;
+}
+
+bool EngineHost::BuildViewportPickRay(float x, float y,
+                                      Engine::Vec3* origin,
+                                      Engine::Vec3* direction) const {
+    if (!origin || !direction || !m_Application || !m_PresentationFbo)
+        return false;
     const float width = static_cast<float>(m_PresentationFbo->GetWidth());
     const float height = static_cast<float>(m_PresentationFbo->GetHeight());
     if (width <= 0.0f || height <= 0.0f) return false;
 
-    const float ndcX = 2.0f * x / width - 1.0f;
-    const float ndcY = 1.0f - 2.0f * y / height;
-    const float aspect = width / height;
+    // v1.34: in quad layout each pane has its own camera and its own NDC box.
+    // Every CPU ray (broadphase, pick detail, snap detail) must use the pane
+    // under the pointer, not the live view aspect, or an off-axis pane reports
+    // hits from the wrong camera.
+    float paneX = 0.0f;
+    float paneY = 0.0f;
+    float paneWidth = width;
+    float paneHeight = height;
+    float localX = x;
+    float localY = y;
+    const Engine::EditorCamera* camera =
+        m_Application->GetProduction3DCamera();
+    if (m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
+        const int32_t slot = PaneAtPoint(x, y, static_cast<int32_t>(width),
+                                         static_cast<int32_t>(height));
+        int32_t rectX = 0;
+        int32_t rectY = 0;
+        int32_t rectWidth = 0;
+        int32_t rectHeight = 0;
+        PaneRect(slot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                 static_cast<int32_t>(width), static_cast<int32_t>(height),
+                 &rectX, &rectY, &rectWidth, &rectHeight);
+        paneX = static_cast<float>(rectX);
+        paneY = static_cast<float>(rectY);
+        paneWidth = static_cast<float>(rectWidth);
+        paneHeight = static_cast<float>(rectHeight);
+        localX = x - paneX;
+        localY = y - paneY;
+        if (slot > 1) {
+            const size_t index = static_cast<size_t>(slot - 1);
+            if (m_ViewportSlotCameras[index])
+                camera = m_ViewportSlotCameras[index].get();
+        }
+    }
+    if (!camera || paneWidth <= 0.0f || paneHeight <= 0.0f) return false;
+
+    const float ndcX = 2.0f * localX / paneWidth - 1.0f;
+    const float ndcY = 1.0f - 2.0f * localY / paneHeight;
+    const float aspect = paneWidth / paneHeight;
     const Engine::Vec3 focus = camera->GetFocusPoint();
     const Engine::Vec3 forward = camera->GetForwardVector();
     const Engine::Vec3 right = camera->GetRightVector();
     const Engine::Vec3 up = camera->GetUpVector();
     const float distance = camera->GetDistance();
 
-    Engine::Vec3 origin(
+    Engine::Vec3 rayOrigin(
         focus.x - forward.x * distance,
         focus.y - forward.y * distance,
         focus.z - forward.z * distance);
-    Engine::Vec3 direction = forward;
+    Engine::Vec3 rayDirection = forward;
     if (camera->GetProjectionType() ==
         Engine::CameraProjectionType::Orthographic) {
         const float halfHeight = camera->GetOrthographicSize();
-        origin = Engine::Vec3(
-            origin.x + right.x * ndcX * halfHeight * aspect +
-                         up.x * ndcY * halfHeight,
-            origin.y + right.y * ndcX * halfHeight * aspect +
-                         up.y * ndcY * halfHeight,
-            origin.z + right.z * ndcX * halfHeight * aspect +
-                         up.z * ndcY * halfHeight);
+        rayOrigin = Engine::Vec3(
+            rayOrigin.x + right.x * ndcX * halfHeight * aspect +
+                             up.x * ndcY * halfHeight,
+            rayOrigin.y + right.y * ndcX * halfHeight * aspect +
+                             up.y * ndcY * halfHeight,
+            rayOrigin.z + right.z * ndcX * halfHeight * aspect +
+                             up.z * ndcY * halfHeight);
     } else {
         const float halfFov =
             camera->GetFieldOfView() * 3.14159265358979323846f / 360.0f;
         const float tanHalf = std::tan(halfFov);
-        direction = Engine::Vec3(
+        rayDirection = Engine::Vec3(
             forward.x + right.x * ndcX * tanHalf * aspect +
                         up.x * ndcY * tanHalf,
             forward.y + right.y * ndcX * tanHalf * aspect +
                         up.y * ndcY * tanHalf,
             forward.z + right.z * ndcX * tanHalf * aspect +
                         up.z * ndcY * tanHalf);
-        const float length = std::sqrt(direction.x * direction.x +
-                                       direction.y * direction.y +
-                                       direction.z * direction.z);
+        const float length = std::sqrt(rayDirection.x * rayDirection.x +
+                                       rayDirection.y * rayDirection.y +
+                                       rayDirection.z * rayDirection.z);
         if (length > 0.00001f) {
-            direction.x /= length;
-            direction.y /= length;
-            direction.z /= length;
+            rayDirection.x /= length;
+            rayDirection.y /= length;
+            rayDirection.z /= length;
         }
     }
+    *origin = rayOrigin;
+    *direction = rayDirection;
+    return true;
+}
+
+bool EngineHost::AnyMeshUnderPickRay(float x, float y) const {
+    if (!m_Application || !m_Session || !m_PresentationFbo) return false;
+    Engine::Scene* scene = PresentationScene();
+    if (!scene) return false;
+    Engine::Vec3 origin{};
+    Engine::Vec3 direction{};
+    if (!BuildViewportPickRay(x, y, &origin, &direction)) return false;
 
     for (Engine::GameObject* object : scene->GetAllEntities()) {
         if (!object || !object->IsActiveInHierarchy()) continue;
@@ -5287,6 +6331,10 @@ bool EngineHost::AnyMeshUnderPickRay(float x, float y) const {
 
 bool EngineHost::AnyMeshInPickRegion(const PickFrameRequest& request) const {
     if (!m_Session || !PresentationScene()) return false;
+    // v1.34: a region can span several panes with different cameras. The CPU
+    // projection can only prove absence for the live camera, so in quad layout
+    // stay conservative and let the per-pane Object-ID pass decide.
+    if (m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) return true;
     Engine::Scene* scene = PresentationScene();
     float viewProjection[16]{};
     if (!m_Session->GetEditorViewProjection(viewProjection)) {
@@ -5522,16 +6570,48 @@ void EngineHost::ServiceRegionPickRequestForFrame(
                     state.header.status = ENGINE_HOST_REGION_PICK_FAILED;
                     completionStatus = ViewportCompletionStatus::Failed;
                 } else {
+                    ViewportSelectionMask::Shape mask{};
+                    mask.kind = static_cast<ViewportSelectionMask::Kind>(
+                        request.maskKind);
+                    if (mask.kind == ViewportSelectionMask::Kind::Circle) {
+                        mask.centerX = request.circleX;
+                        mask.centerY = request.circleY;
+                        mask.radius = request.circleRadius;
+                    } else if (mask.kind == ViewportSelectionMask::Kind::Polygon) {
+                        mask.points = request.polygon.data();
+                        mask.pointCount = request.polygon.size() / 2;
+                    } else {
+                        mask.kind = ViewportSelectionMask::Kind::Box;
+                        mask.minX = static_cast<float>(left);
+                        mask.minY = static_cast<float>(top);
+                        mask.maxX = static_cast<float>(right);
+                        mask.maxY = static_cast<float>(bottom);
+                    }
+
+                    const int regionWidth = right - left;
+                    const int regionHeight = bottom - top;
                     std::vector<uint64_t> entities;
                     entities.reserve(pixels.size());
-                    for (int32_t objectId : pixels) {
-                        if (objectId <= 0) continue;
-                        Engine::GameObject* object =
-                            scene->FindByID(static_cast<uint32_t>(objectId));
-                        if (!object) continue;
-                        const uint64_t sceneEntityId = object->GetSceneEntityId();
-                        if (sceneEntityId == 0) continue;
-                        entities.push_back(sceneEntityId);
+                    for (int row = 0; row < regionHeight; ++row) {
+                        // glReadPixels returns bottom-up rows relative to the
+                        // readback origin, so row 0 is the *last* canonical scan
+                        // line of the region.
+                        const float py = static_cast<float>(
+                            top + (regionHeight - 1 - row)) + 0.5f;
+                        for (int col = 0; col < regionWidth; ++col) {
+                            const int32_t objectId =
+                                pixels[static_cast<size_t>(row) * regionWidth + col];
+                            if (objectId <= 0) continue;
+                            const float px = static_cast<float>(left + col) + 0.5f;
+                            if (!ViewportSelectionMask::Contains(mask, px, py))
+                                continue;
+                            Engine::GameObject* object =
+                                scene->FindByID(static_cast<uint32_t>(objectId));
+                            if (!object) continue;
+                            const uint64_t sceneEntityId = object->GetSceneEntityId();
+                            if (sceneEntityId == 0) continue;
+                            entities.push_back(sceneEntityId);
+                        }
                     }
                     std::sort(entities.begin(), entities.end());
                     entities.erase(
@@ -5612,6 +6692,11 @@ int32_t EngineHost::ExecutePendingEdit(PendingEdit& edit) {
         m_PickFrameRequest.ry0 = edit.ry0;
         m_PickFrameRequest.rx1 = edit.rx1;
         m_PickFrameRequest.ry1 = edit.ry1;
+        m_PickFrameRequest.maskKind = edit.maskKind;
+        m_PickFrameRequest.circleX = edit.circleX;
+        m_PickFrameRequest.circleY = edit.circleY;
+        m_PickFrameRequest.circleRadius = edit.circleRadius;
+        m_PickFrameRequest.polygon = edit.polygon;
         m_PickFrameRequest.requestId = static_cast<uint64_t>(edit.id);
         m_PickFrameRequest.frameId = edit.frameId;
         m_PickFrameRequest.viewportId = 1;
@@ -5782,15 +6867,90 @@ int32_t EngineHost::PollEngineLogs(uint64_t afterSequence,
                              "engine log ring is not initialized");
     }
 
-    static_assert(sizeof(Engine::EngineLogRecord) == sizeof(EngineLogRecordV1),
-                  "T-6-B: engine ring record must mirror EngineLogRecordV1");
-    static_assert(alignof(Engine::EngineLogRecord) == alignof(EngineLogRecordV1),
-                  "T-6-B: engine ring record alignment must match ABI");
+    // The ring stores the v1.31 record. The V1 export copies only the frozen
+    // 2392-byte prefix so old managed clients keep their exact layout.
+    static_assert(sizeof(EngineLogRecordV2) == sizeof(Engine::EngineLogRecord),
+                  "v1.31: engine ring record must mirror EngineLogRecordV2");
+    static_assert(alignof(EngineLogRecordV2) == alignof(Engine::EngineLogRecord),
+                  "v1.31: engine ring record alignment must match ABI");
 
+    std::array<Engine::EngineLogRecord, ENGINE_HOST_LOG_POLL_BATCH> staged{};
     Engine::LogRing::PollStats ringStats;
+    const size_t maxRecords = (std::min)(
+        static_cast<size_t>(ENGINE_HOST_LOG_POLL_BATCH),
+        static_cast<size_t>(capacity) / ENGINE_HOST_LOG_RECORD_BYTES);
+    const size_t count =
+        ring->Poll(afterSequence, staged.data(), maxRecords, ringStats);
+
+    auto* records = reinterpret_cast<EngineLogRecordV1*>(outBuffer);
+    for (size_t i = 0; i < count; ++i) {
+        std::memcpy(&records[i], &staged[i], sizeof(EngineLogRecordV1));
+    }
+
+    std::memset(stats, 0, sizeof(*stats));
+    stats->structSize = static_cast<uint32_t>(sizeof(EngineLogPollStatsV1));
+    stats->recordCount = static_cast<uint32_t>(count);
+    stats->nextSequence = ringStats.nextSequence;
+    stats->droppedTotal = ringStats.droppedTotal;
+    stats->oldestSequence = ringStats.oldestSequence;
+    stats->newestSequence = ringStats.newestSequence;
+
+    SetResult(result,
+              ENGINE_HOST_STATUS_SUCCESS,
+              ENGINE_HOST_STAGE_BOOTSTRAP,
+              0,
+              nullptr,
+              m_State.load());
+    return static_cast<int32_t>(count);
+}
+
+int32_t EngineHost::PollEngineLogsV2(uint64_t afterSequence,
+                                     uint8_t* outBuffer,
+                                     int32_t capacity,
+                                     EngineLogPollStatsV1* stats,
+                                     RuntimeResult* result) {
+    if (!result || !outBuffer || !stats) {
+        return RecordFailure(result,
+                             ENGINE_HOST_STATUS_INVALID_STATE,
+                             ENGINE_HOST_STAGE_BOOTSTRAP,
+                             "log poll v2 requires result, outBuffer and stats");
+    }
+    if (capacity < ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES) {
+        return RecordFailure(result,
+                             ENGINE_HOST_STATUS_INVALID_STATE,
+                             ENGINE_HOST_STAGE_BOOTSTRAP,
+                             "log poll v2 buffer capacity must be at least "
+                             "ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES (32 * 6520)");
+    }
+
+    const int32_t state = m_State.load();
+    if (m_ShutdownComplete.load() ||
+        state == ENGINE_HOST_STATE_DISPOSED ||
+        state == ENGINE_HOST_STATE_FAULTED) {
+        return RecordFailure(result,
+                             ENGINE_HOST_STATUS_INVALID_STATE,
+                             ENGINE_HOST_STAGE_SHUTDOWN,
+                             "engine log poll is stopped (host not running)");
+    }
+
+    std::shared_ptr<Engine::LogRing> ring = Engine::Log::GetLogRing();
+    if (!ring) {
+        return RecordFailure(result,
+                             ENGINE_HOST_STATUS_INVALID_STATE,
+                             ENGINE_HOST_STAGE_BOOTSTRAP,
+                             "engine log ring is not initialized");
+    }
+
+    static_assert(sizeof(EngineLogRecordV2) == sizeof(Engine::EngineLogRecord),
+                  "v1.31: engine ring record must mirror EngineLogRecordV2");
+    static_assert(alignof(EngineLogRecordV2) == alignof(Engine::EngineLogRecord),
+                  "v1.31: engine ring record alignment must match ABI");
+
     auto* records = reinterpret_cast<Engine::EngineLogRecord*>(outBuffer);
-    const size_t maxRecords =
-        static_cast<size_t>(capacity) / ENGINE_HOST_LOG_RECORD_BYTES;
+    const size_t maxRecords = (std::min)(
+        static_cast<size_t>(ENGINE_HOST_LOG_POLL_BATCH),
+        static_cast<size_t>(capacity) / ENGINE_HOST_LOG_RECORD_V2_BYTES);
+    Engine::LogRing::PollStats ringStats;
     const size_t count =
         ring->Poll(afterSequence, records, maxRecords, ringStats);
 

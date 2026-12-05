@@ -125,6 +125,16 @@ TEST(EngineHostAbiTest, LogRecordLayoutIsFrozen) {
     EXPECT_EQ(ENGINE_HOST_LOG_FLAG_CATEGORY_TRUNCATED, 0x01u);
     EXPECT_EQ(ENGINE_HOST_LOG_FLAG_SOURCE_TRUNCATED, 0x02u);
     EXPECT_EQ(ENGINE_HOST_LOG_FLAG_MESSAGE_TRUNCATED, 0x04u);
+    EXPECT_EQ(sizeof(EngineLogRecordV2), 6520u);
+    EXPECT_EQ(alignof(EngineLogRecordV2), 8u);
+    EXPECT_EQ(offsetof(EngineLogRecordV2, frameId), 2392u);
+    EXPECT_EQ(offsetof(EngineLogRecordV2, threadId), 2400u);
+    EXPECT_EQ(offsetof(EngineLogRecordV2, contextId), 2408u);
+    EXPECT_EQ(offsetof(EngineLogRecordV2, stackLength), 2416u);
+    EXPECT_EQ(offsetof(EngineLogRecordV2, reserved), 2420u);
+    EXPECT_EQ(offsetof(EngineLogRecordV2, stack), 2424u);
+    EXPECT_EQ(ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES, 208640u);
+    EXPECT_EQ(ENGINE_HOST_LOG_FLAG_STACK_TRUNCATED, 0x08u);
 }
 
 TEST(EngineHostAbiTest, LogPollStatsLayoutIsFrozen) {
@@ -138,11 +148,23 @@ TEST(EngineHostAbiTest, LogPollStatsLayoutIsFrozen) {
     EXPECT_EQ(offsetof(EngineLogPollStatsV1, newestSequence), 32u);
 }
 
+TEST(EngineHostAbiTest, V133SharedTextureAndMaskConstantsAreFrozen) {
+    EXPECT_EQ(sizeof(PresentationSharedTextureV1), 64u);
+    EXPECT_EQ(alignof(PresentationSharedTextureV1), 1u);
+    EXPECT_EQ(offsetof(PresentationSharedTextureV1, handle), 16u);
+    EXPECT_EQ(offsetof(PresentationSharedTextureV1, frame_id), 40u);
+    EXPECT_EQ(offsetof(PresentationSharedTextureV1, status), 48u);
+    EXPECT_EQ(ENGINE_HOST_PICK_ARG_CIRCLE, 2);
+    EXPECT_EQ(ENGINE_HOST_PICK_ARG_POLYGON, 3);
+    EXPECT_EQ(ENGINE_HOST_PICK_MAX_POLYGON_POINTS, 256);
+    EXPECT_EQ(ENGINE_HOST_VIEWPORT_SLOT_COUNT, 4);
+}
+
 TEST(EngineHostAbiTest, T6BIncrementKeepsFrozenSurfaces) {
     // T-6-B 只做 additive：EV_COUNT / RuntimeResult 不变�?
     EXPECT_EQ(EV_COUNT, 14);
     EXPECT_EQ(sizeof(RuntimeResult), 76u);
-    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 29));
+    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 34));
 }
 
 TEST(EngineHostAbiTest, SkeletonLifecycle) {
@@ -723,6 +745,56 @@ TEST(EngineHostAbiTest, LogPollValidationAndBootstrapSmoke) {
 // ================================================================
 // T-6-B B3：EngineHost poll / bootstrap / 生命周期
 // ================================================================
+
+TEST(EngineHostAbiTest, LogPollV2ValidationAndCursor) {
+    std::vector<uint8_t> buffer(ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES, 0);
+    EngineLogPollStatsV1 stats = {};
+    RuntimeResult result = {};
+    EXPECT_EQ(EngineHost_PollEngineLogsV2(nullptr, 0, buffer.data(),
+                                          static_cast<int32_t>(buffer.size()),
+                                          &stats, &result), -1);
+    EXPECT_EQ(result.status, ENGINE_HOST_STATUS_INVALID_STATE);
+
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+    result = {};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+
+    EXPECT_EQ(EngineHost_PollEngineLogsV2(host, 0, buffer.data(),
+                                          ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES - 1,
+                                          &stats, &result), -1);
+    EXPECT_EQ(EngineHost_PollEngineLogsV2(host, 0, nullptr,
+                                          static_cast<int32_t>(buffer.size()),
+                                          &stats, &result), -1);
+    EXPECT_EQ(EngineHost_PollEngineLogsV2(host, 0, buffer.data(),
+                                          static_cast<int32_t>(buffer.size()),
+                                          nullptr, &result), -1);
+
+    // Startup may have queued more than one 32-record batch, so drain until
+    // the batch is no longer full before asserting the empty-cursor behavior.
+    uint64_t cursor = 0;
+    int32_t count = 0;
+    for (int32_t batch = 0; batch < 128; ++batch) {
+        result = {};
+        count = EngineHost_PollEngineLogsV2(
+            host, cursor, buffer.data(), static_cast<int32_t>(buffer.size()),
+            &stats, &result);
+        ASSERT_GE(count, 0);
+        EXPECT_LE(count, 32);
+        EXPECT_EQ(result.status, ENGINE_HOST_STATUS_SUCCESS);
+        EXPECT_EQ(stats.structSize, sizeof(EngineLogPollStatsV1));
+        EXPECT_EQ(stats.recordCount, static_cast<uint32_t>(count));
+        cursor = stats.nextSequence;
+        if (count < 32) break;
+    }
+    const uint64_t newest = cursor;
+    EXPECT_EQ(EngineHost_PollEngineLogsV2(
+        host, newest, buffer.data(), static_cast<int32_t>(buffer.size()),
+        &stats, &result), 0);
+    EXPECT_EQ(stats.nextSequence, newest);
+
+    EngineHost_Destroy(host);
+}
 
 TEST(EngineHostAbiTest, B3CursorAndBatch) {
     RuntimeResult result = {};
@@ -2437,7 +2509,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         // v1.8（M1-F）追加测试专用故障注入钩子；
         // v1.9（T-6-B）追�?EngineHost_PollEngineLogs 与自然对齐日�?POD�?
         // 均不新增 op、不改既有结构体与取值。始�?append-only�?
-        EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 29));
+        EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 34));
         EXPECT_EQ(ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 28);
         EXPECT_EQ(ENGINE_HOST_OP_PICK, 29);
         EXPECT_EQ(ENGINE_HOST_OP_SET_VIEWPORT_SIZE, 30);
@@ -2476,8 +2548,11 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         EXPECT_EQ(ENGINE_HOST_OP_GET_GAME_VIEW_FRAME, 87);
         EXPECT_EQ(ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA, 88);
         EXPECT_EQ(ENGINE_HOST_OP_GET_TRANSPORT_STATE, 89);
-        EXPECT_EQ(ENGINE_HOST_OP_COUNT, ENGINE_HOST_OP_GET_TRANSPORT_STATE + 1);
-        EXPECT_EQ(ENGINE_HOST_OP_COUNT, 90);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_PRESENTATION_SURFACE, 90);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE, 91);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE, 92);
+        EXPECT_EQ(ENGINE_HOST_OP_COUNT, ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE + 1);
+        EXPECT_EQ(ENGINE_HOST_OP_COUNT, 93);
         // 既有 status 取值不变，新值是追加
         EXPECT_EQ(ENGINE_HOST_STATUS_EDIT_ACCEPTED, 10);
         EXPECT_EQ(ENGINE_HOST_STATUS_NO_NEW_FRAME, 11);
@@ -2488,8 +2563,8 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         EXPECT_EQ(ENGINE_HOST_FRAME_PACKET_HEADER_BYTES, 16);
         EXPECT_EQ(ENGINE_HOST_PRESENTATION_WIDTH, 800);
         EXPECT_EQ(ENGINE_HOST_PRESENTATION_HEIGHT, 600);
-        EXPECT_EQ(ENGINE_HOST_PRESENTATION_MAX_WIDTH, 1920);
-        EXPECT_EQ(ENGINE_HOST_PRESENTATION_MAX_HEIGHT, 1080);
+        EXPECT_EQ(ENGINE_HOST_PRESENTATION_MAX_WIDTH, 3840);
+        EXPECT_EQ(ENGINE_HOST_PRESENTATION_MAX_HEIGHT, 2160);
         EXPECT_EQ(ENGINE_HOST_FRAME_PACKET_MAX_BYTES,
                   16 + ENGINE_HOST_PRESENTATION_MAX_WIDTH * ENGINE_HOST_PRESENTATION_MAX_HEIGHT * 4);
         // `..._BYTES` �?v1.5 起是**最大容�?*的别名�?

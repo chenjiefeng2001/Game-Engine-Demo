@@ -1365,6 +1365,42 @@ EDITOR_BRIDGE_API int32_t EngineHost_SetEditorCameraState(
     if (!h || !state) return -1;
     return H(h)->SetEditorCameraState(*state);
 }
+
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportCameraState(
+    EngineHostHandle h, uint32_t viewport_id, EditorCameraState* out) {
+    if (!h || !out) return -1;
+    return H(h)->GetViewportCameraState(viewport_id, out);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_SetViewportCameraState(
+    EngineHostHandle h, uint32_t viewport_id, const EditorCameraState* state) {
+    if (!h || !state) return -1;
+    return H(h)->SetViewportCameraState(viewport_id, *state);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_SetViewportLayout(
+    EngineHostHandle h, int32_t layout, int32_t active_slot) {
+    if (!h) return -1;
+    return H(h)->SetViewportLayout(layout, active_slot);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportLayout(
+    EngineHostHandle h, int32_t* out_layout, int32_t* out_active_slot) {
+    if (!h || !out_layout || !out_active_slot) return -1;
+    return H(h)->GetViewportLayout(out_layout, out_active_slot);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportPickDetail(
+    EngineHostHandle h, float x, float y, ViewportPickDetailV1* out) {
+    if (!h || !out) return -1;
+    return H(h)->GetViewportPickDetail(x, y, out);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportSnapDetail(
+    EngineHostHandle h, float x, float y, ViewportSnapDetailV1* out) {
+    if (!h || !out) return -1;
+    return H(h)->GetViewportSnapDetail(x, y, out);
+}
 EDITOR_BRIDGE_API int32_t EngineHost_SetEventCallback(
     EngineHostHandle h, EngineHostEventCallback callback, void* userData) {
     if (!h) return -1;
@@ -1602,5 +1638,38 @@ EDITOR_BRIDGE_API int32_t EngineHost_PollEngineLogs(
     return RuntimeGuard(H(h), result, ENGINE_HOST_STAGE_BOOTSTRAP, [&]() {
         return H(h)->PollEngineLogs(afterSequence, outBuffer, capacity, stats,
                                     result);
+    });
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_PollEngineLogsV2(
+    EngineHostHandle h,
+    uint64_t afterSequence,
+    uint8_t* outBuffer,
+    int32_t capacity,
+    EngineLogPollStatsV1* stats,
+    RuntimeResult* result) {
+    if (!result) return -1;
+    if (!h || !IsLiveHost(h)) {
+        return RuntimeFailure(result,
+                              ENGINE_HOST_STATUS_INVALID_STATE,
+                              ENGINE_HOST_STAGE_BOOTSTRAP,
+                              "host handle is null or already destroyed");
+    }
+    if (!outBuffer || !stats) {
+        return RuntimeFailure(result,
+                              ENGINE_HOST_STATUS_INVALID_STATE,
+                              ENGINE_HOST_STAGE_BOOTSTRAP,
+                              "log poll v2 requires outBuffer and stats");
+    }
+    if (capacity < ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES) {
+        return RuntimeFailure(result,
+                              ENGINE_HOST_STATUS_INVALID_STATE,
+                              ENGINE_HOST_STAGE_BOOTSTRAP,
+                              "log poll v2 buffer capacity must be at least "
+                              "ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES (32 * 6520)");
+    }
+    return RuntimeGuard(H(h), result, ENGINE_HOST_STAGE_BOOTSTRAP, [&]() {
+        return H(h)->PollEngineLogsV2(afterSequence, outBuffer, capacity, stats,
+                                      result);
     });
 }
