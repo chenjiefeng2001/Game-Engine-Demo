@@ -1,10 +1,14 @@
 using Nova.Editor.Services;
+using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
 using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Viewport;
 using Avalonia.Threading;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
 
 namespace Nova.Editor.Views.ViewModels;
 
@@ -13,21 +17,57 @@ namespace Nova.Editor.Views.ViewModels;
 /// toggles, camera FOV and telemetry. Everything is capability-gated — the
 /// view binds to this and never sends an op the ABI does not have.
 /// </summary>
-public sealed class SceneViewportViewModel : ObservableObject
+public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 {
     private readonly EditorWorkspace _workspace;
+    private readonly EventHandler _onSceneProjectionChanged;
     private SceneViewportTool _tool = SceneViewportTool.Select;
     private SceneViewportSpace _space = SceneViewportSpace.World;
+    private SceneViewportPivotMode _pivotMode = SceneViewportPivotMode.Median;
+    private ViewportCameraBookmark? _selectedCameraBookmark;
+    private Vector3? _surfaceNormal;
+    private Vector3? _vertexNormal;
+    private SceneViewportNormalSource _normalSource = SceneViewportNormalSource.Face;
+    private SceneViewportSelectionShape _selectionShape =
+        SceneViewportSelectionShape.Box;
+    private bool _selectThrough;
+    private Vector3? _surfacePoint;
+    private double _cursorX;
+    private double _cursorY;
+    private double _cursorZ;
+    private bool _localView;
+    private bool _quadView;
+    private int _activeViewportSlot = 1;
+    private bool _quadViewSeeded;
+    private bool _cameraViewActive;
+    private double _cameraViewAspect = 16d / 9d;
+    private ViewportCameraSnapshot? _cameraBeforeView;
+    private bool _measureActive;
+    private Vector3? _measureStart;
+    private Vector3? _measureEnd;
     private bool _snapEnabled;
     private float _snapStep = 0.25f;
+    private SceneViewportSnapMode _snapMode = SceneViewportSnapMode.Absolute;
+    private float _rotationSnapDegrees = 15f;
+    private float _scaleSnapStep = 0.1f;
     private bool _gridVisible = true;
-    private int _overlayMask = 1;
+    private SceneViewportGridPlane _gridPlane = SceneViewportGridPlane.XZ;
+    // Origin + camera frustums + light icons are on by default so the editor
+    // scene is readable without hunting through Show Flags first.
+    private int _overlayMask = 1 | 8 | 16;
     private float _fieldOfView = 60f;
     private bool _orthographic;
+    private bool _autoPerspective;
+    private bool _cameraSyncInitialized;
+    private readonly ViewportCameraTransition _cameraTransition = new();
+    private bool _smoothView;
     private float _cameraYaw;
     private float _cameraPitch;
+    private float _cameraRoll;
     private float _cameraDistance = 10f;
     private float _orthographicSize = 5f;
+    private float _nearPlane = 0.1f;
+    private float _farPlane = 1000f;
     private float _flySpeed = 1f;
     private string _renderMode = "Shaded";
     private double _widthDip;
@@ -36,20 +76,28 @@ public sealed class SceneViewportViewModel : ObservableObject
     private string _drawCallsText = "—";
     private string _deltaText = string.Empty;
     private bool _showPictureInPicture;
+    private bool _gameDebugMenuOpen;
     private readonly DispatcherTimer _runtimePump;
     private long _lastRuntimePumpTimestamp;
+    private string? _playError;
+    private bool _disposed;
 
     public SceneViewportViewModel(EditorWorkspace workspace)
     {
         _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
-        _workspace.SceneProjectionChanged += (_, _) =>
+        _onSceneProjectionChanged = (_, _) =>
         {
             Raise(nameof(SupportsSceneSelectionMapping));
             Raise(nameof(IsLive));
             Raise(nameof(CanShowPictureInPicture));
-            if (!IsLive && _showPictureInPicture)
+            Raise(nameof(CanOpenGameDebugMenu));
+            if (!IsLive)
+            {
                 ShowPictureInPicture = false;
+                CloseGameDebugMenu();
+            }
         };
+        _workspace.SceneProjectionChanged += _onSceneProjectionChanged;
         Layout = SceneViewportOverlayLayout.Compute(0d, Capabilities);
         _runtimePump = new DispatcherTimer(
             TimeSpan.FromMilliseconds(16),
@@ -77,6 +125,9 @@ public sealed class SceneViewportViewModel : ObservableObject
                 return;
             _workspace.ViewportFrameSource?.SetGameView(enabled, 480, 270);
             Raise(nameof(CanShowPictureInPicture));
+            Raise(nameof(CanOpenGameDebugMenu));
+            if (!enabled)
+                CloseGameDebugMenu();
         }
     }
 
@@ -104,12 +155,88 @@ public sealed class SceneViewportViewModel : ObservableObject
 
     public bool CanStep => IsLive && Capabilities.SupportsTransport && IsPaused;
 
-    public string TransportError => _workspace.ViewportFrameSource?.TransportError ?? string.Empty;
+    public bool CanResume => IsLive && Capabilities.SupportsTransport && IsPaused;
 
-    public void Play()
+    public bool CanStop =>
+        IsLive && Capabilities.SupportsTransport &&
+        TransportState is TransportState.Playing or TransportState.Paused;
+
+    /// <summary>
+    /// The game debug menu is a runtime surface: it is available while the
+    /// runtime is active or the Game View picture-in-picture is showing.
+    /// </summary>
+    public bool CanOpenGameDebugMenu =>
+        IsLive && (ShowPictureInPicture || IsPlaying || IsPaused);
+
+    /// <summary>Whether the runtime debug flyout is open.</summary>
+    public bool GameDebugMenuOpen
     {
-        _workspace.ViewportFrameSource?.Play();
+        get => _gameDebugMenuOpen;
+        set
+        {
+            var open = value && CanOpenGameDebugMenu;
+            Set(ref _gameDebugMenuOpen, open);
+        }
+    }
+
+    public string TransportLabel => TransportState switch
+    {
+        TransportState.Playing => NovaStrings.Get("transport.playing"),
+        TransportState.Paused => NovaStrings.Get("transport.paused"),
+        TransportState.Starting => NovaStrings.Get("transport.starting"),
+        TransportState.Pausing => NovaStrings.Get("transport.pausing"),
+        TransportState.Stopping => NovaStrings.Get("transport.stopping"),
+        _ => NovaStrings.Get("transport.stopped"),
+    };
+
+    public void ToggleGameDebugMenu()
+        => GameDebugMenuOpen = !GameDebugMenuOpen;
+
+    public void CloseGameDebugMenu()
+        => GameDebugMenuOpen = false;
+
+    public string TransportError => _playError ?? _workspace.ViewportFrameSource?.TransportError ?? string.Empty;
+
+    public bool Play()
+    {
+        if (_workspace.ViewportFrameSource is not { } source)
+            return false;
+        if (source.TransportState != TransportState.Paused)
+        {
+            if (_workspace.SceneProjection is not { } projection)
+            {
+                _playError = NovaStrings.Format("transport.play.projection-failed",
+                    NovaStrings.Get("transport.play.projection-unavailable"));
+                _workspace.ReportError("transport.play", _playError);
+                RaiseTransport();
+                return false;
+            }
+
+            if (!projection.TrySynchronize(delta => source.TryPump(delta), 120, out var projectionError))
+            {
+                _playError = NovaStrings.Format("transport.play.projection-failed",
+                    projectionError ?? NovaStrings.Get("transport.play.projection-unknown"));
+                _workspace.ReportError("transport.play", _playError);
+                RaiseTransport();
+                return false;
+            }
+        }
+
+        _playError = null;
+        if (!source.Play())
+        {
+            var diagnostic = source.TransportError
+                ?? NovaStrings.Get("transport.play.native-rejected");
+            _playError = NovaStrings.Format("transport.play.failed", diagnostic);
+            _workspace.ReportError("transport.play", _playError);
+            RaiseTransport();
+            return false;
+        }
+
+        if (_workspace.LastErrorCode is "transport.play" or "scene.projection")
+            _workspace.ClearError();
         RaiseTransport();
+        return true;
     }
 
     public void Pause()
@@ -147,7 +274,13 @@ public sealed class SceneViewportViewModel : ObservableObject
         Raise(nameof(CanPlay));
         Raise(nameof(CanPause));
         Raise(nameof(CanStep));
+        Raise(nameof(CanResume));
+        Raise(nameof(CanStop));
+        Raise(nameof(CanOpenGameDebugMenu));
+        Raise(nameof(TransportLabel));
         Raise(nameof(TransportError));
+        if (!CanOpenGameDebugMenu)
+            CloseGameDebugMenu();
         TransportChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -155,9 +288,18 @@ public sealed class SceneViewportViewModel : ObservableObject
     /// Runtime pumping is owned by the shell, not by Scene-panel visibility.
     /// The panel only presents the frames produced here.
     /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _runtimePump.Stop();
+        _workspace.SceneProjectionChanged -= _onSceneProjectionChanged;
+    }
+
     private void PumpRuntime()
     {
-        if (!IsPlaying)
+        if (_disposed || !IsPlaying)
         {
             _runtimePump.Stop();
             return;
@@ -183,6 +325,7 @@ public sealed class SceneViewportViewModel : ObservableObject
             Raise(nameof(IsMoveTool));
             Raise(nameof(IsRotateTool));
             Raise(nameof(IsScaleTool));
+            PushGizmoState();
         }
     }
 
@@ -205,20 +348,276 @@ public sealed class SceneViewportViewModel : ObservableObject
             Raise(nameof(SpaceIcon));
             Raise(nameof(IsWorldSpace));
             Raise(nameof(IsLocalSpace));
+            Raise(nameof(IsViewSpace));
+            Raise(nameof(IsGimbalSpace));
+            Raise(nameof(IsNormalSpace));
+            Raise(nameof(IsNonWorldSpace));
+            PushGizmoState();
         }
     }
 
-    public string SpaceLabel => Space == SceneViewportSpace.World
-        ? NovaStrings.Get("viewport.space.world")
-        : NovaStrings.Get("viewport.space.local");
+    public string SpaceLabel => Space switch
+    {
+        SceneViewportSpace.Local => NovaStrings.Get("viewport.space.local"),
+        SceneViewportSpace.View => NovaStrings.Get("viewport.space.view"),
+        SceneViewportSpace.Gimbal => NovaStrings.Get("viewport.space.gimbal"),
+        SceneViewportSpace.Normal => NovaStrings.Get("viewport.space.normal"),
+        _ => NovaStrings.Get("viewport.space.world"),
+    };
 
-    public NovaIconKind SpaceIcon => Space == SceneViewportSpace.World
-        ? NovaIconKind.World
-        : NovaIconKind.Local;
+    public NovaIconKind SpaceIcon => Space switch
+    {
+        SceneViewportSpace.Local => NovaIconKind.Local,
+        SceneViewportSpace.View => NovaIconKind.Eye,
+        SceneViewportSpace.Gimbal => NovaIconKind.Gizmo,
+        SceneViewportSpace.Normal => NovaIconKind.Layers,
+        _ => NovaIconKind.World,
+    };
 
     public bool IsWorldSpace => Space == SceneViewportSpace.World;
 
     public bool IsLocalSpace => Space == SceneViewportSpace.Local;
+
+    public bool IsViewSpace => Space == SceneViewportSpace.View;
+
+    public bool IsGimbalSpace => Space == SceneViewportSpace.Gimbal;
+
+    public bool IsNormalSpace => Space == SceneViewportSpace.Normal;
+
+    public bool IsNonWorldSpace => Space != SceneViewportSpace.World;
+
+    /// <summary>Latest CPU pick surface normal; null when no mesh was hit.</summary>
+    public Vector3? SurfaceNormal => _surfaceNormal;
+
+    /// <summary>Latest CPU pick hit point, used by Surface snapping.</summary>
+    public Vector3? SurfacePoint => _surfacePoint;
+
+    /// <summary>Nearest vertex normal from the v1.32 snap detail.</summary>
+    public Vector3? VertexNormal => _vertexNormal;
+
+    /// <summary>Face (triangle) or Vertex normal source for Normal orientation.</summary>
+    public SceneViewportNormalSource NormalSource
+    {
+        get => _normalSource;
+        set
+        {
+            if (!Set(ref _normalSource, value))
+                return;
+            Raise(nameof(NormalSource));
+            if (Space == SceneViewportSpace.Normal)
+                PushGizmoState();
+        }
+    }
+
+    public IReadOnlyList<SceneViewportNormalSource> NormalSources { get; } =
+    [
+        SceneViewportNormalSource.Face,
+        SceneViewportNormalSource.Vertex,
+    ];
+
+    /// <summary>Marquee shape: Box (native region pick), Lasso or Circle.</summary>
+    public SceneViewportSelectionShape SelectionShape
+    {
+        get => _selectionShape;
+        set => Set(ref _selectionShape, value);
+    }
+
+    public IReadOnlyList<SceneViewportSelectionShape> SelectionShapes { get; } =
+    [
+        SceneViewportSelectionShape.Box,
+        SceneViewportSelectionShape.Lasso,
+        SceneViewportSelectionShape.Circle,
+    ];
+
+    /// <summary>
+    /// When true, marquee selection uses projected scene positions and ignores
+    /// depth occlusion (Blender-style through selection).
+    /// </summary>
+    public bool SelectThrough
+    {
+        get => _selectThrough;
+        set => Set(ref _selectThrough, value);
+    }
+
+    /// <summary>The normal used by Normal orientation for the current source.</summary>
+    public Vector3? NormalOrientationNormal =>
+        _normalSource == SceneViewportNormalSource.Vertex
+            ? _vertexNormal ?? _surfaceNormal
+            : _surfaceNormal;
+
+    public void SetSurfaceNormal(Vector3? normal)
+        => SetSurfaceHit(_surfacePoint, normal);
+
+    public void SetVertexNormal(Vector3? normal)
+    {
+        Vector3? sanitized = normal is { } value &&
+                        float.IsFinite(value.X) && float.IsFinite(value.Y) &&
+                        float.IsFinite(value.Z) && value.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(value)
+            : null;
+        if (sanitized == _vertexNormal)
+            return;
+        _vertexNormal = sanitized;
+        Raise(nameof(VertexNormal));
+        Raise(nameof(NormalOrientationNormal));
+        if (Space == SceneViewportSpace.Normal)
+            PushGizmoState();
+    }
+
+    public void SetSurfaceHit(Vector3? point, Vector3? normal)
+    {
+        _surfaceNormal = normal is { } value &&
+                         float.IsFinite(value.X) && float.IsFinite(value.Y) &&
+                         float.IsFinite(value.Z) && value.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(value)
+            : null;
+        _surfacePoint = point is { } hit &&
+                        float.IsFinite(hit.X) && float.IsFinite(hit.Y) &&
+                        float.IsFinite(hit.Z)
+            ? hit
+            : null;
+        Raise(nameof(SurfaceNormal));
+        Raise(nameof(SurfacePoint));
+        Raise(nameof(NormalOrientationNormal));
+        if (Space == SceneViewportSpace.Normal)
+            PushGizmoState();
+    }
+
+    public SceneViewportPivotMode PivotMode
+    {
+        get => _pivotMode;
+        set
+        {
+            if (!Set(ref _pivotMode, value))
+                return;
+            Raise(nameof(PivotLabel));
+            PushGizmoState();
+        }
+    }
+
+    public IReadOnlyList<SceneViewportPivotMode> PivotModes { get; } =
+    [
+        SceneViewportPivotMode.Median,
+        SceneViewportPivotMode.Active,
+        SceneViewportPivotMode.Individual,
+        SceneViewportPivotMode.Cursor,
+    ];
+
+    public string PivotLabel => PivotMode switch
+    {
+        SceneViewportPivotMode.Active => NovaStrings.Get("viewport.pivot.active"),
+        SceneViewportPivotMode.Individual =>
+            NovaStrings.Get("viewport.pivot.individual"),
+        SceneViewportPivotMode.Cursor => NovaStrings.Get("viewport.pivot.cursor"),
+        _ => NovaStrings.Get("viewport.pivot.median"),
+    };
+
+    public double CursorX
+    {
+        get => _cursorX;
+        set => SetCursorCoordinate(ref _cursorX, value, nameof(CursorX));
+    }
+
+    public double CursorY
+    {
+        get => _cursorY;
+        set => SetCursorCoordinate(ref _cursorY, value, nameof(CursorY));
+    }
+
+    public double CursorZ
+    {
+        get => _cursorZ;
+        set => SetCursorCoordinate(ref _cursorZ, value, nameof(CursorZ));
+    }
+
+    public Vector3 CursorPosition =>
+        new((float)_cursorX, (float)_cursorY, (float)_cursorZ);
+
+    public void ResetCursor()
+    {
+        _cursorX = 0d;
+        _cursorY = 0d;
+        _cursorZ = 0d;
+        Raise(nameof(CursorX));
+        Raise(nameof(CursorY));
+        Raise(nameof(CursorZ));
+        Raise(nameof(CursorPosition));
+        PushGizmoState();
+    }
+
+    /// <summary>
+    /// Transient Local View: only the selected subtrees render. Implemented as
+    /// a projection-only visibility override, so the document, undo history and
+    /// saved scene are untouched. Exiting restores every entity.
+    /// </summary>
+    public bool LocalView
+    {
+        get => _localView;
+        set
+        {
+            if (value == _localView)
+                return;
+            if (value)
+                EnterLocalView();
+            else
+                ExitLocalView();
+        }
+    }
+
+    public string LocalViewLabel => NovaStrings.Get("viewport.local-view.toggle");
+
+    public void ToggleLocalView() => LocalView = !LocalView;
+
+    private void EnterLocalView()
+    {
+        if (_workspace.SceneProjection is not { } projection)
+        {
+            SetDelta(NovaStrings.Get("viewport.local-view.unavailable"));
+            Raise(nameof(LocalView));
+            return;
+        }
+
+        var selected = _workspace.Selection.SelectedIds
+            .Select(_workspace.Document.Find)
+            .Where(node => node is not null)
+            .Select(node => node!)
+            .ToArray();
+        if (selected.Length == 0)
+        {
+            SetDelta(NovaStrings.Get("viewport.local-view.requires-selection"));
+            Raise(nameof(LocalView));
+            return;
+        }
+
+        var visible = SceneViewportGizmoPolicy.LocalViewVisibleSet(selected);
+        projection.SetIsolation(visible);
+        _localView = true;
+        Raise(nameof(LocalView));
+        SetDelta(NovaStrings.Format("viewport.local-view.active", visible.Count));
+    }
+
+    private void ExitLocalView()
+    {
+        _workspace.SceneProjection?.SetIsolation(null);
+        _localView = false;
+        Raise(nameof(LocalView));
+        SetDelta(NovaStrings.Get("viewport.local-view.exit"));
+    }
+
+    private void SetCursorCoordinate(
+        ref double field, double value, string propertyName)
+    {
+        if (!double.IsFinite(value))
+            return;
+        var clamped = Math.Clamp(value, -100000d, 100000d);
+        if (Math.Abs(field - clamped) < 1e-9)
+            return;
+        field = clamped;
+        Raise(propertyName);
+        Raise(nameof(CursorPosition));
+        if (PivotMode == SceneViewportPivotMode.Cursor)
+            PushGizmoState();
+    }
 
     public bool IsSelectTool => Tool == SceneViewportTool.Select;
 
@@ -250,6 +649,51 @@ public sealed class SceneViewportViewModel : ObservableObject
         }
     }
 
+    public SceneViewportSnapMode SnapMode
+    {
+        get => _snapMode;
+        set
+        {
+            if (!Set(ref _snapMode, value))
+                return;
+            Raise(nameof(SnapModeLabel));
+        }
+    }
+
+    public IReadOnlyList<SceneViewportSnapMode> SnapModes { get; } =
+    [
+        SceneViewportSnapMode.Absolute,
+        SceneViewportSnapMode.Incremental,
+        SceneViewportSnapMode.Surface,
+        SceneViewportSnapMode.Vertex,
+        SceneViewportSnapMode.Edge,
+    ];
+
+    public string SnapModeLabel => SnapMode switch
+    {
+        SceneViewportSnapMode.Incremental =>
+            NovaStrings.Get("viewport.snap.mode.incremental"),
+        SceneViewportSnapMode.Surface =>
+            NovaStrings.Get("viewport.snap.mode.surface"),
+        SceneViewportSnapMode.Vertex =>
+            NovaStrings.Get("viewport.snap.mode.vertex"),
+        SceneViewportSnapMode.Edge =>
+            NovaStrings.Get("viewport.snap.mode.edge"),
+        _ => NovaStrings.Get("viewport.snap.mode.absolute"),
+    };
+
+    public float RotationSnapDegrees
+    {
+        get => _rotationSnapDegrees;
+        set => Set(ref _rotationSnapDegrees, Math.Clamp(value, 1f, 90f));
+    }
+
+    public float ScaleSnapStep
+    {
+        get => _scaleSnapStep;
+        set => Set(ref _scaleSnapStep, Math.Clamp(value, 0.01f, 2f));
+    }
+
     public string SnapLabel => NovaStrings.Format("viewport.snap.step", SnapStep);
 
     public string MoveToolTip => ToolTipFor("viewport.tool.move.tip");
@@ -274,9 +718,32 @@ public sealed class SceneViewportViewModel : ObservableObject
         {
             if (!Set(ref _gridVisible, value))
                 return;
-            _workspace.ViewportFrameSource?.SetGrid(value, 1f, 0.5f);
+            _workspace.ViewportFrameSource?.SetGrid(
+                value, 1f, 0.5f, (int)_gridPlane);
         }
     }
+
+    public SceneViewportGridPlane GridPlane
+    {
+        get => _gridPlane;
+        set
+        {
+            if (!Set(ref _gridPlane, value))
+                return;
+            if (_gridVisible)
+            {
+                _workspace.ViewportFrameSource?.SetGrid(
+                    true, 1f, 0.5f, (int)value);
+            }
+        }
+    }
+
+    public IReadOnlyList<SceneViewportGridPlane> GridPlanes { get; } =
+    [
+        SceneViewportGridPlane.XZ,
+        SceneViewportGridPlane.XY,
+        SceneViewportGridPlane.YZ,
+    ];
 
     public int OverlayMask
     {
@@ -307,6 +774,42 @@ public sealed class SceneViewportViewModel : ObservableObject
         set => OverlayMask = value ? _overlayMask | 4 : _overlayMask & ~4;
     }
 
+    public bool ShowCameraFrustumOverlay
+    {
+        get => (_overlayMask & 8) != 0;
+        set => OverlayMask = value ? _overlayMask | 8 : _overlayMask & ~8;
+    }
+
+    public bool ShowLightOverlay
+    {
+        get => (_overlayMask & 16) != 0;
+        set => OverlayMask = value ? _overlayMask | 16 : _overlayMask & ~16;
+    }
+
+    /// <summary>Selection outline is a default-on overlay; bit 5 hides it.</summary>
+    public bool ShowSelectionOverlay
+    {
+        get => (_overlayMask & 32) == 0;
+        set => OverlayMask = value ? _overlayMask & ~32 : _overlayMask | 32;
+    }
+
+    /// <summary>Mesh vertex normals (bit 6), independent of the selection bit.</summary>
+    public bool ShowNormalOverlay
+    {
+        get => (_overlayMask & 64) != 0;
+        set => OverlayMask = value ? _overlayMask | 64 : _overlayMask & ~64;
+    }
+
+    /// <summary>
+    /// Parent/child relationship lines (bit 7). Drawn by the native overlay
+    /// pass from each entity's world origin to its parent's world origin.
+    /// </summary>
+    public bool ShowRelationshipOverlay
+    {
+        get => (_overlayMask & 128) != 0;
+        set => OverlayMask = value ? _overlayMask | 128 : _overlayMask & ~128;
+    }
+
     public float FieldOfView
     {
         get => _fieldOfView;
@@ -315,8 +818,8 @@ public sealed class SceneViewportViewModel : ObservableObject
             var clamped = Math.Clamp(value, 20f, 120f);
             if (!Set(ref _fieldOfView, clamped))
                 return;
-            if (_workspace.ViewportFrameSource is { } source && source.TryGetCamera(out var camera))
-                source.TrySetCamera(camera.WithFieldOfView(clamped));
+            if (TryReadActiveCamera(out var camera))
+                TryWriteActiveCamera(camera.WithFieldOfView(clamped));
         }
     }
 
@@ -327,10 +830,48 @@ public sealed class SceneViewportViewModel : ObservableObject
         {
             if (!Set(ref _orthographic, value))
                 return;
-            if (_workspace.ViewportFrameSource is { } source && source.TryGetCamera(out var camera))
-                source.TrySetCamera(camera.WithProjection(
+            if (TryReadActiveCamera(out var camera))
+            {
+                TryWriteActiveCamera(camera.WithProjection(
                     value ? ViewportCameraState.ProjectionOrthographic : ViewportCameraState.ProjectionPerspective));
+            }
             Raise(nameof(ProjectionLabel));
+        }
+    }
+
+    /// <summary>
+    /// Blender-style auto perspective preference. Off by default so explicit
+    /// projection choices are never silently changed; when enabled, orbiting
+    /// off an axis view returns to perspective and orbiting onto one returns
+    /// to orthographic.
+    /// </summary>
+    public bool AutoPerspective
+    {
+        get => _autoPerspective;
+        set => Set(ref _autoPerspective, value);
+    }
+
+    public float NearPlane
+    {
+        get => _nearPlane;
+        set
+        {
+            var clamped = Math.Clamp(value, 0.01f, Math.Max(0.02f, _farPlane - 0.01f));
+            if (!Set(ref _nearPlane, clamped))
+                return;
+            WriteClipPlanes(clamped, _farPlane);
+        }
+    }
+
+    public float FarPlane
+    {
+        get => _farPlane;
+        set
+        {
+            var clamped = Math.Clamp(value, _nearPlane + 0.01f, 1_000_000f);
+            if (!Set(ref _farPlane, clamped))
+                return;
+            WriteClipPlanes(_nearPlane, clamped);
         }
     }
 
@@ -346,16 +887,155 @@ public sealed class SceneViewportViewModel : ObservableObject
         private set => Set(ref _cameraPitch, value);
     }
 
+    public float CameraRoll
+    {
+        get => _cameraRoll;
+        set
+        {
+            var clamped = Math.Clamp(value, -180f, 180f);
+            if (!Set(ref _cameraRoll, clamped))
+                return;
+            if (TryReadActiveCamera(out var camera))
+            {
+                TryWriteActiveCamera(camera with { Roll = clamped });
+            }
+        }
+    }
+
     public float CameraDistance
     {
         get => _cameraDistance;
         private set => Set(ref _cameraDistance, value);
     }
 
+    public bool SmoothView
+    {
+        get => _smoothView;
+        set => Set(ref _smoothView, value);
+    }
+
+    /// <summary>
+    /// True while the viewport is aligned to a scene camera. The view uses this
+    /// to draw the Passepartout shade outside the camera's film frame.
+    /// </summary>
+    public bool CameraViewActive
+    {
+        get => _cameraViewActive;
+        private set => Set(ref _cameraViewActive, value);
+    }
+
+    /// <summary>Film aspect of the camera that owns the current camera view.</summary>
+    public double CameraViewAspect => _cameraViewAspect;
+
+    public bool IsCameraTransitionActive => _cameraTransition.IsActive;
+
+    /// <summary>Drives the active Frame/Focus/Camera-View transition.</summary>
+    public void AdvanceCameraTransition(double deltaSeconds)
+    {
+        if (!_cameraTransition.TrySample(deltaSeconds, out var snapshot))
+            return;
+        TryWriteActiveCameraSnapshot(snapshot);
+        if (!_cameraTransition.IsActive)
+            RefreshCameraSnapshot();
+    }
+
+    private bool ApplyCameraSnapshot(ViewportCameraSnapshot snapshot)
+    {
+        if (_workspace.ViewportFrameSource is not { } source)
+            return false;
+        if (!SmoothView)
+            return TryWriteActiveCameraSnapshot(snapshot);
+
+        var from = TryReadActiveCameraSnapshot(out var current)
+            ? current
+            : snapshot;
+        _cameraTransition.Start(from, snapshot, 0.18d);
+        Raise(nameof(IsCameraTransitionActive));
+        return true;
+    }
+
+    // ── v1.34 quad view: navigation targets the active pane ────────────
+    // Slot 1 aliases the live camera, so the default single-view path keeps
+    // using the existing TryGetCamera/TrySetCamera calls. Slots 2..4 read and
+    // write full snapshots through the additive no-op ABI exports.
+
+    private bool TryReadActiveCamera(out ViewportCameraState camera)
+    {
+        camera = default;
+        if (_workspace.ViewportFrameSource is not { } source)
+            return false;
+        if (_activeViewportSlot <= 1)
+            return source.TryGetCamera(out camera);
+        if (!source.TryGetViewportCameraSnapshot(_activeViewportSlot,
+                out var snapshot))
+        {
+            return false;
+        }
+        camera = SnapshotToCameraState(snapshot);
+        return true;
+    }
+
+    private bool TryWriteActiveCamera(ViewportCameraState camera)
+    {
+        if (_workspace.ViewportFrameSource is not { } source)
+            return false;
+        if (_activeViewportSlot <= 1)
+            return source.TrySetCamera(camera);
+        if (!source.TryGetViewportCameraSnapshot(_activeViewportSlot,
+                out var snapshot))
+        {
+            return false;
+        }
+        return source.TrySetViewportCameraSnapshot(_activeViewportSlot,
+            snapshot with
+            {
+                Projection = camera.Projection,
+                FieldOfView = camera.FieldOfView,
+                OrthographicSize = camera.OrthographicSize,
+                Yaw = camera.Yaw,
+                Pitch = camera.Pitch,
+                Distance = camera.Distance,
+                Roll = camera.Roll,
+            });
+    }
+
+    private bool TryReadActiveCameraSnapshot(out ViewportCameraSnapshot snapshot)
+    {
+        snapshot = default;
+        if (_workspace.ViewportFrameSource is not { } source)
+            return false;
+        return _activeViewportSlot <= 1
+            ? source.TryGetCameraSnapshot(out snapshot)
+            : source.TryGetViewportCameraSnapshot(_activeViewportSlot,
+                out snapshot);
+    }
+
+    private bool TryWriteActiveCameraSnapshot(ViewportCameraSnapshot snapshot)
+        => _workspace.ViewportFrameSource is { } source &&
+           (_activeViewportSlot <= 1
+               ? source.TrySetCameraSnapshot(snapshot)
+               : source.TrySetViewportCameraSnapshot(_activeViewportSlot,
+                   snapshot));
+
+    private static ViewportCameraState SnapshotToCameraState(
+        ViewportCameraSnapshot snapshot)
+        => new(snapshot.Projection, snapshot.FieldOfView,
+            snapshot.OrthographicSize, snapshot.Yaw, snapshot.Pitch,
+            snapshot.Distance, snapshot.Roll);
+
     public float OrthographicSize
     {
         get => _orthographicSize;
-        private set => Set(ref _orthographicSize, value);
+        set
+        {
+            var clamped = Math.Clamp(value, 0.1f, 500f);
+            if (!Set(ref _orthographicSize, clamped))
+                return;
+            if (TryReadActiveCamera(out var camera))
+            {
+                TryWriteActiveCamera(camera.WithOrthographicSize(clamped));
+            }
+        }
     }
 
     public float FlySpeed
@@ -417,6 +1097,102 @@ public sealed class SceneViewportViewModel : ObservableObject
 
     public bool SupportsFlySpeed => Capabilities.SupportsFlySpeed;
 
+    public bool SupportsViewportLayout => Capabilities.SupportsViewportLayout;
+
+    /// <summary>v1.34: single/quad presentation layout.</summary>
+    public bool QuadView
+    {
+        get => _quadView;
+        set
+        {
+            var enabled = value && SupportsViewportLayout;
+            if (!Set(ref _quadView, enabled))
+                return;
+            if (enabled)
+            {
+                // Passepartout is a single-pane overlay; a quad split does not
+                // have one unambiguous camera frame.
+                ExitCameraView();
+                SeedQuadViewCameras();
+            }
+            PushViewportLayout();
+            RefreshCameraSnapshot();
+        }
+    }
+
+    /// <summary>
+    /// v1.34: pane that receives camera navigation. 1 is top-left, 2 top-right,
+    /// 3 bottom-left, 4 bottom-right. Slot 1 aliases the live camera.
+    /// </summary>
+    public int ActiveViewportSlot
+    {
+        get => _activeViewportSlot;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, ViewportSlotCount);
+            if (!Set(ref _activeViewportSlot, clamped))
+                return;
+            PushViewportLayout();
+            RefreshCameraSnapshot();
+        }
+    }
+
+    public const int ViewportSlotCount = 4;
+
+    public IReadOnlyList<int> ViewportSlots { get; } = new[] { 1, 2, 3, 4 };
+
+    private void PushViewportLayout()
+    {
+        if (!SupportsViewportLayout ||
+            _workspace.ViewportFrameSource is not { } source)
+        {
+            return;
+        }
+        source.TrySetViewportLayout(_quadView, _activeViewportSlot);
+    }
+
+    /// <summary>
+    /// Seeds panes 2..4 with the classic Top/Front/Right standard views the
+    /// first time quad layout is enabled. Only the first activation seeds, so a
+    /// user-modified pane survives toggling the layout off and on again.
+    /// </summary>
+    private void SeedQuadViewCameras()
+    {
+        if (_quadViewSeeded ||
+            !SupportsViewportLayout ||
+            _workspace.ViewportFrameSource is not { } source)
+        {
+            return;
+        }
+        if (!source.TryGetCameraSnapshot(out var live) || live.FieldOfView <= 0f)
+            return;
+        _quadViewSeeded = true;
+        var ortho = ViewportCameraState.ProjectionOrthographic;
+        // Angles match SceneViewportViewModel.SetCameraAxis so the seeded panes
+        // read as the same Top / Front / Right standard views as Numpad 7/1/3.
+        source.TrySetViewportCameraSnapshot(2, live with
+        {
+            Projection = ortho,
+            Yaw = 0f,
+            Pitch = -89.9f,
+            Roll = 0f,
+        });
+        source.TrySetViewportCameraSnapshot(3, live with
+        {
+            Projection = ortho,
+            Yaw = 0f,
+            Pitch = 0f,
+            Roll = 0f,
+        });
+        source.TrySetViewportCameraSnapshot(4, live with
+        {
+            Projection = ortho,
+            Yaw = 90f,
+            Pitch = 0f,
+            Roll = 0f,
+        });
+    }
+
     /// <summary>
     /// Pushes the current grid/overlay defaults into a newly attached frame
     /// source. The view model is created after the engine host, so without this
@@ -428,9 +1204,10 @@ public sealed class SceneViewportViewModel : ObservableObject
             return;
 
         if (source.Capabilities.SupportsGrid)
-            source.SetGrid(_gridVisible, 1f, 0.5f);
+            source.SetGrid(_gridVisible, 1f, 0.5f, (int)_gridPlane);
         if (source.Capabilities.SupportsOverlays)
             source.SetOverlays(_overlayMask);
+        PushGizmoState();
         if (source.Capabilities.SupportsRenderModes)
             source.SetViewMode(SceneViewportRenderMode.ToViewMode(_renderMode));
         // Fly speed is a native camera parameter: adopt the host value when it
@@ -443,8 +1220,63 @@ public sealed class SceneViewportViewModel : ObservableObject
         }
         if (!source.Capabilities.SupportsPictureInPicture && _showPictureInPicture)
             ShowPictureInPicture = false;
+        if (SupportsViewportLayout)
+        {
+            // Adopt the host layout when the native side already has one (for
+            // example after a panel rebuild) instead of forcing single view.
+            if (source.TryGetViewportLayout(out var quad, out var slot))
+            {
+                if (_quadView != quad)
+                {
+                    _quadView = quad;
+                    Raise(nameof(QuadView));
+                }
+                slot = Math.Clamp(slot, 1, ViewportSlotCount);
+                if (_activeViewportSlot != slot)
+                {
+                    _activeViewportSlot = slot;
+                    Raise(nameof(ActiveViewportSlot));
+                }
+            }
+            if (_quadView)
+                SeedQuadViewCameras();
+            PushViewportLayout();
+        }
         Raise(nameof(CanShowPictureInPicture));
         RefreshCameraSnapshot();
+    }
+
+    private void PushGizmoState()
+    {
+        if (_workspace.ViewportFrameSource is not { } source ||
+            !source.Capabilities.SupportsGizmoState)
+        {
+            return;
+        }
+
+        // Scale is always oriented on the primary's local axes, matching the
+        // managed transform math. Move/Rotate follow the World/Local/View
+        // toggle; View uses the editor camera basis.
+        var local = SceneViewportGizmoPolicy.UsesLocalAxes(Tool, Space);
+        var view = SceneViewportGizmoPolicy.UsesViewAxes(Tool, Space);
+        var primaryPivot = PivotMode is SceneViewportPivotMode.Active
+            or SceneViewportPivotMode.Individual;
+        var cursorPivot = PivotMode == SceneViewportPivotMode.Cursor;
+        GizmoBasis? gimbal = null;
+        if (SceneViewportGizmoPolicy.UsesNormalAxes(Tool, Space) &&
+            NormalOrientationNormal is { } surfaceNormal)
+        {
+            gimbal = TransformGizmoMath.NormalBasis(surfaceNormal);
+        }
+        else if (SceneViewportGizmoPolicy.UsesGimbalAxes(Tool, Space) &&
+            _workspace.Selection.SelectedId is { } selectedId &&
+            _workspace.Document.Find(selectedId) is { } primaryNode)
+        {
+            gimbal = TransformGizmoMath.GimbalBasis(primaryNode);
+        }
+        source.SetGizmoCursor(CursorPosition);
+        source.SetGizmoBasis(gimbal);
+        source.SetGizmoState((int)Tool, local, view, primaryPivot, cursorPivot);
     }
 
     /// <summary>Read-only camera snapshot for the axis tripod; never writes back.</summary>
@@ -461,20 +1293,57 @@ public sealed class SceneViewportViewModel : ObservableObject
             Raise(nameof(FlySpeed));
         }
 
-        if (!source.TryGetCamera(out var camera))
+        if (!TryReadActiveCamera(out var camera))
             return;
+
+        // Mouse orbit is owned by the native camera, so auto perspective has to
+        // observe the orientation change here instead of inside an input hook.
+        // A transition or the first attach is not user orbit intent.
+        if (_cameraSyncInitialized && !_cameraTransition.IsActive &&
+            ViewportAutoPerspective.DidOrbit(
+                _cameraYaw, _cameraPitch, camera.Yaw, camera.Pitch) &&
+            ViewportAutoPerspective.ShouldSwitchToPerspective(
+                _autoPerspective, camera.IsOrthographic,
+                camera.Yaw, camera.Pitch) &&
+            TryWriteActiveCamera(camera.WithProjection(
+                ViewportCameraState.ProjectionPerspective)))
+        {
+            camera = camera.WithProjection(
+                ViewportCameraState.ProjectionPerspective);
+        }
 
         CameraYaw = camera.Yaw;
         CameraPitch = camera.Pitch;
+        Set(ref _cameraRoll, camera.Roll, nameof(CameraRoll));
         CameraDistance = camera.Distance > 0f ? camera.Distance : _cameraDistance;
-        OrthographicSize = camera.OrthographicSize > 0f ? camera.OrthographicSize : _orthographicSize;
+        _orthographicSize = camera.OrthographicSize > 0f
+            ? camera.OrthographicSize
+            : _orthographicSize;
+        Raise(nameof(OrthographicSize));
         if (Math.Abs(_fieldOfView - camera.FieldOfView) > 1e-3f)
             _fieldOfView = camera.FieldOfView;
         if (_orthographic != camera.IsOrthographic)
             _orthographic = camera.IsOrthographic;
+        if (TryReadActiveCameraSnapshot(out var snapshot))
+        {
+            _nearPlane = snapshot.NearPlane > 0f ? snapshot.NearPlane : _nearPlane;
+            _farPlane = snapshot.FarPlane > _nearPlane ? snapshot.FarPlane : _farPlane;
+            Raise(nameof(NearPlane));
+            Raise(nameof(FarPlane));
+        }
+        _cameraSyncInitialized = true;
         Raise(nameof(FieldOfView));
         Raise(nameof(Orthographic));
         Raise(nameof(ProjectionLabel));
+    }
+
+    private void WriteClipPlanes(float near, float far)
+    {
+        if (!TryReadActiveCameraSnapshot(out var current))
+            return;
+
+        var next = current with { NearPlane = near, FarPlane = far };
+        TryWriteActiveCameraSnapshot(next);
     }
 
     public SceneViewportOverlayLayout Layout { get; private set; }
@@ -532,8 +1401,14 @@ public sealed class SceneViewportViewModel : ObservableObject
 
     public bool HasDelta => !string.IsNullOrEmpty(_deltaText);
 
-    public void CycleSpace()
-        => Space = Space == SceneViewportSpace.World ? SceneViewportSpace.Local : SceneViewportSpace.World;
+    public void CycleSpace() => Space = Space switch
+    {
+        SceneViewportSpace.World => SceneViewportSpace.Local,
+        SceneViewportSpace.Local => SceneViewportSpace.View,
+        SceneViewportSpace.View => SceneViewportSpace.Gimbal,
+        SceneViewportSpace.Gimbal => SceneViewportSpace.Normal,
+        _ => SceneViewportSpace.World,
+    };
 
     public void SetTool(SceneViewportTool tool)
     {
@@ -546,24 +1421,430 @@ public sealed class SceneViewportViewModel : ObservableObject
 
     public void ToggleSnap() => SnapEnabled = !SnapEnabled;
 
-    public void SetCameraAxis(int axis)
+    /// <summary>
+    /// Frames the current selection. The focus point stays on a single selected
+    /// node (so an object does not jump when selected); distance is derived
+    /// from the selection extent instead of the old fixed eight units.
+    /// </summary>
+    public bool FocusSelected()
+    {
+        if (_workspace.ViewportFrameSource is not { } source ||
+            !source.Capabilities.SupportsCameraState)
+        {
+            return false;
+        }
+
+        var selected = _workspace.Selection.SelectedIds
+            .Select(_workspace.Document.Find)
+            .Where(node => node is not null && !ReferenceEquals(node, _workspace.Document.Root))
+            .Select(node => node!)
+            .ToArray();
+        return selected.Length > 0 && TryFocusNodes(source, selected, includeDescendants: true);
+    }
+
+    /// <summary>Frames every editable node in the scene.</summary>
+    public bool FrameAll()
+    {
+        if (_workspace.ViewportFrameSource is not { } source ||
+            !source.Capabilities.SupportsCameraState)
+        {
+            return false;
+        }
+
+        var nodes = _workspace.Document.AllNodes()
+            .Where(node => !ReferenceEquals(node, _workspace.Document.Root))
+            .ToArray();
+        return nodes.Length > 0 && TryFocusNodes(source, nodes, includeDescendants: false);
+    }
+
+    private bool TryFocusNodes(
+        IViewportFrameSource source,
+        IReadOnlyList<SceneNode> roots,
+        bool includeDescendants)
+    {
+        var nodes = roots
+            .SelectMany(node => includeDescendants
+                ? new[] { node }.Concat(node.Descendants())
+                : new[] { node })
+            .Distinct()
+            .ToArray();
+        if (nodes.Length == 0)
+            return false;
+
+        ExitCameraView();
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        var maxScale = 0.5f;
+        var singleRoot = roots.Count == 1
+            ? TransformGizmoMath.WorldTransform(roots[0])
+            : default;
+        foreach (var node in nodes)
+        {
+            var world = TransformGizmoMath.WorldTransform(node);
+            min = Vector3.Min(min, world.Position);
+            max = Vector3.Max(max, world.Position);
+            maxScale = Math.Max(maxScale,
+                Math.Max(Math.Abs(world.Scale.X),
+                    Math.Max(Math.Abs(world.Scale.Y), Math.Abs(world.Scale.Z))));
+        }
+
+        // For a single selected root, keep its own origin as the focus (the
+        // old behavior); the radius still accounts for its descendants/scale.
+        var center = roots.Count == 1
+            ? singleRoot.Position
+            : (min + max) * 0.5f;
+        var extent = (max - min).Length();
+        var radius = Math.Max(0.5f, Math.Max(extent * 0.5f, maxScale * 0.5f));
+
+        var camera = TryReadActiveCamera(out var current)
+            ? current
+            : new ViewportCameraState(
+                ViewportCameraState.ProjectionPerspective, 60f, 5f, 0f, 0f, 8f);
+        var near = 0.1f;
+        var far = 1000f;
+        if (TryReadActiveCameraSnapshot(out var previous))
+        {
+            near = previous.NearPlane;
+            far = previous.FarPlane;
+        }
+
+        var halfFov = Math.Clamp(camera.FieldOfView, 20f, 120f) * 0.5f * MathF.PI / 180f;
+        var distance = Math.Max(2f, radius / MathF.Tan(halfFov) * 1.6f);
+        var orthographicSize = Math.Max(0.5f, radius * 1.6f);
+        var snapshot = new ViewportCameraSnapshot(
+            camera.Projection,
+            center.X,
+            center.Y,
+            center.Z,
+            camera.Yaw,
+            camera.Pitch,
+            distance,
+            camera.FieldOfView,
+            orthographicSize,
+            near,
+            far,
+            camera.Roll);
+        if (!ApplyCameraSnapshot(snapshot))
+            return false;
+
+        _orthographicSize = orthographicSize;
+        CameraDistance = distance;
+        Raise(nameof(OrthographicSize));
+        RefreshCameraSnapshot();
+        return true;
+    }
+
+    /// <summary>
+    /// Aligns the editor view to the selected Camera node. The scene camera's
+    /// local +Z is the view direction; focus is placed one camera-distance
+    /// ahead so orbiting starts around the visible content.
+    /// </summary>
+    public bool AlignViewToSelectedCamera()
+    {
+        if (_workspace.ViewportFrameSource is not { } source ||
+            !source.Capabilities.SupportsCameraState)
+        {
+            return false;
+        }
+
+        SceneNode? cameraNode = null;
+        foreach (var id in _workspace.Selection.SelectedIds)
+        {
+            var node = _workspace.Document.Find(id);
+            if (node is null)
+                continue;
+            if (node.Type == SceneComponentTypes.Camera ||
+                node.HasComponent(SceneComponentTypes.Camera))
+            {
+                cameraNode = node;
+                break;
+            }
+        }
+        if (cameraNode is null)
+        {
+            SetDelta(NovaStrings.Get("viewport.camera-view.none"));
+            return false;
+        }
+
+        var camera = TryReadActiveCamera(out var current)
+            ? current
+            : new ViewportCameraState(
+                ViewportCameraState.ProjectionPerspective, 60f, 5f, 0f, 0f, 10f);
+        var near = 0.1f;
+        var far = 1000f;
+        if (TryReadActiveCameraSnapshot(out var previous))
+        {
+            near = previous.NearPlane;
+            far = previous.FarPlane;
+        }
+
+        var fov = cameraNode.GetProperty("camera.fov") is { } rawFov
+            ? (float)Convert.ToDouble(rawFov)
+            : camera.FieldOfView;
+        var distance = camera.Distance > 0.1f ? camera.Distance : 10f;
+        var world = TransformGizmoMath.WorldTransform(cameraNode);
+        if (!TransformGizmoMath.TryCameraView(
+                world.Position, world.Rotation, distance, fov,
+                out var focus, out var yaw, out var pitch, out var clampedFov))
+        {
+            SetDelta(NovaStrings.Get("viewport.camera-view.none"));
+            return false;
+        }
+
+        var snapshot = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            focus.X, focus.Y, focus.Z,
+            yaw, pitch, distance, clampedFov,
+            camera.OrthographicSize, near, far, 0f);
+        // Leaving camera view restores this snapshot only when the user toggles
+        // camera view off explicitly; navigating away keeps the new view.
+        if (!CameraViewActive && TryReadActiveCameraSnapshot(out var previousView))
+            _cameraBeforeView = previousView;
+        if (!ApplyCameraSnapshot(snapshot))
+        {
+            _cameraBeforeView = null;
+            return false;
+        }
+
+        _cameraViewAspect = ReadCameraAspect(cameraNode);
+        Raise(nameof(CameraViewAspect));
+        CameraViewActive = true;
+        _orthographic = false;
+        CameraYaw = yaw;
+        CameraPitch = pitch;
+        CameraDistance = distance;
+        Raise(nameof(Orthographic));
+        Raise(nameof(ProjectionLabel));
+        RefreshCameraSnapshot();
+        SetDelta(NovaStrings.Format(
+            "viewport.camera-view.done", cameraNode.Name));
+        return true;
+    }
+
+    /// <summary>
+    /// NumPad 0 camera-view toggle. Entering aligns the view to the selected
+    /// camera and enables the Passepartout frame; toggling off restores the
+    /// camera snapshot captured on entry.
+    /// </summary>
+    public bool ToggleCameraView()
+    {
+        if (CameraViewActive)
+        {
+            ExitCameraView(restorePrevious: true);
+            SetDelta(NovaStrings.Get("viewport.camera-view.exit"));
+            return true;
+        }
+        return AlignViewToSelectedCamera();
+    }
+
+    /// <summary>
+    /// Leaves camera view. Navigation uses <paramref name="restorePrevious"/>
+    /// false so the user's orbit/zoom is not undone; the NumPad toggle passes
+    /// true to return to the pre-camera-view snapshot.
+    /// </summary>
+    public void ExitCameraView(bool restorePrevious = false)
+    {
+        if (!CameraViewActive)
+        {
+            _cameraBeforeView = null;
+            return;
+        }
+
+        CameraViewActive = false;
+        var previous = _cameraBeforeView;
+        _cameraBeforeView = null;
+        if (restorePrevious && previous is { } snapshot)
+            ApplyCameraSnapshot(snapshot);
+    }
+
+    /// <summary>
+    /// Reads the scene camera's film aspect from its viewport rectangle
+    /// ("x y w h"). Falls back to 16:9 when the property is missing or invalid
+    /// so Passepartout never disappears because of a bad payload.
+    /// </summary>
+    private static double ReadCameraAspect(SceneNode cameraNode)
+    {
+        if (cameraNode.GetProperty("camera.viewport") is string text)
+        {
+            var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 4 &&
+                double.TryParse(parts[2], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var width) &&
+                double.TryParse(parts[3], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var height) &&
+                width > 0d && height > 0d)
+            {
+                return width / height;
+            }
+        }
+        return 16d / 9d;
+    }
+
+    // ── Measurement (session-only) ─────────────────────────────────────
+
+    /// <summary>
+    /// Ruler mode. While active, left clicks in the viewport pick a surface
+    /// point instead of selecting; two points produce a world-space distance.
+    /// </summary>
+    public bool MeasureActive
+    {
+        get => _measureActive;
+        set
+        {
+            if (!Set(ref _measureActive, value))
+                return;
+            _measureStart = null;
+            _measureEnd = null;
+            RaiseMeasureChanged();
+        }
+    }
+
+    public Vector3? MeasureStartWorld => _measureStart;
+
+    public Vector3? MeasureEndWorld => _measureEnd;
+
+    public bool MeasureHasStart => _measureStart.HasValue;
+
+    public bool MeasureHasEnd => _measureEnd.HasValue;
+
+    public double? MeasureDistance
+        => _measureStart is { } start && _measureEnd is { } end
+            ? Vector3.Distance(start, end)
+            : null;
+
+    public void ToggleMeasure() => MeasureActive = !MeasureActive;
+
+    /// <summary>
+    /// Adds one picked surface point. The first point starts a measurement,
+    /// the second closes it, and a third starts a fresh one so measuring does
+    /// not force the user to leave and re-enter the tool.
+    /// </summary>
+    public bool AddMeasurePoint(Vector3 world)
+    {
+        if (!_measureActive)
+            return false;
+        if (_measureStart is null)
+            _measureStart = world;
+        else if (_measureEnd is null)
+            _measureEnd = world;
+        else
+        {
+            _measureStart = world;
+            _measureEnd = null;
+        }
+        RaiseMeasureChanged();
+        return true;
+    }
+
+    public void ClearMeasure()
+    {
+        if (_measureStart is null && _measureEnd is null)
+            return;
+        _measureStart = null;
+        _measureEnd = null;
+        RaiseMeasureChanged();
+    }
+
+    /// <summary>Leaves ruler mode and drops the pending/committed segment.</summary>
+    public void ExitMeasure() => MeasureActive = false;
+
+    private void RaiseMeasureChanged()
+    {
+        Raise(nameof(MeasureStartWorld));
+        Raise(nameof(MeasureEndWorld));
+        Raise(nameof(MeasureHasStart));
+        Raise(nameof(MeasureHasEnd));
+        Raise(nameof(MeasureDistance));
+    }
+
+    // ── Camera bookmarks (session-only) ────────────────────────────────
+
+    public ObservableCollection<ViewportCameraBookmark> CameraBookmarks { get; } = [];
+
+    public ViewportCameraBookmark? SelectedCameraBookmark
+    {
+        get => _selectedCameraBookmark;
+        set => Set(ref _selectedCameraBookmark, value);
+    }
+
+    public bool SaveCameraBookmark()
+    {
+        if (!TryReadActiveCameraSnapshot(out var snapshot))
+        {
+            return false;
+        }
+
+        var bookmark = new ViewportCameraBookmark(
+            NovaStrings.Format("viewport.bookmark.name",
+                CameraBookmarks.Count + 1),
+            snapshot);
+        CameraBookmarks.Add(bookmark);
+        SelectedCameraBookmark = bookmark;
+        SetDelta(bookmark.Name);
+        return true;
+    }
+
+    public bool ApplySelectedCameraBookmark()
+    {
+        if (SelectedCameraBookmark is not { } bookmark)
+        {
+            SetDelta(NovaStrings.Get("viewport.bookmark.none"));
+            return false;
+        }
+        if (!TryWriteActiveCameraSnapshot(bookmark.Snapshot))
+        {
+            return false;
+        }
+
+        RefreshCameraSnapshot();
+        SetDelta(NovaStrings.Format(
+            "viewport.bookmark.applied", bookmark.Name));
+        return true;
+    }
+
+    public bool DeleteSelectedCameraBookmark()
+    {
+        if (SelectedCameraBookmark is not { } bookmark)
+            return false;
+        var index = CameraBookmarks.IndexOf(bookmark);
+        if (index < 0)
+            return false;
+        CameraBookmarks.RemoveAt(index);
+        SelectedCameraBookmark = CameraBookmarks.Count == 0
+            ? null
+            : CameraBookmarks[Math.Min(index, CameraBookmarks.Count - 1)];
+        return true;
+    }
+
+    /// <summary>
+    /// Snaps the camera to a standard axis view. <paramref name="negative"/>
+    /// selects the opposite side (Ctrl+NumPad 1/3/7), matching the Blender
+    /// convention where a plain number looks along the positive axis.
+    /// </summary>
+    public void SetCameraAxis(int axis, bool negative = false)
     {
         if (!Capabilities.SupportsCameraState)
             return;
 
-        var yaw = axis switch { 0 => 0f, 2 => 90f, _ => 0f };
-        var pitch = axis == 1 ? -89.9f : 0f;
+        ExitCameraView();
+        var yaw = axis switch
+        {
+            0 => negative ? 180f : 0f,
+            2 => negative ? -90f : 90f,
+            _ => 0f,
+        };
+        var pitch = axis == 1 ? (negative ? 89.9f : -89.9f) : 0f;
 
-        if (_workspace.ViewportFrameSource is { } source &&
-            source.TryGetCamera(out var camera))
+        if (TryReadActiveCamera(out var camera))
         {
             var next = camera with
             {
                 Projection = ViewportCameraState.ProjectionOrthographic,
                 Yaw = yaw,
                 Pitch = pitch,
+                Roll = 0f,
             };
-            source.TrySetCamera(next);
+            TryWriteActiveCamera(next);
             CameraYaw = yaw;
             CameraPitch = pitch;
             _orthographic = true;
@@ -575,6 +1856,80 @@ public sealed class SceneViewportViewModel : ObservableObject
             Orthographic = true;
         }
 
-        SetDelta(NovaStrings.Format("viewport.axis.preview", axis switch { 0 => "X", 1 => "Y", _ => "Z" }));
+        var glyph = axis switch { 0 => "X", 1 => "Y", _ => "Z" };
+        SetDelta(negative
+            ? NovaStrings.Format("viewport.axis.preview-opposite", glyph)
+            : NovaStrings.Format("viewport.axis.preview", glyph));
+    }
+
+    /// <summary>
+    /// Steps the camera around the focus point by fixed keyboard deltas
+    /// (NumPad 2/4/6/8). Pitch stays inside the same limit the native camera
+    /// enforces so keyboard orbit cannot flip the view upside down.
+    /// </summary>
+    public bool OrbitCamera(float yawDelta, float pitchDelta)
+    {
+        if (!Capabilities.SupportsCameraState ||
+            !TryReadActiveCamera(out var camera))
+        {
+            return false;
+        }
+
+        ExitCameraView();
+        var yaw = NormalizeDegrees(camera.Yaw + yawDelta);
+        var pitch = Math.Clamp(camera.Pitch + pitchDelta, -89f, 89f);
+        var projection = camera.Projection;
+        if (ViewportAutoPerspective.ShouldSwitchToOrthographic(
+                _autoPerspective, yaw, pitch))
+        {
+            projection = ViewportCameraState.ProjectionOrthographic;
+        }
+        else if (ViewportAutoPerspective.ShouldSwitchToPerspective(
+                     _autoPerspective, camera.IsOrthographic, yaw, pitch))
+        {
+            projection = ViewportCameraState.ProjectionPerspective;
+        }
+        if (!TryWriteActiveCamera(camera with
+        {
+            Yaw = yaw,
+            Pitch = pitch,
+            Projection = projection,
+        }))
+        {
+            return false;
+        }
+
+        CameraYaw = yaw;
+        CameraPitch = pitch;
+        if (projection != camera.Projection)
+        {
+            _orthographic =
+                projection == ViewportCameraState.ProjectionOrthographic;
+            Raise(nameof(Orthographic));
+            Raise(nameof(ProjectionLabel));
+        }
+        return true;
+    }
+
+    /// <summary>NumPad 5: switch between perspective and orthographic.</summary>
+    public bool ToggleProjection()
+    {
+        if (!Capabilities.SupportsCameraState)
+            return false;
+
+        ExitCameraView();
+        Orthographic = !Orthographic;
+        SetDelta(NovaStrings.Get(Orthographic
+            ? "viewport.projection.ortho"
+            : "viewport.projection.perspective"));
+        return true;
+    }
+
+    private static float NormalizeDegrees(float degrees)
+    {
+        var wrapped = degrees % 360f;
+        if (wrapped > 180f) wrapped -= 360f;
+        if (wrapped < -180f) wrapped += 360f;
+        return wrapped;
     }
 }

@@ -1,8 +1,11 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Nova.Editor.Services;
 using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
@@ -16,7 +19,7 @@ using Nova.UI.Theme;
 
 namespace Nova.Editor.Views;
 
-public partial class EditorShellView : UserControl
+public partial class EditorShellView : UserControl, IDisposable
 {
     private readonly List<IDisposable> _stateBindings = [];
     private readonly object _initializationGate = new();
@@ -50,12 +53,66 @@ public partial class EditorShellView : UserControl
 
         ApplyAutomationMetadata();
         Subscribe(viewModel.Workspace);
+        viewModel.AddComponentRequested += OnAddComponentRequested;
+        viewModel.AssetPickRequested += OnAssetPickRequested;
         BindState();
         Loaded += OnLoaded;
         DetachedFromVisualTree += OnDetached;
     }
 
     public EditorShellViewModel? ViewModel { get; }
+
+    /// <summary>
+    /// Opens the command palette from a global shortcut and keeps editing gestures
+    /// away from the shell while the user is typing in a text field.
+    /// </summary>
+    private void OnShellKeyDown(object? sender, KeyEventArgs e)
+    {
+        var viewModel = ViewModel;
+        if (viewModel is null) return;
+
+        var control = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (control && shift && e.Key == Key.P)
+        {
+            viewModel.CommandPalette.Open();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F1)
+        {
+            viewModel.CommandPalette.Open();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && viewModel.CommandPalette.IsOpen)
+        {
+            viewModel.CommandPalette.Close();
+            e.Handled = true;
+            return;
+        }
+        if (viewModel.CommandPalette.IsOpen) return;
+
+        if (e.Key == Key.F3 && viewModel.Scene.CanOpenGameDebugMenu)
+        {
+            viewModel.Scene.ToggleGameDebugMenu();
+            e.Handled = true;
+            return;
+        }
+
+        if (IsTextEntry(e.Source) && IsShellEditingGesture(e.Key, control, shift))
+            e.Handled = true;
+    }
+
+    private static bool IsTextEntry(object? source)
+        => source is TextBox or TextPresenter;
+
+    private static bool IsShellEditingGesture(Key key, bool control, bool shift)
+        => key == Key.Delete
+           || (control && key == Key.Z)
+           || (control && key == Key.Y)
+           || (control && shift && key == Key.N)
+           || (control && key == Key.D);
 
     public EditorDockWorkspace? DockWorkspace { get; private set; }
 
@@ -89,8 +146,24 @@ public partial class EditorShellView : UserControl
         });
     }
 
+    private void StartProjectionPump()
+    {
+        if (_detached || ViewModel is null) return;
+        TopLevel.GetTopLevel(this)?.RequestAnimationFrame(OnProjectionFrame);
+    }
+
+    private void OnProjectionFrame(TimeSpan _)
+    {
+        if (_detached || ViewModel is null) return;
+        // Inspector edits must reach the native scene even when the Scene panel
+        // is hidden and its own frame schedule is stopped.
+        ViewModel.Workspace.SceneProjection?.Poll();
+        StartProjectionPump();
+    }
+
     private async void OnLoaded(object? sender, RoutedEventArgs e)
     {
+        StartProjectionPump();
         try
         {
             await InitializeAsync();
@@ -165,9 +238,9 @@ public partial class EditorShellView : UserControl
     }
 
     /// <summary>
-    /// Screen readers need a name for every non-text control and a live region
-    /// for the two status rows. Automation ids are stable and never translated;
-    /// names and help text come from the catalog so they follow the language.
+    /// Screen readers need a name for every non-text control and live regions
+    /// for status rows and error detail. Automation ids are stable and never
+    /// translated; names and help text come from the catalog so they follow the language.
     /// </summary>
     private void ApplyAutomationMetadata()
     {
@@ -186,6 +259,11 @@ public partial class EditorShellView : UserControl
         AutomationProperties.SetAutomationId(DockRetryButton, "nova.dock.retry");
         AutomationProperties.SetName(DockRetryButton, NovaStrings.Get("shell.degraded.retry"));
         AutomationProperties.SetAutomationId(DockDegradedTitle, "nova.dock.degraded.title");
+        AutomationProperties.SetAutomationId(ShellErrorBanner, "nova.editor.error.banner");
+        AutomationProperties.SetAutomationId(ShellErrorText, "nova.editor.error.text");
+        AutomationProperties.SetLiveSetting(ShellErrorText, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(DismissErrorButton, "nova.editor.error.dismiss");
+        AutomationProperties.SetName(DismissErrorButton, NovaStrings.Get("editor.error.dismiss"));
 
         // Toolbar buttons are content-bearing or icon-only, but the automation
         // name is what a screen reader announces; keeping it explicit prevents
@@ -198,6 +276,10 @@ public partial class EditorShellView : UserControl
             RedoToolbarButton,
             NovaStrings.Get("shell.toolbar.redo"),
             "nova.toolbar.redo");
+        ApplyToolbarAutomation(
+            CommandPaletteToolbarButton,
+            NovaStrings.Get("shell.toolbar.command-palette"),
+            "nova.toolbar.command-palette");
         ApplyToolbarAutomation(
             AddEntityToolbarButton,
             NovaStrings.Get("shell.toolbar.add-entity"),
@@ -241,6 +323,75 @@ public partial class EditorShellView : UserControl
             HierarchyCountText, TextBlock.TextProperty, store, EditorUiIds.HierarchyCount, "text"));
 
         ViewModel.DiagnosticsPublished += OnDiagnosticsPublished;
+    }
+
+    private void OnAddComponentRequested()
+    {
+        if (DockWorkspace is not { IsDisposed: false } dock)
+            return;
+
+        // A visible Inspector handles the request itself. Otherwise reveal it
+        // first: the command palette must not silently no-op when the panel is
+        // hidden or sitting in a background tab.
+        if (dock.FindPanel(DockPanelIds.Inspector) is InspectorPanelView { IsEffectivelyVisible: true })
+            return;
+
+        if (dock.Workspace.TryLocatePanel(DockPanelIds.Inspector, out var location))
+        {
+            dock.ShowPanel(DockPanelIds.Inspector);
+            if (location.IsMain)
+                dock.ActivateTab(location.GroupId, DockPanelIds.Inspector);
+        }
+        else if (ViewModel?.Layout.ShowInspector != true)
+        {
+            ViewModel?.ToggleInspectorCommand.Execute(null);
+        }
+
+        UpdateDockState();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (DockWorkspace?.FindPanel(DockPanelIds.Inspector) is InspectorPanelView inspector
+                && inspector.TryShowAddComponentFlyout())
+            {
+                return;
+            }
+
+            if (ViewModel is not null)
+            {
+                ViewModel.StatusText = ViewModel.CanAddComponent
+                    ? NovaStrings.Get("inspector.add-component.empty")
+                    : ViewModel.ComponentEditingReason;
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnAssetPickRequested()
+    {
+        if (DockWorkspace is not { IsDisposed: false } dock)
+            return;
+
+        if (dock.FindPanel(DockPanelIds.Assets) is AssetsPanelView { IsEffectivelyVisible: true } visible)
+        {
+            visible.FocusSearch();
+            return;
+        }
+
+        if (dock.Workspace.TryLocatePanel(DockPanelIds.Assets, out var location))
+        {
+            dock.ShowPanel(DockPanelIds.Assets);
+            if (location.IsMain)
+                dock.ActivateTab(location.GroupId, DockPanelIds.Assets);
+            UpdateDockState();
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (DockWorkspace?.FindPanel(DockPanelIds.Assets) is AssetsPanelView assets
+                && assets.IsEffectivelyVisible)
+            {
+                assets.FocusSearch();
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private void OnDiagnosticsPublished(object? sender, int lines)
@@ -409,15 +560,26 @@ public partial class EditorShellView : UserControl
     }
 
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
+        => Dispose();
+
+    public void Dispose()
     {
+        if (_detached)
+            return;
+
         _detached = true;
         Loaded -= OnLoaded;
+        DetachedFromVisualTree -= OnDetached;
         foreach (var binding in _stateBindings)
             binding.Dispose();
         _stateBindings.Clear();
 
         if (ViewModel is not null)
+        {
             ViewModel.Workspace.Theme.Changed -= OnThemeChanged;
+            ViewModel.AddComponentRequested -= OnAddComponentRequested;
+            ViewModel.AssetPickRequested -= OnAssetPickRequested;
+        }
         _subscribed = false;
 
         if (ViewModel is not null)
@@ -434,5 +596,6 @@ public partial class EditorShellView : UserControl
         }
 
         DockRoot.Content = null;
+        ViewModel?.Dispose();
     }
 }
