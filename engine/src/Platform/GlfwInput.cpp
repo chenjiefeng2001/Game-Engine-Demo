@@ -163,6 +163,8 @@ namespace Engine {
 	std::unique_ptr<IInput> Input::s_InstanceOwner = nullptr;
 	bool Input::s_BlockMouse = false;
 	bool Input::s_BlockKeyboard = false;
+	bool Input::s_MenuBlockMouse = false;
+	bool Input::s_MenuBlockKeyboard = false;
 
 	void Input::Init(std::unique_ptr<IInput> instance) {
 		s_InstanceOwner = std::move(instance);

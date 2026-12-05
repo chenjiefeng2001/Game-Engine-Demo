@@ -9,6 +9,7 @@
 #include <GLFW/glfw3.h>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <random>
 
 namespace Engine {
@@ -236,32 +237,60 @@ void _3DTestApp::HandleInput(float dt) {
     m_PerfWindow.ToggleVisibility();
   wasF3 = isF3;
 
+  static bool wasF4 = false;
+  bool isF4 = glfwGetKey(glfwWin, GLFW_KEY_F4) == GLFW_PRESS;
+  if (isF4 && !wasF4)
+    m_ShowDebugInfo = !m_ShowDebugInfo;
+  wasF4 = isF4;
+
   static bool wasTilde = false;
   bool isTilde = glfwGetKey(glfwWin, GLFW_KEY_GRAVE_ACCENT) == GLFW_PRESS;
   if (isTilde && !wasTilde) m_ConsolePanel.ToggleVisibility();
   wasTilde = isTilde;
 
+  // 菜单切换键使用物理边沿，忽略操作系统按键重复（GLFW_REPEAT）。
+  static bool wasEscape = false;
+  bool isEscape = glfwGetKey(glfwWin, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+  const bool escapeEdge = isEscape && !wasEscape;
+  wasEscape = isEscape;
+
+  static bool wasEnter = false;
+  bool isEnter = glfwGetKey(glfwWin, GLFW_KEY_ENTER) == GLFW_PRESS;
+  const bool enterEdge = isEnter && !wasEnter;
+  wasEnter = isEnter;
+
+  static bool wasSpace = false;
+  bool isSpace = glfwGetKey(glfwWin, GLFW_KEY_SPACE) == GLFW_PRESS;
+  const bool spaceEdge = isSpace && !wasSpace;
+  wasSpace = isSpace;
+
   if (m_ConsolePanel.IsCapturingInput())
     return;
 
-  if (m_MenuManager.isVisible) {
-    if (Input::IsKeyPressed(KeyCode::Up)) m_MenuManager.OnKeyPressed(KeyCode::Up);
-    if (Input::IsKeyPressed(KeyCode::Down)) m_MenuManager.OnKeyPressed(KeyCode::Down);
-    if (Input::IsKeyPressed(KeyCode::Enter)) m_MenuManager.OnKeyPressed(KeyCode::Enter);
-    if (Input::IsKeyPressed(KeyCode::Escape)) {
-      if (m_MenuManager.currentPage == MenuManager::Page::Pause) {
-        m_MenuManager.isVisible = false;
-        m_MenuManager.currentPage = MenuManager::Page::None;
-      } else {
-        m_MenuManager.OnKeyPressed(KeyCode::Escape);
-      }
-    }
+  if (m_MenuManager.IsInteractiveMenuOpen()) {
+    if (Input::IsKeyPressed(KeyCode::Up) || Input::IsKeyPressed(KeyCode::W))
+      m_MenuManager.OnKeyPressed(KeyCode::Up);
+    if (Input::IsKeyPressed(KeyCode::Down) || Input::IsKeyPressed(KeyCode::S))
+      m_MenuManager.OnKeyPressed(KeyCode::Down);
+    if (Input::IsKeyPressed(KeyCode::Left))
+      m_MenuManager.OnKeyPressed(KeyCode::Left);
+    if (Input::IsKeyPressed(KeyCode::Right))
+      m_MenuManager.OnKeyPressed(KeyCode::Right);
+    if (enterEdge || spaceEdge)
+      m_MenuManager.OnKeyPressed(KeyCode::Enter);
+    if (escapeEdge)
+      m_MenuManager.OnKeyPressed(KeyCode::Escape);
     return;
   }
 
-  if (Input::IsKeyPressed(KeyCode::Escape)) {
-    m_MenuManager.isVisible = true;
-    m_MenuManager.currentPage = MenuManager::Page::Pause;
+  if (escapeEdge) {
+    if (m_MenuManager.IsVisible() &&
+        m_MenuManager.GetPage() == MenuManager::Page::GameUI) {
+      // HUD 页面: ESC 进入暂停，但不吞掉本帧的游戏输入路由。
+      m_MenuManager.OnKeyPressed(KeyCode::Escape);
+    } else {
+      m_MenuManager.Open(MenuManager::Page::Pause);
+    }
     return;
   }
 
@@ -281,8 +310,8 @@ void _3DTestApp::HandleInput(float dt) {
           ht->stepOneFrame = false;
       }
       if (Input::IsKeyPressed(KeyCode::F11)) {
+        // Step exactly one rendered frame while keeping the pause gate armed.
         ht->stepOneFrame = true;
-        ht->pauseRendering = false;
       }
     }
   }
@@ -312,20 +341,21 @@ void _3DTestApp::HandleInput(float dt) {
 }
 
 void _3DTestApp::DrawDebugImGui() {
-  if (!m_UIInitialized)
+  if (!m_UIInitialized || !m_ShowDebugInfo)
     return;
 
   std::string windowTitle = std::string(m_AppTitle ? m_AppTitle : "Debug") + " Info";
-  
+
   ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
-  ImGui::Begin(windowTitle.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+  ImGui::Begin(windowTitle.c_str(), &m_ShowDebugInfo,
+               ImGuiWindowFlags_AlwaysAutoResize);
   ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1), "%s", m_AppTitle);
   ImGui::Separator();
 
   Vec3 cp = m_Camera.GetPosition();
   ImGui::Text("Camera: (%.1f, %.1f, %.1f)", cp.x, cp.y, cp.z);
   ImGui::Text("Frame: %u | Objects: %zu", m_FrameCount, m_SceneObjects.size());
-  ImGui::Text("F1:Grid F2:Colliders F10:Pause F11:Step F3:DebugTools");
+  ImGui::Text("F1:Grid F2:Bounds F10:PauseRender F11:Step F3:Stats F4:Info");
   ImGui::Separator();
 
   auto *ctx = m_Window->GetContext();
@@ -397,8 +427,7 @@ void _3DTestApp::Run() {
   }
 
   m_MenuManager.SetStartGameCallback([this]() {
-    m_MenuManager.isVisible = false;
-    m_MenuManager.currentPage = MenuManager::Page::None;
+    m_MenuManager.Open(MenuManager::Page::GameUI);
     m_GameStarted = true;
     m_PerfWindow.SetVisible(true);
   });
@@ -406,9 +435,13 @@ void _3DTestApp::Run() {
     glfwSetWindowShouldClose(
         static_cast<GLFWwindow *>(m_Window->GetNativeHandle()), GLFW_TRUE);
   });
+  m_MenuManager.SetSettingsPath("config/game_settings.json");
+  m_MenuManager.SetFullscreenChangedCallback([this](bool fullscreen) {
+    if (m_Window) m_Window->SetFullscreen(fullscreen);
+  });
+  m_MenuManager.LoadSettings();
 
-  m_MenuManager.isVisible = true;
-  m_MenuManager.currentPage = MenuManager::Page::MainMenu;
+  m_MenuManager.Open(MenuManager::Page::MainMenu);
   m_PerfWindow.SetVisible(false);
 
   while (!m_Window->ShouldClose()) {
@@ -439,9 +472,19 @@ void _3DTestApp::Run() {
     }
 
     // ── 更新阶段 ──
-    bool canRender3D = m_GameStarted;
+    bool pauseRendering = false;
+    bool stepFrame = false;
+    if (auto *ht = ctx->GetHelperTogglesData()) {
+      pauseRendering = ht->pauseRendering;
+      stepFrame = ht->stepOneFrame;
+      if (stepFrame)
+        ht->stepOneFrame = false;
+    }
+    bool canRender3D = m_GameStarted && (!pauseRendering || stepFrame);
     m_MenuManager.OnUpdate(dt);
-    UpdateLogic(dt);
+    const bool gameplayPaused = m_MenuManager.IsGameplayPaused();
+    if (!gameplayPaused)
+      UpdateLogic(dt);
 
     if (m_AnimateLights && canRender3D) {
       m_LightAngle += dt * 15.0f;
@@ -470,8 +513,8 @@ void _3DTestApp::Run() {
           ctx->BindViewModeUniform(m_3DShader.get());
         }
         m_MeshRenderer->RenderWithSceneGraph(m_SceneObjects);
+        RenderHelperVisualizations();
       }
-      RenderHelperVisualizations();
       ctx->EndGPUPass(q);
     }
 
@@ -517,7 +560,7 @@ void _3DTestApp::Run() {
         uint32 dc = ctx->GetAndResetDrawCallCount(),
                vc = ctx->GetAndResetVertexCount(),
                tc = ctx->GetAndResetTriangleCount();
-        m_PerfWindow.FeedStats(dt * 1000, dc, (uint32)m_SceneObjects.size(), 0, 0, 0);
+        m_PerfWindow.FeedStats(dt * 1000, dc, 0, 0, 0, 0);
         m_PerfWindow.SetGeometryCount(vc, tc);
         m_PerfWindow.SetCPUTime(dt * 1000);
         {
@@ -567,7 +610,7 @@ void _3DTestApp::Run() {
         ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x - 20, 310), ImGuiCond_Always);
         m_ConsolePanel.OnImGui();
 
-        if (m_MenuManager.isVisible)
+        if (m_MenuManager.IsVisible())
           m_MenuManager.OnImGui();
         UIManager::End();
       }
@@ -580,6 +623,9 @@ void _3DTestApp::Run() {
 
     ctx->SwapBuffers();
   }
+
+  // 窗口关闭（含系统关闭按钮）也要落盘设置，而不是只在菜单 Quit 时保存。
+  m_MenuManager.FlushSettings();
 }
 
 void _3DTestApp::PopulateLightingDebugData() {
@@ -718,12 +764,52 @@ void _3DTestApp::RenderHelperVisualizations() {
     auto *b = m_MeshRenderer->GetBatch();
     if (b) {
       b->Begin(PrimitiveType::Lines);
-      Vec3 c[8] = {{-2, -2, -2}, {2, -2, -2}, {2, -2, 2}, {-2, -2, 2},
-                   {-2, 2, -2},  {2, 2, -2},  {2, 2, 2},  {-2, 2, 2}};
-      int e[24] = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6,
-                   6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
-      Vec4 w(ht->colliderColor[0], ht->colliderColor[1], ht->colliderColor[2], 1.f);
-      for (int i = 0; i < 24; i += 2) b->Line(c[e[i]], c[e[i + 1]], w);
+      const Vec4 w(ht->colliderColor[0], ht->colliderColor[1],
+                   ht->colliderColor[2], ht->colliderColor[3]);
+      static const int edges[24] = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6,
+                                    6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
+      for (GameObject *obj : m_Colliders) {
+        if (!obj || !obj->IsActiveInHierarchy())
+          continue;
+        auto *mc = obj->GetComponent<MeshComponent>();
+        if (!mc || !mc->HasMesh())
+          continue;
+        const auto mesh = mc->GetMesh();
+        if (!mesh || mesh->GetVertices().empty())
+          continue;
+
+        float minX = std::numeric_limits<float>::max();
+        float minY = std::numeric_limits<float>::max();
+        float minZ = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float maxY = std::numeric_limits<float>::lowest();
+        float maxZ = std::numeric_limits<float>::lowest();
+        for (const auto &vertex : mesh->GetVertices()) {
+          minX = (std::min)(minX, vertex.position.x);
+          minY = (std::min)(minY, vertex.position.y);
+          minZ = (std::min)(minZ, vertex.position.z);
+          maxX = (std::max)(maxX, vertex.position.x);
+          maxY = (std::max)(maxY, vertex.position.y);
+          maxZ = (std::max)(maxZ, vertex.position.z);
+        }
+
+        const Mat4 &world = obj->GetTransform().GetWorldMatrix();
+        Vec3 corners[8];
+        for (int corner = 0; corner < 8; ++corner) {
+          const float lx = (corner & 1) ? maxX : minX;
+          const float ly = (corner & 2) ? maxY : minY;
+          const float lz = (corner & 4) ? maxZ : minZ;
+          corners[corner] = Vec3{
+              world.data[0] * lx + world.data[4] * ly + world.data[8] * lz +
+                  world.data[12],
+              world.data[1] * lx + world.data[5] * ly + world.data[9] * lz +
+                  world.data[13],
+              world.data[2] * lx + world.data[6] * ly + world.data[10] * lz +
+                  world.data[14]};
+        }
+        for (int i = 0; i < 24; i += 2)
+          b->Line(corners[edges[i]], corners[edges[i + 1]], w);
+      }
       b->End();
     }
   }

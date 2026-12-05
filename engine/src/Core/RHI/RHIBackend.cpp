@@ -81,9 +81,18 @@ namespace RHI {
     // 全局 RHI 工厂函数
     // ============================================================
     std::unique_ptr<IGraphicsFactory> CreateRHI(RHI::Backend backend) {
-        // 目前仅返回 nullptr — 实际创建在引擎启动时由 GLFW 后端接管
-        // 未来的 Vulkan/D3D12 后端在此处路由到对应的工厂构造函数
+#if defined(_WIN32) && defined(ENGINE_HAS_D3D12)
+        // Block-scope declaration; the definition lives in D3D12GraphicsFactory.cpp.
+        // Declaring here keeps this file's edit confined to CreateRHI's body.
+        std::unique_ptr<IGraphicsFactory> CreateD3D12GraphicsFactory();
+        if (backend == RHI::Backend::D3D12) {
+            // The helper returns nullptr unless a real device was initialized.
+            return CreateD3D12GraphicsFactory();
+        }
         (void)backend;
+#else
+        (void)backend;
+#endif
         return nullptr;
     }
 

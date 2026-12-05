@@ -17,6 +17,8 @@ public:
     /** Vulkan 一帧：acquire → 录制清除 → 提交并呈现。
      *  仅在构建含 Vulkan 后端时存在；声明保留无妨，定义受 ENGINE_HAS_VULKAN 守卫。 */
     void RenderVulkanFrame();
+    /** D3D12 一帧：录制真实几何并提交交换链呈现（受 ENGINE_HAS_D3D12 守卫）。 */
+    void RenderD3D12Frame();
 
 private:
     RHI::RHIBackend m_Backend;
@@ -41,6 +43,15 @@ private:
     bool m_DrawConfirmed = false;   // 首帧成功绘制后确认一次，避免"没报错"被误读成"画了"
     uint32 m_VkDepthWidth = 0;
     uint32 m_VkDepthHeight = 0;
+
+    // D3D12 几何路径：与 Vulkan 共用同一份顶点数据，但资源按后端分别持有。
+    std::shared_ptr<RHI::IRHIBuffer>  m_DxVertexBuffer;
+    std::shared_ptr<RHI::IRHIBuffer>  m_DxUniformBuffer;
+    std::shared_ptr<RHI::IRHITexture> m_DxDepthTexture;
+    std::shared_ptr<RHI::IRHIPipelineState> m_DxPipeline;
+    uint32 m_DxVertexCount = 0;
+    uint32 m_DxDepthWidth = 0;
+    uint32 m_DxDepthHeight = 0;
 
     std::string m_GPUName;
     std::string m_BackendName;

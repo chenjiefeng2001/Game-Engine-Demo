@@ -77,43 +77,68 @@ namespace Engine {
 		static bool IsMouseBlocked()    { return s_BlockMouse; }
 		static bool IsKeyboardBlocked() { return s_BlockKeyboard; }
 
-		// ── 键盘查询（UI 激活时返回 false） ──
+		/**
+		 * @brief 游戏菜单输入独占。
+		 *
+		 * 与 ImGui 的 SetBlockInput 分开记账：ImGui 每帧会改写
+		 * SetBlockInput 的绝对值，若菜单复用同一标志会在 NewFrame 后失效。
+		 * 菜单关闭后必须显式清为 false。
+		 */
+		static void SetMenuBlockInput(bool blockMouse, bool blockKeyboard)
+		{
+			s_MenuBlockMouse = blockMouse;
+			s_MenuBlockKeyboard = blockKeyboard;
+		}
+		static bool IsMenuBlockingKeyboard() { return s_MenuBlockKeyboard; }
+
+		// ── 键盘查询（UI/菜单激活时返回 false） ──
 		static bool IsKeyDown(KeyCode key) {
-			return s_Instance && !s_BlockKeyboard && s_Instance->IsKeyDown(key);
+			return s_Instance && !s_BlockKeyboard && !s_MenuBlockKeyboard &&
+			       s_Instance->IsKeyDown(key);
 		}
 		static bool IsKeyPressed(KeyCode key) {
-			return s_Instance && !s_BlockKeyboard && s_Instance->IsKeyPressed(key);
+			return s_Instance && !s_BlockKeyboard && !s_MenuBlockKeyboard &&
+			       s_Instance->IsKeyPressed(key);
 		}
 		static bool IsKeyReleased(KeyCode key) {
-			return s_Instance && !s_BlockKeyboard && s_Instance->IsKeyReleased(key);
+			return s_Instance && !s_BlockKeyboard && !s_MenuBlockKeyboard &&
+			       s_Instance->IsKeyReleased(key);
 		}
 
 		// ── 鼠标按钮查询（UI 激活时返回 false） ──
 		static bool IsMouseButtonDown(MouseCode b) {
-			return s_Instance && !s_BlockMouse && s_Instance->IsMouseButtonDown(b);
+			return s_Instance && !s_BlockMouse && !s_MenuBlockMouse &&
+			       s_Instance->IsMouseButtonDown(b);
 		}
 		static bool IsMouseButtonPressed(MouseCode b) {
-			return s_Instance && !s_BlockMouse && s_Instance->IsMouseButtonPressed(b);
+			return s_Instance && !s_BlockMouse && !s_MenuBlockMouse &&
+			       s_Instance->IsMouseButtonPressed(b);
 		}
 		static bool IsMouseButtonReleased(MouseCode b) {
-			return s_Instance && !s_BlockMouse && s_Instance->IsMouseButtonReleased(b);
+			return s_Instance && !s_BlockMouse && !s_MenuBlockMouse &&
+			       s_Instance->IsMouseButtonReleased(b);
 		}
 
 		// ── 鼠标位置／增量查询（UI 激活时返回 0） ──
 		static float GetMouseX() {
-			return (!s_Instance || s_BlockMouse) ? 0.0f : s_Instance->GetMouseX();
+			return (!s_Instance || s_BlockMouse || s_MenuBlockMouse)
+			           ? 0.0f : s_Instance->GetMouseX();
 		}
 		static float GetMouseY() {
-			return (!s_Instance || s_BlockMouse) ? 0.0f : s_Instance->GetMouseY();
+			return (!s_Instance || s_BlockMouse || s_MenuBlockMouse)
+			           ? 0.0f : s_Instance->GetMouseY();
 		}
 		static float GetMouseDeltaX() {
-			return (!s_Instance || s_BlockMouse) ? 0.0f : s_Instance->GetMouseDeltaX();
+			return (!s_Instance || s_BlockMouse || s_MenuBlockMouse)
+			           ? 0.0f : s_Instance->GetMouseDeltaX();
 		}
 		static float GetMouseDeltaY() {
-			return (!s_Instance || s_BlockMouse) ? 0.0f : s_Instance->GetMouseDeltaY();
+			return (!s_Instance || s_BlockMouse || s_MenuBlockMouse)
+			           ? 0.0f : s_Instance->GetMouseDeltaY();
 		}
 		static float GetScrollDelta() {
-			return (!s_Instance || s_BlockMouse) ? 0.0f : s_Instance->GetScrollDelta();
+			return (!s_Instance || s_BlockMouse || s_MenuBlockMouse)
+			           ? 0.0f : s_Instance->GetScrollDelta();
 		}
 
 	private:
@@ -121,6 +146,8 @@ namespace Engine {
 		static std::unique_ptr<IInput> s_InstanceOwner;
 		static bool s_BlockMouse;
 		static bool s_BlockKeyboard;
+		static bool s_MenuBlockMouse;
+		static bool s_MenuBlockKeyboard;
 	};
 
 }

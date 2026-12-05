@@ -9,6 +9,9 @@
 #include "Engine/Core/RHI/GPUAllocatorFactory.h"
 #include "Engine/Core/RHI/GPUMemoryBlock.h"
 #include "Engine/Core/RHI/IGPUMemoryAllocator.h"
+#if defined(_WIN32) && defined(ENGINE_HAS_D3D12)
+#include "Engine/Core/RHI/D3D12MAAllocator.h"
+#endif
 #include "Engine/Core/Log.h"
 #include "Engine/MemoryTracker.h"
 #include <cstdlib>
@@ -645,9 +648,11 @@ namespace RHI {
                 allocator = std::make_unique<FallbackGPUAllocator>();
                 break;
             case AllocatorBackend::D3D12MA:
-                s_Log.Warn("D3D12MA not compiled, falling back to Software.");
-                allocator = std::make_unique<FallbackGPUAllocator>();
-                break;
+                // D3D12MA 需要原生设备；本重载没有设备参数，绝不伪装成软件实现。
+                s_Log.Error("D3D12MA requires a native D3D12 device: use "
+                            "CreateGPUMemoryAllocator(backend, config, device, adapter). "
+                            "Returning nullptr instead of silently using Fallback.");
+                return nullptr;
             case AllocatorBackend::Fallback:
             case AllocatorBackend::Default:
             default:
@@ -667,16 +672,72 @@ namespace RHI {
         return allocator;
     }
 
+    GPUMemoryAllocatorPtr CreateGPUMemoryAllocator(
+        AllocatorBackend backend, const GPUMemoryConfig& config,
+        void* nativeDevice, void* nativeAdapter)
+    {
+        const AllocatorBackend actualBackend =
+            (backend == AllocatorBackend::Default) ? GetDefaultBackend() : backend;
+
+        s_Log.Info("Creating GPU allocator with native handles: backend={}",
+                   AllocatorBackendName(actualBackend));
+
+#if defined(_WIN32) && defined(ENGINE_HAS_D3D12)
+        if (actualBackend == AllocatorBackend::D3D12MA) {
+            if (!nativeDevice) {
+                s_Log.Error("D3D12MA allocator requested without a native D3D12 device; "
+                            "refusing to substitute Fallback");
+                return nullptr;
+            }
+            auto allocator = CreateD3D12MAAllocator();
+            if (!allocator) {
+                s_Log.Error("Failed to create D3D12MA allocator instance");
+                return nullptr;
+            }
+            auto* d3d12Allocator = static_cast<D3D12MAAllocator*>(allocator.get());
+            if (!d3d12Allocator->InitializeWithD3D12(nativeDevice, nativeAdapter)) {
+                s_Log.Error("Failed to attach native D3D12 device to D3D12MA allocator");
+                return nullptr;
+            }
+            if (!allocator->Initialize(config)) {
+                s_Log.Error("Failed to initialize D3D12MA allocator");
+                return nullptr;
+            }
+            return allocator;
+        }
+#else
+        if (actualBackend == AllocatorBackend::D3D12MA) {
+            s_Log.Error("D3D12MA backend is not compiled on this platform; "
+                        "refusing to substitute Fallback");
+            return nullptr;
+        }
+        (void)nativeDevice;
+        (void)nativeAdapter;
+#endif
+        // VMA / Fallback：本重载与 2 参数重载行为一致。
+        return CreateGPUMemoryAllocator(actualBackend, config);
+    }
+
     bool IsBackendAvailable(AllocatorBackend backend) noexcept {
         switch (backend) {
             case AllocatorBackend::Fallback:
             case AllocatorBackend::Default: return true;
+            case AllocatorBackend::D3D12MA:
+#if defined(_WIN32) && defined(ENGINE_HAS_D3D12)
+                return true;
+#else
+                return false;
+#endif
             default: return false;
         }
     }
 
     AllocatorBackend GetDefaultBackend() noexcept {
+#if defined(_WIN32) && defined(ENGINE_HAS_D3D12)
+        return AllocatorBackend::D3D12MA;
+#else
         return AllocatorBackend::Fallback;
+#endif
     }
 
 } // namespace RHI

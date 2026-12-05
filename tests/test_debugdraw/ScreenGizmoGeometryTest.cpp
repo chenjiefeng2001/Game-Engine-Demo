@@ -10,6 +10,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "DebugDrawGLFixture.h"
+#include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/ScreenGizmoGeometry.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
@@ -306,6 +307,172 @@ TEST(ScreenGizmoGeometry, OccludedHandleStillWinsTheHoverHitTest) {
 // ============================================================
 // Real GL: the depth pass is actually hidden by scene depth
 // ============================================================
+
+TEST(ScreenGizmoGeometry, RotateAddsRingsAndScaleAddsBoxCaps) {
+    ScreenGizmoCamera camera = EditorLikeCamera(10.0f);
+    ScreenGizmoFrame moveFrame;
+    ASSERT_TRUE(BuildScreenGizmoFrame(camera, Vec3(0.0f, 0.0f, 0.0f), nullptr,
+                                      &moveFrame));
+
+    camera.tool = 2;
+    ScreenGizmoFrame rotateFrame;
+    ASSERT_TRUE(BuildScreenGizmoFrame(camera, Vec3(0.0f, 0.0f, 0.0f), nullptr,
+                                      &rotateFrame));
+    EXPECT_GT(rotateFrame.visible.size(), moveFrame.visible.size())
+        << "rotate must add three dashed rings";
+    EXPECT_EQ(rotateFrame.visible.size(), rotateFrame.occluded.size());
+
+    // Ring samples are world-space: at least one of them must sit off the
+    // pivot plane, otherwise the ring was flattened by the pixel resolver.
+    bool offPlane = false;
+    for (const auto& segment : rotateFrame.visible) {
+        const Vec3 midpoint{(segment.from.x + segment.to.x) * 0.5f,
+                            (segment.from.y + segment.to.y) * 0.5f,
+                            (segment.from.z + segment.to.z) * 0.5f};
+        const Vec3 offset{midpoint.x - rotateFrame.pivot.x,
+                          midpoint.y - rotateFrame.pivot.y,
+                          midpoint.z - rotateFrame.pivot.z};
+        if (std::fabs(Vec3::Dot(offset, rotateFrame.forward)) > 1e-3f) {
+            offPlane = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(offPlane)
+        << "rings must be authored in world space, not on the pivot plane";
+
+    camera.tool = 3;
+    ScreenGizmoFrame scaleFrame;
+    ASSERT_TRUE(BuildScreenGizmoFrame(camera, Vec3(0.0f, 0.0f, 0.0f), nullptr,
+                                      &scaleFrame));
+    EXPECT_GT(scaleFrame.visible.size(), moveFrame.visible.size())
+        << "scale must add a box cap per visible axis";
+    EXPECT_EQ(scaleFrame.visible.size(), scaleFrame.occluded.size());
+}
+
+TEST(EditorCameraNavigation, Wheel_changes_orthographic_size_in_ortho_projection) {
+    EditorCamera camera;
+    camera.SetActive(true);
+    camera.SetExternalInputMode(true);
+    camera.SetProjectionType(CameraProjectionType::Orthographic);
+    camera.SetOrthographicSize(5.0f);
+
+    EditorCameraInput input;
+    input.mouseWheel = -1.0f;
+    camera.SetExternalInput(input);
+    camera.ProcessInput(0.016f);
+    camera.OnUpdate(0.25f);
+
+    // Wheel -1 widens the orthographic view; Perspective distance is untouched.
+    EXPECT_GT(camera.GetOrthographicSize(), 5.0f);
+    EXPECT_NEAR(10.0f, camera.GetDistance(), 1e-4f);
+}
+
+TEST(EditorCameraNavigation, Right_mouse_held_W_and_E_move_the_camera_without_ctrl) {
+    EditorCamera camera;
+    camera.SetActive(true);
+    camera.SetExternalInputMode(true);
+    camera.SetDistance(10.0f);
+    camera.SetPitch(0.0f);
+    camera.SetYaw(0.0f);
+    const Vec3 before = camera.GetFocusPoint();
+
+    EditorCameraInput input;
+    input.rightDown = true;
+    input.keyW = true;
+    input.keyE = true;
+    camera.SetExternalInput(input);
+    camera.ProcessInput(0.1f);
+
+    const Vec3 after = camera.GetFocusPoint();
+    // W follows the forward vector, E adds world up; no Ctrl is involved at
+    // the camera layer (the old hotkey conflict lived in the view).
+    EXPECT_GT(after.x, before.x);
+    EXPECT_GT(after.y, before.y);
+}
+
+TEST(ScreenGizmoGeometry, LocalBasisRotatesTheProjectedHandles) {
+    ScreenGizmoCamera world = EditorLikeCamera(10.0f);
+    ScreenGizmoFrame worldFrame;
+    ASSERT_TRUE(BuildScreenGizmoFrame(world, Vec3(0.0f, 0.0f, 0.0f), nullptr,
+                                      &worldFrame));
+
+    ScreenGizmoCamera local = world;
+    local.axisX = Vec3(0.0f, 0.0f, 1.0f);
+    local.axisY = Vec3(0.0f, 1.0f, 0.0f);
+    local.axisZ = Vec3(1.0f, 0.0f, 0.0f);
+    ScreenGizmoFrame localFrame;
+    ASSERT_TRUE(BuildScreenGizmoFrame(local, Vec3(0.0f, 0.0f, 0.0f), nullptr,
+                                      &localFrame));
+
+    // X and Z swap; at this camera pose their projected directions differ.
+    EXPECT_GT(std::abs(worldFrame.tips[0].x - localFrame.tips[0].x) +
+                  std::abs(worldFrame.tips[0].y - localFrame.tips[0].y),
+              1.0f);
+    EXPECT_GT(std::abs(worldFrame.tips[2].x - localFrame.tips[2].x) +
+                  std::abs(worldFrame.tips[2].y - localFrame.tips[2].y),
+              1.0f);
+}
+
+TEST(ScreenGizmoGeometry, ViewBasisFollowsTheCameraRightAndUpVectors) {
+    Vec3 x, y, z;
+    ScreenGizmoViewBasis(Vec3(-1.0f, 0.0f, 0.0f), &x, &y, &z);
+    EXPECT_NEAR(0.0f, x.x, 1e-4f);
+    EXPECT_NEAR(0.0f, x.y, 1e-4f);
+    EXPECT_NEAR(-1.0f, x.z, 1e-4f);
+    EXPECT_NEAR(1.0f, y.y, 1e-4f);
+    EXPECT_NEAR(-1.0f, z.x, 1e-4f);
+
+    // Looking straight up makes cross(forward, worldUp) degenerate; the
+    // fallback must still produce a finite orthonormal X/Y pair.
+    ScreenGizmoViewBasis(Vec3(0.0f, 1.0f, 0.0f), &x, &y, &z);
+    EXPECT_NEAR(0.0f, Vec3::Dot(x, y), 1e-4f);
+}
+
+TEST(ScreenGizmoGeometry, GridPlaneAxesMapEachPlane) {
+    int32 u = -1;
+    int32 v = -1;
+    GridPlaneAxes(0, &u, &v);
+    EXPECT_EQ(0, u);
+    EXPECT_EQ(2, v);
+    GridPlaneAxes(1, &u, &v);
+    EXPECT_EQ(0, u);
+    EXPECT_EQ(1, v);
+    GridPlaneAxes(2, &u, &v);
+    EXPECT_EQ(1, u);
+    EXPECT_EQ(2, v);
+    GridPlaneAxes(99, &u, &v);
+    EXPECT_EQ(0, u) << "out-of-range planes fall back to XZ";
+    EXPECT_EQ(2, v);
+}
+
+TEST(ScreenGizmoGeometry, SelectionPivotUsesThePrimaryWhenRequested) {
+    const Vec3 positions[3] = {
+        Vec3(1.0f, 0.0f, 0.0f),
+        Vec3(3.0f, 0.0f, 0.0f),
+        Vec3(5.0f, 0.0f, 0.0f),
+    };
+
+    const Vec3 median = ScreenGizmoSelectionPivot(positions, 3, false);
+    EXPECT_NEAR(3.0f, median.x, 1e-4f);
+    const Vec3 primary = ScreenGizmoSelectionPivot(positions, 3, true);
+    EXPECT_NEAR(1.0f, primary.x, 1e-4f);
+
+    const Vec3 empty = ScreenGizmoSelectionPivot(positions, 0, false);
+    EXPECT_NEAR(0.0f, empty.x, 1e-4f);
+}
+
+TEST(ScreenGizmoGeometry, ViewBasisForeshortensTheZAxis) {
+    ScreenGizmoCamera camera = EditorLikeCamera(10.0f);
+    ScreenGizmoViewBasis(camera.forward, &camera.axisX, &camera.axisY,
+                         &camera.axisZ);
+    ScreenGizmoFrame frame;
+    ASSERT_TRUE(BuildScreenGizmoFrame(camera, Vec3(0.0f, 0.0f, 0.0f), nullptr,
+                                      &frame));
+    EXPECT_TRUE(frame.axisVisible[0]) << "screen-right X must be draggable";
+    EXPECT_TRUE(frame.axisVisible[1]) << "screen-up Y must be draggable";
+    EXPECT_FALSE(frame.axisVisible[2])
+        << "the view-direction Z axis projects to a point";
+}
 
 TEST(ScreenGizmoGLTest, SubmitDrawsBothPassesIntoTheFramebuffer) {
     DebugDrawGLFixture fixture;

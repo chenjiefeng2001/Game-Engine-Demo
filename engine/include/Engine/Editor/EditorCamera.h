@@ -47,7 +47,11 @@ namespace Engine {
         void SetDistance(float32 distance) { m_Distance = distance; m_SmoothZoom = distance; m_Dirty = true; }
         void SetFieldOfView(float32 degrees) { m_FieldOfView = degrees; m_Dirty = true; }
         float32 GetFieldOfView() const { return m_FieldOfView; }
-        void SetOrthographicSize(float32 size) { m_OrthographicSize = size; m_Dirty = true; }
+        void SetOrthographicSize(float32 size) {
+            m_OrthographicSize = size;
+            m_SmoothOrthographicSize = size;
+            m_Dirty = true;
+        }
         float32 GetOrthographicSize() const { return m_OrthographicSize; }
         void SetClipPlanes(float32 nearPlane, float32 farPlane) {
             m_NearPlane = nearPlane; m_FarPlane = farPlane; m_Dirty = true;
@@ -57,13 +61,21 @@ namespace Engine {
         uint32_t GetStateRevision() const { return m_StateRevision; }
         void BumpStateRevision() { ++m_StateRevision; }
 
-        void SetProjectionType(CameraProjectionType type) { m_ProjectionType = type; m_Dirty = true; }
+        void SetProjectionType(CameraProjectionType type) {
+            m_ProjectionType = type;
+            m_SmoothZoom = m_Distance;
+            m_SmoothOrthographicSize = m_OrthographicSize;
+            m_Dirty = true;
+        }
         CameraProjectionType GetProjectionType() const { return m_ProjectionType; }
 
         void SetPitch(float32 pitch) { m_Pitch = pitch; m_Dirty = true; }
         void SetYaw(float32 yaw) { m_Yaw = yaw; m_Dirty = true; }
+        /// v1.32: camera roll in degrees, applied to the view up vector.
+        void SetRoll(float32 roll);
         float32 GetPitch() const { return m_Pitch; }
         float32 GetYaw() const { return m_Yaw; }
+        float32 GetRoll() const { return m_Roll; }
 
         void LockRotation(bool lock) { m_RotationLocked = lock; }
         bool IsRotationLocked() const { return m_RotationLocked; }
@@ -117,6 +129,7 @@ namespace Engine {
         Vec3   m_Position    = { 0.0f, 0.0f, 10.0f };
         float32 m_Yaw        = 0.0f;
         float32 m_Pitch      = 0.0f;
+        float32 m_Roll       = 0.0f;
         float32 m_FlySpeed   = kDefaultFlySpeed;
 
         Vec3   m_FocusPoint  = { 0.0f, 0.0f, 0.0f };
@@ -155,6 +168,7 @@ namespace Engine {
         float32 m_SmoothPitchVelocity = 0.0f;
         float32 m_SmoothZoom        = 0.0f;
         float32 m_SmoothZoomVelocity = 0.0f;
+        float32 m_SmoothOrthographicSize = 5.0f;
         bool    m_Dirty             = true;
 
         // ── Phase 7: External input ──

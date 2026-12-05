@@ -98,6 +98,7 @@ namespace Engine {
         bool m_AnimateLights = true;
         float m_LightAngle = 0.0f;
         uint32 m_FrameCount = 0;
+        bool m_ShowDebugInfo = true;
 
         // 菜单状态
         bool m_GameStarted = false;

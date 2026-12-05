@@ -10,7 +10,8 @@
  *   3. 三角形/顶点计数
  *   4. 显存占用 (VRAM Usage)
  *   5. GPU Profiler 视图: 实时瀑布图（固定 Pass 表，避免窗口抖动）
- *   6-12. 渲染调试面板
+ *   6-8. Renderer Debug 可选组: View Modes / Buffer Visualization /
+ *        Textures & Assets（其余调试数据组只在渲染器真正消费时开放）
  */
 
 #include "Engine/Types.h"
@@ -107,6 +108,12 @@ namespace Engine {
 
         void OnImGui();
 
+        /// <summary>
+        /// Draws the renderer-debug groups that are too large for the always-on
+        /// performance window. EngineEditor's Renderer Debug panel calls this.
+        /// </summary>
+        void DrawDebugPanels();
+
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const        { return m_Visible; }
         void ToggleVisibility()       { m_Visible = !m_Visible; }
@@ -118,8 +125,12 @@ namespace Engine {
         void DrawGeometryCounts();
         void DrawVRAMUsage();
         void DrawGPUProfiler();
+        // Exposed from DrawDebugPanels only when the renderer has a consumer.
         void DrawViewModes();
         void DrawBufferVisualization();
+        // Renderer-dependent groups retained for renderers that provide the
+        // matching debug data; DrawDebugPanels keeps them hidden until a real
+        // consumer exists (false affordances are worse than a missing checkbox).
         void DrawLightingAndShadows();
         void DrawGeometryAndCulling();
         void DrawPostProcessing();

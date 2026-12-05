@@ -101,6 +101,56 @@ float32 ScreenGizmoPixelSize(float32 viewportWidth, float32 viewportHeight) {
                       kScreenGizmoMinPixels, kScreenGizmoMaxPixels);
 }
 
+void ScreenGizmoViewBasis(const Vec3& forward, Vec3* axisX, Vec3* axisY,
+                          Vec3* axisZ) {
+    glm::vec3 f(forward.x, forward.y, forward.z);
+    if (!Finite(f.x) || !Finite(f.y) || !Finite(f.z) ||
+        glm::length(f) < 1e-5f) {
+        f = glm::vec3(0.0f, 0.0f, -1.0f);
+    } else {
+        f = glm::normalize(f);
+    }
+    glm::vec3 right = glm::cross(f, glm::vec3(0.0f, 1.0f, 0.0f));
+    if (glm::length(right) < 1e-4f) {
+        right = glm::vec3(1.0f, 0.0f, 0.0f);
+    } else {
+        right = glm::normalize(right);
+    }
+    const glm::vec3 up = glm::normalize(glm::cross(right, f));
+    if (axisX) *axisX = ToEngine(right);
+    if (axisY) *axisY = ToEngine(up);
+    if (axisZ) *axisZ = ToEngine(f);
+}
+
+Vec3 ScreenGizmoSelectionPivot(const Vec3* positions, size_t count,
+                               bool primaryOnly) {
+    if (!positions || count == 0) return Vec3{0.0f, 0.0f, 0.0f};
+    if (primaryOnly) return positions[0];
+    glm::vec3 sum(0.0f);
+    for (size_t index = 0; index < count; ++index) {
+        sum += glm::vec3(positions[index].x, positions[index].y,
+                         positions[index].z);
+    }
+    return ToEngine(sum / static_cast<float32>(count));
+}
+
+void GridPlaneAxes(int32_t plane, int32_t* uAxis, int32_t* vAxis) {
+    switch (plane) {
+        case 1: // XY
+            if (uAxis) *uAxis = 0;
+            if (vAxis) *vAxis = 1;
+            break;
+        case 2: // YZ
+            if (uAxis) *uAxis = 1;
+            if (vAxis) *vAxis = 2;
+            break;
+        default: // XZ
+            if (uAxis) *uAxis = 0;
+            if (vAxis) *vAxis = 2;
+            break;
+    }
+}
+
 bool ProjectScreenGizmoPoint(const Mat4& viewProjection, const Vec3& world,
                              float32 width, float32 height, Vec2* out) {
     if (!out || !Finite(width) || !Finite(height) || width < 1.0f ||
@@ -197,9 +247,9 @@ bool BuildScreenGizmoFrame(const ScreenGizmoCamera& camera, const Vec3& pivot,
     // Axis directions are the *projected* world axes: exactly the rule the
     // managed hit test uses (TransformGizmoMath::TryBuildAxes).
     const glm::vec3 worldAxes[3] = {
-        glm::vec3(1.0f, 0.0f, 0.0f),
-        glm::vec3(0.0f, 1.0f, 0.0f),
-        glm::vec3(0.0f, 0.0f, 1.0f),
+        glm::vec3(camera.axisX.x, camera.axisX.y, camera.axisX.z),
+        glm::vec3(camera.axisY.x, camera.axisY.y, camera.axisY.z),
+        glm::vec3(camera.axisZ.x, camera.axisZ.y, camera.axisZ.z),
     };
     const glm::vec3 fallbacks[3] = {kFallbackX, kFallbackY, kFallbackZ};
     Vec2 directions[3];
@@ -281,10 +331,50 @@ bool BuildScreenGizmoFrame(const ScreenGizmoCamera& camera, const Vec3& pivot,
         out->visible.push_back(MakeSegment(from, to, color));
         out->occluded.push_back(MakeSegment(from, to, color));
     };
+    // Rings/boxes are authored in world space: intersecting every sample with
+    // the pivot plane would flatten a ring into a line.
+    const auto pushWorldSegment = [&](const glm::vec3& from, const glm::vec3& to,
+                                      const Vec4& color) {
+        out->visible.push_back(MakeSegment(ToEngine(from), ToEngine(to), color));
+        out->occluded.push_back(MakeSegment(ToEngine(from), ToEngine(to), color));
+    };
+
+    // Rotate: three axis rings around the pivot. Screen-rotate is the centre
+    // handle; the rings are the per-axis affordance.
+    if (camera.tool == 2) {
+        for (int32 axis = 0; axis < 3; ++axis) {
+            if (!out->axisVisible[axis]) continue;
+            const float32 reach = Vec3::Length(out->tipWorld[axis] - pivot);
+            if (!(reach > 1e-4f)) continue;
+            glm::vec3 axisDir = worldAxes[axis];
+            const float32 axisLength = glm::length(axisDir);
+            if (!std::isfinite(axisLength) || axisLength < 1e-5f) continue;
+            axisDir /= axisLength;
+            const glm::vec3 helper =
+                std::fabs(axisDir.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f)
+                                            : glm::vec3(1.0f, 0.0f, 0.0f);
+            const glm::vec3 u = glm::normalize(glm::cross(axisDir, helper));
+            const glm::vec3 v = glm::cross(axisDir, u);
+            const float32 ringRadius = reach * 0.72f;
+            constexpr int32 kSteps = 48;
+            glm::vec3 previous{};
+            for (int32 step = 0; step <= kSteps; ++step) {
+                const float32 angle = static_cast<float32>(step) /
+                                      static_cast<float32>(kSteps) * 6.2831853f;
+                const glm::vec3 point = planePoint + u * (std::cos(angle) * ringRadius) +
+                                        v * (std::sin(angle) * ringRadius);
+                if (step > 0) pushWorldSegment(previous, point, colors[axis]);
+                previous = point;
+            }
+        }
+    }
 
     for (int32 axis = 0; axis < 3; ++axis) {
         if (!out->axisVisible[axis]) continue;
         pushSegment(origin, tips[axis], colors[axis]);
+
+        // Rotate shows rings only; move/scale keep the arrow handle body.
+        if (camera.tool == 2) continue;
 
         // Arrow head: two barbs 11 px back with a 5 px half width, plus the
         // base line. All authored in pixels, then placed on the pivot plane.
@@ -296,19 +386,42 @@ bool BuildScreenGizmoFrame(const ScreenGizmoCamera& camera, const Vec3& pivot,
         pushSegment(tips[axis], a, colors[axis]);
         pushSegment(tips[axis], b, colors[axis]);
         pushSegment(a, b, colors[axis]);
+
+        // Scale: a box cap at each visible axis tip (screen-size exact).
+        if (camera.tool == 3) {
+            const Vec2 squareNormal = arrowNormal;
+            const Vec2 boxCenter = tips[axis];
+            constexpr float32 kHalf = 5.0f;
+            const Vec2 s0 = boxCenter - direction * kHalf - squareNormal * kHalf;
+            const Vec2 s1 = boxCenter + direction * kHalf - squareNormal * kHalf;
+            const Vec2 s2 = boxCenter + direction * kHalf + squareNormal * kHalf;
+            const Vec2 s3 = boxCenter - direction * kHalf + squareNormal * kHalf;
+            pushSegment(s0, s1, colors[axis]);
+            pushSegment(s1, s2, colors[axis]);
+            pushSegment(s2, s3, colors[axis]);
+            pushSegment(s3, s0, colors[axis]);
+        }
     }
 
-    // Plane handles: the two quads the screen-space renderer used to draw.
-    const float32 planeOffset = size * 0.34f;
-    const Vec2 xEdge = origin + directions[0] * planeOffset;
-    const Vec2 xy =
-        origin + directions[0] * planeOffset + directions[1] * planeOffset;
-    const Vec2 xz =
-        origin + directions[0] * planeOffset + directions[2] * planeOffset;
-    pushSegment(origin, xEdge, kPlaneColor);
-    pushSegment(xEdge, xy, kPlaneColor);
-    pushSegment(origin, xz, kPlaneColor);
-    pushSegment(xEdge, xz, kPlaneColor);
+    // Plane handles are a translate affordance; rotate/scale must not show a
+    // quad that the managed hit test cannot use in those modes.
+    if (camera.tool == 1) {
+        const float32 planeOffset = size * 0.34f;
+        const Vec2 xEdge = origin + directions[0] * planeOffset;
+        const Vec2 xy =
+            origin + directions[0] * planeOffset + directions[1] * planeOffset;
+        const Vec2 xz =
+            origin + directions[0] * planeOffset + directions[2] * planeOffset;
+        const Vec2 yEdge = origin + directions[1] * planeOffset;
+        const Vec2 yz =
+            origin + directions[1] * planeOffset + directions[2] * planeOffset;
+        pushSegment(origin, xEdge, kPlaneColor);
+        pushSegment(xEdge, xy, kPlaneColor);
+        pushSegment(origin, xz, kPlaneColor);
+        pushSegment(xEdge, xz, kPlaneColor);
+        pushSegment(origin, yEdge, kPlaneColor);
+        pushSegment(yEdge, yz, kPlaneColor);
+    }
 
     // Core square, 4 px half extents in pixel space.
     const float32 core = 4.0f;

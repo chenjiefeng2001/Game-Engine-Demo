@@ -107,7 +107,9 @@ bool IsCanonicalGuid(const Json& value, ResourceGUID* out) {
 }
 
 bool ValidateMesh(const Json& data, const char* context, std::string* error) {
-    if (!CheckKeys(data, {"meshGuid"}, {}, context, error)) return false;
+    if (!CheckKeys(data, {"meshGuid", "visible"}, {}, context, error)) return false;
+    if (data.contains("visible") && !data["visible"].is_boolean())
+        return Fail(error, std::string(context) + ".visible must be boolean");
     if (!data.contains("meshGuid")) return true;
     if (!IsCanonicalGuid(data["meshGuid"], nullptr))
         return Fail(error, std::string(context) + ".meshGuid must be a nonzero "

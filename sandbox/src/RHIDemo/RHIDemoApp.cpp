@@ -39,6 +39,7 @@
 #include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Core/RHI/VulkanIRHIDevice.h"
 #include "Engine/Core/RHI/D3D12IRHIDevice.h"
+#include "Engine/Core/RHI/D3D12ShaderRegistry.h"
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Vulkan/ShaderRegistry.h"
 
@@ -111,6 +112,24 @@ layout(location = 0) in vec3 vColor;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = vec4(vColor * params.tint.rgb, 1.0); }
 )";
+#if defined(ENGINE_HAS_D3D12)
+static const char* kDxDemoVS = R"hlsl(
+cbuffer Tint : register(b0) { float4 tint; };
+struct VSIn  { float3 pos : POSITION; float3 color : COLOR; };
+struct VSOut { float4 pos : SV_POSITION; float3 color : COLOR; };
+VSOut main(VSIn input) {
+    VSOut output;
+    output.pos = float4(input.pos, 1.0f);
+    output.color = input.color * tint.rgb;
+    return output;
+}
+)hlsl";
+static const char* kDxDemoPS = R"hlsl(
+struct VSOut { float4 pos : SV_POSITION; float3 color : COLOR; };
+float4 main(VSOut input) : SV_Target { return float4(input.color, 1.0f); }
+)hlsl";
+#endif
+
 #if defined(ENGINE_HAS_VULKAN)
 static bool BindNativeWindow(RHI::VulkanDevice* dev, GLFWwindow* window);
 #endif
@@ -200,11 +219,42 @@ bool RHIDemoApp::InitD3D12() {
     m_RHIWindow->Show();
 
     m_Device = std::make_unique<RHI::D3D12Device>();
-    if (!m_Device->Initialize(m_RHIWindow->GetHWND(), m_RHIWindow->GetWidth(), m_RHIWindow->GetHeight()))
+    // 不在此处建交换链：HWND 交由首帧的 CreateSwapChain 绑定，避免设备内部
+    // 交换链与 demo 的交换链重复创建。
+    if (!m_Device->Initialize(nullptr, 0, 0))
         return false;
     m_GPUName = m_Device->GetDeviceName();
     std::printf("  [RHIDemo] D3D12 设备已初始化 | %s\n", m_GPUName.c_str());
-    std::printf("  [RHIDemo] 注意：该路径尚未接线渲染 —— Run() 只轮询事件，不提交任何命令缓冲\n");
+
+    if (!RHI::RegisterD3D12Shader("rhidemo_vs", ShaderStageType::Vertex, kDxDemoVS)
+        || !RHI::RegisterD3D12Shader("rhidemo_fs", ShaderStageType::Fragment, kDxDemoPS)) {
+        std::printf("  [RHIDemo] D3D12 HLSL 编译失败，退回内建着色器\n");
+    }
+
+    const VkDemoVertex verts[] = {
+        {-0.85f, -0.75f,  0.8f,  1.0f, 0.55f, 0.15f},
+        { 0.10f, -0.75f,  0.8f,  1.0f, 0.55f, 0.15f},
+        {-0.40f,  0.85f,  0.8f,  1.0f, 0.55f, 0.15f},
+        {-0.60f, -0.60f,  0.2f,  0.20f, 0.85f, 0.95f},
+        { 0.65f, -0.60f,  0.2f,  0.20f, 0.85f, 0.95f},
+        { 0.05f,  0.75f,  0.2f,  0.20f, 0.85f, 0.95f},
+    };
+    m_DxVertexCount = static_cast<uint32_t>(sizeof(verts) / sizeof(verts[0]));
+    RHI::RHIBufferDesc vbDesc{};
+    vbDesc.size = sizeof(verts);
+    vbDesc.memoryUsage = RHI::MemoryUsage::CPU_To_GPU;
+    vbDesc.initialData = verts;
+    m_DxVertexBuffer = m_Device->CreateBuffer(vbDesc);
+
+    RHI::RHIBufferDesc uboDesc{};
+    uboDesc.size = sizeof(VkDemoParams);
+    uboDesc.memoryUsage = RHI::MemoryUsage::CPU_To_GPU;
+    const VkDemoParams tint{1.0f, 1.0f, 1.0f, 1.0f};
+    uboDesc.initialData = &tint;
+    m_DxUniformBuffer = m_Device->CreateBuffer(uboDesc);
+
+    std::printf("  [RHIDemo] D3D12 几何就绪：%u 个顶点（首帧创建管线与深度附件）\n",
+                m_DxVertexCount);
     return true;
 #else
     return false;
@@ -400,6 +450,123 @@ void RHIDemoApp::RenderVulkanFrame() {
   }
 #endif // ENGINE_HAS_VULKAN
 
+#if defined(ENGINE_HAS_D3D12)
+void RHIDemoApp::RenderD3D12Frame() {
+    if (!m_SwapChain) {
+        RHI::SwapChainDesc desc{};
+        desc.width = static_cast<uint32_t>(m_RHIWindow->GetWidth());
+        desc.height = static_cast<uint32_t>(m_RHIWindow->GetHeight());
+        desc.format = RHI::Format::BGRA8_UNorm;
+        desc.bufferCount = 3;
+        desc.vSync = false;     // 启用 tearing（设备支持时）
+        desc.windowHandle = m_RHIWindow->GetHWND();
+        m_SwapChain = m_Device->CreateSwapChain(desc);
+        if (!m_SwapChain) {
+            if (!m_SwapChainReported) {
+                std::printf("  [RHIDemo] D3D12 CreateSwapChain 失败\n");
+                m_SwapChainReported = true;
+            }
+            return;
+        }
+    }
+
+    const uint32_t width = static_cast<uint32_t>(m_RHIWindow->GetWidth());
+    const uint32_t height = static_cast<uint32_t>(m_RHIWindow->GetHeight());
+    if (m_DxDepthWidth && (width != m_DxDepthWidth || height != m_DxDepthHeight)) {
+        m_SwapChain->Resize(width, height);
+        m_DxPipeline.reset();
+    }
+    if (width != m_DxDepthWidth || height != m_DxDepthHeight || !m_DxDepthTexture) {
+        RHI::TextureDesc depth{};
+        depth.width = width;
+        depth.height = height;
+        depth.format = RHI::Format::D32_Float;
+        m_DxDepthTexture = m_Device->CreateTexture(depth);
+        m_DxDepthWidth = width;
+        m_DxDepthHeight = height;
+        m_DxPipeline.reset();       // 尺寸变化不影响 PSO，但保持重建路径简单
+    }
+
+    RHI::IRHITexture* backBuffer =
+        m_SwapChain->GetBackBuffer(m_SwapChain->GetCurrentBackBufferIndex());
+    if (!backBuffer) return;
+
+    if (!m_DrawEnabled) {
+        auto clearList = m_Device->CreateCommandList(RHI::CommandListType::Direct);
+        if (clearList) {
+            RHI::RenderTargetDesc clear{};
+            clear.color[0] = backBuffer;
+            clear.colorCount = 1;
+            clear.clear = true;
+            clear.clearColor[0] = 0.15f;
+            clear.clearColor[1] = 0.20f;
+            clear.clearColor[2] = 0.35f;
+            clear.clearColor[3] = 1.0f;
+            clearList->Begin();
+            clearList->BeginRendering(clear);
+            clearList->EndRendering();
+            clearList->End();
+            clearList->Submit();
+        }
+        m_SwapChain->Present();
+        return;
+    }
+
+    if (!m_DxPipeline) {
+        RHI::GraphicsPSODesc pso{};
+        pso.vertexShader = StringID::Runtime("rhidemo_vs");
+        pso.pixelShader = StringID::Runtime("rhidemo_fs");
+        pso.rtvCount = 1;
+        pso.rtvFormats[0] = backBuffer->GetFormat();
+        pso.dsvFormat = RHI::Format::D32_Float;
+        pso.depthStencil.depthTest = true;
+        pso.depthStencil.depthWrite = true;
+        pso.vertexInput.buffers.push_back({0u, kVkVertexStride, RHI::VertexInputRate::Vertex});
+        pso.vertexInput.attributes.push_back({0u, 0u, RHI::Format::RGB32_Float, 0u});
+        pso.vertexInput.attributes.push_back({1u, 0u, RHI::Format::RGB32_Float, 12u});
+        pso.bindings.push_back({0u, 0u, RHI::DescriptorKind::UniformBuffer, 1u});
+        m_DxPipeline = m_Device->CreateGraphicsPSO(pso);
+        if (!m_DxPipeline) {
+            std::printf("  [RHIDemo] D3D12 管线创建失败，退回纯清除\n");
+            m_DrawEnabled = false;
+            return;
+        }
+    }
+
+    auto cmdList = m_Device->CreateCommandList(RHI::CommandListType::Direct);
+    if (!cmdList) return;
+    cmdList->Begin();
+
+    RHI::RenderTargetDesc targets{};
+    targets.color[0] = backBuffer;
+    targets.colorCount = 1;
+    targets.clear = true;
+    targets.clearColor[0] = 0.15f;
+    targets.clearColor[1] = 0.20f;
+    targets.clearColor[2] = 0.35f;
+    targets.clearColor[3] = 1.0f;
+    targets.depth = m_DxDepthTexture.get();
+    targets.depthClearValue = 1.0f;
+    cmdList->BeginRendering(targets);
+
+    cmdList->SetPipelineState(m_DxPipeline.get());
+    cmdList->SetVertexBuffer(0, m_DxVertexBuffer.get(), kVkVertexStride, 0);
+    cmdList->SetConstantBuffer(0, 0, m_DxUniformBuffer.get(), 0, sizeof(VkDemoParams));
+    cmdList->Draw(m_DxVertexCount, 0);
+
+    cmdList->EndRendering();
+    cmdList->End();
+    cmdList->Submit();
+    m_SwapChain->Present();
+    if (!m_DrawConfirmed) {
+        m_DrawConfirmed = true;
+        std::printf("  [RHIDemo] D3D12 几何路径已生效：%u 顶点 + D32 深度 + HLSL 管线\n",
+                    m_DxVertexCount);
+        std::fflush(stdout);
+    }
+}
+#endif // ENGINE_HAS_D3D12
+
 void RHIDemoApp::Run() {
     auto lastTime = std::chrono::high_resolution_clock::now();
     int fpsCount = 0;
@@ -423,6 +590,10 @@ void RHIDemoApp::Run() {
             if (m_Backend == RHI::RHIBackend::Vulkan) {
 #if defined(ENGINE_HAS_VULKAN)
                 RenderVulkanFrame();
+#endif
+            } else if (m_Backend == RHI::RHIBackend::D3D12) {
+#if defined(ENGINE_HAS_D3D12)
+                RenderD3D12Frame();
 #endif
             } else {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));

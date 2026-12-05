@@ -68,9 +68,11 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
     EXPECT_FALSE(mc->HasMeshGuid());
 
     mc->SetMeshGuid(kGuidA);
+    mc->m_Visible = false;
     nlohmann::json data;
     mc->Serialize(data);
     EXPECT_EQ(data["meshGuid"], kGuidA.ToHex());
+    EXPECT_EQ(data["visible"], false);
     EXPECT_FALSE(data.contains("status"));
     EXPECT_FALSE(data.contains("revision"));
 
@@ -78,6 +80,7 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
     auto* rc = static_cast<MeshComponent*>(restored.get());
     EXPECT_TRUE(rc->Deserialize(data));
     EXPECT_EQ(rc->GetMeshGuid(), kGuidA);
+    EXPECT_FALSE(rc->m_Visible);
 }
 
 TEST(MeshComponentContractTest, ReflectionPropertiesExposeGuidAndDiagnostics) {
@@ -119,6 +122,7 @@ TEST(MeshComponentContractTest, RejectsMalformedGuidAndAcceptsExplicitNull) {
     MeshComponent mc;
     EXPECT_TRUE(mc.Deserialize(nlohmann::json::object()));
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
+    EXPECT_TRUE(mc.m_Visible);
 
     EXPECT_FALSE(mc.Deserialize({{"meshGuid", "not-a-guid"}}));
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
@@ -130,9 +134,24 @@ TEST(MeshComponentContractTest, RejectsMalformedGuidAndAcceptsExplicitNull) {
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
 }
 
+TEST(MeshComponentContractTest, VisibilityDefaultsTrueAndRejectsWrongType) {
+    MeshComponent mc;
+    mc.m_Visible = false;
+    EXPECT_TRUE(mc.Deserialize(nlohmann::json::object()));
+    EXPECT_TRUE(mc.m_Visible);
+
+    EXPECT_FALSE(mc.Deserialize({{"visible", "false"}}));
+    EXPECT_TRUE(mc.m_Visible);
+    EXPECT_FALSE(mc.Deserialize({{"meshGuid", "bad"}, {"visible", false}}));
+    EXPECT_TRUE(mc.m_Visible);
+    EXPECT_TRUE(mc.Deserialize({{"visible", false}}));
+    EXPECT_FALSE(mc.m_Visible);
+}
+
 TEST(MeshComponentSerializationTest, CaptureSaveLoadColdStartKeepsGuid) {
     Scene scene;
-    AddMesh(scene, "A", kGuidA);
+    auto* hidden = AddMesh(scene, "A", kGuidA);
+    hidden->m_Visible = false;
     AddMesh(scene, "B", kGuidA);
     AddMesh(scene, "C", kGuidB);
     const SceneSnapshot captured = CaptureScene(scene, {});
@@ -159,6 +178,9 @@ TEST(MeshComponentSerializationTest, CaptureSaveLoadColdStartKeepsGuid) {
     EXPECT_EQ(a->GetMeshGuid(), kGuidA);
     EXPECT_EQ(b->GetMeshGuid(), kGuidA);
     EXPECT_EQ(c->GetMeshGuid(), kGuidB);
+    EXPECT_FALSE(a->m_Visible);
+    EXPECT_TRUE(b->m_Visible);
+    EXPECT_TRUE(c->m_Visible);
     EXPECT_EQ(a->GetRuntimeStatus(), MeshRuntimeStatus::NotRequested);
     EXPECT_FALSE(a->HasMesh());
     EXPECT_TRUE(out.result.warnings.empty());
