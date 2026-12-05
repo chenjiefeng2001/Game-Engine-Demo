@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
+using System.Text.Json;
 using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 
@@ -18,11 +20,13 @@ public interface IMeshBoundsProvider
 }
 
 /// <summary>
-/// Reads OBJ vertex bounds through the managed asset catalog. The parse is
-/// cached by file path plus write stamp/size, so frame-selected, the bounds
-/// pivot and Enclose filtering do not re-read the same asset on every call.
-/// Non-OBJ meshes deliberately fall back to the conservative component
-/// metadata in <see cref="SelectionBounds"/>.
+/// Reads mesh vertex bounds through the managed asset catalog: OBJ 'v' lines
+/// are scanned directly, while glTF/GLB POSITION accessor min/max supply the
+/// AABB without parsing buffers. The parse is cached by file path plus write
+/// stamp/size, so frame-selected, the bounds pivot and Enclose filtering do
+/// not re-read the same asset on every call. Formats without available bounds
+/// fall back to the conservative component metadata in
+/// <see cref="SelectionBounds"/>.
 /// </summary>
 public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     : IMeshBoundsProvider
@@ -41,12 +45,8 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             return false;
 
         var record = _catalog.FindByRelativePath(assetPath);
-        if (record is null || !string.Equals(
-                Path.GetExtension(record.FullPath), ".obj",
-                StringComparison.OrdinalIgnoreCase))
-        {
+        if (record is null)
             return false;
-        }
 
         var info = new FileInfo(record.FullPath);
         if (!info.Exists)
@@ -62,11 +62,51 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             return true;
         }
 
-        if (!TryReadObjBounds(record.FullPath, out min, out max))
+        if (!TryReadBounds(record.FullPath, out min, out max))
             return false;
 
         _cache[record.RelativePath] = new CachedBounds(stamp, size, min, max);
         return true;
+    }
+
+    private static bool TryReadBounds(string fullPath, out Vector3 min,
+        out Vector3 max)
+    {
+        min = default;
+        max = default;
+        var extension = Path.GetExtension(fullPath);
+        if (string.Equals(extension, ".obj", StringComparison.OrdinalIgnoreCase))
+            return TryReadObjBounds(fullPath, out min, out max);
+        try
+        {
+            if (string.Equals(extension, ".gltf",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return TryReadGltfBounds(
+                    File.ReadAllBytes(fullPath), out min, out max);
+            }
+
+            if (string.Equals(extension, ".glb",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return TryReadGlbBounds(
+                    File.ReadAllBytes(fullPath), out min, out max);
+            }
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private static bool TryGetMeshAsset(SceneNode node, out string assetPath)
@@ -141,6 +181,123 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         }
 
         return any;
+    }
+
+    private static bool TryReadGltfBounds(ReadOnlyMemory<byte> json,
+        out Vector3 min, out Vector3 max)
+    {
+        min = default;
+        max = default;
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("accessors", out var accessors) ||
+            accessors.ValueKind != JsonValueKind.Array ||
+            !root.TryGetProperty("meshes", out var meshes) ||
+            meshes.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        var any = false;
+        var accessorCount = accessors.GetArrayLength();
+        foreach (var mesh in meshes.EnumerateArray())
+        {
+            if (!mesh.TryGetProperty("primitives", out var primitives) ||
+                primitives.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var primitive in primitives.EnumerateArray())
+            {
+                if (!primitive.TryGetProperty("attributes", out var attributes) ||
+                    !attributes.TryGetProperty("POSITION", out var position) ||
+                    position.ValueKind != JsonValueKind.Number)
+                {
+                    continue;
+                }
+
+                var accessorIndex = position.GetInt32();
+                if (accessorIndex < 0 || accessorIndex >= accessorCount)
+                    continue;
+                var accessor = accessors[accessorIndex];
+                if (!accessor.TryGetProperty("min", out var accessorMin) ||
+                    !accessor.TryGetProperty("max", out var accessorMax) ||
+                    !TryGetVec3(accessorMin, out var localMin) ||
+                    !TryGetVec3(accessorMax, out var localMax))
+                {
+                    continue;
+                }
+
+                min = any ? Vector3.Min(min, localMin) : localMin;
+                max = any ? Vector3.Max(max, localMax) : localMax;
+                any = true;
+            }
+        }
+
+        return any;
+    }
+
+    private static bool TryReadGlbBounds(byte[] bytes, out Vector3 min,
+        out Vector3 max)
+    {
+        // GLB header: magic, version, total length; then length/type chunks.
+        // Only the JSON chunk is inspected because it carries accessor min/max.
+        const uint magic = 0x46546C67u;  // "glTF"
+        const uint jsonChunk = 0x4E4F534Au;  // "JSON"
+        min = default;
+        max = default;
+        if (bytes.Length < 12 ||
+            BinaryPrimitives.ReadUInt32LittleEndian(bytes) != magic)
+        {
+            return false;
+        }
+
+        var offset = 12;
+        while (offset + 8 <= bytes.Length)
+        {
+            var chunkLength = BinaryPrimitives.ReadUInt32LittleEndian(
+                bytes.AsSpan(offset));
+            var chunkType = BinaryPrimitives.ReadUInt32LittleEndian(
+                bytes.AsSpan(offset + 4));
+            offset += 8;
+            if (chunkLength > (uint)(bytes.Length - offset))
+                return false;
+            if (chunkType == jsonChunk)
+            {
+                return TryReadGltfBounds(
+                    bytes.AsMemory(offset, (int)chunkLength), out min, out max);
+            }
+
+            offset += (int)chunkLength;
+        }
+
+        return false;
+    }
+
+    private static bool TryGetVec3(JsonElement element, out Vector3 value)
+    {
+        value = default;
+        if (element.ValueKind != JsonValueKind.Array ||
+            element.GetArrayLength() < 3)
+        {
+            return false;
+        }
+
+        var x = element[0];
+        var y = element[1];
+        var z = element[2];
+        if (x.ValueKind != JsonValueKind.Number ||
+            y.ValueKind != JsonValueKind.Number ||
+            z.ValueKind != JsonValueKind.Number)
+        {
+            return false;
+        }
+
+        value = new Vector3(
+            (float)x.GetDouble(), (float)y.GetDouble(), (float)z.GetDouble());
+        return float.IsFinite(value.X) && float.IsFinite(value.Y) &&
+               float.IsFinite(value.Z);
     }
 
     private readonly record struct CachedBounds(
