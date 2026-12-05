@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
@@ -52,6 +53,60 @@ public sealed class AssetMeshBoundsProviderTests
         Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
         Assert.AreEqual(new Vector3(-1f, -2f, 0f), min);
         Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+    }
+
+    [TestMethod]
+    public void Gltf_position_accessor_min_max_drive_the_bounds()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "tri.gltf"),
+            """
+            {
+              "meshes": [
+                { "primitives": [ { "attributes": { "POSITION": 0 } } ] }
+              ],
+              "accessors": [
+                { "type": "VEC3", "min": [-2, -1, -0.5], "max": [3, 2, 1.5] }
+              ]
+            }
+            """);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/tri.gltf");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-2f, -1f, -0.5f), min);
+        Assert.AreEqual(new Vector3(3f, 2f, 1.5f), max);
+    }
+
+    [TestMethod]
+    public void Glb_json_chunk_bounds_are_read_without_a_sidecar()
+    {
+        WriteGlb(Path.Combine(_root, "models", "cube.glb"),
+            """
+            {
+              "meshes": [
+                { "primitives": [ { "attributes": { "POSITION": 0 } } ] }
+              ],
+              "accessors": [
+                { "type": "VEC3", "min": [-1, -2, -3], "max": [4, 5, 6] }
+              ]
+            }
+            """);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/cube.glb");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, -3f), min);
+        Assert.AreEqual(new Vector3(4f, 5f, 6f), max);
     }
 
     [TestMethod]
@@ -112,5 +167,22 @@ public sealed class AssetMeshBoundsProviderTests
         var node = new SceneNode(new UiId("mesh.bounds"), "Mesh", "Entity");
         node.AttachComponent(SceneComponentTypes.Transform);
         return node;
+    }
+
+    private static void WriteGlb(string path, string json)
+    {
+        var jsonBytes = Encoding.UTF8.GetBytes(json);
+        var padding = (4 - jsonBytes.Length % 4) % 4;
+        var chunk = new byte[jsonBytes.Length + padding];
+        Array.Fill(chunk, (byte)' ');  // GLB JSON chunk padding is spaces
+        Array.Copy(jsonBytes, chunk, jsonBytes.Length);
+        using var stream = File.Create(path);
+        using var writer = new BinaryWriter(stream);
+        writer.Write(0x46546C67u);  // "glTF"
+        writer.Write(1u);           // version
+        writer.Write((uint)(12 + 8 + chunk.Length));
+        writer.Write((uint)chunk.Length);
+        writer.Write(0x4E4F534Au);  // "JSON"
+        writer.Write(chunk);
     }
 }
