@@ -17,14 +17,16 @@ namespace Nova.Editor.Services.Viewport;
 public static class SelectionBounds
 {
     public static bool TryCompute(IEnumerable<SceneNode> nodes,
-        out Vector3 min, out Vector3 max)
+        out Vector3 min, out Vector3 max,
+        IMeshBoundsProvider? meshBounds = null)
     {
         min = new Vector3(float.MaxValue);
         max = new Vector3(float.MinValue);
         var any = false;
         foreach (var node in nodes)
         {
-            if (!TryComputeNode(node, out var nodeMin, out var nodeMax))
+            if (!TryComputeNode(node, out var nodeMin, out var nodeMax,
+                    meshBounds))
                 continue;
             min = Vector3.Min(min, nodeMin);
             max = Vector3.Max(max, nodeMax);
@@ -41,8 +43,14 @@ public static class SelectionBounds
     }
 
     public static bool TryComputeNode(SceneNode node, out Vector3 min,
-        out Vector3 max)
+        out Vector3 max, IMeshBoundsProvider? meshBounds = null)
     {
+        if (meshBounds is not null &&
+            meshBounds.TryGetNodeBounds(node, out var localMin, out var localMax))
+        {
+            return TryTransformBounds(node, localMin, localMax, out min, out max);
+        }
+
         var world = TransformGizmoMath.WorldTransform(node);
         var half = LocalHalfExtents(node);
         var scaled = new Vector3(
@@ -55,6 +63,44 @@ public static class SelectionBounds
         return
             float.IsFinite(min.X) && float.IsFinite(min.Y) && float.IsFinite(min.Z) &&
             float.IsFinite(max.X) && float.IsFinite(max.Y) && float.IsFinite(max.Z);
+    }
+
+    /// <summary>
+    /// Transforms the mesh-local AABB corners through the node's world matrix
+    /// and takes the enclosing world AABB. Corner transformation (rather than a
+    /// half-extent rotation) preserves asymmetric meshes whose pivot is not at
+    /// the geometric center.
+    /// </summary>
+    private static bool TryTransformBounds(SceneNode node, Vector3 localMin,
+        Vector3 localMax, out Vector3 min, out Vector3 max)
+    {
+        var world = TransformGizmoMath.WorldTransform(node);
+        min = new Vector3(float.MaxValue);
+        max = new Vector3(float.MinValue);
+        var any = false;
+        for (var index = 0; index < 8; index++)
+        {
+            var local = new Vector3(
+                (index & 1) == 0 ? localMin.X : localMax.X,
+                (index & 2) == 0 ? localMin.Y : localMax.Y,
+                (index & 4) == 0 ? localMin.Z : localMax.Z);
+            var scaled = new Vector3(
+                local.X * world.Scale.X,
+                local.Y * world.Scale.Y,
+                local.Z * world.Scale.Z);
+            var point = Vector3.Transform(scaled, world.Rotation) + world.Position;
+            if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) ||
+                !float.IsFinite(point.Z))
+            {
+                continue;
+            }
+
+            min = Vector3.Min(min, point);
+            max = Vector3.Max(max, point);
+            any = true;
+        }
+
+        return any;
     }
 
     public static Vector3 Center(Vector3 min, Vector3 max) => (min + max) * 0.5f;
