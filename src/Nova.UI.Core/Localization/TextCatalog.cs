@@ -474,6 +474,7 @@ public static class TextCatalogFactory
         yield return New("viewport.overlay.cameras", "Camera frustums");
         yield return New("viewport.overlay.lights", "Light icons");
         yield return New("viewport.overlay.selection", "Selection outline");
+        yield return New("viewport.overlay.empty", "Empty objects");
         yield return New("viewport.overlay.normals", "Show normals");
         yield return New("viewport.overlay.relationships", "Relationship lines");
         yield return New("viewport.normal.source", "Normal source");

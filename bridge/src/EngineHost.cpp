@@ -1974,14 +1974,66 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             uint32_t hoverObjectId = 0;
             uint64_t hoverEntityId = 0;
             if (hoverInside) {
-                const auto hoverReadback = m_PresentationFbo->ReadPickPixel(
-                    hoverX, hoverY, 0.0f, 0.0f);
-                if (hoverReadback.status ==
-                    Engine::OpenGLFramebuffer::PickReadbackStatus::Hit) {
-                    hoverObjectId = static_cast<uint32_t>(hoverReadback.entityId);
-                    hoverEntityId = ResolveSceneEntityIdForObjectId(hoverObjectId);
-                    if (hoverEntityId == 0) hoverObjectId = 0;
+                const Engine::EditorCamera* hoverCamera = nullptr;
+                if (quadLayout) {
+                    hoverCamera = activeSlot == 1
+                                      ? m_Application->GetProduction3DCameraMutable()
+                                      : ResolveSlotCamera(activeSlot);
+                } else {
+                    hoverCamera = singleActiveCamera
+                                      ? singleActiveCamera
+                                      : m_Application->GetProduction3DCamera();
                 }
+                const uint32_t hoverCameraRevision =
+                    hoverCamera ? hoverCamera->GetStateRevision() : 0;
+                bool useCachedHover = false;
+                {
+                    std::lock_guard<std::mutex> lock(m_Mutex);
+                    useCachedHover =
+                        m_HoverState.cacheValid &&
+                        m_HoverState.cachedQueryRevision ==
+                            m_HoverState.queryRevision &&
+                        m_HoverState.cachedSurfaceGeneration ==
+                            m_HoverState.surfaceGeneration &&
+                        m_HoverState.cachedSceneGeneration ==
+                            m_HoverState.sceneGeneration &&
+                        m_HoverState.cachedCameraRevision == hoverCameraRevision &&
+                        m_HoverState.cachedActiveSlot ==
+                            static_cast<uint32_t>(activeSlot) &&
+                        m_HoverState.cachedQuadLayout == quadLayout;
+                    if (useCachedHover) {
+                        hoverObjectId = m_HoverState.cachedObjectId;
+                        hoverEntityId = m_HoverState.cachedEntityId;
+                    }
+                }
+                if (!useCachedHover) {
+                    const auto hoverReadback = m_PresentationFbo->ReadPickPixel(
+                        hoverX, hoverY, 0.0f, 0.0f);
+                    if (hoverReadback.status ==
+                        Engine::OpenGLFramebuffer::PickReadbackStatus::Hit) {
+                        hoverObjectId = static_cast<uint32_t>(hoverReadback.entityId);
+                        hoverEntityId = ResolveSceneEntityIdForObjectId(hoverObjectId);
+                        if (hoverEntityId == 0) hoverObjectId = 0;
+                    }
+                    std::lock_guard<std::mutex> lock(m_Mutex);
+                    m_HoverState.cachedObjectId = hoverObjectId;
+                    m_HoverState.cachedEntityId =
+                        static_cast<uint32_t>(hoverEntityId);
+                    m_HoverState.cachedQueryRevision = m_HoverState.queryRevision;
+                    m_HoverState.cachedSurfaceGeneration =
+                        m_HoverState.surfaceGeneration;
+                    m_HoverState.cachedSceneGeneration =
+                        m_HoverState.sceneGeneration;
+                    m_HoverState.cachedCameraRevision = hoverCameraRevision;
+                    m_HoverState.cachedActiveSlot =
+                        static_cast<uint32_t>(activeSlot);
+                    m_HoverState.cachedQuadLayout = quadLayout;
+                    m_HoverState.cacheValid = true;
+                    ++m_HoverState.readbackCount;
+                }
+            } else {
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                m_HoverState.cacheValid = false;
             }
             // ReadPickPixel restores ReadBuffer and unbinds the FBO; rebind
             // before the screen-space highlight writes attachment 0.
@@ -5606,7 +5658,7 @@ ViewportHoverStateForTest EngineHost::HoverStateForTest() const {
         m_HoverState.hoverFrameId,
         m_HoverState.surfaceGeneration, m_HoverState.sceneGeneration,
         m_HoverState.queryRevision, m_HoverState.lastX, m_HoverState.lastY,
-        m_HoverState.inside};
+        m_HoverState.inside, m_HoverState.readbackCount};
 }
 
 uint32_t EngineHost::HoverHighlightEntityIdForTest() const {

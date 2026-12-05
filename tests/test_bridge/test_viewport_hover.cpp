@@ -194,6 +194,17 @@ TEST(EngineHostHoverTest, ObjectIdHoverIsCurrentFrameOnlyAndNeverSelects)
         EXPECT_EQ(hover.surfaceGeneration,
                   impl->PresentationSurfaceGeneration());
 
+        // VP3-C dirty gate: a static pointer must reuse the cached Object-ID
+        // instead of issuing a second synchronous GPU readback.
+        const uint64_t readbacksAfterFirst = hover.readbackCount;
+        ASSERT_GT(readbacksAfterFirst, 0u);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        const auto stillHover = impl->HoverStateForTest();
+        EXPECT_EQ(stillHover.hoverObjectId, hover.hoverObjectId);
+        EXPECT_EQ(stillHover.hoverEntityId, hover.hoverEntityId);
+        EXPECT_EQ(stillHover.readbackCount, readbacksAfterFirst)
+            << "a static hover point must not stall on a second readback";
+
         std::vector<uint8_t> hoverPixels;
         ASSERT_GT(impl->ReadPresentationPixels(hoverPixels), 0);
         ASSERT_EQ(baselinePixels.size(), hoverPixels.size());

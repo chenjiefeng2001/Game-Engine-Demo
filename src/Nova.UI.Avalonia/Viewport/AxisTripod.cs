@@ -14,6 +14,19 @@ public sealed class AxisTripodEventArgs(int axis) : EventArgs
 }
 
 /// <summary>
+/// Raised while the user drags the tripod body. Deltas are raw pointer
+/// movement in DIPs; the view converts them with
+/// <c>ViewportOrbitDrag.Resolve</c> so the tripod shares the native
+/// Alt+LMB orbit sensitivity.
+/// </summary>
+public sealed class AxisTripodOrbitEventArgs(double deltaX, double deltaY) : EventArgs
+{
+    public double DeltaX { get; } = deltaX;
+
+    public double DeltaY { get; } = deltaY;
+}
+
+/// <summary>
 /// Compact 3D orientation widget. It projects the three world axes through the
 /// current yaw/pitch snapshot and draws them as colored lines with solid tips.
 /// Clicking a tip requests the matching orthographic view. The control is
@@ -34,6 +47,11 @@ public sealed class AxisTripod : Control
     private static readonly Color RingColor = Color.Parse("#69758A");
 
     private readonly List<(int Axis, Point Tip)> _tips = [];
+    private bool _dragging;
+    private bool _didOrbit;
+    private int _pressAxis = -1;
+    private Point _pressPoint;
+    private Point _lastPoint;
 
     static AxisTripod()
     {
@@ -60,6 +78,8 @@ public sealed class AxisTripod : Control
     }
 
     public event EventHandler<AxisTripodEventArgs>? AxisClicked;
+
+    public event EventHandler<AxisTripodOrbitEventArgs>? OrbitDragged;
 
     public override void Render(DrawingContext context)
     {
@@ -162,6 +182,75 @@ public sealed class AxisTripod : Control
             return;
 
         var point = e.GetPosition(this);
+        _dragging = true;
+        _didOrbit = false;
+        _pressAxis = FindAxisAt(point);
+        _pressPoint = point;
+        _lastPoint = point;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (!_dragging)
+            return;
+
+        var point = e.GetPosition(this);
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            e.Pointer.Capture(null);
+            EndDrag(commitClick: false);
+            return;
+        }
+
+        // A short movement is still a click on the axis tip. Only once the
+        // pointer clearly moved does the tripod switch to orbit, so a slightly
+        // shaky click never spins the camera.
+        if (Distance(point, _pressPoint) > 3d)
+            _didOrbit = true;
+
+        if (_didOrbit)
+        {
+            var delta = point - _lastPoint;
+            if (delta.X != 0d || delta.Y != 0d)
+                OrbitDragged?.Invoke(this,
+                    new AxisTripodOrbitEventArgs(delta.X, delta.Y));
+        }
+
+        _lastPoint = point;
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        EndDrag(commitClick: true);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        EndDrag(commitClick: false);
+    }
+
+    private void EndDrag(bool commitClick)
+    {
+        if (!_dragging)
+            return;
+
+        var axis = _pressAxis;
+        var wasClick = !_didOrbit;
+        _dragging = false;
+        _didOrbit = false;
+        _pressAxis = -1;
+        if (commitClick && wasClick && axis >= 0)
+            AxisClicked?.Invoke(this, new AxisTripodEventArgs(axis));
+    }
+
+    private int FindAxisAt(Point point)
+    {
         var bestAxis = -1;
         var bestDistance = 14d;
         foreach (var (axis, tip) in _tips)
@@ -195,11 +284,7 @@ public sealed class AxisTripod : Control
                 .First().Item1;
         }
 
-        if (bestAxis < 0)
-            return;
-
-        e.Handled = true;
-        AxisClicked?.Invoke(this, new AxisTripodEventArgs(bestAxis));
+        return bestAxis;
     }
 
     private static double Distance(Point a, Point b)

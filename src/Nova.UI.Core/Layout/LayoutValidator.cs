@@ -1,3 +1,5 @@
+using Nova.UI.Core.Viewport;
+
 namespace Nova.UI.Core.Layout;
 
 /// <summary>
@@ -6,6 +8,9 @@ namespace Nova.UI.Core.Layout;
 /// </summary>
 public static class LayoutValidator
 {
+    private const int MaxViewportBookmarks = 64;
+    private const float MaxViewportCoordinate = 1_000_000f;
+
     public static WorkspaceLayout Normalize(WorkspaceLayout? candidate, WorkspaceLayout? defaults = null)
     {
         var fallback = defaults ?? WorkspaceLayout.Default;
@@ -49,6 +54,7 @@ public static class LayoutValidator
             ThemeId = theme,
             Console = NormalizeConsole(candidate.Console),
             AssetBrowser = NormalizeAssetBrowser(candidate.AssetBrowser),
+            Viewport = NormalizeViewport(candidate.Viewport),
             Dock = candidate.Dock,
         };
     }
@@ -101,6 +107,86 @@ public static class LayoutValidator
             RemoteLogEndpoint = Truncate(candidate.RemoteLogEndpoint, 512),
             SelectedCategories = categories,
         };
+    }
+
+    private static ViewportWorkspaceState? NormalizeViewport(
+        ViewportWorkspaceState? candidate)
+    {
+        if (candidate is null)
+            return null;
+
+        var bookmarks = (candidate.Bookmarks ?? Array.Empty<ViewportCameraBookmark>())
+            .Where(bookmark => bookmark is not null
+                && !string.IsNullOrWhiteSpace(bookmark.Name))
+            .Select(bookmark => bookmark with
+            {
+                Name = Truncate(bookmark.Name.Trim(), 96),
+                Snapshot = NormalizeCameraSnapshot(bookmark.Snapshot),
+            })
+            .Take(MaxViewportBookmarks)
+            .ToArray();
+
+        var measureStart = NormalizeMeasurePoint(candidate.MeasureStart);
+        var measureEnd = NormalizeMeasurePoint(candidate.MeasureEnd);
+        if (bookmarks.Length == 0 && measureStart is null && measureEnd is null)
+            return null;
+
+        return new ViewportWorkspaceState
+        {
+            Bookmarks = bookmarks.Length == 0 ? null : bookmarks,
+            MeasureStart = measureStart,
+            MeasureEnd = measureEnd,
+        };
+    }
+
+    private static ViewportCameraSnapshot NormalizeCameraSnapshot(
+        ViewportCameraSnapshot snapshot)
+    {
+        var near = FiniteFloat(snapshot.NearPlane, 0.1f, 0.001f, MaxViewportCoordinate);
+        var far = FiniteFloat(snapshot.FarPlane, 1000f, near + 0.001f, MaxViewportCoordinate);
+        return new ViewportCameraSnapshot(
+            snapshot.Projection == ViewportCameraState.ProjectionOrthographic
+                ? ViewportCameraState.ProjectionOrthographic
+                : ViewportCameraState.ProjectionPerspective,
+            FiniteFloat(snapshot.FocusX, 0f, -MaxViewportCoordinate, MaxViewportCoordinate),
+            FiniteFloat(snapshot.FocusY, 0f, -MaxViewportCoordinate, MaxViewportCoordinate),
+            FiniteFloat(snapshot.FocusZ, 0f, -MaxViewportCoordinate, MaxViewportCoordinate),
+            FiniteFloat(snapshot.Yaw, 0f, -3600f, 3600f),
+            FiniteFloat(snapshot.Pitch, 0f, -89.9f, 89.9f),
+            FiniteFloat(snapshot.Distance, 10f, 0.1f, 10000f),
+            FiniteFloat(snapshot.FieldOfView, 60f, 20f, 120f),
+            FiniteFloat(snapshot.OrthographicSize, 5f, 0.1f, 500f),
+            near,
+            far,
+            FiniteFloat(snapshot.Roll, 0f, -3600f, 3600f));
+    }
+
+    private static ViewportMeasurePoint? NormalizeMeasurePoint(
+        ViewportMeasurePoint? candidate)
+    {
+        if (candidate is not { } point)
+            return null;
+        if (!IsFinite(point.X) || !IsFinite(point.Y) || !IsFinite(point.Z))
+            return null;
+
+        return new ViewportMeasurePoint(
+            Math.Clamp(point.X, -MaxViewportCoordinate, MaxViewportCoordinate),
+            Math.Clamp(point.Y, -MaxViewportCoordinate, MaxViewportCoordinate),
+            Math.Clamp(point.Z, -MaxViewportCoordinate, MaxViewportCoordinate));
+    }
+
+    private static bool IsFinite(float value)
+        => !float.IsNaN(value) && !float.IsInfinity(value);
+
+    private static float FiniteFloat(
+        float value,
+        float fallback,
+        float minimum,
+        float maximum)
+    {
+        if (!IsFinite(value))
+            value = fallback;
+        return Math.Clamp(value, minimum, Math.Max(minimum, maximum));
     }
 
     private static string Truncate(string? value, int max)

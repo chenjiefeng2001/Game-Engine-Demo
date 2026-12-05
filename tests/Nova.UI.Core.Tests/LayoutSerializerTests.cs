@@ -1,5 +1,6 @@
 using Nova.UI.Core.Docking;
 using Nova.UI.Core.Layout;
+using Nova.UI.Core.Viewport;
 
 namespace Nova.UI.Core.Tests;
 
@@ -60,6 +61,102 @@ public sealed class LayoutSerializerTests
         Assert.IsTrue(parsed.ShouldQuarantine);
         StringAssert.Contains(parsed.Reason, "schema");
         Assert.AreEqual(WorkspaceLayout.Default, parsed.Layout);
+    }
+
+    [TestMethod]
+    public void Round_trip_preserves_viewport_bookmarks_and_ruler_segment()
+    {
+        var snapshot = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionOrthographic,
+            1f, 2f, 3f,
+            30f, -20f, 8f,
+            60f, 5f,
+            0.1f, 1000f,
+            0.5f);
+
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                Bookmarks =
+                [
+                    new ViewportCameraBookmark("Overview", snapshot),
+                ],
+                MeasureStart = new ViewportMeasurePoint(1f, 2f, 3f),
+                MeasureEnd = new ViewportMeasurePoint(4f, 5f, 6f),
+            },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        var viewport = parsed.Layout.Viewport;
+        Assert.IsNotNull(viewport);
+        Assert.IsNotNull(viewport.Bookmarks);
+        Assert.AreEqual(1, viewport.Bookmarks!.Count);
+        Assert.AreEqual("Overview", viewport.Bookmarks[0].Name);
+        Assert.AreEqual(snapshot, viewport.Bookmarks[0].Snapshot);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(1f, 2f, 3f),
+            viewport.MeasureStart);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(4f, 5f, 6f),
+            viewport.MeasureEnd);
+    }
+
+    [TestMethod]
+    public void Normalization_sanitizes_viewport_state()
+    {
+        var bookmarks = Enumerable.Range(0, 70)
+            .Select(index => new ViewportCameraBookmark(
+                index % 5 == 0 ? "   " : $" View {index} ",
+                new ViewportCameraSnapshot(
+                    0, float.NaN, 0, 0, 0, 0, -3f, 0, 0,
+                    float.NaN, -5f, 0)))
+            .ToArray();
+
+        var normalized = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                Bookmarks = bookmarks,
+                MeasureStart = new ViewportMeasurePoint(float.NaN, 0f, 0f),
+                MeasureEnd = new ViewportMeasurePoint(1f, 2f, 3f),
+            },
+        });
+
+        var viewport = normalized.Viewport;
+        Assert.IsNotNull(viewport);
+        Assert.IsTrue(viewport.Bookmarks!.Count <= 64);
+        Assert.IsTrue(viewport.Bookmarks.All(bookmark =>
+            !string.IsNullOrWhiteSpace(bookmark.Name)));
+        Assert.IsTrue(viewport.Bookmarks.All(bookmark => bookmark.Name == bookmark.Name.Trim()));
+        Assert.AreEqual(0, viewport.Bookmarks[0].Snapshot.Projection);
+        Assert.AreEqual(0f, viewport.Bookmarks[0].Snapshot.FocusX, 1e-4f);
+        Assert.AreEqual(0.1f, viewport.Bookmarks[0].Snapshot.Distance, 1e-4f);
+        Assert.IsTrue(viewport.Bookmarks[0].Snapshot.FarPlane
+            > viewport.Bookmarks[0].Snapshot.NearPlane);
+        Assert.IsNull(viewport.MeasureStart);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(1f, 2f, 3f),
+            viewport.MeasureEnd);
+    }
+
+    [TestMethod]
+    public void Schema_v4_layout_without_viewport_state_still_loads()
+    {
+        var json = WorkspaceLayoutSerializer.Serialize(
+                WorkspaceLayout.Default with { ThemeId = "nova.light" })
+            .Replace(
+                $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}",
+                "\"schemaVersion\": 4");
+
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNull(parsed.Layout.Viewport);
+        Assert.AreEqual("nova.light", parsed.Layout.ThemeId);
     }
 
     [TestMethod]
