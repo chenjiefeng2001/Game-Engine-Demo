@@ -50,6 +50,7 @@ struct ViewportHoverStateForTest {
     float lastX;
     float lastY;
     bool inside;
+    uint64_t readbackCount;
 };
 
 /// HRC-3 P1：production render 的**测试取证 seam** 导出标记。
@@ -367,6 +368,21 @@ private:
         float lastX = 0.0f;
         float lastY = 0.0f;
         bool inside = false;
+        // VP3-C: the Object-ID readback is a synchronous GPU stall, so a
+        // static hover point reuses the last hit until something that can
+        // change the pixel identity (pointer, scene, surface or camera)
+        // moves. The highlight pass still runs every frame from the cached
+        // token, so the visible outline is never stale.
+        uint32_t cachedObjectId = 0;
+        uint32_t cachedEntityId = 0;
+        uint64_t cachedQueryRevision = 0;
+        uint64_t cachedSurfaceGeneration = 0;
+        uint64_t cachedSceneGeneration = 0;
+        uint32_t cachedCameraRevision = 0;
+        uint32_t cachedActiveSlot = 0;
+        bool cachedQuadLayout = false;
+        bool cacheValid = false;
+        uint64_t readbackCount = 0;
     };
 
     void RuntimeLoop() noexcept;

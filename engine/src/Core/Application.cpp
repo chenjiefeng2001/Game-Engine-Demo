@@ -1216,6 +1216,65 @@ void Application::RenderProductionOverlays(
           color);
     }
   }
+  if ((m_ProductionOverlayMask & 256u) != 0) {
+    // Empty-object markers: a small screen-constant axis cross at every
+    // active entity that has no mesh, sprite, collider, light or camera. This
+    // makes logic/anchor nodes visible without adding a fake renderable.
+    const Engine::Vec4 color{0.78f, 0.64f, 1.0f, 0.90f};
+    const EditorCamera *camera = m_Production3DCamera.get();
+    const float viewportHeight =
+        camera ? std::max(1.0f, camera->GetViewportHeight()) : 1.0f;
+    const float fov =
+        camera ? std::clamp(camera->GetFieldOfView(), 10.0f, 120.0f) : 60.0f;
+    const float halfHeight =
+        camera && camera->GetProjectionType() ==
+                      CameraProjectionType::Orthographic
+            ? camera->GetOrthographicSize()
+            : 0.0f;
+    const Engine::Vec3 cameraPosition =
+        camera ? camera->GetPosition() : Engine::Vec3{0.0f, 0.0f, 0.0f};
+    int budget = 4096;
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (budget <= 0) break;
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      // The scene root / anonymous helper objects do not map to a projected
+      // entity, so they never get a manipulation marker.
+      if (obj->GetSceneEntityId() == 0) continue;
+      auto *mesh = obj->GetComponent<MeshComponent>();
+      auto *sprite = obj->GetComponent<SpriteComponent>();
+      auto *collider = obj->GetComponent<ColliderComponent>();
+      auto *light = obj->GetComponent<LightComponent>();
+      auto *cameraComponent = obj->GetComponent<CameraComponent>();
+      if ((mesh && mesh->HasMesh()) || sprite || collider || light ||
+          cameraComponent) {
+        continue;
+      }
+      --budget;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const Engine::Vec3 origin{
+          world.data[12], world.data[13], world.data[14]};
+      const float distance =
+          std::max(0.05f, Engine::Vec3::Length(origin - cameraPosition));
+      const float worldPerPixel =
+          !camera ? 0.01f
+                  : camera->GetProjectionType() ==
+                            CameraProjectionType::Orthographic
+                        ? (2.0f * halfHeight) / viewportHeight
+                        : (2.0f * distance *
+                           std::tan(fov * 0.5f * 3.14159265359f / 180.0f)) /
+                              viewportHeight;
+      const float size = std::max(0.02f, worldPerPixel * 10.0f);
+      draw.Line(Engine::Vec3{origin.x - size, origin.y, origin.z},
+                Engine::Vec3{origin.x + size, origin.y, origin.z}, color, 0.0f,
+                false);
+      draw.Line(Engine::Vec3{origin.x, origin.y - size, origin.z},
+                Engine::Vec3{origin.x, origin.y + size, origin.z}, color, 0.0f,
+                false);
+      draw.Line(Engine::Vec3{origin.x, origin.y, origin.z - size},
+                Engine::Vec3{origin.x, origin.y, origin.z + size}, color, 0.0f,
+                false);
+    }
+  }
   if ((m_ProductionOverlayMask & 2u) != 0) {
     const Engine::Vec4 color{0.25f, 0.80f, 1.0f, 0.95f};
     for (GameObject *obj : meshObjects) {

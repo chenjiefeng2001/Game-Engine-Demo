@@ -111,7 +111,7 @@
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Stretch"
                   IsHitTestVisible="False"
-                  IsVisible="{Binding MeasureActive}">
+                  IsVisible="{Binding MeasureVisible}">
             <Line x:Name="MeasureLineSegment"
                   Stroke="{DynamicResource Nova.Brush.color.accent}"
                   StrokeThickness="1"
@@ -459,6 +459,10 @@
                                       IsChecked="{Binding ShowRelationshipOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding Capabilities.SupportsOverlays}" />
                             <CheckBox
+                                      Content="{loc:Text viewport.overlay.empty}"
+                                      IsChecked="{Binding ShowEmptyOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding Capabilities.SupportsOverlays}" />
+                            <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{loc:Text viewport.measure.hint}" />
@@ -612,6 +616,9 @@
                                       IsEnabled="{Binding Capabilities.SupportsOverlays}" />
                             <CheckBox Content="{loc:Text viewport.overlay.relationships}"
                                       IsChecked="{Binding ShowRelationshipOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding Capabilities.SupportsOverlays}" />
+                            <CheckBox Content="{loc:Text viewport.overlay.empty}"
+                                      IsChecked="{Binding ShowEmptyOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding Capabilities.SupportsOverlays}" />
                             <CheckBox Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}" />
@@ -779,6 +786,7 @@
                                  CameraPitch="{Binding CameraPitch}"
                                  IsEnabled="{Binding SupportsCameraState}"
                                  AxisClicked="OnAxisTripodClicked"
+                                 OrbitDragged="OnAxisTripodOrbitDragged"
                                  ToolTip.Tip="{loc:Text viewport.axis.tripod}"
                                  AutomationProperties.Name="{loc:Text viewport.axis.tripod}" />
               </Border>

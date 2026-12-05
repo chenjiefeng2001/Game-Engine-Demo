@@ -69,6 +69,22 @@ public sealed class SceneViewportCapabilityTests
     }
 
     [TestMethod]
+    public void Quad_layout_is_only_advertised_by_abi_v134()
+    {
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 34, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuad, current);
+        Assert.IsTrue(current.SupportsViewportLayout);
+
+        // A v1.33 host has the same op count as v1.34 minus the layout
+        // exports, so it must never advertise the quad toggle.
+        var previous = SceneViewportCapabilities.FromAbi((1 << 16) | 33, 92);
+        Assert.IsFalse(previous.SupportsViewportLayout);
+        Assert.IsFalse(
+            SceneViewportCapabilities.FromAbi((1 << 16) | 28, 88)
+                .SupportsViewportLayout);
+    }
+
+    [TestMethod]
     public void Overlay_layout_never_overlaps_and_folds_secondary_actions()
     {
         var wide = SceneViewportOverlayLayout.Compute(900d, SceneViewportCapabilities.EngineHost);

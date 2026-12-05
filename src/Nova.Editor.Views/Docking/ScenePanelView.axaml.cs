@@ -249,6 +249,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
 
         if (e.PropertyName is nameof(SceneViewportViewModel.MeasureActive)
+            or nameof(SceneViewportViewModel.MeasureVisible)
             or nameof(SceneViewportViewModel.MeasureStartWorld)
             or nameof(SceneViewportViewModel.MeasureEndWorld)
             or nameof(SceneViewportViewModel.MeasureDistance)
@@ -1870,7 +1871,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (_disposed || _viewModel is null)
             return;
 
-        if (!_viewModel.MeasureActive ||
+        if (!_viewModel.MeasureVisible ||
             _viewModel.MeasureStartWorld is not { } start)
         {
             HideMeasureOverlay();
@@ -2574,4 +2575,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnAxisTripodClicked(object? sender, AxisTripodEventArgs e)
         => _viewModel?.SetCameraAxis(e.Axis);
+
+    private void OnAxisTripodOrbitDragged(object? sender, AxisTripodOrbitEventArgs e)
+    {
+        var (yawDelta, pitchDelta) = ViewportOrbitDrag.Resolve(e.DeltaX, e.DeltaY);
+        _viewModel?.OrbitCamera(yawDelta, pitchDelta);
+    }
 }

@@ -1081,6 +1081,21 @@ public sealed class EditorWorkspace
         ScheduleAutoSave();
     }
 
+    /// <summary>
+    /// Persists viewport bookmarks and the completed ruler segment without
+    /// re-applying the dock layout. Passing null clears the stored state.
+    /// </summary>
+    public void UpdateViewportState(ViewportWorkspaceState? state)
+    {
+        var normalized = LayoutValidator.Normalize(_layout with { Viewport = state });
+        if (SameViewportState(_layout.Viewport, normalized.Viewport))
+            return;
+
+        _layout = normalized;
+        _layoutVersion++;
+        ScheduleAutoSave();
+    }
+
     private static bool SameAssetBrowserState(
         AssetBrowserState? left,
         AssetBrowserState? right)
@@ -1094,6 +1109,35 @@ public sealed class EditorWorkspace
                && string.Equals(left.FolderPath, right.FolderPath, StringComparison.Ordinal)
                && string.Equals(left.SortMode, right.SortMode, StringComparison.Ordinal)
                && left.Zoom.Equals(right.Zoom);
+    }
+
+    private static bool SameViewportState(
+        ViewportWorkspaceState? left,
+        ViewportWorkspaceState? right)
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left is null || right is null)
+            return false;
+
+        var leftBookmarks = left.Bookmarks ?? Array.Empty<ViewportCameraBookmark>();
+        var rightBookmarks = right.Bookmarks ?? Array.Empty<ViewportCameraBookmark>();
+        if (leftBookmarks.Count != rightBookmarks.Count)
+            return false;
+        for (var i = 0; i < leftBookmarks.Count; i++)
+        {
+            if (!string.Equals(
+                    leftBookmarks[i].Name,
+                    rightBookmarks[i].Name,
+                    StringComparison.Ordinal)
+                || leftBookmarks[i].Snapshot != rightBookmarks[i].Snapshot)
+            {
+                return false;
+            }
+        }
+
+        return left.MeasureStart == right.MeasureStart
+            && left.MeasureEnd == right.MeasureEnd;
     }
 
     private static bool SameConsoleState(ConsoleState? left, ConsoleState? right)

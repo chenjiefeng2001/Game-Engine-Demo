@@ -232,8 +232,9 @@ public:
   // VP6: production editor overlays.
   // bit0 origin, bit1 mesh bounds, bit2 colliders, bit3 camera frustums,
   // bit4 light proxies, bit5 hides the selection outline, bit6 vertex normals,
-  // bit7 parent/child relationship lines. The mask travels through the
-  // existing op-77 payload; no ABI structure or op-count change.
+  // bit7 parent/child relationship lines, bit8 empty-object markers. The mask
+  // travels through the existing op-77 payload; no ABI structure or op-count
+  // change.
   void SetProductionOverlays(uint32_t mask) { m_ProductionOverlayMask = mask; }
   uint32_t ProductionOverlayMask() const { return m_ProductionOverlayMask; }
 
