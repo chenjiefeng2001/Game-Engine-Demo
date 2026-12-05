@@ -17,7 +17,8 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     {
         _session = session;
         BackendName = backendName;
-        Capabilities = SceneViewportCapabilities.EngineHost;
+        Capabilities = SceneViewportCapabilities.FromAbi(
+            session.AbiVersion, session.OpCount);
     }
 
     public bool IsAvailable => !_disposed && _session.HostReady;
@@ -115,10 +116,44 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         => !_disposed && _session.TryResize(width, height);
 
     public bool SetGrid(bool visible, float cellSize, float opacity)
-        => !_disposed && _session.SetGrid(visible, cellSize, opacity);
+        => SetGrid(visible, cellSize, opacity, plane: 0);
+
+    public bool SetGrid(bool visible, float cellSize, float opacity, int plane)
+        => !_disposed && _session.SetGrid(visible, cellSize, opacity, plane);
 
     public bool SetOverlays(int mask)
         => !_disposed && _session.SetOverlays(mask);
+
+    public void SetGizmoState(int tool, bool localAxes)
+        => SetGizmoState(tool, localAxes, viewAxes: false);
+
+    public void SetGizmoState(int tool, bool localAxes, bool viewAxes)
+        => SetGizmoState(tool, localAxes, viewAxes, primaryPivot: false);
+
+    public void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+        bool primaryPivot)
+        => SetGizmoState(
+            tool, localAxes, viewAxes, primaryPivot, cursorPivot: false);
+
+    public void SetGizmoState(int tool, bool localAxes, bool viewAxes,
+        bool primaryPivot, bool cursorPivot)
+    {
+        if (!_disposed)
+            _session.SetGizmoState(
+                tool, localAxes, viewAxes, primaryPivot, cursorPivot);
+    }
+
+    public void SetGizmoCursor(System.Numerics.Vector3 position)
+    {
+        if (!_disposed)
+            _session.SetGizmoCursor(position);
+    }
+
+    public void SetGizmoBasis(GizmoBasis? basis)
+    {
+        if (!_disposed)
+            _session.SetGizmoBasis(basis);
+    }
 
     public bool TryGetCamera(out ViewportCameraState camera)
     {
@@ -147,6 +182,49 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool TrySetCameraSnapshot(ViewportCameraSnapshot camera)
         => !_disposed && _session.TrySetCameraSnapshot(camera);
 
+    public bool TryGetViewportCameraSnapshot(
+        int slot, out ViewportCameraSnapshot camera)
+    {
+        camera = default;
+        return !_disposed && _session.TryGetViewportCameraSnapshot(slot, out camera);
+    }
+
+    public bool TrySetViewportCameraSnapshot(
+        int slot, ViewportCameraSnapshot camera)
+        => !_disposed && _session.TrySetViewportCameraSnapshot(slot, camera);
+
+    public bool TrySetViewportLayout(bool quad, int activeSlot)
+        => !_disposed && _session.TrySetViewportLayout(quad, activeSlot);
+
+    public bool TryGetViewportLayout(out bool quad, out int activeSlot)
+    {
+        quad = false;
+        activeSlot = 1;
+        return !_disposed && _session.TryGetViewportLayout(out quad, out activeSlot);
+    }
+
+    public bool TryGetViewportPickDetail(
+        float x, float y, out ViewportPickDetail detail)
+    {
+        if (_disposed)
+        {
+            detail = default;
+            return false;
+        }
+        return _session.TryGetViewportPickDetail(x, y, out detail);
+    }
+
+    public bool TryGetViewportSnapDetail(
+        float x, float y, out ViewportSnapDetail detail)
+    {
+        if (_disposed)
+        {
+            detail = default;
+            return false;
+        }
+        return _session.TryGetViewportSnapDetail(x, y, out detail);
+    }
+
     public bool TrySaveProject(out string? error)
     {
         if (_disposed)
@@ -159,6 +237,23 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
 
     public bool ApplySceneProjection(string projectionJson)
         => !_disposed && _session.ApplySceneProjection(projectionJson);
+
+    /// <summary>Drains native engine logs for the managed console.</summary>
+    public bool TryPollEngineLogs(
+        ulong afterSequence,
+        out IReadOnlyList<EngineLogRecordView> records,
+        out EngineLogPollInfo info,
+        out string? error)
+    {
+        if (_disposed)
+        {
+            records = [];
+            info = default;
+            error = "viewport source is disposed";
+            return false;
+        }
+        return _session.TryPollEngineLogs(afterSequence, out records, out info, out error);
+    }
 
     public bool TryGetSceneProjectionState(out SceneProjectionState state)
     {
@@ -182,6 +277,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
 
     public bool TryGetEditorViewProjection(float[] destination)
         => !_disposed && _session.TryGetEditorViewProjection(destination);
+
+    public bool TryGetViewportViewProjection(int slot, float[] destination)
+        => !_disposed && _session.TryGetEditorViewProjection(destination, slot);
 
     public bool SetViewMode(int viewMode)
         => !_disposed && _session.SetViewMode(viewMode);
@@ -272,6 +370,11 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
 
     public bool RequestRegionPick(float x0, float y0, float x1, float y1)
         => !_disposed && _session.RequestRegionPick(x0, y0, x1, y1);
+
+    public bool RequestRegionPick(int maskKind, float a0, float a1, float a2,
+        float a3, string? polygonWire)
+        => !_disposed &&
+           _session.RequestRegionPick(maskKind, a0, a1, a2, a3, polygonWire);
 
     public ViewportRegionPickResult TryFetchRegionPick()
         => _disposed

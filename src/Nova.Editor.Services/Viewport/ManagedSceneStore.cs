@@ -62,6 +62,21 @@ public sealed class ManagedSceneStore
 
     public string SidecarPath => _sidecarPath;
 
+    /// <summary>Project-relative scene path this store is bound to.</summary>
+    public string SceneRelativePath => _sceneRelativePath;
+
+    /// <summary>Legacy manifest beside the scene; protected from asset moves.</summary>
+    public string ManifestRelativePath
+    {
+        get
+        {
+            var directory = Path.GetDirectoryName(_sceneRelativePath) ?? string.Empty;
+            return string.IsNullOrEmpty(directory)
+                ? "manifest.json"
+                : directory.Replace('\\', '/') + "/manifest.json";
+        }
+    }
+
     public string LegacyScenePath => Path.Combine(_root, _sceneRelativePath);
 
     public string LegacyManifestPath => Path.Combine(

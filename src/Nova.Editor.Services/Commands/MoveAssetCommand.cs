@@ -26,12 +26,15 @@ public sealed class MoveAssetCommand : IUndoableCommand
     private readonly string _oldRelativePath;
     private readonly string _newRelativePath;
     private readonly List<ReferenceChange> _changes = new();
+    private readonly IReadOnlyList<IAssetReferenceConsumer> _consumers;
+    private readonly List<Action> _consumerUndos = new();
 
     public MoveAssetCommand(
         SceneDocument document,
         AssetCatalog catalog,
         AssetRecord record,
-        string newRelativePath)
+        string newRelativePath,
+        IEnumerable<IAssetReferenceConsumer>? consumers = null)
     {
         _document = document ?? throw new ArgumentNullException(nameof(document));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
@@ -40,6 +43,7 @@ public sealed class MoveAssetCommand : IUndoableCommand
 
         _oldRelativePath = record.RelativePath;
         _newRelativePath = newRelativePath.Replace('\\', '/').Trim('/');
+        _consumers = consumers?.ToArray() ?? Array.Empty<IAssetReferenceConsumer>();
     }
 
     public UiId Id => new("editor.move-asset");
@@ -52,6 +56,9 @@ public sealed class MoveAssetCommand : IUndoableCommand
     /// <summary>References rewritten by the most recent Execute.</summary>
     public IReadOnlyList<ReferenceChange> Changes => _changes;
 
+    /// <summary>References rewritten in prefab sources by the most recent Execute.</summary>
+    public int ConsumerChangedCount { get; private set; }
+
     public bool CanExecute()
         => _oldRelativePath.Length > 0
            && _newRelativePath.Length > 0
@@ -59,7 +66,10 @@ public sealed class MoveAssetCommand : IUndoableCommand
            && (_catalog.FindByRelativePath(_oldRelativePath) is not null
                || _catalog.FindByRelativePath(_newRelativePath) is not null);
 
-    public bool CanUndo() => _changes.Count > 0 || _catalog.FindByRelativePath(_newRelativePath) is not null;
+    public bool CanUndo()
+        => _changes.Count > 0
+           || ConsumerChangedCount > 0
+           || _catalog.FindByRelativePath(_newRelativePath) is not null;
 
     public void Execute()
     {
@@ -70,12 +80,38 @@ public sealed class MoveAssetCommand : IUndoableCommand
         }
 
         _changes.Clear();
+        _consumerUndos.Clear();
+        ConsumerChangedCount = 0;
         foreach (var node in _document.AllNodes())
         {
             var before = Snapshot(node);
             if (AssetReferenceRewriter.RewriteNode(node, _oldRelativePath, _newRelativePath) == 0)
                 continue;
             Collect(node, before);
+        }
+
+        try
+        {
+            foreach (var consumer in _consumers)
+            {
+                if (!consumer.CanHandle(_record.Kind))
+                    continue;
+
+                var result = consumer.Rewrite(_oldRelativePath, _newRelativePath);
+                if (result.Error is { Length: > 0 } error)
+                    throw new InvalidOperationException(
+                        $"{consumer.Name}: {error}");
+                ConsumerChangedCount += result.ChangedCount;
+                _consumerUndos.Add(result.Undo);
+            }
+        }
+        catch
+        {
+            // The file has already moved and the scene may have been rewritten.
+            // Roll the whole transaction back before surfacing the failure so
+            // the history never records a half-applied move.
+            Undo();
+            throw;
         }
     }
 
@@ -91,14 +127,17 @@ public sealed class MoveAssetCommand : IUndoableCommand
                 node.SetProperty(change.Key, change.OldValue);
         }
 
+        foreach (var undo in _consumerUndos)
+            undo();
+
         if (!_catalog.Move(_record, _oldRelativePath))
         {
             throw new InvalidOperationException(
                 $"could not move '{_newRelativePath}' back to '{_oldRelativePath}'");
         }
 
-        // Keep _changes: the workspace publishes the restored values to the
-        // inspector from this list, and a redo recomputes it from scratch.
+        // Keep _changes/_consumerUndos: the workspace publishes the restored
+        // values from this list, and a redo recomputes them from scratch.
     }
 
     private static Dictionary<string, object?> Snapshot(SceneNode node)

@@ -613,7 +613,8 @@ public sealed class DockPersistencePolicyTests
 
         Assert.AreEqual(LayoutSaveStatus.Saved, saved.Status, saved.Error);
         var rewritten = await File.ReadAllTextAsync(_layoutPath);
-        StringAssert.Contains(rewritten, "\"schemaVersion\": 3");
+        StringAssert.Contains(
+            rewritten, $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}");
         Assert.IsFalse(rewritten.Contains("\"hidden\"", StringComparison.Ordinal));
         var parsed = WorkspaceLayoutSerializer.Deserialize(rewritten);
         Assert.IsFalse(parsed.UsedFallback, parsed.Reason);

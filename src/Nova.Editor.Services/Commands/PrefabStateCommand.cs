@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Prefabs;
 using Nova.UI;
@@ -20,6 +21,7 @@ public sealed class PrefabStateCommand : IUndoableCommand
 {
     private sealed record NodeState(
         string Name,
+        bool ActiveSelf,
         string[] Components,
         Dictionary<string, object?> Properties,
         Guid? SourceId,
@@ -31,50 +33,67 @@ public sealed class PrefabStateCommand : IUndoableCommand
         string? SourcePath,
         bool LegacySourceIdentity,
         string? NativeSyncState,
-        NativePrefabInstance? NativePrefab);
+        NativePrefabInstance? NativePrefab,
+        IReadOnlyDictionary<string, JsonElement> NativeComponents);
+
+    private sealed record ChildrenState(SceneNode Parent, SceneNode[] Children);
 
     private readonly SceneDocument _document;
     private readonly SceneNode _instanceRoot;
-    private readonly PrefabAsset _asset;
+    private readonly PrefabAsset? _asset;
     private readonly PrefabCatalog _catalog;
     private readonly PrefabStateAction _action;
-    private readonly SceneNode _templateRootBefore;
+    private readonly SceneNode? _templateRootBefore;
     private readonly Dictionary<SceneNode, NodeState> _instanceBefore = new();
     private readonly Dictionary<SceneNode, NodeState> _templateBefore = new();
+    private readonly List<ChildrenState> _instanceChildrenBefore = new();
 
+    /// <param name="asset">
+    /// The prefab source. Apply/Revert require it; Unpack only needs the
+    /// instance, so callers may pass null for an imported instance whose prefab
+    /// source is missing.
+    /// </param>
     public PrefabStateCommand(
         SceneDocument document,
         SceneNode instanceRoot,
-        PrefabAsset asset,
+        PrefabAsset? asset,
         PrefabCatalog catalog,
         PrefabStateAction action)
     {
         _document = document ?? throw new ArgumentNullException(nameof(document));
         _instanceRoot = instanceRoot ?? throw new ArgumentNullException(nameof(instanceRoot));
-        _asset = asset ?? throw new ArgumentNullException(nameof(asset));
+        _asset = asset;
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _action = action;
-        _templateRootBefore = _asset.Template;
+        _templateRootBefore = asset?.Template;
 
         foreach (var node in Traverse(_instanceRoot))
+        {
             _instanceBefore[node] = Capture(node);
-        foreach (var node in Traverse(_asset.Template))
-            _templateBefore[node] = Capture(node);
+            _instanceChildrenBefore.Add(new ChildrenState(node, node.Children.ToArray()));
+        }
+        if (asset is not null)
+        {
+            foreach (var node in Traverse(asset.Template))
+                _templateBefore[node] = Capture(node);
+        }
     }
 
     public UiId Id => new("editor.prefab-state");
     public string Label => _action switch
     {
-        PrefabStateAction.Apply => $"Apply {_asset.Name} overrides",
-        PrefabStateAction.Revert => $"Revert {_asset.Name} overrides",
-        _ => $"Unpack {_asset.Name}",
+        PrefabStateAction.Apply => $"Apply {(_asset?.Name ?? _instanceRoot.Name)} overrides",
+        PrefabStateAction.Revert => $"Revert {(_asset?.Name ?? _instanceRoot.Name)} overrides",
+        _ => $"Unpack {_asset?.Name ?? _instanceRoot.Name}",
     };
 
     public Guid ContextId => _document.ContextId;
     public PrefabStateAction Action => _action;
 
     public bool CanExecute()
-        => _document.Contains(_instanceRoot.Id) && !_asset.MissingSource;
+        => _document.Contains(_instanceRoot.Id)
+           && (_action == PrefabStateAction.Unpack
+               || (_asset is not null && !_asset.MissingSource));
 
     public bool CanUndo()
         => _document.Contains(_instanceRoot.Id);
@@ -84,12 +103,20 @@ public sealed class PrefabStateCommand : IUndoableCommand
         switch (_action)
         {
             case PrefabStateAction.Apply:
+                if (_asset is null)
+                    throw new InvalidOperationException("apply prefab: the prefab source is unavailable");
                 _catalog.ApplyOverrides(_instanceRoot, _asset);
                 break;
             case PrefabStateAction.Revert:
+                if (_asset is null)
+                    throw new InvalidOperationException("revert prefab: the prefab source is unavailable");
                 _catalog.RevertOverrides(_instanceRoot, _asset);
+                // Revert can attach freshly cloned template children directly;
+                // make sure the document's id index knows them.
+                _document.EnsureIndexed(_instanceRoot);
                 break;
             case PrefabStateAction.Unpack:
+                // No template is needed: unpack only strips prefab identity.
                 _catalog.Unpack(_instanceRoot);
                 break;
         }
@@ -97,25 +124,73 @@ public sealed class PrefabStateCommand : IUndoableCommand
 
     public void Undo()
     {
+        if (_action == PrefabStateAction.Apply)
+        {
+            if (_asset is null || _templateRootBefore is null)
+                throw new InvalidOperationException(
+                    "undo apply prefab: the prefab source is unavailable");
+
+            // Write the old template first. A failed save must not swap the
+            // in-memory template for one that is not on disk, and the thrown
+            // exception surfaces the compensation failure to the caller (the
+            // history entry is deliberately not consumed).
+            var candidate = new PrefabAsset(
+                _asset.Id, _asset.Name, _asset.RelativePath, _templateRootBefore)
+            {
+                FullPath = _asset.FullPath,
+            };
+            if (!_catalog.Save(candidate))
+            {
+                throw new InvalidOperationException(
+                    $"undo apply '{_asset.Name}' failed: prefab source could not be saved "
+                    + $"({candidate.Error ?? "unknown error"}). "
+                    + "The in-memory state still reflects the applied template.");
+            }
+
+            _asset.Template = _templateRootBefore;
+            _asset.Revision = candidate.Revision;
+            _asset.FullPath = candidate.FullPath;
+            _asset.MissingSource = candidate.MissingSource;
+            _asset.Error = candidate.Error;
+        }
+
+        // Structural revert may have added/removed/reordered children. Put the
+        // original tree back before restoring node state.
+        RestoreInstanceStructure();
+        _document.EnsureIndexed(_instanceRoot);
+
         foreach (var (node, state) in _instanceBefore)
             Restore(node, state);
 
         foreach (var (node, state) in _templateBefore)
             Restore(node, state);
+    }
 
-        if (_action == PrefabStateAction.Apply)
+    private void RestoreInstanceStructure()
+    {
+        foreach (var (parent, children) in _instanceChildrenBefore)
         {
-            // Apply replaces the template with an instance snapshot; undo must
-            // put the previous template object back before saving so the old
-            // child structure (not just node state) is restored.
-            _asset.Template = _templateRootBefore;
-            _catalog.Save(_asset);
+            foreach (var child in parent.Children.ToArray())
+            {
+                if (!children.Contains(child))
+                    parent.RemoveChild(child);
+            }
+
+            foreach (var child in children)
+            {
+                if (ReferenceEquals(child.Parent, parent))
+                    parent.RemoveChild(child);
+            }
+
+            foreach (var child in children)
+                parent.AddChild(child);
         }
     }
 
     private static NodeState Capture(SceneNode node)
         => new(
             node.Name,
+            node.ActiveSelf,
             node.Components.ToArray(),
             node.Properties.ToDictionary(
                 pair => pair.Key,
@@ -133,11 +208,13 @@ public sealed class PrefabStateCommand : IUndoableCommand
             node.PrefabSourcePath,
             node.PrefabLegacySourceIdentity,
             node.PrefabNativeSyncState,
-            node.NativePrefab);
+            node.NativePrefab,
+            node.CloneNativeComponents());
 
     private static void Restore(SceneNode node, NodeState state)
     {
         node.Name = state.Name;
+        node.ActiveSelf = state.ActiveSelf;
         node.SetComponents(state.Components);
         node.ClearProperties();
         foreach (var (key, value) in state.Properties)
@@ -152,6 +229,7 @@ public sealed class PrefabStateCommand : IUndoableCommand
         node.PrefabNativeSyncState = state.NativeSyncState;
         node.NativePrefab = state.NativePrefab;
         node.CopyPrefabOverridesFrom(state.Overrides);
+        node.CopyNativeComponentsFrom(state.NativeComponents);
     }
 
     private static IEnumerable<SceneNode> Traverse(SceneNode root)

@@ -162,7 +162,9 @@ public sealed class LayoutPersistenceTests
     public async Task Unknown_schema_is_quarantined_instead_of_silently_migrated()
     {
         var future = WorkspaceLayoutSerializer.Serialize(WorkspaceLayout.Default)
-            .Replace("\"schemaVersion\": 3", "\"schemaVersion\": 99");
+            .Replace(
+                $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}",
+                "\"schemaVersion\": 99");
         await File.WriteAllTextAsync(_layoutPath, future);
         var workspace = EditorWorkspace.CreateSample(_layoutPath);
 

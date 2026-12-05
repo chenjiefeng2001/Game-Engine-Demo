@@ -89,9 +89,11 @@ public sealed partial class RealProcessHiddenPanelTests
                 SendCtrlZ();
                 await Task.Delay(700);
 
+                // The status bar is the authoritative report of a layout history
+                // step. The console now renders structured cells, so a row's
+                // message alone is no longer a status line.
                 Assert.IsFalse(
-                    ReadTexts(pid).Any(text =>
-                        text.StartsWith("Layout undo", StringComparison.Ordinal)),
+                    HasStatusText(pid, LayoutUndone),
                     "Ctrl+Z must not run a layout undo. Visible texts: "
                     + $"[{string.Join(" | ", ReadTexts(pid))}].");
                 Assert.IsTrue(

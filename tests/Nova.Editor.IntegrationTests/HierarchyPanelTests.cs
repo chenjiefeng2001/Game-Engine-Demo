@@ -59,6 +59,40 @@ public sealed class HierarchyPanelTests
     }
 
     [TestMethod]
+    public void Invert_selection_flips_visible_rows_and_clears_the_workspace_when_empty()
+    {
+        using var fixture = new Fixture();
+        var panel = fixture.ViewModel.Hierarchy;
+        var selection = fixture.ViewModel.Workspace.Selection;
+
+        selection.Select(new UiId("entity.player"));
+        panel.InvertSelection();
+
+        var inverted = selection.SelectedIds.Select(id => id.Value).ToArray();
+        CollectionAssert.AreEquivalent(
+            new[]
+        {
+            "scene.root", "entity.arena", "entity.enemy",
+            "entity.key-light", "entity.main-camera",
+        }, inverted);
+        Assert.IsFalse(selection.SelectedIds.Any(id => id.Value == "entity.player"));
+
+        // A second inversion restores the single original selection.
+        panel.InvertSelection();
+        Assert.AreEqual("entity.player", selection.SelectedId!.Value.Value);
+        Assert.AreEqual(1, selection.SelectedIds.Count);
+
+        // Select-all followed by invert leaves nothing selected, and the
+        // workspace must observe that clear instead of keeping stale ids.
+        panel.SelectAll();
+        Assert.AreEqual(panel.Rows.Count, selection.SelectedIds.Count);
+        panel.InvertSelection();
+        Assert.IsNull(selection.SelectedId);
+        Assert.AreEqual(0, selection.SelectedIds.Count);
+        Assert.IsFalse(panel.Rows.Any(row => row.IsSelected));
+    }
+
+    [TestMethod]
     public void Incremental_upsert_does_not_rebuild_the_visible_rows()
     {
         using var fixture = new Fixture();

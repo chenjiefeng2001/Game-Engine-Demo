@@ -85,6 +85,30 @@ public sealed class SceneProjectionTests
     }
 
     [TestMethod]
+    public void Local_view_hides_non_isolated_renderers_without_deactivating_nodes()
+    {
+        var document = SampleSceneFactory.Create();
+        var identity = new SceneProjectionIdentity();
+        var player = document.Find(new UiId("entity.player"))!;
+        var json = SceneProjectionSerializer.SerializeFull(
+            document, identity, document.Revision, 1,
+            new HashSet<UiId> { player.Id });
+        using var parsed = JsonDocument.Parse(json);
+        var entities = parsed.RootElement.GetProperty("entities")
+            .EnumerateArray()
+            .ToArray();
+        var playerEntity = entities.Single(entity =>
+            entity.GetProperty("name").GetString() == "Player");
+        var arenaEntity = entities.Single(entity =>
+            entity.GetProperty("name").GetString() == "Arena");
+
+        Assert.IsTrue(playerEntity.GetProperty("spriteVisible").GetBoolean());
+        Assert.IsFalse(arenaEntity.GetProperty("spriteVisible").GetBoolean());
+        Assert.IsTrue(arenaEntity.GetProperty("activeSelf").GetBoolean(),
+            "isolation must hide renderers, not deactivate the hierarchy");
+    }
+
+    [TestMethod]
     public void Bridge_acknowledges_full_then_coalesces_patches_and_maps_selection()
     {
         var document = SampleSceneFactory.Create();
@@ -141,6 +165,54 @@ public sealed class SceneProjectionTests
     }
 
     [TestMethod]
+    public void Local_view_isolation_forces_a_full_snapshot_and_restores()
+    {
+        var document = SampleSceneFactory.Create();
+        var source = new FakeProjectionSource();
+        using var bridge = new SceneProjectionBridge(
+            document, source, new SelectionService(), new EditorLogService());
+        source.Pump();
+        bridge.Poll();
+
+        var player = document.Find(new UiId("entity.player"))!;
+        bridge.SetIsolation(new HashSet<UiId> { player.Id });
+        Assert.AreEqual("full", source.LastMode);
+        Assert.IsTrue(bridge.IsIsolating);
+        Assert.IsFalse(document.Find(new UiId("entity.player"))!.HasProperty("local.hidden"),
+            "isolation must not write a document property");
+
+        using (var json = JsonDocument.Parse(source.LastJson))
+        {
+            var entities = json.RootElement.GetProperty("entities")
+                .EnumerateArray()
+                .ToArray();
+            var arena = entities.Single(entity =>
+                entity.GetProperty("name").GetString() == "Arena");
+            var playerEntity = entities.Single(entity =>
+                entity.GetProperty("name").GetString() == "Player");
+            Assert.IsFalse(arena.GetProperty("spriteVisible").GetBoolean());
+            Assert.IsTrue(playerEntity.GetProperty("spriteVisible").GetBoolean());
+        }
+
+        source.Pump();
+        bridge.Poll();
+        Assert.IsTrue(bridge.IsSynchronized);
+
+        bridge.SetIsolation(null);
+        Assert.AreEqual("full", source.LastMode);
+        Assert.IsFalse(bridge.IsIsolating);
+        using (var json = JsonDocument.Parse(source.LastJson))
+        {
+            var arena = json.RootElement.GetProperty("entities")
+                .EnumerateArray()
+                .Single(entity =>
+                    entity.GetProperty("name").GetString() == "Arena");
+            Assert.IsTrue(arena.GetProperty("spriteVisible").GetBoolean(),
+                "exiting Local View must restore the hidden renderers");
+        }
+    }
+
+    [TestMethod]
     public void Failed_patch_acknowledgment_falls_back_to_full_snapshot()
     {
         var document = SampleSceneFactory.Create();
@@ -165,6 +237,33 @@ public sealed class SceneProjectionTests
     }
 
     [TestMethod]
+    public void Native_projection_failure_is_reported_through_the_shared_error_channel()
+    {
+        var document = SampleSceneFactory.Create();
+        var source = new FakeProjectionSource();
+        string? code = null;
+        string? message = null;
+        using var bridge = new SceneProjectionBridge(
+            document, source, new SelectionService(), new EditorLogService(),
+            (reportedCode, reportedMessage) =>
+            {
+                code = reportedCode;
+                message = reportedMessage;
+            });
+        source.Pump();
+        bridge.Poll();
+
+        source.FailNextExecution = true;
+        document.Find(new UiId("entity.player"))!.SetProperty("position.x", 5d);
+        document.MarkChanged();
+        source.Pump();
+        bridge.Poll();
+
+        Assert.AreEqual("scene.projection", code);
+        StringAssert.Contains(message!, "injected projection failure");
+    }
+
+    [TestMethod]
     public void Serializer_rejects_identity_collisions_instead_of_aliasing_entities()
     {
         var root = SceneNodeSchema.CreateNode(new UiId("scene.root"), "Scene", "Scene");
@@ -185,6 +284,7 @@ public sealed class SceneProjectionTests
         public double LastFrameSeconds => 1d / 60d;
         public int ApplyCalls { get; private set; }
         public string LastMode { get; private set; } = "";
+        public string LastJson { get; private set; } = "";
         public long PendingRevision { get; private set; }
         public bool FailNextExecution { get; set; }
         public IReadOnlyList<ulong> Selection { get; private set; } = [];
@@ -196,6 +296,7 @@ public sealed class SceneProjectionTests
         public bool ApplySceneProjection(string projectionJson)
         {
             ApplyCalls++;
+            LastJson = projectionJson;
             using var json = JsonDocument.Parse(projectionJson);
             var root = json.RootElement;
             LastMode = root.GetProperty("mode").GetString()!;

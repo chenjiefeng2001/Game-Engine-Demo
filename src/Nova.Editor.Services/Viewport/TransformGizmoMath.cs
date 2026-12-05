@@ -46,7 +46,25 @@ public readonly record struct GizmoAxes(
 }
 
 public readonly record struct GizmoHit(
-    int Axis, Vector2 ScreenDirection, bool IsCenter = false);
+    int Axis, Vector2 ScreenDirection, bool IsCenter = false, int Plane = -1,
+    bool IsRing = false);
+
+/// <summary>
+/// Double-precision transform snapshot with an existence mask. Missing native
+/// Transform properties stay missing during preview/cancel instead of being
+/// silently created or quantized through float.
+/// </summary>
+public sealed record TransformSnapshot(IReadOnlyList<double> Values, IReadOnlyList<bool> Exists)
+{
+    public static TransformSnapshot FromValues(double[] values)
+        => new(values.ToArray(), Enumerable.Repeat(true, values.Length).ToArray());
+
+    public TransformSnapshot WithValues(double[] values)
+        => new(values.ToArray(), Exists.ToArray());
+
+    public double this[int index] => Values[index];
+    public bool HasProperty(int index) => Exists[index];
+}
 
 public static class TransformGizmoMath
 {
@@ -62,6 +80,13 @@ public static class TransformGizmoMath
     public const float ScalePixelsPerFactor = 90f;
     public const float MinimumScaleFactor = 0.01f;
 
+    private static readonly string[] TransformKeys =
+    [
+        "position.x", "position.y", "position.z",
+        "rotation.x", "rotation.y", "rotation.z",
+        "scale.x", "scale.y", "scale.z",
+    ];
+
     public static float ClampHandleLength(float minViewportDimension)
         => Math.Clamp(minViewportDimension * HandleSizeFactor,
                       MinHandlePixels, MaxHandlePixels);
@@ -72,9 +97,9 @@ public static class TransformGizmoMath
             ? GizmoWorldTransform.Identity
             : WorldTransform(node.Parent);
         var local = ReadTransform(node);
-        var localPosition = new Vector3(local[0], local[1], local[2]);
-        var localRotation = QuaternionFromEuler(local[3], local[4], local[5]);
-        var localScale = new Vector3(local[6], local[7], local[8]);
+        var localPosition = new Vector3((float)local[0], (float)local[1], (float)local[2]);
+        var localRotation = QuaternionFromEuler((float)local[3], (float)local[4], (float)local[5]);
+        var localScale = new Vector3((float)local[6], (float)local[7], (float)local[8]);
         var position = world.Position + Vector3.Transform(localPosition * world.Scale,
             world.Rotation);
         return new GizmoWorldTransform(
@@ -95,18 +120,23 @@ public static class TransformGizmoMath
         return count == 0 ? Vector3.Zero : sum / count;
     }
 
-    public static float[] TranslateWorld(SceneNode node, Vector3 worldDelta)
+    public static TransformSnapshot TranslateWorld(SceneNode node, Vector3 worldDelta)
     {
         var parent = node.Parent is null
             ? GizmoWorldTransform.Identity : WorldTransform(node.Parent);
         var local = ReadTransform(node);
+        var values = local.Values.ToArray();
         var delta = ParentInverseDirection(parent, worldDelta);
-        local[0] += delta.X;
-        local[1] += delta.Y;
-        local[2] += delta.Z;
-        return local;
+        values[0] += delta.X;
+        values[1] += delta.Y;
+        values[2] += delta.Z;
+        return local.WithValues(values);
     }
 
+    /// <summary>
+    /// Snaps the resulting position to world-grid multiples (absolute snap):
+    /// the object lands on the same grid regardless of where it started.
+    /// </summary>
     public static Vector3 SnapWorldDelta(Vector3 pivot, Vector3 worldDelta,
         float step)
     {
@@ -118,12 +148,76 @@ public static class TransformGizmoMath
             MathF.Round(target.Z / step) * step - pivot.Z);
     }
 
-    public static float[] RotateAroundPivot(SceneNode node, Vector3 pivot,
+    /// <summary>
+    /// Snaps the drag delta itself (incremental snap): every step moves a fixed
+    /// distance, without pulling the object onto the world grid.
+    /// </summary>
+    public static Vector3 SnapWorldDeltaIncremental(Vector3 worldDelta,
+        float step)
+    {
+        if (!float.IsFinite(step) || step <= 0f) return worldDelta;
+        return new Vector3(
+            MathF.Round(worldDelta.X / step) * step,
+            MathF.Round(worldDelta.Y / step) * step,
+            MathF.Round(worldDelta.Z / step) * step);
+    }
+
+    /// <summary>
+    /// Snaps a single constrained axis. Absolute mode puts the pivot's world
+    /// coordinate on the grid; incremental mode rounds the amount moved.
+    /// </summary>
+    public static float SnapAxisUnits(Vector3 pivot, Vector3 worldAxis,
+        float units, float step, bool absolute)
+    {
+        if (!float.IsFinite(step) || step <= 0f) return units;
+        var axis = worldAxis.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(worldAxis)
+            : Vector3.UnitX;
+        if (!absolute)
+            return MathF.Round(units / step) * step;
+        var snapped = SnapWorldDelta(pivot, axis * units, step);
+        return Vector3.Dot(snapped, axis);
+    }
+
+    /// <summary>
+    /// Projects the moved pivot onto the picked surface plane. This is the
+    /// planar Surface snap: the object slides on the last picked triangle's
+    /// plane instead of the world grid.
+    /// </summary>
+    public static Vector3 SnapWorldDeltaToPlane(
+        Vector3 pivot, Vector3 worldDelta, Vector3 planePoint,
+        Vector3 planeNormal)
+    {
+        var normal = NormalizeOr(planeNormal, Vector3.UnitY);
+        var target = pivot + worldDelta;
+        var offset = Vector3.Dot(target - planePoint, normal);
+        return worldDelta - normal * offset;
+    }
+
+    /// <summary>Snap the moved pivot exactly to a picked mesh vertex.</summary>
+    public static Vector3 SnapWorldDeltaToPoint(Vector3 pivot, Vector3 point)
+        => point - pivot;
+
+    /// <summary>Snap the moved pivot to the closest point on a picked edge.</summary>
+    public static Vector3 SnapWorldDeltaToEdge(
+        Vector3 pivot, Vector3 target, Vector3 edgeA, Vector3 edgeB)
+    {
+        var edge = edgeB - edgeA;
+        var lengthSq = edge.LengthSquared();
+        if (lengthSq < 1e-8f)
+            return edgeA - pivot;
+        var t = Math.Clamp(
+            Vector3.Dot(target - edgeA, edge) / lengthSq, 0f, 1f);
+        return edgeA + edge * t - pivot;
+    }
+
+    public static TransformSnapshot RotateAroundPivot(SceneNode node, Vector3 pivot,
         Vector3 worldAxis, float degrees)
     {
         var parent = node.Parent is null
             ? GizmoWorldTransform.Identity : WorldTransform(node.Parent);
         var world = WorldTransform(node);
+        var local = ReadTransform(node);
         var delta = Quaternion.CreateFromAxisAngle(Vector3.Normalize(worldAxis),
             degrees * MathF.PI / 180f);
         var position = pivot + Vector3.Transform(world.Position - pivot, delta);
@@ -131,98 +225,118 @@ public static class TransformGizmoMath
             position,
             Quaternion.Normalize(delta * world.Rotation),
             world.Scale);
-        return InverseCompose(parent, newWorld);
+        return InverseCompose(parent, newWorld, local);
     }
 
-    public static float[] ScaleAroundPivot(SceneNode node, Vector3 pivot,
+    public static TransformSnapshot ScaleAroundPivot(SceneNode node, Vector3 pivot,
         int localAxis, Vector3 worldAxis, float factor, bool uniform)
     {
         var parent = node.Parent is null
             ? GizmoWorldTransform.Identity : WorldTransform(node.Parent);
         var world = WorldTransform(node);
         var local = ReadTransform(node);
+        var values = local.Values.ToArray();
         factor = Math.Max(MinimumScaleFactor, factor);
         if (uniform)
         {
             for (var index = 6; index < 9; index++)
-                local[index] = Math.Max(MinimumScaleFactor, local[index] * factor);
+                values[index] = Math.Max(MinimumScaleFactor, values[index] * factor);
             var position = pivot + (world.Position - pivot) * factor;
             var localPosition = ParentInversePoint(parent, position);
-            local[0] = localPosition.X;
-            local[1] = localPosition.Y;
-            local[2] = localPosition.Z;
-            return local;
+            values[0] = localPosition.X;
+            values[1] = localPosition.Y;
+            values[2] = localPosition.Z;
+            return local.WithValues(values);
         }
 
-        local[6 + localAxis] = Math.Max(MinimumScaleFactor,
-            local[6 + localAxis] * factor);
+        values[6 + localAxis] = Math.Max(MinimumScaleFactor,
+            values[6 + localAxis] * factor);
         var axis = Vector3.Normalize(worldAxis);
         var offset = world.Position - pivot;
         var along = Vector3.Dot(offset, axis);
         var newPosition = pivot + offset + axis * (along * (factor - 1f));
         var newLocalPosition = ParentInversePoint(parent, newPosition);
-        local[0] = newLocalPosition.X;
-        local[1] = newLocalPosition.Y;
-        local[2] = newLocalPosition.Z;
-        return local;
+        values[0] = newLocalPosition.X;
+        values[1] = newLocalPosition.Y;
+        values[2] = newLocalPosition.Z;
+        return local.WithValues(values);
     }
 
-    private static float[] InverseCompose(GizmoWorldTransform parent,
-        GizmoWorldTransform world)
+    private static TransformSnapshot InverseCompose(GizmoWorldTransform parent,
+        GizmoWorldTransform world, TransformSnapshot source)
     {
         var position = ParentInversePoint(parent, world.Position);
         var rotation = Quaternion.Normalize(
             Quaternion.Inverse(parent.Rotation) * world.Rotation);
         var euler = EulerFromQuaternion(rotation);
-        return new[]
-        {
+        return source.WithValues(
+        [
             position.X, position.Y, position.Z,
             euler.X, euler.Y, euler.Z,
             world.Scale.X / Safe(parent.Scale.X),
             world.Scale.Y / Safe(parent.Scale.Y),
             world.Scale.Z / Safe(parent.Scale.Z),
-        };
+        ]);
     }
 
     private static Vector3 ParentInversePoint(GizmoWorldTransform parent,
         Vector3 worldPoint)
         => ParentInverseDirection(parent, worldPoint - parent.Position);
 
-    public static float[] ReadTransform(SceneNode node)
-        => new[]
-        {
-            (float)Number(node, "position.x", 0d),
-            (float)Number(node, "position.y", 0d),
-            (float)Number(node, "position.z", 0d),
-            (float)Number(node, "rotation.x", 0d),
-            (float)Number(node, "rotation.y", 0d),
-            (float)Number(node, "rotation.z", 0d),
-            (float)Number(node, "scale.x", 1d),
-            (float)Number(node, "scale.y", 1d),
-            (float)Number(node, "scale.z", 1d),
-        };
-
-    public static void WritePreview(SceneNode node, float[] transform)
+    public static TransformSnapshot ReadTransform(SceneNode node)
     {
-        node.SetProperty("position.x", (double)transform[0]);
-        node.SetProperty("position.y", (double)transform[1]);
-        node.SetProperty("position.z", (double)transform[2]);
-        node.SetProperty("rotation.x", (double)transform[3]);
-        node.SetProperty("rotation.y", (double)transform[4]);
-        node.SetProperty("rotation.z", (double)transform[5]);
-        node.SetProperty("scale.x", (double)Math.Max(MinimumScaleFactor, transform[6]));
-        node.SetProperty("scale.y", (double)Math.Max(MinimumScaleFactor, transform[7]));
-        node.SetProperty("scale.z", (double)Math.Max(MinimumScaleFactor, transform[8]));
+        var values = new double[TransformKeys.Length];
+        var exists = new bool[TransformKeys.Length];
+        for (var index = 0; index < TransformKeys.Length; index++)
+        {
+            exists[index] = node.HasProperty(TransformKeys[index]);
+            values[index] = Number(node, TransformKeys[index], index >= 6 ? 1d : 0d);
+        }
+        return new TransformSnapshot(values, exists);
+    }
+
+    public static bool WritePreview(SceneNode node, TransformSnapshot transform)
+    {
+        var changed = false;
+        for (var index = 0; index < TransformKeys.Length; index++)
+        {
+            var key = TransformKeys[index];
+            if (!transform.HasProperty(index))
+            {
+                if (node.RemoveProperty(key))
+                    changed = true;
+                continue;
+            }
+
+            var value = index >= 6
+                ? Math.Max(MinimumScaleFactor, transform[index])
+                : transform[index];
+            if (node.HasProperty(key) && Equals(node.GetProperty(key), value))
+                continue;
+            node.SetProperty(key, value);
+            changed = true;
+        }
+        return changed;
     }
 
     public static bool TryBuildAxes(float[] viewProjection,
         Vector3 worldOrigin, Quaternion rotation, bool localSpace,
         float width, float height, out GizmoAxes axes)
+        => TryBuildAxes(viewProjection, worldOrigin, rotation, localSpace,
+            viewSpace: false, width, height, out axes);
+
+    /// <summary>
+    /// Builds the hit-test axes. Local uses the primary's basis; View uses the
+    /// camera right/up/forward basis so the X/Y handles track the screen.
+    /// Scale never reaches the View branch (the policy keeps it local).
+    /// </summary>
+    public static bool TryBuildAxes(float[] viewProjection,
+        Vector3 worldOrigin, Quaternion rotation, bool localSpace,
+        bool viewSpace, float width, float height, out GizmoAxes axes)
     {
         axes = default;
-        if (!TryProject(viewProjection, worldOrigin, width, height, out var origin))
+        if (!TryProject(viewProjection, worldOrigin, width, height, out _))
             return false;
-        var handleLength = ClampHandleLength(Math.Min(width, height));
         var worldX = Vector3.UnitX;
         var worldY = Vector3.UnitY;
         var worldZ = Vector3.UnitZ;
@@ -233,6 +347,37 @@ public static class TransformGizmoMath
             worldY = Vector3.Transform(Vector3.UnitY, rotation);
             worldZ = Vector3.Transform(Vector3.UnitZ, rotation);
         }
+        else if (viewSpace &&
+                 TryGetCameraPlane(viewProjection, worldOrigin, width, height,
+                     out var cameraRight, out var cameraUp, out _, out _))
+        {
+            worldX = cameraRight;
+            worldY = cameraUp;
+            // Match the native ScreenGizmoViewBasis: Z points along the view
+            // direction, so it foreshortens to a point and is not draggable.
+            worldZ = Vector3.Normalize(Vector3.Cross(worldY, worldX));
+        }
+        return TryBuildAxesWithBasis(
+            viewProjection, worldOrigin, worldX, worldY, worldZ,
+            width, height, out axes);
+    }
+
+    /// <summary>
+    /// Builds hit-test axes from an explicit basis. Gimbal orientation uses
+    /// this so the managed hit test and the native-drawn basis are the same
+    /// three vectors.
+    /// </summary>
+    public static bool TryBuildAxesWithBasis(float[] viewProjection,
+        Vector3 worldOrigin, Vector3 worldX, Vector3 worldY, Vector3 worldZ,
+        float width, float height, out GizmoAxes axes)
+    {
+        axes = default;
+        if (!TryProject(viewProjection, worldOrigin, width, height, out var origin))
+            return false;
+        worldX = NormalizeOr(worldX, Vector3.UnitX);
+        worldY = NormalizeOr(worldY, Vector3.UnitY);
+        worldZ = NormalizeOr(worldZ, Vector3.UnitZ);
+        var handleLength = ClampHandleLength(Math.Min(width, height));
         var visibleX = TryAxis(viewProjection, worldOrigin, worldX, origin,
             width, height, handleLength, out var endX);
         var visibleY = TryAxis(viewProjection, worldOrigin, worldY, origin,
@@ -245,8 +390,143 @@ public static class TransformGizmoMath
         return true;
     }
 
+    /// <summary>
+    /// Gimbal basis for the node's local Euler XYZ rotation:
+    /// X is affected by Y and Z, Y by Z, and Z is the outer axis. The parent
+    /// world rotation is applied last.
+    /// </summary>
+    public static GizmoBasis GimbalBasis(SceneNode node)
+    {
+        var local = ReadTransform(node);
+        const float degreesToRadians = MathF.PI / 180f;
+        var rx = Quaternion.CreateFromAxisAngle(
+            Vector3.UnitX, (float)local[3] * degreesToRadians);
+        var ry = Quaternion.CreateFromAxisAngle(
+            Vector3.UnitY, (float)local[4] * degreesToRadians);
+        var rz = Quaternion.CreateFromAxisAngle(
+            Vector3.UnitZ, (float)local[5] * degreesToRadians);
+        var parent = node.Parent is null
+            ? Quaternion.Identity
+            : WorldTransform(node.Parent).Rotation;
+        return new GizmoBasis(
+            NormalizeOr(Vector3.Transform(Vector3.UnitX, parent * rz * ry),
+                Vector3.UnitX),
+            NormalizeOr(Vector3.Transform(Vector3.UnitY, parent * rz),
+                Vector3.UnitY),
+            NormalizeOr(Vector3.Transform(Vector3.UnitZ, parent),
+                Vector3.UnitZ));
+    }
+
+    private static Vector3 NormalizeOr(Vector3 value, Vector3 fallback)
+    {
+        if (!float.IsFinite(value.X) || !float.IsFinite(value.Y) ||
+            !float.IsFinite(value.Z) || value.LengthSquared() < 1e-8f)
+        {
+            return fallback;
+        }
+        return Vector3.Normalize(value);
+    }
+
+    /// <summary>
+    /// Normal orientation: the picked surface normal becomes Z; X is the
+    /// world-axis projection perpendicular to it, and Y closes the basis.
+    /// </summary>
+    public static GizmoBasis NormalBasis(Vector3 normal)
+    {
+        var z = NormalizeOr(normal, Vector3.UnitZ);
+        var reference = MathF.Abs(z.Y) > 0.95f ? Vector3.UnitX : Vector3.UnitY;
+        var x = NormalizeOr(Vector3.Cross(reference, z), Vector3.UnitX);
+        var y = NormalizeOr(Vector3.Cross(z, x), Vector3.UnitY);
+        return new GizmoBasis(x, y, z);
+    }
+
+    /// <summary>
+    /// Camera right/up in world space, derived from the view-projection rows so
+    /// the centre handle moves in the view plane instead of the world XY plane.
+    /// </summary>
+    public static bool TryGetCameraPlane(
+        float[] viewProjection,
+        Vector3 pivot,
+        float width,
+        float height,
+        out Vector3 worldRight,
+        out Vector3 worldUp,
+        out Vector2 screenRight,
+        out Vector2 screenUp)
+    {
+        worldRight = Vector3.UnitX;
+        worldUp = Vector3.UnitY;
+        screenRight = Vector2.UnitX;
+        screenUp = new Vector2(0f, -1f);
+        if (viewProjection is null || viewProjection.Length < 16)
+            return false;
+
+        var right = new Vector3(
+            viewProjection[0], viewProjection[4], viewProjection[8]);
+        var up = new Vector3(
+            viewProjection[1], viewProjection[5], viewProjection[9]);
+        if (right.LengthSquared() < 1e-8f || up.LengthSquared() < 1e-8f)
+            return false;
+        worldRight = Vector3.Normalize(right);
+        worldUp = Vector3.Normalize(up);
+        if (!TryProject(viewProjection, pivot, width, height, out var origin) ||
+            !TryProject(viewProjection, pivot + worldRight, width, height,
+                out var rightPoint) ||
+            !TryProject(viewProjection, pivot + worldUp, width, height,
+                out var upPoint))
+        {
+            return false;
+        }
+
+        var rightDelta = rightPoint - origin;
+        var upDelta = upPoint - origin;
+        if (rightDelta.LengthSquared() < 1e-4f ||
+            upDelta.LengthSquared() < 1e-4f)
+            return false;
+        screenRight = Vector2.Normalize(rightDelta);
+        screenUp = Vector2.Normalize(upDelta);
+        return true;
+    }
+
+    /// <summary>
+    /// Converts a scene camera transform into the editor camera's focus/yaw/
+    /// pitch representation. The engine's scene camera looks along local +Z;
+    /// the editor camera forward is (cos p cos y, sin p, cos p sin y).
+    /// </summary>
+    public static bool TryCameraView(
+        Vector3 position, Quaternion rotation, float distance, float fieldOfView,
+        out Vector3 focus, out float yaw, out float pitch, out float clampedFov)
+    {
+        focus = position;
+        yaw = 0f;
+        pitch = 0f;
+        clampedFov = Math.Clamp(fieldOfView, 20f, 120f);
+        if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) ||
+            !float.IsFinite(position.Z))
+        {
+            return false;
+        }
+
+        var forward = Vector3.Transform(
+            Vector3.UnitZ, Quaternion.Normalize(rotation));
+        if (!float.IsFinite(forward.X) || !float.IsFinite(forward.Y) ||
+            !float.IsFinite(forward.Z) || forward.LengthSquared() < 1e-8f)
+        {
+            return false;
+        }
+
+        forward = Vector3.Normalize(forward);
+        var safeDistance = float.IsFinite(distance) && distance > 0.1f
+            ? distance
+            : 10f;
+        focus = position + forward * safeDistance;
+        pitch = MathF.Asin(Math.Clamp(forward.Y, -1f, 1f)) * 180f / MathF.PI;
+        yaw = MathF.Atan2(forward.Z, forward.X) * 180f / MathF.PI;
+        return true;
+    }
+
     public static bool TryHit(GizmoAxes axes, Vector2 pointer, float scaling,
-        out GizmoHit hit)
+        out GizmoHit hit, int tool = 1)
     {
         hit = default;
         if ((pointer - axes.Origin).Length() <= CenterHitRadiusPixels * scaling)
@@ -254,6 +534,7 @@ public static class TransformGizmoMath
             hit = new GizmoHit(-1, Vector2.Zero, IsCenter: true);
             return true;
         }
+
         var bestAxis = -1;
         var bestDistance = HitThresholdPixels * scaling;
         for (var axis = 0; axis < 3; axis++)
@@ -264,15 +545,104 @@ public static class TransformGizmoMath
             bestDistance = distance;
             bestAxis = axis;
         }
-        if (bestAxis < 0) return false;
-        var direction = axes.End(bestAxis) - axes.Origin;
-        var length = direction.Length();
-        if (!float.IsFinite(length) || length < 1f) return false;
-        hit = new GizmoHit(bestAxis, direction / length);
-        return true;
+        if (bestAxis >= 0)
+        {
+            var direction = axes.End(bestAxis) - axes.Origin;
+            var length = direction.Length();
+            if (!float.IsFinite(length) || length < 1f) return false;
+            if (tool == 2)
+            {
+                // Rings rotate around the axis; the drag tangent at the
+                // pointer radius is the useful scalar even on the radius line.
+                var radial = pointer - axes.Origin;
+                var radialLength = radial.Length();
+                var tangent = radialLength >= 1f
+                    ? new Vector2(-radial.Y, radial.X) / radialLength
+                    : direction / length;
+                hit = new GizmoHit(bestAxis, tangent, IsRing: true);
+            }
+            else
+            {
+                hit = new GizmoHit(bestAxis, direction / length);
+            }
+            return true;
+        }
+
+        // Rotate: the per-axis rings are the primary affordance. A ring point
+        // lies (by construction) along the direction perpendicular to its
+        // axis, so the axes are ranked by |radial dot axis|. The drag
+        // direction is the tangent at that radius.
+        if (tool == 2)
+        {
+            var handle = (axes.X - axes.Origin).Length();
+            var radial = pointer - axes.Origin;
+            var radialLength = radial.Length();
+            if (handle >= 1f && radialLength >= 1f)
+            {
+                var ringRadius = handle * 0.72f;
+                if (MathF.Abs(radialLength - ringRadius) <=
+                    HitThresholdPixels * scaling)
+                {
+                    var radialUnit = radial / radialLength;
+                    var bestRing = -1;
+                    var bestAlignment = float.MaxValue;
+                    for (var axis = 0; axis < 3; axis++)
+                    {
+                        if (!axes.Visible(axis)) continue;
+                        var direction = axes.End(axis) - axes.Origin;
+                        var length = direction.Length();
+                        if (!float.IsFinite(length) || length < 1f) continue;
+                        var alignment = MathF.Abs(Vector2.Dot(
+                            radialUnit, direction / length));
+                        if (alignment >= bestAlignment) continue;
+                        bestAlignment = alignment;
+                        bestRing = axis;
+                    }
+                    if (bestRing >= 0)
+                    {
+                        hit = new GizmoHit(bestRing,
+                            new Vector2(-radial.Y, radial.X) / radialLength,
+                            IsRing: true);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // Translate plane handles mirror the native 34% quad geometry. Axes
+        // win inside the 12 px tolerance; the plane is the fallback interior.
+        // They are a move-only affordance.
+        if (tool != 1)
+            return false;
+        var planeHandle = (axes.X - axes.Origin).Length();
+        if (planeHandle >= 1f &&
+            axes.XVisible && axes.YVisible &&
+            PointInTriangle(pointer, axes.Origin, PlanePoint(axes, 0, 1),
+                PlaneCorner(axes, 0, 1, planeHandle)))
+        {
+            hit = new GizmoHit(-1, Vector2.Zero, Plane: 0);
+            return true;
+        }
+        if (planeHandle >= 1f &&
+            axes.XVisible && axes.ZVisible &&
+            PointInTriangle(pointer, axes.Origin, PlanePoint(axes, 0, 2),
+                PlaneCorner(axes, 0, 2, planeHandle)))
+        {
+            hit = new GizmoHit(-1, Vector2.Zero, Plane: 1);
+            return true;
+        }
+        if (planeHandle >= 1f &&
+            axes.YVisible && axes.ZVisible &&
+            PointInTriangle(pointer, axes.Origin, PlanePoint(axes, 1, 2),
+                PlaneCorner(axes, 1, 2, planeHandle)))
+        {
+            hit = new GizmoHit(-1, Vector2.Zero, Plane: 2);
+            return true;
+        }
+        return false;
     }
 
-    public static float[] Translate(SceneNode node, float units,
+    public static TransformSnapshot Translate(SceneNode node, float units,
         bool snap, float snapStep, Vector3 worldAxis)
     {
         var parent = node.Parent is null
@@ -288,14 +658,15 @@ public static class TransformGizmoMath
                 MathF.Round(target.Z / snapStep) * snapStep - world.Position.Z);
         }
         var local = ReadTransform(node);
+        var values = local.Values.ToArray();
         var localDelta = ParentInverseDirection(parent, delta);
-        local[0] += localDelta.X;
-        local[1] += localDelta.Y;
-        local[2] += localDelta.Z;
-        return local;
+        values[0] += localDelta.X;
+        values[1] += localDelta.Y;
+        values[2] += localDelta.Z;
+        return local.WithValues(values);
     }
 
-    public static float[] Rotate(SceneNode node, float degrees,
+    public static TransformSnapshot Rotate(SceneNode node, float degrees,
         bool snap, float snapStep, Vector3 worldAxis)
     {
         if (snap && snapStep > 0f)
@@ -304,19 +675,20 @@ public static class TransformGizmoMath
             ? GizmoWorldTransform.Identity : WorldTransform(node.Parent);
         var world = WorldTransform(node);
         var local = ReadTransform(node);
+        var values = local.Values.ToArray();
         var delta = Quaternion.CreateFromAxisAngle(Vector3.Normalize(worldAxis),
             degrees * MathF.PI / 180f);
         var newWorld = Quaternion.Normalize(delta * world.Rotation);
         var newLocal = Quaternion.Normalize(
             Quaternion.Inverse(parent.Rotation) * newWorld);
         var euler = EulerFromQuaternion(newLocal);
-        local[3] = euler.X;
-        local[4] = euler.Y;
-        local[5] = euler.Z;
-        return local;
+        values[3] = euler.X;
+        values[4] = euler.Y;
+        values[5] = euler.Z;
+        return local.WithValues(values);
     }
 
-    public static float[] Scale(SceneNode node, int axis, float factor,
+    public static TransformSnapshot Scale(SceneNode node, int axis, float factor,
         bool snap, float snapStep)
     {
         if (snap && snapStep > 0f)
@@ -324,8 +696,9 @@ public static class TransformGizmoMath
                 MathF.Round(factor / snapStep) * snapStep);
         factor = Math.Max(MinimumScaleFactor, factor);
         var local = ReadTransform(node);
-        local[6 + axis] = Math.Max(MinimumScaleFactor, local[6 + axis] * factor);
-        return local;
+        var values = local.Values.ToArray();
+        values[6 + axis] = Math.Max(MinimumScaleFactor, values[6 + axis] * factor);
+        return local.WithValues(values);
     }
 
     public static float TranslateUnits(Vector2 delta, Vector2 direction)
@@ -337,6 +710,14 @@ public static class TransformGizmoMath
     public static float ScaleFactor(Vector2 delta, Vector2 direction)
         => Math.Max(MinimumScaleFactor,
             1f + Vector2.Dot(delta, direction) / ScalePixelsPerFactor);
+
+    /// <summary>
+    /// Public screen projection used by selection filters and tests. Same
+    /// column-major math and top-left canonical pixels as the gizmo.
+    /// </summary>
+    public static bool TryProjectWorld(float[]? viewProjection, Vector3 world,
+        float width, float height, out Vector2 screen)
+        => TryProject(viewProjection, world, width, height, out screen);
 
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
@@ -374,6 +755,40 @@ public static class TransformGizmoMath
             return false;
         end = origin + direction / length * handleLength;
         return true;
+    }
+
+    private static Vector2 PlanePoint(GizmoAxes axes, int axisA, int axisB)
+    {
+        var handle = (axes.X - axes.Origin).Length();
+        var direction = axes.End(axisA) - axes.Origin;
+        if (direction.Length() < 1e-4f)
+            return axes.Origin;
+        return axes.Origin + Vector2.Normalize(direction) * (handle * 0.34f);
+    }
+
+    private static Vector2 PlaneCorner(
+        GizmoAxes axes, int axisA, int axisB, float handle)
+    {
+        var second = axes.End(axisB) - axes.Origin;
+        if (second.Length() < 1e-4f)
+            return PlanePoint(axes, axisA, axisB);
+        return PlanePoint(axes, axisA, axisB) +
+               Vector2.Normalize(second) * (handle * 0.34f);
+    }
+
+    private static bool PointInTriangle(
+        Vector2 point, Vector2 a, Vector2 b, Vector2 c)
+    {
+        static float Sign(Vector2 p1, Vector2 p2, Vector2 p3)
+            => (p1.X - p3.X) * (p2.Y - p3.Y) -
+               (p2.X - p3.X) * (p1.Y - p3.Y);
+
+        var d1 = Sign(point, a, b);
+        var d2 = Sign(point, b, c);
+        var d3 = Sign(point, c, a);
+        var hasNegative = d1 < 0f || d2 < 0f || d3 < 0f;
+        var hasPositive = d1 > 0f || d2 > 0f || d3 > 0f;
+        return !(hasNegative && hasPositive);
     }
 
     private static float DistanceToSegment(Vector2 point, Vector2 a, Vector2 b)

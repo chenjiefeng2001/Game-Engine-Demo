@@ -3,16 +3,20 @@ using System.Runtime.InteropServices;
 namespace Nova.Editor.Native;
 
 /// <summary>
-/// P/Invoke mirror of the frozen ABI v1.28 surface Nova needs for the viewport.
-/// v1.28 appends Game View/PiP ops 86..87; ids 0..85 keep their meaning.
+/// P/Invoke mirror of the frozen ABI v1.33 surface Nova needs for the viewport.
+/// v1.29 appends runtime camera/transport observation (ops 88..89), v1.30
+/// appends presentation-surface ops (90..91), v1.31 adds the additive V2
+/// engine-log poll export, v1.32 adds camera roll plus pick/snap detail, and
+/// v1.33 adds multi-viewport camera slots (exports) and the shared-texture
+/// capability probe (op 92).
 /// </summary>
-internal static class EditorBridgeApi
+public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 29;
-    public const int OpCount = 90;
+    public const int ExpectedAbiVersion = (1 << 16) | 34;
+    public const int OpCount = 93;
 
-    public const int MaxFrameWidth = 1920;
-    public const int MaxFrameHeight = 1080;
+    public const int MaxFrameWidth = 3840;
+    public const int MaxFrameHeight = 2160;
     public const int FrameHeaderBytes = 16;
 
     public const int StatusSuccess = 0;
@@ -27,6 +31,16 @@ internal static class EditorBridgeApi
     public const int OpGetEntitySceneId = 47;
     public const int OpFetchViewportRegionPickResult = 75;
     public const int PickArgRegion = 1;
+    public const int PickArgCircle = 2;
+    public const int PickArgPolygon = 3;
+    public const int PickMaxPolygonPoints = 256;
+    public const int ViewportSlotCount = 4;
+
+    /// <summary>v1.34: single full-frame layout.</summary>
+    public const int ViewportLayoutSingle = 0;
+
+    /// <summary>v1.34: 2x2 quad layout over the four camera slots.</summary>
+    public const int ViewportLayoutQuad = 1;
     public const int RegionPickHeaderBytes = 64;
     public const int RegionPickEntityBytes = 8;
     public const int RegionPickMaxEntities = 4096;
@@ -49,6 +63,24 @@ internal static class EditorBridgeApi
     public const int OpGetGameViewFrame = 87;
     public const int OpGetRuntimeGameCamera = 88;
     public const int OpGetTransportState = 89;
+    public const int OpSetPresentationSurface = 90;
+    public const int OpGetPresentationSurfaceState = 91;
+    public const int OpGetPresentationSharedTexture = 92;
+
+    // Engine log channel (ABI v1.9; V2 metadata is additive in v1.31).
+    public const int EngineLogCategoryBytes = 64;
+    public const int EngineLogSourceBytes = 256;
+    public const int EngineLogMessageBytes = 2048;
+    public const int EngineLogStackBytes = 4096;
+    public const int EngineLogRecordBytes = 2392;
+    public const int EngineLogRecordV2Bytes = 6520;
+    public const int EngineLogPollBatch = 32;
+    public const int EngineLogPollBufferBytes = EngineLogRecordBytes * EngineLogPollBatch;
+    public const int EngineLogPollBufferV2Bytes = EngineLogRecordV2Bytes * EngineLogPollBatch;
+    public const byte EngineLogFlagCategoryTruncated = 0x01;
+    public const byte EngineLogFlagSourceTruncated = 0x02;
+    public const byte EngineLogFlagMessageTruncated = 0x04;
+    public const byte EngineLogFlagStackTruncated = 0x08;
 
     public static int MaxPacketBytes =>
         FrameHeaderBytes + MaxFrameWidth * MaxFrameHeight * 4;
@@ -71,6 +103,60 @@ internal static class EditorBridgeApi
         public uint DiagnosticTruncated;
         public float RawDtSeconds;
         public float EffectiveDtSeconds;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 8)]
+    public struct EngineLogRecordV1
+    {
+        public ulong Sequence;
+        public long TimestampUtcUs;
+        public byte Level;
+        public byte Flags;
+        public ushort CategoryLength;
+        public ushort SourceLength;
+        public ushort MessageLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogCategoryBytes)]
+        public byte[] Category;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogSourceBytes)]
+        public byte[] Source;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogMessageBytes)]
+        public byte[] Message;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 8)]
+    public struct EngineLogRecordV2
+    {
+        public ulong Sequence;
+        public long TimestampUtcUs;
+        public byte Level;
+        public byte Flags;
+        public ushort CategoryLength;
+        public ushort SourceLength;
+        public ushort MessageLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogCategoryBytes)]
+        public byte[] Category;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogSourceBytes)]
+        public byte[] Source;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogMessageBytes)]
+        public byte[] Message;
+        public ulong FrameId;
+        public ulong ThreadId;
+        public ulong ContextId;
+        public uint StackLength;
+        public uint Reserved;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = EngineLogStackBytes)]
+        public byte[] Stack;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 8)]
+    public struct EngineLogPollStatsV1
+    {
+        public uint StructSize;
+        public uint RecordCount;
+        public ulong NextSequence;
+        public ulong DroppedTotal;
+        public ulong OldestSequence;
+        public ulong NewestSequence;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -98,7 +184,47 @@ internal static class EditorBridgeApi
         public uint Generation;
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct PresentationSurfaceStateV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Backend;
+        public uint Available;
+        public ulong Hwnd;
+        public uint Width;
+        public uint Height;
+        public uint BufferCount;
+        public uint SurfaceGeneration;
+        public ulong FrameCount;
+        public uint BackBufferIndex;
+        public uint PresentStatus;
+        public uint DeviceLost;
+        public uint Reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct PresentationSharedTextureV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Backend;
+        public uint Available;
+        public ulong Handle;
+        public uint Width;
+        public uint Height;
+        public uint Format;
+        public uint Generation;
+        public ulong FrameId;
+        public uint Status;
+        public uint Reserved0;
+        public uint Reserved1;
+        public uint Reserved2;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
+    /// <summary>Editor camera state. v1.32 appended <c>roll</c>; the size check
+    /// in the host makes the extension additive.</summary>
     public struct EditorCameraState
     {
         public uint StructSize;
@@ -109,6 +235,42 @@ internal static class EditorBridgeApi
         public float Yaw, Pitch, Distance;
         public float FieldOfView, OrthographicSize;
         public float NearPlane, FarPlane;
+        public float Roll;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct ViewportPickDetailV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public ulong FrameId;
+        public ulong EntityId;
+        public float HitX, HitY, HitZ;
+        public float NormalX, NormalY, NormalZ;
+        public float Distance;
+        public uint Valid;
+        public uint Reserved0;
+        public uint Reserved1;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct ViewportSnapDetailV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public ulong FrameId;
+        public ulong EntityId;
+        public float HitX, HitY, HitZ;
+        public float NormalX, NormalY, NormalZ;
+        public float VertexX, VertexY, VertexZ;
+        public float EdgeAX, EdgeAY, EdgeAZ;
+        public float EdgeBX, EdgeBY, EdgeBZ;
+        public float FaceX, FaceY, FaceZ;
+        public float Distance;
+        public uint SnapKind;
+        public uint Valid;
+        public float VertexNormalX, VertexNormalY, VertexNormalZ;
+        public uint Reserved0, Reserved1;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -191,6 +353,30 @@ internal static class EditorBridgeApi
     public static extern int EngineHost_SetEditorCameraState(IntPtr host, ref EditorCameraState state);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_GetViewportCameraState(
+        IntPtr host, uint viewportId, ref EditorCameraState state);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_SetViewportCameraState(
+        IntPtr host, uint viewportId, ref EditorCameraState state);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_SetViewportLayout(
+        IntPtr host, int layout, int activeSlot);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_GetViewportLayout(
+        IntPtr host, out int layout, out int activeSlot);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_GetViewportPickDetail(
+        IntPtr host, float x, float y, ref ViewportPickDetailV1 detail);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_GetViewportSnapDetail(
+        IntPtr host, float x, float y, ref ViewportSnapDetailV1 detail);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_CloseProject(IntPtr host, ref RuntimeResult result);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
@@ -198,4 +384,22 @@ internal static class EditorBridgeApi
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern void EngineHost_Destroy(IntPtr host);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_PollEngineLogs(
+        IntPtr host,
+        ulong afterSequence,
+        [Out] byte[] outBuffer,
+        int capacity,
+        ref EngineLogPollStatsV1 stats,
+        ref RuntimeResult result);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_PollEngineLogsV2(
+        IntPtr host,
+        ulong afterSequence,
+        [Out] byte[] outBuffer,
+        int capacity,
+        ref EngineLogPollStatsV1 stats,
+        ref RuntimeResult result);
 }

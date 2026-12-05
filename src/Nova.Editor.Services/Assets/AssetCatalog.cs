@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.Services.Assets;
 
@@ -65,6 +66,11 @@ public sealed record AssetPreview(
     public bool HasError => !string.IsNullOrEmpty(Error);
 }
 
+public readonly record struct AssetScanProgress(
+    int ScannedFiles,
+    int TotalFiles,
+    string RelativePath);
+
 /// <summary>
 /// In-memory asset catalog over a project asset root. Supports import, move,
 /// rename, reimport, delete, missing detection and previews. Everything mutates
@@ -91,7 +97,10 @@ public sealed class AssetCatalog
         new(StringComparer.OrdinalIgnoreCase) { ".scene" };
 
     private static readonly HashSet<string> ShaderExtensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".glsl", ".frag", ".vert", ".shader" };
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".glsl", ".frag", ".vert", ".shader", ".comp",
+        };
 
     private static readonly HashSet<string> AudioExtensions =
         new(StringComparer.OrdinalIgnoreCase) { ".wav", ".ogg", ".mp3", ".flac" };
@@ -116,6 +125,13 @@ public sealed class AssetCatalog
             .Concat(PrefabExtensions),
         StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Extensions the asset pipeline can actually import.</summary>
+    public static IReadOnlyList<string> ImportableExtensions { get; } =
+        SupportedExtensions
+            .Append(".material.json")
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
     private readonly Dictionary<string, AssetRecord> _byPath =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Guid, AssetRecord> _byId = new();
@@ -128,6 +144,13 @@ public sealed class AssetCatalog
 
     public string RootPath { get; }
 
+    /// <summary>
+    /// Last failed identity-index write. The catalog keeps working in memory,
+    /// but callers must surface this warning because a moved asset may otherwise
+    /// lose its GUID after restart.
+    /// </summary>
+    public string? LastIndexError { get; private set; }
+
     private string IndexPath => Path.Combine(RootPath, IndexDirectory, IndexFileName);
 
     public bool HasRoot => RootPath.Length > 0 && Directory.Exists(RootPath);
@@ -137,18 +160,16 @@ public sealed class AssetCatalog
         .ToArray();
 
     public static bool IsSupported(string path)
-        => SupportedExtensions.Contains(Path.GetExtension(path));
+        => SupportedExtensions.Contains(Path.GetExtension(path))
+           || path.EndsWith(".material.json", StringComparison.OrdinalIgnoreCase);
 
     public static string DescribeUnsupported(string path)
-    {
-        var extension = Path.GetExtension(path);
-        return string.IsNullOrEmpty(extension)
-            ? "files without an extension are not importable"
-            : $"the '{extension}' extension has no importer in this build";
-    }
+        => AssetText.Unsupported(path);
 
     public static AssetKind Classify(string path)
     {
+        if (path.EndsWith(".material.json", StringComparison.OrdinalIgnoreCase))
+            return AssetKind.Material;
         var extension = Path.GetExtension(path);
         if (ImageExtensions.Contains(extension)) return AssetKind.Image;
         if (MeshExtensions.Contains(extension)) return AssetKind.Mesh;
@@ -161,8 +182,53 @@ public sealed class AssetCatalog
         return AssetKind.Unknown;
     }
 
-    /// <summary>Scans the root; existing records keep their GUID across scans.</summary>
+    /// <summary>
+    /// Scans the root synchronously. Existing records keep their GUID across
+    /// scans. Per-file failures are isolated so one unreadable asset cannot
+    /// abort the whole catalog.
+    /// </summary>
     public void Rebuild()
+    {
+        RebuildCore(CancellationToken.None, progress: null);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Background scan into a scratch catalog followed by one UI-thread adopt.
+    /// The live catalog is never mutated while the scan is running, so the
+    /// inspector/validator cannot observe a half-built dictionary.
+    /// </summary>
+    public async Task RebuildAsync(
+        CancellationToken cancellationToken = default,
+        IProgress<AssetScanProgress>? progress = null)
+    {
+        var scratch = new AssetCatalog(RootPath);
+        await Task.Run(
+            () => scratch.RebuildCore(cancellationToken, progress),
+            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        Adopt(scratch);
+    }
+
+    public event EventHandler? Changed;
+
+    public void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
+
+    private void Adopt(AssetCatalog source)
+    {
+        _byPath.Clear();
+        _byId.Clear();
+        foreach (var (path, record) in source._byPath)
+            _byPath[path] = record;
+        foreach (var (id, record) in source._byId)
+            _byId[id] = record;
+        LastIndexError = source.LastIndexError ?? LastIndexError;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RebuildCore(
+        CancellationToken cancellationToken,
+        IProgress<AssetScanProgress>? progress)
     {
         if (!HasRoot)
         {
@@ -171,21 +237,66 @@ public sealed class AssetCatalog
             return;
         }
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var fullPath in Directory
-                     .EnumerateFiles(RootPath, "*", SearchOption.AllDirectories)
-                     .Order(StringComparer.OrdinalIgnoreCase))
+        List<string> files;
+        try
         {
+            files = Directory
+                .EnumerateFiles(
+                    RootPath,
+                    "*",
+                    new EnumerationOptions
+                    {
+                        RecurseSubdirectories = true,
+                        IgnoreInaccessible = true,
+                        AttributesToSkip =
+                            FileAttributes.Hidden
+                            | FileAttributes.System
+                            | FileAttributes.ReparsePoint,
+                    })
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            files = [];
+        }
+
+        var visible = new List<(string FullPath, string Relative)>(files.Count);
+        foreach (var fullPath in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             var relative = Path.GetRelativePath(RootPath, fullPath).Replace('\\', '/');
-            if (relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Any(part => part.StartsWith(".", StringComparison.Ordinal)))
-            {
+            if (!AssetPathPolicy.IsVisibleRelative(relative))
                 continue;
+            if (!AssetPathPolicy.IsSafeFullPath(RootPath, fullPath, out _))
+                continue;
+            visible.Add((fullPath, relative));
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var scanned = 0;
+        foreach (var (_, relative) in visible)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                seen.Add(relative);
+                var record = Ensure(relative);
+                Refresh(record);
+            }
+            catch (Exception ex) when (ex is IOException
+                                           or UnauthorizedAccessException
+                                           or ArgumentException)
+            {
+                // One inaccessible/vanished file must not abort the scan.
             }
 
-            seen.Add(relative);
-            var record = Ensure(relative);
-            Refresh(record);
+            ++scanned;
+            if (scanned % 32 == 0 || scanned == visible.Count)
+            {
+                progress?.Report(new AssetScanProgress(
+                    scanned, visible.Count, relative));
+            }
         }
 
         foreach (var record in _byPath.Values)
@@ -197,19 +308,34 @@ public sealed class AssetCatalog
             record.Status = "missing";
         }
 
+        // Clean records introduced by an older permissive index.
+        foreach (var path in _byPath.Keys
+                     .Where(path => !AssetPathPolicy.IsVisibleRelative(path)
+                                    || !AssetPathPolicy.IsWithinRoot(
+                                        RootPath, Path.Combine(RootPath, path)))
+                     .ToArray())
+        {
+            if (_byPath.Remove(path, out var removed))
+                _byId.Remove(removed.Id);
+        }
+
         RefreshDependencies();
     }
 
     public AssetRecord Ensure(string relativePath)
     {
         var normalized = Normalize(relativePath);
+        var fullPath = Path.Combine(RootPath, normalized);
+        if (!AssetPathPolicy.IsSafeFullPath(RootPath, fullPath, out var pathError))
+            throw new ArgumentException(
+                AssetPathPolicy.Describe(pathError), nameof(relativePath));
+
         if (_byPath.TryGetValue(normalized, out var existing))
         {
-            existing.FullPath = Path.Combine(RootPath, normalized);
+            existing.FullPath = fullPath;
             return existing;
         }
 
-        var fullPath = Path.Combine(RootPath, normalized);
         var id = DeterministicId(normalized);
         // A deterministic id can collide only for a hash collision; resolve by
         // hashing the path again with a salt rather than sharing identity.
@@ -226,7 +352,11 @@ public sealed class AssetCatalog
     }
 
     public AssetRecord? FindByRelativePath(string relativePath)
-        => _byPath.TryGetValue(Normalize(relativePath), out var record) ? record : null;
+    {
+        if (!AssetPathPolicy.TryNormalize(relativePath, out var normalized, out _))
+            return null;
+        return _byPath.TryGetValue(normalized, out var record) ? record : null;
+    }
 
     public AssetRecord? FindById(Guid id)
         => _byId.TryGetValue(id, out var record) ? record : null;
@@ -237,19 +367,12 @@ public sealed class AssetCatalog
     /// </summary>
     public AssetImportResult Import(string sourcePath, string? destinationRelative = null)
     {
-        if (!File.Exists(sourcePath))
-            return AssetImportResult.Fail($"source file '{sourcePath}' does not exist");
-        if (!IsSupported(sourcePath))
-            return AssetImportResult.Fail(DescribeUnsupported(sourcePath));
-        if (!HasRoot)
-            return AssetImportResult.Fail("the asset root is unavailable");
-
-        var relative = destinationRelative is { Length: > 0 }
-            ? Normalize(destinationRelative)
-            : Path.GetFileName(sourcePath);
-        var target = Path.Combine(RootPath, relative);
-        if (File.Exists(target))
-            return AssetImportResult.Fail($"asset '{relative}' already exists");
+        if (!TryPrepareImport(
+                sourcePath, destinationRelative,
+                out var relative, out var target, out var error))
+        {
+            return error!;
+        }
 
         try
         {
@@ -258,26 +381,212 @@ public sealed class AssetCatalog
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return AssetImportResult.Fail($"import failed: {ex.Message}");
+            return AssetImportResult.Fail(NovaStrings.Format(
+                "assets.error.import-failed", ex.Message));
         }
 
+        return CompleteImport(relative);
+    }
+
+    /// <summary>
+    /// Copy-only background import. Validation and catalog mutation stay on
+    /// the caller thread; only the potentially large file copy runs off-thread.
+    /// </summary>
+    public async Task<AssetImportResult> ImportAsync(
+        string sourcePath,
+        string? destinationRelative = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryPrepareImport(
+                sourcePath, destinationRelative,
+                out var relative, out var target, out var error))
+        {
+            return error!;
+        }
+
+        try
+        {
+            await Task.Run(
+                () =>
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(sourcePath, target, overwrite: false);
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException
+                                       or UnauthorizedAccessException
+                                       or OperationCanceledException)
+        {
+            return AssetImportResult.Fail(NovaStrings.Format(
+                "assets.error.import-failed", ex.Message));
+        }
+
+        return CompleteImport(relative);
+    }
+
+    private bool TryPrepareImport(
+        string sourcePath,
+        string? destinationRelative,
+        out string relative,
+        out string target,
+        out AssetImportResult? error)
+    {
+        relative = string.Empty;
+        target = string.Empty;
+        error = null;
+
+        if (!File.Exists(sourcePath))
+        {
+            error = AssetImportResult.Fail(NovaStrings.Format(
+                "assets.error.source-missing", sourcePath));
+            return false;
+        }
+        if (!IsSupported(sourcePath))
+        {
+            error = AssetImportResult.Fail(DescribeUnsupported(sourcePath));
+            return false;
+        }
+        if (!HasRoot)
+        {
+            error = AssetImportResult.Fail(
+                NovaStrings.Get("assets.error.root-unavailable"));
+            return false;
+        }
+
+        try
+        {
+            relative = destinationRelative is { Length: > 0 }
+                ? Normalize(destinationRelative)
+                : Normalize(Path.GetFileName(sourcePath));
+        }
+        catch (ArgumentException ex)
+        {
+            error = AssetImportResult.Fail(ex.Message);
+            return false;
+        }
+
+        target = Path.Combine(RootPath, relative);
+        if (!AssetPathPolicy.IsSafeFullPath(RootPath, target, out var pathError))
+        {
+            error = AssetImportResult.Fail(AssetPathPolicy.Describe(pathError));
+            return false;
+        }
+        if (File.Exists(target))
+        {
+            error = AssetImportResult.Fail(NovaStrings.Format(
+                "assets.error.exists", relative));
+            return false;
+        }
+
+        return true;
+    }
+
+    private AssetImportResult CompleteImport(string relative)
+    {
         var record = Ensure(relative);
         Refresh(record);
         RefreshDependencies();
         SaveIndex();
+        Changed?.Invoke(this, EventArgs.Empty);
         return AssetImportResult.Ok(record);
+    }
+
+    public bool CreateFolder(string relativePath, out string? error)
+    {
+        error = null;
+        if (!HasRoot)
+        {
+            error = NovaStrings.Get("assets.error.root-unavailable");
+            return false;
+        }
+        if (!AssetPathPolicy.TryNormalize(relativePath, out var normalized, out var pathError))
+        {
+            error = AssetPathPolicy.Describe(pathError);
+            return false;
+        }
+
+        var target = Path.Combine(RootPath, normalized);
+        if (!AssetPathPolicy.IsSafeFullPath(RootPath, target, out pathError))
+        {
+            error = AssetPathPolicy.Describe(pathError);
+            return false;
+        }
+        if (File.Exists(target) || Directory.Exists(target))
+        {
+            error = NovaStrings.Format("assets.error.exists", normalized);
+            return false;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(target);
+            Changed?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = NovaStrings.Format("assets.error.create-folder-failed", ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>Removes one record from the in-memory/index maps without deleting its file.</summary>
+    public void RemoveRecord(AssetRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        _byPath.Remove(record.RelativePath);
+        _byId.Remove(record.Id);
+        SaveIndex();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Restores an exact record (same GUID) after an undoable delete.</summary>
+    public void RestoreRecord(AssetRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (!AssetPathPolicy.IsVisibleRelative(record.RelativePath))
+            return;
+        record.Exists = File.Exists(record.FullPath);
+        record.Status = record.Exists ? null : "missing";
+        _byPath[record.RelativePath] = record;
+        _byId[record.Id] = record;
+        SaveIndex();
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public bool Move(AssetRecord record, string newRelativePath)
     {
         ArgumentNullException.ThrowIfNull(record);
-        var normalized = Normalize(newRelativePath);
+        string normalized;
+        try
+        {
+            normalized = Normalize(newRelativePath);
+        }
+        catch (ArgumentException ex)
+        {
+            record.Status = NovaStrings.Format("assets.error.move-failed", ex.Message);
+            return false;
+        }
+
         if (string.Equals(record.RelativePath, normalized, StringComparison.OrdinalIgnoreCase))
             return true;
         if (_byPath.TryGetValue(normalized, out var collision) && !ReferenceEquals(collision, record))
             return false;
 
         var target = Path.Combine(RootPath, normalized);
+        if (!AssetPathPolicy.IsSafeFullPath(RootPath, target, out var pathError))
+        {
+            record.Status = NovaStrings.Format(
+                "assets.error.move-failed", AssetPathPolicy.Describe(pathError));
+            return false;
+        }
+        if (!AssetPathPolicy.IsSafeFullPath(RootPath, record.FullPath, out pathError))
+        {
+            record.Status = NovaStrings.Format(
+                "assets.error.move-failed", AssetPathPolicy.Describe(pathError));
+            return false;
+        }
         if (File.Exists(target))
             return false;
 
@@ -288,7 +597,7 @@ public sealed class AssetCatalog
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            record.Status = $"move failed: {ex.Message}";
+            record.Status = NovaStrings.Format("assets.error.move-failed", ex.Message);
             return false;
         }
 
@@ -301,6 +610,7 @@ public sealed class AssetCatalog
         _byPath[normalized] = record;
         RefreshDependencies();
         SaveIndex();
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -310,6 +620,13 @@ public sealed class AssetCatalog
     public bool Delete(AssetRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
+        if (!AssetPathPolicy.IsSafeFullPath(RootPath, record.FullPath, out var pathError))
+        {
+            record.Status = NovaStrings.Format(
+                "assets.error.delete-failed", AssetPathPolicy.Describe(pathError));
+            return false;
+        }
+
         try
         {
             if (File.Exists(record.FullPath))
@@ -317,7 +634,7 @@ public sealed class AssetCatalog
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            record.Status = $"delete failed: {ex.Message}";
+            record.Status = NovaStrings.Format("assets.error.delete-failed", ex.Message);
             return false;
         }
 
@@ -327,6 +644,7 @@ public sealed class AssetCatalog
         record.Status = "deleted";
         RefreshDependencies();
         SaveIndex();
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -341,6 +659,7 @@ public sealed class AssetCatalog
         }
 
         Refresh(record);
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -348,7 +667,11 @@ public sealed class AssetCatalog
     {
         ArgumentNullException.ThrowIfNull(record);
         if (!record.Exists || !File.Exists(record.FullPath))
-            return new AssetPreview(record.Name, "Missing", [], "the source file is missing");
+            return new AssetPreview(
+                record.Name,
+                NovaStrings.Get("assets.preview.missing"),
+                [],
+                NovaStrings.Get("assets.preview.missing-source"));
 
         try
         {
@@ -362,15 +685,19 @@ public sealed class AssetCatalog
                 AssetKind.Prefab => PreviewPrefab(record),
                 _ => new AssetPreview(
                     record.Name,
-                    "Unknown",
+                    AssetText.Kind(AssetKind.Unknown),
                     [],
-                    "no preview provider is registered for this asset type"),
+                    NovaStrings.Get("assets.preview.no-provider")),
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                        or InvalidDataException or JsonException)
         {
-            return new AssetPreview(record.Name, record.Kind.ToString(), [], ex.Message);
+            return new AssetPreview(
+                record.Name,
+                AssetText.Kind(record.Kind),
+                [],
+                NovaStrings.Format("assets.preview.read-failed", ex.Message));
         }
     }
 
@@ -414,10 +741,20 @@ public sealed class AssetCatalog
                     continue;
                 }
 
+                if (!AssetPathPolicy.IsVisibleRelative(normalized))
+                    continue;
+
+                var indexedFullPath = Path.Combine(RootPath, normalized);
+                if (!AssetPathPolicy.IsSafeFullPath(
+                        RootPath, indexedFullPath, out _))
+                {
+                    continue;
+                }
+
                 if (_byPath.ContainsKey(normalized) || _byId.ContainsKey(id))
                     continue;
 
-                var record = new AssetRecord(id, Path.Combine(RootPath, normalized), normalized);
+                var record = new AssetRecord(id, indexedFullPath, normalized);
                 _byPath[normalized] = record;
                 _byId[id] = record;
             }
@@ -426,16 +763,23 @@ public sealed class AssetCatalog
                                        or JsonException or ArgumentException)
         {
             // A damaged index must not stop the editor; a rescan rebuilds paths.
+            LastIndexError = NovaStrings.Format("assets.index.load-failed", ex.Message);
             _byPath.Clear();
             _byId.Clear();
         }
     }
 
-    private void SaveIndex()
+    public bool TrySaveIndex(out string? error)
     {
+        error = null;
         if (!HasRoot)
-            return;
+        {
+            LastIndexError = NovaStrings.Get("assets.error.root-unavailable");
+            error = LastIndexError;
+            return false;
+        }
 
+        var temp = IndexPath + ".tmp";
         try
         {
             Directory.CreateDirectory(Path.Combine(RootPath, IndexDirectory));
@@ -443,6 +787,9 @@ public sealed class AssetCatalog
             {
                 format = IndexFormat,
                 assets = _byPath.Values
+                    .Where(record => AssetPathPolicy.IsVisibleRelative(record.RelativePath))
+                    .Where(record => AssetPathPolicy.IsWithinRoot(
+                        RootPath, record.FullPath))
                     .OrderBy(record => record.RelativePath, StringComparer.OrdinalIgnoreCase)
                     .Select(record => new
                     {
@@ -451,15 +798,54 @@ public sealed class AssetCatalog
                     })
                     .ToArray(),
             });
-            var temp = IndexPath + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, IndexPath, overwrite: true);
+
+            // Read-back validation catches a truncated/locked destination that
+            // File.Move reported as successful on a faulty filesystem.
+            using var check = JsonDocument.Parse(File.ReadAllText(IndexPath));
+            var root = check.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("format", out var format)
+                || !format.TryGetInt32(out var version)
+                || version != IndexFormat
+                || !root.TryGetProperty("assets", out var assets)
+                || assets.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException(
+                    "asset index failed its post-write validation");
+            }
+
+            LastIndexError = null;
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException
+                                       or UnauthorizedAccessException
+                                       or ArgumentException
+                                       or InvalidDataException
+                                       or JsonException)
         {
-            // Identity remains valid in memory; the next successful mutation
-            // retries persistence.
+            try
+            {
+                if (File.Exists(temp))
+                    File.Delete(temp);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup; the write error is the actionable one.
+            }
+
+            LastIndexError = ex.Message;
+            error = ex.Message;
+            return false;
         }
+    }
+
+    private void SaveIndex()
+    {
+        // Mutation callers must not fail halfway through a file move. The error
+        // is retained on LastIndexError and surfaced by the shell as a warning.
+        TrySaveIndex(out _);
     }
 
     private void RefreshDependencies()
@@ -598,23 +984,35 @@ public sealed class AssetCatalog
         record.Exists = true;
         record.Status = null;
         record.Size = file.Length;
-        record.ContentHash = HashFile(file);
+        // Content hash is intentionally lazy: no current UI consumer needs it,
+        // and hashing every file made startup scale with asset bytes instead of
+        // asset count. Call RefreshContentHash when a future change detector
+        // actually needs the revision.
+        record.ContentHash = string.Empty;
         record.Kind = Classify(record.RelativePath);
     }
 
-    private static string HashFile(FileInfo file)
+    /// <summary>Computes the SHA-256 revision on demand for one asset.</summary>
+    public string RefreshContentHash(AssetRecord record)
     {
-        using var stream = file.OpenRead();
-        return Convert.ToHexString(SHA256.HashData(stream));
+        ArgumentNullException.ThrowIfNull(record);
+        if (!record.Exists || !File.Exists(record.FullPath))
+        {
+            record.ContentHash = string.Empty;
+            return string.Empty;
+        }
+
+        using var stream = File.OpenRead(record.FullPath);
+        record.ContentHash = Convert.ToHexString(SHA256.HashData(stream));
+        return record.ContentHash;
     }
 
     private static string Normalize(string relativePath)
     {
-        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
-        if (normalized.Length == 0
-            || normalized.Split('/').Any(part => part is "." or ".." or ""))
+        if (!AssetPathPolicy.TryNormalize(relativePath, out var normalized, out var error))
         {
-            throw new ArgumentException($"invalid asset path '{relativePath}'", nameof(relativePath));
+            throw new ArgumentException(
+                AssetPathPolicy.Describe(error), nameof(relativePath));
         }
 
         return normalized;
@@ -630,32 +1028,41 @@ public sealed class AssetCatalog
     {
         var header = ReadHeader(record.FullPath, 4096);
         var (width, height) = ImageSize(header);
-        var lines = new List<string> { record.Size + " bytes" };
+        var lines = new List<string> { AssetText.Bytes(record.Size) };
         if (width > 0 && height > 0)
-            lines.Insert(0, $"{width} x {height} px");
+            lines.Insert(0, NovaStrings.Format("assets.preview.image-size", width, height));
         else
-            lines.Insert(0, "dimensions unavailable");
-        return new AssetPreview(record.Name, "Image", lines);
+            lines.Insert(0, NovaStrings.Get("assets.preview.dimensions-unavailable"));
+        return new AssetPreview(record.Name, AssetText.Kind(AssetKind.Image), lines);
     }
 
     private static AssetPreview PreviewMesh(AssetRecord record)
     {
         var extension = Path.GetExtension(record.Name);
         if (!string.Equals(extension, ".obj", StringComparison.OrdinalIgnoreCase))
-            return new AssetPreview(record.Name, "Mesh", [record.Size + " bytes"]);
+            return new AssetPreview(
+                record.Name,
+                AssetText.Kind(AssetKind.Mesh),
+                [AssetText.Bytes(record.Size)]);
 
         var vertices = 0;
         var faces = 0;
         double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
         double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
         var linesRead = 0;
+        var truncated = false;
         foreach (var line in File.ReadLines(record.FullPath))
         {
             if (++linesRead > 500_000)
-                break;
-            if (line.StartsWith("v ", StringComparison.Ordinal))
             {
-                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                truncated = true;
+                break;
+            }
+
+            var trimmed = line.TrimStart();
+            if (trimmed.StartsWith("v ", StringComparison.Ordinal))
+            {
+                var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length >= 4
                     && double.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var x)
                     && double.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out var y)
@@ -667,20 +1074,34 @@ public sealed class AssetCatalog
                     minZ = Math.Min(minZ, z); maxZ = Math.Max(maxZ, z);
                 }
             }
-            else if (line.StartsWith("f ", StringComparison.Ordinal))
+            else if (trimmed.StartsWith("f ", StringComparison.Ordinal))
             {
                 faces++;
             }
         }
 
         var bounds = vertices == 0
-            ? "bounds unavailable"
-            : string.Format(
-                System.Globalization.CultureInfo.InvariantCulture,
-                "bounds {0:0.###},{1:0.###},{2:0.###} .. {3:0.###},{4:0.###},{5:0.###}",
-                minX, minY, minZ, maxX, maxY, maxZ);
-        return new AssetPreview(record.Name, "Mesh",
-            [$"{vertices} vertices", $"{faces} faces", bounds, record.Size + " bytes"]);
+            ? NovaStrings.Get("assets.preview.dimensions-unavailable")
+            : NovaStrings.Format(
+                "assets.preview.bounds",
+                string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{0:0.###},{1:0.###},{2:0.###}",
+                    minX, minY, minZ),
+                string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{0:0.###},{1:0.###},{2:0.###}",
+                    maxX, maxY, maxZ));
+        var meshLines = new List<string>
+        {
+            NovaStrings.Format("assets.preview.vertices", vertices),
+            NovaStrings.Format("assets.preview.faces", faces),
+            bounds,
+            AssetText.Bytes(record.Size),
+        };
+        if (truncated)
+            meshLines.Add(NovaStrings.Get("assets.preview.truncated"));
+        return new AssetPreview(record.Name, AssetText.Kind(AssetKind.Mesh), meshLines);
     }
 
     private static AssetPreview PreviewScene(AssetRecord record)
@@ -696,14 +1117,16 @@ public sealed class AssetCatalog
                 : 0;
         var lines = new List<string>
         {
-            $"{entities} entities",
-            $"{record.Dependencies.Count} dependencies",
+            NovaStrings.Format("assets.preview.entities", entities),
+            NovaStrings.Format("assets.preview.dependencies", record.Dependencies.Count),
         };
         if (record.MissingDependencies.Count > 0)
-            lines.Add($"{record.MissingDependencies.Count} missing: "
-                      + string.Join(", ", record.MissingDependencies.Take(3)));
-        lines.Add(record.Size + " bytes");
-        return new AssetPreview(record.Name, "Scene", lines);
+            lines.Add(NovaStrings.Format(
+                "assets.preview.missing-deps",
+                record.MissingDependencies.Count,
+                string.Join(", ", record.MissingDependencies.Take(3))));
+        lines.Add(AssetText.Bytes(record.Size));
+        return new AssetPreview(record.Name, AssetText.Kind(AssetKind.Scene), lines);
     }
 
     private static int CountNodes(JsonElement node)
@@ -730,21 +1153,29 @@ public sealed class AssetCatalog
             : 0;
         var lines = new List<string>
         {
-            $"{nodes} nodes",
-            $"{record.Dependencies.Count} dependencies",
+            NovaStrings.Format("assets.preview.nodes", nodes),
+            NovaStrings.Format("assets.preview.dependencies", record.Dependencies.Count),
         };
         if (record.MissingDependencies.Count > 0)
-            lines.Add($"{record.MissingDependencies.Count} missing");
-        lines.Add(record.Size + " bytes");
-        return new AssetPreview(record.Name, "Prefab", lines);
+            lines.Add(NovaStrings.Format(
+                "assets.preview.missing-count", record.MissingDependencies.Count));
+        lines.Add(AssetText.Bytes(record.Size));
+        return new AssetPreview(record.Name, AssetText.Kind(AssetKind.Prefab), lines);
     }
 
     private static AssetPreview PreviewText(AssetRecord record)
     {
         var lines = File.ReadLines(record.FullPath).Take(200_000).ToArray();
         var nonEmpty = lines.Count(line => !string.IsNullOrWhiteSpace(line));
-        return new AssetPreview(record.Name, record.Kind.ToString(),
-            [$"{nonEmpty} non-empty lines", record.Size + " bytes"]);
+        var previewLines = new List<string>
+        {
+            NovaStrings.Format("assets.preview.non-empty-lines", nonEmpty),
+            AssetText.Bytes(record.Size),
+        };
+        if (lines.Length == 200_000)
+            previewLines.Add(NovaStrings.Get("assets.preview.truncated"));
+        return new AssetPreview(
+            record.Name, AssetText.Kind(record.Kind), previewLines);
     }
 
     private static AssetPreview PreviewAudio(AssetRecord record)
@@ -759,15 +1190,23 @@ public sealed class AssetCatalog
             var byteRate = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(28, 4));
             var bits = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(34, 2));
             var seconds = byteRate > 0 ? (double)record.Size / byteRate : 0;
-            return new AssetPreview(record.Name, "Audio",
+            return new AssetPreview(record.Name, AssetText.Kind(AssetKind.Audio),
             [
-                $"{seconds:0.###} s",
-                $"{sampleRate} Hz · {channels} ch · {bits} bit",
-                record.Size + " bytes",
+                NovaStrings.Format("assets.preview.seconds", seconds.ToString(
+                    "0.###", System.Globalization.CultureInfo.InvariantCulture)),
+                NovaStrings.Format(
+                    "assets.preview.audio-meta", sampleRate, channels, bits),
+                AssetText.Bytes(record.Size),
             ]);
         }
 
-        return new AssetPreview(record.Name, "Audio", ["duration unavailable", record.Size + " bytes"]);
+        return new AssetPreview(
+            record.Name,
+            AssetText.Kind(AssetKind.Audio),
+            [
+                NovaStrings.Get("assets.preview.duration-unavailable"),
+                AssetText.Bytes(record.Size),
+            ]);
     }
 
     private static byte[] ReadHeader(string path, int bytes)

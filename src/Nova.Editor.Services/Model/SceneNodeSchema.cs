@@ -1,4 +1,5 @@
 using Nova.UI;
+using Nova.UI.Core.Localization;
 
 namespace Nova.Editor.Services.Model;
 
@@ -7,6 +8,7 @@ public static class SceneComponentTypes
 {
     public const string Transform = "Transform";
     public const string Sprite = "Sprite";
+    public const string Script = "Script";
     public const string Camera = "Camera";
     public const string Light = "Light";
     public const string Mesh = "Mesh";
@@ -23,72 +25,151 @@ public static class SceneComponentTypes
 /// </summary>
 public static class SceneNodeSchema
 {
+    private static readonly PropertyDefinition EntityActiveSelf =
+        new(SceneNode.ActiveSelfPropertyKey, NovaStrings.Get("inspector.entity.active-self"),
+            PropertyEditorKind.Boolean, true);
+
+    private static readonly PropertyDefinition EntityTag =
+        new("entity.tag", NovaStrings.Get("inspector.entity.tag"), PropertyEditorKind.Choice,
+            "Untagged", Options: ["Untagged", "Player", "Enemy", "Environment", "UI"]);
+
+    /// <summary>
+    /// Managed edit -> native-ownership flag. An edit marks the native field as
+    /// managed; the projection then treats an empty value as an explicit clear
+    /// instead of preserving a legacy native GUID.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> NativeManagedFlags =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["sprite.asset"] = "native.spriteAssetManaged",
+            ["sprite.visible"] = "native.spriteVisibilityManaged",
+            ["sprite.layer"] = "native.spriteLayerManaged",
+            ["script.asset"] = "native.scriptAssetManaged",
+            ["mesh.asset"] = "native.meshAssetManaged",
+            ["meshRenderer.mesh"] = "native.meshRendererAssetManaged",
+        };
+
+    /// <summary>True when <paramref name="key"/> has a native-ownership flag.</summary>
+    public static bool TryGetNativeManagedFlag(string key, out string flagKey)
+    {
+        if (NativeManagedFlags.TryGetValue(key, out var found))
+        {
+            flagKey = found;
+            return true;
+        }
+
+        flagKey = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// Marks an asset reference as explicitly managed/cleared. Call this when a
+    /// caller writes an empty path outside EditPropertyCommand (for example a
+    /// test or a bulk migration) so the serializer drops the native GUID.
+    /// </summary>
+    public static bool ApplyExplicitClear(SceneNode node, string key)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (!TryGetNativeManagedFlag(key, out var flagKey))
+            return false;
+        node.SetProperty(flagKey, true);
+        return true;
+    }
+
     private static readonly PropertyDefinition[] Transform =
     [
-        new("position.x", "Position X", PropertyEditorKind.Number, 0d, -10000, 10000, 0.1, "0.###"),
-        new("position.y", "Position Y", PropertyEditorKind.Number, 0d, -10000, 10000, 0.1, "0.###"),
-        new("position.z", "Position Z", PropertyEditorKind.Number, 0d, -10000, 10000, 0.1, "0.###"),
-        new("rotation.x", "Rotation X", PropertyEditorKind.Number, 0d, -360, 360, 1, "0.###"),
-        new("rotation.y", "Rotation Y", PropertyEditorKind.Number, 0d, -360, 360, 1, "0.###"),
-        new("rotation.z", "Rotation Z", PropertyEditorKind.Number, 0d, -360, 360, 1, "0.###"),
-        new("scale.x", "Scale X", PropertyEditorKind.Number, 1d, 0.001, 1000, 0.1, "0.###"),
-        new("scale.y", "Scale Y", PropertyEditorKind.Number, 1d, 0.001, 1000, 0.1, "0.###"),
-        new("scale.z", "Scale Z", PropertyEditorKind.Number, 1d, 0.001, 1000, 0.1, "0.###"),
+        new("position.x", NovaStrings.Get("inspector.prop.position-x"), PropertyEditorKind.Number, 0d, -10000, 10000, 0.1, "0.###"),
+        new("position.y", NovaStrings.Get("inspector.prop.position-y"), PropertyEditorKind.Number, 0d, -10000, 10000, 0.1, "0.###"),
+        new("position.z", NovaStrings.Get("inspector.prop.position-z"), PropertyEditorKind.Number, 0d, -10000, 10000, 0.1, "0.###"),
+        new("rotation.x", NovaStrings.Get("inspector.prop.rotation-x"), PropertyEditorKind.Number, 0d, -360, 360, 1, "0.###"),
+        new("rotation.y", NovaStrings.Get("inspector.prop.rotation-y"), PropertyEditorKind.Number, 0d, -360, 360, 1, "0.###"),
+        new("rotation.z", NovaStrings.Get("inspector.prop.rotation-z"), PropertyEditorKind.Number, 0d, -360, 360, 1, "0.###"),
+        new("scale.x", NovaStrings.Get("inspector.prop.scale-x"), PropertyEditorKind.Number, 1d, 0.001, 1000, 0.1, "0.###"),
+        new("scale.y", NovaStrings.Get("inspector.prop.scale-y"), PropertyEditorKind.Number, 1d, 0.001, 1000, 0.1, "0.###"),
+        new("scale.z", NovaStrings.Get("inspector.prop.scale-z"), PropertyEditorKind.Number, 1d, 0.001, 1000, 0.1, "0.###"),
     ];
 
     private static readonly PropertyDefinition[] Sprite =
     [
-        new("sprite.visible", "Visible", PropertyEditorKind.Boolean, true),
-        new("sprite.asset", "Asset", PropertyEditorKind.Text, "sprites/placeholder.png"),
-        new("sprite.layer", "Layer", PropertyEditorKind.Choice, "Default",
+        new("sprite.visible", NovaStrings.Get("inspector.prop.visible"), PropertyEditorKind.Boolean, true),
+        new("sprite.asset", NovaStrings.Get("inspector.prop.asset"), PropertyEditorKind.Asset,
+            "sprites/placeholder.png"),
+        new("sprite.layer", NovaStrings.Get("inspector.prop.layer"), PropertyEditorKind.Choice, "Default",
             Options: ["Background", "Default", "Foreground", "UI"]),
     ];
 
+    // Native CameraComponent owns enabled/zoom/viewport/bounds. The legacy
+    // fov/near/far fields are imported for sidecar preservation only and have
+    // no managed authoring row because the serializer deliberately drops them.
     private static readonly PropertyDefinition[] Camera =
     [
-        new("camera.fov", "Field of view", PropertyEditorKind.Number, 60d, 10, 120, 1, "0.#"),
-        new("camera.near", "Near plane", PropertyEditorKind.Number, 0.1, 0.001, 100, 0.01, "0.###"),
-        new("camera.far", "Far plane", PropertyEditorKind.Number, 1000d, 1, 100000, 10, "0.#"),
+        new("camera.enabled", NovaStrings.Get("inspector.prop.enabled"), PropertyEditorKind.Boolean, true),
+        new("camera.zoom", NovaStrings.Get("inspector.prop.zoom"), PropertyEditorKind.Slider,
+            1d, 0.001, 1000, 0.05, "0.###"),
+        new("camera.viewport", NovaStrings.Get("inspector.prop.viewport"), PropertyEditorKind.Rect,
+            "0 0 1280 720"),
+        new("camera.bounds", NovaStrings.Get("inspector.prop.bounds"), PropertyEditorKind.Text, ""),
     ];
 
     private static readonly PropertyDefinition[] Light =
     [
-        new("light.intensity", "Intensity", PropertyEditorKind.Number, 1d, 0, 100, 0.05, "0.##"),
-        new("light.color", "Color", PropertyEditorKind.Text, "#FFFFFFFF"),
+        new("light.type", NovaStrings.Get("inspector.prop.type"), PropertyEditorKind.Choice, "Directional",
+            Options: ["Directional", "Point"]),
+        new("light.color", NovaStrings.Get("inspector.prop.color"), PropertyEditorKind.Color, "#FFFFFFFF"),
+        new("light.intensity", NovaStrings.Get("inspector.prop.intensity"), PropertyEditorKind.Slider,
+            1d, 0, 100, 0.05, "0.##"),
+        new("light.radius", NovaStrings.Get("inspector.prop.radius"), PropertyEditorKind.Slider,
+            10d, 0, 1000, 0.05, "0.##"),
+    ];
+
+    /// <summary>Script is entity-level native state, not a native component.</summary>
+    private static readonly PropertyDefinition[] Script =
+    [
+        new("script.asset", NovaStrings.Get("inspector.prop.script"), PropertyEditorKind.Asset, ""),
     ];
 
     private static readonly PropertyDefinition[] Mesh =
     [
-        new("mesh.asset", "Mesh asset", PropertyEditorKind.Text, "meshes/placeholder.obj"),
-        new("mesh.visible", "Visible", PropertyEditorKind.Boolean, true),
+        new("mesh.asset", NovaStrings.Get("inspector.prop.mesh-asset"), PropertyEditorKind.Asset,
+            "meshes/placeholder.obj"),
+        new("mesh.visible", NovaStrings.Get("inspector.prop.visible"), PropertyEditorKind.Boolean, true),
     ];
 
+    // Legacy alias for Mesh. Kept for imported documents; meshRenderer.material
+    // has no native projection and is no longer an authoring row.
     private static readonly PropertyDefinition[] MeshRenderer =
     [
-        new("meshRenderer.mesh", "Mesh", PropertyEditorKind.Text, "meshes/placeholder.obj"),
-        new("meshRenderer.material", "Material", PropertyEditorKind.Text, "materials/default.mat"),
-        new("meshRenderer.visible", "Visible", PropertyEditorKind.Boolean, true),
+        new("meshRenderer.mesh", NovaStrings.Get("inspector.prop.mesh"), PropertyEditorKind.Asset,
+            "meshes/placeholder.obj"),
+        new("meshRenderer.visible", NovaStrings.Get("inspector.prop.visible"), PropertyEditorKind.Boolean, true),
     ];
 
     private static readonly PropertyDefinition[] Collider =
     [
-        new("collider.shape", "Shape", PropertyEditorKind.Choice, "Box",
+        new("collider.enabled", NovaStrings.Get("inspector.prop.enabled"), PropertyEditorKind.Boolean, true),
+        new("collider.shape", NovaStrings.Get("inspector.prop.shape"), PropertyEditorKind.Choice, "Box",
             Options: ["Box", "Circle"]),
-        new("collider.radius", "Radius", PropertyEditorKind.Number, 0.5, 0.001, 1000, 0.05),
-        new("collider.halfX", "Half X", PropertyEditorKind.Number, 0.5, 0.001, 1000, 0.05),
-        new("collider.halfY", "Half Y", PropertyEditorKind.Number, 0.5, 0.001, 1000, 0.05),
-        new("collider.isSensor", "Is sensor", PropertyEditorKind.Boolean, false),
-        new("collider.category", "Category", PropertyEditorKind.Number, 1d, 0, 65535, 1),
-        new("collider.mask", "Mask", PropertyEditorKind.Number, 65535d, 0, 65535, 1),
+        new("collider.radius", NovaStrings.Get("inspector.prop.radius"), PropertyEditorKind.Number,
+            0.5, 0.001, 1000, 0.05),
+        new("collider.halfX", NovaStrings.Get("inspector.prop.half-x"), PropertyEditorKind.Number,
+            0.5, 0.001, 1000, 0.05),
+        new("collider.halfY", NovaStrings.Get("inspector.prop.half-y"), PropertyEditorKind.Number,
+            0.5, 0.001, 1000, 0.05),
+        new("collider.isSensor", NovaStrings.Get("inspector.prop.is-sensor"), PropertyEditorKind.Boolean, false),
+        new("collider.category", NovaStrings.Get("inspector.prop.category"), PropertyEditorKind.BitMask,
+            1d, 0, 65535, 1, Integer: true),
+        new("collider.mask", NovaStrings.Get("inspector.prop.mask"), PropertyEditorKind.BitMask,
+            65535d, 0, 65535, 1, Integer: true),
     ];
 
     private static readonly PropertyDefinition[] RigidBody =
     [
-        new("rigidbody.motionType", "Motion type", PropertyEditorKind.Choice, "Dynamic",
+        new("rigidbody.motionType", NovaStrings.Get("inspector.prop.motion-type"), PropertyEditorKind.Choice, "Dynamic",
             Options: ["Static", "Kinematic", "Dynamic"]),
-        new("rigidbody.mass", "Mass", PropertyEditorKind.Number, 1d, 0.001, 100000, 0.1),
-        new("rigidbody.linearDamping", "Linear damping", PropertyEditorKind.Number, 0d, 0, 100, 0.05),
-        new("rigidbody.angularDamping", "Angular damping", PropertyEditorKind.Number, 0.05, 0, 100, 0.05),
+        new("rigidbody.linearDamping", NovaStrings.Get("inspector.prop.linear-damping"),
+            PropertyEditorKind.Slider, 0d, 0, 100, 0.05),
+        new("rigidbody.angularDamping", NovaStrings.Get("inspector.prop.angular-damping"),
+            PropertyEditorKind.Slider, 0.05, 0, 100, 0.05),
     ];
 
     /// <summary>Property definitions owned by one component contract type.</summary>
@@ -97,6 +178,7 @@ public static class SceneNodeSchema
         {
             SceneComponentTypes.Transform => Transform,
             SceneComponentTypes.Sprite => Sprite,
+            SceneComponentTypes.Script => Script,
             SceneComponentTypes.Camera => Camera,
             SceneComponentTypes.Light => Light,
             SceneComponentTypes.Mesh => Mesh,
@@ -123,9 +205,16 @@ public static class SceneNodeSchema
     public static IReadOnlyList<PropertyDefinition> ForNode(SceneNode node)
     {
         ArgumentNullException.ThrowIfNull(node);
-        return node.Components.Count == 0
+        var componentDefinitions = node.Components.Count == 0
             ? For(node.Type)
             : Aggregate(node.Components);
+
+        // The synthetic document root is a Scene, not an entity: Active Self
+        // has no meaning there. Detached prefab template roots keep the row when
+        // their Type is an actual entity-like contract (Entity/Camera/Light).
+        if (string.Equals(node.Type, "Scene", StringComparison.Ordinal))
+            return componentDefinitions;
+        return [EntityActiveSelf, EntityTag, .. componentDefinitions];
     }
 
     public static PropertyDefinition? Find(string type, string key)
@@ -142,6 +231,9 @@ public static class SceneNodeSchema
             node.AttachComponent(component);
             ApplyDefaults(node, component);
         }
+
+        if (!string.Equals(type, "Scene", StringComparison.Ordinal))
+            node.SetProperty("entity.tag", EntityTag.DefaultValue);
 
         return node;
     }

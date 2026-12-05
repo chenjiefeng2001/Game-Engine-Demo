@@ -81,6 +81,25 @@ public sealed class ScenePersistenceTests
     }
 
     [TestMethod]
+    public async Task Native_save_without_advancing_the_revision_keeps_managed_state_pending()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.AdvanceNativeRevision = false;
+        fixture.Workspace.Document.MarkChanged();
+
+        var result = await fixture.Workspace.SaveSceneAsync();
+
+        Assert.IsFalse(result.Success, "a save that did not publish content must fail");
+        Assert.IsTrue(result.ManagedCommitted);
+        Assert.IsTrue(result.NativeCommitted);
+        Assert.IsTrue(fixture.Workspace.HasUnsavedScene);
+        var pending = fixture.Store.Load();
+        Assert.IsNotNull(pending);
+        Assert.IsTrue(pending.NativeSyncPending);
+        Assert.IsTrue(pending.NeedsNativeResync);
+    }
+
+    [TestMethod]
     public async Task Runtime_active_rejects_save_and_lifecycle_bypasses()
     {
         using var fixture = new Fixture();
@@ -280,8 +299,8 @@ public sealed class ScenePersistenceTests
     [TestMethod]
     public void Managed_abi_mirror_pins_v127_layouts()
     {
-        Assert.AreEqual((1 << 16) | 29, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(90, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 34, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(93, EditorBridgeApi.OpCount);
         Assert.AreEqual(83, EditorBridgeApi.OpApplySceneProjection);
         Assert.AreEqual(84, EditorBridgeApi.OpGetRenderFrameMetadata);
         Assert.AreEqual(85, EditorBridgeApi.OpGetSceneProjectionState);
@@ -338,6 +357,13 @@ public sealed class ScenePersistenceTests
         public TransportState TransportState { get; private set; } = TransportState.Stopped;
         public string? TransportError => null;
         public bool SaveSucceeds { get; set; } = true;
+
+        /// <summary>
+        /// Real SaveProject always publishes a fresh content revision. This knob
+        /// models a backend that reports success without advancing `current`,
+        /// which must still leave the managed sidecar pending.
+        /// </summary>
+        public bool AdvanceNativeRevision { get; set; } = true;
         public int SaveCalls { get; private set; }
         public long SavedRevision { get; private set; }
         public bool SaveWasSynchronized { get; private set; }
@@ -390,7 +416,8 @@ public sealed class ScenePersistenceTests
                 error = "injected native save failure";
                 return false;
             }
-            WriteNativeRevision(root, ++_revision);
+            if (AdvanceNativeRevision)
+                WriteNativeRevision(root, ++_revision);
             OnSave?.Invoke();
             error = null;
             return true;

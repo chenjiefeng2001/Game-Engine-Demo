@@ -13,13 +13,51 @@ namespace Nova.Editor.IntegrationTests;
 public sealed class NativeTransportReconciliationTests
 {
     [TestMethod]
-    public void V129_ops_are_append_only_at_the_tail()
+    public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 29, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(90, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 34, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(93, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
+        Assert.AreEqual(90, EditorBridgeApi.OpSetPresentationSurface);
+        Assert.AreEqual(91, EditorBridgeApi.OpGetPresentationSurfaceState);
+    }
+
+    [TestMethod]
+    public void V134_quad_view_layout_mirror_is_frozen()
+    {
+        Assert.AreEqual((1 << 16) | 34, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(93, EditorBridgeApi.OpCount);
+        Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
+        Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
+        Assert.AreEqual(4, EditorBridgeApi.ViewportSlotCount);
+
+        Assert.IsFalse(SceneViewportCapabilities.EngineHost.SupportsViewportLayout);
+        Assert.IsTrue(SceneViewportCapabilities.EngineHostQuad.SupportsViewportLayout);
+
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuad,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 34, 93));
+        Assert.AreSame(SceneViewportCapabilities.EngineHost,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 33, 93));
+    }
+
+    [TestMethod]
+    public void V133_shared_texture_and_pick_mask_mirror_is_frozen()
+    {
+        Assert.AreEqual(92, EditorBridgeApi.OpGetPresentationSharedTexture);
+        Assert.AreEqual(2, EditorBridgeApi.PickArgCircle);
+        Assert.AreEqual(3, EditorBridgeApi.PickArgPolygon);
+        Assert.AreEqual(256, EditorBridgeApi.PickMaxPolygonPoints);
+        Assert.AreEqual(4, EditorBridgeApi.ViewportSlotCount);
+
+        Assert.AreEqual(64, System.Runtime.InteropServices.Marshal.SizeOf<EditorBridgeApi.PresentationSharedTextureV1>());
+        Assert.AreEqual(16, System.Runtime.InteropServices.Marshal.OffsetOf<EditorBridgeApi.PresentationSharedTextureV1>(
+            nameof(EditorBridgeApi.PresentationSharedTextureV1.Handle)).ToInt32());
+        Assert.AreEqual(40, System.Runtime.InteropServices.Marshal.OffsetOf<EditorBridgeApi.PresentationSharedTextureV1>(
+            nameof(EditorBridgeApi.PresentationSharedTextureV1.FrameId)).ToInt32());
+        Assert.AreEqual(48, System.Runtime.InteropServices.Marshal.OffsetOf<EditorBridgeApi.PresentationSharedTextureV1>(
+            nameof(EditorBridgeApi.PresentationSharedTextureV1.Status)).ToInt32());
     }
 
     [TestMethod]
@@ -42,5 +80,42 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsTrue(fallback.IsFallback);
         Assert.AreEqual(0UL, fallback.ActiveCameraId);
         Assert.AreEqual(7UL, fallback.SceneGeneration);
+    }
+
+    [TestMethod]
+    public void Native_transport_codes_map_explicitly_to_the_managed_enum()
+    {
+        Assert.AreEqual(TransportState.Stopped, NativeViewportSession.MapNativeTransportState(0));
+        Assert.AreEqual(TransportState.Playing, NativeViewportSession.MapNativeTransportState(1));
+        Assert.AreEqual(TransportState.Paused, NativeViewportSession.MapNativeTransportState(2));
+        // Direct casts would have produced Starting for 1 and Playing for 2.
+        Assert.AreNotEqual(TransportState.Starting, NativeViewportSession.MapNativeTransportState(1));
+        Assert.AreNotEqual(TransportState.Playing, NativeViewportSession.MapNativeTransportState(2));
+    }
+
+    [TestMethod]
+    public void Native_playing_never_overrides_a_locally_paused_session()
+    {
+        // The editor pause gate keeps the native runtime reporting Playing.
+        Assert.AreEqual(TransportState.Paused,
+            NativeViewportSession.ResolveReconciledState(TransportState.Paused, TransportState.Playing));
+        // Pause -> Step -> Pump still reconciles back to Paused, not Playing.
+        Assert.AreEqual(TransportState.Paused,
+            NativeViewportSession.ResolveReconciledState(TransportState.Playing, TransportState.Paused));
+        Assert.AreEqual(TransportState.Paused,
+            NativeViewportSession.ResolveReconciledState(TransportState.Starting, TransportState.Paused));
+    }
+
+    [TestMethod]
+    public void Native_stopped_is_authoritative_and_playing_promotes_a_stopped_session()
+    {
+        Assert.AreEqual(TransportState.Stopped,
+            NativeViewportSession.ResolveReconciledState(TransportState.Playing, TransportState.Stopped));
+        Assert.AreEqual(TransportState.Stopped,
+            NativeViewportSession.ResolveReconciledState(TransportState.Paused, TransportState.Stopped));
+        Assert.AreEqual(TransportState.Playing,
+            NativeViewportSession.ResolveReconciledState(TransportState.Stopped, TransportState.Playing));
+        Assert.AreEqual(TransportState.Playing,
+            NativeViewportSession.ResolveReconciledState(TransportState.Stopping, TransportState.Playing));
     }
 }

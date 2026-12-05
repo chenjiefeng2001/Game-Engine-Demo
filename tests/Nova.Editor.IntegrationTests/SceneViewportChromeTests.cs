@@ -5,6 +5,7 @@ using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Viewport;
+using System.Numerics;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -80,6 +81,17 @@ public sealed class SceneViewportChromeTests
     }
 
     [TestMethod]
+    public void Game_debug_button_is_hidden_until_a_runtime_is_active()
+    {
+        using var fixture = new Fixture();
+        using var view = new ScenePanelView(fixture.ViewModel);
+
+        var debug = Require<Button>(view.FindControl<Button>("GameDebugButton"));
+        Assert.IsFalse(debug.IsVisible,
+            "the game debug menu must not appear without a live runtime or Game View");
+    }
+
+    [TestMethod]
     public void Responsive_layout_folds_the_secondary_capsule_into_overflow()
     {
         using var fixture = new Fixture();
@@ -107,6 +119,7 @@ public sealed class SceneViewportChromeTests
     {
         using var fixture = new Fixture();
         var scene = fixture.ViewModel.Scene;
+        scene.OverlayMask = 1;
 
         scene.ShowBoundsOverlay = true;
         Assert.AreEqual(3, scene.OverlayMask);
@@ -119,6 +132,77 @@ public sealed class SceneViewportChromeTests
 
         scene.ShowColliderOverlay = true;
         Assert.AreEqual(6, scene.OverlayMask);
+
+        scene.ShowCameraFrustumOverlay = true;
+        Assert.AreEqual(14, scene.OverlayMask);
+        scene.ShowLightOverlay = true;
+        Assert.AreEqual(30, scene.OverlayMask);
+        scene.ShowCameraFrustumOverlay = false;
+        scene.ShowLightOverlay = false;
+        Assert.AreEqual(6, scene.OverlayMask);
+
+        scene.ShowSelectionOverlay = false;
+        Assert.AreEqual(38, scene.OverlayMask);
+        scene.ShowSelectionOverlay = true;
+        Assert.AreEqual(6, scene.OverlayMask);
+
+        scene.ShowRelationshipOverlay = true;
+        Assert.AreEqual(134, scene.OverlayMask);
+        Assert.IsTrue(scene.ShowRelationshipOverlay);
+        scene.ShowRelationshipOverlay = false;
+        Assert.AreEqual(6, scene.OverlayMask);
+        Assert.IsFalse(scene.ShowRelationshipOverlay);
+    }
+
+    [TestMethod]
+    public void Measure_mode_collects_two_world_points_and_reports_distance()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+
+        Assert.IsFalse(scene.MeasureActive);
+        Assert.IsFalse(scene.AddMeasurePoint(new Vector3(1f, 2f, 3f)));
+        Assert.IsFalse(scene.MeasureHasStart);
+
+        scene.ToggleMeasure();
+        Assert.IsTrue(scene.MeasureActive);
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(0f, 0f, 0f)));
+        Assert.IsTrue(scene.MeasureHasStart);
+        Assert.IsFalse(scene.MeasureHasEnd);
+        Assert.IsNull(scene.MeasureDistance);
+
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(3f, 4f, 0f)));
+        Assert.IsTrue(scene.MeasureHasEnd);
+        Assert.AreEqual(5d, scene.MeasureDistance!.Value, 1e-6d);
+
+        // A third point starts a fresh measurement instead of leaving the
+        // completed segment frozen.
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(10f, 0f, 0f)));
+        Assert.IsTrue(scene.MeasureHasStart);
+        Assert.IsFalse(scene.MeasureHasEnd);
+        Assert.IsNull(scene.MeasureDistance);
+
+        scene.ExitMeasure();
+        Assert.IsFalse(scene.MeasureActive);
+        Assert.IsFalse(scene.MeasureHasStart);
+        Assert.IsFalse(scene.MeasureHasEnd);
+    }
+
+    [TestMethod]
+    public void Measure_active_checkbox_entering_clears_the_previous_segment()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+        scene.AddMeasurePoint(Vector3.Zero);
+        scene.AddMeasurePoint(Vector3.UnitX);
+        Assert.IsNotNull(scene.MeasureDistance);
+
+        scene.MeasureActive = false;
+        scene.MeasureActive = true;
+        Assert.IsTrue(scene.MeasureActive);
+        Assert.IsFalse(scene.MeasureHasStart);
+        Assert.IsNull(scene.MeasureDistance);
     }
 
     [TestMethod]

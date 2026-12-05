@@ -23,8 +23,10 @@ public sealed class CompositeCommand : IUndoableCommand
 
         Label = label;
         ContextId = contextId;
-        _commands = list;
+        _commands = Array.AsReadOnly(list);
     }
+
+    public IReadOnlyList<IUndoableCommand> Commands => _commands;
 
     public UiId Id { get; } = new("editor.composite");
     public string Label { get; }
@@ -38,13 +40,50 @@ public sealed class CompositeCommand : IUndoableCommand
 
     public void Execute()
     {
-        for (var index = 0; index < _commands.Count; index++)
-            _commands[index].Execute();
+        var completed = 0;
+        try
+        {
+            for (; completed < _commands.Count; completed++)
+                _commands[completed].Execute();
+        }
+        catch
+        {
+            var rollbackErrors = new List<Exception>();
+            for (var index = completed - 1; index >= 0; index--)
+            {
+                try
+                {
+                    _commands[index].Undo();
+                }
+                catch (Exception ex)
+                {
+                    rollbackErrors.Add(ex);
+                }
+            }
+
+            if (rollbackErrors.Count > 0)
+                throw new AggregateException("composite command failed and rollback was incomplete", rollbackErrors);
+            throw;
+        }
     }
 
     public void Undo()
     {
+        List<Exception>? errors = null;
         for (var index = _commands.Count - 1; index >= 0; index--)
-            _commands[index].Undo();
+        {
+            try
+            {
+                _commands[index].Undo();
+            }
+            catch (Exception ex)
+            {
+                // One failing child must not prevent the remaining children from
+                // being unwound; report all failures once the stack is drained.
+                (errors ??= []).Add(ex);
+            }
+        }
+        if (errors is not null)
+            throw new AggregateException("composite command undo was incomplete", errors);
     }
 }

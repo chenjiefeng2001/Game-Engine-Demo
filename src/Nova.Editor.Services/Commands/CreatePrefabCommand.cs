@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Prefabs;
 using Nova.UI;
@@ -14,14 +15,22 @@ public sealed class CreatePrefabCommand : IUndoableCommand
     private sealed record NodeMetadata(
         Guid? SourceId,
         string? LocalId,
+        long? SourceRevision,
         bool IsRoot,
-        Dictionary<string, object?> Overrides);
+        Dictionary<string, object?> Overrides,
+        string? SourceDigest,
+        string? SourcePath,
+        bool LegacySourceIdentity,
+        string? NativeSyncState,
+        NativePrefabInstance? NativePrefab,
+        IReadOnlyDictionary<string, JsonElement> NativeComponents);
 
     private readonly SceneDocument _document;
     private readonly SceneNode _source;
     private readonly PrefabCatalog _prefabs;
     private readonly string? _name;
     private readonly Dictionary<SceneNode, NodeMetadata> _before = new();
+    private readonly Dictionary<SceneNode, NodeMetadata> _created = new();
     private PrefabAsset? _asset;
 
     public CreatePrefabCommand(
@@ -34,7 +43,7 @@ public sealed class CreatePrefabCommand : IUndoableCommand
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _prefabs = prefabs ?? throw new ArgumentNullException(nameof(prefabs));
         _name = name;
-        Capture();
+        Capture(_source, _before);
     }
 
     public UiId Id => new("editor.create-prefab");
@@ -56,40 +65,69 @@ public sealed class CreatePrefabCommand : IUndoableCommand
         if (_asset is null)
         {
             _asset = _prefabs.Create(_source, _name);
+            Capture(_source, _created);
         }
         else
         {
+            // Redo keeps the same asset object (and therefore its guid). Link
+            // reassigns local ids and clears instance metadata, so reapply the
+            // exact post-create source revision/path/digest captured earlier.
             _prefabs.Register(_asset, save: true);
             PrefabCatalog.Link(_source, _asset.Id);
+            Restore(_created);
         }
     }
 
     public void Undo()
     {
-        if (_asset is not null)
-            _prefabs.Delete(_asset);
-
-        foreach (var (node, metadata) in _before)
+        if (_asset is not null && !_prefabs.Delete(_asset))
         {
-            node.PrefabSourceId = metadata.SourceId;
-            node.PrefabLocalId = metadata.LocalId;
-            node.IsPrefabRoot = metadata.IsRoot;
-            node.CopyPrefabOverridesFrom(metadata.Overrides);
+            throw new InvalidOperationException(
+                $"undo create prefab: source file for '{_asset.Name}' could not be deleted "
+                + $"({_asset.Error ?? "unknown error"}). Node metadata was left unchanged.");
         }
+
+        Restore(_before);
     }
 
-    private void Capture()
+    private void Capture(SceneNode root, Dictionary<SceneNode, NodeMetadata> target)
     {
-        foreach (var node in Traverse(_source))
+        target.Clear();
+        foreach (var node in Traverse(root))
         {
-            _before[node] = new NodeMetadata(
+            target[node] = new NodeMetadata(
                 node.PrefabSourceId,
                 node.PrefabLocalId,
+                node.PrefabSourceRevision,
                 node.IsPrefabRoot,
                 node.PrefabOverrides.ToDictionary(
                     pair => pair.Key,
                     pair => pair.Value,
-                    StringComparer.Ordinal));
+                    StringComparer.Ordinal),
+                node.PrefabSourceDigest,
+                node.PrefabSourcePath,
+                node.PrefabLegacySourceIdentity,
+                node.PrefabNativeSyncState,
+                node.NativePrefab,
+                node.CloneNativeComponents());
+        }
+    }
+
+    private void Restore(Dictionary<SceneNode, NodeMetadata> snapshot)
+    {
+        foreach (var (node, metadata) in snapshot)
+        {
+            node.PrefabSourceId = metadata.SourceId;
+            node.PrefabLocalId = metadata.LocalId;
+            node.PrefabSourceRevision = metadata.SourceRevision;
+            node.IsPrefabRoot = metadata.IsRoot;
+            node.PrefabSourceDigest = metadata.SourceDigest;
+            node.PrefabSourcePath = metadata.SourcePath;
+            node.PrefabLegacySourceIdentity = metadata.LegacySourceIdentity;
+            node.PrefabNativeSyncState = metadata.NativeSyncState;
+            node.NativePrefab = metadata.NativePrefab;
+            node.CopyPrefabOverridesFrom(metadata.Overrides);
+            node.CopyNativeComponentsFrom(metadata.NativeComponents);
         }
     }
 

@@ -9,6 +9,5 @@ public static class EditorUiIds
     public static readonly UiId InspectorType = new("inspector.type");
     public static readonly UiId SelectionStatus = new("status.selection");
     public static readonly UiId HierarchyCount = new("hierarchy.count");
-    public static readonly UiId ConsoleLast = new("console.last");
     public static readonly UiId ViewportStatus = new("viewport.status");
 }

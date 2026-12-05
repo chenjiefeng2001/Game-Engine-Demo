@@ -86,7 +86,14 @@ public static class EditorDiagnostics
         var report = Capture(workspace, dock);
         var lines = report.ToLines();
         foreach (var line in lines)
-            log.Info(line);
+        {
+            log.Write(new EditorLogEntry(
+                DateTimeOffset.Now,
+                EditorLogLevel.Info,
+                line,
+                Category: "Diagnostics",
+                Source: "Editor"));
+        }
 
         return lines.Count;
     }
