@@ -61,6 +61,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private bool _pickAdditive;
     private bool _pickToggle;
     private int _pickPendingFrames;
+    private int _focusClickCount;
+    private bool _focusOnPick;
     private bool _marqueeArmed;
     private Point _marqueeOrigin;
     private Point _marqueeCurrent;
@@ -441,6 +443,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     _source.SetSelection(new[] { sceneEntityId });
                 }
                 UpdateSurfaceNormalFromPick(_pickOrigin);
+                // Double-click focus runs after the pick has updated the
+                // workspace selection, so FocusSelected frames the clicked
+                // object (and the active quad pane) rather than stale state.
+                if (_focusOnPick)
+                    _viewModel?.FocusSelected();
+                _focusOnPick = false;
                 _pickPendingFrames = 0;
                 _pickAdditive = false;
                 _pickToggle = false;
@@ -453,6 +461,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     _source.SetSelection(Array.Empty<ulong>());
                 }
                 _viewModel?.SetSurfaceNormal(null);
+                _focusOnPick = false;
                 _pickPendingFrames = 0;
                 _pickAdditive = false;
                 _pickToggle = false;
@@ -461,6 +470,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             {
                 // Outside/Invalid/NotReady/Fault are terminal and must not
                 // consume the previous selection or spin forever.
+                _focusOnPick = false;
                 _pickPendingFrames = 0;
                 _pickAdditive = false;
                 _pickToggle = false;
@@ -1125,6 +1135,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _marqueeThrough = _viewModel?.SelectThrough ?? false;
             _marqueePoints.Clear();
             _marqueePoints.Add(point.Position);
+            _focusClickCount = e.ClickCount;
             e.Pointer.Capture(ViewportCanvas);
             e.Handled = true;
             return;
@@ -1135,6 +1146,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _source.CameraButton(0, true);
             _pickOrigin = point.Position;
             _pickArmed = true;
+            _focusClickCount = e.ClickCount;
         }
     }
 
@@ -1932,6 +1944,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _contextPickFrames = 0;
         _pickArmed = false;
         _pickPendingFrames = 0;
+        _focusClickCount = 0;
+        _focusOnPick = false;
         _marqueeArmed = false;
         _marqueePendingFrames = 0;
         _altClickPending = false;
@@ -2015,6 +2029,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             var region = BuildMarqueeRegion();
             var moveX = _marqueeCurrent.X - _marqueeOrigin.X;
             var moveY = _marqueeCurrent.Y - _marqueeOrigin.Y;
+            // Only the point-pick fallback below may turn a double click into
+            // a focus; an actual marquee/region drag never does.
+            var focusCandidate = ViewportGesturePolicy.ShouldFocusAfterClick(
+                _focusClickCount, moveX, moveY);
+            _focusClickCount = 0;
+            _focusOnPick = false;
 
             if (_marqueeThrough && Distance(_marqueeCurrent, _marqueeOrigin) > 4d)
             {
@@ -2059,12 +2079,16 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     // single-click selection is unreachable on EngineHost.
                     _marqueeFilterRegion = null;
                     _pickOrigin = _marqueeCurrent;
+                    _focusOnPick = focusCandidate;
                     var accepted = _source.RequestPick(
                         (float)(_marqueeCurrent.X * scale),
                         (float)(_marqueeCurrent.Y * scale));
                     _pickPendingFrames = accepted ? 30 : 0;
                     if (!accepted)
+                    {
+                        _focusOnPick = false;
                         _viewModel?.SetDelta(NovaStrings.Get("viewport.pick.busy"));
+                    }
                 }
                 if (shapeAccepted)
                 {
@@ -2092,16 +2116,26 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             var scale = ViewportGrid.RenderScaling;
             var position = e.GetPosition(ViewportCanvas);
+            var dx = position.X - _pickOrigin.X;
+            var dy = position.Y - _pickOrigin.Y;
+            _focusOnPick = ViewportGesturePolicy.ShouldFocusAfterClick(
+                _focusClickCount, dx, dy);
+            _focusClickCount = 0;
             var accepted = _source.RequestPick(
                 (float)(position.X * scale),
                 (float)(position.Y * scale));
             _source.CameraButton(0, false);
             _pickPendingFrames = accepted ? 30 : 0;
             if (!accepted)
+            {
+                _focusOnPick = false;
                 _viewModel?.SetDelta(NovaStrings.Get("viewport.pick.busy"));
+            }
         }
         else
         {
+            _focusClickCount = 0;
+            _focusOnPick = false;
             _source?.CameraButton(0, false);
         }
 
