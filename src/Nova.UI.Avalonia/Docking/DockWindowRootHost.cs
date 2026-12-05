@@ -24,12 +24,8 @@ public sealed class DockWindowRootHost
     : IDockRootHost, IDockDropTargetHost, IDockFloatHostBounds, IDockRootHostCallbacks,
       IDockDragSourceHost
 {
-    private static readonly IBrush RecoveryBackground =
-        new SolidColorBrush(Color.FromArgb(235, 44, 30, 30));
-
-    private static readonly IBrush RecoveryBorder =
-        new SolidColorBrush(Color.FromArgb(220, 214, 96, 96));
-
+    private readonly IBrush _recoveryBackground;
+    private readonly IBrush _recoveryBorder;
     private readonly DockRootHostDescriptor _descriptor;
     private readonly IDockFloatWindow _window;
     private readonly DockWorkspaceProjector _projector;
@@ -56,6 +52,8 @@ public sealed class DockWindowRootHost
 
         _descriptor = descriptor;
         _window = window ?? throw new ArgumentNullException(nameof(window));
+        _recoveryBackground = ThemeBrush("Nova.Brush.color.danger", 235, Color.Parse("#2C1E1E"));
+        _recoveryBorder = ThemeBrush("Nova.Brush.color.danger", 220, Color.Parse("#D66060"));
         _projector = new DockWorkspaceProjector(registry, descriptor.Id, interceptor);
         _projector.PanelActivated += (_, e) => PanelActivated?.Invoke(this, e);
         _projector.SplitResizeRequested += (_, e) => SplitResizeRequested?.Invoke(this, e);
@@ -82,8 +80,8 @@ public sealed class DockWindowRootHost
             Name = "DockFloatRecovery",
             IsVisible = false,
             VerticalAlignment = VerticalAlignment.Top,
-            Background = RecoveryBackground,
-            BorderBrush = RecoveryBorder,
+            Background = _recoveryBackground,
+            BorderBrush = _recoveryBorder,
             BorderThickness = new Thickness(0, 0, 0, 1),
             Child = new StackPanel { Children = { _recoveryText, retry } },
         };
@@ -428,5 +426,18 @@ public sealed class DockWindowRootHost
         _window.Title = string.IsNullOrWhiteSpace(title)
             ? NovaStrings.Get("dock.window.title")
             : NovaStrings.Format("dock.window.titled", title);
+    }
+
+    private static IBrush ThemeBrush(string key, byte alpha, Color fallback)
+    {
+        if (Application.Current is { } app &&
+            app.TryFindResource(key, out var value) &&
+            value is ISolidColorBrush brush)
+        {
+            var color = brush.Color;
+            return new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
+        }
+
+        return new SolidColorBrush(Color.FromArgb(alpha, fallback.R, fallback.G, fallback.B));
     }
 }
