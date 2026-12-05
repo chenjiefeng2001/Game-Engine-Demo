@@ -38,6 +38,29 @@ public sealed class SceneViewportScheduleTests
     }
 
     [TestMethod]
+    public void Viewport_becomes_live_after_attach_restarts_the_schedule()
+    {
+        var schedule = new SceneViewportSchedule();
+
+        // The panel attaches before the native source is ready: the view cannot
+        // Start the loop yet, so no tick pumps.
+        Assert.AreEqual(
+            SceneViewportTick.Idle,
+            schedule.Evaluate(visible: true, disposed: false, frameId: 0));
+        Assert.IsFalse(schedule.IsRunning);
+
+        // The backend becomes available later; the availability callback must
+        // Start the schedule again so the first tick pumps and presents. Before
+        // this fix the missed Start left the live viewport frozen forever.
+        schedule.Start();
+        Assert.IsTrue(schedule.IsRunning);
+        Assert.AreEqual(
+            SceneViewportTick.PumpAndPresent,
+            schedule.Evaluate(visible: true, disposed: false, frameId: 0));
+        Assert.AreEqual(1, schedule.Pumps);
+    }
+
+    [TestMethod]
     public void Hiding_the_panel_stops_the_schedule_immediately()
     {
         var schedule = new SceneViewportSchedule();

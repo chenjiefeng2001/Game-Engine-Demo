@@ -6,13 +6,14 @@ namespace Nova.UI.Core.Layout;
 /// </summary>
 public sealed record WorkspaceLayout
 {
-    public const int CurrentSchemaVersion = 3;
-    public const double MinPanelWidth = 160;
-    public const double MinPanelHeight = 120;
-    public const double MinConsoleHeight = 80;
-    public const double MaxConsoleHeight = 600;
-    public const double MinWindowWidth = 800;
-    public const double MinWindowHeight = 600;
+    public const int CurrentSchemaVersion = 4;
+    public const int HiddenPanelsSchemaVersion = 3;
+    public const int MinPanelWidth = 160;
+    public const int MinPanelHeight = 120;
+    public const int MinConsoleHeight = 80;
+    public const int MaxConsoleHeight = 600;
+    public const int MinWindowWidth = 800;
+    public const int MinWindowHeight = 600;
 
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public double WindowWidth { get; init; } = 1280;
@@ -24,6 +25,12 @@ public sealed record WorkspaceLayout
     public bool ShowInspector { get; init; } = true;
     public bool ShowConsole { get; init; } = true;
     public string ThemeId { get; init; } = "nova.dark";
+
+    /// <summary>Console filter/detail state; null keeps the defaults.</summary>
+    public ConsoleState? Console { get; init; }
+
+    /// <summary>Assets panel navigation/filter state; null keeps the defaults.</summary>
+    public AssetBrowserState? AssetBrowser { get; init; }
 
     /// <summary>Null means the default dock workspace.</summary>
     public DockWorkspaceSnapshot? Dock { get; init; }

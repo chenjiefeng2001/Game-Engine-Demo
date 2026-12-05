@@ -79,6 +79,41 @@ public static class WorkspaceLayoutSerializer
         return JsonSerializer.Serialize(normalized, Options);
     }
 
+    private static DockWorkspace MigrateLegacyInspectorAssets(DockWorkspace workspace)
+    {
+        if (!workspace.TryLocatePanel(DockPanelIds.Assets, out var location)
+            || !location.IsMain)
+        {
+            return workspace;
+        }
+
+        var source = workspace.FindGroup(location.GroupId);
+        if (source is null || !source.Panels.Contains(DockPanelIds.Inspector))
+            return workspace;
+
+        var console = workspace.EnumerateNodes()
+            .OfType<DockTabGroupNode>()
+            .FirstOrDefault(group =>
+                group.Id != source.Id && group.Panels.Contains(DockPanelIds.Console));
+        if (console is null)
+            return workspace;
+
+        if (source.IsHidden(DockPanelIds.Assets))
+        {
+            var shown = workspace.ShowPanel(DockPanelIds.Assets);
+            if (!shown.Success || shown.Workspace is null)
+                return workspace;
+            workspace = shown.Workspace;
+        }
+
+        var moved = workspace.MovePanel(
+            DockPanelIds.Assets,
+            new DockTarget.Center(console.Id));
+        return moved.Success && moved.Workspace is not null
+            ? moved.Workspace
+            : workspace;
+    }
+
     public static LayoutDeserializeResult Deserialize(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -107,6 +142,7 @@ public static class WorkspaceLayoutSerializer
             }
 
             if (parsed.SchemaVersion != 2
+                && parsed.SchemaVersion != WorkspaceLayout.HiddenPanelsSchemaVersion
                 && parsed.SchemaVersion != WorkspaceLayout.CurrentSchemaVersion)
             {
                 return LayoutDeserializeResult.Fallback(
@@ -118,7 +154,7 @@ public static class WorkspaceLayoutSerializer
             // Hidden declarations are a schema v3 concept. A v2 file that
             // carries them is ambiguous, so it is rejected instead of being
             // silently reinterpreted or repaired.
-            if (parsed.SchemaVersion < WorkspaceLayout.CurrentSchemaVersion
+            if (parsed.SchemaVersion < WorkspaceLayout.HiddenPanelsSchemaVersion
                 && parsed.Dock is not null
                 && DockWorkspaceSnapshotCodec.ContainsHiddenDeclarations(parsed.Dock))
             {
@@ -126,7 +162,7 @@ public static class WorkspaceLayoutSerializer
                     WorkspaceLayout.Default,
                     LayoutFallbackKind.InvalidDock,
                     $"schema {parsed.SchemaVersion} layout declares hidden panels, "
-                    + $"which require schema {WorkspaceLayout.CurrentSchemaVersion}");
+                    + $"which require schema {WorkspaceLayout.HiddenPanelsSchemaVersion}");
             }
 
             var shell = LayoutValidator.Normalize(parsed);
@@ -142,12 +178,17 @@ public static class WorkspaceLayoutSerializer
                     $"invalid dock layout: {dock.Diagnostic}");
             }
 
+            // Older saved layouts placed Assets in the Inspector tab group.
+            // Migrate them to the Console strip so the Inspector can stay
+            // visible while assets are dragged into its slots.
+            var migratedDock = MigrateLegacyInspectorAssets(dock.Workspace);
+
             // Unknown panel ids are opaque identities. They are restored in
             // place with their order and hidden state; only automatic writes
             // are suppressed until the user saves explicitly.
             var restored = shell with
             {
-                Dock = DockWorkspaceSnapshotCodec.FromWorkspace(dock.Workspace),
+                Dock = DockWorkspaceSnapshotCodec.FromWorkspace(migratedDock),
             };
 
             if (dock.UnresolvedPanels.Count > 0)

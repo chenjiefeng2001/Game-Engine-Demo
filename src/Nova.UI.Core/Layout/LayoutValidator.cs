@@ -47,8 +47,67 @@ public static class LayoutValidator
             ShowInspector = candidate.ShowInspector,
             ShowConsole = candidate.ShowConsole,
             ThemeId = theme,
+            Console = NormalizeConsole(candidate.Console),
+            AssetBrowser = NormalizeAssetBrowser(candidate.AssetBrowser),
             Dock = candidate.Dock,
         };
+    }
+
+    private static AssetBrowserState? NormalizeAssetBrowser(AssetBrowserState? candidate)
+    {
+        if (candidate is null)
+            return null;
+
+        return candidate with
+        {
+            SearchText = Truncate(candidate.SearchText, 512),
+            FolderPath = Truncate(candidate.FolderPath, 512),
+            Zoom = Finite(candidate.Zoom, 1d, 0.75d, 1.6d),
+            SortMode = string.IsNullOrWhiteSpace(candidate.SortMode)
+                ? "Name"
+                : candidate.SortMode.Trim(),
+        };
+    }
+
+    private static ConsoleState? NormalizeConsole(ConsoleState? candidate)
+    {
+        if (candidate is null)
+            return null;
+
+        var categories = (candidate.SelectedCategories ?? Array.Empty<string>())
+            .Where(category => !string.IsNullOrWhiteSpace(category))
+            .Select(category => category.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(128)
+            .ToArray();
+
+        return candidate with
+        {
+            SearchText = Truncate(candidate.SearchText, 512),
+            ExcludeText = Truncate(candidate.ExcludeText, 512),
+            ContextText = Truncate(candidate.ContextText, 512),
+            DetailHeight = Finite(candidate.DetailHeight, 64d, 28d, 220d),
+            ScrollOffset = Finite(candidate.ScrollOffset, 0d, 0d, 1_000_000d),
+            TimeColumnWidth = Finite(
+                candidate.TimeColumnWidth,
+                ConsoleColumnMetrics.DefaultTimeWidth,
+                ConsoleColumnMetrics.MinTimeWidth,
+                ConsoleColumnMetrics.MaxTimeWidth),
+            CategoryColumnWidth = Finite(
+                candidate.CategoryColumnWidth,
+                ConsoleColumnMetrics.DefaultCategoryWidth,
+                ConsoleColumnMetrics.MinCategoryWidth,
+                ConsoleColumnMetrics.MaxCategoryWidth),
+            RemoteLogEndpoint = Truncate(candidate.RemoteLogEndpoint, 512),
+            SelectedCategories = categories,
+        };
+    }
+
+    private static string Truncate(string? value, int max)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+        return value.Length <= max ? value : value[..max];
     }
 
     private static double Finite(double value, double fallback, double minimum, double maximum)
