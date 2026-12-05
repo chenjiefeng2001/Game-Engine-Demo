@@ -14,8 +14,8 @@ public readonly record struct ViewportResizeRequest(int Width, int Height, doubl
 public static class ViewportSizing
 {
     /// <summary>Native presentation target maximum (ABI constant, not a new op).</summary>
-    public const int MaxWidth = 1920;
-    public const int MaxHeight = 1080;
+    public const int MaxWidth = 3840;
+    public const int MaxHeight = 2160;
 
     /// <summary>Below this the canvas is treated as collapsed (no resize sent).</summary>
     public const int MinDimension = 8;
@@ -47,4 +47,16 @@ public static class ViewportSizing
     /// <summary>DPI change alone also requires a bitmap rebuild (its Dpi is fixed).</summary>
     public static bool NeedsScaleChange(ViewportResizeRequest current, ViewportResizeRequest next)
         => !next.IsEmpty && Math.Abs(current.Scale - next.Scale) > 0.0001d;
+
+    /// <summary>
+    /// A resize may only be dispatched for a real canvas. An empty request
+    /// (theme detach, zero bounds, collapsed layout) must never overwrite the
+    /// last valid native size with a default.
+    /// </summary>
+    public static bool ShouldSend(
+        ViewportResizeRequest lastSent,
+        ViewportResizeRequest next,
+        bool force = false)
+        => !next.IsEmpty &&
+           (force || NeedsResize(lastSent, next) || NeedsScaleChange(lastSent, next));
 }

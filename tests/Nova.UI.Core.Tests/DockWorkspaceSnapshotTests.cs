@@ -532,7 +532,10 @@ public sealed class DockWorkspaceSnapshotTests
         Assert.AreEqual(WorkspaceLayout.Default, corrupt.Layout);
 
         var future = WorkspaceLayoutSerializer.Serialize(WorkspaceLayout.Default)
-            .Replace("\"schemaVersion\": 3", "\"schemaVersion\": 99", StringComparison.Ordinal);
+            .Replace(
+                $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}",
+                "\"schemaVersion\": 99",
+                StringComparison.Ordinal);
         var unsupported = WorkspaceLayoutSerializer.Deserialize(future);
         Assert.AreEqual(LayoutFallbackKind.UnsupportedSchema, unsupported.FallbackKind);
         Assert.IsTrue(unsupported.ShouldQuarantine);

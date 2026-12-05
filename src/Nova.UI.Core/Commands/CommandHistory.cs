@@ -8,6 +8,7 @@ public sealed class CommandHistory : ICommandHistory
     private readonly List<IUndoableCommand> _undo = new();
     private readonly List<IUndoableCommand> _redo = new();
     private readonly int _maxDepth;
+    private readonly Func<bool>? _authoringGate;
     private Guid _contextId;
 
     /// <param name="maxDepth">Maximum retained undo entries.</param>
@@ -15,15 +16,30 @@ public sealed class CommandHistory : ICommandHistory
     /// Document/workspace token. When non-empty, commands carrying a different
     /// non-empty token are rejected. Empty means unbound (tests/legacy history).
     /// </param>
-    public CommandHistory(int maxDepth = 100, Guid contextId = default)
+    /// <param name="authoringGate">
+    /// Optional service-owned gate checked by Execute/Undo/Redo. When supplied,
+    /// callers cannot bypass runtime/save/closed authoring locks through history.
+    /// </param>
+    public CommandHistory(int maxDepth = 100, Guid contextId = default,
+        Func<bool>? authoringGate = null)
     {
         if (maxDepth <= 0) throw new ArgumentOutOfRangeException(nameof(maxDepth));
         _maxDepth = maxDepth;
         _contextId = contextId;
+        _authoringGate = authoringGate;
     }
 
-    public bool CanUndo => _undo.Count > 0 && _undo[^1].CanUndo();
-    public bool CanRedo => _redo.Count > 0 && _redo[^1].CanExecute();
+    // Query-side parity with Execute/Undo/Redo: callers must not see availability
+    // that the authoring gate or session context would immediately reject.
+    public bool CanUndo => AuthoringAllowed && _undo.Any(c => c.CanUndo() && ContextMatches(c));
+    public bool CanRedo => AuthoringAllowed && _redo.Any(c => c.CanExecute() && ContextMatches(c));
+
+    private bool AuthoringAllowed => _authoringGate?.Invoke() ?? true;
+
+    private bool ContextMatches(IUndoableCommand command)
+        => command.ContextId == Guid.Empty
+           || _contextId == Guid.Empty
+           || command.ContextId == _contextId;
     public int UndoCount => _undo.Count;
     public int RedoCount => _redo.Count;
 
@@ -35,6 +51,7 @@ public sealed class CommandHistory : ICommandHistory
     public void Execute(IUndoableCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
+        EnsureAuthoringAllowed();
         EnsureContext(command);
         if (!command.CanExecute())
             throw new InvalidOperationException($"Command '{command.Id}' cannot execute in the current state.");
@@ -48,37 +65,58 @@ public sealed class CommandHistory : ICommandHistory
 
     public void Undo()
     {
-        if (_undo.Count == 0) return;
+        EnsureAuthoringAllowed();
+        var pruned = false;
+        while (_undo.Count > 0)
+        {
+            var command = _undo[^1];
+            EnsureContext(command);
+            if (!command.CanUndo())
+            {
+                // A stale top entry must not make every earlier command
+                // unreachable. Discard it and continue to the next undoable one.
+                _undo.RemoveAt(_undo.Count - 1);
+                pruned = true;
+                continue;
+            }
 
-        var command = _undo[^1];
-        EnsureContext(command);
-        if (!command.CanUndo())
-            throw new InvalidOperationException(
-                $"Command '{command.Id}' can no longer be undone in this context.");
+            command.Undo();
+            _undo.RemoveAt(_undo.Count - 1);
+            _redo.Add(command);
 
-        command.Undo();
-        _undo.RemoveAt(_undo.Count - 1);
-        _redo.Add(command);
+            Raise(Undone, new UndoableCommandEventArgs(command));
+            if (pruned) RaiseChanged();
+            return;
+        }
 
-        Raise(Undone, new UndoableCommandEventArgs(command));
-        RaiseChanged();
+        if (pruned) RaiseChanged();
     }
 
     public void Redo()
     {
-        if (_redo.Count == 0) return;
+        EnsureAuthoringAllowed();
+        var pruned = false;
+        while (_redo.Count > 0)
+        {
+            var command = _redo[^1];
+            EnsureContext(command);
+            if (!command.CanExecute())
+            {
+                _redo.RemoveAt(_redo.Count - 1);
+                pruned = true;
+                continue;
+            }
 
-        var command = _redo[^1];
-        EnsureContext(command);
-        if (!command.CanExecute())
-            throw new InvalidOperationException($"Command '{command.Id}' cannot redo in the current state.");
+            command.Execute();
+            _redo.RemoveAt(_redo.Count - 1);
+            _undo.Add(command);
 
-        command.Execute();
-        _redo.RemoveAt(_redo.Count - 1);
-        _undo.Add(command);
+            Raise(Redone, new UndoableCommandEventArgs(command));
+            if (pruned) RaiseChanged();
+            return;
+        }
 
-        Raise(Redone, new UndoableCommandEventArgs(command));
-        RaiseChanged();
+        if (pruned) RaiseChanged();
     }
 
     public void Clear()
@@ -95,6 +133,12 @@ public sealed class CommandHistory : ICommandHistory
         _undo.Clear();
         _redo.Clear();
         RaiseChanged();
+    }
+
+    private void EnsureAuthoringAllowed()
+    {
+        if (_authoringGate is not null && !_authoringGate())
+            throw new InvalidOperationException("authoring is locked");
     }
 
     private void EnsureContext(IUndoableCommand command)

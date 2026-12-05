@@ -51,6 +51,18 @@ public sealed class NumberEditState
     }
 
     /// <summary>
+    /// Changes only the displayed text for a transient preview (e.g. a scrub).
+    /// The last committed <see cref="Value"/> is preserved so Escape can still
+    /// revert to the real model value.
+    /// </summary>
+    public void SetPreview(double? value)
+    {
+        _textValue = value;
+        _text = FormatValue(value);
+        _dirty = false;
+    }
+
+    /// <summary>
     /// Commits the current text, clamping to the supplied range. Returns false for
     /// empty/invalid text or NaN/Infinity. On failure the text is preserved so the
     /// user can correct it.

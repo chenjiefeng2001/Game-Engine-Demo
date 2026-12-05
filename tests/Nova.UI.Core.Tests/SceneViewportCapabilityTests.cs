@@ -10,7 +10,7 @@ namespace Nova.UI.Core.Tests;
 public sealed class SceneViewportCapabilityTests
 {
     [TestMethod]
-    public void EngineHost_profile_matches_the_v127_inventory()
+    public void EngineHost_profile_matches_the_v128_inventory()
     {
         var caps = SceneViewportCapabilities.EngineHost;
 
@@ -54,8 +54,10 @@ public sealed class SceneViewportCapabilityTests
     }
 
     [TestMethod]
-    public void Abi_negotiation_accepts_v129_and_legacy_v128()
+    public void Abi_negotiation_accepts_current_and_legacy_profiles()
     {
+        Assert.AreSame(SceneViewportCapabilities.EngineHost,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 31, 92));
         Assert.AreSame(SceneViewportCapabilities.EngineHost,
             SceneViewportCapabilities.FromAbi((1 << 16) | 29, 90));
         Assert.AreSame(SceneViewportCapabilities.EngineHost,

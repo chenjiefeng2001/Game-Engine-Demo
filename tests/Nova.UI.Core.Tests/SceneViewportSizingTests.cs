@@ -52,6 +52,18 @@ public sealed class SceneViewportSizingTests
     }
 
     [TestMethod]
+    public void Empty_or_forced_resize_never_overwrites_the_last_valid_size()
+    {
+        var valid = ViewportSizing.ToPhysical(1600d, 900d, 1d);
+        var empty = ViewportSizing.ToPhysical(0d, 0d, 1d);
+
+        Assert.IsFalse(ViewportSizing.ShouldSend(valid, empty));
+        Assert.IsFalse(ViewportSizing.ShouldSend(valid, empty, force: true));
+        Assert.IsTrue(ViewportSizing.ShouldSend(valid, valid, force: true));
+        Assert.IsFalse(ViewportSizing.ShouldSend(valid, valid));
+    }
+
+    [TestMethod]
     public void Collapsed_canvas_produces_no_resize_request()
     {
         var collapsed = ViewportSizing.ToPhysical(4d, 3d, 1d);

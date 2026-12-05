@@ -23,21 +23,40 @@ public sealed class CommandRouter : ICommandRouter
         ArgumentNullException.ThrowIfNull(descriptor.CanExecute);
         ArgumentNullException.ThrowIfNull(descriptor.Execute);
 
+        if (!string.IsNullOrWhiteSpace(descriptor.Gesture)
+            && _commands.Values.Any(existing =>
+                string.Equals(existing.Gesture, descriptor.Gesture, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false; // duplicate gesture: first registration wins
+        }
+
         return _commands.TryAdd(descriptor.Id, descriptor);
     }
 
     public bool CanExecute(UiId id)
-        => _commands.TryGetValue(id, out var descriptor) && descriptor.CanExecute();
+    {
+        if (!_commands.TryGetValue(id, out var descriptor)) return false;
+        try
+        {
+            return descriptor.CanExecute();
+        }
+        catch
+        {
+            // A broken predicate makes the command unavailable, never fatal.
+            return false;
+        }
+    }
 
     public CommandResult Execute(UiId id)
     {
         if (!_commands.TryGetValue(id, out var descriptor))
-            return Fail(id, "unknown command");
+            return CommandResult.Failure("command.unknown", $"{id}: unknown command");
 
         try
         {
             if (!descriptor.CanExecute())
-                return Fail(id, "command is currently unavailable");
+                return CommandResult.Failure(
+                    "command.unavailable", $"{id}: command is currently unavailable");
 
             descriptor.Execute();
             var result = CommandResult.Ok();
@@ -47,7 +66,7 @@ public sealed class CommandRouter : ICommandRouter
         catch (Exception ex)
         {
             // Routing is a boundary: a failing command must not take down the shell.
-            var result = Fail(id, ex.Message);
+            var result = CommandResult.Failure("command.exception", $"{id}: {ex.Message}");
             RaiseExecuted(descriptor, result);
             return result;
         }
@@ -72,5 +91,4 @@ public sealed class CommandRouter : ICommandRouter
         }
     }
 
-    private static CommandResult Fail(UiId id, string message) => CommandResult.Fail($"{id}: {message}");
 }

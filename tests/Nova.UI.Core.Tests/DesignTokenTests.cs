@@ -39,6 +39,16 @@ public sealed class DesignTokenTests
     }
 
     [TestMethod]
+    public void Control_scale_is_locked_to_the_22_24_28_grid()
+    {
+        Assert.AreEqual(22d, NovaTokens.Dark.GetNumber(TokenKeys.ControlHeightSm), 0.0001);
+        Assert.AreEqual(24d, NovaTokens.Dark.GetNumber(TokenKeys.ControlHeight), 0.0001);
+        Assert.AreEqual(28d, NovaTokens.Dark.GetNumber(TokenKeys.ControlHeightLg), 0.0001);
+        Assert.AreEqual(4d, NovaTokens.Dark.GetNumber(TokenKeys.RadiusSm), 0.0001);
+        Assert.AreEqual(6d, NovaTokens.Dark.GetNumber(TokenKeys.RadiusMd), 0.0001);
+    }
+
+    [TestMethod]
     public void Numeric_token_parsing_is_invariant()
     {
         var tokens = new DesignTokenSet("test",

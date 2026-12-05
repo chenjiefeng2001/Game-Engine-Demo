@@ -11,7 +11,8 @@ public readonly record struct ViewportCameraState(
     float OrthographicSize,
     float Yaw,
     float Pitch,
-    float Distance)
+    float Distance,
+    float Roll = 0f)
 {
     public const int ProjectionPerspective = 0;
     public const int ProjectionOrthographic = 1;
@@ -39,4 +40,52 @@ public readonly record struct ViewportCameraSnapshot(
     float FieldOfView,
     float OrthographicSize,
     float NearPlane,
-    float FarPlane);
+    float FarPlane,
+    float Roll = 0f);
+
+/// <summary>Session-only named camera view. Persistence is intentionally not
+/// part of this slice; a restart starts with an empty bookmark list.</summary>
+public sealed record ViewportCameraBookmark(
+    string Name, ViewportCameraSnapshot Snapshot);
+
+/// <summary>CPU ray hit point and surface normal for a framebuffer pixel.</summary>
+public readonly record struct ViewportPickDetail(
+    ulong FrameId,
+    ulong NativeEntityId,
+    float HitX,
+    float HitY,
+    float HitZ,
+    float NormalX,
+    float NormalY,
+    float NormalZ,
+    float Distance,
+    bool Valid);
+
+/// <summary>Snap targets for the hit triangle: nearest vertex/edge/face.</summary>
+public readonly record struct ViewportSnapDetail(
+    ulong FrameId,
+    ulong NativeEntityId,
+    float HitX,
+    float HitY,
+    float HitZ,
+    float NormalX,
+    float NormalY,
+    float NormalZ,
+    float VertexX,
+    float VertexY,
+    float VertexZ,
+    float EdgeAX,
+    float EdgeAY,
+    float EdgeAZ,
+    float EdgeBX,
+    float EdgeBY,
+    float EdgeBZ,
+    float FaceX,
+    float FaceY,
+    float FaceZ,
+    float Distance,
+    int SnapKind,
+    bool Valid,
+    float VertexNormalX = 0f,
+    float VertexNormalY = 1f,
+    float VertexNormalZ = 0f);

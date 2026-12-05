@@ -96,19 +96,51 @@ public sealed class CommandHistoryTests
     }
 
     [TestMethod]
-    public void CanUndo_reflects_the_top_command_revertibility()
+    public void Stale_top_command_is_pruned_without_blocking_earlier_undo()
     {
         var value = new[] { 0 };
         var history = new CommandHistory();
-        var command = new ContextCommand(value, default, 3);
-        history.Execute(command);
+        var undoable = new ContextCommand(value, default, 3);
+        var stale = new ContextCommand(value, default, 4) { AllowUndo = false };
+        history.Execute(undoable);
+        history.Execute(stale);
 
         Assert.IsTrue(history.CanUndo);
-        command.AllowUndo = false;
-        Assert.IsFalse(history.CanUndo);
+        history.Undo();
+
+        Assert.AreEqual(4, value[0]);
+        Assert.AreEqual(0, history.UndoCount);
+        Assert.AreEqual(1, history.RedoCount);
+    }
+
+    [TestMethod]
+    public void Authoring_gate_blocks_execute_undo_and_redo()
+    {
+        var value = new[] { 0 };
+        var allowed = true;
+        var history = new CommandHistory(authoringGate: () => allowed);
+        history.Execute(new CounterCommand(value, 2));
+        history.Undo();
+        allowed = false;
+
+        Assert.ThrowsException<InvalidOperationException>(() => history.Execute(new CounterCommand(value, 1)));
         Assert.ThrowsException<InvalidOperationException>(() => history.Undo());
-        Assert.AreEqual(3, value[0]);
-        Assert.AreEqual(1, history.UndoCount);
+        Assert.ThrowsException<InvalidOperationException>(() => history.Redo());
+        Assert.AreEqual(0, value[0]);
+    }
+
+    [TestMethod]
+    public void Can_undo_and_can_redo_reflect_the_authoring_gate()
+    {
+        var value = new[] { 0 };
+        var allowed = true;
+        var history = new CommandHistory(authoringGate: () => allowed);
+        history.Execute(new CounterCommand(value, 2));
+        Assert.IsTrue(history.CanUndo);
+
+        allowed = false;
+        Assert.IsFalse(history.CanUndo);
+        Assert.IsFalse(history.CanRedo);
     }
 
     private sealed class ContextCommand : IUndoableCommand

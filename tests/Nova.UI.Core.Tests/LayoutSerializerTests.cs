@@ -50,7 +50,9 @@ public sealed class LayoutSerializerTests
     public void Unknown_schema_falls_back_to_defaults()
     {
         var json = WorkspaceLayoutSerializer.Serialize(WorkspaceLayout.Default)
-            .Replace("\"schemaVersion\": 3", "\"schemaVersion\": 99");
+            .Replace(
+                $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}",
+                "\"schemaVersion\": 99");
 
         var parsed = WorkspaceLayoutSerializer.Deserialize(json);
         Assert.IsTrue(parsed.UsedFallback);

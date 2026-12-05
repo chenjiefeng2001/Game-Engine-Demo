@@ -8,18 +8,31 @@ namespace Nova.UI.Core.Viewport;
 /// </summary>
 public static class SceneViewportRenderMode
 {
-    public const int Shaded = 0;      // Engine::ViewMode::Normal
-    public const int Unlit = 1;       // Engine::ViewMode::Unlit
-    public const int Wireframe = 2;   // Engine::ViewMode::Wireframe
+    public const int Shaded = 0;          // Engine::ViewMode::Normal
+    public const int Unlit = 1;           // Engine::ViewMode::Unlit
+    public const int Wireframe = 2;       // Engine::ViewMode::Wireframe
+    public const int Normals = 10;        // Engine::ViewMode::GBuffer_Normal
+    public const int Depth = 11;          // Engine::ViewMode::GBuffer_Depth
+    public const int Albedo = 12;         // Engine::ViewMode::GBuffer_Albedo
+    public const int LightingOnly = 20;   // Engine::ViewMode::LightingOnly
 
-    /// <summary>Display names in toolbar order; index maps to <see cref="ToViewMode"/>.</summary>
-    public static IReadOnlyList<string> Names { get; } = ["Shaded", "Wireframe", "Unlit"];
+    /// <summary>
+    /// Display names in toolbar order; every entry is a mode the production
+    /// 3D shader actually produces (the native boundary rejects the rest).
+    /// </summary>
+    public static IReadOnlyList<string> Names { get; } =
+        ["Shaded", "Wireframe", "Unlit", "Normals", "Depth", "Albedo",
+         "Lighting Only"];
 
     /// <summary>Maps a display name to the engine enum; unknown names stay Shaded.</summary>
     public static int ToViewMode(string? name) => name switch
     {
         "Unlit" => Unlit,
         "Wireframe" => Wireframe,
+        "Normals" => Normals,
+        "Depth" => Depth,
+        "Albedo" => Albedo,
+        "Lighting Only" => LightingOnly,
         _ => Shaded,
     };
 
@@ -28,6 +41,10 @@ public static class SceneViewportRenderMode
     {
         Unlit => "Unlit",
         Wireframe => "Wireframe",
+        Normals => "Normals",
+        Depth => "Depth",
+        Albedo => "Albedo",
+        LightingOnly => "Lighting Only",
         _ => "Shaded",
     };
 }
