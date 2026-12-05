@@ -464,6 +464,21 @@ public sealed class TransformGizmoMathTests
     }
 
     [TestMethod]
+    public void Bounds_pivot_uses_the_supplied_aabb_center()
+    {
+        var median = new Vector3(1f, 0f, 0f);
+        var primary = new Vector3(2f, 0f, 0f);
+        var cursor = new Vector3(3f, 4f, 5f);
+        var bounds = new Vector3(-0.25f, 1f, 0f);
+
+        Assert.AreEqual(bounds, SceneViewportGizmoPolicy.ResolvePivot(
+            SceneViewportPivotMode.Bounds, median, primary, cursor, bounds));
+        Assert.AreEqual(primary, SceneViewportGizmoPolicy.ResolvePivot(
+            SceneViewportPivotMode.Bounds, median, primary, cursor),
+            "callers without bounds data keep the primary fallback");
+    }
+
+    [TestMethod]
     public void Individual_pivot_rotates_each_object_around_its_own_origin()
     {
         var first = TransformNode("gizmo.pivot.rotate.a", 1d);

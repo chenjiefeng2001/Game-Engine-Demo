@@ -768,17 +768,18 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (!TryGetActivePane(out var paneX, out var paneY,
                 out var paneWidth, out var paneHeight))
             return;
+        var enclose = _viewModel?.EncloseSelection == true;
         var nativeIds = new List<ulong>();
         foreach (var node in document.Root.Descendants())
         {
             if (!node.HasComponent(SceneComponentTypes.Transform))
                 continue;
-            var world = TransformGizmoMath.WorldTransform(node).Position;
-            if (!TransformGizmoMath.TryProjectWorld(
-                    _viewProjection, world, (float)paneWidth,
-                    (float)paneHeight, out var local) ||
-                !region.Contains(new Vector2(
-                    local.X + (float)paneX, local.Y + (float)paneY)))
+            var inside = enclose
+                ? NodeBoundsInsideRegion(region, node, paneX, paneY,
+                    paneWidth, paneHeight)
+                : IsNodeOriginInsideRegion(region, node, paneX, paneY,
+                    paneWidth, paneHeight);
+            if (!inside)
                 continue;
             if (projection.TryGetNativeId(node.Id, out var nativeId))
                 nativeIds.Add(nativeId);
@@ -805,21 +806,65 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 out var paneWidth, out var paneHeight))
             return entityIds;
 
+        var enclose = _viewModel?.EncloseSelection == true;
         var kept = new List<ulong>(entityIds.Length);
         foreach (var id in entityIds)
         {
             if (!projection.TryGetManagedId(id, out var managed) ||
                 document.Find(managed) is not { } node)
                 continue;
-            var world = TransformGizmoMath.WorldTransform(node).Position;
-            if (TransformGizmoMath.TryProjectWorld(
-                    _viewProjection, world, (float)paneWidth,
-                    (float)paneHeight, out var local) &&
-                region.Contains(new Vector2(
-                    local.X + (float)paneX, local.Y + (float)paneY)))
+            var inside = enclose
+                ? NodeBoundsInsideRegion(region, node, paneX, paneY,
+                    paneWidth, paneHeight)
+                : IsNodeOriginInsideRegion(region, node, paneX, paneY,
+                    paneWidth, paneHeight);
+            if (inside)
                 kept.Add(id);
         }
         return kept.ToArray();
+    }
+
+    /// <summary>
+    /// Origin-point containment used by contact-style lasso/circle filtering.
+    /// </summary>
+    private bool IsNodeOriginInsideRegion(ViewportSelectionRegion region,
+        SceneNode node, double paneX, double paneY,
+        double paneWidth, double paneHeight)
+    {
+        var world = TransformGizmoMath.WorldTransform(node).Position;
+        return TransformGizmoMath.TryProjectWorld(
+                _viewProjection, world, (float)paneWidth,
+                (float)paneHeight, out var local) &&
+            region.Contains(new Vector2(
+                local.X + (float)paneX, local.Y + (float)paneY));
+    }
+
+    /// <summary>
+    /// Enclose containment: projects the node's world AABB and requires its
+    /// screen-space bounds to sit fully inside the marquee. Depth occlusion is
+    /// intentionally ignored here; Enclose is a spatial rule, not a visibility
+    /// rule, and the native candidate set has already rejected other depth
+    /// semantics for contact mode.
+    /// </summary>
+    private bool NodeBoundsInsideRegion(ViewportSelectionRegion region,
+        SceneNode node, double paneX, double paneY,
+        double paneWidth, double paneHeight)
+    {
+        if (!SelectionBounds.TryComputeNode(node, out var min, out var max))
+            return false;
+        var screenMin = new Vector2(float.MaxValue, float.MaxValue);
+        var screenMax = new Vector2(float.MinValue, float.MinValue);
+        foreach (var corner in SelectionBounds.Corners(min, max))
+        {
+            if (!TransformGizmoMath.TryProjectWorld(
+                    _viewProjection, corner, (float)paneWidth,
+                    (float)paneHeight, out var local))
+                return false;
+            var screen = local + new Vector2((float)paneX, (float)paneY);
+            screenMin = Vector2.Min(screenMin, screen);
+            screenMax = Vector2.Max(screenMax, screen);
+        }
+        return region.ContainsBounds(screenMin, screenMax);
     }
 
     private void Present(ViewportFrame frame, bool async)
@@ -1180,11 +1225,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         var pointer = new Vector2(
             (float)((position.X - paneX) * scale),
             (float)((position.Y - paneY) * scale));
+        var primaryPivot = TransformGizmoMath.WorldTransform(primary).Position;
+        var boundsPivot = SelectionBounds.TryCompute(nodes, out var boundsMin,
+                out var boundsMax)
+            ? SelectionBounds.Center(boundsMin, boundsMax)
+            : primaryPivot;
         var pivot = SceneViewportGizmoPolicy.ResolvePivot(
             _viewModel.PivotMode,
             TransformGizmoMath.Pivot(nodes),
-            TransformGizmoMath.WorldTransform(primary).Position,
-            _viewModel.CursorPosition);
+            primaryPivot,
+            _viewModel.CursorPosition,
+            boundsPivot);
         var primaryWorld = TransformGizmoMath.WorldTransform(primary);
         var localSpace = SceneViewportGizmoPolicy.UsesLocalAxes(
             _viewModel.Tool, _viewModel.Space);
@@ -2048,9 +2099,14 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     _source?.Capabilities.SupportsRegionPick == true,
                     _source?.Capabilities.SupportsPick == true,
                     moveX, moveY);
-                _marqueeFilterRegion = _marqueeShape == SceneViewportSelectionShape.Box
-                    ? null
-                    : region;
+                // Contact box selection is resolved by the native depth-tested
+                // region pick. Enclose needs the managed AABB filter for every
+                // shape, including box, because native reports contact only.
+                var enclose = _viewModel?.EncloseSelection == true;
+                _marqueeFilterRegion =
+                    _marqueeShape == SceneViewportSelectionShape.Box && !enclose
+                        ? null
+                        : region;
                 var shapeAccepted = false;
                 if (_marqueeShape == SceneViewportSelectionShape.Box &&
                     release == ViewportLeftReleaseAction.RegionPick &&
@@ -2093,8 +2149,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 if (shapeAccepted)
                 {
                     // The native mask already applied the exact shape, so the
-                    // managed origin filter must not trim its result.
-                    _marqueeFilterRegion = null;
+                    // managed origin filter must not trim its result. Enclose
+                    // keeps the filter because native answers contact only.
+                    _marqueeFilterRegion = enclose ? region : null;
                     _marqueePendingFrames = 8;
                 }
                 else if (_marqueeShape != SceneViewportSelectionShape.Box &&

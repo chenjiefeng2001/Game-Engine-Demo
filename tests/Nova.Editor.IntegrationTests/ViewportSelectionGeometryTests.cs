@@ -78,6 +78,49 @@ public sealed class ViewportSelectionGeometryTests
     }
 
     [TestMethod]
+    public void Enclose_requires_the_whole_bounds_inside_a_box_region()
+    {
+        var region = ViewportSelectionRegion.Box(
+            new Vector2(10f, 20f), new Vector2(40f, 60f));
+
+        Assert.IsTrue(region.ContainsBounds(
+            new Vector2(15f, 25f), new Vector2(35f, 55f)));
+        Assert.IsFalse(region.ContainsBounds(
+            new Vector2(5f, 25f), new Vector2(35f, 55f)),
+            "a bounds edge outside the box rejects enclose");
+        Assert.IsFalse(region.ContainsBounds(
+            new Vector2(15f, 25f), new Vector2(45f, 55f)));
+    }
+
+    [TestMethod]
+    public void Enclose_requires_all_corners_inside_a_circle()
+    {
+        var region = ViewportSelectionRegion.Circle(new Vector2(5f, 5f), 5f);
+
+        Assert.IsTrue(region.ContainsBounds(
+            new Vector2(4f, 4f), new Vector2(6f, 6f)));
+        Assert.IsFalse(region.ContainsBounds(
+            new Vector2(0f, 0f), new Vector2(10f, 10f)),
+            "a rectangle wider than the circle cannot be enclosed");
+    }
+
+    [TestMethod]
+    public void Enclose_works_for_a_lasso_outline()
+    {
+        var region = ViewportSelectionRegion.Lasso(
+            new Vector2(0f, 0f), new Vector2(10f, 10f),
+            new List<Vector2>
+            {
+                new(0f, 0f), new(10f, 0f), new(10f, 10f), new(0f, 10f),
+            });
+
+        Assert.IsTrue(region.ContainsBounds(
+            new Vector2(2f, 2f), new Vector2(8f, 8f)));
+        Assert.IsFalse(region.ContainsBounds(
+            new Vector2(2f, 2f), new Vector2(12f, 8f)));
+    }
+
+    [TestMethod]
     public void Projected_world_origin_falls_inside_a_box_region()
     {
         var identity = new float[]
