@@ -1783,13 +1783,20 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
 
 void Application::SetSelectionHighlightObjectIds(
     const std::vector<uint32_t>& objectIds) {
+  // Keep the managed order (primary first) for the gizmo pivot/basis, but
+  // drop zero tokens, which are never valid pick IDs.
+  m_SelectionHighlightObjectIds.clear();
+  m_SelectionHighlightObjectIds.reserve(objectIds.size());
+  for (uint32_t id : objectIds) {
+    if (id != 0) m_SelectionHighlightObjectIds.push_back(id);
+  }
   m_SelectionHighlightCount =
-      static_cast<uint32_t>(std::min<size_t>(objectIds.size(),
-                                            kMaxSelectionHighlightIds));
-  for (uint32_t i = 0; i < m_SelectionHighlightCount; ++i)
-    m_SelectionHighlightObjectIds[i] = objectIds[i];
-  for (uint32_t i = m_SelectionHighlightCount; i < kMaxSelectionHighlightIds; ++i)
-    m_SelectionHighlightObjectIds[i] = 0;
+      static_cast<uint32_t>(m_SelectionHighlightObjectIds.size());
+  // The fragment shader binary-searches membership, so the upload copy must be
+  // ascending. Duplicates are harmless for the search.
+  m_SelectionHighlightSortedIds = m_SelectionHighlightObjectIds;
+  std::sort(m_SelectionHighlightSortedIds.begin(),
+            m_SelectionHighlightSortedIds.end());
   if (m_SelectionHighlightCount == 0)
     m_ScreenGizmoAnchorValid = false;
 }
@@ -1860,6 +1867,32 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
     return;
 
   auto* shader = m_ProductionHoverHighlightShader.get();
+
+  // Upload the sorted selection set into an SSBO. The fragment shader
+  // binary-searches it, which removes the old 64-id uniform-array cap; hover
+  // stays a single token in a plain uniform.
+  const size_t requiredBytes =
+      std::max<size_t>(m_SelectionHighlightSortedIds.size(), 1) *
+      sizeof(uint32_t);
+  if (m_SelectionHighlightSsbo == 0)
+    m_GL->GenBuffers(1, &m_SelectionHighlightSsbo);
+  if (m_SelectionHighlightSsbo != 0) {
+    m_GL->BindBuffer(GL_SHADER_STORAGE_BUFFER, m_SelectionHighlightSsbo);
+    if (m_SelectionHighlightSsboBytes < requiredBytes) {
+      m_GL->BufferData(GL_SHADER_STORAGE_BUFFER,
+                       static_cast<GLsizeiptr>(requiredBytes),
+                       m_SelectionHighlightSortedIds.data(),
+                       GL_DYNAMIC_DRAW);
+      m_SelectionHighlightSsboBytes = requiredBytes;
+    } else if (!m_SelectionHighlightSortedIds.empty()) {
+      m_GL->BufferSubData(
+          GL_SHADER_STORAGE_BUFFER, 0,
+          static_cast<GLsizeiptr>(requiredBytes),
+          m_SelectionHighlightSortedIds.data());
+    }
+    m_GL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_SelectionHighlightSsbo);
+  }
+
   shader->Bind();
   const GLuint program = static_cast<GLuint>(shader->GetNativeHandle());
 
@@ -1890,10 +1923,6 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
   location = m_GL->GetUniformLocation(program, "u_SelectedCount");
   if (location >= 0)
     m_GL->Uniform1i(location, static_cast<GLint>(m_SelectionHighlightCount));
-  location = m_GL->GetUniformLocation(program, "u_SelectedIds[0]");
-  if (location >= 0)
-    m_GL->Uniform1iv(location, static_cast<GLsizei>(kMaxSelectionHighlightIds),
-                     reinterpret_cast<const GLint*>(m_SelectionHighlightObjectIds));
   location = m_GL->GetUniformLocation(program, "u_SelectedFill");
   if (location >= 0) m_GL->Uniform4f(location, 1.0f, 0.72f, 0.18f, 0.24f);
   location = m_GL->GetUniformLocation(program, "u_SelectedOutline");
@@ -1904,6 +1933,8 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
   if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
   m_GL->BindVertexArray(0);
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
+  m_GL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
+  m_GL->BindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
   shader->Unbind();
 
   if (!blendWasEnabled) m_GL->Disable(GL_BLEND);
@@ -1930,13 +1961,13 @@ void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
     return;
   }
 
-  Engine::Vec3 pivotPositions[64]{};
+  Engine::Vec3 pivotPositions[kMaxSelectionHighlightPivots]{};
   uint32_t pivotCount = 0;
   for (uint32_t index = 0; index < m_SelectionHighlightCount; ++index) {
     auto *object = scene.FindByID(m_SelectionHighlightObjectIds[index]);
     if (!object) continue;
     const auto &world = object->GetTransform().GetWorldMatrix();
-    if (pivotCount < 64) {
+    if (pivotCount < kMaxSelectionHighlightPivots) {
       pivotPositions[pivotCount++] = Engine::Vec3{
           world.data[12], world.data[13], world.data[14]};
     }

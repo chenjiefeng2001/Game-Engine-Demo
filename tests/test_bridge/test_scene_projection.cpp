@@ -496,6 +496,34 @@ TEST_F(SceneProjectionHost, SelectionIdsUseExactStrArgAndChildIndexResolution) {
     EXPECT_EQ(indexedRoot, largeId);
 }
 
+TEST_F(SceneProjectionHost, SelectionHighlightAcceptsMoreThanSixtyFourIds) {
+    // The outline no longer uses a 64-entry uniform array: the selection is
+    // uploaded as a sorted SSBO and binary-searched in the fragment shader.
+    // This guards the bridge-side count validation and the native storage that
+    // used to truncate to 64.
+    json entities = json::array();
+    std::string selectionText;
+    for (int index = 0; index < 70; ++index) {
+        const uint64_t id = 1000ull + static_cast<uint64_t>(index);
+        entities.push_back(Entity(id, "Bulk" + std::to_string(index)));
+        if (!selectionText.empty()) selectionText += ',';
+        selectionText += std::to_string(id);
+    }
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(1, 1, entities)));
+
+    float input[39]{};
+    input[22] = 70.0f;
+    RuntimeResult dispatchResult{};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_CAMERA_INPUT, 2, 0,
+                                  selectionText.c_str(), nullptr, nullptr,
+                                  input, &dispatchResult), 0);
+    RuntimeResult pumped{};
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &pumped), 0);
+    auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+    EXPECT_EQ(impl->SelectionHighlightCountForTest(), 70u)
+        << "all 70 selected entities must survive the old 64-id cap";
+}
+
 TEST_F(SceneProjectionHost, SpriteAssetPathAndPresentationResolveNatively) {
     json sprite = Entity(55, "Sprite");
     sprite["spritePath"] = "assets/gp01/tex/player.png";
