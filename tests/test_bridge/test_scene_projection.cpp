@@ -2,11 +2,14 @@
 #include "editor_bridge/capi.h"
 #include "EngineHost.h"
 #include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/LightComponent.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/SpriteComponent.h"
 #include "Engine/Core/Scene/Scene.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -27,7 +30,7 @@ struct ProjectionProject {
                ("nova_scene_projection_" + std::to_string(stamp));
         std::filesystem::create_directories(root / "assets" / "gp01");
         std::ofstream(root / "assets" / "gp01" / "manifest.json")
-            << R"({"version":1,"assets":[{"guid":"d2000000000000000000000000000001","path":"assets/gp01/game.lua","type":"Script"},{"guid":"d3000000000000000000000000000001","path":"assets/gp01/tex/player.png","type":"Texture"}]})";
+            << R"({"version":1,"assets":[{"guid":"d2000000000000000000000000000001","path":"assets/gp01/game.lua","type":"Script"},{"guid":"d3000000000000000000000000000001","path":"assets/gp01/tex/player.png","type":"Texture"},{"guid":"d4000000000000000000000000000001","path":"assets/gp01/mesh/test.mesh","type":"Mesh"}]})";
         std::ofstream(root / "assets" / "gp01" / "game.lua")
             << "function OnUpdate(dt)\n"
                "  local h = Engine.entity.find('Mover')\n"
@@ -153,6 +156,43 @@ protected:
         return std::string(buffer);
     }
 
+    Engine::SpriteComponent* SpriteById(uint64_t id) {
+        auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+        auto* object = impl->PresentationSceneForTesting()->FindByEntityId(id);
+        EXPECT_NE(object, nullptr) << "entity " << id << " must exist";
+        if (!object) return nullptr;
+        auto* sprite = object->GetComponent<Engine::SpriteComponent>();
+        EXPECT_NE(sprite, nullptr) << "entity " << id << " must have a sprite";
+        return sprite;
+    }
+
+    Engine::MeshComponent* MeshById(uint64_t id) {
+        auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+        auto* object = impl->PresentationSceneForTesting()->FindByEntityId(id);
+        EXPECT_NE(object, nullptr) << "entity " << id << " must exist";
+        if (!object) return nullptr;
+        auto* mesh = object->GetComponent<Engine::MeshComponent>();
+        EXPECT_NE(mesh, nullptr) << "entity " << id << " must have a mesh";
+        return mesh;
+    }
+
+    Engine::LightComponent* LightById(uint64_t id) {
+        auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+        auto* object = impl->PresentationSceneForTesting()->FindByEntityId(id);
+        EXPECT_NE(object, nullptr) << "entity " << id << " must exist";
+        if (!object) return nullptr;
+        auto* light = object->GetComponent<Engine::LightComponent>();
+        EXPECT_NE(light, nullptr) << "entity " << id << " must have a light";
+        return light;
+    }
+
+    Engine::GameObject* ObjectById(uint64_t id) {
+        auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+        auto* object = impl->PresentationSceneForTesting()->FindByEntityId(id);
+        EXPECT_NE(object, nullptr) << "entity " << id << " must exist";
+        return object;
+    }
+
     ProjectionProject project;
     EngineHostHandle host = nullptr;
     RuntimeResult result{};
@@ -200,6 +240,175 @@ TEST_F(SceneProjectionHost, FullPatchMetadataAndStableIdentity) {
     EXPECT_EQ(metadata.draw_calls, drawCalls);
 }
 
+TEST_F(SceneProjectionHost, LightProjectionRoundtripsThroughPatchAndSaveReopen) {
+    json lightEntity = Entity(90, "Native Light");
+    lightEntity["components"] = json::array({
+        {{"type", "Light"}, {"data", {
+            {"type", "Point"},
+            {"color", {0.2, 0.3, 0.4}},
+            {"intensity", 2.5},
+            {"radius", 7.0},
+        }}},
+    });
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({lightEntity}))));
+    auto* light = LightById(90);
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->Type, Engine::LightType::Point);
+    EXPECT_FLOAT_EQ(light->Intensity, 2.5f);
+    EXPECT_FLOAT_EQ(light->Radius, 7.0f);
+    EXPECT_FLOAT_EQ(light->Color.x, 0.2f);
+
+    lightEntity["components"][0]["data"]["intensity"] = 4.5;
+    ASSERT_NO_FATAL_FAILURE(Apply(Patch(5, 6, 1, json::array({lightEntity}))));
+    light = LightById(90);
+    ASSERT_NE(light, nullptr);
+    EXPECT_FLOAT_EQ(light->Intensity, 4.5f);
+
+    RuntimeResult saved{};
+    ASSERT_GE(EngineHost_Dispatch(host, ENGINE_HOST_OP_SAVE_PROJECT,
+                                  0, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &saved), 0);
+    ASSERT_EQ(EngineHost_CloseProject(host, &saved), 0);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(
+                  host, project.root.string().c_str(),
+                  "assets/gp01/manifest.json", "assets/gp01/Main.scene",
+                  &saved), 0);
+    light = LightById(90);
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->Type, Engine::LightType::Point);
+    EXPECT_FLOAT_EQ(light->Intensity, 4.5f);
+    EXPECT_FLOAT_EQ(light->Radius, 7.0f);
+}
+
+TEST_F(SceneProjectionHost, ActiveSelfProjectionTogglesAndSurvivesSaveReopen) {
+    json parent = Entity(10, "Parent");
+    parent["activeSelf"] = true;
+    json inactive = Entity(20, "Inactive", 10);
+    inactive["activeSelf"] = false;
+    json child = Entity(30, "Active Child", 20);
+    child["activeSelf"] = true;
+    json legacy = Entity(40, "Legacy Default");
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1,
+        json::array({parent, inactive, child, legacy}))));
+
+    auto* parentObject = ObjectById(10);
+    auto* inactiveObject = ObjectById(20);
+    auto* childObject = ObjectById(30);
+    auto* legacyObject = ObjectById(40);
+    ASSERT_NE(parentObject, nullptr);
+    ASSERT_NE(inactiveObject, nullptr);
+    ASSERT_NE(childObject, nullptr);
+    ASSERT_NE(legacyObject, nullptr);
+    EXPECT_TRUE(parentObject->IsActive());
+    EXPECT_FALSE(inactiveObject->IsActive());
+    EXPECT_TRUE(childObject->IsActive());
+    EXPECT_FALSE(childObject->IsActiveInHierarchy())
+        << "ActiveSelf is local; an inactive ancestor still deactivates the hierarchy";
+    EXPECT_TRUE(legacyObject->IsActive());
+
+    parent["activeSelf"] = false;
+    inactive["activeSelf"] = true;
+    ASSERT_NO_FATAL_FAILURE(Apply(Patch(5, 6, 1,
+        json::array({parent, inactive}))));
+
+    parentObject = ObjectById(10);
+    inactiveObject = ObjectById(20);
+    childObject = ObjectById(30);
+    ASSERT_NE(parentObject, nullptr);
+    ASSERT_NE(inactiveObject, nullptr);
+    ASSERT_NE(childObject, nullptr);
+    EXPECT_FALSE(parentObject->IsActive());
+    EXPECT_TRUE(inactiveObject->IsActive());
+    EXPECT_TRUE(childObject->IsActive());
+    EXPECT_FALSE(childObject->IsActiveInHierarchy())
+        << "the toggled intermediate is active, but its top-level ancestor remains inactive";
+
+    RuntimeResult saved{};
+    ASSERT_GE(EngineHost_Dispatch(host, ENGINE_HOST_OP_SAVE_PROJECT,
+                                  0, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &saved), 0);
+    std::ifstream scene(project.root / "assets" / "gp01" / "Main.scene");
+    json persisted;
+    scene >> persisted;
+    const auto activeSelfOf = [&persisted](uint64_t id) {
+        const auto found = std::find_if(
+            persisted["entities"].begin(), persisted["entities"].end(),
+            [id](const json& entity) {
+                return entity.value("id", uint64_t{0}) == id;
+            });
+        EXPECT_NE(found, persisted["entities"].end());
+        return found == persisted["entities"].end()
+            ? true : found->value("activeSelf", true);
+    };
+    EXPECT_FALSE(activeSelfOf(10));
+    EXPECT_TRUE(activeSelfOf(20));
+    EXPECT_TRUE(activeSelfOf(30));
+    EXPECT_TRUE(activeSelfOf(40));
+
+    ASSERT_EQ(EngineHost_CloseProject(host, &saved), 0);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(
+                  host, project.root.string().c_str(),
+                  "assets/gp01/manifest.json", "assets/gp01/Main.scene",
+                  &saved), 0);
+    parentObject = ObjectById(10);
+    inactiveObject = ObjectById(20);
+    childObject = ObjectById(30);
+    legacyObject = ObjectById(40);
+    ASSERT_NE(parentObject, nullptr);
+    ASSERT_NE(inactiveObject, nullptr);
+    ASSERT_NE(childObject, nullptr);
+    ASSERT_NE(legacyObject, nullptr);
+    EXPECT_FALSE(parentObject->IsActive());
+    EXPECT_TRUE(inactiveObject->IsActive());
+    EXPECT_TRUE(childObject->IsActive());
+    EXPECT_TRUE(legacyObject->IsActive());
+}
+
+TEST_F(SceneProjectionHost, ActiveSelfWrongTypeIsRejectedAtomically) {
+    json valid = Entity(10, "Valid");
+    valid["activeSelf"] = false;
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({valid}))));
+    const auto before = State();
+    ASSERT_NE(ObjectById(10), nullptr);
+    EXPECT_FALSE(ObjectById(10)->IsActive());
+
+    json invalid = Entity(10, "Invalid");
+    invalid["activeSelf"] = "false";
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(6, 2, json::array({invalid})), false));
+    const auto after = State();
+    EXPECT_EQ(after.applied_revision, before.applied_revision);
+    EXPECT_EQ(after.projection_generation, before.projection_generation);
+    EXPECT_EQ(after.entity_count, before.entity_count);
+    EXPECT_EQ(NameById(10), "Valid");
+    ASSERT_NE(ObjectById(10), nullptr);
+    EXPECT_FALSE(ObjectById(10)->IsActive());
+}
+
+TEST_F(SceneProjectionHost, PrefabRevisionMustBeNonNegativeInRealProjection) {
+    json positive = Entity(10, "Prefab Root");
+    positive["prefabInstance"] = {
+        {"guid", "d2000000000000000000000000000001"},
+        {"sourceRevision", 1},
+        {"sourceDigest", "0123456789abcdef"},
+        {"sourcePath", "prefabs/hero.prefab"},
+        {"localToScene", {{"1", 10}}},
+        {"syncState", "clean"},
+        {"overrides", json::array()},
+    };
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({positive}))));
+    const auto before = State();
+    EXPECT_EQ(before.applied_revision, 5u);
+
+    json negative = Entity(10, "Invalid Prefab Root");
+    negative["prefabInstance"] = positive["prefabInstance"];
+    negative["prefabInstance"]["sourceRevision"] = -1;
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(6, 2, json::array({negative})), false));
+    const auto after = State();
+    EXPECT_EQ(after.applied_revision, before.applied_revision);
+    EXPECT_EQ(after.projection_generation, before.projection_generation);
+    EXPECT_EQ(NameById(10), "Prefab Root");
+}
+
 TEST_F(SceneProjectionHost, RejectedSnapshotAndRevisionGapAreAtomic) {
     ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1,
         json::array({Entity(10, "Keep"), Entity(20, "Keep Too")}))));
@@ -226,6 +435,26 @@ TEST_F(SceneProjectionHost, RejectedSnapshotAndRevisionGapAreAtomic) {
     EXPECT_EQ(afterPatch.applied_revision, 6u);
     EXPECT_EQ(afterPatch.entity_count, 1u);
     EXPECT_EQ(NameById(10), "Updated");
+}
+
+TEST_F(SceneProjectionHost, NativeSnapshotRejectsMissingParentsAndParentCycles) {
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1,
+        json::array({Entity(10, "Keep"), Entity(20, "Child", 10)}))));
+    const auto before = State();
+
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(6, 2,
+        json::array({Entity(30, "Missing Parent", 99)})), false));
+    auto afterMissing = State();
+    EXPECT_EQ(afterMissing.applied_revision, before.applied_revision);
+    EXPECT_EQ(afterMissing.entity_count, before.entity_count);
+    EXPECT_EQ(NameById(10), "Keep");
+
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(6, 2,
+        json::array({Entity(30, "A", 40), Entity(40, "B", 30)})), false));
+    auto afterCycle = State();
+    EXPECT_EQ(afterCycle.applied_revision, before.applied_revision);
+    EXPECT_EQ(afterCycle.entity_count, before.entity_count);
+    EXPECT_EQ(NameById(20), "Child");
 }
 
 TEST_F(SceneProjectionHost, SelectionIdsUseExactStrArgAndChildIndexResolution) {
@@ -274,13 +503,145 @@ TEST_F(SceneProjectionHost, SpriteAssetPathAndPresentationResolveNatively) {
     sprite["spriteLayer"] = 0;
     ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({sprite}))));
 
-    auto* impl = static_cast<editor_bridge::EngineHost*>(host);
-    auto* object = impl->PresentationSceneForTesting()->FindByEntityId(55);
-    ASSERT_NE(object, nullptr);
-    auto* component = object->GetComponent<Engine::SpriteComponent>();
+    auto* component = SpriteById(55);
     ASSERT_NE(component, nullptr) << "the managed path must resolve to the manifest GUID";
     EXPECT_FALSE(component->IsVisible());
     EXPECT_EQ(component->GetSortingLayer(), 0);
+}
+
+TEST_F(SceneProjectionHost, PatchUpsertRemovesOmittedComponentsAndSpritePresentation) {
+    json sprite = Entity(56, "Removable");
+    sprite["spritePath"] = "assets/gp01/tex/player.png";
+    sprite["spriteVisible"] = false;
+    sprite["spriteLayer"] = 8;
+    json meshComponent;
+    meshComponent["type"] = "Mesh";
+    meshComponent["data"] = {
+        {"meshPath", "assets/gp01/mesh/test.mesh"},
+        {"visible", false},
+    };
+    json lightComponent;
+    lightComponent["type"] = "Light";
+    lightComponent["data"] = {
+        {"type", "Point"},
+        {"color", {0.2, 0.4, 0.6}},
+        {"intensity", 3.5},
+        {"radius", 7.25},
+    };
+    sprite["components"] = json::array({meshComponent, lightComponent});
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({sprite}))));
+    ASSERT_NE(SpriteById(56), nullptr);
+    ASSERT_NE(MeshById(56), nullptr);
+    ASSERT_NE(LightById(56), nullptr);
+
+    const json removed = Entity(56, "Removable");
+    ASSERT_NO_FATAL_FAILURE(Apply(Patch(5, 6, 1, json::array({removed}))));
+    auto* object = ObjectById(56);
+    ASSERT_NE(object, nullptr);
+    EXPECT_EQ(object->GetComponent<Engine::SpriteComponent>(), nullptr);
+    EXPECT_EQ(object->GetComponent<Engine::MeshComponent>(), nullptr);
+    EXPECT_EQ(object->GetComponent<Engine::LightComponent>(), nullptr);
+
+    RuntimeResult saved{};
+    ASSERT_GE(EngineHost_Dispatch(host, ENGINE_HOST_OP_SAVE_PROJECT,
+                                  0, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &saved), 0);
+    ASSERT_EQ(EngineHost_CloseProject(host, &saved), 0);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(
+                  host, project.root.string().c_str(),
+                  "assets/gp01/manifest.json", "assets/gp01/Main.scene",
+                  &saved), 0);
+    object = ObjectById(56);
+    ASSERT_NE(object, nullptr);
+    EXPECT_EQ(object->GetComponent<Engine::SpriteComponent>(), nullptr);
+    EXPECT_EQ(object->GetComponent<Engine::MeshComponent>(), nullptr);
+    EXPECT_EQ(object->GetComponent<Engine::LightComponent>(), nullptr);
+}
+
+TEST_F(SceneProjectionHost, PatchPreservesSpritePresentationForNonUpsertedEntity) {
+    json untouched = Entity(10, "Untouched");
+    untouched["spritePath"] = "assets/gp01/tex/player.png";
+    untouched["spriteVisible"] = false;
+    untouched["spriteLayer"] = 9;
+    json updated = Entity(20, "Updated");
+    updated["spritePath"] = "assets/gp01/tex/player.png";
+    updated["spriteVisible"] = true;
+    updated["spriteLayer"] = 3;
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({untouched, updated}))));
+
+    auto* untouchedSprite = SpriteById(10);
+    auto* updatedSprite = SpriteById(20);
+    ASSERT_NE(untouchedSprite, nullptr);
+    ASSERT_NE(updatedSprite, nullptr);
+    EXPECT_FALSE(untouchedSprite->IsVisible());
+    EXPECT_EQ(untouchedSprite->GetSortingLayer(), 9);
+    EXPECT_TRUE(updatedSprite->IsVisible());
+    EXPECT_EQ(updatedSprite->GetSortingLayer(), 3);
+
+    updated["name"] = "Updated Again";
+    updated["spriteVisible"] = true;
+    updated["spriteLayer"] = 6;
+    ASSERT_NO_FATAL_FAILURE(Apply(Patch(5, 6, 1, json::array({updated}))));
+
+    updatedSprite = SpriteById(20);
+    untouchedSprite = SpriteById(10);
+    ASSERT_NE(updatedSprite, nullptr);
+    ASSERT_NE(untouchedSprite, nullptr);
+    EXPECT_EQ(NameById(20), "Updated Again");
+    EXPECT_TRUE(updatedSprite->IsVisible());
+    EXPECT_EQ(updatedSprite->GetSortingLayer(), 6);
+    EXPECT_FALSE(untouchedSprite->IsVisible())
+        << "a patch upsert must not reset another entity's presentation";
+    EXPECT_EQ(untouchedSprite->GetSortingLayer(), 9);
+}
+
+TEST_F(SceneProjectionHost, PatchAndReopenPreserveMeshVisibility) {
+    json mesh = Entity(90, "Hidden Mesh");
+    json meshComponent;
+    meshComponent["type"] = "Mesh";
+    meshComponent["data"] = {
+        {"meshPath", "assets/gp01/mesh/test.mesh"},
+        {"visible", false},
+    };
+    mesh["components"] = json::array({meshComponent});
+    json sprite = Entity(91, "Patch Target");
+    sprite["spritePath"] = "assets/gp01/tex/player.png";
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({mesh, sprite}))));
+
+    auto* hiddenMesh = MeshById(90);
+    ASSERT_NE(hiddenMesh, nullptr);
+    EXPECT_FALSE(hiddenMesh->m_Visible);
+
+    sprite["name"] = "Patch Target Updated";
+    ASSERT_NO_FATAL_FAILURE(Apply(Patch(5, 6, 1, json::array({sprite}))));
+    hiddenMesh = MeshById(90);
+    ASSERT_NE(hiddenMesh, nullptr);
+    EXPECT_FALSE(hiddenMesh->m_Visible)
+        << "a non-upserted mesh must retain its projected visibility";
+
+    RuntimeResult saved{};
+    ASSERT_GE(EngineHost_Dispatch(host, ENGINE_HOST_OP_SAVE_PROJECT,
+                                  0, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &saved), 0);
+    ASSERT_EQ(EngineHost_CloseProject(host, &saved), 0);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(
+                  host, project.root.string().c_str(),
+                  "assets/gp01/manifest.json", "assets/gp01/Main.scene",
+                  &saved), 0);
+    hiddenMesh = MeshById(90);
+    ASSERT_NE(hiddenMesh, nullptr);
+    EXPECT_FALSE(hiddenMesh->m_Visible);
+}
+
+TEST_F(SceneProjectionHost, MissingSpritePresentationFieldsUseCompatibleDefaults) {
+    json legacy = Entity(55, "Legacy Sprite");
+    legacy["spritePath"] = "assets/gp01/tex/player.png";
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({legacy}))));
+
+    auto* sprite = SpriteById(55);
+    ASSERT_NE(sprite, nullptr);
+    EXPECT_TRUE(sprite->IsVisible());
+    EXPECT_EQ(sprite->GetSortingLayer(), 1);
 }
 
 TEST_F(SceneProjectionHost, GameViewSurfaceIsIndependentAndFrameTagged) {
@@ -439,6 +800,52 @@ TEST_F(SceneProjectionHost, SavedProjectionReopensAsNativeSceneV2) {
                   "assets/gp01/manifest.json", "assets/gp01/Main.scene",
                   &saved), 0);
     EXPECT_EQ(NameById(77), "Persisted");
+}
+
+TEST_F(SceneProjectionHost, SavedProjectionReopensSpritePresentation) {
+    json hidden = Entity(77, "Hidden Sprite");
+    hidden["spritePath"] = "assets/gp01/tex/player.png";
+    hidden["spriteVisible"] = false;
+    hidden["spriteLayer"] = 0;
+    json foreground = Entity(78, "Foreground Sprite");
+    foreground["spritePath"] = "assets/gp01/tex/player.png";
+    foreground["spriteVisible"] = true;
+    foreground["spriteLayer"] = 8;
+    ASSERT_NO_FATAL_FAILURE(Apply(Full(5, 1, json::array({hidden, foreground}))));
+
+    RuntimeResult saved{};
+    ASSERT_GE(EngineHost_Dispatch(host, ENGINE_HOST_OP_SAVE_PROJECT,
+                                  0, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &saved), 0);
+
+    std::ifstream scene(project.root / "assets" / "gp01" / "Main.scene");
+    json persisted;
+    scene >> persisted;
+    ASSERT_EQ(persisted.value("version", 0), 2);
+    ASSERT_EQ(persisted["entities"].size(), 2u);
+    const auto hiddenJson = std::find_if(
+        persisted["entities"].begin(), persisted["entities"].end(),
+        [](const json& entity) {
+            return entity.value("id", uint64_t{0}) == 77u;
+        });
+    ASSERT_NE(hiddenJson, persisted["entities"].end());
+    EXPECT_EQ(hiddenJson->value("spriteVisible", true), false);
+    EXPECT_EQ(hiddenJson->value("spriteLayer", 1), 0);
+
+    ASSERT_EQ(EngineHost_CloseProject(host, &saved), 0);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(
+                  host, project.root.string().c_str(),
+                  "assets/gp01/manifest.json", "assets/gp01/Main.scene",
+                  &saved), 0);
+
+    auto* hiddenSprite = SpriteById(77);
+    auto* foregroundSprite = SpriteById(78);
+    ASSERT_NE(hiddenSprite, nullptr);
+    ASSERT_NE(foregroundSprite, nullptr);
+    EXPECT_FALSE(hiddenSprite->IsVisible());
+    EXPECT_EQ(hiddenSprite->GetSortingLayer(), 0);
+    EXPECT_TRUE(foregroundSprite->IsVisible());
+    EXPECT_EQ(foregroundSprite->GetSortingLayer(), 8);
 }
 
 TEST(EngineHostSceneProjectionObservation, AsyncPresentationReadbackIsBoundedAndFrameTagged) {

@@ -24,6 +24,8 @@ add_executable(test_core
     test_core/memory/StackAllocatorTest.cpp
     test_core/time/TimeTest.cpp
     test_core/log/LogRingTest.cpp
+    test_core/menu/MenuManagerTest.cpp
+    test_core/core/PauseControllerTest.cpp
     main.cpp
 )
 target_link_libraries(test_core PRIVATE ${COMMON_LIBS})
@@ -180,6 +182,7 @@ add_executable(test_bridge
     test_bridge/test_gizmo_depth.cpp
     test_bridge/test_runtime_observation.cpp
     test_bridge/test_viewport_runtime_contract.cpp
+    test_bridge/test_selection_mask.cpp
     test_bridge/test_prefab_asset.cpp
     test_bridge/test_prefab_instance.cpp
 )

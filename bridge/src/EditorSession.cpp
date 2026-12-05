@@ -995,16 +995,11 @@ bool EditorSession::ApplySceneProjection(const std::string& projectionJson,
         return Engine::ResourceGUID::Null;
     };
     auto& entities = snapshotJson["entities"];
-    std::vector<std::pair<uint64_t, std::pair<bool, int32_t>>> spritePresentation;
     for (auto& entity : entities) {
         if (!entity.is_object()) continue;
-        const bool spriteVisible = entity.value("spriteVisible", true);
-        const int32_t spriteLayer = entity.value("spriteLayer", 1);
-        spritePresentation.emplace_back(
-            entity.value("id", uint64_t{0}),
-            std::make_pair(spriteVisible, spriteLayer));
-        entity.erase("spriteVisible");
-        entity.erase("spriteLayer");
+        // spriteVisible/spriteLayer are native snapshot fields. Keeping them in
+        // the entity lets a patch preserve presentation for non-upserted nodes
+        // and applies managed defaults only to the entities actually supplied.
         if (entity.contains("spritePath") && entity["spritePath"].is_string()) {
             const auto guid = findGuidByPath(entity["spritePath"].get<std::string>());
             if (!guid.IsNull()) entity["sprite"] = guid.ToHex();
@@ -1046,15 +1041,6 @@ bool EditorSession::ApplySceneProjection(const std::string& projectionJson,
         return Fail("scene projection instantiate failed: " +
                     (!loaded.warnings.empty() ? loaded.warnings.front()
                                               : "unknown error"));
-
-    for (const auto& [entityId, presentation] : spritePresentation) {
-        if (auto* object = candidate->FindByEntityId(entityId)) {
-            if (auto* sprite = object->GetComponent<Engine::SpriteComponent>()) {
-                sprite->SetVisible(presentation.first);
-                sprite->SetSortingLayer(presentation.second);
-            }
-        }
-    }
 
     Engine::Scripting::GameplayAPI::Reset();
     Engine::Scripting::ScriptAPI::Reset();
@@ -5206,6 +5192,9 @@ bool EditorSession::Play(int32_t assetIndex) {
         m_Physics = std::move(physics);
         m_Playing.store(true);
         PublishRuntimeState();
+        // The embedded Application is headless: this only updates the legacy
+        // MenuManager state. Production debug controls are the managed Game
+        // Debug flyout in ScenePanelView, which drives the transport op.
         if (m_Application) m_Application->SetPlaying(true);
         Engine::Log::Info("[EditorBridge] PLAY (script={})", m_RuntimeScriptPath);
         Emit(EV_PLAY_STARTED, "script=" + m_RuntimeScriptPath);

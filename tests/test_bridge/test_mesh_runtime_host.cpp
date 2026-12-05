@@ -181,6 +181,20 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   -1);
     }
 
+    // Overlay mask (op 77): bit 7 (parent/child relationship lines) travels
+    // through the existing payload unchanged, and the default mask remains
+    // origin + camera frustums + light proxies.
+    EXPECT_EQ(engineHost->ProductionOverlayMaskForTesting(), 1u | 8u | 16u);
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  1 | 128, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &result),
+              0);
+    EXPECT_EQ(engineHost->ProductionOverlayMaskForTesting(), 1u | 128u);
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  1 | 8 | 16, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &result),
+              0);
+
     // Fly speed: range-checked at the boundary, then applied to the camera on
     // the next frame and readable back from the host.
     float outOfRangeSpeed = 0.0f;
@@ -473,6 +487,243 @@ TEST(EngineHostMeshRuntimeTest, Production3DObjectIdPickHitsMesh) {
         EngineHost_SetProductionUseRenderGraph(host, 0);
         EngineHost_Destroy(host);
     }
+
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST(EngineHostMeshRuntimeTest, Production3DQuadLayoutUsesPerPaneCameras) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() /
+                          ("vp3_quad_" + std::to_string(stamp));
+    fs::create_directories(root / "assets");
+    ProjectRoot project;
+    PathError pathError = PathError::None;
+    std::string pathDiagnostic;
+    ASSERT_TRUE(ProjectRoot::Create(root.string(), &project, &pathError,
+                                    &pathDiagnostic))
+        << pathDiagnostic;
+
+    const std::string meshPath = "assets/vp3_quad.89abcdef.mesh";
+    {
+        std::ofstream f(root / meshPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes = MeshJson();
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ContentRegistry registry;
+    const ResourceGUID guid = registry.Import(meshPath, AssetType::Mesh);
+    const std::string manifestJson = registry.SerializeManifest();
+    const std::string sceneJson =
+        R"({"format":"engine.scene","version":1,"entities":[{"name":"QuadMesh","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
+        guid.ToHex() + R"("}}]}]})";
+    {
+        std::ofstream f(root / "assets" / "manifest.json",
+                        std::ios::binary | std::ios::trunc);
+        f.write(manifestJson.data(),
+                static_cast<std::streamsize>(manifestJson.size()));
+        std::ofstream s(root / "assets" / "Main.scene",
+                        std::ios::binary | std::ios::trunc);
+        s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+    }
+    RevisionStore revisions;
+    (void)revisions.Open(project);
+    const RevisionPublishResult published =
+        revisions.Publish(project, manifestJson, sceneJson);
+    ASSERT_TRUE(published.ok && published.committed) << published.diagnostic;
+
+    RuntimeResult result{};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(host, root.string().c_str(),
+                                           "assets/manifest.json",
+                                           "assets/Main.scene", &result), 0);
+
+    EditorCameraState live{};
+    live.struct_size = sizeof(EditorCameraState);
+    live.projection = 0;
+    live.position_x = 0.3f;
+    live.position_y = 0.3f;
+    live.position_z = 2.0f;
+    live.focus_x = 0.3f;
+    live.focus_y = 0.3f;
+    live.focus_z = 0.0f;
+    live.yaw = -90.0f;
+    live.pitch = 0.0f;
+    live.distance = 2.0f;
+    live.field_of_view = 60.0f;
+    live.orthographic_size = 2.0f;
+    live.near_plane = 0.1f;
+    live.far_plane = 100.0f;
+    ASSERT_EQ(EngineHost_SetEditorCameraState(host, &live), 0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+
+    // Layout validation: bad values are rejected, not clamped.
+    int32_t layout = -1;
+    int32_t active = -1;
+    ASSERT_EQ(EngineHost_GetViewportLayout(host, &layout, &active), 0);
+    EXPECT_EQ(layout, ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE);
+    EXPECT_EQ(active, 1);
+    EXPECT_EQ(EngineHost_SetViewportLayout(host, 7, 1), -1);
+    EXPECT_EQ(EngineHost_SetViewportLayout(host, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                                           0), -1);
+    EXPECT_EQ(EngineHost_SetViewportLayout(host, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                                           1), 0);
+
+    // Pane 2 and 4 copy the live framing (the XY-plane triangle is visible from
+    // that axis); pane 3 targets a far-away focus so it must render no mesh.
+    EditorCameraState paneSee = live;
+    EditorCameraState paneMiss = live;
+    paneMiss.focus_x = 100.0f;
+    paneMiss.focus_y = 100.0f;
+    paneMiss.focus_z = 0.0f;
+    paneMiss.projection = 1;
+    paneMiss.orthographic_size = 2.0f;
+    ASSERT_EQ(EngineHost_SetViewportCameraState(host, 2, &paneSee), 0);
+    ASSERT_EQ(EngineHost_SetViewportCameraState(host, 3, &paneMiss), 0);
+    ASSERT_EQ(EngineHost_SetViewportCameraState(host, 4, &paneSee), 0);
+
+    // The Object-ID attachment is only populated on frames that carry a pick
+    // request, so drive one point pick in pane 1 and drain its result. The
+    // rendered frame then holds per-pane IDs for the readback below.
+    float pickXy[2] = {200.0f, 150.0f};
+    ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0, nullptr,
+                                  nullptr, nullptr, pickXy, &result), 0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> pickPacket(ENGINE_HOST_PICK_RESULT_PACKET_BYTES, 0xCD);
+    RuntimeResult pickFetch{};
+    ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                               nullptr, pickPacket.data(),
+                               static_cast<int32_t>(pickPacket.size()),
+                               &pickFetch), 0);
+
+    EditorCameraState slotState{};
+    slotState.struct_size = sizeof(EditorCameraState);
+    ASSERT_EQ(EngineHost_GetViewportCameraState(host, 2, &slotState), 0);
+    EXPECT_FLOAT_EQ(slotState.focus_x, 0.3f);
+    EXPECT_FLOAT_EQ(slotState.focus_y, 0.3f);
+    ASSERT_EQ(EngineHost_GetViewportCameraState(host, 1, &slotState), 0);
+    EXPECT_FLOAT_EQ(slotState.focus_x, 0.3f)
+        << "slot 1 must stay aliased to the live editor camera";
+
+    auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+    std::vector<int32_t> ids;
+    ASSERT_GT(impl->ReadPresentationPickIdsForTest(ids), 0);
+    const int32_t width = impl->PresentationTargetWidth();
+    const int32_t height = impl->PresentationTargetHeight();
+    ASSERT_GT(width, 2);
+    ASSERT_GT(height, 2);
+    ASSERT_EQ(static_cast<int32_t>(ids.size()), width * height);
+
+    auto paneHasObjectId = [&](int32_t slot) {
+        int32_t px = 0;
+        int32_t py = 0;
+        int32_t pw = 0;
+        int32_t ph = 0;
+        impl->ViewportPaneRectForTest(slot, &px, &py, &pw, &ph);
+        if (pw <= 0 || ph <= 0) return false;
+        // Presentation readback is bottom-up; convert the canonical pane.
+        const int32_t glY0 = height - (py + ph);
+        for (int32_t y = glY0 + 1; y + 1 < glY0 + ph; ++y) {
+            for (int32_t x = px + 1; x + 1 < px + pw; ++x) {
+                const size_t offset =
+                    static_cast<size_t>(y) * width + static_cast<size_t>(x);
+                // The Object-ID attachment clears to the -1 no-hit sentinel;
+                // real entities always carry a positive id.
+                if (ids[offset] > 0) return true;
+            }
+        }
+        return false;
+    };
+
+    EXPECT_TRUE(paneHasObjectId(1))
+        << "top-left pane must render the live camera";
+    EXPECT_TRUE(paneHasObjectId(2))
+        << "top-right pane must use the slot-2 camera";
+    EXPECT_FALSE(paneHasObjectId(3))
+        << "bottom-left pane must use the far-away slot-3 camera";
+    EXPECT_TRUE(paneHasObjectId(4))
+        << "bottom-right pane must use the slot-4 camera";
+
+    // v1.34 CPU pick/snap detail must follow the pane camera and its NDC box,
+    // not the live frame. Pane 1 sees the mesh at its centre; pane 3's far-away
+    // camera must report no hit even though the full-frame NDC centre would.
+    ViewportPickDetailV1 detail{};
+    detail.struct_size = sizeof(detail);
+    ASSERT_EQ(EngineHost_GetViewportPickDetail(
+                  host, static_cast<float>(width) / 4.0f,
+                  static_cast<float>(height) / 4.0f, &detail), 0);
+    EXPECT_EQ(detail.valid, 1u) << "pane 1 detail must hit the mesh";
+    ViewportPickDetailV1 miss{};
+    miss.struct_size = sizeof(miss);
+    ASSERT_EQ(EngineHost_GetViewportPickDetail(
+                  host, static_cast<float>(width) / 4.0f,
+                  static_cast<float>(height) * 3.0f / 4.0f, &miss), 0);
+    EXPECT_EQ(miss.valid, 0u)
+        << "pane 3 detail must use the far-away slot-3 camera";
+
+    // v1.34: quad no longer forces the Direct renderer. Enable the RenderGraph
+    // path and verify the per-pane viewport still produces per-pane Object-ID.
+    EngineHost_SetProductionUseRenderGraph(host, 1);
+    float rgPickXy[2] = {200.0f, 150.0f};
+    ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0, nullptr,
+                                  nullptr, nullptr, rgPickXy, &result), 0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    RuntimeResult rgPickFetch{};
+    ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                               nullptr, pickPacket.data(),
+                               static_cast<int32_t>(pickPacket.size()),
+                               &rgPickFetch), 0);
+    EXPECT_TRUE(impl->LastProductionUsedRenderGraphForTesting())
+        << "quad must keep RenderGraph when it is explicitly enabled";
+    ids.clear();
+    ASSERT_GT(impl->ReadPresentationPickIdsForTest(ids), 0);
+    EXPECT_TRUE(paneHasObjectId(2))
+        << "RenderGraph quad must still render the slot-2 pane";
+    EXPECT_FALSE(paneHasObjectId(3))
+        << "RenderGraph quad must keep pane 3's far-away camera";
+
+    // v1.34: the projection fetch takes the pane slot as arg0 so the managed
+    // gizmo/marquee uses the same per-pane matrix as the render pass. Slot 3
+    // (far-away camera) must differ from slot 1; single layout must fall back
+    // to the live matrix for every slot.
+    float slot1Vp[16] = {};
+    float slot3Vp[16] = {};
+    const int32_t vpBytes = static_cast<int32_t>(sizeof(float) * 16);
+    ASSERT_EQ(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_EDITOR_VIEW_PROJECTION, 1,
+                               nullptr, nullptr, nullptr,
+                               reinterpret_cast<uint8_t*>(slot1Vp), vpBytes,
+                               &result), vpBytes);
+    ASSERT_EQ(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_EDITOR_VIEW_PROJECTION, 3,
+                               nullptr, nullptr, nullptr,
+                               reinterpret_cast<uint8_t*>(slot3Vp), vpBytes,
+                               &result), vpBytes);
+    bool projectionDiffers = false;
+    for (int i = 0; i < 16; ++i) {
+        if (slot1Vp[i] != slot3Vp[i]) projectionDiffers = true;
+    }
+    EXPECT_TRUE(projectionDiffers)
+        << "slot 3 projection must come from the pane camera";
+
+    // Active pane routing is presentation state and round-trips.
+    ASSERT_EQ(EngineHost_SetViewportLayout(host, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                                           3), 0);
+    ASSERT_EQ(EngineHost_GetViewportLayout(host, &layout, &active), 0);
+    EXPECT_EQ(layout, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD);
+    EXPECT_EQ(active, 3);
+
+    ASSERT_EQ(EngineHost_SetViewportLayout(host, ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE,
+                                           1), 0);
+    ASSERT_EQ(EngineHost_GetViewportLayout(host, &layout, &active), 0);
+    EXPECT_EQ(layout, ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE);
+    EXPECT_EQ(active, 1);
+
+    EngineHost_Destroy(host);
 
     if (!std::getenv("VP3_KEEP_FIXTURE")) {
         std::error_code ec;

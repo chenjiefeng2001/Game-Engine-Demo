@@ -59,6 +59,8 @@ typedef struct EditorCameraState {
     float yaw, pitch, distance;
     float field_of_view, orthographic_size;
     float near_plane, far_plane;
+    /// v1.32 additive camera roll in degrees, applied to the view up vector.
+    float roll;
 } EditorCameraState;
 #pragma pack(pop)
 
@@ -558,7 +560,25 @@ typedef int32_t EngineHostStage;
 /// v1.27 -> v1.28 (EC-ALIGN): additive Game View/PiP second surface ops
 /// 86 SET_GAME_VIEW (enable + dimensions) and 87 GET_GAME_VIEW_FRAME.
 /// Existing exports, structs, ops and status values stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 29)
+/// v1.29 -> v1.30: additive presentation-surface ops 90 SET_PRESENTATION_SURFACE
+/// and 91 GET_PRESENTATION_SURFACE_STATE plus PresentationSurfaceStateV1 (64B).
+/// No existing op, export, packet or status value changed; version is bumped so
+/// mixed v1.29/v1.30 hosts fail the managed lockstep check.
+/// v1.30 -> v1.31: additive EngineLogRecordV2 drain (no op-number change).
+/// v1.31 -> v1.32: additive camera roll, ViewportPickDetailV1, SnapDetailV1 and
+/// the two pick/snap detail exports. Op count stayed 92.
+/// v1.32 -> v1.33: additive multi-viewport camera slots (exports
+/// EngineHost_Set/GetViewportCameraState, no new struct/op), additive
+/// GET_PRESENTATION_SHARED_TEXTURE (op 92, 64B PresentationSharedTextureV1),
+/// and native PICK arg0=2/3 circle/polygon masks over the existing op payload
+/// (floatArg carries the shape/bbox, strArg carries "x,y;x,y;..." points).
+/// Existing exports, structs, packets, op IDs 0..91 and status values are frozen.
+/// v1.33 -> v1.34: additive quad-view layout (exports
+/// EngineHost_Set/GetViewportLayout, no new struct/op). Layout 0 renders one
+/// full-frame camera; layout 1 composites the four camera slots into a 2x2
+/// grid on the same presentation surface, with the active slot receiving live
+/// navigation input. Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 34)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -574,9 +594,10 @@ typedef int32_t EngineHostStage;
 #define ENGINE_HOST_PRESENTATION_DEFAULT_WIDTH 800
 #define ENGINE_HOST_PRESENTATION_DEFAULT_HEIGHT 600
 
-/// 协议允许的最大呈现尺寸（Slice E 冻结）。超出该范围的重置请求被拒绝。
-#define ENGINE_HOST_PRESENTATION_MAX_WIDTH 1920
-#define ENGINE_HOST_PRESENTATION_MAX_HEIGHT 1080
+/// 协议允许的最大呈现尺寸（3840×2160，4K UHD）。超出该范围的重置请求被拒绝。
+/// 这是编译期常量；放大上界不改变导出、结构体布局或 op 语义，不构成 ABI increment。
+#define ENGINE_HOST_PRESENTATION_MAX_WIDTH 3840
+#define ENGINE_HOST_PRESENTATION_MAX_HEIGHT 2160
 
 /// 兼容别名：既有断言/证据把"presentation 尺寸"读作**默认尺寸**。
 /// 新代码请直接使用 `_DEFAULT_` / `_MAX_` 两者，不要依赖别名的歧义。
@@ -682,6 +703,14 @@ ENGINE_HOST_OP_GET_PRESENTATION_FRAME = 28,
 /// Region Pick. Fetch its result with
 /// FETCH_VIEWPORT_REGION_PICK_RESULT through EngineHost_Fetch. Region and
 /// point picks share the same capacity=1 / PICK_BUSY state.
+/// v1.33 additive modes on the *same* PICK op (no new op number):
+///   arg0=2 CIRCLE:  floatArg=[cx, cy, radius, 0] in top-left canonical pixels;
+///   arg0=3 POLYGON: floatArg=[x0,y0,x1,y1] is the bounding rect used for the
+///                   depth-tested readback, strArg carries the closed outline
+///                   as "x,y;x,y;..." (even-odd fill, max 256 points).
+/// The mask is evaluated per read-back pixel in canonical screen space, so the
+/// result keeps the native depth/occlusion pass instead of a managed projection
+/// filter. Box remains arg0=1 and is unchanged.
 ENGINE_HOST_OP_PICK = 29,
 /// Slice E：设置 presentation viewport 尺寸（**只登记**，不即时重建）。
 ///
@@ -797,7 +826,19 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.29 additive Fetch-only: TransportStateV1 (32 bytes).
     /// Native-authoritative playback state and counters; read-only.
     ENGINE_HOST_OP_GET_TRANSPORT_STATE = 89,
-    ENGINE_HOST_OP_COUNT = 90
+    /// v1.30 additive Dispatch: configure the native D3D12 presentation surface.
+    /// arg0 = backend selector (0 = detach/restore GL-only, 2 = D3D12);
+    /// strArg = decimal uint64 HWND; floatArg[0..1] = width/height physical pixels.
+    ENGINE_HOST_OP_SET_PRESENTATION_SURFACE = 90,
+    /// v1.30 additive Fetch-only: PresentationSurfaceStateV1 (64 bytes).
+    ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE = 91,
+    /// v1.33 additive Fetch-only: PresentationSharedTextureV1 (64 bytes).
+    /// Reports whether the native presentation target can be shared as a GPU
+    /// texture handle. `available == 0` is a normal, honest answer: the current
+    /// GL render path has no WGL/D3D interop producer, so the managed presenter
+    /// must keep using the RGBA readback frames.
+    ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE = 92,
+    ENGINE_HOST_OP_COUNT = 93
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -858,6 +899,22 @@ enum {
 /// v1.23 Region Pick: submit through existing PICK Dispatch with arg0 = 1 and
 /// floatArg = [x0, y0, x1, y1] in framebuffer top-left canonical pixels.
 #define ENGINE_HOST_PICK_ARG_REGION 1
+/// v1.33 additive PICK modes; same op, same result fetch, same busy slot.
+#define ENGINE_HOST_PICK_ARG_CIRCLE 2
+#define ENGINE_HOST_PICK_ARG_POLYGON 3
+/// Upper bound for the polygon outline; longer outlines are rejected instead of
+/// silently truncated (a truncated lasso would select the wrong region).
+#define ENGINE_HOST_PICK_MAX_POLYGON_POINTS 256
+/// v1.33 multi-viewport camera slots. Slot 1 is the live editor camera; slots
+/// 2..4 are independent snapshots for quad-view/preview work. Values outside
+/// 1..ENGINE_HOST_VIEWPORT_SLOT_COUNT are rejected.
+#define ENGINE_HOST_VIEWPORT_SLOT_COUNT 4
+/// v1.34 additive viewport layout. Layout 0 = single full-frame view; layout 1
+/// = 2x2 quad view. Pane 1 is top-left, 2 top-right, 3 bottom-left, 4
+/// bottom-right. `active_slot` (1..4) selects the pane that receives live
+/// camera navigation input; when layout is 0 it selects the rendered camera.
+#define ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE 0
+#define ENGINE_HOST_VIEWPORT_LAYOUT_QUAD 1
 #define ENGINE_HOST_REGION_PICK_HEADER_BYTES 64
 #define ENGINE_HOST_REGION_PICK_ENTITY_BYTES 8
 #define ENGINE_HOST_REGION_PICK_MAX_ENTITIES 4096
@@ -936,6 +993,55 @@ typedef struct PickResultPacket {
     uint32_t entity_id;     ///< 仅 status == HIT 时有效，且 >= 1
     uint32_t entity_index;  ///< 仅 HIT 时有效；无法解析时为 ENGINE_HOST_PICK_INDEX_NONE
 } PickResultPacket;
+
+/// v1.32 additive: CPU ray hit point and surface normal for the cursor.
+/// Fixed 64B; existing pick packet and ops are unchanged.
+typedef struct ViewportPickDetailV1 {
+    uint32_t struct_size;   ///< sizeof == 64
+    uint32_t version;       ///< 1
+    uint64_t frame_id;
+    uint64_t entity_id;     ///< native scene id when valid != 0
+    float hit_x, hit_y, hit_z;
+    float normal_x, normal_y, normal_z;
+    float distance;
+    uint32_t valid;         ///< 1 when a triangle was hit
+    uint32_t reserved0;
+    uint32_t reserved1;
+} ViewportPickDetailV1;
+static_assert(sizeof(ViewportPickDetailV1) == 64, "viewport pick detail size");
+static_assert(offsetof(ViewportPickDetailV1, hit_x) == 24, "pick detail layout");
+static_assert(offsetof(ViewportPickDetailV1, normal_x) == 36, "pick detail layout");
+static_assert(offsetof(ViewportPickDetailV1, valid) == 52, "pick detail layout");
+
+/// v1.32 additive: snap targets for the hit triangle (nearest vertex/edge) and
+/// face center. Fixed 128B; the pick-detail struct is unchanged.
+typedef struct ViewportSnapDetailV1 {
+    uint32_t struct_size;   ///< sizeof == 128
+    uint32_t version;       ///< 1
+    uint64_t frame_id;
+    uint64_t entity_id;
+    float hit_x, hit_y, hit_z;
+    float normal_x, normal_y, normal_z;
+    float vertex_x, vertex_y, vertex_z;
+    float edge_ax, edge_ay, edge_az;
+    float edge_bx, edge_by, edge_bz;
+    float face_x, face_y, face_z;
+    float distance;
+    uint32_t snap_kind;     ///< 1 vertex, 2 edge, 3 face
+    uint32_t valid;
+    /// World-space normal of the nearest vertex (v1.32 additive within the
+    /// reserved tail; the struct size is unchanged at 128B).
+    float vertex_normal_x, vertex_normal_y, vertex_normal_z;
+    uint32_t reserved[2];
+} ViewportSnapDetailV1;
+static_assert(sizeof(ViewportSnapDetailV1) == 128, "viewport snap detail size");
+static_assert(offsetof(ViewportSnapDetailV1, vertex_x) == 48, "snap detail layout");
+static_assert(offsetof(ViewportSnapDetailV1, edge_ax) == 60, "snap detail layout");
+static_assert(offsetof(ViewportSnapDetailV1, face_x) == 84, "snap detail layout");
+static_assert(offsetof(ViewportSnapDetailV1, vertex_normal_x) == 108,
+              "snap detail layout");
+static_assert(offsetof(ViewportSnapDetailV1, snap_kind) == 100,
+              "snap detail layout");
 #pragma pack(pop)
 
 #pragma pack(push, 1)
@@ -1008,6 +1114,45 @@ typedef struct TransportStateV1 {
     uint32_t step_count;           ///< accepted Step frames
     uint32_t generation;           ///< monotonic observation generation
 } TransportStateV1;
+
+/// v1.30 additive: native presentation surface observation. Fixed 64B.
+typedef struct PresentationSurfaceStateV1 {
+    uint32_t struct_size;          ///< sizeof == 64
+    uint32_t version;              ///< 1
+    uint32_t backend;              ///< 0 none, 2 D3D12
+    uint32_t available;            ///< 1 when a surface is attached and healthy
+    uint64_t hwnd;                 ///< native window handle, 0 when detached
+    uint32_t width;                ///< physical pixels
+    uint32_t height;               ///< physical pixels
+    uint32_t buffer_count;         ///< swap chain buffer count
+    uint32_t surface_generation;   ///< increments on attach/detach/resize
+    uint64_t frame_count;          ///< successful D3D12 presents
+    uint32_t back_buffer_index;    ///< last presented back buffer
+    uint32_t present_status;       ///< 0 ok, 1 unsupported, 2 device lost
+    uint32_t device_lost;          ///< 1 when device removal was detected
+    uint32_t reserved[1];
+} PresentationSurfaceStateV1;
+
+/// v1.33 additive: GPU shared-texture negotiation. Fixed 64B.
+///
+/// The handle is an NT shared handle (D3D12 `CreateSharedHandle`) when
+/// `available == 1`; `status == 1` explicitly means "interop unsupported" and
+/// the managed presenter must keep consuming RGBA readback frames. This struct
+/// is a capability handshake, not a promise that a producer exists.
+typedef struct PresentationSharedTextureV1 {
+    uint32_t struct_size;          ///< sizeof == 64
+    uint32_t version;              ///< 1
+    uint32_t backend;              ///< 0 none, 2 D3D12
+    uint32_t available;            ///< 1 when a shared handle is exportable
+    uint64_t handle;               ///< NT handle value, 0 when unavailable
+    uint32_t width;                ///< texture width in physical pixels
+    uint32_t height;               ///< texture height in physical pixels
+    uint32_t format;               ///< 0 RGBA8, 1 BGRA8
+    uint32_t generation;           ///< increments when the target changes
+    uint64_t frame_id;             ///< frame bound to the handle, 0 if none
+    uint32_t status;               ///< 0 ok, 1 interop unsupported, 2 device lost
+    uint32_t reserved[3];
+} PresentationSharedTextureV1;
 #pragma pack(pop)
 
 static_assert(sizeof(RenderFrameMetadataV1) == 64,
@@ -1026,6 +1171,14 @@ static_assert(sizeof(RuntimeGameCameraStateV1) == 48,
               "RuntimeGameCameraStateV1 must be 48B");
 static_assert(sizeof(TransportStateV1) == 32,
               "TransportStateV1 must be 32B");
+static_assert(sizeof(PresentationSurfaceStateV1) == 64,
+              "PresentationSurfaceStateV1 must be 64B");
+static_assert(sizeof(PresentationSharedTextureV1) == 64,
+              "PresentationSharedTextureV1 must be 64B");
+static_assert(offsetof(PresentationSharedTextureV1, handle) == 16,
+              "PresentationSharedTextureV1 frozen offset");
+static_assert(offsetof(PresentationSharedTextureV1, frame_id) == 40,
+              "PresentationSharedTextureV1 frozen offset");
 static_assert(offsetof(SceneProjectionStateV1, entity_count) == 32,
               "SceneProjectionStateV1 frozen offset");
 
@@ -1041,14 +1194,19 @@ static_assert(offsetof(SceneProjectionStateV1, entity_count) == 32,
 #define ENGINE_HOST_LOG_SOURCE_BYTES 256
 #define ENGINE_HOST_LOG_MESSAGE_BYTES 2048
 #define ENGINE_HOST_LOG_RECORD_BYTES 2392
+#define ENGINE_HOST_LOG_STACK_BYTES 4096
+#define ENGINE_HOST_LOG_RECORD_V2_BYTES 6520
 #define ENGINE_HOST_LOG_POLL_BATCH 32
 #define ENGINE_HOST_LOG_POLL_BUFFER_BYTES \
     (ENGINE_HOST_LOG_RECORD_BYTES * ENGINE_HOST_LOG_POLL_BATCH)
+#define ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES \
+    (ENGINE_HOST_LOG_RECORD_V2_BYTES * ENGINE_HOST_LOG_POLL_BATCH)
 
 /// `EngineLogRecordV1.flags` 位；其他位 v1 保留，必须为 0。
 #define ENGINE_HOST_LOG_FLAG_CATEGORY_TRUNCATED 0x01u
 #define ENGINE_HOST_LOG_FLAG_SOURCE_TRUNCATED 0x02u
 #define ENGINE_HOST_LOG_FLAG_MESSAGE_TRUNCATED 0x04u
+#define ENGINE_HOST_LOG_FLAG_STACK_TRUNCATED 0x08u
 
 /// 单条 Engine 日志记录（自然对齐，UTF-8）。
 ///
@@ -1068,6 +1226,27 @@ typedef struct EngineLogRecordV1 {
     char     source[ENGINE_HOST_LOG_SOURCE_BYTES];     ///< offset 88
     char     message[ENGINE_HOST_LOG_MESSAGE_BYTES];   ///< offset 344
 } EngineLogRecordV1;         ///< size 2392, alignof 8
+
+/// v1.31 additive log record. The first 2392 bytes are byte-for-byte the V1
+/// record; frame/thread/context and a bounded stack follow at natural alignment.
+typedef struct EngineLogRecordV2 {
+    uint64_t sequence;       ///< offset 0
+    int64_t  timestampUtcUs; ///< offset 8
+    uint8_t  level;          ///< offset 16
+    uint8_t  flags;          ///< offset 17, includes STACK_TRUNCATED
+    uint16_t categoryLength; ///< offset 18
+    uint16_t sourceLength;   ///< offset 20
+    uint16_t messageLength;  ///< offset 22
+    char     category[ENGINE_HOST_LOG_CATEGORY_BYTES]; ///< offset 24
+    char     source[ENGINE_HOST_LOG_SOURCE_BYTES];     ///< offset 88
+    char     message[ENGINE_HOST_LOG_MESSAGE_BYTES];   ///< offset 344
+    uint64_t frameId;        ///< offset 2392
+    uint64_t threadId;       ///< offset 2400
+    uint64_t contextId;      ///< offset 2408
+    uint32_t stackLength;    ///< offset 2416
+    uint32_t reserved;       ///< offset 2420, must be 0
+    char     stack[ENGINE_HOST_LOG_STACK_BYTES];       ///< offset 2424
+} EngineLogRecordV2;         ///< size 6520, alignof 8
 
 /// `EngineHost_PollEngineLogs` 的输出统计（自然对齐）。
 ///
@@ -1100,6 +1279,17 @@ static_assert(offsetof(EngineLogRecordV1, category) == 24, "frozen offset");
 static_assert(offsetof(EngineLogRecordV1, source) == 88, "frozen offset");
 static_assert(offsetof(EngineLogRecordV1, message) == 344, "frozen offset");
 
+static_assert(sizeof(EngineLogRecordV2) == ENGINE_HOST_LOG_RECORD_V2_BYTES,
+              "v1.31: EngineLogRecordV2 must be 6520B");
+static_assert(alignof(EngineLogRecordV2) == 8,
+              "v1.31: EngineLogRecordV2 must use natural 8-byte alignment");
+static_assert(offsetof(EngineLogRecordV2, frameId) == 2392, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecordV2, threadId) == 2400, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecordV2, contextId) == 2408, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecordV2, stackLength) == 2416, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecordV2, reserved) == 2420, "frozen v1.31 offset");
+static_assert(offsetof(EngineLogRecordV2, stack) == 2424, "frozen v1.31 offset");
+
 static_assert(sizeof(EngineLogPollStatsV1) == 40,
               "T-6-B A-10: EngineLogPollStatsV1 must be 40B");
 static_assert(alignof(EngineLogPollStatsV1) == 8, "natural 8-byte alignment");
@@ -1121,6 +1311,30 @@ EDITOR_BRIDGE_API int32_t EngineHost_GetEditorCameraState(
     EngineHostHandle h, EditorCameraState* out);
 EDITOR_BRIDGE_API int32_t EngineHost_SetEditorCameraState(
     EngineHostHandle h, const EditorCameraState* state);
+/// v1.33 additive: per-viewport camera slots (1..4). Slot 1 aliases the live
+/// editor camera (same validation/apply path as Set/GetEditorCameraState);
+/// slots 2..4 store independent snapshots for quad-view/preview work. Returns
+/// -1 for an out-of-range slot, a null state, or an invalid struct_size.
+EDITOR_BRIDGE_API int32_t EngineHost_SetViewportCameraState(
+    EngineHostHandle h, uint32_t viewport_id, const EditorCameraState* state);
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportCameraState(
+    EngineHostHandle h, uint32_t viewport_id, EditorCameraState* out);
+/// v1.34 additive: viewport layout + active pane. `layout` must be
+/// ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE or _QUAD; `active_slot` must be 1..4.
+/// Out-of-range values are rejected (-1) instead of clamped. The layout is
+/// presentation state only: it changes how the next frame renders, never the
+/// scene document. Get writes both outputs and returns 0.
+EDITOR_BRIDGE_API int32_t EngineHost_SetViewportLayout(
+    EngineHostHandle h, int32_t layout, int32_t active_slot);
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportLayout(
+    EngineHostHandle h, int32_t* out_layout, int32_t* out_active_slot);
+/// v1.32 additive: ray-cast the current presentation scene at a framebuffer
+/// pixel. Returns 0 and writes a 64B detail; `valid == 0` means no triangle.
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportPickDetail(
+    EngineHostHandle h, float x, float y, ViewportPickDetailV1* out);
+/// v1.32 additive: nearest vertex/edge/face snap targets for the hit triangle.
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportSnapDetail(
+    EngineHostHandle h, float x, float y, ViewportSnapDetailV1* out);
 EDITOR_BRIDGE_API EngineHostHandle EngineHost_Create(RuntimeResult* result);
 EDITOR_BRIDGE_API int32_t EngineHost_OpenProject(EngineHostHandle h,
                                                   const char* manifestPath,
@@ -1267,6 +1481,18 @@ EDITOR_BRIDGE_API int32_t EngineHost_GetPendingEditProofState(
 ///     不要求工程已打开；
 ///   - host 未创建/已销毁/已 Shutdown 时返回错误，不得访问已释放内存。
 EDITOR_BRIDGE_API int32_t EngineHost_PollEngineLogs(
+    EngineHostHandle h,
+    uint64_t afterSequence,
+    uint8_t* outBuffer,
+    int32_t capacity,
+    EngineLogPollStatsV1* stats,
+    RuntimeResult* result);
+
+/// v1.31 additive drain. `outBuffer` is `EngineLogRecordV2[32]` and must be at
+/// least `ENGINE_HOST_LOG_POLL_BUFFER_V2_BYTES`; stats semantics are identical
+/// to `EngineHost_PollEngineLogs`. The V1 export remains available and copies
+/// the 2392-byte prefix of each record for older managed clients.
+EDITOR_BRIDGE_API int32_t EngineHost_PollEngineLogsV2(
     EngineHostHandle h,
     uint64_t afterSequence,
     uint8_t* outBuffer,

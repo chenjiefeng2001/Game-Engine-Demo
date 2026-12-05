@@ -35,6 +35,8 @@ namespace Content { class MeshAssetResolver; }
 #else
 #define ENGINE_HOST_DEBUG_CONTROL 0
 #endif
+namespace EngineHostBridge { class PresentationSurfaceD3D12; }
+
 namespace editor_bridge {
 
 /// C++-only hover evidence seam; no C ABI exposure.
@@ -95,6 +97,21 @@ public:
     int32_t GetEditorCameraState(EditorCameraState* out) const;
     ENGINE_HOST_P1_TEST_SEAM ViewportResultEnvelope GetLastViewportResult() const;
     int32_t SetEditorCameraState(const EditorCameraState& state);
+    /// v1.33 additive multi-viewport camera slots. Slot 1 aliases the live
+    /// editor camera; slots 2..4 are independent snapshots.
+    int32_t GetViewportCameraState(uint32_t viewportId,
+                                   EditorCameraState* out) const;
+    int32_t SetViewportCameraState(uint32_t viewportId,
+                                   const EditorCameraState& state);
+    /// v1.34 additive quad-view layout. Layout 0 renders one full-frame camera;
+    /// layout 1 composites the four slots into a 2x2 grid. The active slot gets
+    /// live navigation input.
+    int32_t SetViewportLayout(int32_t layout, int32_t activeSlot);
+    int32_t GetViewportLayout(int32_t* outLayout, int32_t* outActiveSlot) const;
+    int32_t GetViewportPickDetail(float x, float y,
+                                  ViewportPickDetailV1* out);
+    int32_t GetViewportSnapDetail(float x, float y,
+                                  ViewportSnapDetailV1* out);
     int32_t GetGraphicsState(int32_t* ready, int32_t* current);
     int32_t GetGraphicsCounters(uint64_t* makeCurrent,
                                 uint64_t* uncurrent);
@@ -148,6 +165,11 @@ public:
                            int32_t capacity,
                            EngineLogPollStatsV1* stats,
                            RuntimeResult* result);
+    int32_t PollEngineLogsV2(uint64_t afterSequence,
+                             uint8_t* outBuffer,
+                             int32_t capacity,
+                             EngineLogPollStatsV1* stats,
+                             RuntimeResult* result);
     bool IsOwnerThread() const;
     bool IsCreationThread() const;
     int32_t RecordFailure(RuntimeResult* result,
@@ -168,6 +190,13 @@ public:
     ENGINE_HOST_P1_TEST_SEAM uint32_t ReleasedPresentationSurfaceCount() const;
     ENGINE_HOST_P1_TEST_SEAM bool LastPickCpuCandidateForTest() const;
     ENGINE_HOST_P1_TEST_SEAM uint32_t LastPick3DObjectCountForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM void ViewportLayoutForTest(int32_t* layout,
+                                                        int32_t* activeSlot) const;
+    /// v1.34: pane rectangle in canonical top-left pixels; 0 when the layout is
+    /// single (the whole frame is pane 1).
+    ENGINE_HOST_P1_TEST_SEAM void ViewportPaneRectForTest(
+        int32_t slot, int32_t* x, int32_t* y, int32_t* width,
+        int32_t* height) const;
     ENGINE_HOST_P1_TEST_SEAM Engine::Rendering::GraphRetirementTicket
         RenderGraphRetirementTicketForTest() const;
     ENGINE_HOST_P1_TEST_SEAM uint32_t ActiveSurfaceLeaseCountForTest() const;
@@ -235,6 +264,7 @@ public:
 
     /// G5: observation/injection seams for production pixel proof.
     ENGINE_HOST_P1_TEST_SEAM bool LastProductionUsedRenderGraphForTesting() const;
+    ENGINE_HOST_P1_TEST_SEAM uint32_t ProductionOverlayMaskForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM void SetMeshGpuUploadFailureStageForTesting(
         int32_t stage);
     ENGINE_HOST_P1_TEST_SEAM bool QueryRuntimeMeshErrorForTesting(
@@ -273,6 +303,12 @@ private:
         float ry0 = 0.0f;
         float rx1 = 0.0f;
         float ry1 = 0.0f;
+        /// v1.33 selection mask: 0 box, 2 circle, 3 polygon.
+        int32_t maskKind = 0;
+        float circleX = 0.0f;
+        float circleY = 0.0f;
+        float circleRadius = 0.0f;
+        std::vector<float> polygon;
         std::string diagnostic;
         /// EC-ALIGN projection payload (UTF-8 JSON), consumed on runtime thread.
         std::string text;
@@ -295,6 +331,14 @@ private:
         float ry0 = 0.0f;
         float rx1 = 0.0f;
         float ry1 = 0.0f;
+        /// v1.33: 0 = box (arg0=1), 2 = circle, 3 = polygon. The bbox above
+        /// bounds the depth-tested readback for every shape.
+        int32_t maskKind = 0;
+        float circleX = 0.0f;
+        float circleY = 0.0f;
+        float circleRadius = 0.0f;
+        /// Closed outline in canonical pixels, flattened as x0,y0,x1,y1,...
+        std::vector<float> polygon;
         uint64_t requestId = 0;
         uint64_t frameId = 0;
         uint64_t requestSequence = 0;
@@ -334,6 +378,15 @@ private:
     bool TeardownGraphics() noexcept;
     int32_t InitializeRuntimeResources(RuntimeResult* result);
     bool TeardownRuntimeResources() noexcept;
+    int32_t ConfigurePresentationSurface(int32_t backend, uint64_t hwnd,
+                                         uint32_t width, uint32_t height,
+                                         RuntimeResult* result);
+    int32_t FetchPresentationSurfaceState(uint8_t* out, int32_t capacity,
+                                          RuntimeResult* result);
+    int32_t FetchPresentationSharedTexture(uint8_t* out, int32_t capacity,
+                                           RuntimeResult* result);
+    void PresentD3D12Frame() noexcept;
+    void TeardownPresentationSurface() noexcept;
     void UpdateGlobalProofState() noexcept;
     void PublishSessionProofState() noexcept;
     bool EnsureRuntimeSession();
@@ -462,18 +515,26 @@ private:
                                float ry0,
                                float rx1,
                                float ry1,
-                               RuntimeResult* result);
+                               RuntimeResult* result,
+                               int32_t maskKind = 0,
+                               float circleX = 0.0f,
+                               float circleY = 0.0f,
+                               float circleRadius = 0.0f,
+                               std::vector<float> polygon = {});
     int32_t EnqueueProjectionEdit(const std::string& projectionJson,
                                   RuntimeResult* result);
     /// HRC-3 D3���ύ pick ����capacity = 1������ outstanding��δȡ�ߣ�ʱ����
     /// `PICK_BUSY`����**�����ѡ����滻** outstanding request��
     int32_t EnqueuePickRequest(float x, float y, RuntimeResult* result);
-    int32_t EnqueueRegionPickRequest(const float* rect, RuntimeResult* result);
+    int32_t EnqueueRegionPickRequest(const float* rect, int32_t maskKind,
+                                     const char* polygonText,
+                                     RuntimeResult* result);
     bool RejectPickIfBusy(RuntimeResult* result);
     /// Slice E：登记 viewport 尺寸请求（只登记，不做任何 GL 调用）。
     /// 校验失败时写入结构化拒绝并返回 -1；成功返回 0 且 `status = SUCCESS`。
     int32_t EnqueueViewportResize(const float* widthHeight, RuntimeResult* result, bool forceRecreate = false);
     int32_t EnqueueCameraInput(const float* values, int32_t payloadVersion,
+                               int32_t gizmoFlags,
                                const char* selectionSceneIdsText,
                                RuntimeResult* result);
     /// Slice E：在 `PumpOneFrame` 的 current-context 窗口内应用最新尺寸。
@@ -516,6 +577,8 @@ private:
     std::atomic<int32_t> m_State;
     std::atomic<uint64_t> m_Generation;
     uint64_t m_OperationId;
+    std::atomic<int32_t> m_ViewportLayout{ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE};
+    std::atomic<int32_t> m_ActiveViewportSlot{1};
     std::atomic<uint64_t> m_FrameId;
     /// HRC-3 P2：最近一次**成功**交出 presentation frame 的 frame_id。
     /// 用于"没有新帧"的判定；0 表示尚未交出过一帧。
@@ -569,6 +632,15 @@ private:
     void* m_EventUserData;
     std::thread::id m_CreationThreadId;
     std::unique_ptr<Engine::OpenGLGraphicsFactory> m_GraphicsFactory;
+
+    // v1.30 additive D3D12 presentation sink (parallel to the GL readback path).
+    std::unique_ptr<EngineHostBridge::PresentationSurfaceD3D12> m_PresentationSurface;
+    uint64_t m_PresentHwnd{0};
+    uint32_t m_PresentWidth{0};
+    uint32_t m_PresentHeight{0};
+    uint32_t m_PresentSurfaceGeneration{0};
+    uint32_t m_PresentStatus{0};   // 0 ok, 1 unsupported, 2 device lost
+    std::atomic<uint64_t> m_PresentCount{0};
     std::unique_ptr<Engine::Application> m_Application;
     std::unique_ptr<Engine::OpenGLContext> m_RenderContext;
     std::unique_ptr<Engine::OpenGLFramebuffer> m_OffscreenFbo;
@@ -642,6 +714,18 @@ private:
     // P4-B C4: production camera external input (managed -> native)
     Engine::EditorCameraInput m_ProductionCameraInput{};
     bool m_ProductionCameraInputPending = false;
+    /// Op-31 arg1 extension: bit0 local gizmo axes, bits1..2 tool (0..3),
+    /// bit3 extension marker, bit4 View orientation, bit5 primary pivot,
+    /// bit6 3D-cursor pivot.
+    // Matches Application's own default: valid bit + Move tool. Frames pumped
+    // without an op-31 gizmo update (native tests, headless seams) must keep the
+    // move gizmo instead of being forced into the Select tool by a zero push.
+    int32_t m_ProductionGizmoFlags = 0x8 | (1 << 1);
+    /// Optional 3D-cursor pivot sent in the op-31 strArg `;c=x,y,z` suffix.
+    Engine::Vec3 m_ProductionCursorPosition{};
+    /// Optional explicit Gimbal basis sent in the op-31 strArg `;g=` suffix.
+    Engine::Vec3 m_ProductionGizmoBasis[3]{};
+    bool m_ProductionGizmoBasisValid = false;
     ViewportHoverState m_HoverState;
     std::vector<uint64_t> m_SelectionSceneIds;
     std::vector<uint32_t> m_SelectionObjectIds;
@@ -649,8 +733,37 @@ private:
     mutable EditorCameraState m_LastCameraState{};
     EditorCameraState m_PendingCameraState{};
     bool m_CameraStatePending = false;
+    /// v1.33: slot 0 is unused; slots 1..4 mirror viewport ids 1..4. Slot 1 is
+    /// backed by the live camera and never read from this array.
+    EditorCameraState m_ViewportCameraSlots[ENGINE_HOST_VIEWPORT_SLOT_COUNT]{};
+    bool m_ViewportCameraSlotSet[ENGINE_HOST_VIEWPORT_SLOT_COUNT]{};
+    /// v1.34: slot camera objects for panes 2..4. Slot 1 stays the application's
+    /// live editor camera so existing single-view behavior is identity-preserving.
+    /// `m_SlotCameraDirty` means the stored snapshot must be applied before the
+    /// next render; it is cleared once applied and never set by live navigation,
+    /// so orbiting a pane is not overwritten by its own snapshot.
+    std::unique_ptr<Engine::EditorCamera>
+        m_ViewportSlotCameras[ENGINE_HOST_VIEWPORT_SLOT_COUNT];
+    bool m_ViewportSlotCameraDirty[ENGINE_HOST_VIEWPORT_SLOT_COUNT]{};
     void ApplyPendingEditorCameraState();
     void RefreshEditorCameraSnapshot();
+    /// Creates/updates a slot camera and applies its stored snapshot when dirty.
+    /// Returns nullptr for slot 1 (the application live camera).
+    Engine::EditorCamera* ResolveSlotCamera(int32_t slot);
+    /// Writes back the live slot camera state so GetViewportCameraState is not
+    /// stale after input-driven navigation.
+    void RefreshSlotCameraStates();
+    /// 2x2 pane rectangle in canonical top-left pixels. Single layout maps every
+    /// slot to the full frame.
+    static void PaneRect(int32_t slot, int32_t layout, int32_t width,
+                         int32_t height, int32_t* x, int32_t* y,
+                         int32_t* outWidth, int32_t* outHeight);
+    static int32_t PaneAtPoint(float x, float y, int32_t width, int32_t height);
+    /// v1.34: builds the CPU pick ray for a framebuffer point. In quad layout
+    /// the ray uses the camera and NDC box of the pane under the point, so
+    /// detail/snap queries agree with the per-pane Object-ID pass.
+    bool BuildViewportPickRay(float x, float y, Engine::Vec3* origin,
+                              Engine::Vec3* direction) const;
     // UI-EC EC-05 (ABI v1.26): presentation state is value-only. Dispatch records
     // the request; the runtime thread applies it at frame start, where the GL
     // context and the production camera actually exist. "unset" sentinels keep
