@@ -1,11 +1,17 @@
 #version 460 core
 
-#define MAX_SELECTION_IDS 64
+// Selection IDs live in an SSBO so the number of outlined objects is no
+// longer capped by a uniform-array limit. The CPU uploads them in ascending
+// order, which turns membership into an O(log N) binary search per fragment
+// instead of a per-id linear scan over every texel.
+layout(std430, binding = 0) buffer SelectionIds
+{
+    uint u_SelectedIds[];
+};
 
 uniform highp isampler2D u_PickIds;
 uniform int u_HoverId;
 uniform int u_SelectedCount;
-uniform int u_SelectedIds[MAX_SELECTION_IDS];
 uniform vec4 u_HoverFill;
 uniform vec4 u_HoverOutline;
 uniform vec4 u_SelectedFill;
@@ -14,36 +20,55 @@ uniform ivec2 u_TextureSize;
 
 out vec4 FragColor;
 
-bool IsTarget(ivec2 pixel, int id)
+int PickId(ivec2 pixel)
 {
-    if (id <= 0 || pixel.x < 0 || pixel.y < 0 ||
+    if (pixel.x < 0 || pixel.y < 0 ||
         pixel.x >= u_TextureSize.x || pixel.y >= u_TextureSize.y)
+        return 0;
+    return texelFetch(u_PickIds, pixel, 0).r;
+}
+
+bool IsSelectedId(int id)
+{
+    if (id <= 0 || u_SelectedCount <= 0)
         return false;
-    return texelFetch(u_PickIds, pixel, 0).r == id;
-}
-
-bool IsHover(ivec2 pixel) { return IsTarget(pixel, u_HoverId); }
-
-bool IsSelected(ivec2 pixel)
-{
-    for (int i = 0; i < MAX_SELECTION_IDS && i < u_SelectedCount; ++i)
-        if (IsTarget(pixel, u_SelectedIds[i])) return true;
+    const uint value = uint(id);
+    int low = 0;
+    int high = u_SelectedCount - 1;
+    while (low <= high)
+    {
+        const int mid = low + (high - low) / 2;
+        const uint candidate = u_SelectedIds[mid];
+        if (candidate == value) return true;
+        if (candidate < value) low = mid + 1;
+        else high = mid - 1;
+    }
     return false;
 }
 
-bool HasNeighbour(ivec2 pixel, bool selected)
+bool IsSelected(ivec2 pixel) { return IsSelectedId(PickId(pixel)); }
+
+bool IsHover(ivec2 pixel)
 {
-    for (int i = 0; i < MAX_SELECTION_IDS && i < u_SelectedCount; ++i)
-        if (IsTarget(pixel + ivec2(1, 0), u_SelectedIds[i]) ||
-            IsTarget(pixel + ivec2(-1, 0), u_SelectedIds[i]) ||
-            IsTarget(pixel + ivec2(0, 1), u_SelectedIds[i]) ||
-            IsTarget(pixel + ivec2(0, -1), u_SelectedIds[i]))
-            return true;
-    if (!selected && u_HoverId > 0 &&
-        (IsHover(pixel + ivec2(1, 0)) || IsHover(pixel + ivec2(-1, 0)) ||
-         IsHover(pixel + ivec2(0, 1)) || IsHover(pixel + ivec2(0, -1))))
-        return true;
-    return false;
+    const int id = PickId(pixel);
+    return id > 0 && id == u_HoverId;
+}
+
+bool HasSelectedNeighbour(ivec2 pixel)
+{
+    return IsSelected(pixel + ivec2(1, 0)) ||
+           IsSelected(pixel + ivec2(-1, 0)) ||
+           IsSelected(pixel + ivec2(0, 1)) ||
+           IsSelected(pixel + ivec2(0, -1));
+}
+
+bool HasHoverNeighbour(ivec2 pixel)
+{
+    return u_HoverId > 0 &&
+           (IsHover(pixel + ivec2(1, 0)) ||
+            IsHover(pixel + ivec2(-1, 0)) ||
+            IsHover(pixel + ivec2(0, 1)) ||
+            IsHover(pixel + ivec2(0, -1)));
 }
 
 void main()
@@ -53,7 +78,7 @@ void main()
     bool hovered = !selected && IsHover(pixel);
     bool edge = false;
     if (!selected && !hovered)
-        edge = HasNeighbour(pixel, false);
+        edge = HasSelectedNeighbour(pixel) || HasHoverNeighbour(pixel);
 
     if (selected) {
         FragColor = edge ? u_SelectedOutline : u_SelectedFill;

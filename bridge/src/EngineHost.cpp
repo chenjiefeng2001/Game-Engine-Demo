@@ -91,6 +91,11 @@ constexpr auto kRuntimeShutdownTimeout = std::chrono::seconds(5);
 // 不发布帧、不 pick），等待新的 SET_VIEWPORT_SIZE 请求或 project 重开。
 constexpr int32_t kMaxViewportResizeRetries = 8;
 
+// The outline selection set is uploaded as a sorted SSBO, so the old 64-id
+// uniform-array limit no longer applies. Retain a generous sanity bound so a
+// malformed payload cannot allocate unbounded memory.
+constexpr int32_t kMaxSelectionSceneIds = 4096;
+
 bool ParseU64(const char* text, uint64_t* out) {
     if (!text || !*text || !out) return false;
     try {
@@ -5382,7 +5387,7 @@ int32_t EngineHost::EnqueueCameraInput(const float* values, int32_t payloadVersi
             return reject("selection count must be finite");
         const int32_t count = static_cast<int32_t>(values[22]);
         // Exact ids use strArg; the float slots only carry the legacy 16.
-        if (count < 0 || count > 64 ||
+        if (count < 0 || count > kMaxSelectionSceneIds ||
             (selectionSceneIdsText == nullptr && count > 16))
             return reject("selection count is out of range");
         selectionSceneIds.reserve(static_cast<size_t>(count));
