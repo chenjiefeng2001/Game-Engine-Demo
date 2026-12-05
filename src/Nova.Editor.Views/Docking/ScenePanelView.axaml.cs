@@ -851,8 +851,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         SceneNode node, double paneX, double paneY,
         double paneWidth, double paneHeight)
     {
-        if (!SelectionBounds.TryComputeNode(node, out var min, out var max))
+        if (_viewModel is null ||
+            !_viewModel.TryComputeNodeBounds(node, out var min, out var max))
+        {
             return false;
+        }
         var screenMin = new Vector2(float.MaxValue, float.MaxValue);
         var screenMax = new Vector2(float.MinValue, float.MinValue);
         foreach (var corner in SelectionBounds.Corners(min, max))
@@ -1227,8 +1230,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             (float)((position.X - paneX) * scale),
             (float)((position.Y - paneY) * scale));
         var primaryPivot = TransformGizmoMath.WorldTransform(primary).Position;
-        var boundsPivot = SelectionBounds.TryCompute(nodes, out var boundsMin,
-                out var boundsMax)
+        var boundsPivot = _viewModel.TryComputeSelectionBounds(
+                nodes, out var boundsMin, out var boundsMax)
             ? SelectionBounds.Center(boundsMin, boundsMax)
             : primaryPivot;
         var pivot = SceneViewportGizmoPolicy.ResolvePivot(
