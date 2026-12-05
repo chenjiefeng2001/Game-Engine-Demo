@@ -697,6 +697,39 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Focus_selected_in_quad_view_frames_the_active_pane_camera()
+    {
+        using var fixture = new Fixture(quadLayout: true);
+        fixture.Source.TrySetCameraSnapshot(new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            0f, 0f, 0f, 0f, 0f, 10f, 60f, 5f, 0.1f, 1000f));
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 5f, 0f, 0f, 10f);
+        fixture.Scene.QuadView = true;
+        fixture.Scene.ActiveViewportSlot = 2;
+
+        var player = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        fixture.Workspace.Selection.Select(player.Id);
+
+        var liveWrites = fixture.Source.SetCameraCalls;
+        Assert.IsTrue(fixture.Scene.FocusSelected());
+        Assert.IsTrue(fixture.Source.SlotCameras.TryGetValue(2, out var slot2),
+            "focus must have written slot 2");
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.x")),
+            slot2.FocusX, 1e-4f);
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.y")),
+            slot2.FocusY, 1e-4f);
+        Assert.AreEqual(
+            (float)Convert.ToDouble(player.GetProperty("position.z")),
+            slot2.FocusZ, 1e-4f);
+        Assert.AreEqual(liveWrites, fixture.Source.SetCameraCalls,
+            "quad focus frames the active pane, not the live camera");
+    }
+
+    [TestMethod]
     public void Selection_payload_keeps_the_primary_entity_first()
     {
         using var fixture = new Fixture();
