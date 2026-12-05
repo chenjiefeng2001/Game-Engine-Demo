@@ -59,7 +59,8 @@ public sealed class T6BLoggingAbiTests
     public void T6BIncrementIsAdditiveOnly()
     {
         // T-6-B：v1.8 -> v1.9；EV_COUNT 与 RuntimeResult 不变。
-        Assert.AreEqual((1 << 16) | 28, EditorBridgeApi.EngineHostExpectedVersion);
+        Assert.AreEqual((1 << 16) | 32, EditorBridgeApi.EngineHostExpectedVersion);
+        Assert.AreEqual(92, EditorBridgeApi.EngineHostOpCount);
         Assert.AreEqual(14, EditorBridgeApi.EvCount);
         Assert.AreEqual(76, Marshal.SizeOf<EditorBridgeApi.RuntimeResult>());
         Assert.AreEqual(0x01, EditorBridgeApi.EngineLogFlagCategoryTruncated);
