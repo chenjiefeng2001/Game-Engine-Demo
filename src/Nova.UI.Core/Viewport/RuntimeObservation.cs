@@ -20,3 +20,19 @@ public readonly record struct NativeTransportSnapshot(
     uint PauseCount,
     uint StepCount,
     uint Generation);
+
+/// <summary>
+/// v1.33: GPU shared-texture capability probe. <see cref="Available"/> false
+/// with <see cref="Status"/> 1 means the native path has no interop producer,
+/// and the managed presenter must keep consuming RGBA readback frames.
+/// </summary>
+public readonly record struct PresentationSharedTextureSnapshot(
+    uint Backend,
+    bool Available,
+    ulong Handle,
+    uint Width,
+    uint Height,
+    uint Format,
+    uint Generation,
+    ulong FrameId,
+    uint Status);

@@ -44,6 +44,8 @@ public interface ISceneViewportCapabilities
     bool SupportsSceneSelectionMapping { get; }
     bool SupportsSceneSave { get; }
     bool SupportsAsyncReadback { get; }
+    /// <summary>v1.34: single/quad presentation layout over four camera slots.</summary>
+    bool SupportsViewportLayout { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -65,7 +67,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsSceneSelectionMapping = false,
     bool SupportsTransport = false,
     bool SupportsSceneSave = false,
-    bool SupportsAsyncReadback = false) : ISceneViewportCapabilities
+    bool SupportsAsyncReadback = false,
+    bool SupportsViewportLayout = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -87,11 +90,13 @@ public sealed record SceneViewportCapabilities(
         SupportsSceneSelectionMapping: false,
         SupportsTransport: false,
         SupportsSceneSave: false,
-        SupportsAsyncReadback: false);
+        SupportsAsyncReadback: false,
+        SupportsViewportLayout: false);
 
     /// <summary>
-    /// Frozen mapping for the EngineHost path (ABI v1.27 / 86 ops). Kept as a
-    /// constant so the UI contract cannot drift when a store or a test flips.
+    /// Frozen mapping for the EngineHost path (ABI v1.28 / 88 ops; v1.31 adds
+    /// log v2 only). Kept as a constant so the UI contract cannot drift when a
+    /// store or a test flips.
     /// </summary>
     public static SceneViewportCapabilities EngineHost { get; } = new(
         BackendName: "engine-host",
@@ -126,11 +131,42 @@ public sealed record SceneViewportCapabilities(
         SupportsAsyncReadback: true);
 
     /// <summary>
-    /// Picks the frozen EngineHost profile only for a transport that reports the
-    /// v1.28 op count; anything older falls back to the offline profile.
+    /// v1.34 profile: same frozen EngineHost surface plus quad-view layout
+    /// exports. Kept separate so a v1.33 host never advertises a control whose
+    /// exports it does not have.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostQuad { get; } = new(
+        BackendName: "engine-host",
+        SupportsFrames: true,
+        SupportsResize: true,
+        SupportsCameraInput: true,
+        SupportsCameraState: true,
+        SupportsPick: true,
+        SupportsRegionPick: true,
+        SupportsGrid: true,
+        SupportsOverlays: true,
+        SupportsHudDirty: false,
+        SupportsGizmoState: true,
+        SupportsRenderModes: true,
+        SupportsPictureInPicture: true,
+        SupportsDrawCallStats: true,
+        SupportsFlySpeed: true,
+        SupportsSceneSelectionMapping: true,
+        SupportsTransport: true,
+        SupportsSceneSave: true,
+        SupportsAsyncReadback: true,
+        SupportsViewportLayout: true);
+
+    /// <summary>
+    /// Picks the frozen EngineHost profile for transports that report the
+    /// current or a supported older op count; anything older falls back to the
+    /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 29) && opCount >= 90 ? EngineHost
+        => abiVersion >= ((1 << 16) | 34) && opCount >= 93 ? EngineHostQuad
+         : abiVersion >= ((1 << 16) | 31) && opCount >= 92 ? EngineHost
+         : abiVersion >= ((1 << 16) | 30) && opCount >= 92 ? EngineHost
+         : abiVersion >= ((1 << 16) | 29) && opCount >= 90 ? EngineHost
          : abiVersion >= ((1 << 16) | 28) && opCount >= 88 ? EngineHost
          : Offline;
 

@@ -155,8 +155,10 @@ public sealed class TextCatalogCoverageTests
         foreach (var directory in new[]
                  {
                      Path.Combine(root, "src", "Nova.Editor.Views"),
+                     Path.Combine(root, "src", "Nova.Editor.App"),
                      Path.Combine(root, "src", "Nova.UI.Avalonia"),
                      Path.Combine(root, "src", "Nova.Editor.Services"),
+                     Path.Combine(root, "src", "Nova.UI.Controls"),
                  })
         {
             if (!Directory.Exists(directory))

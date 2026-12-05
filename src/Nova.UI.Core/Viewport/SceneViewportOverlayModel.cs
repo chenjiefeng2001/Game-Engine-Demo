@@ -12,6 +12,82 @@ public enum SceneViewportSpace
 {
     World,
     Local,
+    View,
+    Gimbal,
+    Normal,
+}
+
+/// <summary>Explicit gizmo basis (Gimbal orientation).</summary>
+public readonly record struct GizmoBasis(
+    System.Numerics.Vector3 X, System.Numerics.Vector3 Y,
+    System.Numerics.Vector3 Z)
+{
+    public static GizmoBasis Identity { get; } = new(
+        System.Numerics.Vector3.UnitX,
+        System.Numerics.Vector3.UnitY,
+        System.Numerics.Vector3.UnitZ);
+}
+
+/// <summary>Gizmo pivot origin (Blender-style Median / Active / Individual / Cursor).</summary>
+public enum SceneViewportPivotMode
+{
+    Median,
+    Active,
+    Individual,
+    Cursor,
+}
+
+/// <summary>Marquee gesture used by box/lasso/circle selection.</summary>
+public enum SceneViewportSelectionShape
+{
+    /// <summary>Axis-aligned rectangle (native region pick).</summary>
+    Box,
+
+    /// <summary>Freehand polygon; candidates are filtered by projected position.</summary>
+    Lasso,
+
+    /// <summary>Circle around the press point; candidates are filtered by projection.</summary>
+    Circle,
+}
+
+/// <summary>Infinite grid plane orientation.</summary>
+public enum SceneViewportGridPlane
+{
+    XZ,
+    XY,
+    YZ,
+}
+
+/// <summary>
+/// Which normal drives the Normal transform orientation: the hit triangle
+/// (face) normal or the nearest mesh vertex normal from the snap detail.
+/// </summary>
+public enum SceneViewportNormalSource
+{
+    /// <summary>Use the hit triangle's face normal (legacy behavior).</summary>
+    Face,
+
+    /// <summary>Use the nearest vertex normal from the snap detail.</summary>
+    Vertex,
+}
+
+/// <summary>How a snapped translation resolves against the world grid.</summary>
+public enum SceneViewportSnapMode
+{
+    /// <summary>Snap the resulting position to world-grid multiples.</summary>
+    Absolute,
+
+    /// <summary>Snap the drag delta to step multiples.</summary>
+    Incremental,
+
+    /// <summary>Project the moved pivot onto the picked surface plane.</summary>
+    Surface,
+
+    /// <summary>Snap the moved pivot to the nearest picked mesh vertex.</summary>
+    Vertex,
+
+    /// <summary>Snap the moved pivot to the nearest picked mesh edge.</summary>
+    Edge,
 }
 
 /// <summary>Secondary actions that can move into the overflow menu.</summary>

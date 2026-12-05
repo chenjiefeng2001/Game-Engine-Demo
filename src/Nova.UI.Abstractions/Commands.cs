@@ -58,11 +58,14 @@ public sealed class UndoableCommandEventArgs : EventArgs
     public IUndoableCommand Command { get; }
 }
 
-public readonly record struct CommandResult(bool Success, string? Message = null)
+public readonly record struct CommandResult(
+    bool Success, string? Message = null, string? Code = null)
 {
     public static CommandResult Ok(string? message = null) => new(true, message);
 
     public static CommandResult Fail(string message) => new(false, message);
+    public static CommandResult Failure(string code, string? message = null)
+        => new(false, message ?? code, code);
 }
 
 /// <summary>
@@ -74,7 +77,9 @@ public sealed record CommandDescriptor(
     string Label,
     Func<bool> CanExecute,
     Action Execute,
-    string? Gesture = null);
+    string? Gesture = null,
+    string? Description = null,
+    string? Category = null);
 
 public sealed class CommandRoutedEventArgs : EventArgs
 {
@@ -123,4 +128,13 @@ public static class NovaCommandIds
     /// history, log size) to the console. A pull action: no cost unless invoked.
     /// </summary>
     public static readonly UiId ShowDiagnostics = new("view.diagnostics");
+    public static readonly UiId OpenMainScene = new("scene.open-main");
+    public static readonly UiId OpenArenaScene = new("scene.open-arena");
+    public static readonly UiId CloseProject = new("project.close");
+    public static readonly UiId Play = new("transport.play");
+    public static readonly UiId Pause = new("transport.pause");
+    public static readonly UiId Step = new("transport.step");
+    public static readonly UiId Stop = new("transport.stop");
+    public static readonly UiId ToggleGameView = new("view.toggle-game");
+    public static readonly UiId AddComponent = new("component.add");
 }

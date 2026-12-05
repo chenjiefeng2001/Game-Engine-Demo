@@ -125,14 +125,22 @@ public sealed record CapabilityBackend(
 public sealed class EditorCapabilityRegistry
 {
     private readonly Func<ISceneViewportCapabilities?> _viewport;
-    private readonly CapabilityBackend _backend;
+    private readonly Func<CapabilityBackend> _backend;
 
     public EditorCapabilityRegistry(
         Func<ISceneViewportCapabilities?>? viewport = null,
         CapabilityBackend? backend = null)
     {
         _viewport = viewport ?? (() => null);
-        _backend = backend ?? CapabilityBackend.Current;
+        _backend = () => backend ?? CapabilityBackend.Current;
+    }
+
+    public EditorCapabilityRegistry(
+        Func<ISceneViewportCapabilities?>? viewport,
+        Func<CapabilityBackend> backend)
+    {
+        _viewport = viewport ?? (() => null);
+        _backend = backend ?? (() => CapabilityBackend.Current);
     }
 
     public IReadOnlyList<EditorCapability> All => Build();
@@ -146,6 +154,7 @@ public sealed class EditorCapabilityRegistry
     private IReadOnlyList<EditorCapability> Build()
     {
         var viewport = _viewport() ?? SceneViewportCapabilities.Offline;
+        var backend = _backend();
         var backendName = viewport.BackendName;
         var list = new List<EditorCapability>(48);
 
@@ -163,14 +172,14 @@ public sealed class EditorCapabilityRegistry
             list,
             EditorFeatureIds.AddComponent,
             "Add Component",
-            _backend.ComponentEditing,
+            backend.ComponentEditing,
             backendName,
             "the native scene bridge has no component create transaction");
         AddBackend(
             list,
             EditorFeatureIds.RemoveComponent,
             "Remove Component",
-            _backend.ComponentEditing,
+            backend.ComponentEditing,
             backendName,
             "the native scene bridge has no component remove transaction");
 
@@ -257,28 +266,28 @@ public sealed class EditorCapabilityRegistry
             list,
             EditorFeatureIds.TransportPlay,
             "Play",
-            _backend.Transport || viewport.SupportsTransport,
+            backend.Transport || viewport.SupportsTransport,
             backendName,
             "no transport backend is attached");
         AddViewport(
             list,
             EditorFeatureIds.TransportPause,
             "Pause",
-            _backend.Transport || viewport.SupportsTransport,
+            backend.Transport || viewport.SupportsTransport,
             backendName,
             "no transport backend is attached");
         AddViewport(
             list,
             EditorFeatureIds.TransportStep,
             "Step",
-            _backend.Transport || viewport.SupportsTransport,
+            backend.Transport || viewport.SupportsTransport,
             backendName,
             "no transport backend is attached");
         AddBackend(
             list,
             EditorFeatureIds.GameView,
             "Game View",
-            _backend.GameView,
+            backend.GameView,
             backendName,
             "no runtime camera surface / transport backend");
 
@@ -286,55 +295,55 @@ public sealed class EditorCapabilityRegistry
             list,
             EditorFeatureIds.AssetImport,
             "Asset import",
-            _backend.AssetImport,
+            backend.AssetImport,
             backendName,
             "the asset import pipeline is not attached");
         AddBackend(
             list,
             EditorFeatureIds.AssetPreview,
             "Asset preview",
-            _backend.AssetPreview,
+            backend.AssetPreview,
             backendName,
             "no preview provider is registered");
         AddBackend(
             list,
             EditorFeatureIds.AssetDragDrop,
             "Asset drag and drop",
-            _backend.AssetDragDrop,
+            backend.AssetDragDrop,
             backendName,
             "no drop-target backend is registered");
         AddBackend(
             list,
             EditorFeatureIds.Prefab,
             "Prefab / instantiation",
-            _backend.Prefab,
+            backend.Prefab,
             backendName,
             "no prefab editor backend is registered");
         AddBackend(
             list,
             EditorFeatureIds.ProjectSettings,
             "Project settings",
-            _backend.ProjectBuild,
+            backend.ProjectBuild,
             backendName,
             "project/player settings are not persisted yet");
         AddBackend(
             list,
             EditorFeatureIds.Build,
             "Build",
-            _backend.ProjectBuild,
+            backend.ProjectBuild,
             backendName,
             "no build pipeline is registered");
 
-        AddModule(list, EditorFeatureIds.Animation, "Animation", _backend.Animation, backendName);
-        AddModule(list, EditorFeatureIds.Audio, "Audio", _backend.Audio, backendName);
-        AddModule(list, EditorFeatureIds.Particles, "Particles", _backend.Particles, backendName);
-        AddModule(list, EditorFeatureIds.UiCanvas, "UI / Canvas", _backend.UiCanvas, backendName);
-        AddModule(list, EditorFeatureIds.TileMap, "TileMap", _backend.TileMap, backendName);
-        AddModule(list, EditorFeatureIds.Terrain, "Terrain", _backend.Terrain, backendName);
-        AddModule(list, EditorFeatureIds.Navigation, "Navigation", _backend.Navigation, backendName);
-        AddModule(list, EditorFeatureIds.Profiler, "Profiler", _backend.Profiler, backendName);
-        AddModule(list, EditorFeatureIds.VersionControl, "Version control", _backend.VersionControl, backendName);
-        AddModule(list, EditorFeatureIds.Plugins, "Plugins", _backend.Plugins, backendName);
+        AddModule(list, EditorFeatureIds.Animation, "Animation", backend.Animation, backendName);
+        AddModule(list, EditorFeatureIds.Audio, "Audio", backend.Audio, backendName);
+        AddModule(list, EditorFeatureIds.Particles, "Particles", backend.Particles, backendName);
+        AddModule(list, EditorFeatureIds.UiCanvas, "UI / Canvas", backend.UiCanvas, backendName);
+        AddModule(list, EditorFeatureIds.TileMap, "TileMap", backend.TileMap, backendName);
+        AddModule(list, EditorFeatureIds.Terrain, "Terrain", backend.Terrain, backendName);
+        AddModule(list, EditorFeatureIds.Navigation, "Navigation", backend.Navigation, backendName);
+        AddModule(list, EditorFeatureIds.Profiler, "Profiler", backend.Profiler, backendName);
+        AddModule(list, EditorFeatureIds.VersionControl, "Version control", backend.VersionControl, backendName);
+        AddModule(list, EditorFeatureIds.Plugins, "Plugins", backend.Plugins, backendName);
 
         return list;
 

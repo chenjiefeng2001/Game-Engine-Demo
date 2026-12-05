@@ -3,8 +3,9 @@ using System.Buffers.Binary;
 namespace Nova.UI.Core.Viewport;
 
 /// <summary>
-/// One decoded presentation frame. The RGBA buffer is reused by the transport
-/// where possible; consumers must not retain it beyond the current present.
+/// One decoded presentation frame in Avalonia top-left row order. The RGBA
+/// buffer is reused by the transport where possible; consumers must not retain
+/// it beyond the current present.
 /// </summary>
 public sealed class ViewportFrame
 {
@@ -34,10 +35,15 @@ public sealed class ViewportFrame
 public static class ViewportFrameCodec
 {
     public const int HeaderBytes = 16;
-    public const int MaxWidth = 1920;
-    public const int MaxHeight = 1080;
+    public const int MaxWidth = 3840;
+    public const int MaxHeight = 2160;
 
-    public static bool TryDecode(byte[]? buffer, int length, out ViewportFrame? frame, out string? error)
+    public static bool TryDecode(
+        byte[]? buffer,
+        int length,
+        out ViewportFrame? frame,
+        out string? error,
+        byte[]? reuse = null)
     {
         frame = null;
         error = null;
@@ -77,8 +83,23 @@ public static class ViewportFrameCodec
             return false;
         }
 
-        var rgba = new byte[payload];
-        Buffer.BlockCopy(buffer, HeaderBytes, rgba, 0, (int)payload);
+        var rgba = reuse is { } cached && cached.Length == payload
+            ? cached
+            : new byte[payload];
+
+        // GL readback is bottom-left; Avalonia WriteableBitmap is top-left.
+        // Flip here (managed Buffer.BlockCopy) so the presenter can issue one
+        // whole-buffer Marshal.Copy in the common stride == width*4 case.
+        var rowBytes = width * 4;
+        for (var y = 0; y < height; y++)
+        {
+            Buffer.BlockCopy(
+                buffer,
+                HeaderBytes + (height - 1 - y) * rowBytes,
+                rgba,
+                y * rowBytes,
+                rowBytes);
+        }
         frame = new ViewportFrame(frameId, width, height, rgba);
         return true;
     }
