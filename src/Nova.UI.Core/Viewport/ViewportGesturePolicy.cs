@@ -36,4 +36,14 @@ public static class ViewportGesturePolicy
             ? ViewportLeftReleaseAction.PointPick
             : ViewportLeftReleaseAction.None;
     }
+
+    /// <summary>
+    /// Blender-style double-click focus. A double click frames the picked
+    /// selection only when the pointers stayed inside the click threshold;
+    /// a second-click drag is a transform/marquee gesture, not a focus request.
+    /// </summary>
+    public static bool ShouldFocusAfterClick(
+        int clickCount, double deltaX, double deltaY)
+        => clickCount >= 2 &&
+           ViewportPointerGesture.IsContextClick(deltaX, deltaY);
 }
