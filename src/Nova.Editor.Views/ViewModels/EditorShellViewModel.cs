@@ -16,6 +16,7 @@ using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Capabilities;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Localization;
+using Nova.UI.Core.Viewport;
 
 namespace Nova.Editor.Views.ViewModels;
 
@@ -911,6 +912,57 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             NovaCommandIds.AddComponent, NovaStrings.Get("inspector.add-component"),
             () => AddComponentCommand.CanExecute(null),
             () => AddComponentCommand.Execute(null)));
+
+        // Viewport tools and view operations are exposed through the same router
+        // as authoring commands, so the palette, menus and future automation
+        // share one descriptor instead of duplicating gesture switch cases.
+        var viewportCategory = NovaStrings.Get("viewport.command.category");
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportSelectTool, NovaStrings.Get("viewport.tool.select"),
+            () => true,
+            () => Scene.SetTool(SceneViewportTool.Select),
+            "Q", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportMoveTool, NovaStrings.Get("viewport.tool.move"),
+            () => Scene.SupportsGizmoState,
+            () => Scene.SetTool(SceneViewportTool.Move),
+            "W", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportRotateTool, NovaStrings.Get("viewport.tool.rotate"),
+            () => Scene.SupportsGizmoState,
+            () => Scene.SetTool(SceneViewportTool.Rotate),
+            "E", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportScaleTool, NovaStrings.Get("viewport.tool.scale"),
+            () => Scene.SupportsGizmoState,
+            () => Scene.SetTool(SceneViewportTool.Scale),
+            "R", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportFrameSelected, NovaStrings.Get("viewport.context.focus"),
+            () => Scene.SupportsCameraState && _workspace.Selection.SelectedId is not null,
+            () => Scene.FocusSelected(),
+            "F", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportFrameAll, NovaStrings.Get("viewport.context.frame-all"),
+            () => Scene.SupportsCameraState,
+            () => Scene.FrameAll(),
+            "Home", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportToggleProjection,
+            NovaStrings.Get("viewport.command.toggle-projection"),
+            () => Scene.SupportsCameraState,
+            () => Scene.ToggleProjection(),
+            "NumPad5", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCycleSpace, NovaStrings.Get("viewport.command.cycle-space"),
+            () => Scene.SupportsGizmoState,
+            () => Scene.CycleSpace(),
+            "X", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportToggleMeasure, NovaStrings.Get("viewport.command.toggle-measure"),
+            () => true,
+            () => Scene.ToggleMeasure(),
+            "M", null, viewportCategory));
     }
 
     public EditorWorkspace Workspace => _workspace;

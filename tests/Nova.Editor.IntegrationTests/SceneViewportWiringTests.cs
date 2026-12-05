@@ -1,6 +1,7 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.ViewModels;
+using Nova.UI;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
 using System.Numerics;
@@ -292,6 +293,80 @@ public sealed class SceneViewportWiringTests
 
         fixture.Scene.CameraRoll = 15f;
         Assert.AreEqual(15f, fixture.Source.Camera.Roll, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Viewport_tools_and_view_ops_are_registered_in_the_shared_router()
+    {
+        using var fixture = new Fixture();
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportMoveTool).Success);
+        Assert.AreEqual(SceneViewportTool.Move, fixture.Scene.Tool);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportRotateTool).Success);
+        Assert.AreEqual(SceneViewportTool.Rotate, fixture.Scene.Tool);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportScaleTool).Success);
+        Assert.AreEqual(SceneViewportTool.Scale, fixture.Scene.Tool);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportSelectTool).Success);
+        Assert.AreEqual(SceneViewportTool.Select, fixture.Scene.Tool);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportCycleSpace).Success);
+        Assert.AreEqual(SceneViewportSpace.Local, fixture.Scene.Space);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportToggleProjection).Success);
+        Assert.IsTrue(fixture.Scene.Orthographic);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportToggleMeasure).Success);
+        Assert.IsTrue(fixture.Scene.MeasureActive);
+
+        Assert.IsTrue(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportFrameAll).Success);
+    }
+
+    [TestMethod]
+    public void Viewport_tool_commands_are_gated_by_capabilities()
+    {
+        using var fixture = new Fixture(gizmo: false);
+
+        Assert.IsTrue(fixture.Workspace.Router.CanExecute(
+            NovaCommandIds.ViewportSelectTool),
+            "select is always available");
+        Assert.IsFalse(fixture.Workspace.Router.CanExecute(
+            NovaCommandIds.ViewportMoveTool),
+            "tool commands must not pretend a gizmo exists");
+        Assert.IsFalse(fixture.Workspace.Router.Execute(
+            NovaCommandIds.ViewportMoveTool).Success);
+        Assert.AreEqual(SceneViewportTool.Select, fixture.Scene.Tool);
+    }
+
+    [TestMethod]
+    public void Tripod_roll_gesture_wraps_roll_and_leaves_yaw_pitch_untouched()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.Camera = new ViewportCameraState(
+            ViewportCameraState.ProjectionPerspective, 60f, 8f, 15f, 10f, 10f,
+            Roll: 170f);
+
+        Assert.IsTrue(fixture.Scene.RollCamera(30f));
+        Assert.AreEqual(-160f, fixture.Source.Camera.Roll, 1e-3f,
+            "roll wraps to the same [-180, 180] range as the native camera");
+        Assert.AreEqual(15f, fixture.Source.Camera.Yaw, 1e-3f);
+        Assert.AreEqual(10f, fixture.Source.Camera.Pitch, 1e-3f);
+
+        Assert.IsTrue(fixture.Scene.RollCamera(-10f));
+        Assert.AreEqual(-170f, fixture.Source.Camera.Roll, 1e-3f);
+
+        Assert.IsFalse(fixture.Scene.RollCamera(float.NaN),
+            "non-finite roll deltas are ignored");
     }
 
     [TestMethod]
