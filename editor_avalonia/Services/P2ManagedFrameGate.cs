@@ -64,7 +64,7 @@ public static class P2ManagedFrameGate
     {
         int expected = EditorBridgeApi.EngineHostExpectedVersion;
         int actual = EditorBridgeApi.EngineHost_GetApiVersion();
-        Check(expected == ((1 << 16) | 28), $"managed expects v1.28, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
+        Check(expected == ((1 << 16) | 31), $"managed expects v1.31, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
         Check(actual == expected, $"native reports 0x{actual:X8}, managed expects 0x{expected:X8}");
         Check(host.IsEngineHost, "production backend is EngineHost");
         log($"[P2-M1] version lockstep OK (native=managed=0x{actual:X8} = v{(actual >> 16)}.{(actual & 0xFFFF)})");
@@ -213,7 +213,7 @@ public static class P2ManagedFrameGate
         // NO_NEW_FRAME 仍是 11。这两条在 v1.4 下**依然成立**，不得迁移。
         Check(EditorBridgeApi.EngineHostOpGetPresentationFrame == 28, "P2 op must still be 28 (PICK took 29)");
         // HRC-3 D3 contract migration v1.2 -> v1.3：op 空间 +1（PICK）。
-        Check(EditorBridgeApi.EngineHostOpCount == 88, "op count must be 88 under v1.28");
+        Check(EditorBridgeApi.EngineHostOpCount == 92, "op count must be 92 under v1.31");
         Check(EditorBridgeApi.EngineHostStatusNoNewFrame == 11, "NO_NEW_FRAME must be 11");
         log("[P2-M6/M7] inventory explicit (no silent baseline rewrite); EditorBridge line still v1.1");
     }

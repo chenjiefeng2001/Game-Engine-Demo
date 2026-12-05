@@ -65,7 +65,7 @@ public static class EditorBridgeApi
     /// 升版本使 v1.8/v1.9 混搭在 `Create()` lockstep 处失败，而不是让
     /// managed 用错误布局解释 native 输出。
     /// </remarks>
-    public const int EngineHostExpectedVersion = (1 << 16) | 28;
+    public const int EngineHostExpectedVersion = (1 << 16) | 31;
 
     public const int EngineHostStatusSuccess = 0;
     public const int EngineHostStatusSkippedNotPlaying = 1;
@@ -209,7 +209,11 @@ public static class EditorBridgeApi
     public const int EngineHostOpSetGameView = 86;
     /// <summary>v1.28 additive Fetch-only: the latest Game View frame packet.</summary>
     public const int EngineHostOpGetGameViewFrame = 87;
-    public const int EngineHostOpCount = 88;
+    public const int EngineHostOpGetRuntimeGameCamera = 88;
+    public const int EngineHostOpGetTransportState = 89;
+    public const int EngineHostOpSetPresentationSurface = 90;
+    public const int EngineHostOpGetPresentationSurfaceState = 91;
+    public const int EngineHostOpCount = 92;
     public const int EngineHostPickArgRegion = 1;
     public const int EngineHostRegionPickHeaderBytes = 64;
     public const int EngineHostRegionPickEntityBytes = 8;

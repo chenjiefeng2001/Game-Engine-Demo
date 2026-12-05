@@ -1944,7 +1944,7 @@ internal sealed class EngineHostChannel : IEditorOps, IDisposable
     /// <summary>
     /// VP4-C4: read a bounded depth region from the presentation FBO through
     /// the existing GET_PRESENTATION_FRAME fetch op (arg0 = 1). This is an
-    /// additive mode, not a new op/export; the ABI stays v1.23 / 76 ops.
+    /// additive mode, not a new op/export; it does not change the ABI surface.
     /// Region is canonical top-left pixels; destination receives row-major
     /// depth values in [0,1].
     /// </summary>

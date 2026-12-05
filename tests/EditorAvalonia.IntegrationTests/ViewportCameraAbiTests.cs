@@ -11,7 +11,7 @@ public sealed class ViewportCameraAbiTests
     [TestMethod]
     public void CameraStateLayoutIsStable()
     {
-        Assert.AreEqual(64, Marshal.SizeOf<EditorBridgeApi.EditorCameraState>());
+        Assert.AreEqual(68, Marshal.SizeOf<EditorBridgeApi.EditorCameraState>());
         Assert.AreEqual(0, Marshal.OffsetOf<EditorBridgeApi.EditorCameraState>(
             nameof(EditorBridgeApi.EditorCameraState.StructSize)).ToInt32());
         Assert.AreEqual(4, Marshal.OffsetOf<EditorBridgeApi.EditorCameraState>(
@@ -30,7 +30,35 @@ public sealed class ViewportCameraAbiTests
             nameof(EditorBridgeApi.EditorCameraState.NearPlane)).ToInt32());
         Assert.AreEqual(60, Marshal.OffsetOf<EditorBridgeApi.EditorCameraState>(
             nameof(EditorBridgeApi.EditorCameraState.FarPlane)).ToInt32());
-        Assert.AreEqual((1 << 16) | 28, EditorBridgeApi.EngineHostExpectedVersion);
+        Assert.AreEqual(64, Marshal.OffsetOf<EditorBridgeApi.EditorCameraState>(
+            nameof(EditorBridgeApi.EditorCameraState.Roll)).ToInt32());
+        Assert.AreEqual((1 << 16) | 32, EditorBridgeApi.EngineHostExpectedVersion);
+    }
+
+    [TestMethod]
+    public void ViewportPickDetailLayoutIsStable()
+    {
+        Assert.AreEqual(64, Marshal.SizeOf<EditorBridgeApi.ViewportPickDetailV1>());
+        Assert.AreEqual(24, Marshal.OffsetOf<EditorBridgeApi.ViewportPickDetailV1>(
+            nameof(EditorBridgeApi.ViewportPickDetailV1.HitX)).ToInt32());
+        Assert.AreEqual(36, Marshal.OffsetOf<EditorBridgeApi.ViewportPickDetailV1>(
+            nameof(EditorBridgeApi.ViewportPickDetailV1.NormalX)).ToInt32());
+        Assert.AreEqual(52, Marshal.OffsetOf<EditorBridgeApi.ViewportPickDetailV1>(
+            nameof(EditorBridgeApi.ViewportPickDetailV1.Valid)).ToInt32());
+    }
+
+    [TestMethod]
+    public void ViewportSnapDetailLayoutIsStable()
+    {
+        Assert.AreEqual(128, Marshal.SizeOf<EditorBridgeApi.ViewportSnapDetailV1>());
+        Assert.AreEqual(48, Marshal.OffsetOf<EditorBridgeApi.ViewportSnapDetailV1>(
+            nameof(EditorBridgeApi.ViewportSnapDetailV1.VertexX)).ToInt32());
+        Assert.AreEqual(60, Marshal.OffsetOf<EditorBridgeApi.ViewportSnapDetailV1>(
+            nameof(EditorBridgeApi.ViewportSnapDetailV1.EdgeAX)).ToInt32());
+        Assert.AreEqual(84, Marshal.OffsetOf<EditorBridgeApi.ViewportSnapDetailV1>(
+            nameof(EditorBridgeApi.ViewportSnapDetailV1.FaceX)).ToInt32());
+        Assert.AreEqual(100, Marshal.OffsetOf<EditorBridgeApi.ViewportSnapDetailV1>(
+            nameof(EditorBridgeApi.ViewportSnapDetailV1.SnapKind)).ToInt32());
     }
 
     [TestMethod]
@@ -73,7 +101,11 @@ public sealed class ViewportCameraAbiTests
         Assert.AreEqual(85, EditorBridgeApi.EngineHostOpGetSceneProjectionState);
         Assert.AreEqual(86, EditorBridgeApi.EngineHostOpSetGameView);
         Assert.AreEqual(87, EditorBridgeApi.EngineHostOpGetGameViewFrame);
-        Assert.AreEqual(88, EditorBridgeApi.EngineHostOpCount);
+        Assert.AreEqual(88, EditorBridgeApi.EngineHostOpGetRuntimeGameCamera);
+        Assert.AreEqual(89, EditorBridgeApi.EngineHostOpGetTransportState);
+        Assert.AreEqual(90, EditorBridgeApi.EngineHostOpSetPresentationSurface);
+        Assert.AreEqual(91, EditorBridgeApi.EngineHostOpGetPresentationSurfaceState);
+        Assert.AreEqual(92, EditorBridgeApi.EngineHostOpCount);
         Assert.AreEqual(32, EditorBridgeApi.EngineHostPickPacketBytes);
         Assert.AreEqual(1, EditorBridgeApi.EngineHostPickArgRegion);
         Assert.AreEqual(4096, EditorBridgeApi.EngineHostRegionPickMaxEntities);
