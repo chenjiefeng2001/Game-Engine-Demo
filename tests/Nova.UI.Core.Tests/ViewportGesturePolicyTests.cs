@@ -53,6 +53,26 @@ public sealed class ViewportGesturePolicyTests
     }
 
     [TestMethod]
+    public void Double_click_focuses_only_when_the_second_click_stays_put()
+    {
+        Assert.IsTrue(
+            ViewportGesturePolicy.ShouldFocusAfterClick(2, 1d, 2d),
+            "a stationary double click frames the picked selection");
+        Assert.IsTrue(
+            ViewportGesturePolicy.ShouldFocusAfterClick(3, 0d, 0d),
+            "a triple click still frames");
+        Assert.IsFalse(
+            ViewportGesturePolicy.ShouldFocusAfterClick(1, 0d, 0d),
+            "a single click only selects");
+        Assert.IsFalse(
+            ViewportGesturePolicy.ShouldFocusAfterClick(2, 40d, 0d),
+            "a second-click drag must not steal the camera");
+        Assert.IsFalse(
+            ViewportGesturePolicy.ShouldFocusAfterClick(2, 3d, 3d),
+            "the double-click threshold matches the context-click threshold");
+    }
+
+    [TestMethod]
     public void A_click_on_a_region_backend_falls_back_to_point_pick()
     {
         Assert.AreEqual(
