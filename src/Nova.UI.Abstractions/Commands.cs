@@ -113,6 +113,8 @@ public static class NovaCommandIds
     public static readonly UiId AddNode = new("scene.add-node");
     public static readonly UiId DeleteNode = new("scene.delete-node");
     public static readonly UiId DuplicateNode = new("scene.duplicate-node");
+    public static readonly UiId CopyNode = new("scene.copy-node");
+    public static readonly UiId PasteNode = new("scene.paste-node");
     public static readonly UiId SaveScene = new("scene.save");
     public static readonly UiId SaveLayout = new("layout.save");
     public static readonly UiId ResetLayout = new("layout.reset");

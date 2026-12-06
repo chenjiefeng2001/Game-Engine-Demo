@@ -358,6 +358,12 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         DuplicateNodeCommand = new RelayCommand(
             () => ExecuteCommand(NovaCommandIds.DuplicateNode),
             () => workspace.Router.CanExecute(NovaCommandIds.DuplicateNode));
+        CopyNodeCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.CopyNode),
+            () => workspace.Router.CanExecute(NovaCommandIds.CopyNode));
+        PasteNodeCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.PasteNode),
+            () => workspace.Router.CanExecute(NovaCommandIds.PasteNode));
         SaveLayoutCommand = new RelayCommand(
             () => ExecuteCommand(NovaCommandIds.SaveLayout),
             () => _workspace.Router.CanExecute(NovaCommandIds.SaveLayout));
@@ -1524,6 +1530,8 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     public RelayCommand AddNodeCommand { get; }
     public RelayCommand DeleteNodeCommand { get; }
     public RelayCommand DuplicateNodeCommand { get; }
+    public RelayCommand CopyNodeCommand { get; }
+    public RelayCommand PasteNodeCommand { get; }
     public RelayCommand SaveSceneCommand { get; }
     public RelayCommand SaveLayoutCommand { get; }
     public RelayCommand ResetLayoutCommand { get; }
@@ -1544,6 +1552,8 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     public bool CanAddNode => _workspace.Router.CanExecute(NovaCommandIds.AddNode);
     public bool CanDeleteNode => _workspace.Router.CanExecute(NovaCommandIds.DeleteNode);
     public bool CanDuplicateNode => _workspace.Router.CanExecute(NovaCommandIds.DuplicateNode);
+    public bool CanCopyNode => _workspace.Router.CanExecute(NovaCommandIds.CopyNode);
+    public bool CanPasteNode => _workspace.Router.CanExecute(NovaCommandIds.PasteNode);
     public bool CanSaveSceneRouter => _workspace.Router.CanExecute(NovaCommandIds.SaveScene);
     public bool CanSaveLayoutRouter => _workspace.Router.CanExecute(NovaCommandIds.SaveLayout);
     public bool CanResetLayout => _workspace.Router.CanExecute(NovaCommandIds.ResetLayout);
@@ -2837,6 +2847,8 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Raise(nameof(CanAddNode));
         Raise(nameof(CanDeleteNode));
         Raise(nameof(CanDuplicateNode));
+        Raise(nameof(CanCopyNode));
+        Raise(nameof(CanPasteNode));
         Raise(nameof(CanSaveSceneRouter));
         Raise(nameof(CanSaveLayoutRouter));
         Raise(nameof(CanResetLayout));
@@ -2849,6 +2861,8 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         AddNodeCommand.RaiseCanExecuteChanged();
         DeleteNodeCommand.RaiseCanExecuteChanged();
         DuplicateNodeCommand.RaiseCanExecuteChanged();
+        CopyNodeCommand.RaiseCanExecuteChanged();
+        PasteNodeCommand.RaiseCanExecuteChanged();
         SaveSceneCommand.RaiseCanExecuteChanged();
         SaveLayoutCommand.RaiseCanExecuteChanged();
         AddComponentCommand.RaiseCanExecuteChanged();

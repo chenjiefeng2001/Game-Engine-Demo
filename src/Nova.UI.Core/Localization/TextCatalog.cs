@@ -101,6 +101,8 @@ public static class TextCatalogFactory
         yield return New("shell.edit.add-entity", "Add _Entity");
         yield return New("shell.edit.delete-entity", "_Delete Entity");
         yield return New("shell.edit.duplicate-entity", "_Duplicate Entity");
+        yield return New("shell.edit.copy-entity", "_Copy Entity");
+        yield return New("shell.edit.paste-entity", "_Paste Entity");
 
         yield return New("shell.scene.main", "Main Scene");
         yield return New("shell.scene.arena", "Arena Only");
@@ -529,6 +531,8 @@ public static class TextCatalogFactory
         yield return New("viewport.game-view.camera-fallback", "No scene camera - editor view");
         yield return New("viewport.context.focus", "Focus Selected");
         yield return New("viewport.context.duplicate", "Duplicate");
+        yield return New("viewport.context.copy", "Copy");
+        yield return New("viewport.context.paste", "Paste");
         yield return New("viewport.context.create-child", "Create Empty Child");
         yield return New("viewport.context.delete", "Delete");
         yield return New("viewport.context.create-entity", "Create Entity");

@@ -18,6 +18,8 @@
     <KeyBinding Gesture="Delete" Command="{Binding DeleteNodeCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+T" Command="{Binding ToggleThemeCommand}" />
     <KeyBinding Gesture="Ctrl+D" Command="{Binding DuplicateNodeCommand}" />
+    <KeyBinding Gesture="Ctrl+C" Command="{Binding CopyNodeCommand}" />
+    <KeyBinding Gesture="Ctrl+V" Command="{Binding PasteNodeCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveLayoutCommand}" />
   </UserControl.KeyBindings>
 
@@ -48,6 +50,10 @@
                     IsEnabled="{Binding CanAddNode}" />
         <MenuItem Header="{loc:Text shell.edit.duplicate-entity}" Command="{Binding DuplicateNodeCommand}"
                     IsEnabled="{Binding CanDuplicateNode}" />
+        <MenuItem Header="{loc:Text shell.edit.copy-entity}" Command="{Binding CopyNodeCommand}"
+                    IsEnabled="{Binding CanCopyNode}" />
+        <MenuItem Header="{loc:Text shell.edit.paste-entity}" Command="{Binding PasteNodeCommand}"
+                    IsEnabled="{Binding CanPasteNode}" />
         <MenuItem Header="{loc:Text shell.edit.delete-entity}" Command="{Binding DeleteNodeCommand}"
                     IsEnabled="{Binding CanDeleteNode}" />
       </MenuItem>

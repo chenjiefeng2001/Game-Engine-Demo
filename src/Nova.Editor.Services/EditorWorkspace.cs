@@ -115,6 +115,9 @@ public sealed class EditorWorkspace
 
     private WorkspaceLayout _layout;
     private int _newNodeCounter = 1;
+    // Detached subtree snapshots survive scene switches and structural edits;
+    // paste re-clones them so one copy can be pasted repeatedly.
+    private readonly List<SceneNode> _nodeClipboard = [];
     private bool _applyingLayout;
     private IDockPersistenceSource? _dockPersistence;
     private string? _lastSavedContent;
@@ -2190,6 +2193,19 @@ public sealed class EditorWorkspace
                   && !ReferenceEquals(node, Document.Root),
             () => DuplicateSelected(), "Ctrl+D"));
 
+        // Copy/paste operate on detached subtree snapshots so the clipboard
+        // survives selection changes and scene switches. Paste is one undoable
+        // composite, matching Duplicate's history granularity.
+        Router.Register(new CommandDescriptor(
+            NovaCommandIds.CopyNode, "Copy Entity",
+            () => IsOpen && Selection.SelectedIds.Count > 0,
+            () => CopySelectedNodes(), "Ctrl+C"));
+
+        Router.Register(new CommandDescriptor(
+            NovaCommandIds.PasteNode, "Paste Entity",
+            () => IsOpen && CanEditScene && _nodeClipboard.Count > 0,
+            () => PasteNodes(), "Ctrl+V"));
+
         Router.Register(new CommandDescriptor(
             NovaCommandIds.SaveLayout, "Save Layout", () => true,
             () => _ = SaveLayoutAndReportAsync(userInitiated: true), "Ctrl+Shift+S"));
@@ -2318,6 +2334,89 @@ public sealed class EditorWorkspace
         if (!IsOpen || !CanEditScene || Selection.SelectedId is not { } id)
             return;
         DuplicateNode(id);
+    }
+
+    /// <summary>
+    /// Copies the selected subtree roots into a detached clipboard. A child
+    /// whose ancestor is also selected is skipped so a multi-selection of a
+    /// hierarchy is not duplicated twice.
+    /// </summary>
+    public CommandResult CopySelectedNodes()
+    {
+        if (!IsOpen)
+            return Fail("No open scene.");
+
+        var roots = SelectedSubtreeRoots();
+        if (roots.Count == 0)
+            return Fail("No entity is selected.");
+
+        _nodeClipboard.Clear();
+        foreach (var node in roots)
+            _nodeClipboard.Add(SceneNodeCloner.CloneWithNewIds(node));
+        var noun = roots.Count == 1 ? "entity" : "entities";
+        Log.Info($"Copied {roots.Count} {noun}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Pastes the clipboard as siblings after the active node (or under the
+    /// root when nothing is selected). All pasted roots are one undo entry.
+    /// </summary>
+    public CommandResult PasteNodes()
+    {
+        if (!IsOpen)
+            return Fail("No open scene.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (_nodeClipboard.Count == 0)
+            return Fail("The clipboard is empty.");
+
+        var active = Selection.SelectedId is { } id ? Document.Find(id) : null;
+        var parent = active?.Parent ?? Document.Root;
+        var index = active is not null && !ReferenceEquals(active, Document.Root)
+            ? parent.IndexOf(active) + 1
+            : parent.Children.Count;
+
+        var commands = new List<IUndoableCommand>(_nodeClipboard.Count);
+        var pasted = new List<UiId>(_nodeClipboard.Count);
+        foreach (var snapshot in _nodeClipboard)
+        {
+            var clone = SceneNodeCloner.CloneWithNewIds(snapshot);
+            commands.Add(new AddNodeCommand(Document, parent, clone, index++));
+            pasted.Add(clone.Id);
+        }
+
+        var label = pasted.Count == 1 ? "Paste Entity" : "Paste Entities";
+        History.Execute(new CompositeCommand(label, Document.ContextId, commands));
+        Selection.SetSelection(pasted, pasted[0]);
+        RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"Pasted {pasted.Count} {(pasted.Count == 1 ? "entity" : "entities")}");
+        return CommandResult.Ok();
+    }
+
+    private List<SceneNode> SelectedSubtreeRoots()
+    {
+        var selected = new HashSet<UiId>(Selection.SelectedIds);
+        selected.Remove(Document.Root.Id);
+        var roots = new List<SceneNode>();
+        foreach (var id in Selection.SelectedIds)
+        {
+            if (Document.Find(id) is not { } node || ReferenceEquals(node, Document.Root))
+                continue;
+            var nested = false;
+            for (var ancestor = node.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (selected.Contains(ancestor.Id))
+                {
+                    nested = true;
+                    break;
+                }
+            }
+            if (!nested)
+                roots.Add(node);
+        }
+        return roots;
     }
 
     /// <summary>Renames a node through the undo stack (F2 / context menu).</summary>
