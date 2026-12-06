@@ -44,7 +44,13 @@ void main() {
     //   LightingOnly=20, LightmapDensity=21, Overdraw=22
     //   ShaderComplexity=30, LODColoration=31, CollisionDebug=32
 
-    if (u_ViewMode == 1) {
+    if (u_ViewMode == 4) {
+        // X-Ray — 半透明外壳，配合深度遮挡关闭
+        FragColor = vec4(result, 0.22);
+        EntityID = u_EntityID;
+        return;
+    }
+    else if (u_ViewMode == 1) {
         // Unlit — 仅显示基础色，无光照
         result = u_BaseColor.rgb;
     }

@@ -78,5 +78,11 @@ void main(){
         float lum=dot(result,vec3(0.2126,0.7152,0.0722));
         FragColor=vec4(vec3(lum),1.0);return;
     }
+    if(u_ViewMode==15){                     // GBuffer_Specular: material specular strength
+        FragColor=vec4(vec3(u_SpecularStrength),1.0);return;
+    }
+    if(u_ViewMode==4){                      // X-Ray: translucent shell, no depth
+        FragColor=vec4(result,0.22);return;
+    }
     FragColor=vec4(result,base.a);
 }

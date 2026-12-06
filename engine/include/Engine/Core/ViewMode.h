@@ -46,6 +46,7 @@ namespace Engine {
         Unlit           = 1,    /// 无光照模式 — 仅显示 Albedo/漫反射纹理
         Wireframe       = 2,    /// 线框模式 — glPolygonMode(GL_LINE)
         ShadedWireframe = 3,    /// 着色线框：有色线框 + 半透明实体叠加
+        XRay            = 4,    /// X-Ray：关闭深度遮挡的半透明表面，可看穿物体
         COUNT_Basic     = 10,
 
         // ── G-Buffer Debug ──
@@ -93,6 +94,7 @@ namespace Engine {
             case ViewMode::Unlit:            return "Unlit";
             case ViewMode::Wireframe:        return "Wireframe";
             case ViewMode::ShadedWireframe:  return "Shaded Wireframe";
+            case ViewMode::XRay:             return "X-Ray";
 
             // G-Buffer
             case ViewMode::GBuffer_Normal:   return "G-Buffer: Normal";
@@ -127,6 +129,7 @@ namespace Engine {
             case ViewMode::Unlit:            return "Unlit";
             case ViewMode::Wireframe:        return "Wire";
             case ViewMode::ShadedWireframe:  return "ShadedWire";
+            case ViewMode::XRay:             return "X-Ray";
 
             case ViewMode::GBuffer_Normal:   return "Normal";
             case ViewMode::GBuffer_Depth:    return "Depth";
@@ -160,13 +163,15 @@ namespace Engine {
     inline bool ViewModeNeedsBlend(ViewMode mode) {
         return mode == ViewMode::Overdraw ||
                mode == ViewMode::ShadedWireframe ||
+               mode == ViewMode::XRay ||
                mode == ViewMode::LightmapDensity;
     }
 
     /// 判断是否需要深度测试（Overdraw 等不需要）
     inline bool ViewModeNeedsDepthTest(ViewMode mode) {
         return mode != ViewMode::Overdraw &&
-               mode != ViewMode::Wireframe;
+               mode != ViewMode::Wireframe &&
+               mode != ViewMode::XRay;
     }
 
     /// 校验任意整数值是否对应一个已定义的 ViewMode。
@@ -177,6 +182,7 @@ namespace Engine {
             case ViewMode::Unlit:
             case ViewMode::Wireframe:
             case ViewMode::ShadedWireframe:
+            case ViewMode::XRay:
             case ViewMode::GBuffer_Normal:
             case ViewMode::GBuffer_Depth:
             case ViewMode::GBuffer_Albedo:
@@ -211,9 +217,11 @@ namespace Engine {
             case ViewMode::Normal:      // 光照合成
             case ViewMode::Unlit:       // 仅 base color
             case ViewMode::Wireframe:   // glPolygonMode(GL_LINE)
+            case ViewMode::XRay:        // 无深度遮挡的半透明表面
             case ViewMode::GBuffer_Normal:  // 世界空间法线
             case ViewMode::GBuffer_Depth:   // 深度缓冲
             case ViewMode::GBuffer_Albedo:  // base color
+            case ViewMode::GBuffer_Specular:// 材质 specular strength
             case ViewMode::LightingOnly:    // 灰度 + 光照
                 return true;
             default:

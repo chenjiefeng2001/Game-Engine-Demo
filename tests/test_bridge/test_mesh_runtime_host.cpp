@@ -145,7 +145,9 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
 
     // An enum value with no production renderer behind it is rejected, not
     // silently clamped: fake channels are worse than a disabled control.
-    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 4, 0,
+    // Roughness (13) stays rejected because the forward material has no
+    // authored roughness/metallic data to draw.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 13, 0,
                                   nullptr, nullptr, nullptr, nullptr, &result),
               -1);
     const int32_t modeRejectLength =
@@ -169,6 +171,34 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                    static_cast<int32_t>(sizeof(mode)), &result),
                   0);
         EXPECT_EQ(mode, 2);   // Wireframe
+    }
+
+    // X-Ray (4) and Specular (15) now have real production output: X-Ray
+    // disables depth occlusion in the GL context, Specular reads the per-mesh
+    // material strength. Both must round-trip through the presentation op.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 4, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    {
+        int32_t mode = -1;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&mode),
+                                   static_cast<int32_t>(sizeof(mode)), &result),
+                  0);
+        EXPECT_EQ(mode, 4);   // X-Ray
+    }
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 15, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    {
+        int32_t mode = -1;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&mode),
+                                   static_cast<int32_t>(sizeof(mode)), &result),
+                  0);
+        EXPECT_EQ(mode, 15);  // Specular
     }
 
     // Output buffer smaller than the 4-byte value is rejected.

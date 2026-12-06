@@ -147,6 +147,13 @@ namespace Engine {
 		bool m_WireframeCullWasEnabled = false;
 		bool m_WireframeActive = false;
 
+		// X-Ray turns off depth occlusion (test + write) while keeping alpha
+		// blending on, so hidden surfaces remain visible. The previous state is
+		// captured on entry and restored by the next SetViewMode.
+		bool m_XRayActive = false;
+		bool m_XRayDepthTestWasEnabled = false;
+		bool m_XRayBlendWasEnabled = false;
+
 		// ── 显存占用估算 ──
 		uint64 m_TextureVRAMBytes = 0;
 		uint64 m_BufferVRAMBytes  = 0;
