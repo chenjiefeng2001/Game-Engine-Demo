@@ -1700,6 +1700,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         float hoverX = 0.0f;
         float hoverY = 0.0f;
         bool hoverInside = false;
+        bool skippedHoverPickPass = false;
         const bool quadLayout =
             m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD;
         {
@@ -1716,6 +1717,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             }
             if (m_PickFrameRequest.active) {
                 m_Application->SetProductionPickPassEnabled(true);
+                ++m_HoverState.pickPassCount;
                 const bool candidate = m_PickFrameRequest.regionPick
                     ? AnyMeshInPickRegion(m_PickFrameRequest)
                     : AnyMeshUnderPickRay(m_PickFrameRequest.x,
@@ -1728,10 +1730,49 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             } else if (hoverInside) {
                 // VP3-C: hover uses the same Object-ID pass but never enqueues
                 // a pick request, so capacity=1 / PICK_BUSY is unchanged.
-                m_Application->SetProductionPickPassEnabled(true);
-                const bool candidate = AnyMeshUnderPickRay(hoverX, hoverY);
-                m_LastPickCpuCandidate.store(candidate);
-                m_Application->SetProduction3DPickEnabled(quadLayout || candidate);
+                //
+                // Performance gate: if the pointer, scene, surface, camera and
+                // pane are all unchanged since the last sample, the previous
+                // Object-ID attachment is already correct. Reusing it avoids
+                // rasterizing the exact same IDs every static frame; the
+                // highlight pass still runs from the cached token.
+                const int32_t hoverSlot = m_ActiveViewportSlot.load();
+                const Engine::EditorCamera* hoverCamera = nullptr;
+                if (quadLayout) {
+                    hoverCamera = hoverSlot == 1
+                                      ? m_Application->GetProduction3DCameraMutable()
+                                      : ResolveSlotCamera(hoverSlot);
+                } else {
+                    hoverCamera = hoverSlot > 1
+                                      ? ResolveSlotCamera(hoverSlot)
+                                      : m_Application->GetProduction3DCamera();
+                }
+                const uint32_t hoverCameraRevision =
+                    hoverCamera ? hoverCamera->GetStateRevision() : 0;
+                const bool reusable =
+                    !m_ProductionCameraInputPending &&
+                    m_HoverState.cacheValid &&
+                    m_HoverState.cachedQueryRevision ==
+                        m_HoverState.queryRevision &&
+                    m_HoverState.cachedSurfaceGeneration ==
+                        m_HoverState.surfaceGeneration &&
+                    m_HoverState.cachedSceneGeneration ==
+                        m_HoverState.sceneGeneration &&
+                    m_HoverState.cachedCameraRevision == hoverCameraRevision &&
+                    m_HoverState.cachedActiveSlot ==
+                        static_cast<uint32_t>(hoverSlot) &&
+                    m_HoverState.cachedQuadLayout == quadLayout;
+                if (reusable) {
+                    skippedHoverPickPass = true;
+                    m_Application->SetProductionPickPassEnabled(false);
+                    m_Application->SetProduction3DPickEnabled(false);
+                } else {
+                    m_Application->SetProductionPickPassEnabled(true);
+                    ++m_HoverState.pickPassCount;
+                    const bool candidate = AnyMeshUnderPickRay(hoverX, hoverY);
+                    m_LastPickCpuCandidate.store(candidate);
+                    m_Application->SetProduction3DPickEnabled(quadLayout || candidate);
+                }
             } else {
                 m_LastPickCpuCandidate.store(false);
                 m_Application->SetProduction3DPickEnabled(false);
@@ -2018,7 +2059,19 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                         hoverEntityId = m_HoverState.cachedEntityId;
                     }
                 }
-                if (!useCachedHover) {
+                if (!useCachedHover && skippedHoverPickPass) {
+                    // The pre-render gate reused the previous attachment; if
+                    // the post-render keys changed anyway (e.g. a camera
+                    // revision from an out-of-band update), a readback would
+                    // sample stale IDs. Drop hover for this frame and let the
+                    // next frame rebuild the attachment.
+                    std::lock_guard<std::mutex> lock(m_Mutex);
+                    m_HoverState.cacheValid = false;
+                    m_HoverState.cachedObjectId = 0;
+                    m_HoverState.cachedEntityId = 0;
+                    hoverObjectId = 0;
+                    hoverEntityId = 0;
+                } else if (!useCachedHover) {
                     const auto hoverReadback = m_PresentationFbo->ReadPickPixel(
                         hoverX, hoverY, 0.0f, 0.0f);
                     if (hoverReadback.status ==
@@ -5674,7 +5727,8 @@ ViewportHoverStateForTest EngineHost::HoverStateForTest() const {
         m_HoverState.hoverFrameId,
         m_HoverState.surfaceGeneration, m_HoverState.sceneGeneration,
         m_HoverState.queryRevision, m_HoverState.lastX, m_HoverState.lastY,
-        m_HoverState.inside, m_HoverState.readbackCount};
+        m_HoverState.inside, m_HoverState.readbackCount,
+        m_HoverState.pickPassCount};
 }
 
 uint32_t EngineHost::HoverHighlightEntityIdForTest() const {

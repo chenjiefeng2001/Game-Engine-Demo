@@ -198,12 +198,16 @@ TEST(EngineHostHoverTest, ObjectIdHoverIsCurrentFrameOnlyAndNeverSelects)
         // instead of issuing a second synchronous GPU readback.
         const uint64_t readbacksAfterFirst = hover.readbackCount;
         ASSERT_GT(readbacksAfterFirst, 0u);
+        const uint64_t pickPassesAfterFirst = hover.pickPassCount;
+        ASSERT_GT(pickPassesAfterFirst, 0u);
         ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
         const auto stillHover = impl->HoverStateForTest();
         EXPECT_EQ(stillHover.hoverObjectId, hover.hoverObjectId);
         EXPECT_EQ(stillHover.hoverEntityId, hover.hoverEntityId);
         EXPECT_EQ(stillHover.readbackCount, readbacksAfterFirst)
             << "a static hover point must not stall on a second readback";
+        EXPECT_EQ(stillHover.pickPassCount, pickPassesAfterFirst)
+            << "a static hover point must reuse the previous Object-ID attachment";
 
         std::vector<uint8_t> hoverPixels;
         ASSERT_GT(impl->ReadPresentationPixels(hoverPixels), 0);
