@@ -34,7 +34,9 @@ public sealed class InspectorCompleteFixTests
         CollectionAssert.Contains(camera, "camera.zoom");
         CollectionAssert.Contains(camera, "camera.viewport");
         CollectionAssert.Contains(camera, "camera.bounds");
-        CollectionAssert.DoesNotContain(camera, "camera.fov");
+        CollectionAssert.Contains(camera, "camera.fov");
+        CollectionAssert.Contains(camera, "camera.near");
+        CollectionAssert.Contains(camera, "camera.far");
 
         var light = SceneNodeSchema.DefinitionsFor(SceneComponentTypes.Light)
             .Select(property => property.Key).ToArray();

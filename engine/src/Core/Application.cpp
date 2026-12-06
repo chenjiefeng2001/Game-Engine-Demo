@@ -1402,8 +1402,17 @@ void Application::RenderProductionOverlays(
           Engine::Vec3::LengthSq(up) < 1e-6f)
         continue;
 
-      constexpr float kNear = 0.35f;
-      constexpr float kFar = 4.0f;
+      // The Camera component owns the real clip planes and field of view; the
+      // overlay used to draw a fixed 0.35/4.0/60 frustum that lied about the
+      // authored camera. Fall back to conservative values only when the
+      // component fields are somehow still invalid.
+      float nearPlane = camera->GetNearPlane();
+      float farPlane = camera->GetFarPlane();
+      float halfFov = camera->GetFieldOfView() * 0.5f;
+      if (!std::isfinite(nearPlane) || nearPlane <= 0.0f) nearPlane = 0.1f;
+      if (!std::isfinite(farPlane) || farPlane <= nearPlane) farPlane = nearPlane + 0.1f;
+      if (!std::isfinite(halfFov)) halfFov = 30.0f;
+      halfFov = std::clamp(halfFov, 0.5f, 89.5f);
       // The component-owned viewport is the only aspect data the editor
       // projection already carries. Prefer it over the old fixed 1.6 so the
       // drawn frustum matches a 16:9 or custom camera rectangle.
@@ -1419,11 +1428,12 @@ void Application::RenderProductionOverlays(
           aspect = viewportW / viewportH;
         }
       }
-      const float halfNear = std::tan(0.5235988f) * kNear;
-      const float halfFar = std::tan(0.5235988f) * kFar;
+      const float tanHalfFov = std::tan(halfFov * 3.14159265358979323846f / 180.0f);
+      const float halfNear = tanHalfFov * nearPlane;
+      const float halfFar = tanHalfFov * farPlane;
       const float kAspect = aspect;
-      const Engine::Vec3 nearCentre = pos + forward * kNear;
-      const Engine::Vec3 farCentre = pos + forward * kFar;
+      const Engine::Vec3 nearCentre = pos + forward * nearPlane;
+      const Engine::Vec3 farCentre = pos + forward * farPlane;
       const float xs[4] = {-1.f, 1.f, 1.f, -1.f};
       const float ys[4] = {-1.f, -1.f, 1.f, 1.f};
       Engine::Vec3 nearCorners[4];

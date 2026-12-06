@@ -98,9 +98,8 @@ public static class SceneNodeSchema
             Options: ["Background", "Default", "Foreground", "UI"]),
     ];
 
-    // Native CameraComponent owns enabled/zoom/viewport/bounds. The legacy
-    // fov/near/far fields are imported for sidecar preservation only and have
-    // no managed authoring row because the serializer deliberately drops them.
+    // Native CameraComponent owns enabled/zoom/viewport/bounds plus the
+    // projection fields that drive the editor frustum overlay.
     private static readonly PropertyDefinition[] Camera =
     [
         new("camera.enabled", NovaStrings.Get("inspector.prop.enabled"), PropertyEditorKind.Boolean, true),
@@ -109,6 +108,12 @@ public static class SceneNodeSchema
         new("camera.viewport", NovaStrings.Get("inspector.prop.viewport"), PropertyEditorKind.Rect,
             "0 0 1280 720"),
         new("camera.bounds", NovaStrings.Get("inspector.prop.bounds"), PropertyEditorKind.Text, ""),
+        new("camera.fov", NovaStrings.Get("inspector.prop.fov"), PropertyEditorKind.Number,
+            60d, 1, 179, 1, "0.#"),
+        new("camera.near", NovaStrings.Get("inspector.prop.near"), PropertyEditorKind.Number,
+            0.1d, 0.001, 10000, 0.01, "0.###"),
+        new("camera.far", NovaStrings.Get("inspector.prop.far"), PropertyEditorKind.Number,
+            1000d, 1, 1000000, 10, "0.#"),
     ];
 
     private static readonly PropertyDefinition[] Light =

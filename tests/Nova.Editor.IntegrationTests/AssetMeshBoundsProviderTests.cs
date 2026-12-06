@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
 using Nova.Editor.Services.Assets;
@@ -110,6 +111,100 @@ public sealed class AssetMeshBoundsProviderTests
     }
 
     [TestMethod]
+    public void Gltf_position_without_min_max_reads_the_external_buffer()
+    {
+        // The native importer reads POSITION straight from buffer data, so an
+        // exporter that omits accessor min/max must still frame correctly.
+        File.WriteAllText(Path.Combine(_root, "models", "fallback.gltf"),
+            """
+            {
+              "buffers": [ { "uri": "fallback.bin", "byteLength": 36 } ],
+              "bufferViews": [ { "buffer": 0, "byteLength": 36 } ],
+              "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }
+              ],
+              "meshes": [
+                { "primitives": [ { "attributes": { "POSITION": 0 } } ] }
+              ]
+            }
+            """);
+        File.WriteAllBytes(Path.Combine(_root, "models", "fallback.bin"),
+            FloatBin(-2f, -1f, 0f, 3f, 2f, 0f, 0f, 0f, 4f));
+
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/fallback.gltf");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-2f, -1f, 0f), min);
+        Assert.AreEqual(new Vector3(3f, 2f, 4f), max);
+    }
+
+    [TestMethod]
+    public void Glb_position_without_min_max_reads_the_binary_chunk()
+    {
+        const string json =
+            """
+            {
+              "buffers": [ { "byteLength": 36 } ],
+              "bufferViews": [ { "buffer": 0, "byteLength": 36 } ],
+              "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }
+              ],
+              "meshes": [
+                { "primitives": [ { "attributes": { "POSITION": 0 } } ] }
+              ]
+            }
+            """;
+        WriteGlbWithBin(Path.Combine(_root, "models", "fallback.glb"), json,
+            FloatBin(-4f, 0f, 1f, 2f, 5f, -1f, 0f, 0f, 0f));
+
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/fallback.glb");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-4f, 0f, -1f), min);
+        Assert.AreEqual(new Vector3(2f, 5f, 1f), max);
+    }
+
+    [TestMethod]
+    public void Gltf_external_buffer_outside_the_asset_directory_is_rejected()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "unsafe.gltf"),
+            """
+            {
+              "buffers": [ { "uri": "../escape.bin", "byteLength": 12 } ],
+              "bufferViews": [ { "buffer": 0, "byteLength": 12 } ],
+              "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3" }
+              ],
+              "meshes": [
+                { "primitives": [ { "attributes": { "POSITION": 0 } } ] }
+              ]
+            }
+            """);
+
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/unsafe.gltf");
+
+        Assert.IsFalse(provider.TryGetNodeBounds(node, out _, out _));
+    }
+
+    [TestMethod]
     public void Non_obj_meshes_fall_back_instead_of_guessing()
     {
         File.WriteAllText(Path.Combine(_root, "models", "mesh.ply"),
@@ -184,5 +279,37 @@ public sealed class AssetMeshBoundsProviderTests
         writer.Write((uint)chunk.Length);
         writer.Write(0x4E4F534Au);  // "JSON"
         writer.Write(chunk);
+    }
+
+    private static void WriteGlbWithBin(string path, string json, byte[] bin)
+    {
+        var jsonBytes = Encoding.UTF8.GetBytes(json);
+        var jsonPadding = (4 - jsonBytes.Length % 4) % 4;
+        var jsonChunk = new byte[jsonBytes.Length + jsonPadding];
+        Array.Fill(jsonChunk, (byte)' ');
+        Array.Copy(jsonBytes, jsonChunk, jsonBytes.Length);
+        var binPadding = (4 - bin.Length % 4) % 4;
+        var binChunk = new byte[bin.Length + binPadding];
+        Array.Copy(bin, binChunk, bin.Length);
+        using var stream = File.Create(path);
+        using var writer = new BinaryWriter(stream);
+        writer.Write(0x46546C67u);  // "glTF"
+        writer.Write(1u);           // version
+        writer.Write((uint)(12 + 8 + jsonChunk.Length + 8 + binChunk.Length));
+        writer.Write((uint)jsonChunk.Length);
+        writer.Write(0x4E4F534Au);  // "JSON"
+        writer.Write(jsonChunk);
+        writer.Write((uint)binChunk.Length);
+        writer.Write(0x004E4942u);  // "BIN\0"
+        writer.Write(binChunk);
+    }
+
+    private static byte[] FloatBin(params float[] values)
+    {
+        var bytes = new byte[values.Length * sizeof(float)];
+        for (var index = 0; index < values.Length; index++)
+            BinaryPrimitives.WriteSingleLittleEndian(
+                bytes.AsSpan(index * sizeof(float)), values[index]);
+        return bytes;
     }
 }

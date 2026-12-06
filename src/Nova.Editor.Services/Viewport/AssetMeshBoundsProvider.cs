@@ -32,6 +32,9 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     : IMeshBoundsProvider
 {
     private const int MaxLines = 500_000;
+    private const int MaxVertices = 8_000_000;
+    private const long MaxBufferBytes = 64L * 1024L * 1024L;
+    private const int GltfFloat = 5126;
 
     private readonly AssetCatalog _catalog = catalog;
     private readonly Dictionary<string, CachedBounds> _cache =
@@ -79,18 +82,20 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             return TryReadObjBounds(fullPath, out min, out max);
         try
         {
+            var directory = Path.GetDirectoryName(fullPath);
             if (string.Equals(extension, ".gltf",
                     StringComparison.OrdinalIgnoreCase))
             {
                 return TryReadGltfBounds(
-                    File.ReadAllBytes(fullPath), out min, out max);
+                    File.ReadAllBytes(fullPath), directory, null,
+                    out min, out max);
             }
 
             if (string.Equals(extension, ".glb",
                     StringComparison.OrdinalIgnoreCase))
             {
                 return TryReadGlbBounds(
-                    File.ReadAllBytes(fullPath), out min, out max);
+                    File.ReadAllBytes(fullPath), directory, out min, out max);
             }
         }
         catch (IOException)
@@ -184,7 +189,8 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     }
 
     private static bool TryReadGltfBounds(ReadOnlyMemory<byte> json,
-        out Vector3 min, out Vector3 max)
+        string? baseDirectory, byte[]? glbBinary, out Vector3 min,
+        out Vector3 max)
     {
         min = default;
         max = default;
@@ -197,6 +203,16 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         {
             return false;
         }
+
+        var bufferViews = root.TryGetProperty("bufferViews", out var views) &&
+                          views.ValueKind == JsonValueKind.Array
+            ? views
+            : default;
+        var buffers = root.TryGetProperty("buffers", out var buffersElement) &&
+                      buffersElement.ValueKind == JsonValueKind.Array
+            ? buffersElement
+            : default;
+        var bufferCache = new Dictionary<int, byte[]>();
 
         var any = false;
         var accessorCount = accessors.GetArrayLength();
@@ -221,11 +237,24 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                 if (accessorIndex < 0 || accessorIndex >= accessorCount)
                     continue;
                 var accessor = accessors[accessorIndex];
-                if (!accessor.TryGetProperty("min", out var accessorMin) ||
-                    !accessor.TryGetProperty("max", out var accessorMax) ||
-                    !TryGetVec3(accessorMin, out var localMin) ||
-                    !TryGetVec3(accessorMax, out var localMax))
+
+                Vector3 localMin;
+                Vector3 localMax;
+                if (accessor.TryGetProperty("min", out var accessorMin) &&
+                    accessor.TryGetProperty("max", out var accessorMax) &&
+                    TryGetVec3(accessorMin, out localMin) &&
+                    TryGetVec3(accessorMax, out localMax))
                 {
+                    // Fast path: conforming exporters publish POSITION min/max.
+                }
+                else if (!TryReadAccessorDataBounds(
+                             accessors, accessorIndex, bufferViews, buffers,
+                             baseDirectory, glbBinary, bufferCache,
+                             out localMin, out localMax))
+                {
+                    // Matches the native importer, which reads the buffer data
+                    // directly; assets without min/max still get real bounds
+                    // instead of the conservative unit fallback.
                     continue;
                 }
 
@@ -238,13 +267,211 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         return any;
     }
 
-    private static bool TryReadGlbBounds(byte[] bytes, out Vector3 min,
-        out Vector3 max)
+    private static bool TryReadAccessorDataBounds(
+        JsonElement accessors, int accessorIndex, JsonElement bufferViews,
+        JsonElement buffers, string? baseDirectory, byte[]? glbBinary,
+        Dictionary<int, byte[]> bufferCache, out Vector3 min, out Vector3 max)
+    {
+        min = default;
+        max = default;
+        var accessor = accessors[accessorIndex];
+        if (accessor.ValueKind != JsonValueKind.Object ||
+            accessor.TryGetProperty("sparse", out _) ||
+            !TryGetInt(accessor, "count", out var count) ||
+            count <= 0 || count > MaxVertices ||
+            !TryGetInt(accessor, "componentType", out var componentType) ||
+            componentType != GltfFloat ||
+            !accessor.TryGetProperty("type", out var type) ||
+            type.ValueKind != JsonValueKind.String ||
+            !string.Equals(type.GetString(), "VEC3", StringComparison.Ordinal) ||
+            !TryGetInt(accessor, "bufferView", out var viewIndex))
+        {
+            return false;
+        }
+
+        if (bufferViews.ValueKind != JsonValueKind.Array ||
+            viewIndex < 0 || viewIndex >= bufferViews.GetArrayLength())
+        {
+            return false;
+        }
+
+        var view = bufferViews[viewIndex];
+        if (view.ValueKind != JsonValueKind.Object ||
+            TryGetInt(view, "byteStride", out var stride) && stride != 0 ||
+            !TryGetInt(view, "buffer", out var bufferIndex) ||
+            !TryGetInt(view, "byteLength", out var viewLength) ||
+            viewLength <= 0)
+        {
+            return false;
+        }
+
+        var viewOffset = 0;
+        TryGetInt(view, "byteOffset", out viewOffset);
+        var accessorOffset = 0;
+        TryGetInt(accessor, "byteOffset", out accessorOffset);
+
+        var elementSize = 3 * sizeof(float);
+        if (accessorOffset < 0 || viewOffset < 0 ||
+            (long)accessorOffset + (long)count * elementSize > viewLength)
+        {
+            return false;
+        }
+
+        if (!TryResolveBufferData(
+                buffers, bufferIndex, baseDirectory, glbBinary, bufferCache,
+                out var data))
+        {
+            return false;
+        }
+
+        if (viewOffset < 0 || viewOffset > data.Length ||
+            (long)viewOffset + viewLength > data.Length)
+        {
+            return false;
+        }
+
+        var start = viewOffset + accessorOffset;
+        if ((long)start + (long)count * elementSize > data.Length)
+            return false;
+
+        var span = data.AsSpan();
+        var any = false;
+        for (var index = 0; index < count; index++)
+        {
+            var point = start + index * elementSize;
+            var x = BinaryPrimitives.ReadSingleLittleEndian(span[point..]);
+            var y = BinaryPrimitives.ReadSingleLittleEndian(span[(point + 4)..]);
+            var z = BinaryPrimitives.ReadSingleLittleEndian(span[(point + 8)..]);
+            if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
+                continue;
+            var vertex = new Vector3(x, y, z);
+            min = any ? Vector3.Min(min, vertex) : vertex;
+            max = any ? Vector3.Max(max, vertex) : vertex;
+            any = true;
+        }
+
+        return any;
+    }
+
+    private static bool TryResolveBufferData(
+        JsonElement buffers, int index, string? baseDirectory,
+        byte[]? glbBinary, Dictionary<int, byte[]> cache, out byte[] data)
+    {
+        if (cache.TryGetValue(index, out data)) return true;
+        data = Array.Empty<byte>();
+        if (buffers.ValueKind != JsonValueKind.Array ||
+            index < 0 || index >= buffers.GetArrayLength())
+        {
+            return false;
+        }
+
+        var buffer = buffers[index];
+        if (buffer.ValueKind != JsonValueKind.Object)
+            return false;
+
+        var declaredLength = long.MaxValue;
+        if (buffer.TryGetProperty("byteLength", out var lengthElement) &&
+            lengthElement.ValueKind == JsonValueKind.Number)
+        {
+            declaredLength = lengthElement.GetInt64();
+        }
+
+        if (buffer.TryGetProperty("uri", out var uriElement) &&
+            uriElement.ValueKind == JsonValueKind.String)
+        {
+            var uri = uriElement.GetString() ?? string.Empty;
+            if (!TryReadBufferUri(uri, baseDirectory, out data))
+                return false;
+        }
+        else
+        {
+            // GLB stores buffer 0 inline in the BIN chunk; external accessors
+            // must still carry an explicit URI.
+            if (glbBinary is null || index != 0)
+                return false;
+            data = glbBinary;
+        }
+
+        if ((long)data.Length > MaxBufferBytes ||
+            declaredLength > data.Length)
+        {
+            return false;
+        }
+
+        cache[index] = data;
+        return true;
+    }
+
+    private static bool TryReadBufferUri(string uri, string? baseDirectory,
+        out byte[] data)
+    {
+        data = Array.Empty<byte>();
+        if (string.IsNullOrWhiteSpace(uri))
+            return false;
+
+        if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            var comma = uri.IndexOf(',');
+            if (comma <= 0 || !uri[..comma].EndsWith(
+                    ";base64", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            try
+            {
+                data = Convert.FromBase64String(uri[(comma + 1)..]);
+                return true;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+        // External buffers must stay beside the glTF file; reject schemes,
+        // absolute paths, and parent traversal.
+        if (baseDirectory is null || !IsSafeRelativeBufferPath(uri))
+            return false;
+
+        try
+        {
+            var path = Path.Combine(baseDirectory, uri.Replace('\\', '/'));
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length > MaxBufferBytes)
+                return false;
+            data = File.ReadAllBytes(path);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSafeRelativeBufferPath(string uri)
+    {
+        if (uri.IndexOf(':') >= 0 || Path.IsPathRooted(uri))
+            return false;
+        var normalized = uri.Replace('\\', '/');
+        foreach (var segment in normalized.Split('/'))
+        {
+            if (segment.Length == 0 || segment == "..")
+                return false;
+        }
+        return true;
+    }
+
+    private static bool TryReadGlbBounds(byte[] bytes, string? baseDirectory,
+        out Vector3 min, out Vector3 max)
     {
         // GLB header: magic, version, total length; then length/type chunks.
-        // Only the JSON chunk is inspected because it carries accessor min/max.
         const uint magic = 0x46546C67u;  // "glTF"
         const uint jsonChunk = 0x4E4F534Au;  // "JSON"
+        const uint binChunk = 0x004E4942u;  // "BIN\0"
         min = default;
         max = default;
         if (bytes.Length < 12 ||
@@ -253,6 +480,8 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             return false;
         }
 
+        ReadOnlyMemory<byte> json = default;
+        byte[]? bin = null;
         var offset = 12;
         while (offset + 8 <= bytes.Length)
         {
@@ -265,14 +494,28 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                 return false;
             if (chunkType == jsonChunk)
             {
-                return TryReadGltfBounds(
-                    bytes.AsMemory(offset, (int)chunkLength), out min, out max);
+                json = bytes.AsMemory(offset, (int)chunkLength);
+            }
+            else if (chunkType == binChunk && bin is null)
+            {
+                bin = bytes.AsSpan(offset, (int)chunkLength).ToArray();
             }
 
             offset += (int)chunkLength;
         }
 
-        return false;
+        return !json.IsEmpty && TryReadGltfBounds(
+            json, baseDirectory, bin, out min, out max);
+    }
+
+    private static bool TryGetInt(JsonElement element, string name,
+        out int value)
+    {
+        value = 0;
+        return element.ValueKind == JsonValueKind.Object &&
+               element.TryGetProperty(name, out var property) &&
+               property.ValueKind == JsonValueKind.Number &&
+               property.TryGetInt32(out value);
     }
 
     private static bool TryGetVec3(JsonElement element, out Vector3 value)

@@ -1783,6 +1783,43 @@ TEST_F(EditorBridgeTest, F1CameraComponentLifecycle) {
               static_cast<int32_t>(std::strlen("1 2 3 4")));
     EXPECT_STREQ(v, "1 2 3 4");
 
+    // Clip / projection fields are part of the component contract now; the
+    // editor frustum overlay reads them instead of fixed constants.
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "fov", "45"), 0);
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
+                                                 "fov", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("45")));
+    EXPECT_STREQ(v, "45");
+
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "near", "0.25"), 0);
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
+                                                 "near", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("0.25")));
+    EXPECT_STREQ(v, "0.25");
+
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "far", "250"), 0);
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
+                                                 "far", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("250")));
+    EXPECT_STREQ(v, "250");
+
+    // Out-of-range clip values are clamped or rejected instead of stored.
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "fov", "500"), 0);
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
+                                                 "fov", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("179")));
+    EXPECT_STREQ(v, "179");
+    EXPECT_LT(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "near", "-1"), 0);
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, idx, "Camera",
+                                                 "near", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("0.25")));
+    EXPECT_STREQ(v, "0.25");
+
     EXPECT_EQ(EditorSession_IsDirty(m_Session), 1);
 
     // 移除：处�?-> 无，计数归零
@@ -1849,6 +1886,12 @@ TEST_F(EditorBridgeTest, F1CameraSaveLoadColdRestart) {
                                                  "viewport", "0 0 800 600"), 0);
     EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
                                                  "bounds", "1 2 3 4"), 0);
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "fov", "55"), 0);
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "near", "0.2"), 0);
+    EXPECT_EQ(EditorSession_SetComponentProperty(m_Session, idx, "Camera",
+                                                 "far", "900"), 0);
     EXPECT_EQ(EditorSession_SaveProject(m_Session), 1);
 
     // 落盘证据：场�?JSON �?components[] �?Camera 类型的�?
@@ -1862,6 +1905,9 @@ TEST_F(EditorBridgeTest, F1CameraSaveLoadColdRestart) {
         EXPECT_NE(text.find("Camera"), std::string::npos)
             << "scene must persist Camera component";
         EXPECT_NE(text.find("\"zoom\": 3"), std::string::npos);
+        EXPECT_NE(text.find("\"fov\""), std::string::npos);
+        EXPECT_NE(text.find("\"near\""), std::string::npos);
+        EXPECT_NE(text.find("\"far\""), std::string::npos);
     }
 
     // 冷重启等价：重新 OpenProject �?LoadSnapshotFromFile→Instantiate 重建
@@ -1886,6 +1932,18 @@ TEST_F(EditorBridgeTest, F1CameraSaveLoadColdRestart) {
                                                  "bounds", v, sizeof(v)),
               static_cast<int32_t>(std::strlen("1 2 3 4")));
     EXPECT_STREQ(v, "1 2 3 4");
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, reloadIdx, "Camera",
+                                                 "fov", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("55")));
+    EXPECT_STREQ(v, "55");
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, reloadIdx, "Camera",
+                                                 "near", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("0.2")));
+    EXPECT_STREQ(v, "0.2");
+    EXPECT_EQ(EditorSession_GetComponentProperty(m_Session, reloadIdx, "Camera",
+                                                 "far", v, sizeof(v)),
+              static_cast<int32_t>(std::strlen("900")));
+    EXPECT_STREQ(v, "900");
 
     (void)oldcwd;
     std::filesystem::current_path(oldcwd);

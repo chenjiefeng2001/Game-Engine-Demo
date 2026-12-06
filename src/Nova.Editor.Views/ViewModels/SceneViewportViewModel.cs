@@ -1688,6 +1688,20 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             near = previous.NearPlane;
             far = previous.FarPlane;
         }
+        // Camera View should reproduce the authored scene camera clip planes
+        // instead of merely copying the editor navigation defaults.
+        if (cameraNode.GetProperty("camera.near") is { } rawNear &&
+            (float)Convert.ToDouble(rawNear) is var authoredNear &&
+            float.IsFinite(authoredNear) && authoredNear > 0f)
+        {
+            near = authoredNear;
+        }
+        if (cameraNode.GetProperty("camera.far") is { } rawFar &&
+            (float)Convert.ToDouble(rawFar) is var authoredFar &&
+            float.IsFinite(authoredFar) && authoredFar > near)
+        {
+            far = authoredFar;
+        }
 
         var fov = cameraNode.GetProperty("camera.fov") is { } rawFov
             ? (float)Convert.ToDouble(rawFov)

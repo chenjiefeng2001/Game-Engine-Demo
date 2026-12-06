@@ -201,8 +201,9 @@ public static class NativeSceneDocumentLoader
                         case SceneComponentTypes.Camera:
                             node.AttachComponent(type);
                             SceneNodeSchema.ApplyDefaults(node, type);
-                            // Legacy authoring fields stay in the sidecar; the
-                            // native CameraComponent contract is below.
+                            // fov/near/far are part of the native camera
+                            // contract and feed both Camera View and the
+                            // native frustum overlay.
                             CopyNumber(data, node, "fov", "camera.fov");
                             CopyNumber(data, node, "near", "camera.near");
                             CopyNumber(data, node, "far", "camera.far");
