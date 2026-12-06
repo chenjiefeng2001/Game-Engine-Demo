@@ -98,6 +98,9 @@
                     IsChecked="{Binding ViewportQuadViewEnabled, Mode=OneWay}"
                     Command="{Binding ViewportToggleQuadViewCommand}"
                     IsEnabled="{Binding CanViewportQuadView}" />
+          <MenuItem Header="{loc:Text viewport.command.cycle-shading}"
+                    Command="{Binding ViewportCycleShadingCommand}"
+                    IsEnabled="{Binding CanViewportCycleShading}" />
           <MenuItem Header="{loc:Text viewport.command.toggle-projection}"
                     Command="{Binding ViewportToggleProjectionCommand}"
                     IsEnabled="{Binding CanViewportToggleProjection}" />

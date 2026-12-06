@@ -484,6 +484,9 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         ViewportToggleQuadViewCommand = new RelayCommand(
             () => ExecuteCommand(NovaCommandIds.ViewportToggleQuadView),
             () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleQuadView));
+        ViewportCycleShadingCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportCycleShading),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportCycleShading));
         ViewportToggleProjectionCommand = new RelayCommand(
             () => ExecuteCommand(NovaCommandIds.ViewportToggleProjection),
             () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleProjection));
@@ -1052,6 +1055,12 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => Scene.SupportsViewportLayout,
             () => Scene.QuadView = !Scene.QuadView,
             null, null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCycleShading,
+            NovaStrings.Get("viewport.command.cycle-shading"),
+            () => Scene.SupportsViewMode,
+            () => Scene.CycleShading(),
+            "Shift+Z", null, viewportCategory));
 
         // Alignment is a managed scene edit, so it goes through the same router
         // as authoring commands. Each axis/mode pair is addressable by id and
@@ -1661,6 +1670,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     public RelayCommand ViewportLookDownYCommand { get; }
     public RelayCommand ViewportLookDownZCommand { get; }
     public RelayCommand ViewportToggleQuadViewCommand { get; }
+    public RelayCommand ViewportCycleShadingCommand { get; }
     public RelayCommand ViewportToggleProjectionCommand { get; }
     public RelayCommand ViewportCycleSpaceCommand { get; }
     public RelayCommand ViewportToggleMeasureCommand { get; }
@@ -1704,6 +1714,8 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         => _workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownZ);
     public bool CanViewportQuadView
         => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleQuadView);
+    public bool CanViewportCycleShading
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportCycleShading);
     public bool CanViewportToggleProjection
         => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleProjection);
     public bool CanViewportCycleSpace
@@ -3025,6 +3037,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Raise(nameof(CanViewportLookDownY));
         Raise(nameof(CanViewportLookDownZ));
         Raise(nameof(CanViewportQuadView));
+        Raise(nameof(CanViewportCycleShading));
         Raise(nameof(CanViewportToggleProjection));
         Raise(nameof(CanViewportCycleSpace));
         Raise(nameof(CanViewportToggleMeasure));
@@ -3053,6 +3066,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         ViewportLookDownYCommand.RaiseCanExecuteChanged();
         ViewportLookDownZCommand.RaiseCanExecuteChanged();
         ViewportToggleQuadViewCommand.RaiseCanExecuteChanged();
+        ViewportCycleShadingCommand.RaiseCanExecuteChanged();
         ViewportToggleProjectionCommand.RaiseCanExecuteChanged();
         ViewportCycleSpaceCommand.RaiseCanExecuteChanged();
         ViewportToggleMeasureCommand.RaiseCanExecuteChanged();

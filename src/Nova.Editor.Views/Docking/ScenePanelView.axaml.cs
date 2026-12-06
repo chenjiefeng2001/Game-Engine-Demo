@@ -2471,6 +2471,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             case Key.M when e.KeyModifiers == KeyModifiers.None:
                 _viewModel.ToggleMeasure();
                 break;
+            case Key.Z when e.KeyModifiers == KeyModifiers.Shift:
+                _viewModel.CycleShading();
+                break;
             case Key.Escape:
                 _viewModel.SetDelta(string.Empty);
                 CancelGizmoDrag();
@@ -2622,6 +2625,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnSnapClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ToggleSnap();
+
+    private void OnCycleShadingClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.CycleShading();
 
     private void OnCameraViewClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ToggleCameraView();

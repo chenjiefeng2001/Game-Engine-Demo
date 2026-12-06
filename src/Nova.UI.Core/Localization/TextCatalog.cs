@@ -546,6 +546,9 @@ public static class TextCatalogFactory
         yield return New("viewport.command.select-similar", "Select Similar");
         yield return New("viewport.command.camera-view", "Camera View");
         yield return New("viewport.command.quad-view", "Toggle Quad View");
+        yield return New("viewport.command.cycle-shading", "Cycle Shading");
+        yield return New("viewport.shading.tip", "Cycle shading (Shift+Z)");
+        yield return New("viewport.shading.current", "Shading: {0}");
         yield return New("viewport.camera-view.tip",
             "Toggle camera view (Ctrl+NumPad0)");
         yield return New("viewport.select-similar.requires-selection",

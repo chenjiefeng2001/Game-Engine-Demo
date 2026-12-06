@@ -1147,6 +1147,25 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         ? NovaStrings.Get("viewport.projection.ortho")
         : NovaStrings.Get("viewport.projection.perspective");
 
+    /// <summary>
+    /// Quick shading switch used by the chrome button and Shift+Z. It cycles
+    /// only modes the renderer actually produces; any diagnostic or PBR channel
+    /// snaps back to Shaded first, then advances through the common trio.
+    /// </summary>
+    public void CycleShading()
+    {
+        if (!Capabilities.SupportsRenderModes)
+            return;
+        var next = _renderMode switch
+        {
+            "Shaded" => "Wireframe",
+            "Wireframe" => "Unlit",
+            _ => "Shaded",
+        };
+        RenderMode = next;
+        SetDelta(NovaStrings.Format("viewport.shading.current", next));
+    }
+
     public bool SupportsViewMode => Capabilities.SupportsRenderModes;
 
     public bool SupportsDrawCalls => Capabilities.SupportsDrawCallStats;

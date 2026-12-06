@@ -159,6 +159,7 @@ public static class NovaCommandIds
     public static readonly UiId ViewportLookDownY = new("viewport.look-down-y");
     public static readonly UiId ViewportLookDownZ = new("viewport.look-down-z");
     public static readonly UiId ViewportToggleQuadView = new("viewport.toggle-quad-view");
+    public static readonly UiId ViewportCycleShading = new("viewport.cycle-shading");
     public static readonly UiId ViewportAlignXMin = new("viewport.align.x-min");
     public static readonly UiId ViewportAlignXCenter = new("viewport.align.x-center");
     public static readonly UiId ViewportAlignXMax = new("viewport.align.x-max");
