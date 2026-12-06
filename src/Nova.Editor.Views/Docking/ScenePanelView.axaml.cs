@@ -2279,6 +2279,14 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 }
                 menu.Items.Add(align);
             }
+            menu.Items.Add(ContextItem(NovaStrings.Get("viewport.command.select-similar"),
+                NovaIconKind.Select, () => shell.Workspace.Execute(
+                    NovaCommandIds.ViewportSelectSimilar),
+                shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportSelectSimilar)));
+            menu.Items.Add(ContextItem(NovaStrings.Get("viewport.command.isolate"),
+                NovaIconKind.Eye, () => shell.Workspace.Execute(
+                    NovaCommandIds.ViewportIsolateSelection),
+                shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportIsolateSelection)));
             menu.Items.Add(new Separator());
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.duplicate"),
                 NovaIconKind.File, () => shell.DuplicateNodeCommand.Execute(null),

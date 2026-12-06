@@ -969,6 +969,18 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => true,
             () => Scene.ToggleMeasure(),
             "M", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportIsolateSelection,
+            NovaStrings.Get("viewport.command.isolate"),
+            () => _workspace.Selection.SelectedId is not null,
+            () => Scene.ToggleLocalView(),
+            null, null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportSelectSimilar,
+            NovaStrings.Get("viewport.command.select-similar"),
+            () => _workspace.Selection.SelectedId is not null,
+            () => _workspace.SelectSimilar(),
+            null, null, viewportCategory));
 
         // Alignment is a managed scene edit, so it goes through the same router
         // as authoring commands. Each axis/mode pair is addressable by id and
