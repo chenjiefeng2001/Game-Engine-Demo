@@ -114,11 +114,38 @@ public sealed class ViewportSelectionOperationsTests
             entry => entry.Id == NovaCommandIds.ViewportToggleCameraView));
     }
 
+    [TestMethod]
+    public void AxisAndQuadViewCommandsAreRegisteredAndGated()
+    {
+        var workspace = CreateWorkspace();
+        workspace.ViewportFrameSource = new EngineProfileSource();
+        using var shell = new EditorShellViewModel(workspace);
+        var router = shell.Workspace.Router;
+
+        Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportLookDownX));
+        Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportLookDownY));
+        Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportLookDownZ));
+        Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportToggleQuadView));
+
+        Assert.IsFalse(shell.Scene.QuadView);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportToggleQuadView).Success);
+        Assert.IsTrue(shell.Scene.QuadView);
+        Assert.IsTrue(shell.ViewportQuadViewEnabled);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportToggleQuadView).Success);
+        Assert.IsFalse(shell.Scene.QuadView);
+        Assert.IsFalse(shell.ViewportQuadViewEnabled);
+
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportLookDownX).Success);
+        Assert.IsTrue(shell.Scene.Orthographic);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportLookDownY).Success);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportLookDownZ).Success);
+    }
+
     private sealed class EngineProfileSource : IViewportFrameSource
     {
         public bool IsAvailable => true;
         public ISceneViewportCapabilities Capabilities
-            => SceneViewportCapabilities.EngineHost;
+            => SceneViewportCapabilities.EngineHostQuad;
         public string BackendName => "test-engine";
         public ulong LastFrameId => 0;
         public double LastFrameSeconds => 0d;

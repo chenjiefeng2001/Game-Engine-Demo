@@ -75,6 +75,50 @@
         <MenuItem Header="{loc:Text shell.view.toggle-console}" Command="{Binding ToggleConsoleCommand}"
                     IsEnabled="{Binding CanToggleConsole}" />
         <Separator />
+        <MenuItem x:Name="ViewportMenu" Header="{loc:Text shell.view.viewport}">
+          <MenuItem Header="{loc:Text viewport.context.focus}"
+                    Command="{Binding ViewportFrameSelectedCommand}"
+                    IsEnabled="{Binding CanViewportFrameSelected}" />
+          <MenuItem Header="{loc:Text viewport.context.frame-all}"
+                    Command="{Binding ViewportFrameAllCommand}"
+                    IsEnabled="{Binding CanViewportFrameAll}" />
+          <Separator />
+          <MenuItem Header="{loc:Text viewport.axis.x}"
+                    Command="{Binding ViewportLookDownXCommand}"
+                    IsEnabled="{Binding CanViewportLookDownX}" />
+          <MenuItem Header="{loc:Text viewport.axis.y}"
+                    Command="{Binding ViewportLookDownYCommand}"
+                    IsEnabled="{Binding CanViewportLookDownY}" />
+          <MenuItem Header="{loc:Text viewport.axis.z}"
+                    Command="{Binding ViewportLookDownZCommand}"
+                    IsEnabled="{Binding CanViewportLookDownZ}" />
+          <Separator />
+          <MenuItem Header="{loc:Text viewport.command.quad-view}"
+                    ToggleType="CheckBox"
+                    IsChecked="{Binding ViewportQuadViewEnabled, Mode=OneWay}"
+                    Command="{Binding ViewportToggleQuadViewCommand}"
+                    IsEnabled="{Binding CanViewportQuadView}" />
+          <MenuItem Header="{loc:Text viewport.command.toggle-projection}"
+                    Command="{Binding ViewportToggleProjectionCommand}"
+                    IsEnabled="{Binding CanViewportToggleProjection}" />
+          <MenuItem Header="{loc:Text viewport.command.cycle-space}"
+                    Command="{Binding ViewportCycleSpaceCommand}"
+                    IsEnabled="{Binding CanViewportCycleSpace}" />
+          <Separator />
+          <MenuItem Header="{loc:Text viewport.command.isolate}"
+                    Command="{Binding ViewportIsolateSelectionCommand}"
+                    IsEnabled="{Binding CanViewportIsolateSelection}" />
+          <MenuItem Header="{loc:Text viewport.command.select-similar}"
+                    Command="{Binding ViewportSelectSimilarCommand}"
+                    IsEnabled="{Binding CanViewportSelectSimilar}" />
+          <MenuItem Header="{loc:Text viewport.command.camera-view}"
+                    Command="{Binding ViewportToggleCameraViewCommand}"
+                    IsEnabled="{Binding CanViewportToggleCameraView}" />
+          <MenuItem Header="{loc:Text viewport.command.toggle-measure}"
+                    Command="{Binding ViewportToggleMeasureCommand}"
+                    IsEnabled="{Binding CanViewportToggleMeasure}" />
+        </MenuItem>
+        <Separator />
         <MenuItem x:Name="HiddenPanelsMenu" Header="{loc:Text shell.view.hidden-panels}" />
         <MenuItem x:Name="DiagnosticsMenuItem"
                   Header="{loc:Text shell.view.diagnostics}"

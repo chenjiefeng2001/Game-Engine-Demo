@@ -464,6 +464,44 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         StopCommand = new RelayCommand(
             () => { Scene.StopTransport(); ReportTransport(); },
             () => CanStop);
+        // View > Viewport entries. Each command mirrors a router descriptor so
+        // the menu does not duplicate gesture or availability logic.
+        ViewportFrameSelectedCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportFrameSelected),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportFrameSelected));
+        ViewportFrameAllCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportFrameAll),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportFrameAll));
+        ViewportLookDownXCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportLookDownX),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownX));
+        ViewportLookDownYCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportLookDownY),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownY));
+        ViewportLookDownZCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportLookDownZ),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownZ));
+        ViewportToggleQuadViewCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportToggleQuadView),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleQuadView));
+        ViewportToggleProjectionCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportToggleProjection),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleProjection));
+        ViewportCycleSpaceCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportCycleSpace),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportCycleSpace));
+        ViewportToggleMeasureCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportToggleMeasure),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleMeasure));
+        ViewportIsolateSelectionCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportIsolateSelection),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportIsolateSelection));
+        ViewportSelectSimilarCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportSelectSimilar),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportSelectSimilar));
+        ViewportToggleCameraViewCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportToggleCameraView),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleCameraView));
         _lastTransportState = Scene.TransportState;
         Scene.TransportChanged += OnTransportChanged;
         Scene.PropertyChanged += OnScenePropertyChanged;
@@ -990,6 +1028,30 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
                   && (Scene.CameraViewActive || _selectedNode?.Node.Type == "Camera"),
             () => Scene.ToggleCameraView(),
             "Ctrl+NumPad0", null, viewportCategory));
+        // Standard axis views and the quad-view toggle are the last view
+        // operations exposed only by the viewport chrome. Registering them
+        // keeps the View menu, palette and keyboard on one descriptor.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportLookDownX, NovaStrings.Get("viewport.axis.x"),
+            () => Scene.SupportsCameraState,
+            () => Scene.SetCameraAxis(0),
+            "NumPad3", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportLookDownY, NovaStrings.Get("viewport.axis.y"),
+            () => Scene.SupportsCameraState,
+            () => Scene.SetCameraAxis(1),
+            "NumPad7", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportLookDownZ, NovaStrings.Get("viewport.axis.z"),
+            () => Scene.SupportsCameraState,
+            () => Scene.SetCameraAxis(2),
+            "NumPad1", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportToggleQuadView,
+            NovaStrings.Get("viewport.command.quad-view"),
+            () => Scene.SupportsViewportLayout,
+            () => Scene.QuadView = !Scene.QuadView,
+            null, null, viewportCategory));
 
         // Alignment is a managed scene edit, so it goes through the same router
         // as authoring commands. Each axis/mode pair is addressable by id and
@@ -1593,6 +1655,18 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     public RelayCommand ResetLayoutCommand { get; }
     public RelayCommand UndoLayoutCommand { get; }
     public RelayCommand RedoLayoutCommand { get; }
+    public RelayCommand ViewportFrameSelectedCommand { get; }
+    public RelayCommand ViewportFrameAllCommand { get; }
+    public RelayCommand ViewportLookDownXCommand { get; }
+    public RelayCommand ViewportLookDownYCommand { get; }
+    public RelayCommand ViewportLookDownZCommand { get; }
+    public RelayCommand ViewportToggleQuadViewCommand { get; }
+    public RelayCommand ViewportToggleProjectionCommand { get; }
+    public RelayCommand ViewportCycleSpaceCommand { get; }
+    public RelayCommand ViewportToggleMeasureCommand { get; }
+    public RelayCommand ViewportIsolateSelectionCommand { get; }
+    public RelayCommand ViewportSelectSimilarCommand { get; }
+    public RelayCommand ViewportToggleCameraViewCommand { get; }
 
     /// <summary>
     /// Menu availability for the layout history. Avalonia does not derive a
@@ -1618,6 +1692,33 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     public bool CanToggleInspector => _workspace.Router.CanExecute(NovaCommandIds.ToggleInspector);
     public bool CanToggleConsole => _workspace.Router.CanExecute(NovaCommandIds.ToggleConsole);
     public bool CanShowDiagnostics => _workspace.Router.CanExecute(NovaCommandIds.ShowDiagnostics);
+    public bool CanViewportFrameSelected
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportFrameSelected);
+    public bool CanViewportFrameAll
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportFrameAll);
+    public bool CanViewportLookDownX
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownX);
+    public bool CanViewportLookDownY
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownY);
+    public bool CanViewportLookDownZ
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportLookDownZ);
+    public bool CanViewportQuadView
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleQuadView);
+    public bool CanViewportToggleProjection
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleProjection);
+    public bool CanViewportCycleSpace
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportCycleSpace);
+    public bool CanViewportToggleMeasure
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleMeasure);
+    public bool CanViewportIsolateSelection
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportIsolateSelection);
+    public bool CanViewportSelectSimilar
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportSelectSimilar);
+    public bool CanViewportToggleCameraView
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleCameraView);
+    /// <summary>Mirrors <see cref="SceneViewportViewModel.QuadView"/> for the
+    /// checkable View menu entry.</summary>
+    public bool ViewportQuadViewEnabled => Scene.QuadView;
 
     public bool CanUndoLayout => _workspace.Router.CanExecute(NovaCommandIds.UndoLayout);
 
@@ -2260,6 +2361,11 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
 
     private void OnScenePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(SceneViewportViewModel.QuadView))
+        {
+            Raise(nameof(ViewportQuadViewEnabled));
+            return;
+        }
         if (e.PropertyName != nameof(SceneViewportViewModel.CanOpenGameDebugMenu))
             return;
         Raise(nameof(CanToggleGameDebug));
@@ -2913,6 +3019,18 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Raise(nameof(CanToggleInspector));
         Raise(nameof(CanToggleConsole));
         Raise(nameof(CanShowDiagnostics));
+        Raise(nameof(CanViewportFrameSelected));
+        Raise(nameof(CanViewportFrameAll));
+        Raise(nameof(CanViewportLookDownX));
+        Raise(nameof(CanViewportLookDownY));
+        Raise(nameof(CanViewportLookDownZ));
+        Raise(nameof(CanViewportQuadView));
+        Raise(nameof(CanViewportToggleProjection));
+        Raise(nameof(CanViewportCycleSpace));
+        Raise(nameof(CanViewportToggleMeasure));
+        Raise(nameof(CanViewportIsolateSelection));
+        Raise(nameof(CanViewportSelectSimilar));
+        Raise(nameof(CanViewportToggleCameraView));
         CommandPalette.RefreshPreservingSelection();
         AddNodeCommand.RaiseCanExecuteChanged();
         DeleteNodeCommand.RaiseCanExecuteChanged();
@@ -2929,6 +3047,18 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         CloseProjectCommand.RaiseCanExecuteChanged();
         ToggleGameViewCommand.RaiseCanExecuteChanged();
         ToggleGameDebugMenuCommand.RaiseCanExecuteChanged();
+        ViewportFrameSelectedCommand.RaiseCanExecuteChanged();
+        ViewportFrameAllCommand.RaiseCanExecuteChanged();
+        ViewportLookDownXCommand.RaiseCanExecuteChanged();
+        ViewportLookDownYCommand.RaiseCanExecuteChanged();
+        ViewportLookDownZCommand.RaiseCanExecuteChanged();
+        ViewportToggleQuadViewCommand.RaiseCanExecuteChanged();
+        ViewportToggleProjectionCommand.RaiseCanExecuteChanged();
+        ViewportCycleSpaceCommand.RaiseCanExecuteChanged();
+        ViewportToggleMeasureCommand.RaiseCanExecuteChanged();
+        ViewportIsolateSelectionCommand.RaiseCanExecuteChanged();
+        ViewportSelectSimilarCommand.RaiseCanExecuteChanged();
+        ViewportToggleCameraViewCommand.RaiseCanExecuteChanged();
         Raise(nameof(CanShowGameView));
         Raise(nameof(ShowGameView));
     }
