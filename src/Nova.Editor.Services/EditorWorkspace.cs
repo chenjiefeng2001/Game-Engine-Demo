@@ -2469,6 +2469,69 @@ public sealed class EditorWorkspace
         return CommandResult.Ok();
     }
 
+    private static readonly string[] SimilarAssetKeys = ["sprite.asset", "mesh.asset"];
+
+    /// <summary>
+    /// Selects every entity that shares the active entity's type, component
+    /// contract set and primary asset reference. This is intentionally a
+    /// structural match: it never guesses at visual similarity or material
+    /// equivalence that the managed model cannot prove.
+    /// </summary>
+    public CommandResult SelectSimilar()
+    {
+        if (!IsOpen)
+            return Fail("No open scene.");
+        if (Selection.SelectedId is not { } activeId
+            || Document.Find(activeId) is not { } active
+            || ReferenceEquals(active, Document.Root))
+        {
+            return Fail(NovaStrings.Get("viewport.select-similar.requires-selection"));
+        }
+
+        var matched = Document.Root.Descendants()
+            .Where(node => ReferenceEquals(node, active) || IsSimilar(active, node))
+            .Select(node => node.Id)
+            .ToList();
+        if (!matched.Contains(activeId))
+            matched.Insert(0, activeId);
+
+        Selection.SetSelection(matched, activeId);
+        PublishSelection();
+        Log.Info(matched.Count == 1
+            ? "Select Similar: no matching entity"
+            : $"Select Similar: {matched.Count} entities");
+        return CommandResult.Ok();
+    }
+
+    private static bool IsSimilar(SceneNode active, SceneNode candidate)
+    {
+        if (candidate.Id == active.Id)
+            return true;
+        if (!string.Equals(active.Type, candidate.Type, StringComparison.Ordinal))
+            return false;
+        if (active.Components.Count != candidate.Components.Count)
+            return false;
+        var components = new HashSet<string>(active.Components, StringComparer.Ordinal);
+        if (candidate.Components.Any(component => !components.Contains(component)))
+            return false;
+
+        foreach (var key in SimilarAssetKeys)
+        {
+            var hasActive = active.HasProperty(key);
+            var hasCandidate = candidate.HasProperty(key);
+            if (hasActive != hasCandidate)
+                return false;
+            if (!hasActive)
+                continue;
+            var activeValue = active.GetProperty(key) as string;
+            var candidateValue = candidate.GetProperty(key) as string;
+            if (!string.Equals(activeValue, candidateValue, StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+
     /// <summary>Renames a node through the undo stack (F2 / context menu).</summary>
     public CommandResult RenameNode(UiId nodeId, string name)
     {
