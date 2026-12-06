@@ -789,9 +789,11 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// outlines. Game View sends 0. No floatArg.
     ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS = 77,
     /// v1.26 additive Dispatch: arg0 = Engine::ViewMode enum value
-    /// (0 Normal/Lit, 1 Unlit, 2 Wireframe, 3 ShadedWireframe, 10..39 debug
-    /// modes). Presentation state only; it changes how the next frame renders,
-    /// never the scene document. Unknown values are rejected, not clamped.
+    /// (0 Normal/Lit, 1 Unlit, 2 Wireframe, 3 ShadedWireframe, 4 X-Ray,
+    /// 10 Normal, 11 Depth, 12 Albedo, 15 Specular, 20 Lighting Only).
+    /// Presentation state only; it changes how the next frame renders, never
+    /// the scene document. Unknown values are rejected, not clamped; enum
+    /// values without a production data source are rejected too.
     ENGINE_HOST_OP_SET_VIEW_MODE = 78,
     /// v1.26 additive Fetch-only: 4 bytes int32 = the effective ViewMode.
     ENGINE_HOST_OP_GET_VIEW_MODE = 79,

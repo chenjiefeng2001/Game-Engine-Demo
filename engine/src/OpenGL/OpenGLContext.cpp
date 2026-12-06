@@ -240,7 +240,29 @@ void OpenGLContext::DrawIndexed_RHI(const std::shared_ptr<RHI::IRHIVertexArray>&
 
 	void OpenGLContext::SetViewMode(ViewMode mode) {
 		const bool wireframe = mode == ViewMode::Wireframe;
+		const bool xray = mode == ViewMode::XRay;
 		IRenderContext::SetViewMode(mode);
+
+		// X-Ray is a depth-occlusion override: the mesh pass keeps blending
+		// but never tests or writes depth, so hidden faces and objects remain
+		// visible through the translucent shell.
+		if (xray != m_XRayActive) {
+			if (xray) {
+				m_XRayDepthTestWasEnabled = m_GL.IsEnabled(GL_DEPTH_TEST) != 0;
+				m_XRayBlendWasEnabled = m_GL.IsEnabled(GL_BLEND) != 0;
+				m_GL.Enable(GL_BLEND);
+				m_GL.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				m_GL.Disable(GL_DEPTH_TEST);
+				m_GL.DepthMask(GL_FALSE);
+			} else {
+				m_GL.DepthMask(GL_TRUE);
+				if (m_XRayDepthTestWasEnabled) m_GL.Enable(GL_DEPTH_TEST);
+				else m_GL.Disable(GL_DEPTH_TEST);
+				if (m_XRayBlendWasEnabled) m_GL.Enable(GL_BLEND);
+				else m_GL.Disable(GL_BLEND);
+			}
+			m_XRayActive = xray;
+		}
 
 		m_GL.PolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
 

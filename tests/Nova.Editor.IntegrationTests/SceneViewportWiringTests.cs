@@ -515,6 +515,9 @@ public sealed class SceneViewportWiringTests
         fixture.Scene.RenderMode = "Unlit";
         Assert.AreEqual(SceneViewportRenderMode.Unlit, fixture.Source.LastViewMode);
 
+        fixture.Scene.RenderMode = "X-Ray";
+        Assert.AreEqual(SceneViewportRenderMode.XRay, fixture.Source.LastViewMode);
+
         // Fly speed is clamped to the ABI-accepted range at the source boundary.
         // One call is the initial seed (the fake cannot report a host value).
         fixture.Scene.FlySpeed = 2.5f;
@@ -999,11 +1002,20 @@ public sealed class SceneViewportWiringTests
         CollectionAssert.AreEqual(
             new[]
             {
-                "Shaded", "Wireframe", "Unlit", "Normals",
-                "Depth", "Albedo", "Lighting Only",
+                "Shaded", "Wireframe", "Unlit", "X-Ray", "Normals",
+                "Depth", "Albedo", "Specular", "Lighting Only",
             },
             SceneViewportRenderMode.Names.ToArray());
 
+        Assert.AreEqual(
+            SceneViewportRenderMode.XRay,
+            SceneViewportRenderMode.ToViewMode("X-Ray"));
+        Assert.AreEqual(
+            "X-Ray",
+            SceneViewportRenderMode.ToName(SceneViewportRenderMode.XRay));
+        Assert.AreEqual(
+            SceneViewportRenderMode.Specular,
+            SceneViewportRenderMode.ToViewMode("Specular"));
         Assert.AreEqual(
             SceneViewportRenderMode.Normals,
             SceneViewportRenderMode.ToViewMode("Normals"));
