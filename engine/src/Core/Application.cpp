@@ -1011,6 +1011,31 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
     Log::Info("[P8-G9] procedural viewport backdrop ready");
   }
 
+  // Screen-space Cavity/AO post-process. Both passes reuse the attribute-less
+  // fullscreen-triangle vertex shader used by the grid / hover overlay.
+  m_ProductionCavityShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/cavity.frag");
+  m_ProductionAOCompositeShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/ao_composite.frag");
+  const bool cavityShaderOk =
+      m_ProductionCavityShader && !m_ProductionCavityShader->IsFailed() &&
+      m_ProductionCavityShader->IsLoaded();
+  const bool compositeShaderOk =
+      m_ProductionAOCompositeShader && !m_ProductionAOCompositeShader->IsFailed() &&
+      m_ProductionAOCompositeShader->IsLoaded();
+  m_ProductionAOPostReady = cavityShaderOk && compositeShaderOk;
+  if (m_ProductionAOPostReady) {
+    if (m_GL && m_ProductionAOVao == 0)
+      m_GL->GenVertexArrays(1, &m_ProductionAOVao);
+    Log::Info("[VP-AO] screen-space cavity/AO post-process ready");
+  } else {
+    Log::Warn("[VP-AO] cavity/AO shaders failed to build; post-process disabled");
+    m_ProductionCavityShader.reset();
+    m_ProductionAOCompositeShader.reset();
+  }
+
   m_Production3DMeshRenderer->SetAmbientColor(Vec3(0.30f, 0.30f, 0.40f));
   m_Production3DMeshRenderer->AddLight({Vec3(5.0f, 10.0f, 5.0f),
                                        Vec3(1.0f, 1.0f, 1.0f), 1.0f});
@@ -1608,6 +1633,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                          uint32_t viewportHeight) {
   m_Production3DRenderableCount = 0;
   m_LastProductionUsedRenderGraph = false;
+  m_LastProductionAOPostRan = false;
 
   EditorCamera *activeCamera =
       cameraOverride ? cameraOverride : m_Production3DCamera.get();
@@ -1758,6 +1784,23 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   }
 
   m_LastProductionUsedRenderGraph = usedRenderGraph;
+
+  // Screen-space Cavity/AO runs against the depth buffer the mesh pass just
+  // wrote, before the DebugDraw overlays and pick pass, so selection outlines
+  // and the gizmo are never dimmed by the AO term.
+  if (m_ProductionViewMode == ViewMode::Cavity ||
+      m_ProductionViewMode == ViewMode::GBuffer_AO) {
+    const int32_t vpX = viewportWidth > 0 ? viewportX : 0;
+    const int32_t vpY = viewportHeight > 0 ? viewportY : 0;
+    const uint32_t vpW = viewportWidth > 0 ? viewportWidth : targetWidth;
+    const uint32_t vpH = viewportHeight > 0 ? viewportHeight : targetHeight;
+    const glm::mat4 projection = glm::make_mat4(projMat.Data());
+    const glm::mat4 inverseProjection = glm::inverse(projection);
+    m_LastProductionAOPostRan = RenderProductionCavityPost(
+        targetWidth, targetHeight, glm::value_ptr(inverseProjection), vpX, vpY,
+        vpW, vpH, m_ProductionViewMode == ViewMode::GBuffer_AO);
+  }
+
   // C5-1: DebugDraw EndFrame after scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
     m_ProductionDebugDraw->EndFrame();
@@ -1949,6 +1992,149 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
 
   if (!blendWasEnabled) m_GL->Disable(GL_BLEND);
   if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+}
+
+bool Application::RenderProductionCavityPost(
+    uint32_t targetWidth, uint32_t targetHeight,
+    const float inverseProjection[16],
+    int32_t viewportX, int32_t viewportY,
+    uint32_t viewportWidth, uint32_t viewportHeight,
+    bool replaceColor) {
+  if (!m_GL || !m_ProductionAOPostReady || !m_ProductionCavityShader ||
+      !m_ProductionAOCompositeShader || m_ProductionAOVao == 0 ||
+      m_ProductionRenderTargetDepthTexture == 0 ||
+      m_ProductionRenderTargetFbo == 0 || targetWidth == 0 ||
+      targetHeight == 0 || viewportWidth == 0 || viewportHeight == 0) {
+    return false;
+  }
+
+  // Lazy (re)allocate the AO target at the presentation size. GL_R8 keeps the
+  // term single-channel; the composite shader broadcasts it to RGB.
+  if (m_ProductionAOFbo == 0 || m_ProductionAOWidth != targetWidth ||
+      m_ProductionAOHeight != targetHeight) {
+    if (m_ProductionAOFbo != 0) {
+      m_GL->DeleteFramebuffers(1, &m_ProductionAOFbo);
+      m_ProductionAOFbo = 0;
+    }
+    if (m_ProductionAOTex != 0) {
+      m_GL->DeleteTextures(1, &m_ProductionAOTex);
+      m_ProductionAOTex = 0;
+    }
+    m_GL->GenTextures(1, &m_ProductionAOTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionAOTex);
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_R8,
+                     static_cast<GLint>(targetWidth),
+                     static_cast<GLint>(targetHeight), 0, GL_RED,
+                     GL_UNSIGNED_BYTE, nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_GL->GenFramebuffers(1, &m_ProductionAOFbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionAOFbo);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, m_ProductionAOTex, 0);
+    const GLenum aoDrawBuffer[1] = {GL_COLOR_ATTACHMENT0};
+    m_GL->DrawBuffers(1, aoDrawBuffer);
+    if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
+        GL_FRAMEBUFFER_COMPLETE) {
+      Log::Warn("[VP-AO] AO framebuffer incomplete; post-process disabled");
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+      m_GL->DeleteFramebuffers(1, &m_ProductionAOFbo);
+      m_ProductionAOFbo = 0;
+      m_GL->DeleteTextures(1, &m_ProductionAOTex);
+      m_ProductionAOTex = 0;
+      m_ProductionAOWidth = 0;
+      m_ProductionAOHeight = 0;
+      return false;
+    }
+    m_ProductionAOWidth = targetWidth;
+    m_ProductionAOHeight = targetHeight;
+  }
+
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
+  GLboolean depthMask = GL_TRUE;
+  m_GL->GetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+
+  // Pass 1: estimate AO from the depth buffer into the R8 target. The
+  // presentation depth texture is not attached to this FBO, so sampling it
+  // while rendering here is legal (no feedback loop).
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionAOFbo);
+  m_GL->Viewport(viewportX, viewportY, static_cast<GLint>(viewportWidth),
+                 static_cast<GLint>(viewportHeight));
+  m_GL->Enable(GL_SCISSOR_TEST);
+  m_GL->Scissor(viewportX, viewportY, static_cast<GLint>(viewportWidth),
+                static_cast<GLint>(viewportHeight));
+  m_GL->Disable(GL_BLEND);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->DepthMask(GL_FALSE);
+  m_GL->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+  auto *cavity = m_ProductionCavityShader.get();
+  cavity->Bind();
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionRenderTargetDepthTexture);
+  cavity->SetInt("u_DepthMap", 0);
+  cavity->SetMat4("u_InvProjection", inverseProjection);
+  const float texelSize[2] = {1.0f / static_cast<float>(targetWidth),
+                              1.0f / static_cast<float>(targetHeight)};
+  cavity->SetVec2("u_TexelSize", texelSize);
+  // Radius/AO are tuned for depth-curvature occlusion: 6px radius keeps
+  // creases dark without flooding broad surfaces, and MaxDelta rejects
+  // silhouette jumps so object edges do not halo.
+  cavity->SetFloat("u_Radius", 6.0f);
+  cavity->SetFloat("u_Strength", 1.0f);
+  cavity->SetFloat("u_Bias", 0.35f);
+  cavity->SetFloat("u_MaxDelta", 20.0f);
+
+  m_GL->BindVertexArray(m_ProductionAOVao);
+  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  m_GL->BindVertexArray(0);
+  cavity->Unbind();
+
+  // Pass 2: composite into the presentation target. Cavity multiplies the
+  // already-rendered colour by the AO term; the AO debug channel replaces it
+  // with the raw term.
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->Viewport(viewportX, viewportY, static_cast<GLint>(viewportWidth),
+                 static_cast<GLint>(viewportHeight));
+  m_GL->Scissor(viewportX, viewportY, static_cast<GLint>(viewportWidth),
+                static_cast<GLint>(viewportHeight));
+  m_GL->Enable(GL_SCISSOR_TEST);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->DepthMask(GL_FALSE);
+  m_GL->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  if (replaceColor) {
+    m_GL->Disable(GL_BLEND);
+  } else {
+    m_GL->Enable(GL_BLEND);
+    m_GL->BlendFunc(GL_ZERO, GL_SRC_COLOR);
+  }
+
+  auto *composite = m_ProductionAOCompositeShader.get();
+  composite->Bind();
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionAOTex);
+  composite->SetInt("u_AOTex", 0);
+  m_GL->BindVertexArray(m_ProductionAOVao);
+  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  m_GL->BindVertexArray(0);
+  composite->Unbind();
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+
+  // Restore the state later passes (DebugDraw overlays, pick pass) rely on.
+  m_GL->DepthMask(depthMask);
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+  else m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+  else m_GL->Disable(GL_BLEND);
+  if (!scissorWasEnabled) m_GL->Disable(GL_SCISSOR_TEST);
+  return true;
 }
 
 void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,

@@ -265,6 +265,7 @@ public:
 
     /// G5: observation/injection seams for production pixel proof.
     ENGINE_HOST_P1_TEST_SEAM bool LastProductionUsedRenderGraphForTesting() const;
+    ENGINE_HOST_P1_TEST_SEAM bool LastProductionAOPostRanForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM uint32_t ProductionOverlayMaskForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM void SetMeshGpuUploadFailureStageForTesting(
         int32_t stage);

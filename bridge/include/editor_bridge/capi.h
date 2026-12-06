@@ -790,7 +790,8 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS = 77,
     /// v1.26 additive Dispatch: arg0 = Engine::ViewMode enum value
     /// (0 Normal/Lit, 1 Unlit, 2 Wireframe, 3 ShadedWireframe, 4 X-Ray,
-    /// 10 Normal, 11 Depth, 12 Albedo, 15 Specular, 20 Lighting Only).
+    /// 5 Cavity, 10 Normal, 11 Depth, 12 Albedo, 15 Specular, 16 AO,
+    /// 20 Lighting Only).
     /// Presentation state only; it changes how the next frame renders, never
     /// the scene document. Unknown values are rejected, not clamped; enum
     /// values without a production data source are rejected too.

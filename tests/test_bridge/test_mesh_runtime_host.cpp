@@ -201,6 +201,68 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(mode, 15);  // Specular
     }
 
+    // Cavity (5) and the AO debug channel (16) run a real screen-space post
+    // pass over the presentation depth texture, so both are production modes.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 5, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    {
+        int32_t mode = -1;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&mode),
+                                   static_cast<int32_t>(sizeof(mode)), &result),
+                  0);
+        EXPECT_EQ(mode, 5);   // Cavity
+    }
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 16, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    {
+        int32_t mode = -1;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_VIEW_MODE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&mode),
+                                   static_cast<int32_t>(sizeof(mode)), &result),
+                  0);
+        EXPECT_EQ(mode, 16);  // GBuffer_AO
+    }
+
+    // -- Cavity/AO executable proof -------------------------------------
+    // The last pumped frame is normal shading; that is the brightness baseline.
+    auto meanRed = [](const std::vector<uint8_t>& px) {
+        if (px.size() < 4) return 0.0;
+        double sum = 0.0;
+        for (size_t i = 0; i + 3 < px.size(); i += 4) sum += px[i];
+        return sum / static_cast<double>(px.size() / 4);
+    };
+    std::vector<uint8_t> normalPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(normalPixels), 0);
+    const double normalMean = meanRed(normalPixels);
+
+    // The AO debug channel replaces the frame with the raw AO term. Cleared
+    // background depth maps to AO = 1.0 (white), so a real post-pass makes the
+    // frame far brighter than normal shading; a no-op would look unchanged.
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_TRUE(engineHost->LastProductionAOPostRanForTesting());
+    std::vector<uint8_t> aoPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(aoPixels), 0);
+    EXPECT_GT(meanRed(aoPixels), 200.0);
+    EXPECT_GT(meanRed(aoPixels), normalMean + 40.0);
+
+    // Cavity composites multiplicatively over the shaded frame, so the
+    // background stays close to its normal brightness instead of turning white.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 5, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_TRUE(engineHost->LastProductionAOPostRanForTesting());
+    std::vector<uint8_t> cavityPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(cavityPixels), 0);
+    EXPECT_GT(meanRed(cavityPixels), 1.0);
+    EXPECT_LT(meanRed(cavityPixels), meanRed(aoPixels) - 40.0);
+    EXPECT_NEAR(meanRed(cavityPixels), normalMean, 40.0);
+
     // Output buffer smaller than the 4-byte value is rejected.
     {
         int16_t small = 0;
