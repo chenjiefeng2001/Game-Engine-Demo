@@ -154,6 +154,7 @@ public static class NovaCommandIds
     public static readonly UiId ViewportToggleMeasure = new("viewport.toggle-measure");
     public static readonly UiId ViewportIsolateSelection = new("viewport.isolate-selection");
     public static readonly UiId ViewportSelectSimilar = new("viewport.select-similar");
+    public static readonly UiId ViewportToggleCameraView = new("viewport.toggle-camera-view");
     public static readonly UiId ViewportAlignXMin = new("viewport.align.x-min");
     public static readonly UiId ViewportAlignXCenter = new("viewport.align.x-center");
     public static readonly UiId ViewportAlignXMax = new("viewport.align.x-max");

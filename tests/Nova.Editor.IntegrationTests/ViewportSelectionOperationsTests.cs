@@ -1,7 +1,9 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Model;
+using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI;
+using Nova.UI.Core.Viewport;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -87,5 +89,61 @@ public sealed class ViewportSelectionOperationsTests
         Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportSelectSimilar));
         workspace.Selection.Clear();
         Assert.IsFalse(router.CanExecute(NovaCommandIds.ViewportSelectSimilar));
+    }
+
+    [TestMethod]
+    public void CameraViewCommandRequiresACameraOrAnActiveCameraView()
+    {
+        var workspace = CreateWorkspace();
+        workspace.ViewportFrameSource = new EngineProfileSource();
+        using var shell = new EditorShellViewModel(workspace);
+        var router = shell.Workspace.Router;
+
+        workspace.Selection.Clear();
+        Assert.IsFalse(router.CanExecute(NovaCommandIds.ViewportToggleCameraView));
+
+        var camera = Find(workspace, "entity.main-camera");
+        workspace.Selection.Select(camera.Id);
+        Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportToggleCameraView));
+
+        var player = Find(workspace, "entity.player");
+        workspace.Selection.Select(player.Id);
+        Assert.IsFalse(router.CanExecute(NovaCommandIds.ViewportToggleCameraView));
+
+        Assert.IsTrue(shell.CommandPalette.Entries.Any(
+            entry => entry.Id == NovaCommandIds.ViewportToggleCameraView));
+    }
+
+    private sealed class EngineProfileSource : IViewportFrameSource
+    {
+        public bool IsAvailable => true;
+        public ISceneViewportCapabilities Capabilities
+            => SceneViewportCapabilities.EngineHost;
+        public string BackendName => "test-engine";
+        public ulong LastFrameId => 0;
+        public double LastFrameSeconds => 0d;
+        public bool TryPump(double deltaSeconds) => false;
+        public bool TryFetchFrame(out ViewportFrame? frame)
+        {
+            frame = null;
+            return false;
+        }
+
+        public bool TryResize(int width, int height) => true;
+        public bool SetGrid(bool visible, float cellSize, float opacity) => true;
+        public bool SetOverlays(int mask) => true;
+        public bool TryGetCamera(out ViewportCameraState camera)
+        {
+            camera = default;
+            return false;
+        }
+
+        public bool TrySetCamera(ViewportCameraState camera) => false;
+        public void CameraPointerDelta(float dx, float dy) { }
+        public void CameraWheel(float delta) { }
+        public void CameraHover(float x, float y, bool inside) { }
+        public void CameraKey(char key, bool down) { }
+        public void CameraArrow(int direction, bool down) { }
+        public void ReleaseCameraInput() { }
     }
 }

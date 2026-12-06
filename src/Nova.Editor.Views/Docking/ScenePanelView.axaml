@@ -333,7 +333,7 @@
                            RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                            HorizontalAlignment="Right">
               <Border Grid.Row="0" Classes="nova-capsule" IsHitTestVisible="True">
-                <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
+                <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
                                ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
                   <Button Grid.Column="0" x:Name="ViewOptionsButton" Classes="nova-tool"
                           ToolTip.Tip="{loc:Text viewport.view.options.tip}"
@@ -716,10 +716,21 @@
                     </Button.Flyout>
                   </Button>
 
-                  <Border Grid.Column="3" Classes="nova-vdivider"
+                  <Border Grid.Column="4" Classes="nova-vdivider"
                           IsVisible="{Binding !Layout.Compact}" />
 
-                  <Button Grid.Column="4" x:Name="OverflowButton" Classes="nova-tool"
+                  <!-- Camera View: one persistent entry/exit affordance. The
+                       passepartout bands alone had no visible way back out. -->
+                  <Button Grid.Column="3" x:Name="CameraViewButton" Classes="nova-tool"
+                          Classes.active="{Binding CameraViewActive}"
+                          IsVisible="{Binding SupportsCameraState}"
+                          ToolTip.Tip="{loc:Text viewport.camera-view.tip}"
+                          AutomationProperties.Name="{loc:Text viewport.camera-view.tip}"
+                          Click="OnCameraViewClick">
+                    <icons:NovaPathIcon Kind="Camera" Width="14" Height="14" />
+                  </Button>
+
+                  <Button Grid.Column="5" x:Name="OverflowButton" Classes="nova-tool"
                           IsVisible="{Binding Layout.Compact}"
                           ToolTip.Tip="{loc:Text viewport.overflow.tip}"
                           AutomationProperties.Name="{loc:Text viewport.overflow.tip}">

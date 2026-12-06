@@ -541,6 +541,9 @@ public static class TextCatalogFactory
         yield return New("viewport.context.align", "Align");
         yield return New("viewport.command.isolate", "Isolate Selection");
         yield return New("viewport.command.select-similar", "Select Similar");
+        yield return New("viewport.command.camera-view", "Camera View");
+        yield return New("viewport.camera-view.tip",
+            "Toggle camera view (Ctrl+NumPad0)");
         yield return New("viewport.select-similar.requires-selection",
             "Select an entity to match similar entities");
         yield return New("viewport.align.x-min", "Min X");
