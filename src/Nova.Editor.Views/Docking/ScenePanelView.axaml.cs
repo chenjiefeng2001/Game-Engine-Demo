@@ -2288,6 +2288,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     NovaCommandIds.ViewportIsolateSelection),
                 shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportIsolateSelection)));
             menu.Items.Add(new Separator());
+            menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.rename"),
+                NovaIconKind.Tag, BeginRename,
+                shell.CanRenameSelection));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.duplicate"),
                 NovaIconKind.File, () => shell.DuplicateNodeCommand.Execute(null),
                 shell.CanDuplicateNode));
@@ -2430,6 +2433,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             case Key.Left:
             case Key.Right:
                 return;
+            case Key.F2:
+                BeginRename();
+                break;
             case Key.F:
                 _viewModel.FocusSelected();
                 break;
@@ -2619,6 +2625,54 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnCameraViewClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ToggleCameraView();
+
+    private void BeginRename()
+    {
+        if (ViewModel is not { SelectedNode: { } node } || node.Id.IsEmpty
+            || !ViewModel.CanRenameSelection)
+            return;
+        RenameEditor.Text = node.Name;
+        RenameOverlay.IsVisible = true;
+        RenameEditor.Focus();
+        RenameEditor.SelectAll();
+    }
+
+    private void CommitRename()
+    {
+        if (!RenameOverlay.IsVisible)
+            return;
+        RenameOverlay.IsVisible = false;
+        ViewModel?.RenameSelected(RenameEditor.Text ?? string.Empty);
+        ViewportCanvas.Focus();
+    }
+
+    private void CancelRename()
+    {
+        RenameOverlay.IsVisible = false;
+        ViewportCanvas.Focus();
+    }
+
+    private void OnRenameEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Enter:
+                CommitRename();
+                e.Handled = true;
+                break;
+            case Key.Escape:
+                CancelRename();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnRenameEditorLostFocus(object? sender, RoutedEventArgs e)
+    {
+        // Clicking another chrome surface commits like the inspector; Esc and
+        // Enter already close the overlay so this becomes a no-op then.
+        CommitRename();
+    }
 
     private void OnAxisXClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SetCameraAxis(0);

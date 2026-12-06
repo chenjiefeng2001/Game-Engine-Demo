@@ -531,6 +531,8 @@ public static class TextCatalogFactory
         yield return New("viewport.game-view.camera-fallback", "No scene camera - editor view");
         yield return New("viewport.context.focus", "Focus Selected");
         yield return New("viewport.context.duplicate", "Duplicate");
+        yield return New("viewport.context.rename", "Rename");
+        yield return New("viewport.rename.title", "Rename Entity");
         yield return New("viewport.context.copy", "Copy");
         yield return New("viewport.context.paste", "Paste");
         yield return New("viewport.context.create-child", "Create Empty Child");
