@@ -17,6 +17,7 @@
 #include <fstream>
 #include <map>
 #include <cstring>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -82,7 +83,8 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     const std::string manifestJson = registry.SerializeManifest();
     const std::string sceneJson =
         R"({"format":"engine.scene","version":1,"entities":[{"name":"MeshHost","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
-        guid.ToHex() + R"("}}]}]})";
+        guid.ToHex() +
+        R"(","roughness":1.0,"metallic":0.25}}]}]})";
     {
         std::ofstream f(root / "assets" / "manifest.json",
                         std::ios::binary | std::ios::trunc);
@@ -145,9 +147,8 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
 
     // An enum value with no production renderer behind it is rejected, not
     // silently clamped: fake channels are worse than a disabled control.
-    // Roughness (13) stays rejected because the forward material has no
-    // authored roughness/metallic data to draw.
-    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 13, 0,
+    // Velocity (17) stays rejected because no motion-vector buffer exists.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 17, 0,
                                   nullptr, nullptr, nullptr, nullptr, &result),
               -1);
     const int32_t modeRejectLength =
@@ -262,6 +263,37 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     EXPECT_GT(meanRed(cavityPixels), 1.0);
     EXPECT_LT(meanRed(cavityPixels), meanRed(aoPixels) - 40.0);
     EXPECT_NEAR(meanRed(cavityPixels), normalMean, 40.0);
+
+    // Roughness (13) and Metallic (14) are real material-factor channels. The
+    // scene authored roughness=1.0 and metallic=0.25, so the two channel frames
+    // must differ exactly on the mesh pixels; a no-op would render identically.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 13, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> roughnessPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(roughnessPixels), 0);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 14, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> metallicPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(metallicPixels), 0);
+
+    ASSERT_EQ(roughnessPixels.size(), metallicPixels.size());
+    int differing = 0;
+    int maxDelta = 0;
+    for (size_t i = 0; i + 3 < roughnessPixels.size(); i += 4) {
+        const int delta = std::abs(static_cast<int>(roughnessPixels[i]) -
+                                   static_cast<int>(metallicPixels[i]));
+        if (delta > 0) ++differing;
+        if (delta > maxDelta) maxDelta = delta;
+    }
+    EXPECT_GT(differing, 0);
+    // 1.0 - 0.25 = 0.75 of full range, so a real factor channel differs by
+    // roughly 191; allow slack for 8-bit readback.
+    EXPECT_GE(maxDelta, 150);
 
     // Output buffer smaller than the 4-byte value is rejected.
     {

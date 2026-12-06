@@ -56,12 +56,17 @@ bool ResolvePrefabOverrideField(const std::string& component,
         return false;
     }
     if (component == "Mesh") {
-        return field == "meshGuid" &&
-               resolve(PrefabOverrideValueType::String);
+        if (field == "meshGuid")
+            return resolve(PrefabOverrideValueType::String);
+        if (field == "roughness" || field == "metallic")
+            return resolve(PrefabOverrideValueType::Float);
+        return false;
     }
     if (component == "Camera") {
         if (field == "enabled") return resolve(PrefabOverrideValueType::Bool);
-        if (field == "zoom") return resolve(PrefabOverrideValueType::Float);
+        if (field == "zoom" || field == "fov" || field == "near" ||
+            field == "far")
+            return resolve(PrefabOverrideValueType::Float);
         if (field == "viewport" || field == "bounds")
             return resolve(PrefabOverrideValueType::String);
         return false;
@@ -123,6 +128,12 @@ bool ValidatePrefabOverrideValue(const std::string& component,
             return Fail(error, where + " must be a finite number");
         if (component == "Camera" && field == "zoom" && parsed <= 0.0f)
             return Fail(error, where + " must be greater than zero");
+        if (component == "Camera" && field == "fov" &&
+            (parsed < 1.0f || parsed > 179.0f))
+            return Fail(error, where + " must be in [1, 179]");
+        if (component == "Camera" &&
+            (field == "near" || field == "far") && parsed <= 0.0f)
+            return Fail(error, where + " must be greater than zero");
         if (component == "Collider" &&
             (field == "radius" || field == "halfX" || field == "halfY") &&
             parsed < 0.0f)
@@ -131,6 +142,9 @@ bool ValidatePrefabOverrideValue(const std::string& component,
             (field == "linearDamping" || field == "angularDamping") &&
             parsed < 0.0f)
             return Fail(error, where + " must be non-negative");
+        if (component == "Mesh" && (field == "roughness" || field == "metallic") &&
+            (parsed < 0.0f || parsed > 1.0f))
+            return Fail(error, where + " must be in [0, 1]");
         return true;
     }
     case PrefabOverrideValueType::String: {

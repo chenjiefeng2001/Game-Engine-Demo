@@ -107,9 +107,20 @@ bool IsCanonicalGuid(const Json& value, ResourceGUID* out) {
 }
 
 bool ValidateMesh(const Json& data, const char* context, std::string* error) {
-    if (!CheckKeys(data, {"meshGuid", "visible"}, {}, context, error)) return false;
+    if (!CheckKeys(data, {"meshGuid", "visible", "roughness", "metallic"}, {},
+                   context, error))
+        return false;
     if (data.contains("visible") && !data["visible"].is_boolean())
         return Fail(error, std::string(context) + ".visible must be boolean");
+    auto checkFactor = [&](const char* field) {
+        if (!data.contains(field)) return true;
+        float value = 0.0f;
+        if (!ReadFiniteNumber(data[field], &value) || value < 0.0f || value > 1.0f)
+            return Fail(error, std::string(context) + "." + field +
+                                   " must be a number in [0, 1]");
+        return true;
+    };
+    if (!checkFactor("roughness") || !checkFactor("metallic")) return false;
     if (!data.contains("meshGuid")) return true;
     if (!IsCanonicalGuid(data["meshGuid"], nullptr))
         return Fail(error, std::string(context) + ".meshGuid must be a nonzero "
@@ -118,7 +129,8 @@ bool ValidateMesh(const Json& data, const char* context, std::string* error) {
 }
 
 bool ValidateCamera(const Json& data, const char* context, std::string* error) {
-    if (!CheckKeys(data, {"enabled", "zoom", "viewport", "bounds"},
+    if (!CheckKeys(data, {"enabled", "zoom", "viewport", "bounds", "fov",
+                          "near", "far"},
                    {"enabled", "zoom", "viewport", "bounds"}, context, error))
         return false;
     if (!data["enabled"].is_boolean())
@@ -130,6 +142,22 @@ bool ValidateCamera(const Json& data, const char* context, std::string* error) {
     if (!data["viewport"].is_string() || !data["bounds"].is_string())
         return Fail(error, std::string(context) +
                               ".viewport/.bounds must be strings");
+    auto checkOptional = [&](const char* field) -> bool {
+        if (!data.contains(field)) return true;
+        float value = 0.0f;
+        if (!ReadFiniteNumber(data[field], &value))
+            return Fail(error, std::string(context) + "." + field +
+                                   " must be a finite number");
+        if (std::string_view(field) == "fov" && (value < 1.0f || value > 179.0f))
+            return Fail(error, std::string(context) + ".fov must be in [1, 179]");
+        if ((std::string_view(field) == "near" || std::string_view(field) == "far") &&
+            value <= 0.0f)
+            return Fail(error, std::string(context) + "." + field +
+                                   " must be greater than zero");
+        return true;
+    };
+    if (!checkOptional("fov") || !checkOptional("near") || !checkOptional("far"))
+        return false;
     return true;
 }
 

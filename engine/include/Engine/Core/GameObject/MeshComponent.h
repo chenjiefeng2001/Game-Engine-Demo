@@ -6,6 +6,7 @@
 #include "Engine/Core/Resources/ResourceGUID.h"
 
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -83,7 +84,7 @@ namespace Engine {
         }
 
         // B6 component-contract properties (Inspector/read-only diagnostics).
-        size_t GetPropertyCount() const override { return 10; }
+        size_t GetPropertyCount() const override { return 12; }
         bool GetPropertyDesc(size_t index, ComponentPropertyDesc* out) const override {
             if (!out) return false;
             switch (index) {
@@ -97,6 +98,8 @@ namespace Engine {
             case 7: *out = {"resolvedAssetPath", ComponentValueType::String, false}; return true;
             case 8: *out = {"visible", ComponentValueType::Bool, true}; return true;
             case 9: *out = {"runtimeWarnings", ComponentValueType::String, false}; return true;
+            case 10: *out = {"roughness", ComponentValueType::Float, true}; return true;
+            case 11: *out = {"metallic", ComponentValueType::Float, true}; return true;
             default: return false;
             }
         }
@@ -113,6 +116,8 @@ namespace Engine {
             case 7: out->type = ComponentValueType::String; out->stringValue = m_ResolvedAssetPath; return true;
             case 8: out->type = ComponentValueType::Bool; out->boolValue = m_Visible; return true;
             case 9: out->type = ComponentValueType::String; out->stringValue = m_RuntimeWarnings; return true;
+            case 10: out->type = ComponentValueType::Float; out->floatValue = m_Roughness; return true;
+            case 11: out->type = ComponentValueType::Float; out->floatValue = m_Metallic; return true;
             default: return false;
             }
         }
@@ -126,6 +131,18 @@ namespace Engine {
                 return true;
             }
             if (index == 8 && value.type == ComponentValueType::Bool) { m_Visible = value.boolValue; return true; }
+            if (index == 10 && value.type == ComponentValueType::Float) {
+                if (!std::isfinite(value.floatValue) || value.floatValue < 0.0f ||
+                    value.floatValue > 1.0f) return false;
+                m_Roughness = value.floatValue;
+                return true;
+            }
+            if (index == 11 && value.type == ComponentValueType::Float) {
+                if (!std::isfinite(value.floatValue) || value.floatValue < 0.0f ||
+                    value.floatValue > 1.0f) return false;
+                m_Metallic = value.floatValue;
+                return true;
+            }
             return false;
         }
 
@@ -134,16 +151,34 @@ namespace Engine {
         void Serialize(nlohmann::json& json) const override {
             if (!m_MeshGuid.IsNull()) json["meshGuid"] = m_MeshGuid.ToHex();
             json["visible"] = m_Visible;
+            json["roughness"] = m_Roughness;
+            json["metallic"] = m_Metallic;
         }
 
         bool Deserialize(const nlohmann::json& json) override {
             m_MeshGuid = ResourceGUID::Null;
             m_Visible = true; // legacy component data had no visible field
+            m_Roughness = 0.5f;
+            m_Metallic = 0.0f;
             bool visible = true;
             if (json.contains("visible")) {
                 if (!json["visible"].is_boolean()) return false;
                 visible = json["visible"].get<bool>();
             }
+            // PBR factors are authored per mesh; absent keys mean legacy data
+            // and keep the documented defaults.
+            auto readFactor = [&](const char* key, float* out) {
+                if (!json.contains(key)) return true;
+                if (!json[key].is_number()) return false;
+                const double parsed = json[key].get<double>();
+                if (!std::isfinite(parsed) || parsed < 0.0 || parsed > 1.0)
+                    return false;
+                *out = static_cast<float>(parsed);
+                return true;
+            };
+            if (!readFactor("roughness", &m_Roughness) ||
+                !readFactor("metallic", &m_Metallic))
+                return false;
             if (!json.contains("meshGuid")) {
                 m_Visible = visible;
                 return true;
@@ -178,12 +213,15 @@ namespace Engine {
         // ── 材质属性 ──
         float m_Shininess = 32.0f;
         float m_SpecularStrength = 0.5f;
+        // PBR factors. A bound Material asset overrides these for that mesh;
+        // otherwise they are the authored per-mesh fallback. Both feed the
+        // Roughness/Metallic debug channels and future PBR lighting.
+        float m_Roughness = 0.5f;
+        float m_Metallic = 0.0f;
 
         // 将来可以扩展：
         // std::shared_ptr<Texture> m_DiffuseTexture;
         // std::shared_ptr<Texture> m_NormalMap;
-        // float m_Metallic = 0.0f;
-        // float m_Roughness = 0.5f;
 
     private:
         friend class MeshRuntimeScene;

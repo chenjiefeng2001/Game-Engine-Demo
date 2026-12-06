@@ -241,6 +241,8 @@ public static class NativeSceneDocumentLoader
                                 node.SetProperty("mesh.asset", string.Empty);
                             }
                             CopyBool(data, node, "visible", "mesh.visible");
+                            CopyNumber(data, node, "roughness", "mesh.roughness");
+                            CopyNumber(data, node, "metallic", "mesh.metallic");
                             break;
                         case SceneComponentTypes.Collider:
                             node.AttachComponent(type);

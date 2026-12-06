@@ -692,6 +692,8 @@ public static class TextCatalogFactory
         yield return New("inspector.prop.script", "Script");
         yield return New("inspector.prop.mesh-asset", "Mesh asset");
         yield return New("inspector.prop.mesh", "Mesh");
+        yield return New("inspector.prop.roughness", "Roughness");
+        yield return New("inspector.prop.metallic", "Metallic");
         yield return New("inspector.prop.shape", "Shape");
         yield return New("inspector.prop.half-x", "Half X");
         yield return New("inspector.prop.half-y", "Half Y");

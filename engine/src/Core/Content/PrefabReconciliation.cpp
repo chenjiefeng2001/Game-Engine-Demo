@@ -54,8 +54,9 @@ std::vector<std::string> AllowedFields(const std::string& component) {
                 "rotation.x", "rotation.y", "rotation.z", "rotation.w",
                 "scale.x", "scale.y", "scale.z"};
     }
-    if (component == "Mesh") return {"meshGuid"};
-    if (component == "Camera") return {"enabled", "zoom", "viewport", "bounds"};
+    if (component == "Mesh") return {"meshGuid", "roughness", "metallic"};
+    if (component == "Camera")
+        return {"enabled", "zoom", "viewport", "bounds", "fov", "near", "far"};
     if (component == "Collider") {
         return {"enabled", "shape", "radius", "halfX", "halfY", "isSensor",
                 "category", "mask"};

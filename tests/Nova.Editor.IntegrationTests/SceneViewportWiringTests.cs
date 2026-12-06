@@ -1003,8 +1003,8 @@ public sealed class SceneViewportWiringTests
             new[]
             {
                 "Shaded", "Wireframe", "Unlit", "X-Ray", "Cavity", "Normals",
-                "Depth", "Albedo", "Specular", "Ambient Occlusion",
-                "Lighting Only",
+                "Depth", "Albedo", "Roughness", "Metallic", "Specular",
+                "Ambient Occlusion", "Lighting Only",
             },
             SceneViewportRenderMode.Names.ToArray());
 
@@ -1023,6 +1023,18 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(
             SceneViewportRenderMode.Specular,
             SceneViewportRenderMode.ToViewMode("Specular"));
+        Assert.AreEqual(
+            SceneViewportRenderMode.Roughness,
+            SceneViewportRenderMode.ToViewMode("Roughness"));
+        Assert.AreEqual(
+            "Roughness",
+            SceneViewportRenderMode.ToName(SceneViewportRenderMode.Roughness));
+        Assert.AreEqual(
+            SceneViewportRenderMode.Metallic,
+            SceneViewportRenderMode.ToViewMode("Metallic"));
+        Assert.AreEqual(
+            "Metallic",
+            SceneViewportRenderMode.ToName(SceneViewportRenderMode.Metallic));
         Assert.AreEqual(
             SceneViewportRenderMode.AmbientOcclusion,
             SceneViewportRenderMode.ToViewMode("Ambient Occlusion"));
