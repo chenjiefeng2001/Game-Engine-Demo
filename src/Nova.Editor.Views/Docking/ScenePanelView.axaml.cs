@@ -38,6 +38,18 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly SceneFramePresenter _gameViewPresenter = new();
     private readonly SceneViewportSchedule _schedule = new();
     private IViewportFrameSource? _source;
+    private static readonly (UiId Id, string LabelKey)[] AlignMenuEntries =
+    [
+        (NovaCommandIds.ViewportAlignXMin, "viewport.align.x-min"),
+        (NovaCommandIds.ViewportAlignXCenter, "viewport.align.x-center"),
+        (NovaCommandIds.ViewportAlignXMax, "viewport.align.x-max"),
+        (NovaCommandIds.ViewportAlignYMin, "viewport.align.y-min"),
+        (NovaCommandIds.ViewportAlignYCenter, "viewport.align.y-center"),
+        (NovaCommandIds.ViewportAlignYMax, "viewport.align.y-max"),
+        (NovaCommandIds.ViewportAlignZMin, "viewport.align.z-min"),
+        (NovaCommandIds.ViewportAlignZCenter, "viewport.align.z-center"),
+        (NovaCommandIds.ViewportAlignZMax, "viewport.align.z-max"),
+    ];
     private SceneViewportViewModel? _viewModel;
     private TopLevel? _topLevel;
     private Window? _window;
@@ -2245,6 +2257,27 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     NovaIconKind.Eye,
                     () => shell.Scene.AlignViewToSelectedCamera(),
                     shell.Scene.Capabilities.SupportsCameraState));
+            }
+            if (shell.Workspace.Selection.SelectedIds.Count >= 2)
+            {
+                var align = new MenuItem
+                {
+                    Header = NovaStrings.Get("viewport.context.align"),
+                    Icon = new NovaPathIcon
+                    {
+                        Kind = NovaIconKind.Move,
+                        Width = 12,
+                        Height = 12,
+                    },
+                };
+                foreach (var (id, labelKey) in AlignMenuEntries)
+                {
+                    align.Items.Add(ContextItem(
+                        NovaStrings.Get(labelKey), NovaIconKind.Move,
+                        () => shell.Workspace.Execute(id),
+                        shell.Workspace.Router.CanExecute(id)));
+                }
+                menu.Items.Add(align);
             }
             menu.Items.Add(new Separator());
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.duplicate"),

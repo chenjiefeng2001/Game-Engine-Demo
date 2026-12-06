@@ -538,6 +538,19 @@ public static class TextCatalogFactory
         yield return New("viewport.context.create-entity", "Create Entity");
         yield return New("viewport.context.frame-all", "Frame All");
         yield return New("viewport.context.camera-view", "Align View to Camera");
+        yield return New("viewport.context.align", "Align");
+        yield return New("viewport.align.x-min", "Min X");
+        yield return New("viewport.align.x-center", "Center X");
+        yield return New("viewport.align.x-max", "Max X");
+        yield return New("viewport.align.y-min", "Min Y");
+        yield return New("viewport.align.y-center", "Center Y");
+        yield return New("viewport.align.y-max", "Max Y");
+        yield return New("viewport.align.z-min", "Min Z");
+        yield return New("viewport.align.z-center", "Center Z");
+        yield return New("viewport.align.z-max", "Max Z");
+        yield return New("viewport.align.requires-two",
+            "Select at least two entities to align");
+        yield return New("viewport.align.unchanged", "Selection is already aligned");
         yield return New("viewport.camera-view.none",
             "Select a Camera to align the view");
         yield return New("viewport.camera-view.done", "View aligned to {0}");

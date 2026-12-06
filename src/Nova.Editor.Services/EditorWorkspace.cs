@@ -2419,6 +2419,56 @@ public sealed class EditorWorkspace
         return roots;
     }
 
+    /// <summary>
+    /// Aligns the selected subtree roots along one world axis. Only position
+    /// properties that actually differ are committed, and every node shares a
+    /// single undo entry so align/undo is one history step.
+    /// </summary>
+    public CommandResult AlignSelection(
+        SelectionAlignAxis axis,
+        SelectionAlignMode mode,
+        string label)
+    {
+        if (!IsOpen)
+            return Fail("No open scene.");
+        if (!CanEditScene)
+            return IsSavingScene
+                ? Fail("edit rejected: scene save is in progress")
+                : RejectRuntimeEdit();
+
+        var roots = SelectedSubtreeRoots();
+        if (roots.Count < 2)
+            return Fail(NovaStrings.Get("viewport.align.requires-two"));
+
+        var targets = SelectionAlignment.Plan(roots, axis, mode);
+        var keys = new[] { "position.x", "position.y", "position.z" };
+        var commands = new List<IUndoableCommand>();
+        foreach (var target in targets)
+        {
+            for (var index = 0; index < keys.Length; index++)
+            {
+                if (!target.Transform.HasProperty(index))
+                    continue;
+                var key = keys[index];
+                var oldValue = target.Node.GetProperty(key);
+                var newValue = target.Transform[index];
+                if (Equals(oldValue, newValue))
+                    continue;
+                commands.Add(new EditPropertyCommand(
+                    Document, target.Node, key, newValue,
+                    (id, propertyKey, applied) =>
+                        UiState.Set(id, $"property.{propertyKey}", applied),
+                    LogProjectionFailure));
+            }
+        }
+
+        if (commands.Count == 0)
+            return CommandResult.Ok(NovaStrings.Get("viewport.align.unchanged"));
+
+        History.Execute(new CompositeCommand(label, Document.ContextId, commands));
+        return CommandResult.Ok();
+    }
+
     /// <summary>Renames a node through the undo stack (F2 / context menu).</summary>
     public CommandResult RenameNode(UiId nodeId, string name)
     {
