@@ -221,6 +221,33 @@
                        HorizontalAlignment="Center" />
           </nova:NovaGrid>
 
+          <!-- Inline entity rename: avoids forcing the user back to the
+               Hierarchy panel just to rename the object they clicked. -->
+          <Border x:Name="RenameOverlay"
+                  Width="240"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Top"
+                  Margin="0,52,0,0"
+                  Padding="8"
+                  Background="{DynamicResource Nova.Brush.color.bg.elevated}"
+                  BorderBrush="{DynamicResource Nova.Brush.color.border.strong}"
+                  BorderThickness="1"
+                  CornerRadius="4"
+                  IsVisible="False"
+                  IsHitTestVisible="True">
+            <nova:NovaGrid RowDefinitions="Auto,Auto"
+                           RowSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+              <TextBlock Grid.Row="0"
+                         Text="{loc:Text viewport.rename.title}"
+                         Classes="nova-muted" />
+              <TextBox Grid.Row="1"
+                       x:Name="RenameEditor"
+                       KeyDown="OnRenameEditorKeyDown"
+                       LostFocus="OnRenameEditorLostFocus"
+                       AutomationProperties.Name="{loc:Text viewport.rename.title}" />
+            </nova:NovaGrid>
+          </Border>
+
           <!-- Floating chrome. The Grid itself is click-through. -->
           <Grid x:Name="ViewportOverlay"
                 Margin="8"
