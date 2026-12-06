@@ -3,16 +3,17 @@ using System.Runtime.InteropServices;
 namespace Nova.Editor.Native;
 
 /// <summary>
-/// P/Invoke mirror of the frozen ABI v1.33 surface Nova needs for the viewport.
+/// P/Invoke mirror of the frozen ABI surface Nova needs for the viewport.
 /// v1.29 appends runtime camera/transport observation (ops 88..89), v1.30
 /// appends presentation-surface ops (90..91), v1.31 adds the additive V2
-/// engine-log poll export, v1.32 adds camera roll plus pick/snap detail, and
-/// v1.33 adds multi-viewport camera slots (exports) and the shared-texture
-/// capability probe (op 92).
+/// engine-log poll export, v1.32 adds camera roll plus pick/snap detail, v1.33
+/// adds multi-viewport camera slots (exports) and the shared-texture capability
+/// probe (op 92), v1.34 adds quad layout exports and v1.35 adds the asymmetric
+/// quad split exports (neither adds an op; the count stays 93).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 34;
+    public const int ExpectedAbiVersion = (1 << 16) | 35;
     public const int OpCount = 93;
 
     public const int MaxFrameWidth = 3840;
@@ -367,6 +368,14 @@ public static class EditorBridgeApi
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_GetViewportLayout(
         IntPtr host, out int layout, out int activeSlot);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_SetViewportSplit(
+        IntPtr host, float splitX, float splitY);
+
+    [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int EngineHost_GetViewportSplit(
+        IntPtr host, out float splitX, out float splitY);
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]
     public static extern int EngineHost_GetViewportPickDetail(

@@ -110,6 +110,10 @@ public:
     /// live navigation input.
     int32_t SetViewportLayout(int32_t layout, int32_t activeSlot);
     int32_t GetViewportLayout(int32_t* outLayout, int32_t* outActiveSlot) const;
+    /// v1.35 additive asymmetric split. Ratios must sit inside 0.1..0.9; they
+    /// are stored in atomic presentation state and read by PaneRect/PaneAtPoint.
+    int32_t SetViewportSplit(float splitX, float splitY);
+    int32_t GetViewportSplit(float* outSplitX, float* outSplitY) const;
     int32_t GetViewportPickDetail(float x, float y,
                                   ViewportPickDetailV1* out);
     int32_t GetViewportSnapDetail(float x, float y,
@@ -199,6 +203,9 @@ public:
     ENGINE_HOST_P1_TEST_SEAM void ViewportPaneRectForTest(
         int32_t slot, int32_t* x, int32_t* y, int32_t* width,
         int32_t* height) const;
+    /// v1.35: pane under a canonical top-left point using the live split.
+    ENGINE_HOST_P1_TEST_SEAM int32_t ViewportPaneAtPointForTest(float x,
+                                                                float y) const;
     ENGINE_HOST_P1_TEST_SEAM Engine::Rendering::GraphRetirementTicket
         RenderGraphRetirementTicketForTest() const;
     ENGINE_HOST_P1_TEST_SEAM uint32_t ActiveSurfaceLeaseCountForTest() const;
@@ -602,6 +609,8 @@ private:
     uint64_t m_OperationId;
     std::atomic<int32_t> m_ViewportLayout{ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE};
     std::atomic<int32_t> m_ActiveViewportSlot{1};
+    std::atomic<float> m_ViewportSplitX{0.5f};
+    std::atomic<float> m_ViewportSplitY{0.5f};
     std::atomic<uint64_t> m_FrameId;
     /// HRC-3 P2：最近一次**成功**交出 presentation frame 的 frame_id。
     /// 用于"没有新帧"的判定；0 表示尚未交出过一帧。
@@ -777,11 +786,12 @@ private:
     /// stale after input-driven navigation.
     void RefreshSlotCameraStates();
     /// 2x2 pane rectangle in canonical top-left pixels. Single layout maps every
-    /// slot to the full frame.
-    static void PaneRect(int32_t slot, int32_t layout, int32_t width,
-                         int32_t height, int32_t* x, int32_t* y,
-                         int32_t* outWidth, int32_t* outHeight);
-    static int32_t PaneAtPoint(float x, float y, int32_t width, int32_t height);
+    /// slot to the full frame. Quad uses the persisted split ratios; both panes
+    /// share the rounded split pixel so no pixel is owned twice.
+    void PaneRect(int32_t slot, int32_t layout, int32_t width,
+                  int32_t height, int32_t* x, int32_t* y,
+                  int32_t* outWidth, int32_t* outHeight) const;
+    int32_t PaneAtPoint(float x, float y, int32_t width, int32_t height) const;
     /// v1.34: builds the CPU pick ray for a framebuffer point. In quad layout
     /// the ray uses the camera and NDC box of the pane under the point, so
     /// detail/snap queries agree with the per-pane Object-ID pass.

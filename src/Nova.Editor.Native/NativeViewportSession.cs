@@ -1560,6 +1560,29 @@ public sealed class NativeViewportSession : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// v1.35: asymmetric quad split. Both fractions must stay inside 0.1..0.9;
+    /// the native host rejects anything outside.
+    /// </summary>
+    public bool TrySetViewportSplit(float splitX, float splitY)
+    {
+        if (!IsOpen || _disposed)
+            return false;
+        return EditorBridgeApi.EngineHost_SetViewportSplit(
+            _host, splitX, splitY) == 0;
+    }
+
+    /// <summary>v1.35: reads the current quad split fractions.</summary>
+    public bool TryGetViewportSplit(out float splitX, out float splitY)
+    {
+        splitX = 0.5f;
+        splitY = 0.5f;
+        if (!IsOpen || _disposed)
+            return false;
+        return EditorBridgeApi.EngineHost_GetViewportSplit(
+            _host, out splitX, out splitY) == 0;
+    }
+
     public bool TryGetViewportPickDetail(
         float x, float y, out ViewportPickDetail detail)
     {

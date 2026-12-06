@@ -118,7 +118,8 @@ public sealed class ViewportSelectionOperationsTests
     public void AxisAndQuadViewCommandsAreRegisteredAndGated()
     {
         var workspace = CreateWorkspace();
-        workspace.ViewportFrameSource = new EngineProfileSource();
+        var source = new EngineProfileSource();
+        workspace.ViewportFrameSource = source;
         using var shell = new EditorShellViewModel(workspace);
         var router = shell.Workspace.Router;
 
@@ -148,6 +149,21 @@ public sealed class ViewportSelectionOperationsTests
         Assert.AreEqual("Unlit", shell.Scene.RenderMode);
         Assert.IsTrue(router.Execute(NovaCommandIds.ViewportCycleShading).Success);
         Assert.AreEqual("Shaded", shell.Scene.RenderMode);
+
+        // v1.35: split ratios clamp to the native 0.1..0.9 contract and are
+        // pushed to the host as presentation state.
+        Assert.IsTrue(shell.Scene.SupportsViewportSplit);
+        Assert.AreEqual(0.5d, shell.Scene.QuadSplitX);
+        Assert.AreEqual(0.5d, shell.Scene.QuadSplitY);
+        shell.Scene.QuadSplitX = 1.5d;
+        Assert.AreEqual(0.9d, shell.Scene.QuadSplitX);
+        Assert.AreEqual(0.9f, source.LastSplitX);
+        shell.Scene.QuadSplitY = 0.01d;
+        Assert.AreEqual(0.1d, shell.Scene.QuadSplitY);
+        Assert.AreEqual(0.1f, source.LastSplitY);
+        shell.Scene.QuadSplitX = 0.35d;
+        Assert.AreEqual(0.35d, shell.Scene.QuadSplitX);
+        Assert.AreEqual(0.35f, source.LastSplitX);
     }
 
     private sealed class EngineProfileSource : IViewportFrameSource
@@ -181,5 +197,23 @@ public sealed class ViewportSelectionOperationsTests
         public void CameraKey(char key, bool down) { }
         public void CameraArrow(int direction, bool down) { }
         public void ReleaseCameraInput() { }
+
+        public float LastSplitX { get; private set; } = 0.5f;
+        public float LastSplitY { get; private set; } = 0.5f;
+
+        public bool TrySetViewportSplit(float splitX, float splitY)
+        {
+            LastSplitX = splitX;
+            LastSplitY = splitY;
+            return true;
+        }
+
+        public bool TryGetViewportSplit(out float splitX, out float splitY)
+        {
+            // Force the seed/push path so the test observes the managed ratios.
+            splitX = 0.5f;
+            splitY = 0.5f;
+            return false;
+        }
     }
 }

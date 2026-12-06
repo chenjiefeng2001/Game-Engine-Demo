@@ -67,6 +67,10 @@ static bool SurfaceDebugLoggingEnabled() {
 #endif
 
 
+// Shared quad-split rounding; defined with PaneRect below so the render pass,
+// hit testing and CPU pick rays cannot drift apart.
+int32_t PaneSplit(int32_t extent, float ratio);
+
 // A7-1 起冻结的 EngineHost ABI 版本，单一来源见 capi.h。
 // HRC-2-A Readiness 之前不得再新增导出；新增必须同时给出 gate 归属与 negative evidence。
 constexpr uint32_t kEngineHostAbiVersion = ENGINE_HOST_ABI_VERSION;
@@ -1996,11 +2000,13 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 // downscaling without stealing a meaningful part of the view.
                 gl.Enable(GL_SCISSOR_TEST);
                 gl.ClearColor(0.10f, 0.12f, 0.16f, 1.0f);
-                const int32_t midX = targetWidth / 2;
-                const int32_t midY = targetHeight / 2;
-                gl.Scissor(midX - 1, 0, 2, targetHeight);
+                const int32_t splitX =
+                    PaneSplit(targetWidth, m_ViewportSplitX.load());
+                const int32_t splitY =
+                    PaneSplit(targetHeight, m_ViewportSplitY.load());
+                gl.Scissor(splitX - 1, 0, 2, targetHeight);
                 gl.Clear(GL_COLOR_BUFFER_BIT);
-                gl.Scissor(0, midY - 1, targetWidth, 2);
+                gl.Scissor(0, targetHeight - splitY - 1, targetWidth, 2);
                 gl.Clear(GL_COLOR_BUFFER_BIT);
                 gl.Disable(GL_SCISSOR_TEST);
                 gl.ClearColor(0.05f, 0.05f, 0.07f, 1.0f);
@@ -2682,15 +2688,48 @@ int32_t EngineHost::GetViewportLayout(int32_t* outLayout,
     return 0;
 }
 
+int32_t EngineHost::SetViewportSplit(float splitX, float splitY) {
+    if (!std::isfinite(splitX) || !std::isfinite(splitY))
+        return -1;
+    constexpr float kMinSplit = 0.1f;
+    constexpr float kMaxSplit = 0.9f;
+    if (splitX < kMinSplit || splitX > kMaxSplit ||
+        splitY < kMinSplit || splitY > kMaxSplit) {
+        return -1;
+    }
+    m_ViewportSplitX.store(splitX);
+    m_ViewportSplitY.store(splitY);
+    return 0;
+}
+
+int32_t EngineHost::GetViewportSplit(float* outSplitX, float* outSplitY) const {
+    if (!outSplitX || !outSplitY) return -1;
+    *outSplitX = m_ViewportSplitX.load();
+    *outSplitY = m_ViewportSplitY.load();
+    return 0;
+}
+
 void EngineHost::ViewportLayoutForTest(int32_t* layout,
                                        int32_t* activeSlot) const {
     if (layout) *layout = m_ViewportLayout.load();
     if (activeSlot) *activeSlot = m_ActiveViewportSlot.load();
 }
 
+namespace {
+/// Rounded split pixel shared by every pane consumer. Clamping keeps both
+/// panes at least one pixel wide even on tiny presentation surfaces.
+int32_t PaneSplit(int32_t extent, float ratio) {
+    if (extent <= 1) return 0;
+    const float clamped = std::max(0.0f, std::min(1.0f, ratio));
+    const int32_t split =
+        static_cast<int32_t>(std::floor(static_cast<float>(extent) * clamped));
+    return std::max(1, std::min(extent - 1, split));
+}
+}  // namespace
+
 void EngineHost::PaneRect(int32_t slot, int32_t layout, int32_t width,
                           int32_t height, int32_t* x, int32_t* y,
-                          int32_t* outWidth, int32_t* outHeight) {
+                          int32_t* outWidth, int32_t* outHeight) const {
     const int32_t fullX = 0;
     const int32_t fullY = 0;
     if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
@@ -2700,24 +2739,26 @@ void EngineHost::PaneRect(int32_t slot, int32_t layout, int32_t width,
         if (outHeight) *outHeight = height;
         return;
     }
-    const int32_t halfWidth = width / 2;
-    const int32_t rightWidth = width - halfWidth;
-    const int32_t halfHeight = height / 2;
-    const int32_t bottomHeight = height - halfHeight;
+    const int32_t splitX = PaneSplit(width, m_ViewportSplitX.load());
+    const int32_t splitY = PaneSplit(height, m_ViewportSplitY.load());
+    const int32_t rightWidth = width - splitX;
+    const int32_t bottomHeight = height - splitY;
     const int32_t index = std::max(0, std::min(slot, ENGINE_HOST_VIEWPORT_SLOT_COUNT) - 1);
     const bool right = (index % 2) != 0;
     const bool bottom = index >= 2;
-    if (x) *x = right ? halfWidth : 0;
-    if (y) *y = bottom ? halfHeight : 0;
-    if (outWidth) *outWidth = right ? rightWidth : halfWidth;
-    if (outHeight) *outHeight = bottom ? bottomHeight : halfHeight;
+    if (x) *x = right ? splitX : 0;
+    if (y) *y = bottom ? splitY : 0;
+    if (outWidth) *outWidth = right ? rightWidth : splitX;
+    if (outHeight) *outHeight = bottom ? bottomHeight : splitY;
 }
 
 int32_t EngineHost::PaneAtPoint(float x, float y, int32_t width,
-                                int32_t height) {
+                                int32_t height) const {
     if (width <= 0 || height <= 0) return 1;
-    const bool right = x >= static_cast<float>(width) * 0.5f;
-    const bool bottom = y >= static_cast<float>(height) * 0.5f;
+    const int32_t splitX = PaneSplit(width, m_ViewportSplitX.load());
+    const int32_t splitY = PaneSplit(height, m_ViewportSplitY.load());
+    const bool right = x >= static_cast<float>(splitX);
+    const bool bottom = y >= static_cast<float>(splitY);
     // Slots are 1 TL, 2 TR, 3 BL, 4 BR: the column adds 1, the row adds 2.
     return (bottom ? 2 : 0) + (right ? 1 : 0) + 1;
 }
@@ -2727,6 +2768,11 @@ void EngineHost::ViewportPaneRectForTest(int32_t slot, int32_t* x, int32_t* y,
                                          int32_t* height) const {
     PaneRect(slot, m_ViewportLayout.load(), PresentationTargetWidth(),
              PresentationTargetHeight(), x, y, width, height);
+}
+
+int32_t EngineHost::ViewportPaneAtPointForTest(float x, float y) const {
+    return PaneAtPoint(x, y, PresentationTargetWidth(),
+                       PresentationTargetHeight());
 }
 
 namespace {

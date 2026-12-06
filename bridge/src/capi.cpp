@@ -1390,6 +1390,18 @@ EDITOR_BRIDGE_API int32_t EngineHost_GetViewportLayout(
     return H(h)->GetViewportLayout(out_layout, out_active_slot);
 }
 
+EDITOR_BRIDGE_API int32_t EngineHost_SetViewportSplit(
+    EngineHostHandle h, float split_x, float split_y) {
+    if (!h) return -1;
+    return H(h)->SetViewportSplit(split_x, split_y);
+}
+
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportSplit(
+    EngineHostHandle h, float* out_split_x, float* out_split_y) {
+    if (!h || !out_split_x || !out_split_y) return -1;
+    return H(h)->GetViewportSplit(out_split_x, out_split_y);
+}
+
 EDITOR_BRIDGE_API int32_t EngineHost_GetViewportPickDetail(
     EngineHostHandle h, float x, float y, ViewportPickDetailV1* out) {
     if (!h || !out) return -1;

@@ -46,6 +46,8 @@ public interface ISceneViewportCapabilities
     bool SupportsAsyncReadback { get; }
     /// <summary>v1.34: single/quad presentation layout over four camera slots.</summary>
     bool SupportsViewportLayout { get; }
+    /// <summary>v1.35: asymmetric quad split, gated on the split exports.</summary>
+    bool SupportsViewportSplit { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -68,7 +70,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsTransport = false,
     bool SupportsSceneSave = false,
     bool SupportsAsyncReadback = false,
-    bool SupportsViewportLayout = false) : ISceneViewportCapabilities
+    bool SupportsViewportLayout = false,
+    bool SupportsViewportSplit = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -91,7 +94,8 @@ public sealed record SceneViewportCapabilities(
         SupportsTransport: false,
         SupportsSceneSave: false,
         SupportsAsyncReadback: false,
-        SupportsViewportLayout: false);
+        SupportsViewportLayout: false,
+        SupportsViewportSplit: false);
 
     /// <summary>
     /// Frozen mapping for the EngineHost path (ABI v1.28 / 88 ops; v1.31 adds
@@ -131,9 +135,9 @@ public sealed record SceneViewportCapabilities(
         SupportsAsyncReadback: true);
 
     /// <summary>
-    /// v1.34 profile: same frozen EngineHost surface plus quad-view layout
-    /// exports. Kept separate so a v1.33 host never advertises a control whose
-    /// exports it does not have.
+    /// v1.35 profile: same frozen EngineHost surface plus quad-view layout and
+    /// asymmetric-split exports. Kept separate so a v1.34 host never advertises
+    /// the splitter drag even though it already has quad layout.
     /// </summary>
     public static SceneViewportCapabilities EngineHostQuad { get; } = new(
         BackendName: "engine-host",
@@ -155,7 +159,16 @@ public sealed record SceneViewportCapabilities(
         SupportsTransport: true,
         SupportsSceneSave: true,
         SupportsAsyncReadback: true,
-        SupportsViewportLayout: true);
+        SupportsViewportLayout: true,
+        SupportsViewportSplit: true);
+
+    /// <summary>
+    /// v1.34 profile: quad layout without the split exports. Used for the
+    /// downgrade path so an older host keeps its pane grid but loses the
+    /// draggable splitter.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostQuadLegacy { get; } =
+        EngineHostQuad with { SupportsViewportSplit = false };
 
     /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
@@ -163,7 +176,8 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 34) && opCount >= 93 ? EngineHostQuad
+        => abiVersion >= ((1 << 16) | 35) && opCount >= 93 ? EngineHostQuad
+         : abiVersion >= ((1 << 16) | 34) && opCount >= 93 ? EngineHostQuadLegacy
          : abiVersion >= ((1 << 16) | 31) && opCount >= 92 ? EngineHost
          : abiVersion >= ((1 << 16) | 30) && opCount >= 92 ? EngineHost
          : abiVersion >= ((1 << 16) | 29) && opCount >= 90 ? EngineHost

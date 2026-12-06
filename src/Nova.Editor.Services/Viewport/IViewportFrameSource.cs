@@ -137,6 +137,17 @@ public interface IViewportFrameSource
         return false;
     }
 
+    /// <summary>v1.35: asymmetric quad split as width/height fractions.</summary>
+    bool TrySetViewportSplit(float splitX, float splitY) => false;
+
+    /// <summary>v1.35: reads the current quad split fractions.</summary>
+    bool TryGetViewportSplit(out float splitX, out float splitY)
+    {
+        splitX = 0.5f;
+        splitY = 0.5f;
+        return false;
+    }
+
     /// <summary>
     /// v1.32: CPU ray-cast detail at a framebuffer pixel. Backends that have a
     /// mesh scene override this; offline/fakes may leave it false.

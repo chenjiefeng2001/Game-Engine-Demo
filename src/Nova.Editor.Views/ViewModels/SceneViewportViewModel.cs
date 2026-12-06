@@ -46,6 +46,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private bool _quadView;
     private int _activeViewportSlot = 1;
     private bool _quadViewSeeded;
+    private double _quadSplitX = 0.5d;
+    private double _quadSplitY = 0.5d;
     private bool _cameraViewActive;
     private double _cameraViewAspect = 16d / 9d;
     private ViewportCameraSnapshot? _cameraBeforeView;
@@ -1197,6 +1199,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 SeedQuadViewCameras();
             }
             PushViewportLayout();
+            PushViewportSplit();
             RefreshCameraSnapshot();
         }
     }
@@ -1221,6 +1224,46 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public const int ViewportSlotCount = 4;
 
     public IReadOnlyList<int> ViewportSlots { get; } = new[] { 1, 2, 3, 4 };
+
+    /// <summary>v1.35: the native host exposes asymmetric split exports.</summary>
+    public bool SupportsViewportSplit => Capabilities.SupportsViewportSplit;
+
+    /// <summary>
+    /// v1.35: width fraction of the vertical quad splitter, clamped to the
+    /// native 0.1..0.9 contract.
+    /// </summary>
+    public double QuadSplitX
+    {
+        get => _quadSplitX;
+        set => SetSplitRatio(ref _quadSplitX, value, nameof(QuadSplitX));
+    }
+
+    /// <summary>v1.35: height fraction of the horizontal quad splitter.</summary>
+    public double QuadSplitY
+    {
+        get => _quadSplitY;
+        set => SetSplitRatio(ref _quadSplitY, value, nameof(QuadSplitY));
+    }
+
+    private void SetSplitRatio(ref double field, double value, string propertyName)
+    {
+        var clamped = double.IsFinite(value)
+            ? Math.Clamp(value, ViewportPaneLayout.MinSplit, ViewportPaneLayout.MaxSplit)
+            : 0.5d;
+        if (!Set(ref field, clamped, propertyName))
+            return;
+        PushViewportSplit();
+    }
+
+    private void PushViewportSplit()
+    {
+        if (!SupportsViewportSplit ||
+            _workspace.ViewportFrameSource is not { } source)
+        {
+            return;
+        }
+        source.TrySetViewportSplit((float)_quadSplitX, (float)_quadSplitY);
+    }
 
     private void PushViewportLayout()
     {
@@ -1322,6 +1365,37 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (_quadView)
                 SeedQuadViewCameras();
             PushViewportLayout();
+            if (SupportsViewportSplit)
+            {
+                // Adopt the native ratios when the host already has them (for
+                // example after a panel rebuild), else seed the host with the
+                // managed default so the splitter cannot drift from the panes.
+                if (source.TryGetViewportSplit(out var splitX, out var splitY))
+                {
+                    var adoptedX = double.IsFinite(splitX)
+                        ? Math.Clamp(splitX, ViewportPaneLayout.MinSplit,
+                            ViewportPaneLayout.MaxSplit)
+                        : 0.5d;
+                    var adoptedY = double.IsFinite(splitY)
+                        ? Math.Clamp(splitY, ViewportPaneLayout.MinSplit,
+                            ViewportPaneLayout.MaxSplit)
+                        : 0.5d;
+                    if (Math.Abs(_quadSplitX - adoptedX) > 1e-4)
+                    {
+                        _quadSplitX = adoptedX;
+                        Raise(nameof(QuadSplitX));
+                    }
+                    if (Math.Abs(_quadSplitY - adoptedY) > 1e-4)
+                    {
+                        _quadSplitY = adoptedY;
+                        Raise(nameof(QuadSplitY));
+                    }
+                }
+                else
+                {
+                    PushViewportSplit();
+                }
+            }
         }
         Raise(nameof(CanShowPictureInPicture));
         RefreshCameraSnapshot();

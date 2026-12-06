@@ -69,16 +69,24 @@ public sealed class SceneViewportCapabilityTests
     }
 
     [TestMethod]
-    public void Quad_layout_is_only_advertised_by_abi_v134()
+    public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 34, 93);
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 35, 93);
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuad, current);
         Assert.IsTrue(current.SupportsViewportLayout);
+        Assert.IsTrue(current.SupportsViewportSplit);
 
-        // A v1.33 host has the same op count as v1.34 minus the layout
-        // exports, so it must never advertise the quad toggle.
-        var previous = SceneViewportCapabilities.FromAbi((1 << 16) | 33, 92);
-        Assert.IsFalse(previous.SupportsViewportLayout);
+        // A v1.34 host has quad layout but not the split exports, so it keeps
+        // the pane grid and must not advertise the draggable splitter.
+        var previous = SceneViewportCapabilities.FromAbi((1 << 16) | 34, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLegacy, previous);
+        Assert.IsTrue(previous.SupportsViewportLayout);
+        Assert.IsFalse(previous.SupportsViewportSplit);
+
+        // A v1.33 host has neither export set.
+        var older = SceneViewportCapabilities.FromAbi((1 << 16) | 33, 92);
+        Assert.IsFalse(older.SupportsViewportLayout);
+        Assert.IsFalse(older.SupportsViewportSplit);
         Assert.IsFalse(
             SceneViewportCapabilities.FromAbi((1 << 16) | 28, 88)
                 .SupportsViewportLayout);

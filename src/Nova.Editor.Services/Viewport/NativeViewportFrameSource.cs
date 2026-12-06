@@ -203,6 +203,17 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         return !_disposed && _session.TryGetViewportLayout(out quad, out activeSlot);
     }
 
+    public bool TrySetViewportSplit(float splitX, float splitY)
+        => !_disposed && _session.TrySetViewportSplit(splitX, splitY);
+
+    public bool TryGetViewportSplit(out float splitX, out float splitY)
+    {
+        splitX = 0.5f;
+        splitY = 0.5f;
+        return !_disposed &&
+               _session.TryGetViewportSplit(out splitX, out splitY);
+    }
+
     public bool TryGetViewportPickDetail(
         float x, float y, out ViewportPickDetail detail)
     {

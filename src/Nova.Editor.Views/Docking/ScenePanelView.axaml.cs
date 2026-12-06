@@ -86,6 +86,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly List<Point> _marqueePoints = [];
     private ViewportSelectionRegion? _marqueeFilterRegion;
     private bool _marqueeThrough;
+    private int _splitDragAxis; // 0 none, 1 vertical splitter, 2 horizontal splitter
+    private static readonly Cursor SplitHorizontalCursor =
+        new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor SplitVerticalCursor =
+        new(StandardCursorType.SizeNorthSouth);
     private bool _altClickPending;
     private Point _altPressPoint;
     private bool _cyclePickPending;
@@ -1060,8 +1065,69 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     // Pointer: camera orbit, pan, zoom and axis preview.
 
-    private static int PaneIndex(Point position, double width, double height)
-        => ViewportPaneLayout.PaneAtPoint(position.X, position.Y, width, height);
+    private int PaneIndex(Point position, double width, double height)
+    {
+        if (_viewModel is { SupportsViewportSplit: true } viewModel)
+        {
+            return ViewportPaneLayout.PaneAtPoint(
+                position.X, position.Y, width, height,
+                viewModel.QuadSplitX, viewModel.QuadSplitY);
+        }
+        return ViewportPaneLayout.PaneAtPoint(
+            position.X, position.Y, width, height);
+    }
+
+    /// <summary>
+    /// v1.35: splitter hit test in canvas DIPs. The tolerance covers the
+    /// native integer rounding at the ratio boundary. Axis 1 is the vertical
+    /// splitter (moves X), axis 2 the horizontal one (moves Y); 0 is a miss.
+    /// </summary>
+    private int HitTestSplitter(Point position, double width, double height)
+    {
+        if (_viewModel is not { QuadView: true, SupportsViewportSplit: true } vm ||
+            width <= 0d || height <= 0d)
+        {
+            return 0;
+        }
+        const double tolerance = 6d;
+        var dx = Math.Abs(position.X - width * vm.QuadSplitX);
+        var dy = Math.Abs(position.Y - height * vm.QuadSplitY);
+        if (dx <= tolerance && dx <= dy)
+            return 1;
+        return dy <= tolerance ? 2 : 0;
+    }
+
+    private bool TryBeginSplitDrag(Point position)
+    {
+        var axis = HitTestSplitter(
+            position, ViewportCanvas.Bounds.Width, ViewportCanvas.Bounds.Height);
+        if (axis == 0)
+            return false;
+        _splitDragAxis = axis;
+        UpdateSplitDrag(position);
+        ViewportCanvas.Cursor = axis == 1
+            ? SplitHorizontalCursor
+            : SplitVerticalCursor;
+        return true;
+    }
+
+    private void UpdateSplitDrag(Point position)
+    {
+        if (_viewModel is not { } vm)
+            return;
+        var width = Math.Max(1d, ViewportCanvas.Bounds.Width);
+        var height = Math.Max(1d, ViewportCanvas.Bounds.Height);
+        if (_splitDragAxis == 1)
+            vm.QuadSplitX = position.X / width;
+        else if (_splitDragAxis == 2)
+            vm.QuadSplitY = position.Y / height;
+    }
+
+    private void EndSplitDrag()
+    {
+        _splitDragAxis = 0;
+        ViewportCanvas.Cursor = Cursor.Default;
+    }
 
     /// <summary>
     /// v1.34: true when interactions must use a single quad pane instead of the
@@ -1085,8 +1151,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (!IsQuadPaneActive)
             return true;
         var slot = _viewModel?.ActiveViewportSlot ?? 1;
-        ViewportPaneLayout.PaneRect(slot, width, height,
-            out originX, out originY, out width, out height);
+        if (_viewModel is { SupportsViewportSplit: true } viewModel)
+        {
+            ViewportPaneLayout.PaneRect(slot, width, height,
+                viewModel.QuadSplitX, viewModel.QuadSplitY,
+                out originX, out originY, out width, out height);
+        }
+        else
+        {
+            ViewportPaneLayout.PaneRect(slot, width, height,
+                out originX, out originY, out width, out height);
+        }
         return width > 0d && height > 0d;
     }
 
@@ -1118,6 +1193,16 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
         ViewportCanvas.Focus();
         _source?.CameraModifiers(alt, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+
+        if (point.Properties.IsLeftButtonPressed &&
+            TryBeginSplitDrag(point.Position))
+        {
+            // v1.35: dragging the quad splitter owns the press; it must not
+            // also change the active pane or start a selection.
+            e.Pointer.Capture(ViewportCanvas);
+            e.Handled = true;
+            return;
+        }
 
         if (_viewModel is { QuadView: true, SupportsViewportLayout: true } &&
             point.Properties.IsLeftButtonPressed)
@@ -1776,6 +1861,19 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnCanvasPointerMoved(object? sender, PointerEventArgs e)
     {
         var point = e.GetCurrentPoint(ViewportCanvas);
+        if (_splitDragAxis != 0)
+        {
+            UpdateSplitDrag(point.Position);
+            e.Handled = true;
+            return;
+        }
+
+        var splitter = HitTestSplitter(
+            point.Position, ViewportCanvas.Bounds.Width, ViewportCanvas.Bounds.Height);
+        ViewportCanvas.Cursor = splitter == 1
+            ? SplitHorizontalCursor
+            : splitter == 2 ? SplitVerticalCursor : Cursor.Default;
+
         var scale = ViewportGrid.RenderScaling;
         _source?.CameraModifiers(
             e.KeyModifiers.HasFlag(KeyModifiers.Alt),
@@ -2018,6 +2116,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _altClickPending = false;
         _cyclePickPending = false;
         _cyclePendingFrames = 0;
+        if (_splitDragAxis != 0)
+            EndSplitDrag();
         MarqueeOverlay.IsVisible = false;
         _source?.ReleaseCameraInput();
         _viewModel?.SetDelta(string.Empty);
@@ -2025,6 +2125,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnCanvasPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_splitDragAxis != 0)
+        {
+            UpdateSplitDrag(e.GetPosition(ViewportCanvas));
+            EndSplitDrag();
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
         if (_rightPressed)
         {
             var wasDragging = _rightDragging;
