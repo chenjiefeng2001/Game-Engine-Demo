@@ -25,7 +25,7 @@ public sealed class ViewportMenuShellTests
         var menu = shell.FindControl<MenuItem>("ViewportMenu");
         Assert.IsNotNull(menu, "the View menu must expose the viewport submenu");
         var entries = menu.Items.OfType<MenuItem>().ToArray();
-        Assert.AreEqual(12, entries.Length);
+        Assert.AreEqual(13, entries.Length);
 
         var commands = entries.Select(entry => entry.Command).ToArray();
         CollectionAssert.Contains(commands, viewModel.ViewportFrameSelectedCommand);
@@ -34,6 +34,7 @@ public sealed class ViewportMenuShellTests
         CollectionAssert.Contains(commands, viewModel.ViewportLookDownYCommand);
         CollectionAssert.Contains(commands, viewModel.ViewportLookDownZCommand);
         CollectionAssert.Contains(commands, viewModel.ViewportToggleQuadViewCommand);
+        CollectionAssert.Contains(commands, viewModel.ViewportCycleShadingCommand);
         CollectionAssert.Contains(commands, viewModel.ViewportToggleProjectionCommand);
         CollectionAssert.Contains(commands, viewModel.ViewportCycleSpaceCommand);
         CollectionAssert.Contains(commands, viewModel.ViewportIsolateSelectionCommand);

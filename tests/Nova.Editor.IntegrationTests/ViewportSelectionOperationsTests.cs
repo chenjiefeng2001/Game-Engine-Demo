@@ -139,6 +139,15 @@ public sealed class ViewportSelectionOperationsTests
         Assert.IsTrue(shell.Scene.Orthographic);
         Assert.IsTrue(router.Execute(NovaCommandIds.ViewportLookDownY).Success);
         Assert.IsTrue(router.Execute(NovaCommandIds.ViewportLookDownZ).Success);
+
+        Assert.IsTrue(router.CanExecute(NovaCommandIds.ViewportCycleShading));
+        Assert.AreEqual("Shaded", shell.Scene.RenderMode);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportCycleShading).Success);
+        Assert.AreEqual("Wireframe", shell.Scene.RenderMode);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportCycleShading).Success);
+        Assert.AreEqual("Unlit", shell.Scene.RenderMode);
+        Assert.IsTrue(router.Execute(NovaCommandIds.ViewportCycleShading).Success);
+        Assert.AreEqual("Shaded", shell.Scene.RenderMode);
     }
 
     private sealed class EngineProfileSource : IViewportFrameSource

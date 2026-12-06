@@ -257,7 +257,7 @@
             <!-- Top-left: transform tools | space | snap -->
             <Border Grid.Row="0" Grid.Column="0" Classes="nova-capsule"
                     Height="30" VerticalAlignment="Top" IsHitTestVisible="True">
-              <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+              <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                              ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
                 <Button Grid.Column="0" x:Name="SelectToolButton" Classes="nova-tool"
                         Classes.active="{Binding IsSelectTool}"
@@ -350,6 +350,19 @@
                       </nova:NovaGrid>
                     </Flyout>
                   </Button.Flyout>
+                </Button>
+                <Border Grid.Column="9" Classes="nova-vdivider" />
+                <Button Grid.Column="10" x:Name="ShadingButton" Classes="nova-tool"
+                        IsEnabled="{Binding SupportsViewMode}"
+                        ToolTip.Tip="{loc:Text viewport.shading.tip}"
+                        ToolTip.ShowOnDisabled="True"
+                        AutomationProperties.Name="{loc:Text viewport.shading.tip}"
+                        Click="OnCycleShadingClick">
+                  <nova:NovaGrid ColumnDefinitions="Auto,Auto"
+                                 ColumnSpacing="{DynamicResource Nova.Number.spacing.xxs}">
+                    <icons:NovaPathIcon Grid.Column="0" Kind="Mesh" Width="14" Height="14" />
+                    <TextBlock Grid.Column="1" Text="{Binding RenderMode}" Classes="nova-tool-label" />
+                  </nova:NovaGrid>
                 </Button>
               </nova:NovaGrid>
             </Border>
