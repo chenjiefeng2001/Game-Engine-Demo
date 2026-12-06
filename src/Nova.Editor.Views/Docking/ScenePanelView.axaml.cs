@@ -2250,6 +2250,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.duplicate"),
                 NovaIconKind.File, () => shell.DuplicateNodeCommand.Execute(null),
                 shell.CanDuplicateNode));
+            menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.copy"),
+                NovaIconKind.File, () => shell.CopyNodeCommand.Execute(null),
+                shell.CanCopyNode));
+            menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.paste"),
+                NovaIconKind.Plus, () => shell.PasteNodeCommand.Execute(null),
+                shell.CanPasteNode));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.create-child"),
                 NovaIconKind.Plus, CreateEmptyChild, shell.Workspace.CanEditScene));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.delete"),
@@ -2262,6 +2268,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.create-entity"),
                 NovaIconKind.Plus, CreateRootEntity, shell.Workspace.CanEditScene));
+            menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.paste"),
+                NovaIconKind.File, () => shell.PasteNodeCommand.Execute(null),
+                shell.CanPasteNode));
             menu.Items.Add(new Separator());
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.frame-all"),
                 NovaIconKind.Camera, () => shell.Scene.FrameAll(),
