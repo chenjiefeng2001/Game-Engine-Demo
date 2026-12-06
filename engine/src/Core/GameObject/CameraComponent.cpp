@@ -2,11 +2,32 @@
 #include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 #include "Engine/Core/Renderer/OrthographicCamera.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace Engine {
 
 namespace {
     // 反射属性的固定索引（与 GetPropertyCount/GetPropertyDesc/Get/Set 对齐）
-    enum : size_t { kPropEnabled = 0, kPropZoom = 1, kPropViewport = 2, kPropBounds = 3 };
+    enum : size_t {
+        kPropEnabled = 0, kPropZoom = 1, kPropViewport = 2, kPropBounds = 3,
+        kPropFov = 4, kPropNear = 5, kPropFar = 6,
+    };
+
+    constexpr float kMinNear = 1e-3f;
+    constexpr float kMaxFar = 1e6f;
+    constexpr float kMinFov = 1.0f;
+    constexpr float kMaxFov = 179.0f;
+
+    // Keep near strictly below far so the drawn frustum and any projection
+    // that consumes the pair stay well formed.
+    void NormalizeClipPlanes(float& nearPlane, float& farPlane) {
+        if (!std::isfinite(nearPlane) || nearPlane < kMinNear)
+            nearPlane = kMinNear;
+        if (!std::isfinite(farPlane))
+            farPlane = 1000.0f;
+        farPlane = std::clamp(farPlane, nearPlane + kMinNear, kMaxFar);
+    }
 }
 
 // ── 反射 / 元数据 ───────────────────────────────────────
@@ -18,6 +39,9 @@ bool CameraComponent::GetPropertyDesc(size_t index, ComponentPropertyDesc* out) 
         case kPropZoom:     *out = { "zoom",     ComponentValueType::Float,  true }; return true;
         case kPropViewport: *out = { "viewport", ComponentValueType::String, true }; return true;
         case kPropBounds:   *out = { "bounds",   ComponentValueType::String, true }; return true;
+        case kPropFov:      *out = { "fov",      ComponentValueType::Float,  true }; return true;
+        case kPropNear:     *out = { "near",     ComponentValueType::Float,  true }; return true;
+        case kPropFar:      *out = { "far",      ComponentValueType::Float,  true }; return true;
         default: return false;
     }
 }
@@ -29,6 +53,9 @@ bool CameraComponent::GetPropertyValue(size_t index, ComponentPropertyValue* out
         case kPropZoom:     out->type = ComponentValueType::Float;  out->floatValue  = m_Zoom;      return true;
         case kPropViewport: out->type = ComponentValueType::String; out->stringValue = m_Viewport;  return true;
         case kPropBounds:   out->type = ComponentValueType::String; out->stringValue = m_Bounds;    return true;
+        case kPropFov:      out->type = ComponentValueType::Float;  out->floatValue  = m_FieldOfView; return true;
+        case kPropNear:     out->type = ComponentValueType::Float;  out->floatValue  = m_NearPlane;   return true;
+        case kPropFar:      out->type = ComponentValueType::Float;  out->floatValue  = m_FarPlane;    return true;
         default: return false;
     }
 }
@@ -51,6 +78,25 @@ bool CameraComponent::SetPropertyValue(size_t index, const ComponentPropertyValu
             if (value.type != ComponentValueType::String) return false;
             m_Bounds = value.stringValue;
             return true;
+        case kPropFov:
+            if (value.type != ComponentValueType::Float) return false;
+            if (!std::isfinite(value.floatValue)) return false;
+            m_FieldOfView = std::clamp(value.floatValue, kMinFov, kMaxFov);
+            return true;
+        case kPropNear:
+            if (value.type != ComponentValueType::Float) return false;
+            if (!std::isfinite(value.floatValue) || value.floatValue <= 0.0f)
+                return false;
+            m_NearPlane = std::max(value.floatValue, kMinNear);
+            if (m_FarPlane <= m_NearPlane)
+                m_FarPlane = m_NearPlane + kMinNear;
+            return true;
+        case kPropFar:
+            if (value.type != ComponentValueType::Float) return false;
+            if (!std::isfinite(value.floatValue)) return false;
+            m_FarPlane = std::clamp(value.floatValue,
+                                    m_NearPlane + kMinNear, kMaxFar);
+            return true;
         default:
             return false;
     }
@@ -63,6 +109,9 @@ void CameraComponent::Serialize(nlohmann::json& json) const {
     json["zoom"]     = m_Zoom;
     json["viewport"] = m_Viewport;
     json["bounds"]   = m_Bounds;
+    json["fov"]      = m_FieldOfView;
+    json["near"]     = m_NearPlane;
+    json["far"]      = m_FarPlane;
 }
 
 bool CameraComponent::Deserialize(const nlohmann::json& json) {
@@ -75,6 +124,22 @@ bool CameraComponent::Deserialize(const nlohmann::json& json) {
         m_Viewport = json["viewport"].get<std::string>();
     if (json.contains("bounds") && json["bounds"].is_string())
         m_Bounds = json["bounds"].get<std::string>();
+    if (json.contains("fov") && json["fov"].is_number()) {
+        const float fov = json["fov"].get<float>();
+        m_FieldOfView = std::isfinite(fov)
+            ? std::clamp(fov, kMinFov, kMaxFov) : 60.0f;
+    }
+    if (json.contains("near") && json["near"].is_number()) {
+        const float nearPlane = json["near"].get<float>();
+        if (std::isfinite(nearPlane) && nearPlane > 0.0f)
+            m_NearPlane = std::max(nearPlane, kMinNear);
+    }
+    if (json.contains("far") && json["far"].is_number()) {
+        const float farPlane = json["far"].get<float>();
+        if (std::isfinite(farPlane) && farPlane > 0.0f)
+            m_FarPlane = std::max(farPlane, m_NearPlane + kMinNear);
+    }
+    NormalizeClipPlanes(m_NearPlane, m_FarPlane);
     return true;
 }
 

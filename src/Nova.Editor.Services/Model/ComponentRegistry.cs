@@ -131,6 +131,9 @@ public static class ComponentRegistry
                 new("camera.zoom", NovaStrings.Get("inspector.prop.zoom"), ComponentFieldKind.Float, true),
                 new("camera.viewport", NovaStrings.Get("inspector.prop.viewport"), ComponentFieldKind.Text, true),
                 new("camera.bounds", NovaStrings.Get("inspector.prop.bounds"), ComponentFieldKind.Text, true),
+                new("camera.fov", NovaStrings.Get("inspector.prop.fov"), ComponentFieldKind.Float, true),
+                new("camera.near", NovaStrings.Get("inspector.prop.near"), ComponentFieldKind.Float, true),
+                new("camera.far", NovaStrings.Get("inspector.prop.far"), ComponentFieldKind.Float, true),
             ]),
         new(
             SceneComponentTypes.Light,

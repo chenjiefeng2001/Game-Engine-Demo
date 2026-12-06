@@ -682,6 +682,9 @@ public static class TextCatalogFactory
         yield return New("inspector.prop.zoom", "Zoom");
         yield return New("inspector.prop.viewport", "Viewport");
         yield return New("inspector.prop.bounds", "Bounds");
+        yield return New("inspector.prop.fov", "Field of view");
+        yield return New("inspector.prop.near", "Near clip");
+        yield return New("inspector.prop.far", "Far clip");
         yield return New("inspector.prop.type", "Type");
         yield return New("inspector.prop.color", "Color");
         yield return New("inspector.prop.intensity", "Intensity");

@@ -169,15 +169,13 @@ public static class SceneProjectionSerializer
                     if (projectedComponents.Add(SceneComponentTypes.Camera))
                     {
                         var data = NativeComponentData(node, SceneComponentTypes.Camera);
-                        // These are managed authoring fields, not part of the
-                        // native Camera component contract.
-                        data.Remove("fov");
-                        data.Remove("near");
-                        data.Remove("far");
                         MergeBool(node, data, "camera.enabled", "enabled", true);
                         MergeNumber(node, data, "camera.zoom", "zoom", 1d);
                         MergeText(node, data, "camera.viewport", "viewport", "0 0 1280 720");
                         MergeText(node, data, "camera.bounds", "bounds", string.Empty);
+                        MergeNumber(node, data, "camera.fov", "fov", 60d);
+                        MergeNumber(node, data, "camera.near", "near", 0.1d);
+                        MergeNumber(node, data, "camera.far", "far", 1000d);
                         components.Add(new { type = SceneComponentTypes.Camera, data });
                     }
                     break;
@@ -277,13 +275,7 @@ public static class SceneProjectionSerializer
         {
             if (projectedComponents.Contains(type)) continue;
             var rawData = CopyNativeData(data);
-            if (type == SceneComponentTypes.Camera)
-            {
-                rawData.Remove("fov");
-                rawData.Remove("near");
-                rawData.Remove("far");
-            }
-            else if (type == SceneComponentTypes.Mesh &&
+            if (type == SceneComponentTypes.Mesh &&
                      rawData.TryGetValue("meshPath", out var rawMeshPath) &&
                      string.IsNullOrWhiteSpace(rawMeshPath as string))
             {

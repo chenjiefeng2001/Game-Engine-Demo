@@ -125,9 +125,11 @@ public sealed class NativeComponentRoundtripTests
         Assert.AreEqual("game", camera.GetProperty("viewport").GetString());
         Assert.AreEqual("full", camera.GetProperty("bounds").GetString());
         Assert.AreEqual("kept", camera.GetProperty("futureCamera").GetProperty("mode").GetString());
-        Assert.IsFalse(camera.TryGetProperty("fov", out _));
-        Assert.IsFalse(camera.TryGetProperty("near", out _));
-        Assert.IsFalse(camera.TryGetProperty("far", out _));
+        // fov/near/far are now part of the native Camera contract, so they
+        // project instead of being stripped as legacy authoring leftovers.
+        Assert.AreEqual(47d, camera.GetProperty("fov").GetDouble());
+        Assert.AreEqual(0.2d, camera.GetProperty("near").GetDouble());
+        Assert.AreEqual(900d, camera.GetProperty("far").GetDouble());
 
         var light = Component(entity, SceneComponentTypes.Light);
         Assert.AreEqual("Point", light.GetProperty("type").GetString());
@@ -369,9 +371,10 @@ public sealed class NativeComponentRoundtripTests
         Assert.IsFalse(camera.GetProperty("enabled").GetBoolean());
         Assert.AreEqual(2d, camera.GetProperty("zoom").GetDouble());
         Assert.AreEqual("game", camera.GetProperty("viewport").GetString());
-        Assert.IsFalse(camera.TryGetProperty("fov", out _));
-        Assert.IsFalse(camera.TryGetProperty("near", out _));
-        Assert.IsFalse(camera.TryGetProperty("far", out _));
+        // Managed rows win over the raw native payload, which still carries 88.
+        Assert.AreEqual(41d, camera.GetProperty("fov").GetDouble());
+        Assert.AreEqual(0.3d, camera.GetProperty("near").GetDouble());
+        Assert.AreEqual(750d, camera.GetProperty("far").GetDouble());
         Assert.AreEqual(41d, node.GetProperty("camera.fov"));
         var light = Component(entity, SceneComponentTypes.Light);
         Assert.AreEqual("Point", light.GetProperty("type").GetString());
