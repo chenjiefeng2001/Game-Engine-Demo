@@ -51,6 +51,7 @@ struct ViewportHoverStateForTest {
     float lastY;
     bool inside;
     uint64_t readbackCount;
+    uint64_t pickPassCount;
 };
 
 /// HRC-3 P1：production render 的**测试取证 seam** 导出标记。
@@ -384,6 +385,10 @@ private:
         bool cachedQuadLayout = false;
         bool cacheValid = false;
         uint64_t readbackCount = 0;
+        // Number of frames whose Object-ID attachment was re-rendered. A
+        // static hover over an unchanged scene reuses the previous attachment
+        // and must not increment this, mirroring the readback dirty gate.
+        uint64_t pickPassCount = 0;
     };
 
     void RuntimeLoop() noexcept;
