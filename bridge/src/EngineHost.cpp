@@ -663,6 +663,11 @@ bool EngineHost::LastProductionUsedRenderGraphForTesting() const {
            : false;
 }
 
+bool EngineHost::LastProductionAOPostRanForTesting() const {
+    return m_Application ? m_Application->LastProductionAOPostRanForTesting()
+                         : false;
+}
+
 uint32_t EngineHost::ProductionOverlayMaskForTesting() const {
     return m_Application ? m_Application->ProductionOverlayMask() : 0u;
 }
@@ -1856,6 +1861,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             }
             m_Application->SetProductionRenderTargetFbo(
                 m_PresentationFbo->GetFramebufferID());
+            m_Application->SetProductionRenderTargetDepthTexture(
+                m_PresentationFbo->GetDepthTextureID());
             m_Application->SetProductionSurfaceGeneration(
                 m_ViewportRuntime.SurfaceGeneration());
             bool rendered3D = false;
@@ -4746,6 +4753,8 @@ bool EngineHost::RenderGameViewSurface() {
     m_GraphicsFactory->GetGLContext().Viewport(0, 0, width, height);
     m_Application->SetProductionRenderTargetFbo(
         m_GameViewFbo->GetFramebufferID());
+    m_Application->SetProductionRenderTargetDepthTexture(
+        m_GameViewFbo->GetDepthTextureID());
     const bool rendered2D = m_Application->RenderProductionFrame(
         *m_RenderContext, *scene, width, height);
     const bool rendered3D = m_Application->RenderProduction3DFrame(
@@ -4754,6 +4763,8 @@ bool EngineHost::RenderGameViewSurface() {
     m_GameViewFbo->Unbind();
     m_Application->SetProductionRenderTargetFbo(
         m_PresentationFbo->GetFramebufferID());
+    m_Application->SetProductionRenderTargetDepthTexture(
+        m_PresentationFbo->GetDepthTextureID());
     // A runtime camera owns its own viewport; the editor camera was not touched
     // by this render. Keep its aspect synchronized for the next presentation.
     if (auto* camera = m_Application->GetProduction3DCameraMutable()) {

@@ -47,6 +47,7 @@ namespace Engine {
         Wireframe       = 2,    /// 线框模式 — glPolygonMode(GL_LINE)
         ShadedWireframe = 3,    /// 着色线框：有色线框 + 半透明实体叠加
         XRay            = 4,    /// X-Ray：关闭深度遮挡的半透明表面，可看穿物体
+        Cavity          = 5,    /// 着色 + 屏幕空间 Cavity/AO 后处理
         COUNT_Basic     = 10,
 
         // ── G-Buffer Debug ──
@@ -95,6 +96,7 @@ namespace Engine {
             case ViewMode::Wireframe:        return "Wireframe";
             case ViewMode::ShadedWireframe:  return "Shaded Wireframe";
             case ViewMode::XRay:             return "X-Ray";
+            case ViewMode::Cavity:           return "Cavity";
 
             // G-Buffer
             case ViewMode::GBuffer_Normal:   return "G-Buffer: Normal";
@@ -130,6 +132,7 @@ namespace Engine {
             case ViewMode::Wireframe:        return "Wire";
             case ViewMode::ShadedWireframe:  return "ShadedWire";
             case ViewMode::XRay:             return "X-Ray";
+            case ViewMode::Cavity:           return "Cavity";
 
             case ViewMode::GBuffer_Normal:   return "Normal";
             case ViewMode::GBuffer_Depth:    return "Depth";
@@ -183,6 +186,7 @@ namespace Engine {
             case ViewMode::Wireframe:
             case ViewMode::ShadedWireframe:
             case ViewMode::XRay:
+            case ViewMode::Cavity:
             case ViewMode::GBuffer_Normal:
             case ViewMode::GBuffer_Depth:
             case ViewMode::GBuffer_Albedo:
@@ -218,10 +222,12 @@ namespace Engine {
             case ViewMode::Unlit:       // 仅 base color
             case ViewMode::Wireframe:   // glPolygonMode(GL_LINE)
             case ViewMode::XRay:        // 无深度遮挡的半透明表面
+            case ViewMode::Cavity:      // 着色 + 屏幕空间 Cavity/AO 后处理
             case ViewMode::GBuffer_Normal:  // 世界空间法线
             case ViewMode::GBuffer_Depth:   // 深度缓冲
             case ViewMode::GBuffer_Albedo:  // base color
             case ViewMode::GBuffer_Specular:// 材质 specular strength
+            case ViewMode::GBuffer_AO:      // 屏幕空间 AO 缓冲
             case ViewMode::LightingOnly:    // 灰度 + 光照
                 return true;
             default:

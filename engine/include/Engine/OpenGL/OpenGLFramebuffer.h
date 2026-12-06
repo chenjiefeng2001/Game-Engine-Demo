@@ -82,6 +82,9 @@ namespace Engine {
         /** 获取颜色附件的 OpenGL 纹理 ID（用于 ImGui::Image） */
         uint32 GetColorTextureID() const { return m_ColorTexture; }
 
+        /** 获取深度附件纹理 ID（供屏幕空间 AO/Cavity 后处理采样） */
+        uint32 GetDepthTextureID() const { return m_DepthTexture; }
+
         /** 检查 FBO 是否有效 */
          bool IsValid() const { return m_FBO != 0; }
          uint32 GetFramebufferID() const { return m_FBO; }
@@ -144,7 +147,7 @@ namespace Engine {
 
         uint32 m_FBO           = 0;   // 帧缓冲对象
         uint32 m_ColorTexture  = 0;   // 颜色附件（RGBA8 纹理）
-        uint32 m_DepthStencil  = 0;   // 深度模板附件（Renderbuffer）
+        uint32 m_DepthTexture  = 0;   // 深度附件（纹理，可被后处理采样）
         uint32 m_PickTexture   = 0;   // 拾取附件（R32I 纹理）
 
         uint32 m_Width  = 0;

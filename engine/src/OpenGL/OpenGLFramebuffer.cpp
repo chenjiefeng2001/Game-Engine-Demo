@@ -21,13 +21,13 @@ namespace Engine {
         , m_OwnerThreadId(other.m_OwnerThreadId)
         , m_FBO(other.m_FBO)
         , m_ColorTexture(other.m_ColorTexture)
-        , m_DepthStencil(other.m_DepthStencil)
+        , m_DepthTexture(other.m_DepthTexture)
         , m_PickTexture(other.m_PickTexture)
         , m_Width(other.m_Width)
         , m_Height(other.m_Height) {
         other.m_FBO          = 0;
         other.m_ColorTexture = 0;
-        other.m_DepthStencil = 0;
+        other.m_DepthTexture = 0;
         other.m_PickTexture  = 0;
         other.m_Width        = 0;
         other.m_Height       = 0;
@@ -39,14 +39,14 @@ namespace Engine {
             m_OwnerThreadId = other.m_OwnerThreadId;
             m_FBO          = other.m_FBO;
             m_ColorTexture = other.m_ColorTexture;
-            m_DepthStencil = other.m_DepthStencil;
+            m_DepthTexture = other.m_DepthTexture;
             m_PickTexture  = other.m_PickTexture;
             m_Width        = other.m_Width;
             m_Height       = other.m_Height;
 
             other.m_FBO          = 0;
             other.m_ColorTexture = 0;
-            other.m_DepthStencil = 0;
+            other.m_DepthTexture = 0;
             other.m_PickTexture  = 0;
             other.m_Width        = 0;
             other.m_Height       = 0;
@@ -58,7 +58,7 @@ namespace Engine {
         if (!IsOwnerThread()) return;
         m_FBO = 0;
         m_ColorTexture = 0;
-        m_DepthStencil = 0;
+        m_DepthTexture = 0;
         m_PickTexture = 0;
         m_Width = 0;
         m_Height = 0;
@@ -81,9 +81,9 @@ namespace Engine {
             m_GL.DeleteTextures(1, &m_ColorTexture);
             m_ColorTexture = 0;
         }
-        if (m_DepthStencil) {
-            m_GL.DeleteRenderbuffers(1, &m_DepthStencil);
-            m_DepthStencil = 0;
+        if (m_DepthTexture) {
+            m_GL.DeleteTextures(1, &m_DepthTexture);
+            m_DepthTexture = 0;
         }
         if (m_PickTexture) {
             m_GL.DeleteTextures(1, &m_PickTexture);
@@ -122,12 +122,19 @@ namespace Engine {
         m_GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         m_GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-        // ── 2. 创建深度模板渲染缓冲 ──
-        m_GL.GenRenderbuffers(1, &m_DepthStencil);
-        m_GL.BindRenderbuffer(GL_RENDERBUFFER, m_DepthStencil);
-        m_GL.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8,
-                                 static_cast<GLint>(width),
-                                 static_cast<GLint>(height));
+        // ── 2. 创建深度纹理（不是 renderbuffer）──
+        // 屏幕空间 Cavity/AO 后处理需要把深度当作普通纹理采样；renderbuffer
+        // 无法被 shader 读取。这里用 GL_DEPTH_COMPONENT24 纹理同时承担正常
+        // 深度测试与后处理输入。生产路径不使用 stencil。
+        m_GL.GenTextures(1, &m_DepthTexture);
+        m_GL.BindTexture(GL_TEXTURE_2D, m_DepthTexture);
+        m_GL.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
+                        static_cast<GLint>(width), static_cast<GLint>(height),
+                        0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+        m_GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        m_GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        m_GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        m_GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
         // ── 3. 创建拾取纹理（R32I） ──
         m_GL.GenTextures(1, &m_PickTexture);
@@ -150,9 +157,9 @@ namespace Engine {
         // 附加拾取纹理 (GL_COLOR_ATTACHMENT1)
         m_GL.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
                                   GL_TEXTURE_2D, m_PickTexture, 0);
-        // 附加深度模板
-        m_GL.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                                     GL_RENDERBUFFER, m_DepthStencil);
+        // 附加深度纹理
+        m_GL.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                  GL_TEXTURE_2D, m_DepthTexture, 0);
 
         // 设置多渲染目标：写入两个颜色附件
         GLenum drawBuffers[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };

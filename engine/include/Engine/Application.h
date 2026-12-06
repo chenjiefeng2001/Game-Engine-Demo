@@ -260,6 +260,16 @@ public:
   }
   uint32_t ProductionRenderTargetFbo() const { return m_ProductionRenderTargetFbo; }
 
+  // Screen-space Cavity/AO reads the presentation depth attachment as a
+  // sampleable texture. EngineHost passes the FBO's depth texture id each
+  // frame; 0 disables the post-process (e.g. an interop target without depth).
+  void SetProductionRenderTargetDepthTexture(uint32_t textureId) {
+    m_ProductionRenderTargetDepthTexture = textureId;
+  }
+  uint32_t ProductionRenderTargetDepthTexture() const {
+    return m_ProductionRenderTargetDepthTexture;
+  }
+
   // Surface generation travels with the RenderGraph execution ticket so the
   // bridge can prove that graph work for a retired surface has completed.
   void SetProductionSurfaceGeneration(uint64_t generation);
@@ -290,6 +300,22 @@ public:
   }
   void RenderProductionObjectIdHighlight(uint32_t pickTextureId,
                                          uint32_t width, uint32_t height);
+
+  /// Screen-space Cavity/AO post-process. Reads the presentation depth
+  /// texture, writes an R8 AO buffer, then composites it back over the
+  /// viewport (multiply for Cavity, replace for the AO debug channel).
+  /// Returns false when the depth attachment is not a sampleable texture.
+  bool RenderProductionCavityPost(uint32_t targetWidth, uint32_t targetHeight,
+                                  const float inverseProjection[16],
+                                  int32_t viewportX, int32_t viewportY,
+                                  uint32_t viewportWidth, uint32_t viewportHeight,
+                                  bool replaceColor);
+  /// Executable observation: the last 3D frame actually ran the Cavity/AO
+  /// post-pass. False when the view mode was not Cavity/AO, or the pass was
+  /// skipped because the depth attachment is not sampleable.
+  bool LastProductionAOPostRanForTesting() const noexcept {
+    return m_LastProductionAOPostRan;
+  }
   // The outline selection set is uploaded as an SSBO, so it is no longer
   // bounded by a uniform-array limit. Only the gizmo pivot solver still caps
   // its median input; that cap is unrelated to how many objects can be
@@ -542,6 +568,7 @@ private:
   bool m_ProductionUseRenderGraph = false;
   bool m_LastProductionUsedRenderGraph = false;
   uint32_t m_ProductionRenderTargetFbo = 0;
+  uint32_t m_ProductionRenderTargetDepthTexture = 0;
   uint64_t m_ProductionSurfaceGeneration = 0;
   std::unique_ptr<Rendering::RenderGraph> m_ProductionRenderGraph;
   std::unique_ptr<RHI::IRHIDevice> m_ProductionRenderGraphDevice;
@@ -569,6 +596,17 @@ private:
   std::shared_ptr<class Shader> m_ViewportGridShader;
   uint32_t m_ViewportGridVao = 0;
   bool m_ViewportGridShaderReady = false;
+
+  // Screen-space Cavity/AO post-process resources.
+  std::shared_ptr<class Shader> m_ProductionCavityShader;
+  std::shared_ptr<class Shader> m_ProductionAOCompositeShader;
+  uint32_t m_ProductionAOVao = 0;
+  bool m_ProductionAOPostReady = false;
+  uint32_t m_ProductionAOFbo = 0;
+  uint32_t m_ProductionAOTex = 0;
+  uint32_t m_ProductionAOWidth = 0;
+  uint32_t m_ProductionAOHeight = 0;
+  bool m_LastProductionAOPostRan = false;
   float m_ScreenGizmoAnchorX = 0.0f;
   float m_ScreenGizmoAnchorY = 0.0f;
   bool m_ScreenGizmoAnchorValid = false;

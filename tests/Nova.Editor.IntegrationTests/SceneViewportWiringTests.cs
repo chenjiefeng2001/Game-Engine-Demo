@@ -1002,8 +1002,9 @@ public sealed class SceneViewportWiringTests
         CollectionAssert.AreEqual(
             new[]
             {
-                "Shaded", "Wireframe", "Unlit", "X-Ray", "Normals",
-                "Depth", "Albedo", "Specular", "Lighting Only",
+                "Shaded", "Wireframe", "Unlit", "X-Ray", "Cavity", "Normals",
+                "Depth", "Albedo", "Specular", "Ambient Occlusion",
+                "Lighting Only",
             },
             SceneViewportRenderMode.Names.ToArray());
 
@@ -1014,8 +1015,21 @@ public sealed class SceneViewportWiringTests
             "X-Ray",
             SceneViewportRenderMode.ToName(SceneViewportRenderMode.XRay));
         Assert.AreEqual(
+            SceneViewportRenderMode.Cavity,
+            SceneViewportRenderMode.ToViewMode("Cavity"));
+        Assert.AreEqual(
+            "Cavity",
+            SceneViewportRenderMode.ToName(SceneViewportRenderMode.Cavity));
+        Assert.AreEqual(
             SceneViewportRenderMode.Specular,
             SceneViewportRenderMode.ToViewMode("Specular"));
+        Assert.AreEqual(
+            SceneViewportRenderMode.AmbientOcclusion,
+            SceneViewportRenderMode.ToViewMode("Ambient Occlusion"));
+        Assert.AreEqual(
+            "Ambient Occlusion",
+            SceneViewportRenderMode.ToName(
+                SceneViewportRenderMode.AmbientOcclusion));
         Assert.AreEqual(
             SceneViewportRenderMode.Normals,
             SceneViewportRenderMode.ToViewMode("Normals"));

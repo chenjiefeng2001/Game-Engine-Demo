@@ -12,10 +12,12 @@ public static class SceneViewportRenderMode
     public const int Unlit = 1;           // Engine::ViewMode::Unlit
     public const int Wireframe = 2;       // Engine::ViewMode::Wireframe
     public const int XRay = 4;            // Engine::ViewMode::XRay
+    public const int Cavity = 5;          // Engine::ViewMode::Cavity
     public const int Normals = 10;        // Engine::ViewMode::GBuffer_Normal
     public const int Depth = 11;          // Engine::ViewMode::GBuffer_Depth
     public const int Albedo = 12;         // Engine::ViewMode::GBuffer_Albedo
     public const int Specular = 15;      // Engine::ViewMode::GBuffer_Specular
+    public const int AmbientOcclusion = 16; // Engine::ViewMode::GBuffer_AO
     public const int LightingOnly = 20;  // Engine::ViewMode::LightingOnly
 
     /// <summary>
@@ -23,8 +25,8 @@ public static class SceneViewportRenderMode
     /// 3D shader actually produces (the native boundary rejects the rest).
     /// </summary>
     public static IReadOnlyList<string> Names { get; } =
-        ["Shaded", "Wireframe", "Unlit", "X-Ray", "Normals", "Depth", "Albedo",
-         "Specular", "Lighting Only"];
+        ["Shaded", "Wireframe", "Unlit", "X-Ray", "Cavity", "Normals", "Depth",
+         "Albedo", "Specular", "Ambient Occlusion", "Lighting Only"];
 
     /// <summary>Maps a display name to the engine enum; unknown names stay Shaded.</summary>
     public static int ToViewMode(string? name) => name switch
@@ -32,10 +34,12 @@ public static class SceneViewportRenderMode
         "Unlit" => Unlit,
         "Wireframe" => Wireframe,
         "X-Ray" => XRay,
+        "Cavity" => Cavity,
         "Normals" => Normals,
         "Depth" => Depth,
         "Albedo" => Albedo,
         "Specular" => Specular,
+        "Ambient Occlusion" => AmbientOcclusion,
         "Lighting Only" => LightingOnly,
         _ => Shaded,
     };
@@ -46,10 +50,12 @@ public static class SceneViewportRenderMode
         Unlit => "Unlit",
         Wireframe => "Wireframe",
         XRay => "X-Ray",
+        Cavity => "Cavity",
         Normals => "Normals",
         Depth => "Depth",
         Albedo => "Albedo",
         Specular => "Specular",
+        AmbientOcclusion => "Ambient Occlusion",
         LightingOnly => "Lighting Only",
         _ => "Shaded",
     };
