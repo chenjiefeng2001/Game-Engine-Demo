@@ -38,17 +38,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly SceneFramePresenter _gameViewPresenter = new();
     private readonly SceneViewportSchedule _schedule = new();
     private IViewportFrameSource? _source;
-    private static readonly (UiId Id, string LabelKey)[] AlignMenuEntries =
+    private static readonly (UiId Id, string Label)[] AlignMenuEntries =
     [
-        (NovaCommandIds.ViewportAlignXMin, "viewport.align.x-min"),
-        (NovaCommandIds.ViewportAlignXCenter, "viewport.align.x-center"),
-        (NovaCommandIds.ViewportAlignXMax, "viewport.align.x-max"),
-        (NovaCommandIds.ViewportAlignYMin, "viewport.align.y-min"),
-        (NovaCommandIds.ViewportAlignYCenter, "viewport.align.y-center"),
-        (NovaCommandIds.ViewportAlignYMax, "viewport.align.y-max"),
-        (NovaCommandIds.ViewportAlignZMin, "viewport.align.z-min"),
-        (NovaCommandIds.ViewportAlignZCenter, "viewport.align.z-center"),
-        (NovaCommandIds.ViewportAlignZMax, "viewport.align.z-max"),
+        (NovaCommandIds.ViewportAlignXMin, NovaStrings.Get("viewport.align.x-min")),
+        (NovaCommandIds.ViewportAlignXCenter, NovaStrings.Get("viewport.align.x-center")),
+        (NovaCommandIds.ViewportAlignXMax, NovaStrings.Get("viewport.align.x-max")),
+        (NovaCommandIds.ViewportAlignYMin, NovaStrings.Get("viewport.align.y-min")),
+        (NovaCommandIds.ViewportAlignYCenter, NovaStrings.Get("viewport.align.y-center")),
+        (NovaCommandIds.ViewportAlignYMax, NovaStrings.Get("viewport.align.y-max")),
+        (NovaCommandIds.ViewportAlignZMin, NovaStrings.Get("viewport.align.z-min")),
+        (NovaCommandIds.ViewportAlignZCenter, NovaStrings.Get("viewport.align.z-center")),
+        (NovaCommandIds.ViewportAlignZMax, NovaStrings.Get("viewport.align.z-max")),
     ];
     private SceneViewportViewModel? _viewModel;
     private TopLevel? _topLevel;
@@ -2270,10 +2270,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                         Height = 12,
                     },
                 };
-                foreach (var (id, labelKey) in AlignMenuEntries)
+                foreach (var (id, label) in AlignMenuEntries)
                 {
                     align.Items.Add(ContextItem(
-                        NovaStrings.Get(labelKey), NovaIconKind.Move,
+                        label, NovaIconKind.Move,
                         () => shell.Workspace.Execute(id),
                         shell.Workspace.Router.CanExecute(id)));
                 }
@@ -2616,6 +2616,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnSnapClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ToggleSnap();
+
+    private void OnCameraViewClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.ToggleCameraView();
 
     private void OnAxisXClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SetCameraAxis(0);
