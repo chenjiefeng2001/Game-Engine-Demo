@@ -969,6 +969,42 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => true,
             () => Scene.ToggleMeasure(),
             "M", null, viewportCategory));
+
+        // Alignment is a managed scene edit, so it goes through the same router
+        // as authoring commands. Each axis/mode pair is addressable by id and
+        // shares one localized label with the context submenu.
+        var alignCommands = new (UiId Id, SelectionAlignAxis Axis,
+            SelectionAlignMode Mode, string LabelKey)[]
+        {
+            (NovaCommandIds.ViewportAlignXMin, SelectionAlignAxis.X,
+                SelectionAlignMode.Min, "viewport.align.x-min"),
+            (NovaCommandIds.ViewportAlignXCenter, SelectionAlignAxis.X,
+                SelectionAlignMode.Center, "viewport.align.x-center"),
+            (NovaCommandIds.ViewportAlignXMax, SelectionAlignAxis.X,
+                SelectionAlignMode.Max, "viewport.align.x-max"),
+            (NovaCommandIds.ViewportAlignYMin, SelectionAlignAxis.Y,
+                SelectionAlignMode.Min, "viewport.align.y-min"),
+            (NovaCommandIds.ViewportAlignYCenter, SelectionAlignAxis.Y,
+                SelectionAlignMode.Center, "viewport.align.y-center"),
+            (NovaCommandIds.ViewportAlignYMax, SelectionAlignAxis.Y,
+                SelectionAlignMode.Max, "viewport.align.y-max"),
+            (NovaCommandIds.ViewportAlignZMin, SelectionAlignAxis.Z,
+                SelectionAlignMode.Min, "viewport.align.z-min"),
+            (NovaCommandIds.ViewportAlignZCenter, SelectionAlignAxis.Z,
+                SelectionAlignMode.Center, "viewport.align.z-center"),
+            (NovaCommandIds.ViewportAlignZMax, SelectionAlignAxis.Z,
+                SelectionAlignMode.Max, "viewport.align.z-max"),
+        };
+        foreach (var align in alignCommands)
+        {
+            var label = NovaStrings.Get(align.LabelKey);
+            router.Register(new CommandDescriptor(
+                align.Id, label,
+                () => _workspace.CanEditScene
+                      && _workspace.Selection.SelectedIds.Count >= 2,
+                () => _workspace.AlignSelection(align.Axis, align.Mode, label),
+                null, null, viewportCategory));
+        }
     }
 
     public EditorWorkspace Workspace => _workspace;
