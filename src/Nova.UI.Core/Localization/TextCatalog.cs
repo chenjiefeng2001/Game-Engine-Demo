@@ -148,6 +148,7 @@ public static class TextCatalogFactory
         yield return New("shell.view.toggle-hierarchy", "_Hierarchy");
         yield return New("shell.view.toggle-inspector", "_Inspector");
         yield return New("shell.view.toggle-console", "_Console");
+        yield return New("shell.view.viewport", "_Viewport");
         yield return New("shell.toolbar.layout", "Layout");
         yield return New("shell.toolbar.layout.tip", "Layout options");
         yield return New("shell.toolbar.layout.default", "Default Layout");
@@ -544,6 +545,7 @@ public static class TextCatalogFactory
         yield return New("viewport.command.isolate", "Isolate Selection");
         yield return New("viewport.command.select-similar", "Select Similar");
         yield return New("viewport.command.camera-view", "Camera View");
+        yield return New("viewport.command.quad-view", "Toggle Quad View");
         yield return New("viewport.camera-view.tip",
             "Toggle camera view (Ctrl+NumPad0)");
         yield return New("viewport.select-similar.requires-selection",
