@@ -994,6 +994,18 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   } else if (m_GL && m_HoverHighlightVao == 0) {
     m_GL->GenVertexArrays(1, &m_HoverHighlightVao);
   }
+  // The mask pass shares the fullscreen-triangle VAO and the same sorted
+  // selection SSBO as the outline shader.
+  m_ProductionSelectionMaskShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/selection_mask.frag");
+  if (!m_ProductionSelectionMaskShader ||
+      m_ProductionSelectionMaskShader->IsFailed() ||
+      !m_ProductionSelectionMaskShader->IsLoaded()) {
+    Log::Warn("[VP3-D] selection mask shader failed to build; "
+              "outline keeps the fragment-side id search");
+    m_ProductionSelectionMaskShader.reset();
+  }
 
   // P8-G9: procedural viewport backdrop (gradient + infinite grid).
   m_ViewportGridShader = m_Factory.CreateShader(
@@ -1910,20 +1922,22 @@ void Application::RenderProductionViewportBackground(uint32_t width,
 }
 
 void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
+                                                    uint32_t targetFbo,
                                                     uint32_t width,
                                                     uint32_t height) {
   if ((m_ProductionOverlayMask & 32u) != 0)
     return;
   if (!m_GL || !m_ProductionHoverHighlightShader || m_HoverHighlightVao == 0 ||
       (m_HoverHighlightEntityId == 0 && m_SelectionHighlightCount == 0) ||
-      pickTextureId == 0 || width == 0 || height == 0)
+      pickTextureId == 0 || targetFbo == 0 || width == 0 || height == 0)
     return;
 
   auto* shader = m_ProductionHoverHighlightShader.get();
+  m_LastSelectionMaskUsed = false;
 
-  // Upload the sorted selection set into an SSBO. The fragment shader
-  // binary-searches it, which removes the old 64-id uniform-array cap; hover
-  // stays a single token in a plain uniform.
+  // Upload the sorted selection set into an SSBO. The mask pass and the
+  // fallback outline path binary-search it, which removes the old 64-id
+  // uniform-array cap; hover stays a single token in a plain uniform.
   const size_t requiredBytes =
       std::max<size_t>(m_SelectionHighlightSortedIds.size(), 1) *
       sizeof(uint32_t);
@@ -1946,6 +1960,110 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
     m_GL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_SelectionHighlightSsbo);
   }
 
+  // Resolve membership once into an R8 mask. The pick pass already produced
+  // the ids for this frame, so this is a fullscreen lookup, not a second
+  // geometry pass. The outline shader then reads the mask for its five
+  // neighbourhood tests instead of binary-searching per pixel.
+  const bool useMask =
+      m_ProductionSelectionMaskShader != nullptr &&
+      m_SelectionHighlightCount > 0 && m_HoverHighlightVao != 0;
+  if (useMask) {
+    if (m_ProductionSelectionMaskFbo == 0 ||
+        m_ProductionSelectionMaskWidth != width ||
+        m_ProductionSelectionMaskHeight != height) {
+      if (m_ProductionSelectionMaskFbo != 0) {
+        m_GL->DeleteFramebuffers(1, &m_ProductionSelectionMaskFbo);
+        m_ProductionSelectionMaskFbo = 0;
+      }
+      if (m_ProductionSelectionMaskTex != 0) {
+        m_GL->DeleteTextures(1, &m_ProductionSelectionMaskTex);
+        m_ProductionSelectionMaskTex = 0;
+      }
+      m_GL->GenTextures(1, &m_ProductionSelectionMaskTex);
+      m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionSelectionMaskTex);
+      m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_R8,
+                       static_cast<GLint>(width),
+                       static_cast<GLint>(height), 0, GL_RED,
+                       GL_UNSIGNED_BYTE, nullptr);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      m_GL->GenFramebuffers(1, &m_ProductionSelectionMaskFbo);
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionSelectionMaskFbo);
+      m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                 GL_TEXTURE_2D, m_ProductionSelectionMaskTex,
+                                 0);
+      if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
+          GL_FRAMEBUFFER_COMPLETE) {
+        Log::Warn("[VP3-D] selection mask framebuffer incomplete; "
+                  "outline keeps the fragment-side id search");
+        m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+        m_GL->DeleteFramebuffers(1, &m_ProductionSelectionMaskFbo);
+        m_GL->DeleteTextures(1, &m_ProductionSelectionMaskTex);
+        m_ProductionSelectionMaskFbo = 0;
+        m_ProductionSelectionMaskTex = 0;
+        m_ProductionSelectionMaskShader.reset();
+      } else {
+        m_ProductionSelectionMaskWidth = width;
+        m_ProductionSelectionMaskHeight = height;
+      }
+      m_GL->BindTexture(GL_TEXTURE_2D, 0);
+    }
+  }
+  const bool maskReady = useMask && m_ProductionSelectionMaskFbo != 0;
+  if (maskReady) {
+    const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+    const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+    const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
+
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionSelectionMaskFbo);
+    const GLenum maskDrawBuffers[1] = {GL_COLOR_ATTACHMENT0};
+    m_GL->DrawBuffers(1, maskDrawBuffers);
+    m_GL->Viewport(0, 0, static_cast<GLint>(width),
+                   static_cast<GLint>(height));
+    m_GL->Disable(GL_BLEND);
+    m_GL->Disable(GL_DEPTH_TEST);
+    m_GL->Disable(GL_SCISSOR_TEST);
+
+    auto* maskShader = m_ProductionSelectionMaskShader.get();
+    maskShader->Bind();
+    const GLuint maskProgram =
+        static_cast<GLuint>(maskShader->GetNativeHandle());
+    m_GL->ActiveTexture(GL_TEXTURE0);
+    m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(pickTextureId));
+    GLint maskLocation = m_GL->GetUniformLocation(maskProgram, "u_PickIds");
+    if (maskLocation >= 0) m_GL->Uniform1i(maskLocation, 0);
+    maskLocation = m_GL->GetUniformLocation(maskProgram, "u_SelectedCount");
+    if (maskLocation >= 0)
+      m_GL->Uniform1i(maskLocation,
+                      static_cast<GLint>(m_SelectionHighlightCount));
+    maskLocation = m_GL->GetUniformLocation(maskProgram, "u_TextureSize");
+    if (maskLocation >= 0)
+      m_GL->Uniform2i(maskLocation, static_cast<GLint>(width),
+                      static_cast<GLint>(height));
+    m_GL->BindVertexArray(static_cast<GLuint>(m_HoverHighlightVao));
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+    if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
+    m_GL->BindVertexArray(0);
+    m_GL->BindTexture(GL_TEXTURE_2D, 0);
+    maskShader->Unbind();
+
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+    m_GL->Viewport(0, 0, static_cast<GLint>(width),
+                   static_cast<GLint>(height));
+    if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+    if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+    if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+    m_LastSelectionMaskUsed = true;
+  }
+
+  // The mask pass switches framebuffers; restore the presentation target for
+  // both the masked and fallback outline paths.
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+  m_GL->Viewport(0, 0, static_cast<GLint>(width),
+                 static_cast<GLint>(height));
+
   shader->Bind();
   const GLuint program = static_cast<GLuint>(shader->GetNativeHandle());
 
@@ -1961,8 +2079,18 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
 
   m_GL->ActiveTexture(GL_TEXTURE0);
   m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(pickTextureId));
+  if (maskReady) {
+    m_GL->ActiveTexture(GL_TEXTURE1);
+    m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionSelectionMaskTex);
+    m_GL->ActiveTexture(GL_TEXTURE0);
+  }
   GLint location = m_GL->GetUniformLocation(program, "u_PickIds");
   if (location >= 0) m_GL->Uniform1i(location, 0);
+  location = m_GL->GetUniformLocation(program, "u_SelectionMask");
+  if (location >= 0) m_GL->Uniform1i(location, 1);
+  location = m_GL->GetUniformLocation(program, "u_UseSelectionMask");
+  if (location >= 0)
+    m_GL->Uniform1i(location, maskReady ? 1 : 0);
   location = m_GL->GetUniformLocation(program, "u_HoverId");
   if (location >= 0)
     m_GL->Uniform1i(location, static_cast<GLint>(m_HoverHighlightEntityId));
@@ -1986,6 +2114,11 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
   if (auto* context = GetRenderContext()) context->AddDrawCalls(1);
   m_GL->BindVertexArray(0);
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
+  if (maskReady) {
+    m_GL->ActiveTexture(GL_TEXTURE1);
+    m_GL->BindTexture(GL_TEXTURE_2D, 0);
+    m_GL->ActiveTexture(GL_TEXTURE0);
+  }
   m_GL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
   m_GL->BindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
   shader->Unbind();

@@ -299,6 +299,7 @@ public:
     return m_HoverHighlightEntityId;
   }
   void RenderProductionObjectIdHighlight(uint32_t pickTextureId,
+                                         uint32_t targetFbo,
                                          uint32_t width, uint32_t height);
 
   /// Screen-space Cavity/AO post-process. Reads the presentation depth
@@ -324,6 +325,11 @@ public:
   void SetSelectionHighlightObjectIds(const std::vector<uint32_t>& objectIds);
   uint32_t SelectionHighlightCountForTesting() const noexcept {
     return m_SelectionHighlightCount;
+  }
+  /// True when the last outline frame resolved membership through the R8
+  /// selection mask instead of the fragment-side SSBO search.
+  bool LastSelectionMaskUsedForTesting() const noexcept {
+    return m_LastSelectionMaskUsed;
   }
 
 
@@ -591,6 +597,14 @@ private:
   uint32_t m_ProductionMeshPickEntityCount = 0;
   std::shared_ptr<class Shader> m_ProductionHoverHighlightShader;
   uint32_t m_HoverHighlightVao = 0;
+  // Selection membership is resolved once into an R8 mask; the outline pass
+  // then reads it instead of binary-searching the SSBO for every neighbour.
+  std::shared_ptr<class Shader> m_ProductionSelectionMaskShader;
+  uint32_t m_ProductionSelectionMaskFbo = 0;
+  uint32_t m_ProductionSelectionMaskTex = 0;
+  uint32_t m_ProductionSelectionMaskWidth = 0;
+  uint32_t m_ProductionSelectionMaskHeight = 0;
+  bool m_LastSelectionMaskUsed = false;
 
   // P8-G9: procedural viewport backdrop (gradient + infinite XZ grid).
   std::shared_ptr<class Shader> m_ViewportGridShader;

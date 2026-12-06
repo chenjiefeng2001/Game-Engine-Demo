@@ -229,6 +229,8 @@ TEST(EngineHostHoverTest, ObjectIdHoverIsCurrentFrameOnlyAndNeverSelects)
         impl->SetHoverPointerForTest(0.0f, 0.0f, false);
         ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
         EXPECT_EQ(impl->SelectionHighlightCountForTest(), 2u);
+        EXPECT_TRUE(impl->LastSelectionMaskUsedForTest())
+            << "the R8 mask pass should resolve membership before the outline";
         std::vector<uint8_t> selectedPixels;
         ASSERT_GT(impl->ReadPresentationPixels(selectedPixels), 0);
         ASSERT_EQ(baselinePixels.size(), selectedPixels.size());

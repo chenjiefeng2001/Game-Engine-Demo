@@ -2,8 +2,9 @@
 
 // Selection IDs live in an SSBO so the number of outlined objects is no
 // longer capped by a uniform-array limit. The CPU uploads them in ascending
-// order, which turns membership into an O(log N) binary search per fragment
-// instead of a per-id linear scan over every texel.
+// order, which keeps membership an O(log N) binary search in the mask pass
+// and in the fallback path when the R8 mask is unavailable. The mask path
+// below only fetches the resolved mask.
 layout(std430, binding = 0) buffer SelectionIds
 {
     uint u_SelectedIds[];
@@ -12,6 +13,8 @@ layout(std430, binding = 0) buffer SelectionIds
 uniform highp isampler2D u_PickIds;
 uniform int u_HoverId;
 uniform int u_SelectedCount;
+uniform sampler2D u_SelectionMask;
+uniform int u_UseSelectionMask;
 uniform vec4 u_HoverFill;
 uniform vec4 u_HoverOutline;
 uniform vec4 u_SelectedFill;
@@ -46,7 +49,17 @@ bool IsSelectedId(int id)
     return false;
 }
 
-bool IsSelected(ivec2 pixel) { return IsSelectedId(PickId(pixel)); }
+bool IsSelected(ivec2 pixel)
+{
+    if (u_UseSelectionMask != 0)
+    {
+        if (pixel.x < 0 || pixel.y < 0 ||
+            pixel.x >= u_TextureSize.x || pixel.y >= u_TextureSize.y)
+            return false;
+        return texelFetch(u_SelectionMask, pixel, 0).r > 0.5;
+    }
+    return IsSelectedId(PickId(pixel));
+}
 
 bool IsHover(ivec2 pixel)
 {

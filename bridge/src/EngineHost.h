@@ -211,6 +211,7 @@ public:
     ENGINE_HOST_P1_TEST_SEAM void SetSelectionSceneIdsForTest(
         const std::vector<uint64_t>& sceneEntityIds);
     ENGINE_HOST_P1_TEST_SEAM uint32_t SelectionHighlightCountForTest() const;
+    ENGINE_HOST_P1_TEST_SEAM bool LastSelectionMaskUsedForTest() const;
     /// M2.2: the depth-aware gizmo the last presentation frame actually
     /// submitted (two passes, world-space geometry, drain of the probe is the
     /// application's own report, never a reconstruction).

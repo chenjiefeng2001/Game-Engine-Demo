@@ -2112,6 +2112,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             m_Application->SetHoverHighlightEntity(hoverObjectId);
             m_Application->RenderProductionObjectIdHighlight(
                 m_PresentationFbo->GetPickTextureID(),
+                m_PresentationFbo->GetFramebufferID(),
                 m_PresentationFbo->GetWidth(),
                 m_PresentationFbo->GetHeight());
             // The screen-space handle is drawn after the outline so it is not
@@ -5743,6 +5744,10 @@ void EngineHost::SetSelectionSceneIdsForTest(
 
 uint32_t EngineHost::SelectionHighlightCountForTest() const {
     return m_Application ? m_Application->SelectionHighlightCountForTesting() : 0;
+}
+
+bool EngineHost::LastSelectionMaskUsedForTest() const {
+    return m_Application && m_Application->LastSelectionMaskUsedForTesting();
 }
 
 Engine::Application::ScreenGizmoProbe
