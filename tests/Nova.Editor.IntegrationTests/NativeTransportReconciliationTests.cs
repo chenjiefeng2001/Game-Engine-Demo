@@ -15,7 +15,7 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 34, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual((1 << 16) | 35, EditorBridgeApi.ExpectedAbiVersion);
         Assert.AreEqual(93, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
@@ -27,16 +27,24 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 34, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual((1 << 16) | 35, EditorBridgeApi.ExpectedAbiVersion);
         Assert.AreEqual(93, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(4, EditorBridgeApi.ViewportSlotCount);
 
         Assert.IsFalse(SceneViewportCapabilities.EngineHost.SupportsViewportLayout);
+        Assert.IsFalse(SceneViewportCapabilities.EngineHost.SupportsViewportSplit);
         Assert.IsTrue(SceneViewportCapabilities.EngineHostQuad.SupportsViewportLayout);
+        Assert.IsTrue(SceneViewportCapabilities.EngineHostQuad.SupportsViewportSplit);
+        Assert.IsTrue(
+            SceneViewportCapabilities.EngineHostQuadLegacy.SupportsViewportLayout);
+        Assert.IsFalse(
+            SceneViewportCapabilities.EngineHostQuadLegacy.SupportsViewportSplit);
 
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuad,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 35, 93));
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLegacy,
             SceneViewportCapabilities.FromAbi((1 << 16) | 34, 93));
         Assert.AreSame(SceneViewportCapabilities.EngineHost,
             SceneViewportCapabilities.FromAbi((1 << 16) | 33, 93));

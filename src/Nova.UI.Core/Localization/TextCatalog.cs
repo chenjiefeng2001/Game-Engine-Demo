@@ -579,6 +579,8 @@ public static class TextCatalogFactory
         yield return New("viewport.smooth-view.toggle", "Smooth view transitions");
         yield return New("viewport.layout.quad", "Quad view");
         yield return New("viewport.layout.active", "Active pane");
+        yield return New("viewport.layout.split-x", "Vertical split");
+        yield return New("viewport.layout.split-y", "Horizontal split");
         yield return New("viewport.game-debug.title", "Game debug");
         yield return New("viewport.game-debug.tip", "Game debug menu (F3)");
         yield return New("viewport.game-debug.transport", "Runtime transport");

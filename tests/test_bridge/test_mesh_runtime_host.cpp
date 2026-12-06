@@ -18,6 +18,7 @@
 #include <map>
 #include <cstring>
 #include <cstdlib>
+#include <limits>
 #include <string>
 
 namespace {
@@ -846,6 +847,65 @@ TEST(EngineHostMeshRuntimeTest, Production3DQuadLayoutUsesPerPaneCameras) {
     ASSERT_EQ(EngineHost_GetViewportLayout(host, &layout, &active), 0);
     EXPECT_EQ(layout, ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE);
     EXPECT_EQ(active, 1);
+
+    // v1.35: asymmetric split is presentation state. Ratios outside 0.1..0.9
+    // and non-finite values are rejected instead of clamped.
+    float splitX = -1.0f;
+    float splitY = -1.0f;
+    ASSERT_EQ(EngineHost_GetViewportSplit(host, &splitX, &splitY), 0);
+    EXPECT_FLOAT_EQ(splitX, 0.5f);
+    EXPECT_FLOAT_EQ(splitY, 0.5f);
+    EXPECT_EQ(EngineHost_SetViewportSplit(host, 0.09f, 0.5f), -1);
+    EXPECT_EQ(EngineHost_SetViewportSplit(host, 0.5f, 0.91f), -1);
+    EXPECT_EQ(EngineHost_SetViewportSplit(
+                  host, std::numeric_limits<float>::quiet_NaN(), 0.5f), -1);
+    ASSERT_EQ(EngineHost_SetViewportSplit(host, 0.25f, 0.75f), 0);
+    ASSERT_EQ(EngineHost_GetViewportSplit(host, &splitX, &splitY), 0);
+    EXPECT_FLOAT_EQ(splitX, 0.25f);
+    EXPECT_FLOAT_EQ(splitY, 0.75f);
+
+    ASSERT_EQ(EngineHost_SetViewportLayout(host, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
+                                           1), 0);
+    const int32_t splitPixelX =
+        std::max(1, static_cast<int32_t>(std::floor(width * 0.25f)));
+    const int32_t splitPixelY =
+        std::max(1, static_cast<int32_t>(std::floor(height * 0.75f)));
+    int32_t rx = 0;
+    int32_t ry = 0;
+    int32_t rw = 0;
+    int32_t rh = 0;
+    impl->ViewportPaneRectForTest(1, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, 0);
+    EXPECT_EQ(ry, 0);
+    EXPECT_EQ(rw, splitPixelX);
+    EXPECT_EQ(rh, splitPixelY);
+    impl->ViewportPaneRectForTest(2, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, splitPixelX);
+    EXPECT_EQ(ry, 0);
+    EXPECT_EQ(rw, width - splitPixelX);
+    EXPECT_EQ(rh, splitPixelY);
+    impl->ViewportPaneRectForTest(3, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, 0);
+    EXPECT_EQ(ry, splitPixelY);
+    EXPECT_EQ(rw, splitPixelX);
+    EXPECT_EQ(rh, height - splitPixelY);
+    impl->ViewportPaneRectForTest(4, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, splitPixelX);
+    EXPECT_EQ(ry, splitPixelY);
+    EXPECT_EQ(rw, width - splitPixelX);
+    EXPECT_EQ(rh, height - splitPixelY);
+
+    // Hit testing must use the same split pixels as PaneRect; x=0.3w is
+    // right-of-centre under a 0.25 split but left-of-centre under the
+    // symmetric default.
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.2f, h * 0.1f), 1);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.3f, h * 0.1f), 2);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.2f, h * 0.8f), 3);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.3f, h * 0.8f), 4);
+    ASSERT_EQ(EngineHost_SetViewportSplit(host, 0.5f, 0.5f), 0);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.3f, h * 0.1f), 1);
 
     EngineHost_Destroy(host);
 

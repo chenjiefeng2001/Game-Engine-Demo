@@ -578,7 +578,11 @@ typedef int32_t EngineHostStage;
 /// full-frame camera; layout 1 composites the four camera slots into a 2x2
 /// grid on the same presentation surface, with the active slot receiving live
 /// navigation input. Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 34)
+/// v1.34 -> v1.35: additive asymmetric quad split (exports
+/// EngineHost_Set/GetViewportSplit, no new struct/op). Ratios are presentation
+/// state and gate on 0.1..0.9; pane scissors, separators, hit testing and CPU
+/// pick rays all read the same rounded split pixels. Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 35)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -1331,6 +1335,15 @@ EDITOR_BRIDGE_API int32_t EngineHost_SetViewportLayout(
     EngineHostHandle h, int32_t layout, int32_t active_slot);
 EDITOR_BRIDGE_API int32_t EngineHost_GetViewportLayout(
     EngineHostHandle h, int32_t* out_layout, int32_t* out_active_slot);
+/// v1.35 additive: asymmetric quad split. Both ratios are fractions of the
+/// presentation width/height and must stay inside 0.1..0.9; values outside
+/// that range or non-finite numbers are rejected (-1) instead of clamped.
+/// Pane picking, camera rays, scissor rectangles and separators all use the
+/// same rounded split pixels, so "what is drawn" and "what is clicked" agree.
+EDITOR_BRIDGE_API int32_t EngineHost_SetViewportSplit(
+    EngineHostHandle h, float split_x, float split_y);
+EDITOR_BRIDGE_API int32_t EngineHost_GetViewportSplit(
+    EngineHostHandle h, float* out_split_x, float* out_split_y);
 /// v1.32 additive: ray-cast the current presentation scene at a framebuffer
 /// pixel. Returns 0 and writes a 64B detail; `valid == 0` means no triangle.
 EDITOR_BRIDGE_API int32_t EngineHost_GetViewportPickDetail(

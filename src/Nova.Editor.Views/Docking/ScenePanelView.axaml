@@ -386,7 +386,7 @@
                     </nova:NovaGrid>
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -540,6 +540,21 @@
                           <CheckBox Grid.Row="34"
                                     Content="{loc:Text viewport.selection.enclose}"
                                     IsChecked="{Binding EncloseSelection, Mode=TwoWay}" />
+                          <StackPanel Grid.Row="35"
+                                      Spacing="{DynamicResource Nova.Number.spacing.xxs}"
+                                      IsVisible="{Binding QuadView}"
+                                      IsEnabled="{Binding SupportsViewportSplit}">
+                            <TextBlock Text="{loc:Text viewport.layout.split-x}"
+                                       Classes="nova-muted" />
+                            <Slider Minimum="0.1" Maximum="0.9" TickFrequency="0.05"
+                                    Value="{Binding QuadSplitX, Mode=TwoWay}"
+                                    AutomationProperties.Name="{loc:Text viewport.layout.split-x}" />
+                            <TextBlock Text="{loc:Text viewport.layout.split-y}"
+                                       Classes="nova-muted" />
+                            <Slider Minimum="0.1" Maximum="0.9" TickFrequency="0.05"
+                                    Value="{Binding QuadSplitY, Mode=TwoWay}"
+                                    AutomationProperties.Name="{loc:Text viewport.layout.split-y}" />
+                          </StackPanel>
                         </nova:NovaGrid>
                       </Flyout>
                     </Button.Flyout>
