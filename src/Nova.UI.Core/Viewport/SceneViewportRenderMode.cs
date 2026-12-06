@@ -16,6 +16,8 @@ public static class SceneViewportRenderMode
     public const int Normals = 10;        // Engine::ViewMode::GBuffer_Normal
     public const int Depth = 11;          // Engine::ViewMode::GBuffer_Depth
     public const int Albedo = 12;         // Engine::ViewMode::GBuffer_Albedo
+    public const int Roughness = 13;      // Engine::ViewMode::GBuffer_Roughness
+    public const int Metallic = 14;       // Engine::ViewMode::GBuffer_Metallic
     public const int Specular = 15;      // Engine::ViewMode::GBuffer_Specular
     public const int AmbientOcclusion = 16; // Engine::ViewMode::GBuffer_AO
     public const int LightingOnly = 20;  // Engine::ViewMode::LightingOnly
@@ -26,7 +28,8 @@ public static class SceneViewportRenderMode
     /// </summary>
     public static IReadOnlyList<string> Names { get; } =
         ["Shaded", "Wireframe", "Unlit", "X-Ray", "Cavity", "Normals", "Depth",
-         "Albedo", "Specular", "Ambient Occlusion", "Lighting Only"];
+         "Albedo", "Roughness", "Metallic", "Specular", "Ambient Occlusion",
+         "Lighting Only"];
 
     /// <summary>Maps a display name to the engine enum; unknown names stay Shaded.</summary>
     public static int ToViewMode(string? name) => name switch
@@ -38,6 +41,8 @@ public static class SceneViewportRenderMode
         "Normals" => Normals,
         "Depth" => Depth,
         "Albedo" => Albedo,
+        "Roughness" => Roughness,
+        "Metallic" => Metallic,
         "Specular" => Specular,
         "Ambient Occlusion" => AmbientOcclusion,
         "Lighting Only" => LightingOnly,
@@ -54,6 +59,8 @@ public static class SceneViewportRenderMode
         Normals => "Normals",
         Depth => "Depth",
         Albedo => "Albedo",
+        Roughness => "Roughness",
+        Metallic => "Metallic",
         Specular => "Specular",
         AmbientOcclusion => "Ambient Occlusion",
         LightingOnly => "Lighting Only",

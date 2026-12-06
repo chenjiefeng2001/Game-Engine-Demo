@@ -249,6 +249,22 @@ public sealed class ScenePersistenceTests
         Assert.AreEqual("position.x", transform.Field);
         Assert.AreEqual(3d, value);
 
+        // PBR factor rows are native Mesh allowlist fields, so they round-trip.
+        Assert.IsTrue(PrefabOverrideMapping.TryMapManagedOverride(
+            "property:mesh.roughness", 0.25d, out var roughness, out var roughnessValue));
+        Assert.AreEqual("Mesh", roughness.Component);
+        Assert.AreEqual("roughness", roughness.Field);
+        Assert.AreEqual(0.25d, roughnessValue);
+        Assert.IsTrue(PrefabOverrideMapping.TryMapNativeField(
+            "Mesh", "metallic", out var metallicKey, out _));
+        Assert.AreEqual("mesh.metallic", metallicKey);
+
+        Assert.IsTrue(PrefabOverrideMapping.TryMapManagedOverride(
+            "property:camera.fov", 55d, out var cameraFov, out var cameraFovValue));
+        Assert.AreEqual("Camera", cameraFov.Component);
+        Assert.AreEqual("fov", cameraFov.Field);
+        Assert.AreEqual(55d, cameraFovValue);
+
         // Component add/remove overrides have no native record equivalent.
         Assert.IsFalse(PrefabOverrideMapping.TryMapManagedOverride(
             "component:Mesh", true, out _, out _));

@@ -231,6 +231,8 @@ public static class SceneProjectionSerializer
                     MergeBool(node, meshData,
                         useRendererAlias ? "meshRenderer.visible" : "mesh.visible",
                         "visible", true);
+                    MergeNumber(node, meshData, "mesh.roughness", "roughness", 0.5d);
+                    MergeNumber(node, meshData, "mesh.metallic", "metallic", 0.0d);
                     if (hidden) meshData["visible"] = false;
                     projectedComponents.Add(SceneComponentTypes.Mesh);
                     components.Add(new { type = SceneComponentTypes.Mesh, data = meshData });

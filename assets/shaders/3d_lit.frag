@@ -7,6 +7,7 @@ uniform sampler2D u_Texture;uniform bool u_HasTexture;uniform vec4 u_ObjectColor
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
 uniform float u_ParallaxScale=0.05,u_Shininess=32,u_SpecularStrength=0.5;
+uniform float u_Roughness=0.5,u_Metallic=0.0;
 uniform vec3 u_ViewPos,u_AmbientColor;
 // UI-EC EC-05 (v1.26): debug view channel. Values follow Engine::ViewMode.
 // Only channels this shader can actually produce are implemented below.
@@ -80,6 +81,12 @@ void main(){
     }
     if(u_ViewMode==15){                     // GBuffer_Specular: material specular strength
         FragColor=vec4(vec3(u_SpecularStrength),1.0);return;
+    }
+    if(u_ViewMode==13){                     // GBuffer_Roughness: authored material factor
+        FragColor=vec4(vec3(u_Roughness),1.0);return;
+    }
+    if(u_ViewMode==14){                     // GBuffer_Metallic: authored material factor
+        FragColor=vec4(vec3(u_Metallic),1.0);return;
     }
     if(u_ViewMode==4){                      // X-Ray: translucent shell, no depth
         FragColor=vec4(result,0.22);return;

@@ -345,7 +345,7 @@ public sealed class NativeComponentRoundtripTests
             "{\"enabled\":false,\"shape\":\"Circle\",\"radius\":0.25,\"halfX\":0.5,\"halfY\":0.5," +
             "\"isSensor\":false,\"category\":3,\"mask\":7,\"nativeOnly\":{\"kept\":true}}"));
         node.SetNativeComponent(SceneComponentTypes.Mesh, Json(
-            "{\"meshGuid\":\"" + MissingMeshGuid + "\",\"visible\":false,\"nativeOnly\":[1,2]}"));
+            "{\"meshGuid\":\"" + MissingMeshGuid + "\",\"visible\":false,\"roughness\":0.35,\"metallic\":0.6,\"nativeOnly\":[1,2]}"));
         // Camera authoring fields are managed rows. A native import copies these
         // values out of the native component, so a hand-built document must state
         // them explicitly to override the schema defaults.
@@ -364,6 +364,8 @@ public sealed class NativeComponentRoundtripTests
         node.SetProperty("collider.isSensor", true);
         node.SetProperty("mesh.asset", string.Empty);
         node.SetProperty("mesh.visible", true);
+        node.SetProperty("mesh.roughness", 0.4d);
+        node.SetProperty("mesh.metallic", 0.6d);
         var document = new SceneDocument(root);
 
         var entity = Project(document, node.Id);
@@ -388,6 +390,8 @@ public sealed class NativeComponentRoundtripTests
         var mesh = Component(entity, SceneComponentTypes.Mesh);
         Assert.AreEqual(MissingMeshGuid, mesh.GetProperty("meshGuid").GetString());
         Assert.IsTrue(mesh.GetProperty("visible").GetBoolean());
+        Assert.AreEqual(0.4d, mesh.GetProperty("roughness").GetDouble());
+        Assert.AreEqual(0.6d, mesh.GetProperty("metallic").GetDouble());
         Assert.AreEqual(2, mesh.GetProperty("nativeOnly")[1].GetInt32());
         Assert.IsFalse(mesh.TryGetProperty("meshPath", out _));
     }

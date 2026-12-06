@@ -37,7 +37,9 @@ PrefabModel SourceModel() {
     child.parentLocalId = 1;
     child.components.push_back(PrefabComponentData{
         "Mesh",
-        {{"meshGuid", "fedcba9876543210fedcba9876543210"}}});
+        {{"meshGuid", "fedcba9876543210fedcba9876543210"},
+         {"roughness", 0.5},
+         {"metallic", 0.0}}});
     model.entities.push_back(child);
     return model;
 }
@@ -55,7 +57,15 @@ TEST(PrefabOverride, FieldAllowlistAndValueValidation) {
     EXPECT_EQ(spec.type, PrefabOverrideValueType::Float);
     EXPECT_TRUE(ResolvePrefabOverrideField("Transform", "rotation.w", &spec));
     EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "meshGuid", &spec));
+    EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "roughness", &spec));
+    EXPECT_EQ(spec.type, PrefabOverrideValueType::Float);
+    EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "metallic", &spec));
+    EXPECT_EQ(spec.type, PrefabOverrideValueType::Float);
     EXPECT_TRUE(ResolvePrefabOverrideField("Camera", "enabled", &spec));
+    EXPECT_TRUE(ResolvePrefabOverrideField("Camera", "fov", &spec));
+    EXPECT_EQ(spec.type, PrefabOverrideValueType::Float);
+    EXPECT_TRUE(ResolvePrefabOverrideField("Camera", "near", &spec));
+    EXPECT_TRUE(ResolvePrefabOverrideField("Camera", "far", &spec));
     EXPECT_TRUE(ResolvePrefabOverrideField("Collider", "shape", &spec));
     EXPECT_TRUE(ResolvePrefabOverrideField("RigidBody", "motionType", &spec));
     EXPECT_FALSE(ResolvePrefabOverrideField("Skinning", "visible", &spec));
@@ -70,6 +80,10 @@ TEST(PrefabOverride, FieldAllowlistAndValueValidation) {
     EXPECT_FALSE(ValidatePrefabOverrideValue(
         "Camera", "zoom", 0.0, &error));
     EXPECT_FALSE(ValidatePrefabOverrideValue(
+        "Camera", "fov", 0.0, &error));
+    EXPECT_FALSE(ValidatePrefabOverrideValue(
+        "Camera", "near", 0.0, &error));
+    EXPECT_FALSE(ValidatePrefabOverrideValue(
         "Collider", "radius", -1.0, &error));
     EXPECT_FALSE(ValidatePrefabOverrideValue(
         "Collider", "shape", "Triangle", &error));
@@ -79,6 +93,33 @@ TEST(PrefabOverride, FieldAllowlistAndValueValidation) {
         "Mesh", "meshGuid", "not-a-guid", &error));
     EXPECT_TRUE(ValidatePrefabOverrideValue(
         "Mesh", "meshGuid", "", &error));
+    EXPECT_TRUE(ValidatePrefabOverrideValue("Mesh", "roughness", 0.4, &error));
+    EXPECT_FALSE(ValidatePrefabOverrideValue("Mesh", "roughness", 1.5, &error));
+    EXPECT_FALSE(ValidatePrefabOverrideValue("Mesh", "metallic", -0.1, &error));
+    EXPECT_FALSE(ValidatePrefabOverrideValue("Mesh", "metallic", "0.5", &error));
+}
+
+TEST(PrefabOverride, MeshPbrFactorsKeepBaseComparisonAndIdentity) {
+    const PrefabModel source = SourceModel();
+    std::vector<PrefabOverrideRecord> overrides;
+    std::string error;
+
+    ASSERT_TRUE(AddOrUpdatePrefabOverride(
+        source, &overrides,
+        Record(2, "Mesh", "roughness", 0.25), &error)) << error;
+    ASSERT_TRUE(AddOrUpdatePrefabOverride(
+        source, &overrides,
+        Record(2, "Mesh", "metallic", 0.75), &error)) << error;
+    ASSERT_EQ(overrides.size(), 2u);
+
+    bool matches = false;
+    ASSERT_TRUE(PrefabOverrideMatchesBase(
+        source, Record(2, "Mesh", "metallic", 0.0), &matches, &error)) << error;
+    EXPECT_TRUE(matches);
+
+    EXPECT_TRUE(RemovePrefabOverride(&overrides, 2, "Mesh", "roughness"));
+    EXPECT_TRUE(RemovePrefabOverride(&overrides, 2, "Mesh", "metallic"));
+    EXPECT_TRUE(overrides.empty());
 }
 
 TEST(PrefabOverride, AddUpdateRemoveAndBaseComparison) {

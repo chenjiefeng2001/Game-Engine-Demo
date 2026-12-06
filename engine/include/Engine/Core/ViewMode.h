@@ -212,9 +212,9 @@ namespace Engine {
     /// 校验该 ViewMode 是否真的由 production 3D 渲染路径产出。
     ///
     /// ABI 边界必须用这一个而不是 `IsValidViewModeValue`：枚举里存在但渲染
-    /// 管线拿不到数据的模式（粗糙度/金属度/AO/速度/诊断视图）若被接受，
-    /// 就只会画出带光照的普通画面 —— 那是伪功能。这里只放行真正有数据源的
-    /// 模式，其余在边界处显式拒绝并给出原因。
+    /// 管线拿不到数据的模式（速度/诊断视图）若被接受，就只会画出带光照的
+    /// 普通画面 —— 那是伪功能。这里只放行真正有数据源的模式，其余在边界处
+    /// 显式拒绝并给出原因。
     inline bool IsSupportedViewModeValue(int32 value) {
         if (!IsValidViewModeValue(value)) return false;
         switch (static_cast<ViewMode>(static_cast<uint16>(value))) {
@@ -226,6 +226,8 @@ namespace Engine {
             case ViewMode::GBuffer_Normal:  // 世界空间法线
             case ViewMode::GBuffer_Depth:   // 深度缓冲
             case ViewMode::GBuffer_Albedo:  // base color
+            case ViewMode::GBuffer_Roughness: // 材质 roughness factor
+            case ViewMode::GBuffer_Metallic:  // 材质 metallic factor
             case ViewMode::GBuffer_Specular:// 材质 specular strength
             case ViewMode::GBuffer_AO:      // 屏幕空间 AO 缓冲
             case ViewMode::LightingOnly:    // 灰度 + 光照

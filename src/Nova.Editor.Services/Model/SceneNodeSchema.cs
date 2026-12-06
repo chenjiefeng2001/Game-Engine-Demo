@@ -138,6 +138,10 @@ public static class SceneNodeSchema
         new("mesh.asset", NovaStrings.Get("inspector.prop.mesh-asset"), PropertyEditorKind.Asset,
             "meshes/placeholder.obj"),
         new("mesh.visible", NovaStrings.Get("inspector.prop.visible"), PropertyEditorKind.Boolean, true),
+        new("mesh.roughness", NovaStrings.Get("inspector.prop.roughness"), PropertyEditorKind.Slider,
+            0.5d, 0, 1, 0.01, "0.##"),
+        new("mesh.metallic", NovaStrings.Get("inspector.prop.metallic"), PropertyEditorKind.Slider,
+            0d, 0, 1, 0.01, "0.##"),
     ];
 
     // Legacy alias for Mesh. Kept for imported documents; meshRenderer.material

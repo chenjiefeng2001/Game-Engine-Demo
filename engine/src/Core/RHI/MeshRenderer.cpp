@@ -128,6 +128,10 @@ namespace Engine {
         if (!slots[slotIndex].available) slotIndex = 0;
         const AssetImport::MaterialBindingEntry& slot0 = slots[slotIndex];
         shader.SetVec4("u_ObjectColor", slot0.material.baseColorFactor);
+        // The bound Material asset owns the PBR factors for this mesh; the
+        // component fields are only the fallback when no material is bound.
+        shader.SetFloat("u_Roughness", slot0.material.roughnessFactor);
+        shader.SetFloat("u_Metallic", slot0.material.metallicFactor);
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
             shader.SetInt("u_Texture", 0);
@@ -356,6 +360,8 @@ namespace Engine {
             geomShader->SetInt("u_HasTexture", 0);
             geomShader->SetFloat("u_Shininess", mc->m_Shininess);
             geomShader->SetFloat("u_SpecularStrength", mc->m_SpecularStrength);
+            geomShader->SetFloat("u_Roughness", mc->m_Roughness);
+            geomShader->SetFloat("u_Metallic", mc->m_Metallic);
 
             // 法线贴图
             if (mc->m_NormalMap) {
@@ -532,6 +538,8 @@ namespace Engine {
             m_Shader->SetMat4("u_NormalMatrix", glm::value_ptr(normalMat4));
             m_Shader->SetVec4("u_ObjectColor", &meshComp->m_Color.x);
             m_Shader->SetInt("u_HasTexture", 0);
+            m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
+            m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
 
             if (gpu->Spans().empty()) {
                 ApplyMeshMaterialBinding(*gpu, *m_Shader);
@@ -754,6 +762,8 @@ namespace Engine {
             m_Shader->SetInt("u_HasTexture", 0);
             m_Shader->SetFloat("u_Shininess", meshComp->m_Shininess);
             m_Shader->SetFloat("u_SpecularStrength", meshComp->m_SpecularStrength);
+            m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
+            m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
 
             // ── 法线贴图 ──
             if (meshComp->m_NormalMap) {
@@ -999,6 +1009,8 @@ namespace Engine {
             m_Shader->SetInt("u_HasTexture", 0);
             m_Shader->SetFloat("u_Shininess", meshComp->m_Shininess);
             m_Shader->SetFloat("u_SpecularStrength", meshComp->m_SpecularStrength);
+            m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
+            m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
 
             // 法线贴图
             if (meshComp->m_NormalMap) {
@@ -1188,6 +1200,8 @@ namespace Engine {
             m_Shader->SetInt("u_HasTexture", 0);
             m_Shader->SetFloat("u_Shininess", 32.0f);
             m_Shader->SetFloat("u_SpecularStrength", 0.5f);
+            m_Shader->SetFloat("u_Roughness", 0.5f);
+            m_Shader->SetFloat("u_Metallic", 0.0f);
 
             // 绘制
             m_Context.DrawIndexed_RHI(cached.vertexArray);

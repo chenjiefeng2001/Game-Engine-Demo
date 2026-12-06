@@ -69,10 +69,14 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
 
     mc->SetMeshGuid(kGuidA);
     mc->m_Visible = false;
+    mc->m_Roughness = 0.25f;
+    mc->m_Metallic = 0.75f;
     nlohmann::json data;
     mc->Serialize(data);
     EXPECT_EQ(data["meshGuid"], kGuidA.ToHex());
     EXPECT_EQ(data["visible"], false);
+    EXPECT_FLOAT_EQ(data["roughness"].get<float>(), 0.25f);
+    EXPECT_FLOAT_EQ(data["metallic"].get<float>(), 0.75f);
     EXPECT_FALSE(data.contains("status"));
     EXPECT_FALSE(data.contains("revision"));
 
@@ -81,12 +85,14 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
     EXPECT_TRUE(rc->Deserialize(data));
     EXPECT_EQ(rc->GetMeshGuid(), kGuidA);
     EXPECT_FALSE(rc->m_Visible);
+    EXPECT_FLOAT_EQ(rc->m_Roughness, 0.25f);
+    EXPECT_FLOAT_EQ(rc->m_Metallic, 0.75f);
 }
 
 TEST(MeshComponentContractTest, ReflectionPropertiesExposeGuidAndDiagnostics) {
     MeshComponent mc;
     ComponentPropertyValue value;
-    ASSERT_EQ(mc.GetPropertyCount(), 10u);
+    ASSERT_EQ(mc.GetPropertyCount(), 12u);
     ComponentPropertyDesc desc{};
     ASSERT_TRUE(mc.GetPropertyDesc(0, &desc));
     EXPECT_EQ(std::string(desc.name), "meshGuid");
@@ -116,6 +122,38 @@ TEST(MeshComponentContractTest, ReflectionPropertiesExposeGuidAndDiagnostics) {
     vis.boolValue = false;
     EXPECT_TRUE(mc.SetPropertyValue(8, vis));
     EXPECT_FALSE(mc.m_Visible);
+
+    // PBR factors are real editable contract properties, not diagnostics.
+    ComponentPropertyDesc rough{};
+    ASSERT_TRUE(mc.GetPropertyDesc(10, &rough));
+    EXPECT_EQ(std::string(rough.name), "roughness");
+    EXPECT_EQ(rough.type, ComponentValueType::Float);
+    EXPECT_TRUE(rough.editable);
+    ComponentPropertyDesc metal{};
+    ASSERT_TRUE(mc.GetPropertyDesc(11, &metal));
+    EXPECT_EQ(std::string(metal.name), "metallic");
+    EXPECT_EQ(metal.type, ComponentValueType::Float);
+    EXPECT_TRUE(metal.editable);
+
+    ASSERT_TRUE(mc.GetPropertyValue(10, &value));
+    EXPECT_EQ(value.type, ComponentValueType::Float);
+    EXPECT_EQ(value.floatValue, 0.5f);
+    ASSERT_TRUE(mc.GetPropertyValue(11, &value));
+    EXPECT_EQ(value.floatValue, 0.0f);
+
+    ComponentPropertyValue pbr;
+    pbr.type = ComponentValueType::Float;
+    pbr.floatValue = 0.8f;
+    EXPECT_TRUE(mc.SetPropertyValue(10, pbr));
+    EXPECT_EQ(mc.m_Roughness, 0.8f);
+    pbr.floatValue = 1.0f;
+    EXPECT_TRUE(mc.SetPropertyValue(11, pbr));
+    EXPECT_EQ(mc.m_Metallic, 1.0f);
+    pbr.floatValue = 1.5f;
+    EXPECT_FALSE(mc.SetPropertyValue(10, pbr));
+    EXPECT_FALSE(mc.SetPropertyValue(11, pbr));
+    EXPECT_EQ(mc.m_Roughness, 0.8f);
+    EXPECT_EQ(mc.m_Metallic, 1.0f);
 }
 
 TEST(MeshComponentContractTest, RejectsMalformedGuidAndAcceptsExplicitNull) {
@@ -123,6 +161,8 @@ TEST(MeshComponentContractTest, RejectsMalformedGuidAndAcceptsExplicitNull) {
     EXPECT_TRUE(mc.Deserialize(nlohmann::json::object()));
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
     EXPECT_TRUE(mc.m_Visible);
+    EXPECT_FLOAT_EQ(mc.m_Roughness, 0.5f);
+    EXPECT_FLOAT_EQ(mc.m_Metallic, 0.0f);
 
     EXPECT_FALSE(mc.Deserialize({{"meshGuid", "not-a-guid"}}));
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
@@ -132,6 +172,21 @@ TEST(MeshComponentContractTest, RejectsMalformedGuidAndAcceptsExplicitNull) {
     mc.SetMeshGuid(kGuidB);
     EXPECT_TRUE(mc.Deserialize({{"meshGuid", "00000000000000000000000000000000"}}));
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
+}
+
+TEST(MeshComponentContractTest, RejectsInvalidPbrFactors) {
+    MeshComponent mc;
+    EXPECT_TRUE(mc.Deserialize({{"roughness", 0.2f}, {"metallic", 0.9f}}));
+    EXPECT_FLOAT_EQ(mc.m_Roughness, 0.2f);
+    EXPECT_FLOAT_EQ(mc.m_Metallic, 0.9f);
+
+    // Silent clamping would hide corrupt scene data, so out-of-range and
+    // non-numeric factors are rejected and defaults are restored.
+    EXPECT_FALSE(mc.Deserialize({{"roughness", 1.5f}}));
+    EXPECT_FLOAT_EQ(mc.m_Roughness, 0.5f);
+    EXPECT_FALSE(mc.Deserialize({{"metallic", -0.1f}}));
+    EXPECT_FLOAT_EQ(mc.m_Metallic, 0.0f);
+    EXPECT_FALSE(mc.Deserialize({{"roughness", "0.5"}}));
 }
 
 TEST(MeshComponentContractTest, VisibilityDefaultsTrueAndRejectsWrongType) {

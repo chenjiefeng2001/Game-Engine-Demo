@@ -131,13 +131,15 @@ public sealed class InspectorCompleteFixTests
         File.WriteAllText(Path.Combine(directory, "assets", "gp01", "Main.scene"),
             "{\"format\":\"engine.scene\",\"version\":2,\"entities\":[{\"id\":1,\"name\":\"Mesh\","
             + "\"components\":[{\"type\":\"Mesh\",\"data\":{\"meshGuid\":\"" + meshGuid
-            + "\",\"visible\":true}}]}]}");
+            + "\",\"visible\":true,\"roughness\":0.35,\"metallic\":0.6}}]}]}");
         var document = NativeSceneDocumentLoader.Load(
             Path.Combine(directory, "assets", "gp01", "Main.scene"),
             Path.Combine(directory, "assets", "gp01", "manifest.json"));
         var node = document.Find(new UiId("native.0000000000000001"))!;
         Assert.AreEqual(string.Empty, node.GetProperty("mesh.asset"));
         Assert.AreEqual(meshGuid, node.NativeComponents["Mesh"].GetProperty("meshGuid").GetString());
+        Assert.AreEqual(0.35d, node.GetProperty("mesh.roughness"));
+        Assert.AreEqual(0.6d, node.GetProperty("mesh.metallic"));
 
         Assert.IsTrue(SceneNodeSchema.ApplyExplicitClear(node, "mesh.asset"));
         var json = SceneProjectionSerializer.SerializeFull(

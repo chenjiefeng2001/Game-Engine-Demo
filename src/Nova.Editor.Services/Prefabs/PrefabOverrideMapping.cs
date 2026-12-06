@@ -9,7 +9,7 @@ namespace Nova.Editor.Services.Prefabs;
 /// <c>value</c>).
 /// <para>
 /// Only fields that both vocabularies define are mapped. Native's allowlist
-/// (<c>Transform</c> TRS, <c>Mesh.meshGuid</c>, <c>Camera</c> view fields,
+/// (<c>Transform</c> TRS, <c>Mesh</c> GUID/PBR factors, <c>Camera</c> view fields,
 /// <c>Collider</c> and <c>RigidBody</c>) is broader in some places and narrower
 /// in others than the managed property schema, so anything unmapped is kept
 /// verbatim in the native envelope instead of being silently rewritten.
@@ -42,6 +42,15 @@ public static class PrefabOverrideMapping
             ["scale.x"] = new("Transform", "scale.x", ValueKind.Float),
             ["scale.y"] = new("Transform", "scale.y", ValueKind.Float),
             ["scale.z"] = new("Transform", "scale.z", ValueKind.Float),
+            ["mesh.roughness"] = new("Mesh", "roughness", ValueKind.Float),
+            ["mesh.metallic"] = new("Mesh", "metallic", ValueKind.Float),
+            ["camera.enabled"] = new("Camera", "enabled", ValueKind.Bool),
+            ["camera.zoom"] = new("Camera", "zoom", ValueKind.Float),
+            ["camera.viewport"] = new("Camera", "viewport", ValueKind.String),
+            ["camera.bounds"] = new("Camera", "bounds", ValueKind.String),
+            ["camera.fov"] = new("Camera", "fov", ValueKind.Float),
+            ["camera.near"] = new("Camera", "near", ValueKind.Float),
+            ["camera.far"] = new("Camera", "far", ValueKind.Float),
             ["collider.shape"] = new("Collider", "shape", ValueKind.String),
             ["collider.radius"] = new("Collider", "radius", ValueKind.Float),
             ["collider.halfX"] = new("Collider", "halfX", ValueKind.Float),
@@ -72,6 +81,26 @@ public static class PrefabOverrideMapping
                 {
                     sceneKey = field;
                     kind = ValueKind.Float;
+                    return true;
+                }
+                return false;
+            case "Mesh":
+                if (field is "roughness" or "metallic")
+                {
+                    sceneKey = "mesh." + field;
+                    kind = ValueKind.Float;
+                    return true;
+                }
+                // Mesh.meshGuid cannot become a managed path without the registry.
+                return false;
+            case "Camera":
+                if (field is "enabled" or "zoom" or "viewport" or "bounds"
+                    or "fov" or "near" or "far")
+                {
+                    sceneKey = "camera." + field;
+                    kind = field is "enabled" ? ValueKind.Bool
+                        : field is "viewport" or "bounds" ? ValueKind.String
+                        : ValueKind.Float;
                     return true;
                 }
                 return false;
