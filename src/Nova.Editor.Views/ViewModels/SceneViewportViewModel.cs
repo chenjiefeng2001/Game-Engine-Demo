@@ -76,6 +76,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     // Origin + camera frustums + light icons are on by default so the editor
     // scene is readable without hunting through Show Flags first.
     private const int DefaultOverlayMask = 1 | 8 | 16;
+
+    /// <summary>Matches the layout validator so live and saved lists agree.</summary>
+    public const int MaxCompletedMeasurements = 64;
     private int _overlayMask = DefaultOverlayMask;
     private float _overlayOpacity = ViewportOverlayStyle.DefaultOpacity;
     private string _overlayTint = ViewportOverlayStyle.DefaultTintName;
@@ -2427,12 +2430,59 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             CompletedMeasurements.Add(new ViewportMeasureSegment(
                 ViewportMeasurePoint.FromVector(_measureStart.Value),
                 ViewportMeasurePoint.FromVector(world)));
+            if (CompletedMeasurements.Count > MaxCompletedMeasurements)
+            {
+                // Keep the newest annotations, the same slice the layout
+                // validator persists, instead of silently dropping only on save.
+                CompletedMeasurements.RemoveAt(0);
+            }
         }
         else
         {
             // Keep the completed annotation and start the next ruler segment.
             _measureStart = world;
             _measureEnd = null;
+        }
+        RaiseMeasureChanged();
+        PersistWorkspaceViewportState();
+        return true;
+    }
+
+    /// <summary>
+    /// Drops the pending first pick, or the newest completed annotation when no
+    /// pick is pending. The remaining completed segment becomes the anchor so
+    /// the ruler keeps its active/inactive endpoint invariant.
+    /// </summary>
+    public bool RemoveLastMeasure()
+    {
+        if (_measureStart is null && CompletedMeasurements.Count == 0)
+            return false;
+
+        // A start without an end is a pending first pick. With no start the
+        // ruler is inactive and the stored endpoints mirror the newest
+        // completed annotation, which is the one to remove.
+        if (_measureStart is not null && _measureEnd is null)
+        {
+            _measureStart = null;
+        }
+        else
+        {
+            if (CompletedMeasurements.Count > 0)
+            {
+                CompletedMeasurements.RemoveAt(
+                    CompletedMeasurements.Count - 1);
+            }
+            if (CompletedMeasurements.Count > 0)
+            {
+                var last = CompletedMeasurements[^1];
+                _measureStart = last.Start.ToVector();
+                _measureEnd = last.End.ToVector();
+            }
+            else
+            {
+                _measureStart = null;
+                _measureEnd = null;
+            }
         }
         RaiseMeasureChanged();
         PersistWorkspaceViewportState();
