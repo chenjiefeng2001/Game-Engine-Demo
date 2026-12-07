@@ -804,6 +804,9 @@ bool Application::RenderProductionFrame(IRenderContext &context, Scene &scene,
     m_GL->DrawBuffers(2, pickBuffers);
     m_GL->ClearBufferiv(GL_COLOR, 1, const_cast<GLint*>(&kNoHitSentinel));
     m_GL->DrawBuffers(2, colorBuffers);
+    // The Object-ID attachment changed this frame, so the R8 selection mask
+    // that mirrors it is stale.
+    m_ProductionSelectionMaskDirty = true;
   }
   RenderQueue probeQueue;
   scene.CollectRenderCommands(probeQueue);
@@ -2086,6 +2089,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     m_ProductionMeshPickEntityCount =
         m_Production3DMeshRenderer->RenderObjectIds(
             meshObjects, m_ProductionMeshPickShader);
+    m_ProductionSelectionMaskDirty = true;
     m_GL->DrawBuffers(2, colorDrawBuffers);
   }
 
@@ -2105,10 +2109,14 @@ void Application::SetSelectionHighlightObjectIds(
   m_SelectionHighlightCount =
       static_cast<uint32_t>(m_SelectionHighlightObjectIds.size());
   // The fragment shader binary-searches membership, so the upload copy must be
-  // ascending. Duplicates are harmless for the search.
-  m_SelectionHighlightSortedIds = m_SelectionHighlightObjectIds;
-  std::sort(m_SelectionHighlightSortedIds.begin(),
-            m_SelectionHighlightSortedIds.end());
+  // ascending. Duplicates are harmless for the search. Only a membership change
+  // invalidates the R8 mask; the host republishes the same sorted set every
+  // frame and an order-only change leaves the mask contents identical.
+  std::vector<uint32_t> sorted = m_SelectionHighlightObjectIds;
+  std::sort(sorted.begin(), sorted.end());
+  if (sorted != m_SelectionHighlightSortedIds)
+    m_ProductionSelectionMaskDirty = true;
+  m_SelectionHighlightSortedIds = std::move(sorted);
   if (m_SelectionHighlightCount == 0)
     m_ScreenGizmoAnchorValid = false;
 }
@@ -2254,12 +2262,18 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
       } else {
         m_ProductionSelectionMaskWidth = width;
         m_ProductionSelectionMaskHeight = height;
+        m_ProductionSelectionMaskPickTexture = 0;
+        m_ProductionSelectionMaskDirty = true;
       }
       m_GL->BindTexture(GL_TEXTURE_2D, 0);
     }
   }
   const bool maskReady = useMask && m_ProductionSelectionMaskFbo != 0;
-  if (maskReady) {
+  const bool maskNeedsBuild =
+      maskReady &&
+      (m_ProductionSelectionMaskDirty ||
+       m_ProductionSelectionMaskPickTexture != pickTextureId);
+  if (maskNeedsBuild) {
     const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
     const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
     const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
@@ -2302,6 +2316,11 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
     if (blendWasEnabled) m_GL->Enable(GL_BLEND);
     if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
     if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+    m_ProductionSelectionMaskPickTexture = pickTextureId;
+    m_ProductionSelectionMaskDirty = false;
+    ++m_SelectionMaskBuildCount;
+  }
+  if (maskReady) {
     m_LastSelectionMaskUsed = true;
   }
 

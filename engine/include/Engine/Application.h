@@ -345,6 +345,11 @@ public:
   bool LastSelectionMaskUsedForTesting() const noexcept {
     return m_LastSelectionMaskUsed;
   }
+  /// Number of fullscreen R8 mask rebuilds. A static pick attachment and an
+  /// unchanged selection reuse the previous mask texture.
+  uint32_t SelectionMaskBuildCountForTesting() const noexcept {
+    return m_SelectionMaskBuildCount;
+  }
 
 
 
@@ -624,6 +629,12 @@ private:
   uint32_t m_ProductionSelectionMaskTex = 0;
   uint32_t m_ProductionSelectionMaskWidth = 0;
   uint32_t m_ProductionSelectionMaskHeight = 0;
+  // The mask mirrors the Object-ID attachment plus the selection set. Both the
+  // pick passes and a changed selection invalidate it; a static frame reuses
+  // the previous R8 texture instead of re-rasterizing the fullscreen lookup.
+  uint32_t m_ProductionSelectionMaskPickTexture = 0;
+  bool m_ProductionSelectionMaskDirty = true;
+  uint32_t m_SelectionMaskBuildCount = 0;
   bool m_LastSelectionMaskUsed = false;
 
   // P8-G9: procedural viewport backdrop (gradient + infinite XZ grid).
