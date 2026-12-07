@@ -222,6 +222,27 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Grid_cell_size_and_opacity_reach_the_frame_source_with_clamping()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.GridCellSize = 2.5;
+        fixture.Scene.GridOpacity = 0.25;
+        Assert.AreEqual(2.5f, fixture.Source.LastGridCellSize, 1e-4f);
+        Assert.AreEqual(0.25f, fixture.Source.LastGridOpacity, 1e-4f);
+
+        fixture.Scene.GridCellSize = 5000;
+        fixture.Scene.GridOpacity = -3;
+        Assert.AreEqual(1000f, fixture.Source.LastGridCellSize, 1e-4f,
+            "the bridge clamps the base cell size to its own 1000f ceiling");
+        Assert.AreEqual(0f, fixture.Source.LastGridOpacity, 1e-4f);
+
+        fixture.Scene.GridPlane = SceneViewportGridPlane.XY;
+        Assert.AreEqual(1000f, fixture.Source.LastGridCellSize, 1e-4f,
+            "changing the plane must keep the chosen cell density");
+        Assert.AreEqual(1, fixture.Source.LastGridPlane);
+    }
+
+    [TestMethod]
     public void Camera_bookmarks_capture_and_restore_the_snapshot()
     {
         using var fixture = new Fixture();
@@ -1321,6 +1342,8 @@ public sealed class SceneViewportWiringTests
 
         public int GridCalls { get; private set; }
         public bool LastGridVisible { get; private set; }
+        public float LastGridCellSize { get; private set; }
+        public float LastGridOpacity { get; private set; }
         public int LastGridPlane { get; private set; }
         public int OverlayCalls { get; private set; }
         public int LastOverlayMask { get; private set; }
@@ -1402,6 +1425,8 @@ public sealed class SceneViewportWiringTests
         {
             GridCalls++;
             LastGridVisible = visible;
+            LastGridCellSize = cellSize;
+            LastGridOpacity = opacity;
             LastGridPlane = plane;
             return true;
         }

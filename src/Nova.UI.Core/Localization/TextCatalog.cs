@@ -484,6 +484,8 @@ public static class TextCatalogFactory
             "Click a face to snap the view; drag to orbit; Shift+drag to roll");
         yield return New("viewport.grid.toggle", "Show grid");
         yield return New("viewport.grid.plane", "Grid plane");
+        yield return New("viewport.grid.cell-size", "Grid cell size");
+        yield return New("viewport.grid.opacity", "Grid opacity");
         yield return New("viewport.overlay.origin", "Origin axes");
         yield return New("viewport.overlay.bounds", "Selection bounds");
         yield return New("viewport.overlay.colliders", "Collider outlines");

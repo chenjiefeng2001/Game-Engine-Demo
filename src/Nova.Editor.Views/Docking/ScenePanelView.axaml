@@ -387,7 +387,8 @@
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight"
                               Opened="OnViewOptionsFlyoutOpened">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <ScrollViewer MaxHeight="760">
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -489,7 +490,23 @@
                                     SelectedItem="{Binding GridPlane, Mode=TwoWay}"
                                     IsEnabled="{Binding Capabilities.SupportsGrid}"
                                     AutomationProperties.Name="{loc:Text viewport.grid.plane}" />
-                          <StackPanel Grid.Row="25"
+                          <TextBlock Grid.Row="25"
+                                     Text="{loc:Text viewport.grid.cell-size}"
+                                     Classes="nova-muted" />
+                          <Slider Grid.Row="26" Minimum="0.1" Maximum="10"
+                                  TickFrequency="0.1"
+                                  Value="{Binding GridCellSize, Mode=TwoWay}"
+                                  IsEnabled="{Binding Capabilities.SupportsGrid}"
+                                  AutomationProperties.Name="{loc:Text viewport.grid.cell-size}" />
+                          <TextBlock Grid.Row="27"
+                                     Text="{loc:Text viewport.grid.opacity}"
+                                     Classes="nova-muted" />
+                          <Slider Grid.Row="28" Minimum="0" Maximum="1"
+                                  TickFrequency="0.05"
+                                  Value="{Binding GridOpacity, Mode=TwoWay}"
+                                  IsEnabled="{Binding Capabilities.SupportsGrid}"
+                                  AutomationProperties.Name="{loc:Text viewport.grid.opacity}" />
+                          <StackPanel Grid.Row="29"
                                       Spacing="{DynamicResource Nova.Number.spacing.xxs}">
                             <CheckBox
                                       Content="{loc:Text viewport.overlay.normals}"
@@ -511,40 +528,40 @@
                                       Content="{loc:Text viewport.hints.toggle}"
                                       IsChecked="{Binding ShowNavigationHints, Mode=TwoWay}" />
                           </StackPanel>
-                          <TextBlock Grid.Row="26" Text="{loc:Text viewport.normal.source}"
+                          <TextBlock Grid.Row="30" Text="{loc:Text viewport.normal.source}"
                                      Classes="nova-muted" />
-                          <ComboBox Grid.Row="27"
+                          <ComboBox Grid.Row="31"
                                     ItemsSource="{Binding NormalSources}"
                                     SelectedItem="{Binding NormalSource, Mode=TwoWay}"
                                     IsEnabled="{Binding SupportsGizmoState}"
                                     AutomationProperties.Name="{loc:Text viewport.normal.source}" />
-                          <TextBlock Grid.Row="28" Text="{loc:Text viewport.selection.shape}"
+                          <TextBlock Grid.Row="32" Text="{loc:Text viewport.selection.shape}"
                                      Classes="nova-muted" />
-                          <ComboBox Grid.Row="29"
+                          <ComboBox Grid.Row="33"
                                     ItemsSource="{Binding SelectionShapes}"
                                     SelectedItem="{Binding SelectionShape, Mode=TwoWay}"
                                     AutomationProperties.Name="{loc:Text viewport.selection.shape}" />
-                          <CheckBox Grid.Row="30"
+                          <CheckBox Grid.Row="34"
                                     Content="{loc:Text viewport.selection.through}"
                                     IsChecked="{Binding SelectThrough, Mode=TwoWay}" />
-                          <CheckBox Grid.Row="31"
+                          <CheckBox Grid.Row="35"
                                     Content="{loc:Text viewport.layout.quad}"
                                     IsChecked="{Binding QuadView, Mode=TwoWay}"
                                     IsEnabled="{Binding SupportsViewportLayout}" />
-                          <TextBlock Grid.Row="32"
+                          <TextBlock Grid.Row="36"
                                      Text="{loc:Text viewport.layout.active}"
                                      Classes="nova-muted"
                                      IsVisible="{Binding QuadView}" />
-                          <ComboBox Grid.Row="33"
+                          <ComboBox Grid.Row="37"
                                     ItemsSource="{Binding ViewportSlots}"
                                     SelectedItem="{Binding ActiveViewportSlot, Mode=TwoWay}"
                                     IsEnabled="{Binding SupportsViewportLayout}"
                                     IsVisible="{Binding QuadView}"
                                     AutomationProperties.Name="{loc:Text viewport.layout.active}" />
-                          <CheckBox Grid.Row="34"
+                          <CheckBox Grid.Row="38"
                                     Content="{loc:Text viewport.selection.enclose}"
                                     IsChecked="{Binding EncloseSelection, Mode=TwoWay}" />
-                          <StackPanel Grid.Row="35"
+                          <StackPanel Grid.Row="39"
                                       Spacing="{DynamicResource Nova.Number.spacing.xxs}"
                                       IsVisible="{Binding QuadView}"
                                       IsEnabled="{Binding SupportsViewportSplit}">
@@ -559,10 +576,10 @@
                                     Value="{Binding QuadSplitY, Mode=TwoWay}"
                                     AutomationProperties.Name="{loc:Text viewport.layout.split-y}" />
                           </StackPanel>
-                          <TextBlock Grid.Row="36"
+                          <TextBlock Grid.Row="40"
                                      Text="{loc:Text viewport.tag-filter.title}"
                                      Classes="nova-muted" />
-                          <ComboBox Grid.Row="37"
+                          <ComboBox Grid.Row="41"
                                     x:Name="ViewOptionsTagFilter"
                                     ItemsSource="{Binding TagFilterOptions}"
                                     SelectedItem="{Binding SelectedTagFilterOption, Mode=TwoWay}"
@@ -575,6 +592,7 @@
                             </ComboBox.ItemTemplate>
                           </ComboBox>
                         </nova:NovaGrid>
+                        </ScrollViewer>
                       </Flyout>
                     </Button.Flyout>
                   </Button>
