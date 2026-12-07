@@ -537,14 +537,27 @@
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{loc:Text viewport.measure.hint}" />
-                            <Button x:Name="ClearMeasureButton"
-                                    Classes="nova-subtle"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"
-                                    Content="{loc:Text viewport.measure.clear}"
-                                    IsEnabled="{Binding HasMeasureAnnotations}"
-                                    Click="OnClearMeasureClick"
-                                    AutomationProperties.Name="{loc:Text viewport.measure.clear}" />
+                            <nova:NovaGrid ColumnDefinitions="*,*"
+                                           ColumnSpacing="4">
+                              <Button Grid.Column="0"
+                                      x:Name="RemoveMeasureButton"
+                                      Classes="nova-subtle"
+                                      HorizontalAlignment="Stretch"
+                                      HorizontalContentAlignment="Center"
+                                      Content="{loc:Text viewport.measure.remove-last}"
+                                      IsEnabled="{Binding HasMeasureAnnotations}"
+                                      Click="OnRemoveLastMeasureClick"
+                                      AutomationProperties.Name="{loc:Text viewport.measure.remove-last}" />
+                              <Button Grid.Column="1"
+                                      x:Name="ClearMeasureButton"
+                                      Classes="nova-subtle"
+                                      HorizontalAlignment="Stretch"
+                                      HorizontalContentAlignment="Center"
+                                      Content="{loc:Text viewport.measure.clear}"
+                                      IsEnabled="{Binding HasMeasureAnnotations}"
+                                      Click="OnClearMeasureClick"
+                                      AutomationProperties.Name="{loc:Text viewport.measure.clear}" />
+                            </nova:NovaGrid>
                             <CheckBox
                                       Content="{loc:Text viewport.hints.toggle}"
                                       IsChecked="{Binding ShowNavigationHints, Mode=TwoWay}" />

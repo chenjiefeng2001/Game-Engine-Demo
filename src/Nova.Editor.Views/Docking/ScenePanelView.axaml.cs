@@ -2937,6 +2937,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnClearMeasureClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ClearMeasure();
 
+    private void OnRemoveLastMeasureClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.RemoveLastMeasure();
+
     private void OnSaveBookmarkClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SaveCameraBookmark();
 

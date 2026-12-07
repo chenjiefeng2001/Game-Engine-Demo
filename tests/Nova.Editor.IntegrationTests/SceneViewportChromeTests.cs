@@ -259,6 +259,41 @@ public sealed class SceneViewportChromeTests
     }
 
     [TestMethod]
+    public void Remove_last_drops_the_pending_pick_or_the_newest_annotation()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.RemoveLastMeasure());
+        Assert.IsFalse(scene.MeasureHasStart);
+        Assert.IsFalse(scene.HasMeasureAnnotations);
+
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.UnitX));
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(10f, 0f, 0f)));
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(10f, 2f, 0f)));
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(20f, 0f, 0f)));
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(20f, 0f, 3f)));
+        Assert.AreEqual(3, scene.CompletedMeasurements.Count);
+
+        Assert.IsTrue(scene.RemoveLastMeasure());
+        Assert.AreEqual(2, scene.CompletedMeasurements.Count);
+        Assert.AreEqual(2d, scene.MeasureDistance!.Value, 1e-6d,
+            "the previous segment becomes the ruler anchor");
+
+        scene.ExitMeasure();
+        Assert.IsTrue(scene.RemoveLastMeasure());
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count);
+        Assert.AreEqual(1d, scene.MeasureDistance!.Value, 1e-6d);
+        Assert.IsTrue(scene.RemoveLastMeasure());
+        Assert.AreEqual(0, scene.CompletedMeasurements.Count);
+        Assert.IsFalse(scene.MeasureVisible);
+        Assert.IsFalse(scene.RemoveLastMeasure(), "nothing left to remove");
+    }
+
+    [TestMethod]
     public void Telemetry_uses_an_em_dash_when_draw_calls_are_unavailable()
     {
         using var fixture = new Fixture();

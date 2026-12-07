@@ -1182,6 +1182,38 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Ruler_keeps_only_the_newest_64_annotations_like_the_layout()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.MeasureActive = true;
+        for (var i = 0; i <= SceneViewportViewModel.MaxCompletedMeasurements; i++)
+        {
+            Assert.IsTrue(fixture.Scene.AddMeasurePoint(
+                new Vector3(i, 0f, 0f)));
+            Assert.IsTrue(fixture.Scene.AddMeasurePoint(
+                new Vector3(i, 1f, 0f)));
+        }
+
+        Assert.AreEqual(
+            SceneViewportViewModel.MaxCompletedMeasurements,
+            fixture.Scene.CompletedMeasurements.Count);
+        Assert.AreEqual(
+            new Vector3(1f, 0f, 0f),
+            fixture.Scene.CompletedMeasurements[0].Start.ToVector(),
+            "the oldest segment is dropped in the live list");
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored?.Measurements);
+        Assert.AreEqual(
+            SceneViewportViewModel.MaxCompletedMeasurements,
+            stored!.Measurements!.Count);
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.AreEqual(
+            SceneViewportViewModel.MaxCompletedMeasurements,
+            restored.CompletedMeasurements.Count);
+    }
+
+    [TestMethod]
     public void Turntable_orbit_is_default_and_trackball_tumbles_a_pitched_view()
     {
         using var fixture = new Fixture();
