@@ -1209,6 +1209,11 @@ public sealed class SceneViewportWiringTests
         Assert.IsTrue(restored.MeasureVisible,
             "a completed ruler segment stays visible after restore");
         Assert.AreEqual(5d, restored.MeasureDistance!.Value, 1e-4);
+        Assert.IsTrue(restored.HasMeasureDelta,
+            "the axis readout restores from the stored endpoints");
+        Assert.AreEqual(new Vector3(3f, 4f, 0f),
+            restored.MeasureDelta!.Value);
+        Assert.AreEqual("X 3  Y 4  Z 0", restored.MeasureDeltaText);
     }
 
     [TestMethod]

@@ -575,6 +575,9 @@
                                       Click="OnClearMeasureClick"
                                       AutomationProperties.Name="{loc:Text viewport.measure.clear}" />
                             </nova:NovaGrid>
+                            <TextBlock Text="{Binding MeasureDeltaText}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasMeasureDelta}" />
                             <CheckBox
                                       Content="{loc:Text viewport.hints.toggle}"
                                       IsChecked="{Binding ShowNavigationHints, Mode=TwoWay}" />
