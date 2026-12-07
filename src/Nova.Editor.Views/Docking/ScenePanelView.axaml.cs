@@ -87,10 +87,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private ViewportSelectionRegion? _marqueeFilterRegion;
     private bool _marqueeThrough;
     private int _splitDragAxis; // 0 none, 1 vertical splitter, 2 horizontal splitter
-    private static readonly Cursor SplitHorizontalCursor =
-        new(StandardCursorType.SizeWestEast);
-    private static readonly Cursor SplitVerticalCursor =
-        new(StandardCursorType.SizeNorthSouth);
+    // Cursor construction needs the platform cursor factory. Building them
+    // lazily keeps panel construction testable off-screen (no drag => no
+    // cursor) instead of failing the whole type initializer.
+    private static readonly Lazy<Cursor> SplitHorizontalCursor =
+        new(() => new Cursor(StandardCursorType.SizeWestEast));
+    private static readonly Lazy<Cursor> SplitVerticalCursor =
+        new(() => new Cursor(StandardCursorType.SizeNorthSouth));
     private bool _altClickPending;
     private Point _altPressPoint;
     private bool _cyclePickPending;
@@ -139,6 +142,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         ViewportCanvas.KeyDown += OnCanvasKeyDown;
         ViewportCanvas.KeyUp += OnCanvasKeyUp;
         ViewportCanvas.Focusable = true;
+        ViewportCanvas.PropertyChanged += OnCanvasPropertyChanged;
 
         PropertyChanged += OnViewPropertyChanged;
 
@@ -192,6 +196,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         ViewportCanvas.PointerWheelChanged -= OnCanvasWheel;
         ViewportCanvas.KeyDown -= OnCanvasKeyDown;
         ViewportCanvas.KeyUp -= OnCanvasKeyUp;
+        ViewportCanvas.PropertyChanged -= OnCanvasPropertyChanged;
         PropertyChanged -= OnViewPropertyChanged;
 
         if (ViewModel is not null)
@@ -958,6 +963,14 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         UpdateMeasureOverlay();
     }
 
+    private void OnCanvasPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != InputElement.IsKeyboardFocusWithinProperty)
+            return;
+        _viewModel?.SetNavigationHintsFocused(
+            e.NewValue is bool focused && focused);
+    }
+
     private void OnActualThemeVariantChanged(object? sender, EventArgs e)
     {
         if (_disposed)
@@ -1106,8 +1119,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _splitDragAxis = axis;
         UpdateSplitDrag(position);
         ViewportCanvas.Cursor = axis == 1
-            ? SplitHorizontalCursor
-            : SplitVerticalCursor;
+            ? SplitHorizontalCursor.Value
+            : SplitVerticalCursor.Value;
         return true;
     }
 
@@ -1871,8 +1884,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         var splitter = HitTestSplitter(
             point.Position, ViewportCanvas.Bounds.Width, ViewportCanvas.Bounds.Height);
         ViewportCanvas.Cursor = splitter == 1
-            ? SplitHorizontalCursor
-            : splitter == 2 ? SplitVerticalCursor : Cursor.Default;
+            ? SplitHorizontalCursor.Value
+            : splitter == 2 ? SplitVerticalCursor.Value : Cursor.Default;
 
         var scale = ViewportGrid.RenderScaling;
         _source?.CameraModifiers(

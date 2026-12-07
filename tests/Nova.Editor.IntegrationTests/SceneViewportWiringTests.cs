@@ -1135,6 +1135,42 @@ public sealed class SceneViewportWiringTests
         Assert.IsFalse(restored.TurntableOrbit);
     }
 
+    [TestMethod]
+    public void Navigation_hints_follow_canvas_focus_and_the_user_preference()
+    {
+        using var fixture = new Fixture();
+
+        Assert.IsFalse(fixture.Scene.NavigationHintsVisible,
+            "no keyboard focus yet");
+
+        fixture.Scene.SetNavigationHintsFocused(true);
+        Assert.IsTrue(fixture.Scene.NavigationHintsVisible);
+
+        fixture.Scene.ShowNavigationHints = false;
+        Assert.IsFalse(fixture.Scene.NavigationHintsVisible);
+
+        fixture.Scene.ShowNavigationHints = true;
+        Assert.IsTrue(fixture.Scene.NavigationHintsVisible);
+
+        fixture.Scene.SetNavigationHintsFocused(false);
+        Assert.IsFalse(fixture.Scene.NavigationHintsVisible);
+    }
+
+    [TestMethod]
+    public void Navigation_hints_stay_hidden_when_the_host_has_no_camera_state()
+    {
+        var path = Path.Combine(
+            Path.GetTempPath(), $"nova-viewport-hints-{Guid.NewGuid():N}.json");
+        var workspace = EditorWorkspace.CreateSample(path);
+        workspace.ViewportFrameSource = new OfflineFrameSource();
+        using var scene = new SceneViewportViewModel(workspace);
+
+        scene.SetNavigationHintsFocused(true);
+
+        Assert.IsFalse(scene.NavigationHintsVisible,
+            "the offline host cannot honor numpad camera keys");
+    }
+
     private sealed class Fixture : IDisposable
     {
         public Fixture(bool gizmo = true, bool quadLayout = false)
