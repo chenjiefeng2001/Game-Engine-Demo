@@ -466,6 +466,7 @@ public static class TextCatalogFactory
         yield return New("viewport.snap.mode.surface", "Surface");
         yield return New("viewport.snap.mode.vertex", "Vertex");
         yield return New("viewport.snap.mode.edge", "Edge");
+        yield return New("viewport.snap.mode.face", "Face center");
         yield return New("viewport.snap.step", "Snap {0}");
         yield return New("viewport.snap.tip", "Snap settings");
         yield return New("viewport.view.options", "View");

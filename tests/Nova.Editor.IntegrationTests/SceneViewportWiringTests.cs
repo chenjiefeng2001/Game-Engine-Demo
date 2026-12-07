@@ -503,6 +503,14 @@ public sealed class SceneViewportWiringTests
         fixture.Scene.SnapMode = SceneViewportSnapMode.Incremental;
         Assert.AreEqual("Incremental", fixture.Scene.SnapModeLabel);
 
+        // Face snapping uses the native face-center target and is offered in
+        // the snap-mode list rather than being a hidden enum value.
+        CollectionAssert.Contains(
+            fixture.Scene.SnapModes.ToArray(),
+            SceneViewportSnapMode.Face);
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Face;
+        Assert.AreEqual("Face center", fixture.Scene.SnapModeLabel);
+
         fixture.Scene.RotationSnapDegrees = 500f;
         Assert.AreEqual(90f, fixture.Scene.RotationSnapDegrees, 1e-4f);
         fixture.Scene.ScaleSnapStep = -1f;

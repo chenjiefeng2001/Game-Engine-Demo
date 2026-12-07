@@ -213,20 +213,22 @@ public static class TransformGizmoMath
 
     /// <summary>
     /// Resolves a picked surface point through the active snap mode. Surface
-    /// snap keeps the hit (it is already on the triangle); vertex/edge snap
-    /// moves the annotation to the native-reported vertex or the closest edge
-    /// point; absolute snap rounds the world coordinates to the grid step.
-    /// Incremental snap is delta-based, so a single placed point stays where
-    /// it was picked.
+    /// snap keeps the hit (it is already on the triangle); vertex/edge/face
+    /// snap moves the annotation to the native-reported vertex, closest edge
+    /// point or face center; absolute snap rounds the world coordinates to the
+    /// grid step. Incremental snap is delta-based, so a single placed point
+    /// stays where it was picked.
     /// </summary>
     public static Vector3 SnapPickPoint(
-        Vector3 point, Vector3 vertex, Vector3 edgeA, Vector3 edgeB,
-        SceneViewportSnapMode mode, float step)
+        Vector3 point, Vector3 vertex, Vector3 face, Vector3 edgeA,
+        Vector3 edgeB, SceneViewportSnapMode mode, float step)
     {
         switch (mode)
         {
             case SceneViewportSnapMode.Vertex:
                 return vertex;
+            case SceneViewportSnapMode.Face:
+                return face;
             case SceneViewportSnapMode.Edge:
                 return ClosestPointOnSegment(point, edgeA, edgeB);
             case SceneViewportSnapMode.Absolute:

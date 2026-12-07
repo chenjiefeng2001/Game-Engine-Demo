@@ -89,6 +89,9 @@ public enum SceneViewportSnapMode
 
     /// <summary>Snap the moved pivot to the nearest picked mesh edge.</summary>
     Edge,
+
+    /// <summary>Snap the moved pivot to the hit triangle's face center.</summary>
+    Face,
 }
 
 /// <summary>Secondary actions that can move into the overflow menu.</summary>
