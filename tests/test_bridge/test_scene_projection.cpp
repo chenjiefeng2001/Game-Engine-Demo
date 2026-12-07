@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+﻿#include <gtest/gtest.h>
 #include "editor_bridge/capi.h"
 #include "EngineHost.h"
 #include "Engine/Core/GameObject/GameObject.h"
@@ -978,6 +978,69 @@ PacketHeader ReadHeader(const std::vector<uint8_t>& packet) {
     std::memcpy(&header.height, packet.data() + 4, sizeof(header.height));
     std::memcpy(&header.frameId, packet.data() + 8, sizeof(header.frameId));
     return header;
+}
+
+TEST(EngineHostFrameTransport, TopLeftReadbackRowsReverseOnlyTheRowOrder) {
+    const int32_t width = 2;
+    const int32_t height = 2;
+    std::vector<uint8_t> source(width * height * 4, 0);
+    std::vector<uint8_t> destination(source.size(), 0xCD);
+    for (int32_t i = 0; i < width * 4; ++i) source[i] = 1;
+    for (int32_t i = width * 4; i < width * height * 4; ++i) source[i] = 2;
+
+    editor_bridge::EngineHost::CopyReadbackRows(source.data(), destination.data(), width, height,
+                                 false);
+    EXPECT_EQ(destination[0], 1u) << "the legacy path keeps GL row order";
+    EXPECT_EQ(destination[width * 4], 2u);
+
+    std::fill(destination.begin(), destination.end(), 0xCD);
+    editor_bridge::EngineHost::CopyReadbackRows(source.data(), destination.data(), width, height,
+                                 true);
+    EXPECT_EQ(destination[0], 2u)
+        << "top-left mode must emit GL's last row first";
+    EXPECT_EQ(destination[width * 4], 1u);
+    EXPECT_EQ(destination[width * 4 + 3], 1u) << "the whole row must move";
+}
+
+TEST(EngineHostSceneProjectionObservation,
+     AsyncTopLeftPresentationReadbackKeepsThePacketContract) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+    ProjectionProject project;
+    RuntimeResult result{};
+    HostLease lease;
+    ASSERT_NE(lease.host = EngineHost_Create(&result), nullptr);
+    EngineHostHandle host = lease.host;
+    ASSERT_EQ(EngineHost_OpenProjectRooted(host, project.root.string().c_str(),
+                                           "assets/gp01/manifest.json",
+                                           "assets/gp01/Main.scene", &result), 0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+
+    std::vector<uint8_t> packet(ENGINE_HOST_FRAME_PACKET_MAX_BYTES, 0xCD);
+    RuntimeResult fetch{};
+    const int32_t pending = EngineHost_Fetch(
+        host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 3,
+        nullptr, nullptr, nullptr, packet.data(),
+        static_cast<int32_t>(packet.size()), &fetch);
+    EXPECT_EQ(pending, 0);
+    EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_NO_NEW_FRAME);
+    EXPECT_EQ(packet[0], 0xCDu) << "a pending readback must not write a packet";
+
+    int32_t completed = 0;
+    for (int32_t attempt = 0; attempt < 200 && completed == 0; ++attempt) {
+        completed = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 3,
+            nullptr, nullptr, nullptr, packet.data(),
+            static_cast<int32_t>(packet.size()), &fetch);
+        if (completed == 0) std::this_thread::yield();
+    }
+    ASSERT_GT(completed, ENGINE_HOST_FRAME_PACKET_HEADER_BYTES);
+    EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_SUCCESS);
+    const auto header = ReadHeader(packet);
+    EXPECT_GT(header.width, 0);
+    EXPECT_GT(header.height, 0);
+    EXPECT_GT(header.frameId, 0u);
+    EXPECT_EQ(completed,
+              ENGINE_HOST_FRAME_PACKET_BYTES_FOR(header.width, header.height));
 }
 
 TEST(EngineHostSceneProjectionObservation, AsyncPresentationRingAdvancesMonotonically) {

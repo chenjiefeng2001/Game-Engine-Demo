@@ -3802,6 +3802,8 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
     case ENGINE_HOST_OP_GET_GAME_VIEW_FRAME:
         if (arg0 == 1)
             return FetchAsyncGameViewFrame(outBuffer, capacity, result);
+        if (arg0 == 2)
+            return FetchAsyncGameViewFrame(outBuffer, capacity, result, true);
         return FetchGameViewFrame(outBuffer, capacity, result);
     case ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA:
         return FetchRuntimeGameCamera(outBuffer, capacity, result);
@@ -3844,6 +3846,8 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
             return FetchViewportDepthRegion(strArg, outBuffer, capacity, result);
         if (arg0 == 2)
             return FetchAsyncPresentationFrame(outBuffer, capacity, result);
+        if (arg0 == 3)
+            return FetchAsyncPresentationFrame(outBuffer, capacity, result, true);
         return FetchPresentationFrame(outBuffer, capacity, result);
     case ENGINE_HOST_OP_PICK:
         // HRC-3 D3：typed pick 结果**只**能经 EngineHost_Fetch 取回。
@@ -4519,13 +4523,35 @@ int32_t EngineHost::BeginAsyncReadback(AsyncReadbackPool& pool,
     return 0;
 }
 
+void EngineHost::CopyReadbackRows(const uint8_t* source, uint8_t* destination,
+                                  int32_t width, int32_t height,
+                                  bool topLeft) {
+    if (!source || !destination || width <= 0 || height <= 0) return;
+    const size_t rowBytes = static_cast<size_t>(width) * 4;
+    if (!topLeft) {
+        std::memcpy(destination, source,
+                    rowBytes * static_cast<size_t>(height));
+        return;
+    }
+    // v1.36: the packet is already in Avalonia top-left order, so the managed
+    // presenter can copy it straight into the bitmap without a second full-
+    // frame reorder pass.
+    for (int32_t y = 0; y < height; ++y) {
+        std::memcpy(destination + rowBytes * static_cast<size_t>(y),
+                    source + rowBytes *
+                        static_cast<size_t>(height - 1 - y),
+                    rowBytes);
+    }
+}
+
 int32_t EngineHost::FetchAsyncPooledFrame(AsyncReadbackPool& pool,
                                           std::atomic<uint64_t>& lastFetchedFrameId,
                                           Engine::OpenGLFramebuffer* lazyTarget,
                                           uint64_t currentFrameId,
                                           uint8_t* outBuffer,
                                           int32_t capacity,
-                                          RuntimeResult* result) {
+                                          RuntimeResult* result,
+                                          bool topLeft) {
     auto reject = [&](const char* diagnostic) -> int32_t {
         if (result) {
             FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
@@ -4616,8 +4642,11 @@ int32_t EngineHost::FetchAsyncPooledFrame(AsyncReadbackPool& pool,
         m_GraphicsFactory->UncurrentPersistentContext();
         return reject("async readback map failed");
     }
-    std::memcpy(outBuffer + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES, pixels,
-                static_cast<size_t>(required - ENGINE_HOST_FRAME_PACKET_HEADER_BYTES));
+    const uint8_t* sourcePixels = static_cast<const uint8_t*>(pixels);
+    uint8_t* destinationPixels =
+        outBuffer + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES;
+    CopyReadbackRows(sourcePixels, destinationPixels, readWidth, readHeight,
+                     topLeft);
     gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
     gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     dropSlot(*chosen);
@@ -4888,8 +4917,9 @@ void EngineHost::TeardownGameViewSurface() noexcept {
 }
 
 int32_t EngineHost::FetchAsyncPresentationFrame(uint8_t* outBuffer,
-                                                int32_t capacity,
-                                                RuntimeResult* result) {
+                                               int32_t capacity,
+                                               RuntimeResult* result,
+                                               bool topLeft) {
     if (!m_PresentationFbo || !m_GraphicsFactory || !m_RenderContext) {
         if (result) {
             FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
@@ -4930,12 +4960,13 @@ int32_t EngineHost::FetchAsyncPresentationFrame(uint8_t* outBuffer,
     m_AsyncPresentationUsed = true;
     return FetchAsyncPooledFrame(m_AsyncReadback, m_LastFetchedFrameId,
                                  m_PresentationFbo.get(), m_FrameId.load(),
-                                 outBuffer, capacity, result);
+                                 outBuffer, capacity, result, topLeft);
 }
 
 int32_t EngineHost::FetchAsyncGameViewFrame(uint8_t* outBuffer,
                                             int32_t capacity,
-                                            RuntimeResult* result) {
+                                            RuntimeResult* result,
+                                            bool topLeft) {
     if (!m_GameViewEnabled.load()) {
         if (result) {
             SetResult(result, ENGINE_HOST_STATUS_NO_NEW_FRAME,
@@ -4976,7 +5007,7 @@ int32_t EngineHost::FetchAsyncGameViewFrame(uint8_t* outBuffer,
     return FetchAsyncPooledFrame(m_GameViewAsyncReadback,
                                  m_GameViewLastFetchedFrameId,
                                  m_GameViewFbo.get(), m_GameViewFrameId.load(),
-                                 outBuffer, capacity, result);
+                                 outBuffer, capacity, result, topLeft);
 }
 
 // VP4-C4: depth-region readback for managed gizmo occlusion. This is an

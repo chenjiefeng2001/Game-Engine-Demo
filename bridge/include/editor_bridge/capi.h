@@ -582,7 +582,12 @@ typedef int32_t EngineHostStage;
 /// EngineHost_Set/GetViewportSplit, no new struct/op). Ratios are presentation
 /// state and gate on 0.1..0.9; pane scissors, separators, hit testing and CPU
 /// pick rays all read the same rounded split pixels. Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 35)
+/// v1.35 -> v1.36: additive top-left async frame rows (no new struct/op).
+/// GET_PRESENTATION_FRAME arg0=3 and GET_GAME_VIEW_FRAME arg0=2 use the same
+/// bounded PBO/fence ring but write the packet rows in Avalonia top-left order,
+/// so the managed presenter copies the packet payload directly into the bitmap
+/// instead of paying a second full-frame reorder copy. Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 36)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -694,6 +699,7 @@ enum {
     ///     **不写任何字节**（调用方不会读到被污染/过期的数据）。
     /// `strArg*` 忽略. EC-ALIGN additive mode `arg0=2`: one bounded PBO+fence
 /// async readback slot; returns NO_NEW_FRAME without writing while pending.
+/// v1.36 additive `arg0=3`: same async slot, rows already in top-left order.
 ENGINE_HOST_OP_GET_PRESENTATION_FRAME = 28,
 /// HRC-3 D3：pick 请求 / 结果。
 ///
@@ -825,6 +831,8 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_SET_GAME_VIEW = 86,
     /// v1.28 additive Fetch-only: the latest Game View frame using the same
     /// width/height/frame_id/RGBA packet layout as GET_PRESENTATION_FRAME.
+    /// v1.29 `arg0=1` uses the bounded async readback ring; v1.36 `arg0=2`
+    /// returns the same packet with top-left rows.
     ENGINE_HOST_OP_GET_GAME_VIEW_FRAME = 87,
     /// v1.29 additive Fetch-only: RuntimeGameCameraStateV1 (48 bytes).
     /// Reports the runtime scene camera resolved for Game View and whether

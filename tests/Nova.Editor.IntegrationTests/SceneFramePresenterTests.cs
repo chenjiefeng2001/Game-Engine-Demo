@@ -1,5 +1,6 @@
 using Avalonia;
 using Nova.UI.Avalonia.Viewport;
+using Nova.UI.Core.Viewport;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -30,5 +31,27 @@ public sealed class SceneFramePresenterTests
             size, 1.0d, new PixelSize(64, 40), 1.0d));
         Assert.IsTrue(SceneFramePresenter.RequiresReallocation(
             size, 1.0d, size, 1.5d));
+    }
+
+    [TestMethod]
+    public void Payload_fits_accepts_the_packet_header_offset()
+    {
+        const int width = 64;
+        const int height = 32;
+        var packet = new byte[ViewportFrameCodec.HeaderBytes + width * height * 4];
+        var frame = new ViewportFrame(
+            1, width, height, packet, ViewportFrameCodec.HeaderBytes);
+
+        Assert.IsTrue(SceneFramePresenter.PayloadFits(frame));
+
+        // The presenter must not infer the payload length from the array: a
+        // packet can be larger than the current frame, and an offset frame can
+        // be shorter than a whole decoded buffer.
+        var shortFrame = new ViewportFrame(
+            2, width, height, packet, packet.Length - 1);
+        Assert.IsFalse(SceneFramePresenter.PayloadFits(shortFrame));
+
+        var negativeOffset = new ViewportFrame(3, width, height, packet, -1);
+        Assert.IsFalse(SceneFramePresenter.PayloadFits(negativeOffset));
     }
 }

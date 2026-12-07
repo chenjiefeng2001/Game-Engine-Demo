@@ -71,10 +71,16 @@ public sealed class SceneViewportCapabilityTests
     [TestMethod]
     public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 35, 93);
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 36, 93);
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuad, current);
         Assert.IsTrue(current.SupportsViewportLayout);
         Assert.IsTrue(current.SupportsViewportSplit);
+
+        // v1.35 already had the split exports; v1.36 only changes how async
+        // frames are ordered, so the capability profile must stay identical.
+        var split = SceneViewportCapabilities.FromAbi((1 << 16) | 35, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuad, split);
+        Assert.IsTrue(split.SupportsViewportSplit);
 
         // A v1.34 host has quad layout but not the split exports, so it keeps
         // the pane grid and must not advertise the draggable splitter.

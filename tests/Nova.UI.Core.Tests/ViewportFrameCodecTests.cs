@@ -35,4 +35,45 @@ public sealed class ViewportFrameCodecTests
         Assert.AreEqual(0, frame.Rgba[9]);
         Assert.AreEqual(0, frame.Rgba[10]);
     }
+
+    [TestMethod]
+    public void TopLeft_decode_references_the_packet_payload_without_reordering()
+    {
+        const int width = 2;
+        const int height = 2;
+        var packet = new byte[ViewportFrameCodec.HeaderBytes + width * height * 4];
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(0, 4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(4, 4), height);
+        BinaryPrimitives.WriteUInt64LittleEndian(packet.AsSpan(8, 8), 9);
+
+        // v1.36 host already wrote Avalonia top-left order: red row, then blue.
+        packet[16] = 255; packet[17] = 0; packet[18] = 0; packet[19] = 255;
+        packet[20] = 255; packet[21] = 0; packet[22] = 0; packet[23] = 255;
+        packet[24] = 0; packet[25] = 0; packet[26] = 255; packet[27] = 255;
+        packet[28] = 0; packet[29] = 0; packet[30] = 255; packet[31] = 255;
+
+        Assert.IsTrue(ViewportFrameCodec.TryDecodeTopLeft(
+            packet, packet.Length, out var frame, out var error));
+        Assert.IsNull(error);
+        Assert.IsNotNull(frame);
+        Assert.AreSame(packet, frame!.Rgba);
+        Assert.AreEqual(ViewportFrameCodec.HeaderBytes, frame.RgbaOffset);
+        Assert.AreEqual(255, frame.Rgba[frame.RgbaOffset], "red row stays first");
+        Assert.AreEqual(0, frame.Rgba[frame.RgbaOffset + 8], "blue row stays second");
+        Assert.AreEqual(255, frame.Rgba[frame.RgbaOffset + 10]);
+    }
+
+    [TestMethod]
+    public void TopLeft_decode_rejects_a_truncated_packet()
+    {
+        var packet = new byte[ViewportFrameCodec.HeaderBytes + 4];
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(0, 4), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(4, 4), 2);
+        BinaryPrimitives.WriteUInt64LittleEndian(packet.AsSpan(8, 8), 5);
+
+        Assert.IsFalse(ViewportFrameCodec.TryDecodeTopLeft(
+            packet, packet.Length, out var frame, out var error));
+        Assert.IsNull(frame);
+        Assert.IsNotNull(error);
+    }
 }
