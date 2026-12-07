@@ -76,6 +76,34 @@ public static class ViewportPaneLayout
     }
 
     /// <summary>
+    /// Split ratio for a DIP pointer position. The pointer is mapped to the
+    /// physical framebuffer pixel under it and the ratio is derived from that
+    /// pixel, so dragging the splitter writes a ratio whose native
+    /// <see cref="SplitPixel"/> lands on the pixel being dragged even at
+    /// fractional render scaling. A half-pixel bias keeps the integer floor
+    /// stable across floating-point rounding. The result is clamped to the
+    /// native 0.1..0.9 contract; invalid scales fall back to 1 and non-finite
+    /// coordinates keep a neutral 0.5 split.
+    /// </summary>
+    public static double SplitRatioFromDip(double dipExtent, double dpiScale,
+        double positionDip)
+    {
+        var scale = ValidScale(dpiScale);
+        var pixels = PhysicalExtent(dipExtent, scale);
+        if (pixels <= 1 || !double.IsFinite(positionDip))
+            return 0.5d;
+        var pixel = Math.Clamp(positionDip * scale, 0d, pixels);
+        // Keep a pixel on each side before the ratio clamp, so the native
+        // SplitPixel contract (1..extent-1) always has room.
+        pixel = Math.Clamp(pixel, 1d, pixels - 1d);
+        // Bias by half a pixel: the ratio must survive the native
+        // floor(pixels × ratio) round trip without landing one pixel short
+        // from floating-point rounding.
+        return Math.Clamp((Math.Floor(pixel) + 0.5d) / pixels,
+            MinSplit, MaxSplit);
+    }
+
+    /// <summary>
     /// Pane under a DIP point, resolving the split against the physical
     /// framebuffer pixels that native hit testing and rendering use. This keeps
     /// managed pane activation aligned with the pane actually drawn under the

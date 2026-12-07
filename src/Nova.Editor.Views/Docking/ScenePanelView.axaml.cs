@@ -1151,10 +1151,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         var width = Math.Max(1d, ViewportCanvas.Bounds.Width);
         var height = Math.Max(1d, ViewportCanvas.Bounds.Height);
+        var scale = ViewportGrid.RenderScaling;
         if (_splitDragAxis == 1)
-            vm.QuadSplitX = position.X / width;
+        {
+            vm.QuadSplitX = ViewportPaneLayout.SplitRatioFromDip(
+                width, scale, position.X);
+        }
         else if (_splitDragAxis == 2)
-            vm.QuadSplitY = position.Y / height;
+        {
+            vm.QuadSplitY = ViewportPaneLayout.SplitRatioFromDip(
+                height, scale, position.Y);
+        }
     }
 
     private void EndSplitDrag()

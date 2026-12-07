@@ -165,6 +165,73 @@ public sealed class ViewportPaneLayoutTests
     }
 
     [TestMethod]
+    public void Splitter_drag_ratio_tracks_the_physical_pointer_pixel()
+    {
+        var scales = new[] { 1d, 1.25d, 4d / 3d, 1.5d, 1.75d, 2d };
+        var sizes = new[] { 801d, 1001d, 1920d, 2560d };
+
+        foreach (var scale in scales)
+        {
+            foreach (var extent in sizes)
+            {
+                foreach (var fraction in new[] { 0.35d, 0.5d, 0.62d })
+                {
+                    var position = extent * fraction;
+                    var ratio = ViewportPaneLayout.SplitRatioFromDip(
+                        extent, scale, position);
+                    Assert.IsTrue(ratio is >= ViewportPaneLayout.MinSplit
+                        and <= ViewportPaneLayout.MaxSplit,
+                        $"ratio {ratio} must honour the native contract");
+
+                    var pixels = ViewportPaneLayout.PhysicalExtent(
+                        extent, scale);
+                    var split = ViewportPaneLayout.SplitPixel(pixels, ratio);
+                    var pointerPixel = (int)Math.Floor(position * scale);
+                    Assert.AreEqual(pointerPixel, split,
+                        $"drag at {extent} DIP x{scale} must split at the "
+                        + "physical pixel under the pointer");
+
+                    // The rendered splitter sits within one physical pixel of
+                    // the dragged cursor rather than drifting by a DIP-scale
+                    // rounding error.
+                    Assert.IsTrue(Math.Abs(
+                        ViewportPaneLayout.SplitDip(extent, scale, ratio) -
+                        position) <= 1d / scale + 1e-9d);
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Splitter_drag_ratio_clamps_and_handles_invalid_input()
+    {
+        const double extent = 801d;
+        Assert.AreEqual(ViewportPaneLayout.MinSplit,
+            ViewportPaneLayout.SplitRatioFromDip(extent, 1d, 0d));
+        Assert.AreEqual(ViewportPaneLayout.MinSplit,
+            ViewportPaneLayout.SplitRatioFromDip(extent, 1d, -10d));
+        Assert.AreEqual(ViewportPaneLayout.MaxSplit,
+            ViewportPaneLayout.SplitRatioFromDip(extent, 1d, extent));
+        Assert.AreEqual(ViewportPaneLayout.MaxSplit,
+            ViewportPaneLayout.SplitRatioFromDip(extent, 1d, extent * 2d));
+        Assert.AreEqual(0.5d,
+            ViewportPaneLayout.SplitRatioFromDip(extent, 1d, double.NaN));
+        Assert.AreEqual(0.5d,
+            ViewportPaneLayout.SplitRatioFromDip(0.4d, 2d, 0.2d),
+            "an unusable one-pixel extent keeps a neutral split");
+
+        // Invalid scaling falls back to unity, the same as the other helpers.
+        var ratio = ViewportPaneLayout.SplitRatioFromDip(
+            extent, double.NaN, 400.5d);
+        Assert.AreEqual(400, ViewportPaneLayout.SplitPixel(
+            ViewportPaneLayout.PhysicalExtent(extent, 1d), ratio));
+        Assert.AreEqual(400, ViewportPaneLayout.SplitPixel(
+            ViewportPaneLayout.PhysicalExtent(extent, 0d), ratio));
+        Assert.AreEqual(400, ViewportPaneLayout.SplitPixel(
+            ViewportPaneLayout.PhysicalExtent(extent, -2d), ratio));
+    }
+
+    [TestMethod]
     public void Dpi_pane_rects_tile_the_canvas_without_gaps_or_overlap()
     {
         var scales = new[] { 1d, 1.25d, 1.5d, 1.75d, 2d };
