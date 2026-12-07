@@ -1481,6 +1481,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             point = TransformGizmoMath.SnapPickPoint(
                 point,
                 new Vector3(snap.VertexX, snap.VertexY, snap.VertexZ),
+                new Vector3(snap.FaceX, snap.FaceY, snap.FaceZ),
                 new Vector3(snap.EdgeAX, snap.EdgeAY, snap.EdgeAZ),
                 new Vector3(snap.EdgeBX, snap.EdgeBY, snap.EdgeBZ),
                 _viewModel.SnapMode, _viewModel.SnapStep);
@@ -1753,6 +1754,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                                     snapDetail.EdgeAY, snapDetail.EdgeAZ),
                                 new Vector3(snapDetail.EdgeBX,
                                     snapDetail.EdgeBY, snapDetail.EdgeBZ));
+                            break;
+                        case SceneViewportSnapMode.Face:
+                            worldDelta = TransformGizmoMath.SnapWorldDeltaToPoint(
+                                _gizmoPivot,
+                                new Vector3(snapDetail.FaceX,
+                                    snapDetail.FaceY, snapDetail.FaceZ));
                             break;
                         default:
                             worldDelta =

@@ -949,6 +949,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SceneViewportSnapMode.Surface,
         SceneViewportSnapMode.Vertex,
         SceneViewportSnapMode.Edge,
+        SceneViewportSnapMode.Face,
     ];
 
     public string SnapModeLabel => SnapMode switch
@@ -961,6 +962,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             NovaStrings.Get("viewport.snap.mode.vertex"),
         SceneViewportSnapMode.Edge =>
             NovaStrings.Get("viewport.snap.mode.edge"),
+        SceneViewportSnapMode.Face =>
+            NovaStrings.Get("viewport.snap.mode.face"),
         _ => NovaStrings.Get("viewport.snap.mode.absolute"),
     };
 
