@@ -111,7 +111,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly List<(SceneNode Node, TransformSnapshot Start)> _gizmoTargets = [];
     private readonly float[] _viewProjection = new float[16];
     private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureLines = [];
+    private readonly List<Border> _completedMeasureLabels = [];
     private Avalonia.Media.IBrush? _completedMeasureBrush;
+    private Avalonia.Media.IBrush? _measureLabelBackgroundBrush;
+    private Avalonia.Media.IBrush? _measureLabelBorderBrush;
+    private Avalonia.Media.IBrush? _measureLabelTextBrush;
 
     public ScenePanelView() => InitializeComponent();
 
@@ -2042,7 +2046,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         var olderSegments = _viewModel.MeasureEndWorld is not null
             ? Math.Max(0, _viewModel.CompletedMeasurements.Count - 1)
             : _viewModel.CompletedMeasurements.Count;
-        UpdateCompletedMeasureLines(paneX, paneY,
+        UpdateCompletedMeasureAnnotations(paneX, paneY,
             (float)paneWidth, (float)paneHeight, olderSegments);
 
         if (_viewModel.MeasureStartWorld is not { } start ||
@@ -2092,6 +2096,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         HideLiveMeasureOverlay();
         foreach (var line in _completedMeasureLines)
             line.IsVisible = false;
+        foreach (var label in _completedMeasureLabels)
+            label.IsVisible = false;
     }
 
     private void HideLiveMeasureOverlay()
@@ -2103,26 +2109,28 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     }
 
     /// <summary>
-    /// Lazily creates one line per older completed annotation and projects its
-    /// stored endpoints through the active pane camera. Lines are reused across
-    /// frames and only visibility/points change, so the overlay stays allocation
-    /// free on static frames.
+    /// Lazily creates one line and distance label per older completed
+    /// annotation and projects its stored endpoints through the active pane
+    /// camera. Controls are reused across frames and only visibility, points
+    /// and text change, so static frames stay allocation free.
     /// </summary>
-    private void UpdateCompletedMeasureLines(
+    private void UpdateCompletedMeasureAnnotations(
         double paneX, double paneY, float paneWidth, float paneHeight,
         int visibleCount)
     {
         if (_viewModel is null)
             return;
 
-        EnsureCompletedMeasureLineCount(visibleCount);
+        EnsureCompletedMeasureAnnotationCount(visibleCount);
         var segments = _viewModel.CompletedMeasurements;
         for (var i = 0; i < _completedMeasureLines.Count; i++)
         {
             var line = _completedMeasureLines[i];
+            var label = _completedMeasureLabels[i];
             if (i >= visibleCount || i >= segments.Count)
             {
                 line.IsVisible = false;
+                label.IsVisible = false;
                 continue;
             }
 
@@ -2135,50 +2143,93 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     out var endLocal))
             {
                 line.IsVisible = false;
+                label.IsVisible = false;
                 continue;
             }
 
-            line.StartPoint = new Point(
-                startLocal.X + paneX, startLocal.Y + paneY);
-            line.EndPoint = new Point(
-                endLocal.X + paneX, endLocal.Y + paneY);
+            var startX = startLocal.X + paneX;
+            var startY = startLocal.Y + paneY;
+            var endX = endLocal.X + paneX;
+            var endY = endLocal.Y + paneY;
+            line.StartPoint = new Point(startX, startY);
+            line.EndPoint = new Point(endX, endY);
             line.IsVisible = true;
+
+            if (label.Child is TextBlock text)
+            {
+                text.Text = NovaStrings.Format(
+                    "viewport.measure.length", segment.Length);
+            }
+            Canvas.SetLeft(label, (startX + endX) * 0.5d + 12d);
+            Canvas.SetTop(label, (startY + endY) * 0.5d + 12d);
+            label.IsVisible = true;
         }
     }
 
-    private void EnsureCompletedMeasureLineCount(int count)
+    private void EnsureCompletedMeasureAnnotationCount(int count)
     {
         if (count <= 0)
             return;
-        var brush = CompletedMeasureBrush();
+        var lineBrush = MeasureBrush(
+            "Nova.Brush.color.accent",
+            Avalonia.Media.Color.FromArgb(255, 96, 165, 250),
+            ref _completedMeasureBrush);
         while (_completedMeasureLines.Count < count)
         {
             var line = new Avalonia.Controls.Shapes.Line
             {
-                Stroke = brush,
+                Stroke = lineBrush,
                 StrokeThickness = 1,
                 IsHitTestVisible = false,
                 IsVisible = false,
             };
             CompletedMeasureCanvas.Children.Add(line);
             _completedMeasureLines.Add(line);
+
+            var label = new Border
+            {
+                Background = MeasureBrush(
+                    "Nova.Brush.color.bg.elevated",
+                    Avalonia.Media.Color.FromArgb(255, 44, 52, 64),
+                    ref _measureLabelBackgroundBrush),
+                BorderBrush = MeasureBrush(
+                    "Nova.Brush.color.border.default",
+                    Avalonia.Media.Color.FromArgb(255, 70, 80, 96),
+                    ref _measureLabelBorderBrush),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(4, 2),
+                IsHitTestVisible = false,
+                IsVisible = false,
+                Child = new TextBlock
+                {
+                    Foreground = MeasureBrush(
+                        "Nova.Brush.color.fg.muted",
+                        Avalonia.Media.Color.FromArgb(255, 160, 170, 185),
+                        ref _measureLabelTextBrush),
+                },
+            };
+            CompletedMeasureCanvas.Children.Add(label);
+            _completedMeasureLabels.Add(label);
         }
     }
 
-    private Avalonia.Media.IBrush CompletedMeasureBrush()
+    private static Avalonia.Media.IBrush MeasureBrush(
+        string key, Avalonia.Media.Color fallback,
+        ref Avalonia.Media.IBrush? cache)
     {
-        if (_completedMeasureBrush is not null)
-            return _completedMeasureBrush;
+        if (cache is not null)
+            return cache;
 
-        var color = Avalonia.Media.Color.FromArgb(255, 96, 165, 250);
+        var color = fallback;
         if (Application.Current is { } app
-            && app.TryFindResource("Nova.Brush.color.accent", out var value)
-            && value is Avalonia.Media.ISolidColorBrush accent)
+            && app.TryFindResource(key, out var value)
+            && value is Avalonia.Media.ISolidColorBrush brush)
         {
-            color = accent.Color;
+            color = brush.Color;
         }
-        _completedMeasureBrush = new Avalonia.Media.SolidColorBrush(color);
-        return _completedMeasureBrush;
+        cache = new Avalonia.Media.SolidColorBrush(color);
+        return cache;
     }
 
     private void UpdateMarqueeOverlay()
