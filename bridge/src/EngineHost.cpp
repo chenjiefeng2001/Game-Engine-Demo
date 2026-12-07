@@ -676,6 +676,26 @@ uint32_t EngineHost::ProductionOverlayMaskForTesting() const {
     return m_Application ? m_Application->ProductionOverlayMask() : 0u;
 }
 
+float EngineHost::ProductionOverlayOpacityForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayOpacity() : 1.0f;
+}
+
+float EngineHost::ProductionOverlayTintRForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayTintR() : 1.0f;
+}
+
+float EngineHost::ProductionOverlayTintGForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayTintG() : 1.0f;
+}
+
+float EngineHost::ProductionOverlayTintBForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayTintB() : 1.0f;
+}
+
+float EngineHost::ProductionOverlayMarkerScaleForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayMarkerScale() : 1.0f;
+}
+
 size_t EngineHost::GpuMeshCountForTesting() const {
     auto* renderer =
         m_Application ? m_Application->GetProduction3DMeshRenderer() : nullptr;
@@ -3661,6 +3681,22 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
     case ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS: {
         if (!m_Application)
             return fail("set viewport overlays: runtime unavailable");
+        float opacity = 1.0f;
+        float tintR = 1.0f;
+        float tintG = 1.0f;
+        float tintB = 1.0f;
+        float markerScale = 1.0f;
+        if (floatArg) {
+            // v1.37 additive style payload. Older callers pass null and keep
+            // the historical fully opaque, untinted, unit-scale overlay.
+            opacity = floatArg[0];
+            tintR = floatArg[1];
+            tintG = floatArg[2];
+            tintB = floatArg[3];
+            markerScale = floatArg[4];
+        }
+        m_Application->SetProductionOverlayStyle(
+            opacity, tintR, tintG, tintB, markerScale);
         m_Application->SetProductionOverlays(
             static_cast<uint32_t>(arg0 < 0 ? 0 : arg0));
         return 0;

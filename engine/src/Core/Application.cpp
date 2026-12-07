@@ -1182,13 +1182,35 @@ void Application::RenderProductionGrid(
   }
 }
 
+void Application::SetProductionOverlayStyle(float opacity, float tintR,
+                                           float tintG, float tintB,
+                                           float markerScale) {
+  const auto finite = [](float value, float fallback) {
+    return std::isfinite(value) ? value : fallback;
+  };
+  m_ProductionOverlayOpacity =
+      std::clamp(finite(opacity, 1.0f), 0.0f, 1.0f);
+  m_ProductionOverlayTintR = std::clamp(finite(tintR, 1.0f), 0.0f, 1.0f);
+  m_ProductionOverlayTintG = std::clamp(finite(tintG, 1.0f), 0.0f, 1.0f);
+  m_ProductionOverlayTintB = std::clamp(finite(tintB, 1.0f), 0.0f, 1.0f);
+  m_ProductionOverlayMarkerScale =
+      std::clamp(finite(markerScale, 1.0f), 0.25f, 4.0f);
+}
+
+Engine::Vec4 Application::StyleOverlayColor(const Vec4 &color) const {
+  return Vec4{std::clamp(color.x * m_ProductionOverlayTintR, 0.0f, 1.0f),
+              std::clamp(color.y * m_ProductionOverlayTintG, 0.0f, 1.0f),
+              std::clamp(color.z * m_ProductionOverlayTintB, 0.0f, 1.0f),
+              std::clamp(color.w * m_ProductionOverlayOpacity, 0.0f, 1.0f)};
+}
+
 void Application::RenderProductionOverlays(
     Engine::Rendering::DebugDraw::DebugDraw &draw,
     const std::vector<GameObject *> &meshObjects, const Scene &scene) {
   if ((m_ProductionOverlayMask & 64u) != 0) {
     // Mesh vertex normals. Capped so a dense mesh cannot turn the overlay
     // into a multi-thousand-line frame.
-    const Engine::Vec4 color{0.35f, 0.90f, 1.0f, 0.90f};
+    const Engine::Vec4 color = StyleOverlayColor({0.35f, 0.90f, 1.0f, 0.90f});
     int budget = 2000;
     for (GameObject *obj : meshObjects) {
       if (budget <= 0) break;
@@ -1238,7 +1260,7 @@ void Application::RenderProductionOverlays(
     // Parent/child relationship lines: one segment from each entity's world
     // origin to its parent's world origin. Muted so it reads as hierarchy
     // structure rather than a transform handle.
-    const Engine::Vec4 color{0.62f, 0.64f, 0.70f, 0.80f};
+    const Engine::Vec4 color = StyleOverlayColor({0.62f, 0.64f, 0.70f, 0.80f});
     for (GameObject *obj : scene.GetAllEntities()) {
       if (!obj || !obj->IsActiveInHierarchy()) continue;
       GameObject *parent = obj->GetParent();
@@ -1257,7 +1279,7 @@ void Application::RenderProductionOverlays(
     // Empty-object markers: a small screen-constant axis cross at every
     // active entity that has no mesh, sprite, collider, light or camera. This
     // makes logic/anchor nodes visible without adding a fake renderable.
-    const Engine::Vec4 color{0.78f, 0.64f, 1.0f, 0.90f};
+    const Engine::Vec4 color = StyleOverlayColor({0.78f, 0.64f, 1.0f, 0.90f});
     const EditorCamera *camera = m_Production3DCamera.get();
     const float viewportHeight =
         camera ? std::max(1.0f, camera->GetViewportHeight()) : 1.0f;
@@ -1300,7 +1322,8 @@ void Application::RenderProductionOverlays(
                         : (2.0f * distance *
                            std::tan(fov * 0.5f * 3.14159265359f / 180.0f)) /
                               viewportHeight;
-      const float size = std::max(0.02f, worldPerPixel * 10.0f);
+      const float size =
+          std::max(0.02f, worldPerPixel * 10.0f) * m_ProductionOverlayMarkerScale;
       draw.Line(Engine::Vec3{origin.x - size, origin.y, origin.z},
                 Engine::Vec3{origin.x + size, origin.y, origin.z}, color, 0.0f,
                 false);
@@ -1313,7 +1336,7 @@ void Application::RenderProductionOverlays(
     }
   }
   if ((m_ProductionOverlayMask & 2u) != 0) {
-    const Engine::Vec4 color{0.25f, 0.80f, 1.0f, 0.95f};
+    const Engine::Vec4 color = StyleOverlayColor({0.25f, 0.80f, 1.0f, 0.95f});
     for (GameObject *obj : meshObjects) {
       if (!obj) continue;
       auto *mc = obj->GetComponent<MeshComponent>();
@@ -1380,7 +1403,7 @@ void Application::RenderProductionOverlays(
     }
   }
   if ((m_ProductionOverlayMask & 4u) != 0) {
-    const Engine::Vec4 color{1.0f, 0.72f, 0.20f, 0.95f};
+    const Engine::Vec4 color = StyleOverlayColor({1.0f, 0.72f, 0.20f, 0.95f});
     for (GameObject *obj : scene.GetAllEntities()) {
       if (!obj || !obj->IsActiveInHierarchy()) continue;
       auto *collider = obj->GetComponent<ColliderComponent>();
@@ -1423,7 +1446,7 @@ void Application::RenderProductionOverlays(
 
   // bit3: camera body + four-edge frustum.
   if ((m_ProductionOverlayMask & 8u) != 0) {
-    const Engine::Vec4 color{0.35f, 0.85f, 1.0f, 0.95f};
+    const Engine::Vec4 color = StyleOverlayColor({0.35f, 0.85f, 1.0f, 0.95f});
     for (GameObject *obj : scene.GetAllEntities()) {
       if (!obj || !obj->IsActiveInHierarchy()) continue;
       auto *camera = obj->GetComponent<CameraComponent>();
@@ -1487,9 +1510,12 @@ void Application::RenderProductionOverlays(
         draw.Line(pos, nearCorners[i], color);
         draw.Line(nearCorners[i], farCorners[i], color);
       }
-      draw.Line(pos - right * 0.22f, pos + right * 0.22f, color);
-      draw.Line(pos - up * 0.22f, pos + up * 0.22f, color);
-      draw.Line(pos, pos + forward * 0.7f, color);
+      draw.Line(pos - right * (0.22f * m_ProductionOverlayMarkerScale),
+                pos + right * (0.22f * m_ProductionOverlayMarkerScale), color);
+      draw.Line(pos - up * (0.22f * m_ProductionOverlayMarkerScale),
+                pos + up * (0.22f * m_ProductionOverlayMarkerScale), color);
+      draw.Line(pos, pos + forward * (0.7f * m_ProductionOverlayMarkerScale),
+                color);
     }
   }
 
@@ -1503,12 +1529,13 @@ void Application::RenderProductionOverlays(
       const auto &world = transform.GetWorldMatrix();
       const Engine::Vec3 pos{world.data[12], world.data[13], world.data[14]};
       const Engine::Vec3 forward = Engine::Vec3::Normalize(transform.GetForward());
-      const Engine::Vec4 tint{
+      const Engine::Vec4 tint = StyleOverlayColor({
           std::clamp(light->Color.x, 0.0f, 1.0f),
           std::clamp(light->Color.y, 0.0f, 1.0f),
-          std::clamp(light->Color.z, 0.0f, 1.0f), 0.95f};
-      const Engine::Vec4 crossColor{1.0f, 0.82f, 0.25f, 0.95f};
-      constexpr float kCross = 0.25f;
+          std::clamp(light->Color.z, 0.0f, 1.0f), 0.95f});
+      const Engine::Vec4 crossColor =
+          StyleOverlayColor({1.0f, 0.82f, 0.25f, 0.95f});
+      const float kCross = 0.25f * m_ProductionOverlayMarkerScale;
       draw.Line(pos + Engine::Vec3{-kCross, 0, 0},
                 pos + Engine::Vec3{kCross, 0, 0}, crossColor);
       draw.Line(pos + Engine::Vec3{0, -kCross, 0},
@@ -1570,10 +1597,11 @@ void Application::RenderProductionSelectionGizmo(
                                ? camera->GetOrthographicSize()
                                : 0.0f;
 
-  const Engine::Vec4 xColor{0.92f, 0.28f, 0.28f, 1.0f};
-  const Engine::Vec4 yColor{0.30f, 0.86f, 0.46f, 1.0f};
-  const Engine::Vec4 zColor{0.28f, 0.52f, 1.0f, 1.0f};
-  const Engine::Vec4 centerColor{1.0f, 0.72f, 0.18f, 0.95f};
+  const Engine::Vec4 xColor = StyleOverlayColor({0.92f, 0.28f, 0.28f, 1.0f});
+  const Engine::Vec4 yColor = StyleOverlayColor({0.30f, 0.86f, 0.46f, 1.0f});
+  const Engine::Vec4 zColor = StyleOverlayColor({0.28f, 0.52f, 1.0f, 1.0f});
+  const Engine::Vec4 centerColor =
+      StyleOverlayColor({1.0f, 0.72f, 0.18f, 0.95f});
   const Engine::Quat identity{0.0f, 0.0f, 0.0f, 1.0f};
 
   (void)scene;
@@ -1586,7 +1614,9 @@ void Application::RenderProductionSelectionGizmo(
             ? (2.0f * halfHeight) / viewportHeight
             : (2.0f * distance * std::tan(fov * 0.5f * 3.14159265359f / 180.0f)) /
                   viewportHeight;
-    const float length = std::max(0.05f, worldPerPixel * 82.0f);
+    const float length =
+        std::max(0.05f, worldPerPixel * 82.0f) *
+        m_ProductionOverlayMarkerScale;
 
     const Engine::Vec3 xAxis{origin.x + length, origin.y, origin.z};
     const Engine::Vec3 yAxis{origin.x, origin.y + length, origin.z};

@@ -62,6 +62,15 @@ public interface IViewportFrameSource
     bool SetOverlays(int mask);
 
     /// <summary>
+    /// v1.37: carries the mask and overlay style in one op-77 payload. Backends
+    /// that cannot read the style floats keep the mask-only behavior; the view
+    /// model only enables the style controls when
+    /// <see cref="ISceneViewportCapabilities.SupportsOverlayStyle"/> is true.
+    /// </summary>
+    bool SetOverlays(int mask, ViewportOverlayStyle style)
+        => SetOverlays(mask);
+
+    /// <summary>
     /// Presentation hint for the native gizmo: tool 0..3, whether the drawn
     /// axes must follow the primary selection's local orientation, and whether
     /// they must follow the editor camera basis (View). Implemented with the

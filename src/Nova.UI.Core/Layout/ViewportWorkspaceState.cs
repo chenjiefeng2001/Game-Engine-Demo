@@ -53,6 +53,22 @@ public sealed record ViewportWorkspaceState
     public int? OverlayMask { get; init; }
 
     /// <summary>
+    /// v1.37 overlay opacity multiplier in 0..1. Null keeps fully opaque.
+    /// </summary>
+    public float? OverlayOpacity { get; init; }
+
+    /// <summary>
+    /// v1.37 overlay tint preset name. Null keeps the neutral (untinted)
+    /// default; unknown names are normalized away.
+    /// </summary>
+    public string? OverlayTint { get; init; }
+
+    /// <summary>
+    /// v1.37 screen-constant icon-marker scale in 0.25..4. Null keeps 1.
+    /// </summary>
+    public float? OverlayMarkerScale { get; init; }
+
+    /// <summary>
     /// Render mode name from <c>SceneViewportRenderMode.Names</c>. Null keeps
     /// Shaded; unknown names are normalized away instead of being restored.
     /// </summary>

@@ -282,6 +282,11 @@ public:
     ENGINE_HOST_P1_TEST_SEAM bool LastProductionUsedRenderGraphForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM bool LastProductionAOPostRanForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM uint32_t ProductionOverlayMaskForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayOpacityForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayTintRForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayTintGForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayTintBForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayMarkerScaleForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM void SetMeshGpuUploadFailureStageForTesting(
         int32_t stage);
     ENGINE_HOST_P1_TEST_SEAM bool QueryRuntimeMeshErrorForTesting(

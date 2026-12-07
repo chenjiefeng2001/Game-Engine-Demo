@@ -238,6 +238,20 @@ public:
   // change.
   void SetProductionOverlays(uint32_t mask) { m_ProductionOverlayMask = mask; }
   uint32_t ProductionOverlayMask() const { return m_ProductionOverlayMask; }
+  // v1.37: presentation style for the debug overlays. Opacity and tint
+  // multiply every overlay color; markerScale only grows/shrinks the
+  // screen-constant icon crosses (empty markers, camera body, light cross).
+  // Geometry such as bounds and frusta is never scaled, so the overlay keeps
+  // reporting real authored dimensions.
+  void SetProductionOverlayStyle(float opacity, float tintR, float tintG,
+                                 float tintB, float markerScale);
+  float ProductionOverlayOpacity() const { return m_ProductionOverlayOpacity; }
+  float ProductionOverlayTintR() const { return m_ProductionOverlayTintR; }
+  float ProductionOverlayTintG() const { return m_ProductionOverlayTintG; }
+  float ProductionOverlayTintB() const { return m_ProductionOverlayTintB; }
+  float ProductionOverlayMarkerScale() const {
+    return m_ProductionOverlayMarkerScale;
+  }
 
   // UI-EC EC-05 (ABI v1.26): render mode for the production 3D mesh pass only.
   // It is applied around RenderProduction3DFrame's visible-mesh draw and reset
@@ -558,6 +572,12 @@ private:
   Vec3 m_ProductionGizmoBasisZ{0.0f, 0.0f, 1.0f};
   bool m_ProductionGizmoBasisValid = false;
   uint32_t m_ProductionOverlayMask = 1u | 8u | 16u; // origin + camera + light proxies
+  float m_ProductionOverlayOpacity = 1.0f;
+  float m_ProductionOverlayTintR = 1.0f;
+  float m_ProductionOverlayTintG = 1.0f;
+  float m_ProductionOverlayTintB = 1.0f;
+  float m_ProductionOverlayMarkerScale = 1.0f;
+  Vec4 StyleOverlayColor(const Vec4 &color) const;
   ViewMode m_ProductionViewMode = ViewMode::Normal;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(

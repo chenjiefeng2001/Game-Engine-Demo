@@ -587,7 +587,12 @@ typedef int32_t EngineHostStage;
 /// bounded PBO/fence ring but write the packet rows in Avalonia top-left order,
 /// so the managed presenter copies the packet payload directly into the bitmap
 /// instead of paying a second full-frame reorder copy. Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 36)
+/// v1.36 -> v1.37: additive overlay presentation style on the existing op-77
+/// payload (no new struct/op). When floatArg is present, [0] is a 0..1 opacity
+/// multiplier, [1..3] a 0..1 RGB tint, and [4] a 0.25..4 marker-scale multiplier
+/// for screen-constant icon crosses. Callers that pass no floatArg keep the
+/// historical fully opaque, untinted, unit-scale overlay. Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 37)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -796,7 +801,9 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_SET_VIEWPORT_GRID = 76,
     /// v1.25 additive Dispatch: arg0 bit mask
     /// bit0 origin axis, bit1 selected/all mesh bounds, bit2 2D collider
-    /// outlines. Game View sends 0. No floatArg.
+    /// outlines. Game View sends 0. v1.37 optional floatArg:
+    /// [0]=opacity 0..1, [1..3]=RGB tint 0..1, [4]=marker scale 0.25..4.
+    /// Null floatArg keeps the historical defaults.
     ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS = 77,
     /// v1.26 additive Dispatch: arg0 = Engine::ViewMode enum value
     /// (0 Normal/Lit, 1 Unlit, 2 Wireframe, 4 X-Ray, 5 Cavity,

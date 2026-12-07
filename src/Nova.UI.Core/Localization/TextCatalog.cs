@@ -495,6 +495,13 @@ public static class TextCatalogFactory
         yield return New("viewport.overlay.empty", "Empty objects");
         yield return New("viewport.overlay.normals", "Show normals");
         yield return New("viewport.overlay.relationships", "Relationship lines");
+        yield return New("viewport.overlay.opacity", "Overlay opacity");
+        yield return New("viewport.overlay.tint", "Overlay tint");
+        yield return New("viewport.overlay.tint.neutral", "Neutral");
+        yield return New("viewport.overlay.tint.warm", "Warm");
+        yield return New("viewport.overlay.tint.cool", "Cool");
+        yield return New("viewport.overlay.tint.green", "Green");
+        yield return New("viewport.overlay.marker-scale", "Marker size");
         yield return New("viewport.normal.source", "Normal source");
         yield return New("viewport.selection.shape", "Selection shape");
         yield return New("viewport.selection.through", "Select through");
