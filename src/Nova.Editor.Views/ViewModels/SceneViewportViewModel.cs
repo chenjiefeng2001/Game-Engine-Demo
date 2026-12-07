@@ -862,8 +862,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             if (ReferenceEquals(node, _workspace.Document.Root))
                 continue;
-            if (string.Equals(TagOf(node), tag, StringComparison.Ordinal))
-                set.Add(node.Id);
+            if (!string.Equals(TagOf(node), tag, StringComparison.Ordinal))
+                continue;
+            // Tagging a collection root keeps its whole subtree visible. The
+            // flat filter used to drop children that carried a different tag,
+            // which made a tagged hierarchy look empty in the viewport.
+            set.Add(node.Id);
+            foreach (var descendant in node.Descendants())
+                set.Add(descendant.Id);
         }
         return set;
     }
