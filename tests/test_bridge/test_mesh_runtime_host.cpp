@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <algorithm>
 #include <cstring>
 #include <cstdlib>
 #include <limits>
@@ -1422,6 +1423,125 @@ TEST(EngineHostMeshRuntimeTest, Production3DObjectIdPickOverlapDirectAndRenderGr
         EngineHost_SetProductionUseRenderGraph(host, 0);
         EngineHost_Destroy(host);
     }
+
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST(EngineHostMeshRuntimeTest, BoundsOverlayCoversCameraLightAndColliderMetadata) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() /
+                          ("gd_bounds_proxy_" + std::to_string(stamp));
+    fs::create_directories(root / "assets");
+    ProjectRoot project;
+    PathError pathError = PathError::None;
+    std::string pathDiagnostic;
+    ASSERT_TRUE(ProjectRoot::Create(root.string(), &project, &pathError,
+                                    &pathDiagnostic))
+        << pathDiagnostic;
+
+    // The registry carries one mesh so the manifest is a normal non-empty
+    // document, but the scene references no renderable at all. Any pixel the
+    // bounds overlay adds must come from the camera/light/collider proxies.
+    const std::string meshPath = "assets/unused_bounds.89abcdef.mesh";
+    {
+        std::ofstream f(root / meshPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes = MeshJson();
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ContentRegistry registry;
+    (void)registry.Import(meshPath, AssetType::Mesh);
+    const std::string manifestJson = registry.SerializeManifest();
+    const std::string sceneJson =
+        R"({"format":"engine.scene","version":1,"entities":[)"
+        R"({"id":1,"name":"ProxyCamera","position":[0,0,0],)"
+        R"("components":[{"type":"Camera","data":{}}]},)"
+        R"({"id":2,"name":"ProxyLight","position":[2,0,0],)"
+        R"("components":[{"type":"Light","data":{}}]},)"
+        R"({"id":3,"name":"ProxyCollider","position":[-2,0,0],)"
+        R"("components":[{"type":"Collider","data":{"radius":0.75}}]})"
+        R"(]})";
+    {
+        std::ofstream f(root / "assets" / "manifest.json",
+                        std::ios::binary | std::ios::trunc);
+        f.write(manifestJson.data(),
+                static_cast<std::streamsize>(manifestJson.size()));
+        std::ofstream s(root / "assets" / "Main.scene",
+                        std::ios::binary | std::ios::trunc);
+        s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+    }
+    RevisionStore revisions;
+    (void)revisions.Open(project);
+    const RevisionPublishResult published =
+        revisions.Publish(project, manifestJson, sceneJson);
+    ASSERT_TRUE(published.ok && published.committed) << published.diagnostic;
+
+    RuntimeResult result{};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(host, root.string().c_str(),
+                                           "assets/manifest.json",
+                                           "assets/Main.scene", &result),
+              0);
+    auto *impl = static_cast<editor_bridge::EngineHost *>(host);
+
+    auto *scene = impl->PresentationSceneForTesting();
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(scene->FindObject("ProxyCamera"), nullptr);
+    ASSERT_NE(scene->FindObject("ProxyLight"), nullptr);
+    ASSERT_NE(scene->FindObject("ProxyCollider"), nullptr);
+    EXPECT_TRUE(scene->FindObject("ProxyCamera")->HasComponentByName("Camera"));
+    EXPECT_TRUE(scene->FindObject("ProxyLight")->HasComponentByName("Light"));
+    EXPECT_TRUE(
+        scene->FindObject("ProxyCollider")->HasComponentByName("Collider"));
+    EXPECT_TRUE(scene->FindObject("ProxyCamera")->GetComponentByName("Mesh") ==
+                nullptr);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  0, 0, nullptr, nullptr, nullptr, nullptr,
+                                  &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> baseline;
+    ASSERT_GT(impl->ReadPresentationPixels(baseline), 0);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  2, 0, nullptr, nullptr, nullptr, nullptr,
+                                  &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> withBounds;
+    ASSERT_GT(impl->ReadPresentationPixels(withBounds), 0);
+    ASSERT_EQ(baseline.size(), withBounds.size());
+
+    size_t differingPixels = 0;
+    for (size_t i = 0; i + 3 < withBounds.size(); i += 4) {
+        int delta = 0;
+        for (size_t channel = 0; channel < 4; ++channel) {
+            const int diff =
+                static_cast<int>(withBounds[i + channel]) -
+                static_cast<int>(baseline[i + channel]);
+            delta = std::max(delta, diff < 0 ? -diff : diff);
+        }
+        if (delta > 2) ++differingPixels;
+    }
+    // Three proxy boxes project to dozens of world-scale pixels at the
+    // default editor camera. A handful would already prove "something drew",
+    // but 40+ rules out a stray frame-id or dithering difference.
+    EXPECT_GT(differingPixels, 40u)
+        << "bounds overlay must draw camera, light and collider proxies";
+
+    // Restore the historical default mask before teardown so the next test
+    // starts from the same overlay state as a fresh host.
+    (void)EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                              1 | 8 | 16, 0, nullptr, nullptr, nullptr, nullptr,
+                              &result);
+    EngineHost_Destroy(host);
 
     if (!std::getenv("VP3_KEEP_FIXTURE")) {
         std::error_code ec;
