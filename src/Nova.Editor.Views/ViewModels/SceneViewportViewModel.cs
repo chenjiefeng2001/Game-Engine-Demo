@@ -70,6 +70,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private float _rotationSnapDegrees = 15f;
     private float _scaleSnapStep = 0.1f;
     private bool _gridVisible = true;
+    private float _gridCellSize = 1f;
+    private float _gridOpacity = 0.5f;
     private SceneViewportGridPlane _gridPlane = SceneViewportGridPlane.XZ;
     // Origin + camera frustums + light icons are on by default so the editor
     // scene is readable without hunting through Show Flags first.
@@ -987,8 +989,40 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _gridVisible, value))
                 return;
-            _workspace.ViewportFrameSource?.SetGrid(
-                value, 1f, 0.5f, (int)_gridPlane);
+            PushGrid();
+        }
+    }
+
+    /// <summary>
+    /// Base world-space grid cell size. The native renderer doubles this as the
+    /// camera pulls back, so the value is a floor rather than the visible
+    /// spacing at every distance. Clamped to the same 0.01..1000 range the
+    /// bridge enforces instead of sending values it will silently reject.
+    /// </summary>
+    public double GridCellSize
+    {
+        get => _gridCellSize;
+        set
+        {
+            var cell = float.IsFinite((float)value) ? (float)value : 1f;
+            cell = Math.Clamp(cell, 0.01f, 1000f);
+            if (!Set(ref _gridCellSize, cell))
+                return;
+            PushGrid();
+        }
+    }
+
+    /// <summary>Grid line opacity in 0..1; the bridge clamps the same way.</summary>
+    public double GridOpacity
+    {
+        get => _gridOpacity;
+        set
+        {
+            var opacity = float.IsFinite((float)value) ? (float)value : 0.5f;
+            opacity = Math.Clamp(opacity, 0f, 1f);
+            if (!Set(ref _gridOpacity, opacity))
+                return;
+            PushGrid();
         }
     }
 
@@ -1000,12 +1034,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _gridPlane, value))
                 return;
             if (_gridVisible)
-            {
-                _workspace.ViewportFrameSource?.SetGrid(
-                    true, 1f, 0.5f, (int)value);
-            }
+                PushGrid();
         }
     }
+
+    private void PushGrid()
+        => _workspace.ViewportFrameSource?.SetGrid(
+            _gridVisible, _gridCellSize, _gridOpacity, (int)_gridPlane);
 
     public IReadOnlyList<SceneViewportGridPlane> GridPlanes { get; } =
     [
@@ -1561,7 +1596,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return;
 
         if (source.Capabilities.SupportsGrid)
-            source.SetGrid(_gridVisible, 1f, 0.5f, (int)_gridPlane);
+            source.SetGrid(
+                _gridVisible, _gridCellSize, _gridOpacity, (int)_gridPlane);
         if (source.Capabilities.SupportsOverlays)
             source.SetOverlays(_overlayMask);
         PushGizmoState();
