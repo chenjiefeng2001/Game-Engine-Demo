@@ -1275,6 +1275,18 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(new Vector3(0f, 0f, 0f),
             restored.MeasureVertexWorld!.Value,
             "the restored anchor keeps the angle vertex");
+        // The session-only mode starts at Distance after a restart, but the
+        // restored picks are an angle: the readout must follow the real
+        // geometry and must not invent a distance between the ray ends.
+        Assert.AreEqual(SceneViewportMeasureMode.Distance,
+            restored.MeasureMode);
+        Assert.AreEqual(90d, restored.MeasureAngle!.Value, 1e-4d);
+        Assert.IsTrue(restored.HasMeasureAngle);
+        Assert.AreNotEqual(string.Empty, restored.MeasureAngleText);
+        Assert.IsNull(restored.MeasureDistance);
+        Assert.IsNull(restored.MeasureDelta);
+        Assert.IsFalse(restored.HasMeasureDelta);
+        Assert.AreEqual(string.Empty, restored.MeasureDeltaText);
     }
 
     [TestMethod]

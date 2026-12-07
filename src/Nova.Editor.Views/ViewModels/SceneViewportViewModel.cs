@@ -2471,8 +2471,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             || _measureVertex.HasValue || _measureEnd.HasValue
             || CompletedMeasurements.Count > 0;
 
+    /// <summary>
+    /// Distance of the pending segment. A pending vertex marks an angle, so
+    /// the ray endpoints are never reported as a straight-line distance; this
+    /// also keeps a restored angle from showing a made-up distance when the
+    /// session-only mode defaults back to Distance.
+    /// </summary>
     public double? MeasureDistance
-        => _measureMode == SceneViewportMeasureMode.Distance
+        => _measureVertex is null
             && _measureStart is { } start && _measureEnd is { } end
             ? Vector3.Distance(start, end)
             : null;
@@ -2496,13 +2502,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 delta.X, delta.Y, delta.Z)
             : string.Empty;
 
-    /// <summary>Angle at the pending vertex, only when all three picks exist.</summary>
+    /// <summary>
+    /// Angle at the pending vertex, only when all three picks exist. The real
+    /// picks decide the segment type rather than the session-only mode, so a
+    /// restored angle still reads and draws as an angle even though the mode
+    /// starts at Distance after a restart.
+    /// </summary>
     public double? MeasureAngle
     {
         get
         {
-            if (_measureMode != SceneViewportMeasureMode.Angle
-                || _measureStart is not { } start
+            if (_measureStart is not { } start
                 || _measureVertex is not { } vertex
                 || _measureEnd is not { } end)
             {
