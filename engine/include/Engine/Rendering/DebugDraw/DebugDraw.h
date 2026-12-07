@@ -36,6 +36,11 @@ public:
 
     Status BeginFrame(const View& view, float32 deltaTimeSeconds);
 
+    /** 设置本帧线段宽度（物理像素）；后端按驱动范围夹取。 */
+    Status SetLineWidth(float32 width) {
+        return m_Collector.SetLineWidth(width);
+    }
+
     Status Line(const Vec3& from, const Vec3& to, const Vec4& color,
                 float32 durationSeconds = 0.0f, bool depthTest = true) {
         return m_Collector.Line(from, to, color, durationSeconds, depthTest);

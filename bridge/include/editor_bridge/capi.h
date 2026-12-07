@@ -596,7 +596,17 @@ typedef int32_t EngineHostStage;
 /// (no new struct/op): bit9 tangents/bitangents, bit10 UV seam edges. The data
 /// comes from authored mesh vertices (TANGENT/UV0), never synthesized from a
 /// fake buffer. Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 38)
+/// v1.38 -> v1.39: additive overlay line-width float on the same op-77 payload.
+/// When op-77 arg1 equals ENGINE_HOST_OVERLAY_ARG_STYLE_EXTENDED, floatArg[5]
+/// carries a 1..6 physical-pixel line width that the host clamps to the driver's
+/// aliased line-width range. A v1.37/v1.38 caller keeps passing arg1=0 and a
+/// five-element array, so the host never reads past the array it was handed.
+/// Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 39)
+
+/// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
+/// Passing any other arg1 keeps the v1.37 payload length (five floats).
+#define ENGINE_HOST_OVERLAY_ARG_STYLE_EXTENDED 1
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -810,6 +820,8 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// markers, bit9 tangents/bitangents, bit10 UV seams. Game View sends 0.
     /// v1.37 optional floatArg: [0]=opacity 0..1, [1..3]=RGB tint 0..1,
     /// [4]=marker scale 0.25..4. Null floatArg keeps the historical defaults.
+    /// v1.39: when arg1==ENGINE_HOST_OVERLAY_ARG_STYLE_EXTENDED, [5] is the
+    /// line width in 1..6 physical pixels (clamped to the driver range).
     /// Bits 9 and 10 are v1.38: callers must gate them on the ABI version
     /// because older hosts silently ignore unknown mask bits.
     ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS = 77,

@@ -244,13 +244,17 @@ public:
   // Geometry such as bounds and frusta is never scaled, so the overlay keeps
   // reporting real authored dimensions.
   void SetProductionOverlayStyle(float opacity, float tintR, float tintG,
-                                 float tintB, float markerScale);
+                                 float tintB, float markerScale,
+                                 float lineWidth = 1.0f);
   float ProductionOverlayOpacity() const { return m_ProductionOverlayOpacity; }
   float ProductionOverlayTintR() const { return m_ProductionOverlayTintR; }
   float ProductionOverlayTintG() const { return m_ProductionOverlayTintG; }
   float ProductionOverlayTintB() const { return m_ProductionOverlayTintB; }
   float ProductionOverlayMarkerScale() const {
     return m_ProductionOverlayMarkerScale;
+  }
+  float ProductionOverlayLineWidth() const {
+    return m_ProductionOverlayLineWidth;
   }
 
   // UI-EC EC-05 (ABI v1.26): render mode for the production 3D mesh pass only.
@@ -582,6 +586,7 @@ private:
   float m_ProductionOverlayTintG = 1.0f;
   float m_ProductionOverlayTintB = 1.0f;
   float m_ProductionOverlayMarkerScale = 1.0f;
+  float m_ProductionOverlayLineWidth = 1.0f;
   Vec4 StyleOverlayColor(const Vec4 &color) const;
   ViewMode m_ProductionViewMode = ViewMode::Normal;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);

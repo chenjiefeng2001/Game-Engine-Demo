@@ -104,6 +104,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.37 hosts accept the op-77 floatArg overlay style payload.</summary>
     private bool SupportsOverlayStyle => AbiVersion >= ((1 << 16) | 37);
 
+    /// <summary>v1.39 hosts read the extended floatArg[5] overlay line width.</summary>
+    private bool SupportsOverlayLineWidth => AbiVersion >= ((1 << 16) | 39);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1190,8 +1193,10 @@ public sealed class NativeViewportSession : IDisposable
 
     /// <summary>
     /// v1.37: one op-77 dispatch carries the mask plus the optional style
-    /// payload. Older hosts get the legacy mask-only call, so the UI never
-    /// pretends styling works on a host that cannot read the floats.
+    /// payload. v1.39 extends that same payload with the line width and marks
+    /// it through arg1, so a v1.37/v1.38 host keeps receiving exactly the five
+    /// floats it knows. Older hosts also get the legacy mask-only call, so the
+    /// UI never pretends styling works where the host cannot read it.
     /// </summary>
     public bool SetOverlays(int mask, ViewportOverlayStyle style)
     {
@@ -1200,22 +1205,42 @@ public sealed class NativeViewportSession : IDisposable
 
         var result = default(EditorBridgeApi.RuntimeResult);
         float[]? styleArg = null;
+        var styleArg1 = 0;
         if (SupportsOverlayStyle)
         {
             var normalized = ViewportOverlayStyle.Create(
-                style.Opacity, ResolveTintName(style), style.MarkerScale);
-            styleArg =
-            [
-                normalized.Opacity,
-                normalized.TintR,
-                normalized.TintG,
-                normalized.TintB,
-                normalized.MarkerScale,
-            ];
+                style.Opacity, ResolveTintName(style), style.MarkerScale,
+                style.LineWidth);
+            if (SupportsOverlayLineWidth)
+            {
+                styleArg =
+                [
+                    normalized.Opacity,
+                    normalized.TintR,
+                    normalized.TintG,
+                    normalized.TintB,
+                    normalized.MarkerScale,
+                    normalized.LineWidth,
+                ];
+                styleArg1 = EditorBridgeApi.OverlayArgStyleExtended;
+            }
+            else
+            {
+                // A v1.37/v1.38 host must never be handed a sixth float: it
+                // reads the same five-element payload it was compiled for.
+                styleArg =
+                [
+                    normalized.Opacity,
+                    normalized.TintR,
+                    normalized.TintG,
+                    normalized.TintB,
+                    normalized.MarkerScale,
+                ];
+            }
         }
 
         var code = EditorBridgeApi.EngineHost_Dispatch(
-            _host, EditorBridgeApi.OpSetViewportOverlays, mask, 0,
+            _host, EditorBridgeApi.OpSetViewportOverlays, mask, styleArg1,
             null, null, null, styleArg, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }

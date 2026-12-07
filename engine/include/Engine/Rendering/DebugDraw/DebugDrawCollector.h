@@ -52,6 +52,9 @@ public:
     Status Frustum(const Vec3* corners, const Vec4& color,
                    float32 durationSeconds = 0.0f, bool depthTest = true);
 
+    /** 当前帧所有线段的宽度（物理像素）；Renderer 会按驱动范围夹取。 */
+    Status SetLineWidth(float32 width);
+
     /** 结束帧：提交 depth-on / X-Ray 批次并调用 Renderer::Render。 */
     Status EndFrame();
 
@@ -81,6 +84,7 @@ private:
 
     View m_View;
     float32 m_DeltaTimeSeconds = 0.0f;
+    float32 m_LineWidth = 1.0f;
 
     std::vector<Command> m_Persistent;
     std::vector<Command> m_Current;

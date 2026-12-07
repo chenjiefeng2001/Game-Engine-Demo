@@ -79,6 +79,11 @@ public sealed record ViewportWorkspaceState
     public float? OverlayMarkerScale { get; init; }
 
     /// <summary>
+    /// v1.39 overlay line width in 1..6 physical pixels. Null keeps 1.
+    /// </summary>
+    public float? OverlayLineWidth { get; init; }
+
+    /// <summary>
     /// Render mode name from <c>SceneViewportRenderMode.Names</c>. Null keeps
     /// Shaded; unknown names are normalized away instead of being restored.
     /// </summary>

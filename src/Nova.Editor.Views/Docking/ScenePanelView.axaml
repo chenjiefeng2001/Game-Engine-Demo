@@ -412,7 +412,7 @@
                       <Flyout Placement="BottomEdgeAlignedRight"
                               Opened="OnViewOptionsFlyoutOpened">
                         <ScrollViewer MaxHeight="760">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -697,6 +697,14 @@
                                   Value="{Binding OverlayMarkerScale, Mode=TwoWay}"
                                   IsEnabled="{Binding SupportsOverlayStyle}"
                                   AutomationProperties.Name="{loc:Text viewport.overlay.marker-scale}" />
+                          <TextBlock Grid.Row="48"
+                                     Text="{loc:Text viewport.overlay.line-width}"
+                                     Classes="nova-muted" />
+                          <Slider Grid.Row="49" Minimum="1" Maximum="6"
+                                  TickFrequency="0.5"
+                                  Value="{Binding OverlayLineWidth, Mode=TwoWay}"
+                                  IsEnabled="{Binding SupportsOverlayLineWidth}"
+                                  AutomationProperties.Name="{loc:Text viewport.overlay.line-width}" />
                         </nova:NovaGrid>
                         </ScrollViewer>
                       </Flyout>

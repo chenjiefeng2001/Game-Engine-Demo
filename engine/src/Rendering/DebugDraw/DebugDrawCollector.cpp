@@ -127,7 +127,16 @@ Status Collector::BeginFrame(const View& view, float32 deltaTimeSeconds) {
     m_Stats.capacityVertices = kMaxVerticesPerFrame;
     m_View = view;
     m_DeltaTimeSeconds = deltaTimeSeconds;
+    m_LineWidth = 1.0f;
     m_InFrame = true;
+    return Status::Ok;
+}
+
+Status Collector::SetLineWidth(float32 width) {
+    const Status state = CheckCollectState();
+    if (state != Status::Ok) return state;
+    if (!IsFinite(width) || width <= 0.0f) return Status::InvalidArgument;
+    m_LineWidth = width;
     return Status::Ok;
 }
 
@@ -168,6 +177,7 @@ Status Collector::EndFrame() {
     geometry.depthVertexCount = static_cast<uint32>(depthVertices.size());
     geometry.xrayVertices = xrayVertices.empty() ? nullptr : xrayVertices.data();
     geometry.xrayVertexCount = static_cast<uint32>(xrayVertices.size());
+    geometry.lineWidth = m_LineWidth;
 
     const Status renderStatus = m_Renderer->Render(m_View, geometry);
     m_InFrame = false;

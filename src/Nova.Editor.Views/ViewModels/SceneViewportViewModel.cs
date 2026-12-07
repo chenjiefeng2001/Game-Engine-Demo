@@ -86,6 +86,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _overlayTint = ViewportOverlayStyle.DefaultTintName;
     private float _overlayMarkerScale =
         ViewportOverlayStyle.DefaultMarkerScale;
+    private float _overlayLineWidth = ViewportOverlayStyle.DefaultLineWidth;
     private float _fieldOfView = 60f;
     private bool _orthographic;
     private bool _autoPerspective;
@@ -1181,6 +1182,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// v1.39 overlay line width in physical pixels. Native clamps it to the
+    /// driver's aliased line-width range, so asking for a width the hardware
+    /// cannot draw never produces invalid GL state.
+    /// </summary>
+    public float OverlayLineWidth
+    {
+        get => _overlayLineWidth;
+        set
+        {
+            var clamped = Math.Clamp(
+                value,
+                ViewportOverlayStyle.MinLineWidth,
+                ViewportOverlayStyle.MaxLineWidth);
+            if (!Set(ref _overlayLineWidth, clamped))
+                return;
+            ApplyOverlayStyle();
+            PersistWorkspaceViewportState();
+        }
+    }
+
     public IReadOnlyList<OverlayTintOption> OverlayTints { get; } =
         ViewportOverlayStyle.Tints
             .Select(tint => new OverlayTintOption(
@@ -1226,6 +1248,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// <summary>v1.38 tangent and UV-seam mask bits.</summary>
     public bool SupportsMeshAttributeOverlays =>
         Capabilities.SupportsMeshAttributeOverlays;
+
+    /// <summary>v1.39 extended op-77 payload with an overlay line width.</summary>
+    public bool SupportsOverlayLineWidth =>
+        Capabilities.SupportsOverlayLineWidth;
 
     public bool ShowOriginOverlay
     {
@@ -2838,6 +2864,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ?? ViewportOverlayStyle.DefaultTintName;
             OverlayMarkerScale = state?.OverlayMarkerScale
                 ?? ViewportOverlayStyle.DefaultMarkerScale;
+            OverlayLineWidth = state?.OverlayLineWidth
+                ?? ViewportOverlayStyle.DefaultLineWidth;
             OverlayMask = state?.OverlayMask ?? DefaultOverlayMask;
             RenderMode = SceneViewportRenderMode.IsKnown(state?.RenderMode)
                 ? state!.RenderMode!
@@ -2937,6 +2965,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && string.Equals(left.OverlayTint, right.OverlayTint,
                 StringComparison.Ordinal)
             && left.OverlayMarkerScale == right.OverlayMarkerScale
+            && left.OverlayLineWidth == right.OverlayLineWidth
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
             && left.ShowNavigationHints == right.ShowNavigationHints
@@ -3018,6 +3047,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             _overlayMarkerScale == ViewportOverlayStyle.DefaultMarkerScale
                 ? (float?)null
                 : _overlayMarkerScale;
+        var overlayLineWidth =
+            _overlayLineWidth == ViewportOverlayStyle.DefaultLineWidth
+                ? (float?)null
+                : _overlayLineWidth;
         var renderMode = SceneViewportRenderMode.IsKnown(_renderMode)
             && _renderMode != "Shaded"
                 ? _renderMode
@@ -3043,7 +3076,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && gridOpacity is null && gridPlane is null
             && overlayMask is null && renderMode is null
             && overlayOpacity is null && overlayTint is null
-            && overlayMarkerScale is null
+            && overlayMarkerScale is null && overlayLineWidth is null
             && navigationHints is null
             && snapEnabled is null && snapMode is null && snapStep is null
             && rotationSnap is null && scaleSnap is null
@@ -3069,6 +3102,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             OverlayOpacity = overlayOpacity,
             OverlayTint = overlayTint,
             OverlayMarkerScale = overlayMarkerScale,
+            OverlayLineWidth = overlayLineWidth,
             RenderMode = renderMode,
             ShowNavigationHints = navigationHints,
             SnapEnabled = snapEnabled,
@@ -3298,7 +3332,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     private ViewportOverlayStyle BuildOverlayStyle()
         => ViewportOverlayStyle.Create(
-            _overlayOpacity, _overlayTint, _overlayMarkerScale);
+            _overlayOpacity, _overlayTint, _overlayMarkerScale,
+            Capabilities.SupportsOverlayLineWidth
+                ? _overlayLineWidth
+                : ViewportOverlayStyle.DefaultLineWidth);
 
     public readonly record struct OverlayTintOption(string Name, string Label);
 

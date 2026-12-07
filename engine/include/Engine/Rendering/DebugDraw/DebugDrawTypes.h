@@ -64,6 +64,10 @@ struct FrameGeometry {
     uint32        depthVertexCount = 0;
     const Vertex* xrayVertices = nullptr;
     uint32        xrayVertexCount = 0;
+    /// Requested line width in physical pixels. The backend clamps it to the
+    /// driver-reported aliased line width range, so a value the hardware
+    /// cannot widen never turns into an invalid GL state.
+    float32       lineWidth = 1.0f;
 };
 
 // ── 帧统计 ──

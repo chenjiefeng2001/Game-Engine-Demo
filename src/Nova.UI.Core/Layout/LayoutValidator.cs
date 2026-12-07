@@ -226,6 +226,18 @@ public static class LayoutValidator
                     ? null
                     : normalizedScale;
         }
+        float? overlayLineWidth = null;
+        if (candidate.OverlayLineWidth is { } lineWidth)
+        {
+            var normalizedWidth = FiniteFloat(
+                lineWidth, ViewportOverlayStyle.DefaultLineWidth,
+                ViewportOverlayStyle.MinLineWidth,
+                ViewportOverlayStyle.MaxLineWidth);
+            overlayLineWidth =
+                normalizedWidth == ViewportOverlayStyle.DefaultLineWidth
+                    ? null
+                    : normalizedWidth;
+        }
         var renderMode = SceneViewportRenderMode.IsKnown(candidate.RenderMode)
             && !string.Equals(candidate.RenderMode, "Shaded",
                 StringComparison.Ordinal)
@@ -346,6 +358,7 @@ public static class LayoutValidator
             OverlayOpacity = overlayOpacity,
             OverlayTint = overlayTint,
             OverlayMarkerScale = overlayMarkerScale,
+            OverlayLineWidth = overlayLineWidth,
             RenderMode = renderMode,
             ShowNavigationHints = showNavigationHints,
             SnapEnabled = snapEnabled,
