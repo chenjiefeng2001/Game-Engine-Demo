@@ -2927,6 +2927,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnResetCursorClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ResetCursor();
 
+    private void OnClearMeasureClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.ClearMeasure();
+
     private void OnSaveBookmarkClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SaveCameraBookmark();
 

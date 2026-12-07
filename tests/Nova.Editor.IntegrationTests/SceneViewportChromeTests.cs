@@ -229,6 +229,36 @@ public sealed class SceneViewportChromeTests
     }
 
     [TestMethod]
+    public void Clear_measure_drops_pending_and_completed_annotations()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+
+        Assert.IsFalse(scene.HasMeasureAnnotations);
+        scene.ToggleMeasure();
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.HasMeasureAnnotations,
+            "a pending first pick can be cleared");
+        scene.ClearMeasure();
+        Assert.IsFalse(scene.MeasureHasStart);
+        Assert.IsFalse(scene.HasMeasureAnnotations);
+
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.UnitX));
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count);
+        Assert.IsTrue(scene.HasMeasureAnnotations);
+
+        // Completed annotations can also be cleared after leaving ruler mode.
+        scene.ExitMeasure();
+        Assert.IsTrue(scene.MeasureVisible,
+            "completed annotations stay visible without ruler mode");
+        scene.ClearMeasure();
+        Assert.AreEqual(0, scene.CompletedMeasurements.Count);
+        Assert.IsFalse(scene.HasMeasureAnnotations);
+        Assert.IsFalse(scene.MeasureVisible);
+    }
+
+    [TestMethod]
     public void Telemetry_uses_an_em_dash_when_draw_calls_are_unavailable()
     {
         using var fixture = new Fixture();

@@ -1151,6 +1151,29 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Clearing_ruler_annotations_removes_them_from_the_layout()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.MeasureActive = true;
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(0f, 0f, 0f)));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(3f, 4f, 0f)));
+        Assert.AreEqual(1, fixture.Scene.CompletedMeasurements.Count);
+        Assert.IsNotNull(fixture.Workspace.Layout.Viewport?.Measurements);
+
+        fixture.Scene.ClearMeasure();
+
+        Assert.AreEqual(0, fixture.Scene.CompletedMeasurements.Count);
+        Assert.IsFalse(fixture.Scene.HasMeasureAnnotations);
+        Assert.IsNull(fixture.Workspace.Layout.Viewport?.Measurements,
+            "cleared annotations leave nothing behind in the layout");
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.AreEqual(0, restored.CompletedMeasurements.Count);
+        Assert.IsFalse(restored.MeasureVisible);
+        Assert.IsNull(restored.MeasureDistance);
+    }
+
+    [TestMethod]
     public void Turntable_orbit_is_default_and_trackball_tumbles_a_pitched_view()
     {
         using var fixture = new Fixture();

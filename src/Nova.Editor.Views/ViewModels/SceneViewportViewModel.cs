@@ -1139,10 +1139,20 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public IReadOnlyList<OverlayTintOption> OverlayTints { get; } =
         ViewportOverlayStyle.Tints
             .Select(tint => new OverlayTintOption(
-                tint.Name,
-                NovaStrings.Get(
-                    $"viewport.overlay.tint.{tint.Name.ToLowerInvariant()}")))
+                tint.Name, OverlayTintLabel(tint.Name)))
             .ToArray();
+
+    /// <summary>
+    /// Literal per-tint lookups so the catalog coverage test can see every key;
+    /// a composed key string would look dead and drift out of the catalog.
+    /// </summary>
+    private static string OverlayTintLabel(string name) => name switch
+    {
+        "Warm" => NovaStrings.Get("viewport.overlay.tint.warm"),
+        "Cool" => NovaStrings.Get("viewport.overlay.tint.cool"),
+        "Green" => NovaStrings.Get("viewport.overlay.tint.green"),
+        _ => NovaStrings.Get("viewport.overlay.tint.neutral"),
+    };
 
     public OverlayTintOption SelectedOverlayTint
     {
@@ -2382,6 +2392,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             : null;
 
     /// <summary>
+    /// True while a pending pick or at least one completed annotation exists,
+    /// so the clear action is only enabled when it would change something.
+    /// </summary>
+    public bool HasMeasureAnnotations
+        => _measureStart.HasValue || CompletedMeasurements.Count > 0;
+
+    /// <summary>
     /// Completed ruler segments. They persist in layout schema v8 and remain
     /// drawn independently of <see cref="MeasureActive"/>.
     /// </summary>
@@ -2446,6 +2463,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(MeasureDistance));
         Raise(nameof(MeasureVisible));
         Raise(nameof(CompletedMeasurements));
+        Raise(nameof(HasMeasureAnnotations));
     }
 
     // ── Camera bookmarks (persisted with layout schema v5) ─────────────
