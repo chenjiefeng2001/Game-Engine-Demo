@@ -961,20 +961,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SceneViewportSnapMode.Face,
     ];
 
-    public string SnapModeLabel => SnapMode switch
-    {
-        SceneViewportSnapMode.Incremental =>
-            NovaStrings.Get("viewport.snap.mode.incremental"),
-        SceneViewportSnapMode.Surface =>
-            NovaStrings.Get("viewport.snap.mode.surface"),
-        SceneViewportSnapMode.Vertex =>
-            NovaStrings.Get("viewport.snap.mode.vertex"),
-        SceneViewportSnapMode.Edge =>
-            NovaStrings.Get("viewport.snap.mode.edge"),
-        SceneViewportSnapMode.Face =>
-            NovaStrings.Get("viewport.snap.mode.face"),
-        _ => NovaStrings.Get("viewport.snap.mode.absolute"),
-    };
+    public string SnapModeLabel => SnapModeDisplayName(SnapMode);
+
+    /// <summary>
+    /// Localized display name for a snap mode. Shared by the toolbar label and
+    /// the snap-mode dropdown so the list does not fall back to raw enum names.
+    /// </summary>
+    public static string SnapModeDisplayName(SceneViewportSnapMode mode)
+        => mode switch
+        {
+            SceneViewportSnapMode.Incremental =>
+                NovaStrings.Get("viewport.snap.mode.incremental"),
+            SceneViewportSnapMode.Surface =>
+                NovaStrings.Get("viewport.snap.mode.surface"),
+            SceneViewportSnapMode.Vertex =>
+                NovaStrings.Get("viewport.snap.mode.vertex"),
+            SceneViewportSnapMode.Edge =>
+                NovaStrings.Get("viewport.snap.mode.edge"),
+            SceneViewportSnapMode.Face =>
+                NovaStrings.Get("viewport.snap.mode.face"),
+            _ => NovaStrings.Get("viewport.snap.mode.absolute"),
+        };
 
     public float RotationSnapDegrees
     {

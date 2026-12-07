@@ -1,5 +1,6 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Viewport;
+using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI;
 using Nova.UI.Core.Layout;
@@ -515,6 +516,35 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(90f, fixture.Scene.RotationSnapDegrees, 1e-4f);
         fixture.Scene.ScaleSnapStep = -1f;
         Assert.AreEqual(0.01f, fixture.Scene.ScaleSnapStep, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Snap_mode_display_names_are_localized_for_every_mode()
+    {
+        var expected = new Dictionary<SceneViewportSnapMode, string>
+        {
+            [SceneViewportSnapMode.Absolute] = "Absolute",
+            [SceneViewportSnapMode.Incremental] = "Incremental",
+            [SceneViewportSnapMode.Surface] = "Surface",
+            [SceneViewportSnapMode.Vertex] = "Vertex",
+            [SceneViewportSnapMode.Edge] = "Edge",
+            [SceneViewportSnapMode.Face] = "Face center",
+        };
+
+        foreach (var pair in expected)
+        {
+            Assert.AreEqual(pair.Value,
+                SceneViewportViewModel.SnapModeDisplayName(pair.Key));
+            Assert.AreEqual(pair.Value,
+                SnapModeLabelConverter.Instance.Convert(
+                    pair.Key, typeof(string), null,
+                    System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        Assert.IsNull(SnapModeLabelConverter.Instance.Convert(
+            null, typeof(string), null,
+            System.Globalization.CultureInfo.InvariantCulture),
+            "non-enum items fall back to no text");
     }
 
     [TestMethod]

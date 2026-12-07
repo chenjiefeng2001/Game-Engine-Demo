@@ -6,6 +6,7 @@
              xmlns:icons="using:Nova.UI.Avalonia.Icons"
              xmlns:view="using:Nova.UI.Avalonia.Viewport"
              xmlns:vm="using:Nova.Editor.Views.ViewModels"
+             xmlns:conv="using:Nova.Editor.Views.Docking"
              x:Class="Nova.Editor.Views.Docking.ScenePanelView"
              x:CompileBindings="True"
              x:DataType="vm:SceneViewportViewModel">
@@ -63,6 +64,10 @@
       <Setter Property="Foreground" Value="{DynamicResource Nova.Brush.color.fg.muted}" />
     </Style>
   </UserControl.Styles>
+
+  <UserControl.Resources>
+    <conv:SnapModeLabelConverter x:Key="SnapModeLabel" />
+  </UserControl.Resources>
 
   <Border Classes="nova-panel" Padding="0" ClipToBounds="True">
     <!--
@@ -345,7 +350,13 @@
                         <ComboBox Grid.Row="4"
                                   ItemsSource="{Binding SnapModes}"
                                   SelectedItem="{Binding SnapMode, Mode=TwoWay}"
-                                  AutomationProperties.Name="{loc:Text viewport.snap.mode}" />
+                                  AutomationProperties.Name="{loc:Text viewport.snap.mode}">
+                          <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                              <TextBlock Text="{Binding Converter={StaticResource SnapModeLabel}}" />
+                            </DataTemplate>
+                          </ComboBox.ItemTemplate>
+                        </ComboBox>
                         <TextBlock Grid.Row="5" Text="{loc:Text viewport.snap.rotation}" Classes="nova-muted" />
                         <Slider Grid.Row="6" Minimum="1" Maximum="90" TickFrequency="5"
                                 Value="{Binding RotationSnapDegrees}" />
