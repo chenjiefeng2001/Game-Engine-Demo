@@ -111,6 +111,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly List<(SceneNode Node, TransformSnapshot Start)> _gizmoTargets = [];
     private readonly float[] _viewProjection = new float[16];
     private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureLines = [];
+    private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureSecondLines = [];
     private readonly List<Border> _completedMeasureLabels = [];
     private Avalonia.Media.IBrush? _completedMeasureBrush;
     private Avalonia.Media.IBrush? _measureLabelBackgroundBrush;
@@ -281,10 +282,14 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
         if (e.PropertyName is nameof(SceneViewportViewModel.MeasureActive)
             or nameof(SceneViewportViewModel.MeasureVisible)
+            or nameof(SceneViewportViewModel.MeasureMode)
             or nameof(SceneViewportViewModel.MeasureStartWorld)
+            or nameof(SceneViewportViewModel.MeasureVertexWorld)
             or nameof(SceneViewportViewModel.MeasureEndWorld)
             or nameof(SceneViewportViewModel.MeasureDistance)
+            or nameof(SceneViewportViewModel.MeasureAngle)
             or nameof(SceneViewportViewModel.MeasureHasStart)
+            or nameof(SceneViewportViewModel.MeasureHasVertex)
             or nameof(SceneViewportViewModel.MeasureHasEnd))
         {
             UpdateMeasureOverlay();
@@ -2076,6 +2081,19 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         Canvas.SetTop(MeasureStartMarker, startY - 3d);
         MeasureStartMarker.IsVisible = true;
 
+        if (_viewModel.MeasureVertexWorld is not null)
+        {
+            // A pending vertex means the live gesture is an angle, including a
+            // restored annotation whose session-only mode defaulted to
+            // distance. The real picked vertex decides the geometry.
+            UpdateLiveAngle(startX, startY, paneX, paneY,
+                (float)paneWidth, (float)paneHeight);
+            return;
+        }
+
+        MeasureVertexMarker.IsVisible = false;
+        MeasureSecondLineSegment.IsVisible = false;
+
         if (_viewModel.MeasureEndWorld is not { } end ||
             _viewModel.MeasureDistance is not { } distance ||
             !TransformGizmoMath.TryProjectWorld(_viewProjection, end,
@@ -2104,10 +2122,72 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         MeasureLabel.IsVisible = true;
     }
 
+    /// <summary>
+    /// Live angle preview: the first leg is drawn as soon as the vertex exists,
+    /// the second and the degree label only after the third pick. Degenerate
+    /// rays hide the label instead of showing a made-up angle.
+    /// </summary>
+    private void UpdateLiveAngle(double startX, double startY,
+        double paneX, double paneY, float paneWidth, float paneHeight)
+    {
+        var vertex = _viewModel!.MeasureVertexWorld;
+        if (vertex is not { } vertexWorld ||
+            !TransformGizmoMath.TryProjectWorld(_viewProjection, vertexWorld,
+                paneWidth, paneHeight, out var vertexLocal))
+        {
+            MeasureVertexMarker.IsVisible = false;
+            MeasureEndMarker.IsVisible = false;
+            MeasureLineSegment.IsVisible = false;
+            MeasureSecondLineSegment.IsVisible = false;
+            MeasureLabel.IsVisible = false;
+            return;
+        }
+
+        var vertexX = vertexLocal.X + paneX;
+        var vertexY = vertexLocal.Y + paneY;
+        Canvas.SetLeft(MeasureVertexMarker, vertexX - 3d);
+        Canvas.SetTop(MeasureVertexMarker, vertexY - 3d);
+        MeasureVertexMarker.IsVisible = true;
+
+        MeasureLineSegment.StartPoint = new Point(startX, startY);
+        MeasureLineSegment.EndPoint = new Point(vertexX, vertexY);
+        MeasureLineSegment.IsVisible = true;
+
+        var end = _viewModel.MeasureEndWorld;
+        if (end is not { } endWorld
+            || _viewModel.MeasureAngle is not { } angle
+            || !TransformGizmoMath.TryProjectWorld(_viewProjection, endWorld,
+                paneWidth, paneHeight, out var endLocal))
+        {
+            MeasureEndMarker.IsVisible = false;
+            MeasureSecondLineSegment.IsVisible = false;
+            MeasureLabel.IsVisible = false;
+            return;
+        }
+
+        var endX = endLocal.X + paneX;
+        var endY = endLocal.Y + paneY;
+        Canvas.SetLeft(MeasureEndMarker, endX - 3d);
+        Canvas.SetTop(MeasureEndMarker, endY - 3d);
+        MeasureEndMarker.IsVisible = true;
+
+        MeasureSecondLineSegment.StartPoint = new Point(vertexX, vertexY);
+        MeasureSecondLineSegment.EndPoint = new Point(endX, endY);
+        MeasureSecondLineSegment.IsVisible = true;
+
+        MeasureLabelText.Text = NovaStrings.Format(
+            "viewport.measure.angle.value", angle);
+        Canvas.SetLeft(MeasureLabel, vertexX + 12d);
+        Canvas.SetTop(MeasureLabel, vertexY + 12d);
+        MeasureLabel.IsVisible = true;
+    }
+
     private void HideMeasureOverlay()
     {
         HideLiveMeasureOverlay();
         foreach (var line in _completedMeasureLines)
+            line.IsVisible = false;
+        foreach (var line in _completedMeasureSecondLines)
             line.IsVisible = false;
         foreach (var label in _completedMeasureLabels)
             label.IsVisible = false;
@@ -2116,8 +2196,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void HideLiveMeasureOverlay()
     {
         MeasureStartMarker.IsVisible = false;
+        MeasureVertexMarker.IsVisible = false;
         MeasureEndMarker.IsVisible = false;
         MeasureLineSegment.IsVisible = false;
+        MeasureSecondLineSegment.IsVisible = false;
         MeasureLabel.IsVisible = false;
     }
 
@@ -2139,15 +2221,25 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         for (var i = 0; i < _completedMeasureLines.Count; i++)
         {
             var line = _completedMeasureLines[i];
+            var secondLine = _completedMeasureSecondLines[i];
             var label = _completedMeasureLabels[i];
             if (i >= visibleCount || i >= segments.Count)
             {
                 line.IsVisible = false;
+                secondLine.IsVisible = false;
                 label.IsVisible = false;
                 continue;
             }
 
             var segment = segments[i];
+            if (segment.IsAngle)
+            {
+                DrawAngleAnnotation(segment, line, secondLine, label,
+                    paneX, paneY, paneWidth, paneHeight);
+                continue;
+            }
+
+            secondLine.IsVisible = false;
             if (!TransformGizmoMath.TryProjectWorld(_viewProjection,
                     segment.Start.ToVector(), paneWidth, paneHeight,
                     out var startLocal)
@@ -2179,6 +2271,60 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
     }
 
+    /// <summary>
+    /// Draws both legs of a completed angle and the degree label at the vertex.
+    /// The label is suppressed if either ray is degenerate, never guessed.
+    /// </summary>
+    private void DrawAngleAnnotation(ViewportMeasureSegment segment,
+        Avalonia.Controls.Shapes.Line firstLine,
+        Avalonia.Controls.Shapes.Line secondLine, Border label,
+        double paneX, double paneY, float paneWidth, float paneHeight)
+    {
+        if (segment.Vertex is not { } vertex
+            || !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                segment.Start.ToVector(), paneWidth, paneHeight,
+                out var startLocal)
+            || !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                vertex.ToVector(), paneWidth, paneHeight,
+                out var vertexLocal)
+            || !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                segment.End.ToVector(), paneWidth, paneHeight,
+                out var endLocal))
+        {
+            firstLine.IsVisible = false;
+            secondLine.IsVisible = false;
+            label.IsVisible = false;
+            return;
+        }
+
+        var startX = startLocal.X + paneX;
+        var startY = startLocal.Y + paneY;
+        var vertexX = vertexLocal.X + paneX;
+        var vertexY = vertexLocal.Y + paneY;
+        var endX = endLocal.X + paneX;
+        var endY = endLocal.Y + paneY;
+
+        firstLine.StartPoint = new Point(startX, startY);
+        firstLine.EndPoint = new Point(vertexX, vertexY);
+        firstLine.IsVisible = true;
+        secondLine.StartPoint = new Point(vertexX, vertexY);
+        secondLine.EndPoint = new Point(endX, endY);
+        secondLine.IsVisible = true;
+
+        if (label.Child is not TextBlock text || segment.AngleDegrees <= 0d)
+        {
+            // A degenerate ray pair has no meaningful angle; hide the label
+            // rather than reusing stale text from a previous annotation.
+            label.IsVisible = false;
+            return;
+        }
+        text.Text = NovaStrings.Format(
+            "viewport.measure.angle.value", segment.AngleDegrees);
+        Canvas.SetLeft(label, vertexX + 12d);
+        Canvas.SetTop(label, vertexY + 12d);
+        label.IsVisible = true;
+    }
+
     private void EnsureCompletedMeasureAnnotationCount(int count)
     {
         if (count <= 0)
@@ -2198,6 +2344,16 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             };
             CompletedMeasureCanvas.Children.Add(line);
             _completedMeasureLines.Add(line);
+
+            var secondLine = new Avalonia.Controls.Shapes.Line
+            {
+                Stroke = lineBrush,
+                StrokeThickness = 1,
+                IsHitTestVisible = false,
+                IsVisible = false,
+            };
+            CompletedMeasureCanvas.Children.Add(secondLine);
+            _completedMeasureSecondLines.Add(secondLine);
 
             var label = new Border
             {

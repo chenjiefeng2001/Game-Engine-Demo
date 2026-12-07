@@ -150,6 +150,66 @@ public sealed class LayoutSerializerTests
     }
 
     [TestMethod]
+    public void Angle_measurement_vertex_round_trips_through_json()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                Measurements =
+                [
+                    new ViewportMeasureSegment(
+                        new ViewportMeasurePoint(1f, 0f, 0f),
+                        new ViewportMeasurePoint(0f, 0f, 1f),
+                        new ViewportMeasurePoint(0f, 0f, 0f)),
+                ],
+                MeasureStart = new ViewportMeasurePoint(1f, 0f, 0f),
+                MeasureEnd = new ViewportMeasurePoint(0f, 0f, 1f),
+            },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        var viewport = parsed.Layout.Viewport;
+        Assert.IsNotNull(viewport?.Measurements);
+        Assert.AreEqual(1, viewport!.Measurements!.Count);
+        var segment = viewport.Measurements[0];
+        Assert.IsTrue(segment.IsAngle);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(0f, 0f, 0f), segment.Vertex);
+        Assert.AreEqual(90d, segment.AngleDegrees, 1e-4d);
+    }
+
+    [TestMethod]
+    public void Corrupt_angle_vertex_drops_the_annotation_instead_of_becoming_a_distance()
+    {
+        var normalized = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                Measurements =
+                [
+                    new ViewportMeasureSegment(
+                        new ViewportMeasurePoint(1f, 0f, 0f),
+                        new ViewportMeasurePoint(0f, 0f, 1f),
+                        new ViewportMeasurePoint(float.NaN, 0f, 0f)),
+                    new ViewportMeasureSegment(
+                        new ViewportMeasurePoint(1f, 0f, 0f),
+                        new ViewportMeasurePoint(0f, 0f, 1f)),
+                ],
+            },
+        });
+
+        var viewport = normalized.Viewport;
+        Assert.IsNotNull(viewport?.Measurements);
+        Assert.AreEqual(1, viewport!.Measurements!.Count,
+            "only the well-formed distance segment survives");
+        Assert.IsFalse(viewport.Measurements[0].IsAngle);
+    }
+
+    [TestMethod]
     public void Schema_v7_ruler_pair_migrates_into_the_measurement_list()
     {
         var layout = WorkspaceLayout.Default with

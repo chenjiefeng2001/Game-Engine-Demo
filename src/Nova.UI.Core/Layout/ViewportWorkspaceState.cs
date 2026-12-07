@@ -151,10 +151,39 @@ public readonly record struct ViewportMeasurePoint(float X, float Y, float Z)
     public Vector3 ToVector() => new(X, Y, Z);
 }
 
-/// <summary>A completed ruler segment between two world-space surface points.</summary>
+/// <summary>
+/// A completed ruler annotation. A distance segment uses
+/// <see cref="Start"/>..<see cref="End"/>. An angle segment additionally stores
+/// the <see cref="Vertex"/> shared by both rays.
+/// </summary>
 public sealed record ViewportMeasureSegment(
     ViewportMeasurePoint Start,
-    ViewportMeasurePoint End)
+    ViewportMeasurePoint End,
+    ViewportMeasurePoint? Vertex = null)
 {
-    public double Length => Vector3.Distance(Start.ToVector(), End.ToVector());
+    public double Length => Vector3.Distance(Start.ToVector(),
+        End.ToVector());
+
+    public bool IsAngle => Vertex is not null;
+
+    /// <summary>
+    /// Angle at the vertex between the two rays, in degrees. Returns zero for
+    /// degenerate rays instead of inventing a direction.
+    /// </summary>
+    public double AngleDegrees
+    {
+        get
+        {
+            if (Vertex is not { } vertex)
+                return 0d;
+            var toStart = Start.ToVector() - vertex.ToVector();
+            var toEnd = End.ToVector() - vertex.ToVector();
+            var lengths = toStart.Length() * toEnd.Length();
+            if (!float.IsFinite(lengths) || lengths <= 0f)
+                return 0d;
+            var cosine = Vector3.Dot(toStart, toEnd) / lengths;
+            cosine = Math.Clamp(cosine, -1f, 1f);
+            return Math.Acos(cosine) * (180d / Math.PI);
+        }
+    }
 }

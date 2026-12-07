@@ -126,7 +126,15 @@
                   Stroke="{DynamicResource Nova.Brush.color.accent}"
                   StrokeThickness="1"
                   IsVisible="False" />
+            <Line x:Name="MeasureSecondLineSegment"
+                  Stroke="{DynamicResource Nova.Brush.color.accent}"
+                  StrokeThickness="1"
+                  IsVisible="False" />
             <Ellipse x:Name="MeasureStartMarker"
+                     Width="6" Height="6"
+                     Fill="{DynamicResource Nova.Brush.color.accent}"
+                     IsVisible="False" />
+            <Ellipse x:Name="MeasureVertexMarker"
                      Width="6" Height="6"
                      Fill="{DynamicResource Nova.Brush.color.accent}"
                      IsVisible="False" />
@@ -553,7 +561,18 @@
                             <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
-                                      ToolTip.Tip="{loc:Text viewport.measure.hint}" />
+                                      ToolTip.Tip="{Binding MeasureHint}" />
+                            <TextBlock Text="{loc:Text viewport.measure.mode}"
+                                       Classes="nova-muted" />
+                            <ComboBox ItemsSource="{Binding MeasureModes}"
+                                      SelectedItem="{Binding MeasureMode, Mode=TwoWay}"
+                                      AutomationProperties.Name="{loc:Text viewport.measure.mode}">
+                              <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                  <TextBlock Text="{Binding Converter={StaticResource ViewportEnumLabel}}" />
+                                </DataTemplate>
+                              </ComboBox.ItemTemplate>
+                            </ComboBox>
                             <nova:NovaGrid ColumnDefinitions="*,*"
                                            ColumnSpacing="4">
                               <Button Grid.Column="0"
@@ -578,6 +597,9 @@
                             <TextBlock Text="{Binding MeasureDeltaText}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasMeasureDelta}" />
+                            <TextBlock Text="{Binding MeasureAngleText}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasMeasureAngle}" />
                             <CheckBox
                                       Content="{loc:Text viewport.hints.toggle}"
                                       IsChecked="{Binding ShowNavigationHints, Mode=TwoWay}" />

@@ -422,8 +422,13 @@ public static class TextCatalogFactory
         yield return New("viewport.tool.scale.tip", "Scale (R)");
         yield return New("viewport.measure.toggle", "Measure (M)");
         yield return New("viewport.measure.hint", "Click two surface points to measure");
+        yield return New("viewport.measure.hint.angle", "Click three surface points to measure an angle");
+        yield return New("viewport.measure.mode", "Measure mode");
+        yield return New("viewport.measure.mode.distance", "Distance");
+        yield return New("viewport.measure.mode.angle", "Angle");
         yield return New("viewport.measure.length", "{0:0.###}");
         yield return New("viewport.measure.delta", "X {0:0.###}  Y {1:0.###}  Z {2:0.###}");
+        yield return New("viewport.measure.angle.value", "{0:0.##}\u00B0");
         yield return New("viewport.measure.no-hit", "Measurement needs a surface hit");
         yield return New("viewport.measure.clear", "Clear annotations");
         yield return New("viewport.measure.remove-last", "Remove last");

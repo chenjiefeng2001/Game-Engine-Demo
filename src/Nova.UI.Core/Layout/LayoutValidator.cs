@@ -411,8 +411,14 @@ public static class LayoutValidator
             var end = NormalizeMeasurePoint(segment.End);
             if (start is not { } normalizedStart || end is not { } normalizedEnd)
                 continue;
+            var vertex = NormalizeMeasurePoint(segment.Vertex);
+            // A segment that declared a vertex but lost it to normalization is
+            // an angle with a corrupt ray; drop it instead of silently
+            // degrading to a distance between the two ray ends.
+            if (segment.Vertex is not null && vertex is null)
+                continue;
             result.Add(new ViewportMeasureSegment(
-                normalizedStart, normalizedEnd));
+                normalizedStart, normalizedEnd, vertex));
         }
         if (result.Count > MaxViewportMeasurements)
         {

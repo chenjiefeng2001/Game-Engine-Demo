@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Nova.Editor.Services;
 using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
+using Nova.UI.Core.Layout;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Viewport;
 using System.Numerics;
@@ -214,6 +215,110 @@ public sealed class SceneViewportChromeTests
         Assert.IsFalse(scene.MeasureActive);
         Assert.IsFalse(scene.MeasureHasStart);
         Assert.IsFalse(scene.MeasureHasEnd);
+    }
+
+    [TestMethod]
+    public void Angle_measure_uses_three_picks_and_reports_degrees()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+        scene.MeasureMode = SceneViewportMeasureMode.Angle;
+
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(1f, 0f, 0f)));
+        Assert.IsTrue(scene.MeasureHasStart);
+        Assert.IsFalse(scene.MeasureHasVertex);
+        Assert.IsNull(scene.MeasureAngle);
+        Assert.IsNull(scene.MeasureDistance,
+            "angle mode never reports a distance between the ray ends");
+
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.MeasureHasVertex);
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(0f, 0f, 1f)));
+        Assert.IsTrue(scene.MeasureHasEnd);
+
+        Assert.AreEqual(90d, scene.MeasureAngle!.Value, 1e-4d);
+        Assert.IsTrue(scene.HasMeasureAngle);
+        Assert.AreNotEqual(string.Empty, scene.MeasureAngleText);
+        Assert.IsNull(scene.MeasureDistance);
+        Assert.IsFalse(scene.HasMeasureDelta);
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count);
+
+        var segment = scene.CompletedMeasurements[0];
+        Assert.IsTrue(segment.IsAngle);
+        Assert.AreEqual(90d, segment.AngleDegrees, 1e-4d);
+        Assert.AreEqual(new Vector3(0f, 0f, 0f), segment.Vertex!.Value.ToVector());
+    }
+
+    [TestMethod]
+    public void Angle_measure_remove_last_walks_back_the_third_pick_then_the_vertex()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+        scene.MeasureMode = SceneViewportMeasureMode.Angle;
+
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(1f, 0f, 0f)));
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.RemoveLastMeasure());
+        Assert.IsTrue(scene.MeasureHasStart);
+        Assert.IsFalse(scene.MeasureHasVertex,
+            "remove drops the vertex before the first pick");
+        Assert.IsTrue(scene.RemoveLastMeasure());
+        Assert.IsFalse(scene.MeasureHasStart);
+        Assert.IsFalse(scene.HasMeasureAnnotations);
+    }
+
+    [TestMethod]
+    public void Switching_measure_mode_drops_pending_picks_but_keeps_completed_annotations()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.UnitX));
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count);
+
+        Assert.IsTrue(scene.AddMeasurePoint(new Vector3(1f, 1f, 0f)));
+        scene.MeasureMode = SceneViewportMeasureMode.Angle;
+        Assert.IsFalse(scene.MeasureHasStart,
+            "switching gesture drops the half-picked point");
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count,
+            "completed distance annotations survive the mode switch");
+        Assert.IsFalse(scene.CompletedMeasurements[0].IsAngle);
+    }
+
+    [TestMethod]
+    public void Degenerate_angle_reports_zero_degrees_instead_of_faking_a_direction()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+        scene.MeasureMode = SceneViewportMeasureMode.Angle;
+
+        var segment = new ViewportMeasureSegment(
+            ViewportMeasurePoint.FromVector(Vector3.Zero),
+            ViewportMeasurePoint.FromVector(Vector3.Zero),
+            ViewportMeasurePoint.FromVector(Vector3.Zero));
+        Assert.AreEqual(0d, segment.AngleDegrees);
+        Assert.IsTrue(segment.IsAngle);
+
+        // The pending readout follows the same rule: zero-length rays have no
+        // angle and the property stays null.
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(scene.AddMeasurePoint(Vector3.UnitX));
+        Assert.IsNull(scene.MeasureAngle);
+        Assert.IsFalse(scene.HasMeasureAngle);
+    }
+
+    [TestMethod]
+    public void Measure_mode_label_is_localized_without_exposing_the_enum_name()
+    {
+        Assert.AreEqual("Distance", SceneViewportViewModel.MeasureModeDisplayName(
+            SceneViewportMeasureMode.Distance));
+        Assert.AreEqual("Angle", SceneViewportViewModel.MeasureModeDisplayName(
+            SceneViewportMeasureMode.Angle));
     }
 
     [TestMethod]
