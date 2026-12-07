@@ -1429,6 +1429,43 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Tag_filter_keeps_children_of_a_tagged_collection_root_visible()
+    {
+        using var fixture = new Fixture();
+        var document = fixture.Workspace.Document;
+        var arena = document.Find(new UiId("entity.arena"))!;
+        arena.SetProperty("entity.tag", "Environment");
+
+        // A child keeps its own default tag. Tagging the parent collection
+        // must still show the whole subtree instead of flattening it away.
+        var child = Nova.Editor.Services.Model.SceneNodeSchema.CreateNode(
+            new UiId("entity.arena.child"), "Arena Child", "Entity");
+        child.SetProperty("sprite.asset", "sprites/arena-child.png");
+        document.AddNode(arena, child);
+
+        var enemyChild = Nova.Editor.Services.Model.SceneNodeSchema.CreateNode(
+            new UiId("entity.enemy.child"), "Enemy Child", "Entity");
+        enemyChild.SetProperty("sprite.asset", "sprites/enemy-child.png");
+        document.AddNode(document.Find(new UiId("entity.enemy"))!, enemyChild);
+        document.MarkChanged();
+
+        fixture.Scene.RefreshTagFilterOptions();
+        fixture.Scene.TagFilter = "Environment";
+
+        var visible = SpriteVisibility(fixture.Source);
+        Assert.IsTrue(visible["Arena"], "the tagged root stays visible");
+        Assert.IsTrue(visible["Arena Child"],
+            "a descendant of the tagged root stays visible even with a different tag");
+        Assert.IsFalse(visible["Enemy Child"],
+            "children of other roots remain filtered out");
+
+        fixture.Scene.TagFilter = null;
+        visible = SpriteVisibility(fixture.Source);
+        Assert.IsTrue(visible["Arena Child"]);
+        Assert.IsTrue(visible["Enemy Child"]);
+    }
+
+    [TestMethod]
     public void Tag_filter_options_clear_when_the_last_entity_loses_the_tag()
     {
         using var fixture = new Fixture();
