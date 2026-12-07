@@ -2369,16 +2369,24 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool MeasureHasEnd => _measureEnd.HasValue;
 
     /// <summary>
-    /// Ruler mode shows the in-progress points; a completed persisted segment
-    /// stays visible after leaving ruler mode so a restart does not hide it.
+    /// Ruler mode shows the in-progress points; completed segments stay visible
+    /// after leaving ruler mode and across a restart.
     /// </summary>
     public bool MeasureVisible
-        => _measureActive || (_measureStart.HasValue && _measureEnd.HasValue);
+        => _measureActive || _measureStart.HasValue
+            || CompletedMeasurements.Count > 0;
 
     public double? MeasureDistance
         => _measureStart is { } start && _measureEnd is { } end
             ? Vector3.Distance(start, end)
             : null;
+
+    /// <summary>
+    /// Completed ruler segments. They persist in layout schema v8 and remain
+    /// drawn independently of <see cref="MeasureActive"/>.
+    /// </summary>
+    public ObservableCollection<ViewportMeasureSegment> CompletedMeasurements
+    { get; } = [];
 
     public void ToggleMeasure() => MeasureActive = !MeasureActive;
 
@@ -2394,9 +2402,15 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (_measureStart is null)
             _measureStart = world;
         else if (_measureEnd is null)
+        {
             _measureEnd = world;
+            CompletedMeasurements.Add(new ViewportMeasureSegment(
+                ViewportMeasurePoint.FromVector(_measureStart.Value),
+                ViewportMeasurePoint.FromVector(world)));
+        }
         else
         {
+            // Keep the completed annotation and start the next ruler segment.
             _measureStart = world;
             _measureEnd = null;
         }
@@ -2405,12 +2419,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>Removes every completed annotation and the pending segment.</summary>
     public void ClearMeasure()
     {
-        if (_measureStart is null && _measureEnd is null)
+        if (_measureStart is null && _measureEnd is null
+            && CompletedMeasurements.Count == 0)
+        {
             return;
+        }
         _measureStart = null;
         _measureEnd = null;
+        CompletedMeasurements.Clear();
         RaiseMeasureChanged();
         PersistWorkspaceViewportState();
     }
@@ -2426,6 +2445,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(MeasureHasEnd));
         Raise(nameof(MeasureDistance));
         Raise(nameof(MeasureVisible));
+        Raise(nameof(CompletedMeasurements));
     }
 
     // ── Camera bookmarks (persisted with layout schema v5) ─────────────
@@ -2520,8 +2540,33 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ? null
                 : CameraBookmarks[^1];
 
-            _measureStart = state?.MeasureStart?.ToVector();
-            _measureEnd = state?.MeasureEnd?.ToVector();
+            CompletedMeasurements.Clear();
+            var measurements = state?.Measurements;
+            if (measurements is { Count: > 0 })
+            {
+                foreach (var segment in measurements)
+                {
+                    if (segment is not null)
+                        CompletedMeasurements.Add(segment);
+                }
+            }
+            else if (state?.MeasureStart is { } legacyStart
+                && state?.MeasureEnd is { } legacyEnd)
+            {
+                CompletedMeasurements.Add(
+                    new ViewportMeasureSegment(legacyStart, legacyEnd));
+            }
+            if (CompletedMeasurements.Count > 0)
+            {
+                var last = CompletedMeasurements[^1];
+                _measureStart = last.Start.ToVector();
+                _measureEnd = last.End.ToVector();
+            }
+            else
+            {
+                _measureStart = null;
+                _measureEnd = null;
+            }
             Set(ref _turntableOrbit, state?.TurntableOrbit ?? true);
 
             // Restore the display preferences too. Null fields mean "keep the
@@ -2607,6 +2652,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             }
         }
 
+        var leftMeasurements = EffectiveMeasurements(left);
+        var rightMeasurements = EffectiveMeasurements(right);
+        if (leftMeasurements.Count != rightMeasurements.Count)
+            return false;
+        for (var i = 0; i < leftMeasurements.Count; i++)
+        {
+            if (leftMeasurements[i] != rightMeasurements[i])
+                return false;
+        }
+
         return left.MeasureStart == right.MeasureStart
             && left.MeasureEnd == right.MeasureEnd
             && left.TurntableOrbit == right.TurntableOrbit
@@ -2627,6 +2682,20 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.QuadSplitX == right.QuadSplitX
             && left.QuadSplitY == right.QuadSplitY
             && SameSlotCameras(left.SlotCameras, right.SlotCameras);
+    }
+
+    /// <summary>
+    /// Normalized states carry the v8 list; a hand-written or legacy state may
+    /// still expose only the single v7 pair.
+    /// </summary>
+    private static IReadOnlyList<ViewportMeasureSegment> EffectiveMeasurements(
+        ViewportWorkspaceState state)
+    {
+        if (state.Measurements is { Count: > 0 } measurements)
+            return measurements;
+        return state.MeasureStart is { } start && state.MeasureEnd is { } end
+            ? [new ViewportMeasureSegment(start, end)]
+            : Array.Empty<ViewportMeasureSegment>();
     }
 
     private static bool SameSlotCameras(
@@ -2659,7 +2728,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         var bookmarks = CameraBookmarks.Where(bookmark => bookmark is not null)
             .ToArray();
-        var hasSegment = _measureStart is { } start && _measureEnd is { } end;
+        var measurements = CompletedMeasurements.ToArray();
+        var hasSegment = measurements.Length > 0;
         var gridVisible = _gridVisible ? (bool?)null : false;
         var gridCellSize = _gridCellSize == 1f ? (float?)null : _gridCellSize;
         var gridOpacity = _gridOpacity == 0.5f ? (float?)null : _gridOpacity;
@@ -2708,12 +2778,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return new ViewportWorkspaceState
         {
             Bookmarks = bookmarks.Length == 0 ? null : bookmarks,
-            MeasureStart = hasSegment
-                ? ViewportMeasurePoint.FromVector(_measureStart!.Value)
-                : null,
-            MeasureEnd = hasSegment
-                ? ViewportMeasurePoint.FromVector(_measureEnd!.Value)
-                : null,
+            Measurements = hasSegment ? measurements : null,
+            MeasureStart = hasSegment ? measurements[^1].Start : null,
+            MeasureEnd = hasSegment ? measurements[^1].End : null,
             TurntableOrbit = TurntableOrbit,
             GridVisible = gridVisible,
             GridCellSize = gridCellSize,

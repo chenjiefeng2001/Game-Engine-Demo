@@ -1118,6 +1118,39 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Viewport_keeps_multiple_ruler_segments_across_a_restore()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.MeasureActive = true;
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(0f, 0f, 0f)));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(3f, 4f, 0f)));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(10f, 0f, 0f)));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(10f, 0f, 5f)));
+
+        Assert.AreEqual(2, fixture.Scene.CompletedMeasurements.Count);
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.IsNotNull(stored!.Measurements);
+        Assert.AreEqual(2, stored.Measurements!.Count);
+        Assert.AreEqual(5d, stored.Measurements[0].Length, 1e-4);
+        Assert.AreEqual(
+            new ViewportMeasureSegment(
+                new ViewportMeasurePoint(10f, 0f, 0f),
+                new ViewportMeasurePoint(10f, 0f, 5f)),
+            stored.Measurements[1]);
+        Assert.AreEqual(
+            stored.Measurements[1].Start,
+            stored.MeasureStart,
+            "the legacy single-pair alias mirrors the last segment");
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.AreEqual(2, restored.CompletedMeasurements.Count);
+        Assert.AreEqual(5d, restored.MeasureDistance!.Value, 1e-4);
+        Assert.IsTrue(restored.MeasureVisible,
+            "completed ruler segments stay visible after restore");
+    }
+
+    [TestMethod]
     public void Turntable_orbit_is_default_and_trackball_tumbles_a_pitched_view()
     {
         using var fixture = new Fixture();
