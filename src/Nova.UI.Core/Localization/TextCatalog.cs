@@ -446,6 +446,10 @@ public static class TextCatalogFactory
             "Select at least one object for Local View");
         yield return New("viewport.local-view.unavailable",
             "Local view needs a live viewport");
+        yield return New("viewport.tag-filter.title", "Tag filter");
+        yield return New("viewport.tag-filter.all", "All tags");
+        yield return New("viewport.tag-filter.active", "Showing tag {0}");
+        yield return New("viewport.tag-filter.clear", "Tag filter off");
         yield return New("viewport.pivot.title", "Transform pivot");
         yield return New("viewport.transform.hint",
             "Drag: Shift fine, Ctrl fast, X/Y/Z axis, type a value then Enter");

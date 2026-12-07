@@ -5,6 +5,7 @@ using Nova.UI;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
 using System.Numerics;
+using System.Text.Json;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -1171,6 +1172,94 @@ public sealed class SceneViewportWiringTests
             "the offline host cannot honor numpad camera keys");
     }
 
+    [TestMethod]
+    public void Tag_filter_hides_entities_with_other_tags_and_composes_with_local_view()
+    {
+        using var fixture = new Fixture();
+        var document = fixture.Workspace.Document;
+        document.Find(new UiId("entity.player"))!.SetProperty("entity.tag", "Player");
+        document.Find(new UiId("entity.enemy"))!.SetProperty("entity.tag", "Enemy");
+        document.Find(new UiId("entity.arena"))!.SetProperty("entity.tag", "Environment");
+        document.MarkChanged();
+
+        fixture.Scene.RefreshTagFilterOptions();
+        Assert.AreEqual(5, fixture.Scene.TagFilterOptions.Count,
+            "the all-tags entry plus Player, Enemy, Environment and Untagged");
+
+        fixture.Scene.TagFilter = "Player";
+        Assert.IsTrue(fixture.Workspace.SceneProjection!.IsIsolating);
+        var visible = SpriteVisibility(fixture.Source);
+        Assert.IsTrue(visible["Player"]);
+        Assert.IsFalse(visible["Enemy"]);
+        Assert.IsFalse(visible["Arena"]);
+
+        // Local View composes as an intersection, so selecting the tagged
+        // player keeps it visible without resurrecting the other tags.
+        fixture.Workspace.Selection.Clear();
+        var player = document.Find(new UiId("entity.player"))!;
+        fixture.Workspace.Selection.Select(player.Id);
+        fixture.Scene.LocalView = true;
+        visible = SpriteVisibility(fixture.Source);
+        Assert.IsTrue(visible["Player"]);
+        Assert.IsFalse(visible["Enemy"]);
+
+        // Leaving Local View keeps the tag filter in force instead of
+        // restoring the whole scene.
+        fixture.Scene.LocalView = false;
+        visible = SpriteVisibility(fixture.Source);
+        Assert.IsTrue(visible["Player"]);
+        Assert.IsFalse(visible["Enemy"]);
+
+        fixture.Scene.TagFilter = null;
+        Assert.IsFalse(fixture.Workspace.SceneProjection.IsIsolating);
+        visible = SpriteVisibility(fixture.Source);
+        Assert.IsTrue(visible["Player"]);
+        Assert.IsTrue(visible["Enemy"]);
+        Assert.IsTrue(visible["Arena"]);
+    }
+
+    [TestMethod]
+    public void Tag_filter_options_clear_when_the_last_entity_loses_the_tag()
+    {
+        using var fixture = new Fixture();
+        var document = fixture.Workspace.Document;
+        var enemy = document.Find(new UiId("entity.enemy"))!;
+        enemy.SetProperty("entity.tag", "Enemy");
+        document.MarkChanged();
+
+        fixture.Scene.RefreshTagFilterOptions();
+        fixture.Scene.SelectedTagFilterOption =
+            fixture.Scene.TagFilterOptions.Single(option => option.Tag == "Enemy");
+        Assert.AreEqual("Enemy", fixture.Scene.TagFilter);
+        Assert.IsTrue(fixture.Workspace.SceneProjection!.IsIsolating);
+
+        enemy.SetProperty("entity.tag", "Untagged");
+        document.MarkChanged();
+        fixture.Scene.RefreshTagFilterOptions();
+
+        Assert.IsNull(fixture.Scene.TagFilter,
+            "the dropdown must not keep a tag that no entity carries");
+        Assert.IsFalse(fixture.Workspace.SceneProjection.IsIsolating);
+        Assert.IsNull(fixture.Scene.SelectedTagFilterOption!.Tag);
+        Assert.IsTrue(SpriteVisibility(fixture.Source)["Enemy"],
+            "falling back to all tags restores the hidden entity");
+    }
+
+    private static Dictionary<string, bool> SpriteVisibility(FakeFrameSource source)
+    {
+        using var parsed = JsonDocument.Parse(source.LastProjection!);
+        var result = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var entity in parsed.RootElement
+            .GetProperty("entities").EnumerateArray())
+        {
+            if (!entity.TryGetProperty("spriteVisible", out var visible))
+                continue;
+            result[entity.GetProperty("name").GetString()!] =
+                visible.GetBoolean();
+        }
+        return result;
+    }
+
     private sealed class Fixture : IDisposable
     {
         public Fixture(bool gizmo = true, bool quadLayout = false)
@@ -1317,7 +1406,13 @@ public sealed class SceneViewportWiringTests
             return true;
         }
 
-        public bool ApplySceneProjection(string projectionJson) => true;
+        public string? LastProjection { get; private set; }
+
+        public bool ApplySceneProjection(string projectionJson)
+        {
+            LastProjection = projectionJson;
+            return true;
+        }
 
         public bool SetOverlays(int mask)
         {

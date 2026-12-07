@@ -300,6 +300,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
     }
 
+    private void OnViewOptionsFlyoutOpened(object? sender, EventArgs e)
+        => _viewModel?.RefreshTagFilterOptions();
+
     private void OnGameDebugFlyoutOpened(object? sender, EventArgs e)
     {
         if (_viewModel is null)
