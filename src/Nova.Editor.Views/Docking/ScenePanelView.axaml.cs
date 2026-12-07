@@ -1092,14 +1092,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private int PaneIndex(Point position, double width, double height)
     {
+        var scale = ViewportGrid.RenderScaling;
         if (_viewModel is { SupportsViewportSplit: true } viewModel)
         {
-            return ViewportPaneLayout.PaneAtPoint(
-                position.X, position.Y, width, height,
+            return ViewportPaneLayout.PaneAtPointDip(
+                position.X, position.Y, width, height, scale,
                 viewModel.QuadSplitX, viewModel.QuadSplitY);
         }
-        return ViewportPaneLayout.PaneAtPoint(
-            position.X, position.Y, width, height);
+        return ViewportPaneLayout.PaneAtPointDip(
+            position.X, position.Y, width, height, scale, 0.5d, 0.5d);
     }
 
     /// <summary>
@@ -1115,8 +1116,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return 0;
         }
         const double tolerance = 6d;
-        var dx = Math.Abs(position.X - width * vm.QuadSplitX);
-        var dy = Math.Abs(position.Y - height * vm.QuadSplitY);
+        var scale = ViewportGrid.RenderScaling;
+        var dx = Math.Abs(position.X -
+            ViewportPaneLayout.SplitDip(width, scale, vm.QuadSplitX));
+        var dy = Math.Abs(position.Y -
+            ViewportPaneLayout.SplitDip(height, scale, vm.QuadSplitY));
         if (dx <= tolerance && dx <= dy)
             return 1;
         return dy <= tolerance ? 2 : 0;
@@ -1176,15 +1180,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (!IsQuadPaneActive)
             return true;
         var slot = _viewModel?.ActiveViewportSlot ?? 1;
+        var scale = ViewportGrid.RenderScaling;
         if (_viewModel is { SupportsViewportSplit: true } viewModel)
         {
-            ViewportPaneLayout.PaneRect(slot, width, height,
+            ViewportPaneLayout.PaneRectDip(slot, width, height, scale,
                 viewModel.QuadSplitX, viewModel.QuadSplitY,
                 out originX, out originY, out width, out height);
         }
         else
         {
-            ViewportPaneLayout.PaneRect(slot, width, height,
+            ViewportPaneLayout.PaneRectDip(slot, width, height, scale,
+                0.5d, 0.5d,
                 out originX, out originY, out width, out height);
         }
         return width > 0d && height > 0d;

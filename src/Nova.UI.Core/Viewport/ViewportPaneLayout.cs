@@ -50,6 +50,85 @@ public static class ViewportPaneLayout
         return (bottom ? 2 : 0) + (right ? 1 : 0) + 1;
     }
 
+    /// <summary>
+    /// Physical framebuffer extent for a DIP extent: <c>ceil(dip × scale)</c>,
+    /// the same rounding the presentation target and
+    /// <c>ViewportGridSpec.ToPixels</c> use.
+    /// </summary>
+    public static int PhysicalExtent(double dipExtent, double dpiScale)
+    {
+        var scale = ValidScale(dpiScale);
+        return double.IsFinite(dipExtent) && dipExtent > 0d
+            ? (int)Math.Ceiling(dipExtent * scale)
+            : 0;
+    }
+
+    /// <summary>
+    /// Split boundary in DIPs derived from the native framebuffer pixel split,
+    /// so the splitter hit test and overlays sit on the rendered pane edge even
+    /// at fractional render scaling.
+    /// </summary>
+    public static double SplitDip(double dipExtent, double dpiScale, double ratio)
+    {
+        var scale = ValidScale(dpiScale);
+        var pixels = PhysicalExtent(dipExtent, scale);
+        return pixels <= 0 ? 0d : SplitPixel(pixels, ratio) / scale;
+    }
+
+    /// <summary>
+    /// Pane under a DIP point, resolving the split against the physical
+    /// framebuffer pixels that native hit testing and rendering use. This keeps
+    /// managed pane activation aligned with the pane actually drawn under the
+    /// cursor at non-integer DPI scales.
+    /// </summary>
+    public static int PaneAtPointDip(double x, double y,
+        double width, double height, double dpiScale,
+        double splitX, double splitY)
+    {
+        var scale = ValidScale(dpiScale);
+        var pixelWidth = PhysicalExtent(width, scale);
+        var pixelHeight = PhysicalExtent(height, scale);
+        if (pixelWidth <= 0 || pixelHeight <= 0)
+            return 1;
+        var splitPixelX = SplitPixel(pixelWidth, splitX);
+        var splitPixelY = SplitPixel(pixelHeight, splitY);
+        var right = x * scale >= splitPixelX;
+        var bottom = y * scale >= splitPixelY;
+        return (bottom ? 2 : 0) + (right ? 1 : 0) + 1;
+    }
+
+    /// <summary>
+    /// DIP rect of one slot computed from the native physical split and mapped
+    /// back to DIPs. Overlay/gizmo projection uses it so the active pane covers
+    /// exactly the pixels native rendered, with no sub-pixel gap or overlap.
+    /// </summary>
+    public static void PaneRectDip(int slot, double width, double height,
+        double dpiScale, double splitX, double splitY,
+        out double x, out double y, out double paneWidth, out double paneHeight)
+    {
+        var scale = ValidScale(dpiScale);
+        var pixelWidth = PhysicalExtent(width, scale);
+        var pixelHeight = PhysicalExtent(height, scale);
+        if (pixelWidth <= 0 || pixelHeight <= 0)
+        {
+            x = 0d;
+            y = 0d;
+            paneWidth = 0d;
+            paneHeight = 0d;
+            return;
+        }
+        PaneRect(slot, pixelWidth, pixelHeight, splitX, splitY,
+            out var pixelX, out var pixelY,
+            out var pixelPaneWidth, out var pixelPaneHeight);
+        x = pixelX / scale;
+        y = pixelY / scale;
+        paneWidth = pixelPaneWidth / scale;
+        paneHeight = pixelPaneHeight / scale;
+    }
+
+    private static double ValidScale(double dpiScale)
+        => double.IsFinite(dpiScale) && dpiScale > 0d ? dpiScale : 1d;
+
     /// <summary>Top-left-origin rectangle of one slot in <paramref name="width"/>
     /// x <paramref name="height"/> space.</summary>
     public static void PaneRect(int slot, double width, double height,
