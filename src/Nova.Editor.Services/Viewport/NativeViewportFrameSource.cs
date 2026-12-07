@@ -124,6 +124,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetOverlays(int mask)
         => !_disposed && _session.SetOverlays(mask);
 
+    public bool SetOverlays(int mask, ViewportOverlayStyle style)
+        => !_disposed && _session.SetOverlays(mask, style);
+
     public void SetGizmoState(int tool, bool localAxes)
         => SetGizmoState(tool, localAxes, viewAxes: false);
 

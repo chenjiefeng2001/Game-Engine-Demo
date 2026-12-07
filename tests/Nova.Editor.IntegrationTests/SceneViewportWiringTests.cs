@@ -1200,6 +1200,66 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Overlay_style_reaches_the_source_when_the_host_supports_it()
+    {
+        using var fixture = new Fixture(overlayStyle: true);
+
+        Assert.IsTrue(fixture.Scene.SupportsOverlayStyle);
+        Assert.AreEqual(1, fixture.Source.OverlayStyleCalls);
+        Assert.AreEqual(ViewportOverlayStyle.Default,
+            fixture.Source.LastOverlayStyle);
+
+        fixture.Scene.OverlayOpacity = 0.4f;
+        Assert.AreEqual(0.4f, fixture.Source.LastOverlayStyle.Opacity, 1e-4f);
+        Assert.AreEqual(25, fixture.Source.LastOverlayMask,
+            "the style travels with the current overlay mask");
+
+        fixture.Scene.OverlayTint = "Warm";
+        Assert.AreEqual(1f, fixture.Source.LastOverlayStyle.TintR, 1e-4f);
+        Assert.AreEqual(0.78f, fixture.Source.LastOverlayStyle.TintG, 1e-4f);
+        Assert.AreEqual(0.55f, fixture.Source.LastOverlayStyle.TintB, 1e-4f);
+
+        fixture.Scene.OverlayMarkerScale = 2f;
+        Assert.AreEqual(2f, fixture.Source.LastOverlayStyle.MarkerScale, 1e-4f);
+
+        // Out-of-range values clamp before leaving the view model.
+        fixture.Scene.OverlayOpacity = 3f;
+        Assert.AreEqual(1f, fixture.Source.LastOverlayStyle.Opacity, 1e-4f);
+        fixture.Scene.OverlayMarkerScale = 0f;
+        Assert.AreEqual(ViewportOverlayStyle.MinMarkerScale,
+            fixture.Source.LastOverlayStyle.MarkerScale, 1e-4f);
+
+        // Unknown tint names fall back to neutral instead of reaching native.
+        fixture.Scene.OverlayTint = "Missing";
+        Assert.AreEqual(ViewportOverlayStyle.DefaultTintName,
+            fixture.Scene.OverlayTint);
+        Assert.AreEqual(1f, fixture.Source.LastOverlayStyle.TintR, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Overlay_style_persists_and_restores()
+    {
+        using var fixture = new Fixture(overlayStyle: true);
+        fixture.Scene.OverlayOpacity = 0.35f;
+        fixture.Scene.OverlayTint = "Cool";
+        fixture.Scene.OverlayMarkerScale = 1.5f;
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.AreEqual(0.35f, stored!.OverlayOpacity!.Value, 1e-4f);
+        Assert.AreEqual("Cool", stored.OverlayTint);
+        Assert.AreEqual(1.5f, stored.OverlayMarkerScale!.Value, 1e-4f);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.AreEqual(0.35f, restored.OverlayOpacity, 1e-4f);
+        Assert.AreEqual("Cool", restored.OverlayTint);
+        Assert.AreEqual(1.5f, restored.OverlayMarkerScale, 1e-4f);
+        Assert.AreEqual(0.35f, fixture.Source.LastOverlayStyle.Opacity, 1e-4f);
+        Assert.AreEqual(0.55f, fixture.Source.LastOverlayStyle.TintR, 1e-4f);
+    }
+
+
+    [TestMethod]
     public void Returning_display_preferences_to_defaults_clears_the_block()
     {
         using var fixture = new Fixture();
@@ -1412,14 +1472,20 @@ public sealed class SceneViewportWiringTests
 
     private sealed class Fixture : IDisposable
     {
-        public Fixture(bool gizmo = true, bool quadLayout = false)
+        public Fixture(bool gizmo = true, bool quadLayout = false,
+            bool overlayStyle = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
             Workspace = EditorWorkspace.CreateSample(path);
-            var profile = quadLayout
-                ? SceneViewportCapabilities.EngineHostQuad with { SupportsGizmoState = gizmo }
-                : SceneViewportCapabilities.EngineHost with { SupportsGizmoState = gizmo };
+            var baseProfile = quadLayout
+                ? SceneViewportCapabilities.EngineHostQuad
+                : SceneViewportCapabilities.EngineHost;
+            var profile = baseProfile with
+            {
+                SupportsGizmoState = gizmo,
+                SupportsOverlayStyle = overlayStyle,
+            };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
             ViewModel = new EditorShellViewModel(Workspace);
@@ -1476,6 +1542,8 @@ public sealed class SceneViewportWiringTests
         public int LastGridPlane { get; private set; }
         public int OverlayCalls { get; private set; }
         public int LastOverlayMask { get; private set; }
+        public int OverlayStyleCalls { get; private set; }
+        public ViewportOverlayStyle LastOverlayStyle { get; private set; }
         public int SetCameraCalls { get; private set; }
         public ViewportCameraState Camera { get; set; }
 
@@ -1572,6 +1640,15 @@ public sealed class SceneViewportWiringTests
         {
             OverlayCalls++;
             LastOverlayMask = mask;
+            return true;
+        }
+
+        public bool SetOverlays(int mask, ViewportOverlayStyle style)
+        {
+            OverlayCalls++;
+            OverlayStyleCalls++;
+            LastOverlayMask = mask;
+            LastOverlayStyle = style;
             return true;
         }
 

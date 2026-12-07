@@ -174,6 +174,38 @@ public static class LayoutValidator
                 ? null
                 : normalizedMask;
         }
+        float? overlayOpacity = null;
+        if (candidate.OverlayOpacity is { } overlayOpacityValue)
+        {
+            var normalizedOpacity = FiniteFloat(
+                overlayOpacityValue, ViewportOverlayStyle.DefaultOpacity,
+                ViewportOverlayStyle.MinOpacity,
+                ViewportOverlayStyle.MaxOpacity);
+            overlayOpacity =
+                normalizedOpacity == ViewportOverlayStyle.DefaultOpacity
+                    ? null
+                    : normalizedOpacity;
+        }
+        string? overlayTint = null;
+        if (candidate.OverlayTint is { } tint &&
+            ViewportOverlayStyle.IsKnownTint(tint) &&
+            !string.Equals(tint, ViewportOverlayStyle.DefaultTintName,
+                StringComparison.Ordinal))
+        {
+            overlayTint = tint;
+        }
+        float? overlayMarkerScale = null;
+        if (candidate.OverlayMarkerScale is { } markerScale)
+        {
+            var normalizedScale = FiniteFloat(
+                markerScale, ViewportOverlayStyle.DefaultMarkerScale,
+                ViewportOverlayStyle.MinMarkerScale,
+                ViewportOverlayStyle.MaxMarkerScale);
+            overlayMarkerScale =
+                normalizedScale == ViewportOverlayStyle.DefaultMarkerScale
+                    ? null
+                    : normalizedScale;
+        }
         var renderMode = SceneViewportRenderMode.IsKnown(candidate.RenderMode)
             && !string.Equals(candidate.RenderMode, "Shaded",
                 StringComparison.Ordinal)
@@ -223,6 +255,9 @@ public static class LayoutValidator
             && gridOpacity is null
             && gridPlane is null
             && overlayMask is null
+            && overlayOpacity is null
+            && overlayTint is null
+            && overlayMarkerScale is null
             && renderMode is null
             && showNavigationHints is null
             && quadView is null
@@ -245,6 +280,9 @@ public static class LayoutValidator
             GridOpacity = gridOpacity,
             GridPlane = gridPlane,
             OverlayMask = overlayMask,
+            OverlayOpacity = overlayOpacity,
+            OverlayTint = overlayTint,
+            OverlayMarkerScale = overlayMarkerScale,
             RenderMode = renderMode,
             ShowNavigationHints = showNavigationHints,
             QuadView = quadView,

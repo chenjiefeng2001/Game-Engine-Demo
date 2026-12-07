@@ -1148,6 +1148,10 @@ public sealed class EditorWorkspace
             && left.GridOpacity == right.GridOpacity
             && left.GridPlane == right.GridPlane
             && left.OverlayMask == right.OverlayMask
+            && left.OverlayOpacity == right.OverlayOpacity
+            && string.Equals(left.OverlayTint, right.OverlayTint,
+                StringComparison.Ordinal)
+            && left.OverlayMarkerScale == right.OverlayMarkerScale
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
             && left.ShowNavigationHints == right.ShowNavigationHints

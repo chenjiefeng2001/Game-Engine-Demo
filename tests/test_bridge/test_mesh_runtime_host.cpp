@@ -320,6 +320,42 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                   nullptr, &result),
               0);
 
+    // v1.37 style payload: opacity/tint/marker scale clamp and travel through
+    // the same op-77 call. The null-floatArg call above must stay neutral.
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 1.0f);
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintRForTesting(), 1.0f);
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayMarkerScaleForTesting(), 1.0f);
+    {
+        const float style[5] = {1.4f, -0.5f, 0.78f, 0.55f, 9.0f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                      1 | 8 | 16, 0, nullptr, nullptr, nullptr,
+                                      style, &result),
+                  0);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 1.0f);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintRForTesting(), 0.0f);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintGForTesting(), 0.78f);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintBForTesting(), 0.55f);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayMarkerScaleForTesting(), 4.0f);
+    }
+    {
+        const float style[5] = {0.35f, 1.0f, 0.78f, 0.55f, 2.0f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                      1 | 8 | 16, 0, nullptr, nullptr, nullptr,
+                                      style, &result),
+                  0);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 0.35f);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintRForTesting(), 1.0f);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayMarkerScaleForTesting(), 2.0f);
+    }
+    // Legacy mask-only call restores the neutral style too.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  1 | 8 | 16, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &result),
+              0);
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 1.0f);
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintGForTesting(), 1.0f);
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayMarkerScaleForTesting(), 1.0f);
+
     // Fly speed: range-checked at the boundary, then applied to the camera on
     // the next frame and readable back from the host.
     float outOfRangeSpeed = 0.0f;

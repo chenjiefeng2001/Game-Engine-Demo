@@ -9,12 +9,13 @@ namespace Nova.Editor.Native;
 /// engine-log poll export, v1.32 adds camera roll plus pick/snap detail, v1.33
 /// adds multi-viewport camera slots (exports) and the shared-texture capability
 /// probe (op 92), v1.34 adds quad layout exports, v1.35 adds the asymmetric
-/// quad split exports, and v1.36 adds top-left async frame rows (none adds an
-/// op; the count stays 93).
+/// quad split exports, v1.36 adds top-left async frame rows, and v1.37 adds
+/// overlay opacity/tint/marker-scale style to the existing op-77 payload (none
+/// adds an op; the count stays 93).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 36;
+    public const int ExpectedAbiVersion = (1 << 16) | 37;
     public const int OpCount = 93;
 
     public const int MaxFrameWidth = 3840;

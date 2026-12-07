@@ -77,6 +77,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     // scene is readable without hunting through Show Flags first.
     private const int DefaultOverlayMask = 1 | 8 | 16;
     private int _overlayMask = DefaultOverlayMask;
+    private float _overlayOpacity = ViewportOverlayStyle.DefaultOpacity;
+    private string _overlayTint = ViewportOverlayStyle.DefaultTintName;
+    private float _overlayMarkerScale =
+        ViewportOverlayStyle.DefaultMarkerScale;
     private float _fieldOfView = 60f;
     private bool _orthographic;
     private bool _autoPerspective;
@@ -1061,10 +1065,102 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _overlayMask, value))
                 return;
-            _workspace.ViewportFrameSource?.SetOverlays(value);
+            ApplyOverlayStyle();
             PersistWorkspaceViewportState();
         }
     }
+
+    /// <summary>
+    /// v1.37 overlay opacity multiplier. 0 hides the debug overlays without
+    /// clearing their mask; the native style is presentation-only.
+    /// </summary>
+    public float OverlayOpacity
+    {
+        get => _overlayOpacity;
+        set
+        {
+            var clamped = Math.Clamp(
+                value,
+                ViewportOverlayStyle.MinOpacity,
+                ViewportOverlayStyle.MaxOpacity);
+            if (!Set(ref _overlayOpacity, clamped))
+                return;
+            ApplyOverlayStyle();
+            PersistWorkspaceViewportState();
+        }
+    }
+
+    /// <summary>
+    /// v1.37 named tint preset. Tints multiply the per-overlay author colors,
+    /// so the origin/light/camera semantics remain distinguishable.
+    /// </summary>
+    public string OverlayTint
+    {
+        get => _overlayTint;
+        set
+        {
+            var normalized = ViewportOverlayStyle.IsKnownTint(value)
+                ? value
+                : ViewportOverlayStyle.DefaultTintName;
+            if (!Set(ref _overlayTint, normalized))
+                return;
+            Raise(nameof(SelectedOverlayTint));
+            ApplyOverlayStyle();
+            PersistWorkspaceViewportState();
+        }
+    }
+
+    /// <summary>
+    /// v1.37 scale for screen-constant marker crosses. Bounds/frusta keep their
+    /// authored sizes; only icon markers grow or shrink.
+    /// </summary>
+    public float OverlayMarkerScale
+    {
+        get => _overlayMarkerScale;
+        set
+        {
+            var clamped = Math.Clamp(
+                value,
+                ViewportOverlayStyle.MinMarkerScale,
+                ViewportOverlayStyle.MaxMarkerScale);
+            if (!Set(ref _overlayMarkerScale, clamped))
+                return;
+            ApplyOverlayStyle();
+            PersistWorkspaceViewportState();
+        }
+    }
+
+    public IReadOnlyList<OverlayTintOption> OverlayTints { get; } =
+        ViewportOverlayStyle.Tints
+            .Select(tint => new OverlayTintOption(
+                tint.Name,
+                NovaStrings.Get(
+                    $"viewport.overlay.tint.{tint.Name.ToLowerInvariant()}")))
+            .ToArray();
+
+    public OverlayTintOption SelectedOverlayTint
+    {
+        get
+        {
+            foreach (var option in OverlayTints)
+            {
+                if (string.Equals(option.Name, _overlayTint,
+                        StringComparison.Ordinal))
+                {
+                    return option;
+                }
+            }
+
+            return OverlayTints[0];
+        }
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value.Name))
+                OverlayTint = value.Name;
+        }
+    }
+
+    public bool SupportsOverlayStyle => Capabilities.SupportsOverlayStyle;
 
     public bool ShowOriginOverlay
     {
@@ -1609,7 +1705,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             source.SetGrid(
                 _gridVisible, _gridCellSize, _gridOpacity, (int)_gridPlane);
         if (source.Capabilities.SupportsOverlays)
-            source.SetOverlays(_overlayMask);
+            ApplyOverlayStyle();
         PushGizmoState();
         if (source.Capabilities.SupportsRenderModes)
             source.SetViewMode(SceneViewportRenderMode.ToViewMode(_renderMode));
@@ -2404,6 +2500,12 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             GridPlane = (SceneViewportGridPlane)Math.Clamp(
                 state?.GridPlane ?? 0, 0, 2);
             GridVisible = state?.GridVisible ?? true;
+            OverlayOpacity = state?.OverlayOpacity
+                ?? ViewportOverlayStyle.DefaultOpacity;
+            OverlayTint = state?.OverlayTint
+                ?? ViewportOverlayStyle.DefaultTintName;
+            OverlayMarkerScale = state?.OverlayMarkerScale
+                ?? ViewportOverlayStyle.DefaultMarkerScale;
             OverlayMask = state?.OverlayMask ?? DefaultOverlayMask;
             RenderMode = SceneViewportRenderMode.IsKnown(state?.RenderMode)
                 ? state!.RenderMode!
@@ -2482,6 +2584,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.GridOpacity == right.GridOpacity
             && left.GridPlane == right.GridPlane
             && left.OverlayMask == right.OverlayMask
+            && left.OverlayOpacity == right.OverlayOpacity
+            && string.Equals(left.OverlayTint, right.OverlayTint,
+                StringComparison.Ordinal)
+            && left.OverlayMarkerScale == right.OverlayMarkerScale
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
             && left.ShowNavigationHints == right.ShowNavigationHints
@@ -2532,6 +2638,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var overlayMask = _overlayMask == DefaultOverlayMask
             ? (int?)null
             : _overlayMask;
+        var overlayOpacity =
+            _overlayOpacity == ViewportOverlayStyle.DefaultOpacity
+                ? (float?)null
+                : _overlayOpacity;
+        var overlayTint = _overlayTint == ViewportOverlayStyle.DefaultTintName
+            ? null
+            : _overlayTint;
+        var overlayMarkerScale =
+            _overlayMarkerScale == ViewportOverlayStyle.DefaultMarkerScale
+                ? (float?)null
+                : _overlayMarkerScale;
         var renderMode = SceneViewportRenderMode.IsKnown(_renderMode)
             && _renderMode != "Shaded"
                 ? _renderMode
@@ -2548,6 +2665,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && gridVisible is null && gridCellSize is null
             && gridOpacity is null && gridPlane is null
             && overlayMask is null && renderMode is null
+            && overlayOpacity is null && overlayTint is null
+            && overlayMarkerScale is null
             && navigationHints is null && quadView is null
             && activeSlot is null && quadSplitX is null
             && quadSplitY is null && slotCameras is null)
@@ -2570,6 +2689,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             GridOpacity = gridOpacity,
             GridPlane = gridPlane,
             OverlayMask = overlayMask,
+            OverlayOpacity = overlayOpacity,
+            OverlayTint = overlayTint,
+            OverlayMarkerScale = overlayMarkerScale,
             RenderMode = renderMode,
             ShowNavigationHints = navigationHints,
             QuadView = quadView,
@@ -2775,6 +2897,28 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             : "viewport.projection.perspective"));
         return true;
     }
+
+    private void ApplyOverlayStyle()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null)
+            return;
+
+        if (source.Capabilities.SupportsOverlayStyle)
+        {
+            source.SetOverlays(_overlayMask, BuildOverlayStyle());
+        }
+        else
+        {
+            source.SetOverlays(_overlayMask);
+        }
+    }
+
+    private ViewportOverlayStyle BuildOverlayStyle()
+        => ViewportOverlayStyle.Create(
+            _overlayOpacity, _overlayTint, _overlayMarkerScale);
+
+    public readonly record struct OverlayTintOption(string Name, string Label);
 
     private static float NormalizeDegrees(float degrees)
     {

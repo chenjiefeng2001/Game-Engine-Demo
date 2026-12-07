@@ -388,7 +388,7 @@
                       <Flyout Placement="BottomEdgeAlignedRight"
                               Opened="OnViewOptionsFlyoutOpened">
                         <ScrollViewer MaxHeight="760">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -591,6 +591,36 @@
                               </DataTemplate>
                             </ComboBox.ItemTemplate>
                           </ComboBox>
+                          <TextBlock Grid.Row="42"
+                                     Text="{loc:Text viewport.overlay.opacity}"
+                                     Classes="nova-muted" />
+                          <Slider Grid.Row="43" Minimum="0" Maximum="1"
+                                  TickFrequency="0.05"
+                                  Value="{Binding OverlayOpacity, Mode=TwoWay}"
+                                  IsEnabled="{Binding SupportsOverlayStyle}"
+                                  AutomationProperties.Name="{loc:Text viewport.overlay.opacity}" />
+                          <TextBlock Grid.Row="44"
+                                     Text="{loc:Text viewport.overlay.tint}"
+                                     Classes="nova-muted" />
+                          <ComboBox Grid.Row="45"
+                                    ItemsSource="{Binding OverlayTints}"
+                                    SelectedItem="{Binding SelectedOverlayTint, Mode=TwoWay}"
+                                    IsEnabled="{Binding SupportsOverlayStyle}"
+                                    AutomationProperties.Name="{loc:Text viewport.overlay.tint}">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding Label}" />
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
+                          <TextBlock Grid.Row="46"
+                                     Text="{loc:Text viewport.overlay.marker-scale}"
+                                     Classes="nova-muted" />
+                          <Slider Grid.Row="47" Minimum="0.25" Maximum="4"
+                                  TickFrequency="0.25"
+                                  Value="{Binding OverlayMarkerScale, Mode=TwoWay}"
+                                  IsEnabled="{Binding SupportsOverlayStyle}"
+                                  AutomationProperties.Name="{loc:Text viewport.overlay.marker-scale}" />
                         </nova:NovaGrid>
                         </ScrollViewer>
                       </Flyout>

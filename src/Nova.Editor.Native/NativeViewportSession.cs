@@ -101,6 +101,9 @@ public sealed class NativeViewportSession : IDisposable
     /// </summary>
     private bool SupportsTopLeftFrameRows => AbiVersion >= ((1 << 16) | 36);
 
+    /// <summary>v1.37 hosts accept the op-77 floatArg overlay style payload.</summary>
+    private bool SupportsOverlayStyle => AbiVersion >= ((1 << 16) | 37);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1183,16 +1186,53 @@ public sealed class NativeViewportSession : IDisposable
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
-    public bool SetOverlays(int mask)
+    public bool SetOverlays(int mask) => SetOverlays(mask, ViewportOverlayStyle.Default);
+
+    /// <summary>
+    /// v1.37: one op-77 dispatch carries the mask plus the optional style
+    /// payload. Older hosts get the legacy mask-only call, so the UI never
+    /// pretends styling works on a host that cannot read the floats.
+    /// </summary>
+    public bool SetOverlays(int mask, ViewportOverlayStyle style)
     {
         if (!IsOpen || _disposed)
             return false;
 
         var result = default(EditorBridgeApi.RuntimeResult);
+        float[]? styleArg = null;
+        if (SupportsOverlayStyle)
+        {
+            var normalized = ViewportOverlayStyle.Create(
+                style.Opacity, ResolveTintName(style), style.MarkerScale);
+            styleArg =
+            [
+                normalized.Opacity,
+                normalized.TintR,
+                normalized.TintG,
+                normalized.TintB,
+                normalized.MarkerScale,
+            ];
+        }
+
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpSetViewportOverlays, mask, 0,
-            null, null, null, null, ref result);
+            null, null, null, styleArg, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    private static string ResolveTintName(ViewportOverlayStyle style)
+    {
+        foreach (var tint in ViewportOverlayStyle.Tints)
+        {
+            if (System.Math.Abs(style.TintR - tint.R) < 1e-4f &&
+                System.Math.Abs(style.TintG - tint.G) < 1e-4f &&
+                System.Math.Abs(style.TintB - tint.B) < 1e-4f)
+            {
+                return tint.Name;
+            }
+        }
+
+        return ViewportOverlayStyle.DefaultTintName;
     }
 
     /// <summary>
