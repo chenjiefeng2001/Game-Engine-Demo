@@ -1476,6 +1476,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             PushViewportLayout();
             PushViewportSplit();
             RefreshCameraSnapshot();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1493,6 +1494,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 return;
             PushViewportLayout();
             RefreshCameraSnapshot();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1528,6 +1530,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (!Set(ref field, clamped, propertyName))
             return;
         PushViewportSplit();
+        PersistWorkspaceViewportState();
     }
 
     private void PushViewportSplit()
@@ -2406,6 +2409,15 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ? state!.RenderMode!
                 : "Shaded";
             ShowNavigationHints = state?.ShowNavigationHints ?? true;
+
+            // Quad presentation comes last: the split ratios and active pane
+            // must be in place before enabling the layout, and the QuadView
+            // setter itself ignores the request when the host lacks layout
+            // capability.
+            QuadSplitX = state?.QuadSplitX ?? 0.5d;
+            QuadSplitY = state?.QuadSplitY ?? 0.5d;
+            ActiveViewportSlot = state?.ActiveViewportSlot ?? 1;
+            QuadView = state?.QuadView ?? false;
             RaiseMeasureChanged();
         }
         finally
@@ -2449,14 +2461,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.OverlayMask == right.OverlayMask
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
-            && left.ShowNavigationHints == right.ShowNavigationHints;
+            && left.ShowNavigationHints == right.ShowNavigationHints
+            && left.QuadView == right.QuadView
+            && left.ActiveViewportSlot == right.ActiveViewportSlot
+            && left.QuadSplitX == right.QuadSplitX
+            && left.QuadSplitY == right.QuadSplitY;
     }
 
     /// <summary>
     /// Snapshot of the authoring state worth persisting. Returns null when
     /// there is nothing to store, so the layout JSON stays free of empty
-    /// viewport blocks. Default-valued display preferences are omitted for the
-    /// same reason; half-open ruler segments are intentionally dropped.
+    /// viewport blocks. Default-valued display and quad-presentation
+    /// preferences are omitted for the same reason; half-open ruler segments
+    /// are intentionally dropped.
     /// </summary>
     public ViewportWorkspaceState? CaptureWorkspaceViewportState()
     {
@@ -2477,11 +2494,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ? _renderMode
                 : null;
         var navigationHints = _showNavigationHints ? (bool?)null : false;
+        var quadView = _quadView ? true : (bool?)null;
+        var activeSlot = _quadView && _activeViewportSlot != 1
+            ? (int?)_activeViewportSlot
+            : null;
+        var quadSplitX = _quadSplitX == 0.5d ? (float?)null : (float)_quadSplitX;
+        var quadSplitY = _quadSplitY == 0.5d ? (float?)null : (float)_quadSplitY;
         if (bookmarks.Length == 0 && !hasSegment && TurntableOrbit
             && gridVisible is null && gridCellSize is null
             && gridOpacity is null && gridPlane is null
             && overlayMask is null && renderMode is null
-            && navigationHints is null)
+            && navigationHints is null && quadView is null
+            && activeSlot is null && quadSplitX is null
+            && quadSplitY is null)
         {
             return null;
         }
@@ -2503,6 +2528,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             OverlayMask = overlayMask,
             RenderMode = renderMode,
             ShowNavigationHints = navigationHints,
+            QuadView = quadView,
+            ActiveViewportSlot = activeSlot,
+            QuadSplitX = quadSplitX,
+            QuadSplitY = quadSplitY,
         };
     }
 

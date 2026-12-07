@@ -1212,6 +1212,67 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Quad_presentation_survives_a_new_view_model()
+    {
+        using var fixture = new Fixture(quadLayout: true);
+        fixture.Scene.QuadView = true;
+        fixture.Scene.ActiveViewportSlot = 3;
+        fixture.Scene.QuadSplitX = 0.3;
+        fixture.Scene.QuadSplitY = 0.7;
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.IsTrue(stored!.QuadView);
+        Assert.AreEqual(3, stored.ActiveViewportSlot);
+        Assert.AreEqual(0.3f, stored.QuadSplitX!.Value, 1e-4f);
+        Assert.AreEqual(0.7f, stored.QuadSplitY!.Value, 1e-4f);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.IsTrue(restored.QuadView);
+        Assert.AreEqual(3, restored.ActiveViewportSlot);
+        Assert.AreEqual(0.3, restored.QuadSplitX, 1e-4);
+        Assert.AreEqual(0.7, restored.QuadSplitY, 1e-4);
+
+        Assert.IsTrue(fixture.Source.LastQuadLayout,
+            "restoring quad view must reach the frame source");
+        Assert.AreEqual(3, fixture.Source.LastActiveSlot);
+        Assert.AreEqual(0.3f, fixture.Source.LastSplitX, 1e-4f);
+        Assert.AreEqual(0.7f, fixture.Source.LastSplitY, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Returning_quad_presentation_to_defaults_clears_the_block()
+    {
+        using var fixture = new Fixture(quadLayout: true);
+        fixture.Scene.QuadView = true;
+        Assert.IsNotNull(fixture.Workspace.Layout.Viewport);
+
+        fixture.Scene.QuadView = false;
+        Assert.IsNull(fixture.Workspace.Layout.Viewport,
+            "single layout with default splits stores nothing");
+    }
+
+    [TestMethod]
+    public void Quad_preference_is_ignored_when_the_host_lacks_layout_support()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.UpdateViewportState(new ViewportWorkspaceState
+        {
+            QuadView = true,
+            ActiveViewportSlot = 2,
+            QuadSplitX = 0.4f,
+            QuadSplitY = 0.6f,
+        });
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.IsFalse(restored.QuadView,
+            "a v1.33 host must not enter a quad layout it cannot render");
+        Assert.IsFalse(fixture.Source.LastQuadLayout);
+        Assert.AreEqual(0, fixture.Source.SplitCalls,
+            "split exports are absent too, so nothing is sent");
+    }
+
+    [TestMethod]
     public void Navigation_hints_follow_canvas_focus_and_the_user_preference()
     {
         using var fixture = new Fixture();
@@ -1550,6 +1611,25 @@ public sealed class SceneViewportWiringTests
         {
             quad = LastQuadLayout;
             activeSlot = LastActiveSlot;
+            return true;
+        }
+
+        public int SplitCalls { get; private set; }
+        public float LastSplitX { get; private set; } = 0.5f;
+        public float LastSplitY { get; private set; } = 0.5f;
+
+        public bool TrySetViewportSplit(float splitX, float splitY)
+        {
+            SplitCalls++;
+            LastSplitX = splitX;
+            LastSplitY = splitY;
+            return true;
+        }
+
+        public bool TryGetViewportSplit(out float splitX, out float splitY)
+        {
+            splitX = LastSplitX;
+            splitY = LastSplitY;
             return true;
         }
 

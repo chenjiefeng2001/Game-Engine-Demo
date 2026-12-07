@@ -9,11 +9,14 @@ namespace Nova.UI.Core.Layout;
 public static class LayoutValidator
 {
     private const int MaxViewportBookmarks = 64;
+    private const int ViewportSlotCount = 4;
     private const float MaxViewportCoordinate = 1_000_000f;
     private const int MaxOverlayMask = (1 << 9) - 1;
     private const float DefaultGridCellSize = 1f;
     private const float DefaultGridOpacity = 0.5f;
     private const int DefaultOverlayMask = (1 << 0) | (1 << 3) | (1 << 4);
+    private const float MinQuadSplit = 0.1f;
+    private const float MaxQuadSplit = 0.9f;
 
     public static WorkspaceLayout Normalize(WorkspaceLayout? candidate, WorkspaceLayout? defaults = null)
     {
@@ -179,6 +182,25 @@ public static class LayoutValidator
         var showNavigationHints = candidate.ShowNavigationHints == true
             ? (bool?)null
             : candidate.ShowNavigationHints;
+        var quadView = candidate.QuadView == true ? true : (bool?)null;
+        int? activeViewportSlot = null;
+        if (candidate.ActiveViewportSlot is { } slot)
+        {
+            var normalizedSlot = Math.Clamp(slot, 1, ViewportSlotCount);
+            activeViewportSlot = normalizedSlot == 1 ? null : normalizedSlot;
+        }
+        float? quadSplitX = null;
+        if (candidate.QuadSplitX is { } splitX)
+        {
+            var normalizedSplit = FiniteFloat(splitX, 0.5f, MinQuadSplit, MaxQuadSplit);
+            quadSplitX = normalizedSplit == 0.5f ? null : normalizedSplit;
+        }
+        float? quadSplitY = null;
+        if (candidate.QuadSplitY is { } splitY)
+        {
+            var normalizedSplit = FiniteFloat(splitY, 0.5f, MinQuadSplit, MaxQuadSplit);
+            quadSplitY = normalizedSplit == 0.5f ? null : normalizedSplit;
+        }
 
         if (bookmarks.Length == 0
             && measureStart is null
@@ -190,7 +212,11 @@ public static class LayoutValidator
             && gridPlane is null
             && overlayMask is null
             && renderMode is null
-            && showNavigationHints is null)
+            && showNavigationHints is null
+            && quadView is null
+            && activeViewportSlot is null
+            && quadSplitX is null
+            && quadSplitY is null)
         {
             return null;
         }
@@ -208,6 +234,10 @@ public static class LayoutValidator
             OverlayMask = overlayMask,
             RenderMode = renderMode,
             ShowNavigationHints = showNavigationHints,
+            QuadView = quadView,
+            ActiveViewportSlot = activeViewportSlot,
+            QuadSplitX = quadSplitX,
+            QuadSplitY = quadSplitY,
         };
     }
 

@@ -5,13 +5,16 @@ namespace Nova.UI.Core.Layout;
 /// to tab groups; schema v5 adds persisted viewport bookmarks and the ruler
 /// segment; schema v6 adds the orbit-style preference; schema v7 adds the
 /// viewport display preferences (grid, overlays, render mode, navigation
-/// hints); v1 shell fields and the v2 dock snapshot remain readable.
+/// hints) and the quad presentation layout; v1 shell fields and the v2 dock
+/// snapshot remain readable.
 /// </summary>
 public sealed record WorkspaceLayout
 {
     public const int CurrentSchemaVersion = 7;
     public const int HiddenPanelsSchemaVersion = 3;
-    public const int ViewportStateSchemaVersion = 6;
+
+    /// <summary>First schema that carries the current viewport state block.</summary>
+    public const int ViewportStateSchemaVersion = 7;
     public const int MinPanelWidth = 160;
     public const int MinPanelHeight = 120;
     public const int MinConsoleHeight = 80;

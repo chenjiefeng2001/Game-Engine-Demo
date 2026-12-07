@@ -166,6 +166,10 @@ public sealed class LayoutSerializerTests
                 OverlayMask = 0x7FFFFFFF,
                 RenderMode = "Cavity",
                 ShowNavigationHints = false,
+                QuadView = true,
+                ActiveViewportSlot = 9,
+                QuadSplitX = -1f,
+                QuadSplitY = 4f,
             },
         };
 
@@ -183,6 +187,11 @@ public sealed class LayoutSerializerTests
             "the overlay mask stays inside the documented bits 0..8");
         Assert.AreEqual("Cavity", viewport.RenderMode);
         Assert.IsFalse(viewport.ShowNavigationHints);
+        Assert.IsTrue(viewport.QuadView);
+        Assert.AreEqual(4, viewport.ActiveViewportSlot,
+            "pane indexes clamp to the four native slots");
+        Assert.AreEqual(0.1f, viewport.QuadSplitX!.Value, 1e-4f);
+        Assert.AreEqual(0.9f, viewport.QuadSplitY!.Value, 1e-4f);
     }
 
     [TestMethod]
@@ -271,6 +280,10 @@ public sealed class LayoutSerializerTests
                 OverlayMask = 25,
                 RenderMode = "Shaded",
                 ShowNavigationHints = true,
+                QuadView = false,
+                ActiveViewportSlot = 1,
+                QuadSplitX = 0.5f,
+                QuadSplitY = 0.5f,
             },
         });
 
