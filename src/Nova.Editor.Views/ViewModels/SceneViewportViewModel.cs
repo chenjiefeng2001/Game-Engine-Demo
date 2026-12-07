@@ -594,15 +594,25 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SceneViewportPivotMode.Cursor,
     ];
 
-    public string PivotLabel => PivotMode switch
-    {
-        SceneViewportPivotMode.Active => NovaStrings.Get("viewport.pivot.active"),
-        SceneViewportPivotMode.Individual =>
-            NovaStrings.Get("viewport.pivot.individual"),
-        SceneViewportPivotMode.Bounds => NovaStrings.Get("viewport.pivot.bounds"),
-        SceneViewportPivotMode.Cursor => NovaStrings.Get("viewport.pivot.cursor"),
-        _ => NovaStrings.Get("viewport.pivot.median"),
-    };
+    public string PivotLabel => PivotModeDisplayName(PivotMode);
+
+    /// <summary>
+    /// Localized display name for a pivot mode. Shared by the toolbar label and
+    /// the pivot dropdown so "Bounds"/"Cursor" do not leak raw enum names.
+    /// </summary>
+    public static string PivotModeDisplayName(SceneViewportPivotMode mode)
+        => mode switch
+        {
+            SceneViewportPivotMode.Active =>
+                NovaStrings.Get("viewport.pivot.active"),
+            SceneViewportPivotMode.Individual =>
+                NovaStrings.Get("viewport.pivot.individual"),
+            SceneViewportPivotMode.Bounds =>
+                NovaStrings.Get("viewport.pivot.bounds"),
+            SceneViewportPivotMode.Cursor =>
+                NovaStrings.Get("viewport.pivot.cursor"),
+            _ => NovaStrings.Get("viewport.pivot.median"),
+        };
 
     public double CursorX
     {

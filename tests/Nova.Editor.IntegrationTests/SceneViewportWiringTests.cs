@@ -519,9 +519,9 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
-    public void Snap_mode_display_names_are_localized_for_every_mode()
+    public void Viewport_enum_display_names_are_localized_for_every_mode()
     {
-        var expected = new Dictionary<SceneViewportSnapMode, string>
+        var expectedSnap = new Dictionary<SceneViewportSnapMode, string>
         {
             [SceneViewportSnapMode.Absolute] = "Absolute",
             [SceneViewportSnapMode.Incremental] = "Incremental",
@@ -531,17 +531,36 @@ public sealed class SceneViewportWiringTests
             [SceneViewportSnapMode.Face] = "Face center",
         };
 
-        foreach (var pair in expected)
+        foreach (var pair in expectedSnap)
         {
             Assert.AreEqual(pair.Value,
                 SceneViewportViewModel.SnapModeDisplayName(pair.Key));
             Assert.AreEqual(pair.Value,
-                SnapModeLabelConverter.Instance.Convert(
+                ViewportEnumLabelConverter.Instance.Convert(
                     pair.Key, typeof(string), null,
                     System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        Assert.IsNull(SnapModeLabelConverter.Instance.Convert(
+        var expectedPivot = new Dictionary<SceneViewportPivotMode, string>
+        {
+            [SceneViewportPivotMode.Median] = "Median",
+            [SceneViewportPivotMode.Active] = "Active",
+            [SceneViewportPivotMode.Individual] = "Individual",
+            [SceneViewportPivotMode.Bounds] = "Bounding box center",
+            [SceneViewportPivotMode.Cursor] = "3D Cursor",
+        };
+
+        foreach (var pair in expectedPivot)
+        {
+            Assert.AreEqual(pair.Value,
+                SceneViewportViewModel.PivotModeDisplayName(pair.Key));
+            Assert.AreEqual(pair.Value,
+                ViewportEnumLabelConverter.Instance.Convert(
+                    pair.Key, typeof(string), null,
+                    System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        Assert.IsNull(ViewportEnumLabelConverter.Instance.Convert(
             null, typeof(string), null,
             System.Globalization.CultureInfo.InvariantCulture),
             "non-enum items fall back to no text");

@@ -66,7 +66,7 @@
   </UserControl.Styles>
 
   <UserControl.Resources>
-    <conv:SnapModeLabelConverter x:Key="SnapModeLabel" />
+    <conv:ViewportEnumLabelConverter x:Key="ViewportEnumLabel" />
   </UserControl.Resources>
 
   <Border Classes="nova-panel" Padding="0" ClipToBounds="True">
@@ -353,7 +353,7 @@
                                   AutomationProperties.Name="{loc:Text viewport.snap.mode}">
                           <ComboBox.ItemTemplate>
                             <DataTemplate>
-                              <TextBlock Text="{Binding Converter={StaticResource SnapModeLabel}}" />
+                              <TextBlock Text="{Binding Converter={StaticResource ViewportEnumLabel}}" />
                             </DataTemplate>
                           </ComboBox.ItemTemplate>
                         </ComboBox>
@@ -440,7 +440,13 @@
                                     ItemsSource="{Binding PivotModes}"
                                     SelectedItem="{Binding PivotMode, Mode=TwoWay}"
                                     IsEnabled="{Binding SupportsGizmoState}"
-                                    AutomationProperties.Name="{loc:Text viewport.pivot.title}" />
+                                    AutomationProperties.Name="{loc:Text viewport.pivot.title}">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding Converter={StaticResource ViewportEnumLabel}}" />
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
                           <TextBlock Grid.Row="11" Text="{loc:Text viewport.section.rendering}"
                                      Classes="nova-section-title" />
                           <TextBlock Grid.Row="12" Text="{loc:Text viewport.render.mode}" Classes="nova-muted" />
