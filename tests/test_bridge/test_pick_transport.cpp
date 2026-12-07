@@ -69,91 +69,42 @@ bool FetchPick(EngineHostHandle handle, PickResultPacket* out,
     return true;
 }
 
-/// �?presentation target 内找到一个确实命中实体的坐标�?
-///
-/// 刻意**�?*用粗网格扫描：gp01 �?production frame 只有 7296/480000 �?
-/// 非背景像素（�?1.5%），网格几乎必然全部落空（早期版本正是这样失败的）�?
-/// 这里改为**从真�?color attachment 量出内容位置**，与 tests/test_pick 一致：
-/// 已知坐标来自帧内容本身，而不是猜测或复制投影矩阵�?
-bool FindHitCoordinate(EngineHostHandle handle, float* x, float* y) {
-    auto* host = static_cast<editor_bridge::EngineHost*>(handle);
-    std::vector<uint8_t> pixels;
-    if (host->ReadPresentationPixels(pixels) <= 0 || pixels.empty()) return false;
+/// Collect canonical top-left pixels whose Object-ID attachment entry is a
+/// real entity. The pick pass writes that attachment in the same batch as the
+/// mesh pass, so the list is the authoritative hit set rather than a guess
+/// derived from frame colors (background, grid and overlays have no pick id).
+bool CollectPickIdPixels(EngineHostHandle handle,
+                         std::vector<std::pair<int, int>>* out,
+                         size_t maxCount, RuntimeResult* result) {
+    out->clear();
+    // A pick request is what enables the same-frame Object-ID pass. The
+    // coordinate used to trigger it does not matter; the attachment it
+    // produces is the authoritative source of hit pixels.
+    if (RequestPick(handle, 1.0f, 1.0f, result) <= 0) return false;
+    if (Pump(handle, result) != 0) return false;
+    PickResultPacket trigger{};
+    (void)FetchPick(handle, &trigger, result);
 
+    auto* host = static_cast<editor_bridge::EngineHost*>(handle);
+    std::vector<int32_t> ids;
+    if (host->ReadPresentationPickIdsForTest(ids) <= 0 || ids.empty()) return false;
     const int width = host->PresentationTargetWidth();
     const int height = host->PresentationTargetHeight();
-    if (static_cast<int>(pixels.size()) < width * height * 4) return false;
+    if (width <= 0 || height <= 0) return false;
+    if (static_cast<int>(ids.size()) < width * height) return false;
 
-    const uint8_t clearR = 13, clearG = 13, clearB = 18;   // 0.05/0.05/0.07
-    int bestX = -1, bestY = -1;
-    // Prefer a cyan/blue sprite pixel. The first arbitrary non-clear pixel can
-    // be a DebugDraw axis or gizmo overlay, which carries no sprite pick ID.
-    for (int glY = height - 1; glY >= 0 && bestX < 0; --glY) {
-        for (int glX = 0; glX < width; ++glX) {
-            const size_t o = (static_cast<size_t>(glY) * width + glX) * 4;
-            const int r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
-            if (b >= 120 && g >= 100 && b > r + 40) {
-                bestX = glX; bestY = glY; break;
-            }
+    // The attachment is read in GL bottom-left row order; report canonical
+    // top-left coordinates exactly like ReadPickPixel expects (py = H - 1 - y).
+    for (int glY = 0; glY < height && out->size() < maxCount; ++glY) {
+        for (int glX = 0; glX < width && out->size() < maxCount; ++glX) {
+            const int32_t id = ids[static_cast<size_t>(glY) * width + glX];
+            if (id >= 1) out->emplace_back(glX, height - 1 - glY);
         }
     }
-    for (int glY = height - 1; glY >= 0 && bestX < 0; --glY) {
-        for (int glX = 0; glX < width; ++glX) {
-            const size_t o = (static_cast<size_t>(glY) * width + glX) * 4;
-            const int r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
-            const bool isClear = std::abs(r - clearR) <= 2 &&
-                                 std::abs(g - clearG) <= 2 &&
-                                 std::abs(b - clearB) <= 2;
-            const bool isBlack = r <= 2 && g <= 2 && b <= 2;
-            const bool isGradient = r >= 5 && r <= 32 && g >= 7 &&
-                                    g <= 38 && b >= 9 && b <= 48 &&
-                                    b >= r && g >= r;
-            const bool isGrayGrid = std::abs(r - g) <= 6 &&
-                                    std::abs(g - b) <= 6;
-            if (isClear || isBlack || isGradient || isGrayGrid) continue;
-            bestX = glX; bestY = glY; break;
-        }
-    }    if (bestX < 0) return false;
-
-    // canonical 坐标�?top-left 原点（D3-C3）：py = H - 1 - y
-    *x = static_cast<float>(bestX);
-    *y = static_cast<float>(height - 1 - bestY);
-    return true;
+    return !out->empty();
 }
 
-/// 收集 presentation target 内的**内容像素**（canonical top-left 坐标）�?
-/// �?`FindHitCoordinate` 同一判据（非背景、非纯黑），但返回候选列表：
-/// 身份回归需�?索引 > 0 的命�?，不能只拿第一个像素�?
-void CollectContentPixels(EngineHostHandle handle,
-                          std::vector<std::pair<int, int>>* out,
-                          size_t maxCount) {
-    auto* host = static_cast<editor_bridge::EngineHost*>(handle);
-    std::vector<uint8_t> pixels;
-    if (host->ReadPresentationPixels(pixels) <= 0 || pixels.empty()) return;
-
-    const int width = host->PresentationTargetWidth();
-    const int height = host->PresentationTargetHeight();
-    if (static_cast<int>(pixels.size()) < width * height * 4) return;
-
-    const uint8_t clearR = 13, clearG = 13, clearB = 18;
-    for (int glY = height - 1; glY >= 0 && out->size() < maxCount; glY -= 8) {
-        for (int glX = 0; glX < width && out->size() < maxCount; glX += 8) {
-            const size_t o = (static_cast<size_t>(glY) * width + glX) * 4;
-            const int r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
-            const bool isClear = std::abs(r - clearR) <= 2 &&
-                                 std::abs(g - clearG) <= 2 &&
-                                 std::abs(b - clearB) <= 2;
-            const bool isBlack = r <= 2 && g <= 2 && b <= 2;
-            const bool isGradient = r >= 5 && r <= 32 && g >= 7 &&
-                                    g <= 38 && b >= 9 && b <= 48 &&
-                                    b >= r && g >= r;
-            if (isClear || isBlack || isGradient) continue;
-            out->emplace_back(glX, height - 1 - glY);   // canonical top-left
-        }
-    }
-}
-
-/// 取实体名（走既有 op，不新增 ABI）�?
+/// Fetch the entity name through the existing op; no ABI is added.
 std::string FetchEntityName(EngineHostHandle handle, int32_t index,
                             RuntimeResult* result) {
     // 容量必须等于�?op 的静态容量（FetchCapacityForOp(GET_ENTITY_NAME) == 4096），
@@ -221,9 +172,8 @@ TEST(EditorHostAbiTest, D3PickRequestPumpFetchHappyPath) {
     ASSERT_EQ(Pump(handle, &result), 0);
 
     std::vector<std::pair<int, int>> candidates;
-    CollectContentPixels(handle, &candidates, 256);
-    ASSERT_FALSE(candidates.empty())
-        << "no candidate content pixels; scene content may be empty";
+    ASSERT_TRUE(CollectPickIdPixels(handle, &candidates, 256, &result))
+        << "no pick-id pixels; scene content may be empty";
 
     int64_t requestId = -1;
     PickResultPacket packet{};
@@ -348,8 +298,8 @@ TEST(EditorHostAbiTest, D3PickEntityIndexTracksIdentityAcrossDeletion) {
     ASSERT_EQ(Pump(handle, &result), 0);
 
     std::vector<std::pair<int, int>> candidates;
-    CollectContentPixels(handle, &candidates, 64);
-    ASSERT_FALSE(candidates.empty()) << "scene content may be empty";
+    ASSERT_TRUE(CollectPickIdPixels(handle, &candidates, 64, &result))
+        << "scene content may be empty";
 
     // 找一�?命中且索�?> 0"的像素：索引 0 的实体被删除后就不存在了，无法验证位移�?
     float hx = 0.0f, hy = 0.0f;
