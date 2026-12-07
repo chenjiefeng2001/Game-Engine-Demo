@@ -108,4 +108,146 @@ public sealed class ViewportPaneLayoutTests
         Assert.AreEqual(0d, paneWidth, 1e-9);
         Assert.AreEqual(0d, paneHeight, 1e-9);
     }
+
+    [TestMethod]
+    public void Dpi_split_matches_the_native_physical_pixel_boundary()
+    {
+        var scales = new[] { 1d, 1.25d, 4d / 3d, 1.5d, 1.75d, 2d };
+        var sizes = new[]
+        {
+            (Width: 801d, Height: 601d),
+            // 1001 × 1.5 = 1501.5 px forces the ceil and a one-pixel
+            // difference from splitting the DIP extent directly.
+            (Width: 1001d, Height: 999d),
+            (Width: 1920d, Height: 1080d),
+            (Width: 2560d, Height: 1440d),
+        };
+
+        foreach (var scale in scales)
+        {
+            foreach (var (width, height) in sizes)
+            {
+                Assert.AreEqual((int)Math.Ceiling(width * scale),
+                    ViewportPaneLayout.PhysicalExtent(width, scale));
+                Assert.AreEqual((int)Math.Ceiling(height * scale),
+                    ViewportPaneLayout.PhysicalExtent(height, scale));
+
+                foreach (var ratio in new[] { 0.5d, 0.3d, 0.7d })
+                {
+                    var pixelWidth = ViewportPaneLayout.PhysicalExtent(
+                        width, scale);
+                    var pixelHeight = ViewportPaneLayout.PhysicalExtent(
+                        height, scale);
+                    var expectedX = ViewportPaneLayout.SplitPixel(
+                        pixelWidth, ratio) / scale;
+                    var expectedY = ViewportPaneLayout.SplitPixel(
+                        pixelHeight, ratio) / scale;
+
+                    Assert.AreEqual(expectedX,
+                        ViewportPaneLayout.SplitDip(width, scale, ratio),
+                        scale * 1e-9,
+                        $"split X at {width} DIP @ {scale}");
+                    Assert.AreEqual(expectedY,
+                        ViewportPaneLayout.SplitDip(height, scale, ratio),
+                        scale * 1e-9,
+                        $"split Y at {height} DIP @ {scale}");
+
+                    // The half-open boundary belongs to the right/bottom pane,
+                    // matching native PaneAtPoint on framebuffer pixels.
+                    Assert.AreEqual(1, ViewportPaneLayout.PaneAtPointDip(
+                        Math.Max(0d, expectedX - 0.01d), 1d,
+                        width, height, scale, ratio, ratio));
+                    Assert.AreEqual(2, ViewportPaneLayout.PaneAtPointDip(
+                        expectedX, 1d, width, height, scale, ratio, ratio));
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Dpi_pane_rects_tile_the_canvas_without_gaps_or_overlap()
+    {
+        var scales = new[] { 1d, 1.25d, 1.5d, 1.75d, 2d };
+        var sizes = new[]
+        {
+            (Width: 801d, Height: 601d),
+            (Width: 1001d, Height: 999d),
+            (Width: 1920d, Height: 1080d),
+        };
+
+        foreach (var scale in scales)
+        {
+            foreach (var (width, height) in sizes)
+            {
+                foreach (var (splitX, splitY) in new[]
+                {
+                    (X: 0.5d, Y: 0.5d),
+                    (X: 0.3d, Y: 0.7d),
+                })
+                {
+                    ViewportPaneLayout.PaneRectDip(1, width, height,
+                        scale, splitX, splitY,
+                        out var x1, out var y1, out var w1, out var h1);
+                    ViewportPaneLayout.PaneRectDip(2, width, height,
+                        scale, splitX, splitY,
+                        out var x2, out var y2, out var w2, out var h2);
+                    ViewportPaneLayout.PaneRectDip(3, width, height,
+                        scale, splitX, splitY,
+                        out var x3, out var y3, out var w3, out var h3);
+                    ViewportPaneLayout.PaneRectDip(4, width, height,
+                        scale, splitX, splitY,
+                        out var x4, out var y4, out var w4, out var h4);
+
+                    var splitDipX = ViewportPaneLayout.SplitDip(
+                        width, scale, splitX);
+                    var splitDipY = ViewportPaneLayout.SplitDip(
+                        height, scale, splitY);
+                    var pixelWidth = ViewportPaneLayout.PhysicalExtent(
+                        width, scale);
+                    var pixelHeight = ViewportPaneLayout.PhysicalExtent(
+                        height, scale);
+                    var frameWidthDip = pixelWidth / scale;
+                    var frameHeightDip = pixelHeight / scale;
+                    Assert.AreEqual(0d, x1);
+                    Assert.AreEqual(0d, y1);
+                    Assert.AreEqual(splitDipX, w1, scale * 1e-9);
+                    Assert.AreEqual(splitDipY, h1, scale * 1e-9);
+                    Assert.AreEqual(splitDipX, x2, scale * 1e-9);
+                    // The framebuffer is ceil(dip × scale), so its DIP extent
+                    // may exceed the canvas by less than one pixel; the extra
+                    // sliver is clipped but remains part of the native pane.
+                    Assert.AreEqual(frameWidthDip, x2 + w2, scale * 1e-9);
+                    Assert.AreEqual(splitDipY, y3, scale * 1e-9);
+                    Assert.AreEqual(frameHeightDip, y3 + h3, scale * 1e-9);
+                    Assert.AreEqual(0d, x3);
+                    Assert.AreEqual(x2, x4);
+                    Assert.AreEqual(y3, y4);
+                    Assert.AreEqual(w2, w4);
+                    Assert.AreEqual(h3, h4);
+
+                    // Converting back to physical pixels recovers the native
+                    // integer split exactly, with the remainder on pane 2/4.
+                    Assert.AreEqual((int)Math.Round(w1 * scale),
+                        ViewportPaneLayout.SplitPixel(pixelWidth, splitX));
+                    Assert.AreEqual((int)Math.Round(h1 * scale),
+                        ViewportPaneLayout.SplitPixel(pixelHeight, splitY));
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Dpi_helpers_fall_back_to_unity_for_invalid_scales()
+    {
+        Assert.AreEqual(801,
+            ViewportPaneLayout.PhysicalExtent(801d, 0d));
+        Assert.AreEqual(801,
+            ViewportPaneLayout.PhysicalExtent(801d, double.NaN));
+        Assert.AreEqual(801,
+            ViewportPaneLayout.PhysicalExtent(801d, -2d));
+        ViewportPaneLayout.PaneRectDip(2, 801d, 601d, 0d, 0.5d, 0.5d,
+            out var x, out _, out var w, out _);
+        Assert.AreEqual(400d, x);
+        Assert.AreEqual(401d, w);
+    }
 }
