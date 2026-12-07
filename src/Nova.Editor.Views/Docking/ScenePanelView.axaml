@@ -506,6 +506,9 @@
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{loc:Text viewport.measure.hint}" />
+                            <CheckBox
+                                      Content="{loc:Text viewport.hints.toggle}"
+                                      IsChecked="{Binding ShowNavigationHints, Mode=TwoWay}" />
                           </StackPanel>
                           <TextBlock Grid.Row="26" Text="{loc:Text viewport.normal.source}"
                                      Classes="nova-muted" />
@@ -905,7 +908,7 @@
       </Border>
 
       <Border layout:ViewportGridPanel.Region="viewport.status" Classes="nova-status" Padding="8,0">
-        <nova:NovaGrid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+        <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
           <TextBlock Grid.Column="0" x:Name="ViewportSizeText"
                      Text="{loc:Text viewport.readout.empty-dip}"
                      Classes="nova-mono"
@@ -921,7 +924,18 @@
                      FontSize="{DynamicResource Nova.Number.font.size.sm}"
                      VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" />
-          <TextBlock Grid.Column="3" x:Name="ViewportStateText"
+          <!-- Numpad hint strip: only shown while the canvas owns keyboard
+               focus, because that is when the bindings are actually armed. -->
+          <TextBlock Grid.Column="3" x:Name="ViewportNavigationHintText"
+                     Text="{loc:Text viewport.hints.numpad}"
+                     Classes="nova-muted"
+                     FontSize="{DynamicResource Nova.Number.font.size.sm}"
+                     VerticalAlignment="Center"
+                     Margin="8,0,0,0"
+                     TextTrimming="CharacterEllipsis"
+                     IsVisible="{Binding NavigationHintsVisible}"
+                     AutomationProperties.AutomationId="ViewportNavigationHintText" />
+          <TextBlock Grid.Column="4" x:Name="ViewportStateText"
                      Text="{loc:Text viewport.state.offline}"
                      Classes="nova-muted"
                      FontSize="{DynamicResource Nova.Number.font.size.sm}"

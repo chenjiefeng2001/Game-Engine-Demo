@@ -88,6 +88,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _deltaText = string.Empty;
     private bool _showPictureInPicture;
     private bool _gameDebugMenuOpen;
+    private bool _showNavigationHints = true;
+    private bool _navigationHintsFocused;
     private readonly DispatcherTimer _runtimePump;
     private long _lastRuntimePumpTimestamp;
     private string? _playError;
@@ -102,6 +104,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             Raise(nameof(IsLive));
             Raise(nameof(CanShowPictureInPicture));
             Raise(nameof(CanOpenGameDebugMenu));
+            Raise(nameof(NavigationHintsVisible));
             if (!IsLive)
             {
                 ShowPictureInPicture = false;
@@ -1398,6 +1401,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             }
         }
         Raise(nameof(CanShowPictureInPicture));
+        Raise(nameof(NavigationHintsVisible));
         RefreshCameraSnapshot();
     }
 
@@ -1559,6 +1563,40 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
         var next = current with { NearPlane = near, FarPlane = far };
         TryWriteActiveCameraSnapshot(next);
+    }
+
+    /// <summary>
+    /// The numpad hint strip only advertises bindings that can actually fire:
+    /// the viewport must hold keyboard focus and the host must expose camera
+    /// state. Offline viewports stay silent instead of advertising dead keys.
+    /// </summary>
+    public bool NavigationHintsVisible =>
+        _showNavigationHints && _navigationHintsFocused &&
+        Capabilities.SupportsCameraState;
+
+    /// <summary>User preference for the numpad hint strip in the status bar.</summary>
+    public bool ShowNavigationHints
+    {
+        get => _showNavigationHints;
+        set
+        {
+            if (!Set(ref _showNavigationHints, value))
+                return;
+            Raise(nameof(NavigationHintsVisible));
+        }
+    }
+
+    /// <summary>
+    /// Called by the panel when keyboard focus enters or leaves the canvas. The
+    /// numpad bindings are only armed while the canvas owns focus, so the hint
+    /// strip follows the same gate instead of promising inert shortcuts.
+    /// </summary>
+    public void SetNavigationHintsFocused(bool focused)
+    {
+        if (_navigationHintsFocused == focused)
+            return;
+        _navigationHintsFocused = focused;
+        Raise(nameof(NavigationHintsVisible));
     }
 
     public SceneViewportOverlayLayout Layout { get; private set; }

@@ -551,6 +551,9 @@ public static class TextCatalogFactory
         yield return New("viewport.shading.current", "Shading: {0}");
         yield return New("viewport.camera-view.tip",
             "Toggle camera view (Ctrl+NumPad0)");
+        yield return New("viewport.hints.numpad",
+            "NumPad: 1/3/7 view · Ctrl opposite · 2/4/6/8 orbit · 5 projection · 0 frame · Ctrl+0 camera · / local view");
+        yield return New("viewport.hints.toggle", "Navigation hints");
         yield return New("viewport.select-similar.requires-selection",
             "Select an entity to match similar entities");
         yield return New("viewport.align.x-min", "Min X");
