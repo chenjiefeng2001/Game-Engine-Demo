@@ -210,7 +210,7 @@ public sealed class SceneViewportChromeTests
     }
 
     [TestMethod]
-    public void Measure_active_checkbox_entering_clears_the_previous_segment()
+    public void Measure_active_checkbox_entering_clears_only_the_pending_segment()
     {
         using var fixture = new Fixture();
         var scene = fixture.ViewModel.Scene;
@@ -224,6 +224,8 @@ public sealed class SceneViewportChromeTests
         Assert.IsTrue(scene.MeasureActive);
         Assert.IsFalse(scene.MeasureHasStart);
         Assert.IsNull(scene.MeasureDistance);
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count,
+            "completed annotations survive re-entering ruler mode");
     }
 
     [TestMethod]

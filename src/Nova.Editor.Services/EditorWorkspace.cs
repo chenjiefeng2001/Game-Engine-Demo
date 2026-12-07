@@ -1085,7 +1085,7 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
-    /// Persists viewport bookmarks, the completed ruler segment and the
+    /// Persists viewport bookmarks, completed ruler segments and the
     /// viewport display preferences without re-applying the dock layout.
     /// Passing null clears the stored state.
     /// </summary>
@@ -1142,6 +1142,7 @@ public sealed class EditorWorkspace
 
         return left.MeasureStart == right.MeasureStart
             && left.MeasureEnd == right.MeasureEnd
+            && SameMeasurements(left.Measurements, right.Measurements)
             && left.TurntableOrbit == right.TurntableOrbit
             && left.GridVisible == right.GridVisible
             && left.GridCellSize == right.GridCellSize
@@ -1160,6 +1161,22 @@ public sealed class EditorWorkspace
             && left.QuadSplitX == right.QuadSplitX
             && left.QuadSplitY == right.QuadSplitY
             && SameSlotCameras(left.SlotCameras, right.SlotCameras);
+    }
+
+    private static bool SameMeasurements(
+        IReadOnlyList<ViewportMeasureSegment>? left,
+        IReadOnlyList<ViewportMeasureSegment>? right)
+    {
+        var leftSegments = left ?? Array.Empty<ViewportMeasureSegment>();
+        var rightSegments = right ?? Array.Empty<ViewportMeasureSegment>();
+        if (leftSegments.Count != rightSegments.Count)
+            return false;
+        for (var i = 0; i < leftSegments.Count; i++)
+        {
+            if (leftSegments[i] != rightSegments[i])
+                return false;
+        }
+        return true;
     }
 
     private static bool SameSlotCameras(

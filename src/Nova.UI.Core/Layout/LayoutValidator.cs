@@ -9,6 +9,7 @@ namespace Nova.UI.Core.Layout;
 public static class LayoutValidator
 {
     private const int MaxViewportBookmarks = 64;
+    private const int MaxViewportMeasurements = 64;
     private const int ViewportSlotCount = 4;
     private const float MaxViewportCoordinate = 1_000_000f;
     private const int MaxOverlayMask = (1 << 11) - 1;
@@ -133,8 +134,23 @@ public static class LayoutValidator
             .Take(MaxViewportBookmarks)
             .ToArray();
 
-        var measureStart = NormalizeMeasurePoint(candidate.MeasureStart);
-        var measureEnd = NormalizeMeasurePoint(candidate.MeasureEnd);
+        var measurements = NormalizeMeasurements(candidate.Measurements);
+        var legacyStart = NormalizeMeasurePoint(candidate.MeasureStart);
+        var legacyEnd = NormalizeMeasurePoint(candidate.MeasureEnd);
+        // v7 stored exactly one completed segment in MeasureStart/MeasureEnd.
+        // Migrate it into the v8 list only when the list is absent; when both
+        // are present the list wins so a re-normalized layout cannot duplicate
+        // the mirrored last segment.
+        if (measurements.Count == 0 && legacyStart is { } start
+            && legacyEnd is { } end)
+        {
+            measurements.Add(new ViewportMeasureSegment(start, end));
+        }
+        var lastMeasurement = measurements.Count == 0
+            ? null
+            : measurements[^1];
+        var measureStart = lastMeasurement?.Start;
+        var measureEnd = lastMeasurement?.End;
         // Default-valued display preferences are stored as null so the block
         // stays empty when the user never changed them. This also keeps the
         // view-model's idempotent apply check stable for hand-edited layouts
@@ -247,6 +263,7 @@ public static class LayoutValidator
             .ToArray();
 
         if (bookmarks.Length == 0
+            && measurements.Count == 0
             && measureStart is null
             && measureEnd is null
             && candidate.TurntableOrbit
@@ -272,6 +289,9 @@ public static class LayoutValidator
         return new ViewportWorkspaceState
         {
             Bookmarks = bookmarks.Length == 0 ? null : bookmarks,
+            Measurements = measurements.Count == 0
+                ? null
+                : measurements.ToArray(),
             MeasureStart = measureStart,
             MeasureEnd = measureEnd,
             TurntableOrbit = candidate.TurntableOrbit,
@@ -327,6 +347,31 @@ public static class LayoutValidator
             Math.Clamp(point.X, -MaxViewportCoordinate, MaxViewportCoordinate),
             Math.Clamp(point.Y, -MaxViewportCoordinate, MaxViewportCoordinate),
             Math.Clamp(point.Z, -MaxViewportCoordinate, MaxViewportCoordinate));
+    }
+
+    private static List<ViewportMeasureSegment> NormalizeMeasurements(
+        IReadOnlyList<ViewportMeasureSegment>? candidate)
+    {
+        var result = new List<ViewportMeasureSegment>();
+        if (candidate is null)
+            return result;
+        foreach (var segment in candidate)
+        {
+            if (segment is null)
+                continue;
+            var start = NormalizeMeasurePoint(segment.Start);
+            var end = NormalizeMeasurePoint(segment.End);
+            if (start is not { } normalizedStart || end is not { } normalizedEnd)
+                continue;
+            result.Add(new ViewportMeasureSegment(
+                normalizedStart, normalizedEnd));
+        }
+        if (result.Count > MaxViewportMeasurements)
+        {
+            result.RemoveRange(
+                0, result.Count - MaxViewportMeasurements);
+        }
+        return result;
     }
 
     private static bool IsFinite(float value)

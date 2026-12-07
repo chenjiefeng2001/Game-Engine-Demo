@@ -104,14 +104,19 @@
                     BorderThickness="1" />
           </Canvas>
 
-          <!-- Ruler mode overlay. The code-behind projects the two stored
-               world points through the active pane camera every frame, so the
-               segment stays anchored while the view navigates. -->
+          <!-- Ruler mode overlay. The code-behind projects the stored world
+               points through the active pane camera every frame, so completed
+               annotations and the in-progress segment stay anchored while the
+               view navigates. -->
           <Canvas x:Name="MeasureOverlay"
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Stretch"
                   IsHitTestVisible="False"
                   IsVisible="{Binding MeasureVisible}">
+            <Canvas x:Name="CompletedMeasureCanvas"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    IsHitTestVisible="False" />
             <Line x:Name="MeasureLineSegment"
                   Stroke="{DynamicResource Nova.Brush.color.accent}"
                   StrokeThickness="1"

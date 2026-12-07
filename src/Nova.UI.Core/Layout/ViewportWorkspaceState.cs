@@ -4,22 +4,32 @@ using Nova.UI.Core.Viewport;
 namespace Nova.UI.Core.Layout;
 
 /// <summary>
-/// Persisted viewport authoring state (layout schema v7): named camera
-/// bookmarks, the last completed ruler segment, the orbit-style preference,
-/// the display preferences (grid, overlays, render mode, navigation hints) and
-/// the quad presentation layout survive a restart. Tool mode, selection and
-/// live game-view state stay session-only on purpose. Kept in UI.Core so the
-/// layout serializer never depends on the Views assembly.
+/// Persisted viewport authoring state (layout schema v7, ruler list schema v8):
+/// named camera bookmarks, completed ruler segments, the orbit-style
+/// preference, the display preferences (grid, overlays, render mode,
+/// navigation hints) and the quad presentation layout survive a restart. Tool
+/// mode, selection and live game-view state stay session-only on purpose. Kept
+/// in UI.Core so the layout serializer never depends on the Views assembly.
 /// </summary>
 public sealed record ViewportWorkspaceState
 {
     /// <summary>Null or empty means the bookmark list starts empty.</summary>
     public IReadOnlyList<ViewportCameraBookmark>? Bookmarks { get; init; }
 
-    /// <summary>Start of the completed ruler segment; null when none is stored.</summary>
+    /// <summary>
+    /// Completed ruler segments (schema v8). Null or empty means no annotation
+    /// is stored. The list is capped by the layout validator.
+    /// </summary>
+    public IReadOnlyList<ViewportMeasureSegment>? Measurements { get; init; }
+
+    /// <summary>
+    /// Legacy v7 alias for the last completed segment. New layouts write the
+    /// full <see cref="Measurements"/> list and mirror the last segment here so
+    /// older readers and existing bindings keep working.
+    /// </summary>
     public ViewportMeasurePoint? MeasureStart { get; init; }
 
-    /// <summary>End of the completed ruler segment; null when none is stored.</summary>
+    /// <summary>Legacy v7 alias for the last completed segment's end point.</summary>
     public ViewportMeasurePoint? MeasureEnd { get; init; }
 
     /// <summary>
@@ -121,4 +131,12 @@ public readonly record struct ViewportMeasurePoint(float X, float Y, float Z)
         => new(value.X, value.Y, value.Z);
 
     public Vector3 ToVector() => new(X, Y, Z);
+}
+
+/// <summary>A completed ruler segment between two world-space surface points.</summary>
+public sealed record ViewportMeasureSegment(
+    ViewportMeasurePoint Start,
+    ViewportMeasurePoint End)
+{
+    public double Length => Vector3.Distance(Start.ToVector(), End.ToVector());
 }

@@ -109,6 +109,77 @@ public sealed class LayoutSerializerTests
     }
 
     [TestMethod]
+    public void Ruler_measurements_round_trip_as_a_list()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                Measurements =
+                [
+                    new ViewportMeasureSegment(
+                        new ViewportMeasurePoint(0f, 0f, 0f),
+                        new ViewportMeasurePoint(3f, 4f, 0f)),
+                    new ViewportMeasureSegment(
+                        new ViewportMeasurePoint(10f, 0f, 0f),
+                        new ViewportMeasurePoint(10f, 0f, 5f)),
+                ],
+                MeasureStart = new ViewportMeasurePoint(10f, 0f, 0f),
+                MeasureEnd = new ViewportMeasurePoint(10f, 0f, 5f),
+            },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        var viewport = parsed.Layout.Viewport;
+        Assert.IsNotNull(viewport);
+        Assert.IsNotNull(viewport!.Measurements);
+        Assert.AreEqual(2, viewport.Measurements!.Count);
+        Assert.AreEqual(5d, viewport.Measurements[0].Length, 1e-6d);
+        Assert.AreEqual(5d, viewport.Measurements[1].Length, 1e-6d);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(10f, 0f, 0f),
+            viewport.MeasureStart,
+            "the v7 alias mirrors the last v8 segment");
+        Assert.AreEqual(
+            new ViewportMeasurePoint(10f, 0f, 5f),
+            viewport.MeasureEnd,
+            "the v7 alias mirrors the last v8 segment");
+    }
+
+    [TestMethod]
+    public void Schema_v7_ruler_pair_migrates_into_the_measurement_list()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                MeasureStart = new ViewportMeasurePoint(1f, 2f, 3f),
+                MeasureEnd = new ViewportMeasurePoint(4f, 5f, 6f),
+            },
+        };
+
+        var node = JsonNode.Parse(
+            WorkspaceLayoutSerializer.Serialize(layout))!.AsObject();
+        node["schemaVersion"] = 7;
+        node["viewport"]!.AsObject().Remove("measurements");
+
+        var parsed = WorkspaceLayoutSerializer.Deserialize(node.ToJsonString());
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNotNull(parsed.Layout.Viewport);
+        Assert.IsNotNull(parsed.Layout.Viewport!.Measurements);
+        Assert.AreEqual(1, parsed.Layout.Viewport.Measurements!.Count);
+        Assert.AreEqual(
+            new ViewportMeasureSegment(
+                new ViewportMeasurePoint(1f, 2f, 3f),
+                new ViewportMeasurePoint(4f, 5f, 6f)),
+            parsed.Layout.Viewport.Measurements[0]);
+    }
+
+    [TestMethod]
     public void Orbit_style_alone_is_persisted()
     {
         var layout = WorkspaceLayout.Default with
@@ -301,10 +372,10 @@ public sealed class LayoutSerializerTests
         Assert.AreEqual(0.1f, viewport.Bookmarks[0].Snapshot.Distance, 1e-4f);
         Assert.IsTrue(viewport.Bookmarks[0].Snapshot.FarPlane
             > viewport.Bookmarks[0].Snapshot.NearPlane);
-        Assert.IsNull(viewport.MeasureStart);
-        Assert.AreEqual(
-            new ViewportMeasurePoint(1f, 2f, 3f),
-            viewport.MeasureEnd);
+        Assert.IsNull(viewport.MeasureStart,
+            "a segment with a non-finite endpoint is dropped whole");
+        Assert.IsNull(viewport.MeasureEnd);
+        Assert.IsNull(viewport.Measurements);
     }
 
     [TestMethod]

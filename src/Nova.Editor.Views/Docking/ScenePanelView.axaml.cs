@@ -110,6 +110,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private SceneNode? _gizmoPrimary;
     private readonly List<(SceneNode Node, TransformSnapshot Start)> _gizmoTargets = [];
     private readonly float[] _viewProjection = new float[16];
+    private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureLines = [];
+    private Avalonia.Media.IBrush? _completedMeasureBrush;
 
     public ScenePanelView() => InitializeComponent();
 
@@ -2003,8 +2005,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (_disposed || _viewModel is null)
             return;
 
-        if (!_viewModel.MeasureVisible ||
-            _viewModel.MeasureStartWorld is not { } start)
+        if (!_viewModel.MeasureVisible)
         {
             HideMeasureOverlay();
             return;
@@ -2012,11 +2013,26 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
         if (!TryGetActiveViewProjection(_viewProjection) ||
             !TryGetActivePane(out var paneX, out var paneY,
-                out var paneWidth, out var paneHeight) ||
+                out var paneWidth, out var paneHeight))
+        {
+            HideMeasureOverlay();
+            return;
+        }
+
+        // Completed annotations are independent of the live ruler segment and
+        // are drawn behind it. The newest completed segment is drawn by the
+        // static line/markers below, so only the older ones need dynamic lines.
+        var olderSegments = _viewModel.MeasureEndWorld is not null
+            ? Math.Max(0, _viewModel.CompletedMeasurements.Count - 1)
+            : _viewModel.CompletedMeasurements.Count;
+        UpdateCompletedMeasureLines(paneX, paneY,
+            (float)paneWidth, (float)paneHeight, olderSegments);
+
+        if (_viewModel.MeasureStartWorld is not { } start ||
             !TransformGizmoMath.TryProjectWorld(_viewProjection, start,
                 (float)paneWidth, (float)paneHeight, out var startLocal))
         {
-            HideMeasureOverlay();
+            HideLiveMeasureOverlay();
             return;
         }
 
@@ -2056,10 +2072,96 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void HideMeasureOverlay()
     {
+        HideLiveMeasureOverlay();
+        foreach (var line in _completedMeasureLines)
+            line.IsVisible = false;
+    }
+
+    private void HideLiveMeasureOverlay()
+    {
         MeasureStartMarker.IsVisible = false;
         MeasureEndMarker.IsVisible = false;
         MeasureLineSegment.IsVisible = false;
         MeasureLabel.IsVisible = false;
+    }
+
+    /// <summary>
+    /// Lazily creates one line per older completed annotation and projects its
+    /// stored endpoints through the active pane camera. Lines are reused across
+    /// frames and only visibility/points change, so the overlay stays allocation
+    /// free on static frames.
+    /// </summary>
+    private void UpdateCompletedMeasureLines(
+        double paneX, double paneY, float paneWidth, float paneHeight,
+        int visibleCount)
+    {
+        if (_viewModel is null)
+            return;
+
+        EnsureCompletedMeasureLineCount(visibleCount);
+        var segments = _viewModel.CompletedMeasurements;
+        for (var i = 0; i < _completedMeasureLines.Count; i++)
+        {
+            var line = _completedMeasureLines[i];
+            if (i >= visibleCount || i >= segments.Count)
+            {
+                line.IsVisible = false;
+                continue;
+            }
+
+            var segment = segments[i];
+            if (!TransformGizmoMath.TryProjectWorld(_viewProjection,
+                    segment.Start.ToVector(), paneWidth, paneHeight,
+                    out var startLocal)
+                || !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                    segment.End.ToVector(), paneWidth, paneHeight,
+                    out var endLocal))
+            {
+                line.IsVisible = false;
+                continue;
+            }
+
+            line.StartPoint = new Point(
+                startLocal.X + paneX, startLocal.Y + paneY);
+            line.EndPoint = new Point(
+                endLocal.X + paneX, endLocal.Y + paneY);
+            line.IsVisible = true;
+        }
+    }
+
+    private void EnsureCompletedMeasureLineCount(int count)
+    {
+        if (count <= 0)
+            return;
+        var brush = CompletedMeasureBrush();
+        while (_completedMeasureLines.Count < count)
+        {
+            var line = new Avalonia.Controls.Shapes.Line
+            {
+                Stroke = brush,
+                StrokeThickness = 1,
+                IsHitTestVisible = false,
+                IsVisible = false,
+            };
+            CompletedMeasureCanvas.Children.Add(line);
+            _completedMeasureLines.Add(line);
+        }
+    }
+
+    private Avalonia.Media.IBrush CompletedMeasureBrush()
+    {
+        if (_completedMeasureBrush is not null)
+            return _completedMeasureBrush;
+
+        var color = Avalonia.Media.Color.FromArgb(255, 96, 165, 250);
+        if (Application.Current is { } app
+            && app.TryFindResource("Nova.Brush.color.accent", out var value)
+            && value is Avalonia.Media.ISolidColorBrush accent)
+        {
+            color = accent.Color;
+        }
+        _completedMeasureBrush = new Avalonia.Media.SolidColorBrush(color);
+        return _completedMeasureBrush;
     }
 
     private void UpdateMarqueeOverlay()
