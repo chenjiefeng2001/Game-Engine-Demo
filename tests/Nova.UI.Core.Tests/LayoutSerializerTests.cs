@@ -195,6 +195,47 @@ public sealed class LayoutSerializerTests
     }
 
     [TestMethod]
+    public void Quad_slot_cameras_normalize_and_keep_slot_order()
+    {
+        var perspective = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            0f, 0f, 0f, 90f, 0f, 10f, 60f, 5f, 0.1f, 1000f);
+        var normalized = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                SlotCameras =
+                [
+                    new ViewportSlotCamera(4, perspective),
+                    new ViewportSlotCamera(1, perspective),
+                    new ViewportSlotCamera(9, perspective),
+                    new ViewportSlotCamera(2, new ViewportCameraSnapshot(
+                        ViewportCameraState.ProjectionOrthographic,
+                        float.NaN, 0f, 0f, 0f, 0f, float.NaN, float.NaN, 5f,
+                        float.NaN, 2000f)),
+                ],
+            },
+        });
+
+        var viewport = normalized.Viewport;
+        Assert.IsNotNull(viewport);
+        Assert.IsNotNull(viewport!.SlotCameras);
+        Assert.AreEqual(2, viewport.SlotCameras!.Count,
+            "slot 1 aliases the live camera, invalid slots are dropped");
+        Assert.AreEqual(2, viewport.SlotCameras[0].Slot);
+        Assert.AreEqual(4, viewport.SlotCameras[1].Slot);
+
+        var slot2 = viewport.SlotCameras[0].Snapshot;
+        Assert.AreEqual(ViewportCameraState.ProjectionOrthographic,
+            slot2.Projection);
+        Assert.AreEqual(10f, slot2.Distance, 1e-4f,
+            "a non-finite distance falls back to the default");
+        Assert.AreEqual(60f, slot2.FieldOfView, 1e-4f,
+            "a non-finite field of view falls back to the default");
+        Assert.IsTrue(slot2.FarPlane > slot2.NearPlane);
+    }
+
+    [TestMethod]
     public void Unknown_render_mode_is_not_restored()
     {
         var normalized = LayoutValidator.Normalize(new WorkspaceLayout

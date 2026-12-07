@@ -1215,7 +1215,15 @@ public sealed class SceneViewportWiringTests
     public void Quad_presentation_survives_a_new_view_model()
     {
         using var fixture = new Fixture(quadLayout: true);
+        Assert.IsTrue(fixture.Source.TrySetCameraSnapshot(
+            new ViewportCameraSnapshot(
+                ViewportCameraState.ProjectionPerspective,
+                0f, 0f, 0f, 0f, 0f, 10f, 60f, 5f, 0.1f, 1000f)));
         fixture.Scene.QuadView = true;
+        var slot2 = new ViewportCameraSnapshot(
+            ViewportCameraState.ProjectionPerspective,
+            1f, 2f, 3f, 35f, -20f, 12f, 66f, 5f, 0.1f, 1000f, 0.3f);
+        Assert.IsTrue(fixture.Source.TrySetViewportCameraSnapshot(2, slot2));
         fixture.Scene.ActiveViewportSlot = 3;
         fixture.Scene.QuadSplitX = 0.3;
         fixture.Scene.QuadSplitY = 0.7;
@@ -1226,6 +1234,9 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(3, stored.ActiveViewportSlot);
         Assert.AreEqual(0.3f, stored.QuadSplitX!.Value, 1e-4f);
         Assert.AreEqual(0.7f, stored.QuadSplitY!.Value, 1e-4f);
+        Assert.AreEqual(3, stored.SlotCameras!.Count);
+        Assert.AreEqual(2, stored.SlotCameras[0].Slot);
+        Assert.AreEqual(slot2, stored.SlotCameras[0].Snapshot);
 
         using var restored = new SceneViewportViewModel(fixture.Workspace);
         Assert.IsTrue(restored.QuadView);
@@ -1238,6 +1249,9 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(3, fixture.Source.LastActiveSlot);
         Assert.AreEqual(0.3f, fixture.Source.LastSplitX, 1e-4f);
         Assert.AreEqual(0.7f, fixture.Source.LastSplitY, 1e-4f);
+        Assert.IsTrue(fixture.Source.SlotCameras.TryGetValue(2, out var pane2));
+        Assert.AreEqual(slot2, pane2,
+            "persisted pane cameras must win over the Top/Front/Right seed");
     }
 
     [TestMethod]

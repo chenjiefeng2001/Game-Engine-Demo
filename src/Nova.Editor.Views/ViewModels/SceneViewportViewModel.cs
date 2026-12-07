@@ -2416,6 +2416,29 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             // capability.
             QuadSplitX = state?.QuadSplitX ?? 0.5d;
             QuadSplitY = state?.QuadSplitY ?? 0.5d;
+            if (state?.SlotCameras is { Count: > 0 } slotCameras
+                && SupportsViewportLayout
+                && _workspace.ViewportFrameSource is { } source)
+            {
+                var restored = 0;
+                foreach (var camera in slotCameras)
+                {
+                    if (camera is null ||
+                        camera.Slot is < 2 or > ViewportSlotCount)
+                    {
+                        continue;
+                    }
+                    if (source.TrySetViewportCameraSnapshot(
+                            camera.Slot, camera.Snapshot))
+                    {
+                        restored++;
+                    }
+                }
+                // Persisted pane cameras replace the one-time Top/Front/Right
+                // seed, otherwise enabling quad would overwrite them again.
+                if (restored > 0)
+                    _quadViewSeeded = true;
+            }
             ActiveViewportSlot = state?.ActiveViewportSlot ?? 1;
             QuadView = state?.QuadView ?? false;
             RaiseMeasureChanged();
@@ -2465,7 +2488,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.QuadView == right.QuadView
             && left.ActiveViewportSlot == right.ActiveViewportSlot
             && left.QuadSplitX == right.QuadSplitX
-            && left.QuadSplitY == right.QuadSplitY;
+            && left.QuadSplitY == right.QuadSplitY
+            && SameSlotCameras(left.SlotCameras, right.SlotCameras);
+    }
+
+    private static bool SameSlotCameras(
+        IReadOnlyList<ViewportSlotCamera>? left,
+        IReadOnlyList<ViewportSlotCamera>? right)
+    {
+        var leftCameras = left ?? Array.Empty<ViewportSlotCamera>();
+        var rightCameras = right ?? Array.Empty<ViewportSlotCamera>();
+        if (leftCameras.Count != rightCameras.Count)
+            return false;
+        for (var i = 0; i < leftCameras.Count; i++)
+        {
+            if (leftCameras[i].Slot != rightCameras[i].Slot ||
+                leftCameras[i].Snapshot != rightCameras[i].Snapshot)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// <summary>
@@ -2500,13 +2543,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             : null;
         var quadSplitX = _quadSplitX == 0.5d ? (float?)null : (float)_quadSplitX;
         var quadSplitY = _quadSplitY == 0.5d ? (float?)null : (float)_quadSplitY;
+        var slotCameras = CaptureSlotCameras();
         if (bookmarks.Length == 0 && !hasSegment && TurntableOrbit
             && gridVisible is null && gridCellSize is null
             && gridOpacity is null && gridPlane is null
             && overlayMask is null && renderMode is null
             && navigationHints is null && quadView is null
             && activeSlot is null && quadSplitX is null
-            && quadSplitY is null)
+            && quadSplitY is null && slotCameras is null)
         {
             return null;
         }
@@ -2532,8 +2576,38 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             ActiveViewportSlot = activeSlot,
             QuadSplitX = quadSplitX,
             QuadSplitY = quadSplitY,
+            SlotCameras = slotCameras,
         };
     }
+
+    /// <summary>
+    /// Reads the quad pane cameras 2..4 so their angles survive a restart. Slot
+    /// 1 is the live editor camera and stays outside this snapshot.
+    /// </summary>
+    private ViewportSlotCamera[]? CaptureSlotCameras()
+    {
+        if (!_quadView ||
+            !SupportsViewportLayout ||
+            _workspace.ViewportFrameSource is not { } source)
+        {
+            return null;
+        }
+
+        var cameras = new List<ViewportSlotCamera>(ViewportSlotCount - 1);
+        for (var slot = 2; slot <= ViewportSlotCount; slot++)
+        {
+            if (source.TryGetViewportCameraSnapshot(slot, out var snapshot))
+                cameras.Add(new ViewportSlotCamera(slot, snapshot));
+        }
+        return cameras.Count == 0 ? null : cameras.ToArray();
+    }
+
+    /// <summary>
+    /// Captures the settled camera configuration. The panel calls this when a
+    /// navigation gesture ends, is detached, or is disposed so quad pane
+    /// angles are not only stored as a side effect of a display preference.
+    /// </summary>
+    public void PersistViewportState() => PersistWorkspaceViewportState();
 
     private void PersistWorkspaceViewportState()
     {

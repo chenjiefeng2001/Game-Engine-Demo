@@ -1154,7 +1154,27 @@ public sealed class EditorWorkspace
             && left.QuadView == right.QuadView
             && left.ActiveViewportSlot == right.ActiveViewportSlot
             && left.QuadSplitX == right.QuadSplitX
-            && left.QuadSplitY == right.QuadSplitY;
+            && left.QuadSplitY == right.QuadSplitY
+            && SameSlotCameras(left.SlotCameras, right.SlotCameras);
+    }
+
+    private static bool SameSlotCameras(
+        IReadOnlyList<ViewportSlotCamera>? left,
+        IReadOnlyList<ViewportSlotCamera>? right)
+    {
+        var leftCameras = left ?? Array.Empty<ViewportSlotCamera>();
+        var rightCameras = right ?? Array.Empty<ViewportSlotCamera>();
+        if (leftCameras.Count != rightCameras.Count)
+            return false;
+        for (var i = 0; i < leftCameras.Count; i++)
+        {
+            if (leftCameras[i].Slot != rightCameras[i].Slot ||
+                leftCameras[i].Snapshot != rightCameras[i].Snapshot)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static bool SameConsoleState(ConsoleState? left, ConsoleState? right)

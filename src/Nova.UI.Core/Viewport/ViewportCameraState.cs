@@ -43,10 +43,19 @@ public readonly record struct ViewportCameraSnapshot(
     float FarPlane,
     float Roll = 0f);
 
-/// <summary>Session-only named camera view. Persistence is intentionally not
-/// part of this slice; a restart starts with an empty bookmark list.</summary>
+/// <summary>
+/// Named camera view stored in <c>ViewportWorkspaceState</c> so it survives a
+/// restart alongside the other viewport preferences.
+/// </summary>
 public sealed record ViewportCameraBookmark(
     string Name, ViewportCameraSnapshot Snapshot);
+
+/// <summary>
+/// One quad pane camera (slots 2..4). Slot 1 aliases the live editor camera,
+/// so it is intentionally never stored here.
+/// </summary>
+public sealed record ViewportSlotCamera(
+    int Slot, ViewportCameraSnapshot Snapshot);
 
 /// <summary>CPU ray hit point and surface normal for a framebuffer pixel.</summary>
 public readonly record struct ViewportPickDetail(
