@@ -75,7 +75,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private SceneViewportGridPlane _gridPlane = SceneViewportGridPlane.XZ;
     // Origin + camera frustums + light icons are on by default so the editor
     // scene is readable without hunting through Show Flags first.
-    private int _overlayMask = 1 | 8 | 16;
+    private const int DefaultOverlayMask = 1 | 8 | 16;
+    private int _overlayMask = DefaultOverlayMask;
     private float _fieldOfView = 60f;
     private bool _orthographic;
     private bool _autoPerspective;
@@ -990,6 +991,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _gridVisible, value))
                 return;
             PushGrid();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1009,6 +1011,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _gridCellSize, cell))
                 return;
             PushGrid();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1023,6 +1026,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _gridOpacity, opacity))
                 return;
             PushGrid();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1035,6 +1039,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 return;
             if (_gridVisible)
                 PushGrid();
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1057,6 +1062,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _overlayMask, value))
                 return;
             _workspace.ViewportFrameSource?.SetOverlays(value);
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1410,6 +1416,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             {
                 source.SetViewMode(SceneViewportRenderMode.ToViewMode(value));
             }
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -1849,6 +1856,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _showNavigationHints, value))
                 return;
             Raise(nameof(NavigationHintsVisible));
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -2385,6 +2393,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             _measureStart = state?.MeasureStart?.ToVector();
             _measureEnd = state?.MeasureEnd?.ToVector();
             Set(ref _turntableOrbit, state?.TurntableOrbit ?? true);
+
+            // Restore the display preferences too. Null fields mean "keep the
+            // built-in default", which is also what a cleared layout expresses.
+            GridCellSize = state?.GridCellSize ?? 1d;
+            GridOpacity = state?.GridOpacity ?? 0.5d;
+            GridPlane = (SceneViewportGridPlane)Math.Clamp(
+                state?.GridPlane ?? 0, 0, 2);
+            GridVisible = state?.GridVisible ?? true;
+            OverlayMask = state?.OverlayMask ?? DefaultOverlayMask;
+            RenderMode = SceneViewportRenderMode.IsKnown(state?.RenderMode)
+                ? state!.RenderMode!
+                : "Shaded";
+            ShowNavigationHints = state?.ShowNavigationHints ?? true;
             RaiseMeasureChanged();
         }
         finally
@@ -2420,21 +2441,50 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
         return left.MeasureStart == right.MeasureStart
             && left.MeasureEnd == right.MeasureEnd
-            && left.TurntableOrbit == right.TurntableOrbit;
+            && left.TurntableOrbit == right.TurntableOrbit
+            && left.GridVisible == right.GridVisible
+            && left.GridCellSize == right.GridCellSize
+            && left.GridOpacity == right.GridOpacity
+            && left.GridPlane == right.GridPlane
+            && left.OverlayMask == right.OverlayMask
+            && string.Equals(left.RenderMode, right.RenderMode,
+                StringComparison.Ordinal)
+            && left.ShowNavigationHints == right.ShowNavigationHints;
     }
 
     /// <summary>
     /// Snapshot of the authoring state worth persisting. Returns null when
     /// there is nothing to store, so the layout JSON stays free of empty
-    /// viewport blocks. Half-open ruler segments are intentionally dropped.
+    /// viewport blocks. Default-valued display preferences are omitted for the
+    /// same reason; half-open ruler segments are intentionally dropped.
     /// </summary>
     public ViewportWorkspaceState? CaptureWorkspaceViewportState()
     {
         var bookmarks = CameraBookmarks.Where(bookmark => bookmark is not null)
             .ToArray();
         var hasSegment = _measureStart is { } start && _measureEnd is { } end;
-        if (bookmarks.Length == 0 && !hasSegment && TurntableOrbit)
+        var gridVisible = _gridVisible ? (bool?)null : false;
+        var gridCellSize = _gridCellSize == 1f ? (float?)null : _gridCellSize;
+        var gridOpacity = _gridOpacity == 0.5f ? (float?)null : _gridOpacity;
+        var gridPlane = _gridPlane == SceneViewportGridPlane.XZ
+            ? (int?)null
+            : (int)_gridPlane;
+        var overlayMask = _overlayMask == DefaultOverlayMask
+            ? (int?)null
+            : _overlayMask;
+        var renderMode = SceneViewportRenderMode.IsKnown(_renderMode)
+            && _renderMode != "Shaded"
+                ? _renderMode
+                : null;
+        var navigationHints = _showNavigationHints ? (bool?)null : false;
+        if (bookmarks.Length == 0 && !hasSegment && TurntableOrbit
+            && gridVisible is null && gridCellSize is null
+            && gridOpacity is null && gridPlane is null
+            && overlayMask is null && renderMode is null
+            && navigationHints is null)
+        {
             return null;
+        }
 
         return new ViewportWorkspaceState
         {
@@ -2446,6 +2496,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ? ViewportMeasurePoint.FromVector(_measureEnd!.Value)
                 : null,
             TurntableOrbit = TurntableOrbit,
+            GridVisible = gridVisible,
+            GridCellSize = gridCellSize,
+            GridOpacity = gridOpacity,
+            GridPlane = gridPlane,
+            OverlayMask = overlayMask,
+            RenderMode = renderMode,
+            ShowNavigationHints = navigationHints,
         };
     }
 

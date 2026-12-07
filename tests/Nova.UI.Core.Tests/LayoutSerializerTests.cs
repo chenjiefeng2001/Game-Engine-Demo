@@ -153,6 +153,73 @@ public sealed class LayoutSerializerTests
     }
 
     [TestMethod]
+    public void Display_preferences_round_trip_and_normalize()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                GridVisible = false,
+                GridCellSize = 40f,
+                GridOpacity = -2f,
+                GridPlane = 9,
+                OverlayMask = 0x7FFFFFFF,
+                RenderMode = "Cavity",
+                ShowNavigationHints = false,
+            },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        var viewport = parsed.Layout.Viewport;
+        Assert.IsNotNull(viewport);
+        Assert.IsFalse(viewport!.GridVisible);
+        Assert.AreEqual(40f, viewport.GridCellSize!.Value, 1e-4f);
+        Assert.AreEqual(0f, viewport.GridOpacity!.Value, 1e-4f);
+        Assert.AreEqual(2, viewport.GridPlane, "planes above YZ clamp to YZ");
+        Assert.AreEqual(511, viewport.OverlayMask,
+            "the overlay mask stays inside the documented bits 0..8");
+        Assert.AreEqual("Cavity", viewport.RenderMode);
+        Assert.IsFalse(viewport.ShowNavigationHints);
+    }
+
+    [TestMethod]
+    public void Unknown_render_mode_is_not_restored()
+    {
+        var normalized = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                GridVisible = false,
+                RenderMode = "Material Preview",
+            },
+        });
+
+        Assert.IsNotNull(normalized.Viewport);
+        Assert.IsFalse(normalized.Viewport!.GridVisible);
+        Assert.IsNull(normalized.Viewport.RenderMode,
+            "an unknown mode falls back to the Shaded default");
+    }
+
+    [TestMethod]
+    public void Schema_v6_layout_without_display_preferences_still_loads()
+    {
+        var json = WorkspaceLayoutSerializer.Serialize(
+                WorkspaceLayout.Default with { ThemeId = "nova.light" })
+            .Replace(
+                $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}",
+                "\"schemaVersion\": 6");
+
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNull(parsed.Layout.Viewport);
+        Assert.AreEqual("nova.light", parsed.Layout.ThemeId);
+    }
+
+    [TestMethod]
     public void Normalization_sanitizes_viewport_state()
     {
         var bookmarks = Enumerable.Range(0, 70)
@@ -188,6 +255,27 @@ public sealed class LayoutSerializerTests
         Assert.AreEqual(
             new ViewportMeasurePoint(1f, 2f, 3f),
             viewport.MeasureEnd);
+    }
+
+    [TestMethod]
+    public void Explicit_display_defaults_normalize_to_no_viewport_block()
+    {
+        var normalized = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                GridVisible = true,
+                GridCellSize = 1f,
+                GridOpacity = 0.5f,
+                GridPlane = 0,
+                OverlayMask = 25,
+                RenderMode = "Shaded",
+                ShowNavigationHints = true,
+            },
+        });
+
+        Assert.IsNull(normalized.Viewport,
+            "defaults must collapse so applying the layout stays idempotent");
     }
 
     [TestMethod]

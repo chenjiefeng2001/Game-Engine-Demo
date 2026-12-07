@@ -1085,8 +1085,9 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
-    /// Persists viewport bookmarks and the completed ruler segment without
-    /// re-applying the dock layout. Passing null clears the stored state.
+    /// Persists viewport bookmarks, the completed ruler segment and the
+    /// viewport display preferences without re-applying the dock layout.
+    /// Passing null clears the stored state.
     /// </summary>
     public void UpdateViewportState(ViewportWorkspaceState? state)
     {
@@ -1141,7 +1142,15 @@ public sealed class EditorWorkspace
 
         return left.MeasureStart == right.MeasureStart
             && left.MeasureEnd == right.MeasureEnd
-            && left.TurntableOrbit == right.TurntableOrbit;
+            && left.TurntableOrbit == right.TurntableOrbit
+            && left.GridVisible == right.GridVisible
+            && left.GridCellSize == right.GridCellSize
+            && left.GridOpacity == right.GridOpacity
+            && left.GridPlane == right.GridPlane
+            && left.OverlayMask == right.OverlayMask
+            && string.Equals(left.RenderMode, right.RenderMode,
+                StringComparison.Ordinal)
+            && left.ShowNavigationHints == right.ShowNavigationHints;
     }
 
     private static bool SameConsoleState(ConsoleState? left, ConsoleState? right)

@@ -1158,6 +1158,60 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Viewport_display_preferences_survive_a_new_view_model()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.GridVisible = false;
+        fixture.Scene.GridCellSize = 4;
+        fixture.Scene.GridOpacity = 0.2;
+        fixture.Scene.GridPlane = SceneViewportGridPlane.YZ;
+        fixture.Scene.ShowNormalOverlay = true;
+        fixture.Scene.ShowNavigationHints = false;
+        fixture.Scene.RenderMode = "Cavity";
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.IsFalse(stored!.GridVisible);
+        Assert.AreEqual(4f, stored.GridCellSize!.Value, 1e-4f);
+        Assert.AreEqual(0.2f, stored.GridOpacity!.Value, 1e-4f);
+        Assert.AreEqual(2, stored.GridPlane);
+        Assert.AreEqual(89, stored.OverlayMask,
+            "default origin/camera/light bits plus vertex normals");
+        Assert.AreEqual("Cavity", stored.RenderMode);
+        Assert.IsFalse(stored.ShowNavigationHints);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.IsFalse(restored.GridVisible);
+        Assert.AreEqual(4f, restored.GridCellSize, 1e-4);
+        Assert.AreEqual(0.2, restored.GridOpacity, 1e-4);
+        Assert.AreEqual(SceneViewportGridPlane.YZ, restored.GridPlane);
+        Assert.IsTrue(restored.ShowNormalOverlay);
+        Assert.IsFalse(restored.ShowNavigationHints);
+        Assert.AreEqual("Cavity", restored.RenderMode);
+
+        Assert.IsFalse(fixture.Source.LastGridVisible,
+            "a restored hidden grid must reach the frame source, not just bind");
+        Assert.AreEqual(4f, fixture.Source.LastGridCellSize, 1e-4f);
+        Assert.AreEqual(0.2f, fixture.Source.LastGridOpacity, 1e-4f);
+        Assert.AreEqual(2, fixture.Source.LastGridPlane);
+        Assert.AreEqual(89, fixture.Source.LastOverlayMask);
+        Assert.AreEqual(SceneViewportRenderMode.Cavity,
+            fixture.Source.LastViewMode);
+    }
+
+    [TestMethod]
+    public void Returning_display_preferences_to_defaults_clears_the_block()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.GridCellSize = 4;
+        Assert.IsNotNull(fixture.Workspace.Layout.Viewport);
+
+        fixture.Scene.GridCellSize = 1;
+        Assert.IsNull(fixture.Workspace.Layout.Viewport,
+            "defaults collapse to no persisted viewport block");
+    }
+
+    [TestMethod]
     public void Navigation_hints_follow_canvas_focus_and_the_user_preference()
     {
         using var fixture = new Fixture();
