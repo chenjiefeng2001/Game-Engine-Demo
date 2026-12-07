@@ -592,7 +592,11 @@ typedef int32_t EngineHostStage;
 /// multiplier, [1..3] a 0..1 RGB tint, and [4] a 0.25..4 marker-scale multiplier
 /// for screen-constant icon crosses. Callers that pass no floatArg keep the
 /// historical fully opaque, untinted, unit-scale overlay. Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 37)
+/// v1.37 -> v1.38: additive mesh-attribute overlay bits on the same op-77 mask
+/// (no new struct/op): bit9 tangents/bitangents, bit10 UV seam edges. The data
+/// comes from authored mesh vertices (TANGENT/UV0), never synthesized from a
+/// fake buffer. Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 38)
 
 /// HRC-3 P1（D4 已后置 ⇒ v1 目标尺寸固定）：production presentation target 的尺寸。
 /// 单一来源，供 P1 的 presentation FBO、P2 的 Fetch 静态容量、P3 的 gate 断言共用。
@@ -799,11 +803,15 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// 0 turns the production world grid off. Cell size and opacity are clamped
     /// to valid ranges; effective adaptive spacing is computed per frame.
     ENGINE_HOST_OP_SET_VIEWPORT_GRID = 76,
-    /// v1.25 additive Dispatch: arg0 bit mask
-    /// bit0 origin axis, bit1 selected/all mesh bounds, bit2 2D collider
-    /// outlines. Game View sends 0. v1.37 optional floatArg:
-    /// [0]=opacity 0..1, [1..3]=RGB tint 0..1, [4]=marker scale 0.25..4.
-    /// Null floatArg keeps the historical defaults.
+    /// v1.25 additive Dispatch: arg0 bit mask.
+    /// bit0 origin axis, bit1 mesh/Sprite/component bounds, bit2 2D collider
+    /// outlines, bit3 camera frusta, bit4 light markers, bit5 selection outline
+    /// off, bit6 vertex normals, bit7 hierarchy relationships, bit8 empty-object
+    /// markers, bit9 tangents/bitangents, bit10 UV seams. Game View sends 0.
+    /// v1.37 optional floatArg: [0]=opacity 0..1, [1..3]=RGB tint 0..1,
+    /// [4]=marker scale 0.25..4. Null floatArg keeps the historical defaults.
+    /// Bits 9 and 10 are v1.38: callers must gate them on the ABI version
+    /// because older hosts silently ignore unknown mask bits.
     ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS = 77,
     /// v1.26 additive Dispatch: arg0 = Engine::ViewMode enum value
     /// (0 Normal/Lit, 1 Unlit, 2 Wireframe, 4 X-Ray, 5 Cavity,

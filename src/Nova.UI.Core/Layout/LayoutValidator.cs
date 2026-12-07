@@ -11,7 +11,7 @@ public static class LayoutValidator
     private const int MaxViewportBookmarks = 64;
     private const int ViewportSlotCount = 4;
     private const float MaxViewportCoordinate = 1_000_000f;
-    private const int MaxOverlayMask = (1 << 9) - 1;
+    private const int MaxOverlayMask = (1 << 11) - 1;
     private const float DefaultGridCellSize = 1f;
     private const float DefaultGridOpacity = 0.5f;
     private const int DefaultOverlayMask = (1 << 0) | (1 << 3) | (1 << 4);

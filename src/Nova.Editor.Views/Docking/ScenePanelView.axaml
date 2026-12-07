@@ -521,6 +521,14 @@
                                       IsChecked="{Binding ShowEmptyOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding Capabilities.SupportsOverlays}" />
                             <CheckBox
+                                      Content="{loc:Text viewport.overlay.tangents}"
+                                      IsChecked="{Binding ShowTangentOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding SupportsMeshAttributeOverlays}" />
+                            <CheckBox
+                                      Content="{loc:Text viewport.overlay.uv-seams}"
+                                      IsChecked="{Binding ShowUvSeamOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding SupportsMeshAttributeOverlays}" />
+                            <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{loc:Text viewport.measure.hint}" />
