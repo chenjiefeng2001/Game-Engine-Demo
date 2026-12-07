@@ -385,8 +385,9 @@
                       <icons:NovaPathIcon Grid.Column="2" Kind="ChevronDown" Width="10" Height="10" />
                     </nova:NovaGrid>
                     <Button.Flyout>
-                      <Flyout Placement="BottomEdgeAlignedRight">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                      <Flyout Placement="BottomEdgeAlignedRight"
+                              Opened="OnViewOptionsFlyoutOpened">
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -558,6 +559,21 @@
                                     Value="{Binding QuadSplitY, Mode=TwoWay}"
                                     AutomationProperties.Name="{loc:Text viewport.layout.split-y}" />
                           </StackPanel>
+                          <TextBlock Grid.Row="36"
+                                     Text="{loc:Text viewport.tag-filter.title}"
+                                     Classes="nova-muted" />
+                          <ComboBox Grid.Row="37"
+                                    x:Name="ViewOptionsTagFilter"
+                                    ItemsSource="{Binding TagFilterOptions}"
+                                    SelectedItem="{Binding SelectedTagFilterOption, Mode=TwoWay}"
+                                    AutomationProperties.Name="{loc:Text viewport.tag-filter.title}"
+                                    ToolTip.Tip="{loc:Text viewport.tag-filter.title}">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding Label}" />
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
                         </nova:NovaGrid>
                       </Flyout>
                     </Button.Flyout>

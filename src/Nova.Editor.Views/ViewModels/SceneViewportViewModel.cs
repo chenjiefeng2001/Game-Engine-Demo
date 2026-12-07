@@ -3,6 +3,7 @@ using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
+using Nova.UI;
 using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Layout;
@@ -25,6 +26,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private readonly EditorWorkspace _workspace;
     private readonly EventHandler _onSceneProjectionChanged;
     private readonly EventHandler<SelectionChangedEventArgs> _onSelectionChanged;
+    private readonly EventHandler _onDocumentChanged;
+    private readonly EventHandler _onDocumentTopologyChanged;
     private AssetMeshBoundsProvider? _meshBoundsProvider;
     private AssetCatalog? _meshBoundsCatalog;
     private SceneViewportTool _tool = SceneViewportTool.Select;
@@ -43,6 +46,12 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private double _cursorY;
     private double _cursorZ;
     private bool _localView;
+    private string? _tagFilter;
+    private long _visibilityVersion;
+    private long _appliedVisibilityVersion = -1;
+    private HashSet<UiId>? _visibilitySet;
+    private long _visibilitySetVersion = -1;
+    private SceneProjectionBridge? _appliedProjection;
     private bool _quadView;
     private int _activeViewportSlot = 1;
     private bool _quadViewSeeded;
@@ -110,6 +119,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ShowPictureInPicture = false;
                 CloseGameDebugMenu();
             }
+            // A source swap rebuilds the projection bridge, which starts with
+            // no isolation set. Re-apply the tag/local filter so a live host
+            // never shows entities the user explicitly filtered out.
+            ApplyVisibilityFilter();
         };
         _onSelectionChanged = (_, _) =>
         {
@@ -118,9 +131,36 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             // drawn gizmo would stay at the previous selection's center.
             if (PivotMode == SceneViewportPivotMode.Bounds)
                 PushGizmoState();
+            if (_localView)
+            {
+                InvalidateVisibility();
+                ApplyVisibilityFilter();
+            }
+        };
+        _onDocumentChanged = (_, _) =>
+        {
+            // Tag edits arrive as ordinary property changes. Bump the revision
+            // so the next apply rebuilds the visible set; the work stays O(1)
+            // until something actually asks for it.
+            if (_tagFilter is not null)
+            {
+                InvalidateVisibility();
+                ApplyVisibilityFilter();
+            }
+        };
+        _onDocumentTopologyChanged = (_, _) =>
+        {
+            RefreshTagFilterOptions();
+            if (_tagFilter is not null)
+            {
+                InvalidateVisibility();
+                ApplyVisibilityFilter();
+            }
         };
         _workspace.SceneProjectionChanged += _onSceneProjectionChanged;
         _workspace.Selection.Changed += _onSelectionChanged;
+        _workspace.Document.Changed += _onDocumentChanged;
+        _workspace.Document.TopologyChanged += _onDocumentTopologyChanged;
         Layout = SceneViewportOverlayLayout.Compute(0d, Capabilities);
         _runtimePump = new DispatcherTimer(
             TimeSpan.FromMilliseconds(16),
@@ -128,6 +168,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             (_, _) => PumpRuntime());
         _runtimePump.Stop();
         SyncSourceState();
+        RefreshTagFilterOptions();
         ApplyWorkspaceViewportState(_workspace.Layout.Viewport);
     }
 
@@ -320,6 +361,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _runtimePump.Stop();
         _workspace.SceneProjectionChanged -= _onSceneProjectionChanged;
         _workspace.Selection.Changed -= _onSelectionChanged;
+        _workspace.Document.Changed -= _onDocumentChanged;
+        _workspace.Document.TopologyChanged -= _onDocumentTopologyChanged;
     }
 
     private void PumpRuntime()
@@ -607,9 +650,101 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public void ToggleLocalView() => LocalView = !LocalView;
 
+    /// <summary>
+    /// Managed-only view filter: keep only entities whose <c>entity.tag</c>
+    /// matches. The projection already owns per-entity renderer visibility, so
+    /// this reuses the Local View isolation channel instead of pretending to be
+    /// a native layer system. Tags are flat, so every node whose own tag
+    /// matches stays visible and the rest are hidden.
+    /// </summary>
+    public string? TagFilter
+    {
+        get => _tagFilter;
+        set
+        {
+            var tag = string.IsNullOrWhiteSpace(value) ? null : value;
+            if (string.Equals(_tagFilter, tag, StringComparison.Ordinal))
+                return;
+            _tagFilter = tag;
+            InvalidateVisibility();
+            ApplyVisibilityFilter();
+            Raise(nameof(TagFilter));
+            Raise(nameof(SelectedTagFilterOption));
+            SetDelta(tag is null
+                ? NovaStrings.Get("viewport.tag-filter.clear")
+                : NovaStrings.Format("viewport.tag-filter.active", tag));
+        }
+    }
+
+    public IReadOnlyList<ViewportTagFilterOption> TagFilterOptions =>
+        _tagFilterOptions;
+
+    private readonly ObservableCollection<ViewportTagFilterOption>
+        _tagFilterOptions = [];
+
+    public ViewportTagFilterOption? SelectedTagFilterOption
+    {
+        get => _tagFilterOptions.FirstOrDefault(
+            option => string.Equals(option.Tag, _tagFilter,
+                StringComparison.Ordinal));
+        set => TagFilter = value?.Tag;
+    }
+
+    /// <summary>
+    /// Rebuilds the dropdown from the tags actually present in the document.
+    /// Called on topology changes and whenever View Options opens, so the list
+    /// never advertises a tag that no entity uses.
+    /// </summary>
+    public void RefreshTagFilterOptions()
+    {
+        var tags = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var node in _workspace.Document.AllNodes())
+        {
+            if (ReferenceEquals(node, _workspace.Document.Root))
+                continue;
+            tags.Add(TagOf(node));
+        }
+
+        if (_tagFilter is not null && !tags.Contains(_tagFilter))
+        {
+            // The last entity carrying this tag disappeared; showing an empty
+            // viewport would be a confusing surprise, so fall back to all tags.
+            TagFilter = null;
+        }
+
+        var desired = new List<ViewportTagFilterOption>
+        {
+            new(NovaStrings.Get("viewport.tag-filter.all"), null),
+        };
+        desired.AddRange(tags.Select(tag =>
+            new ViewportTagFilterOption(tag, tag)));
+
+        var unchanged = desired.Count == _tagFilterOptions.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!string.Equals(
+                        _tagFilterOptions[i].Tag, desired[i].Tag,
+                        StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (!unchanged)
+        {
+            _tagFilterOptions.Clear();
+            foreach (var option in desired)
+                _tagFilterOptions.Add(option);
+        }
+        Raise(nameof(SelectedTagFilterOption));
+    }
+
     private void EnterLocalView()
     {
-        if (_workspace.SceneProjection is not { } projection)
+        if (_workspace.SceneProjection is null)
         {
             SetDelta(NovaStrings.Get("viewport.local-view.unavailable"));
             Raise(nameof(LocalView));
@@ -628,19 +763,114 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var visible = SceneViewportGizmoPolicy.LocalViewVisibleSet(selected);
-        projection.SetIsolation(visible);
         _localView = true;
+        InvalidateVisibility();
         Raise(nameof(LocalView));
-        SetDelta(NovaStrings.Format("viewport.local-view.active", visible.Count));
+        var visible = ApplyVisibilityFilter();
+        SetDelta(NovaStrings.Format(
+            "viewport.local-view.active", visible?.Count ?? 0));
     }
 
     private void ExitLocalView()
     {
-        _workspace.SceneProjection?.SetIsolation(null);
         _localView = false;
+        InvalidateVisibility();
         Raise(nameof(LocalView));
-        SetDelta(NovaStrings.Get("viewport.local-view.exit"));
+        ApplyVisibilityFilter();
+        SetDelta(_tagFilter is null
+            ? NovaStrings.Get("viewport.local-view.exit")
+            : NovaStrings.Format(
+                "viewport.tag-filter.active", _tagFilter));
+    }
+
+    /// <summary>
+    /// Pushes the effective visible set (tag filter, local view, or their
+    /// intersection) through the bridge's isolation channel. Re-applied every
+    /// time the bridge instance or the set revision changes, which also covers
+    /// a source swap that resets the native projection.
+    /// </summary>
+    private HashSet<UiId>? ApplyVisibilityFilter()
+    {
+        var projection = _workspace.SceneProjection;
+        if (projection is null)
+            return CurrentVisibilitySet();
+        if (_appliedProjection == projection &&
+            _appliedVisibilityVersion == _visibilityVersion)
+            return CurrentVisibilitySet();
+
+        var set = CurrentVisibilitySet();
+        if (set is null)
+        {
+            if (_appliedProjection is not null)
+                projection.SetIsolation(null);
+            _appliedProjection = null;
+        }
+        else
+        {
+            projection.SetIsolation(set);
+            _appliedProjection = projection;
+        }
+        _appliedVisibilityVersion = _visibilityVersion;
+        return set;
+    }
+
+    private HashSet<UiId>? CurrentVisibilitySet()
+    {
+        if (_visibilitySetVersion == _visibilityVersion)
+            return _visibilitySet;
+
+        var local = _localView ? LocalViewSet() : null;
+        var tag = _tagFilter is null ? null : TagSet(_tagFilter);
+        HashSet<UiId>? result;
+        if (local is not null && tag is not null)
+        {
+            local.IntersectWith(tag);
+            result = local;
+        }
+        else
+        {
+            result = tag ?? local;
+        }
+        _visibilitySet = result;
+        _visibilitySetVersion = _visibilityVersion;
+        return result;
+    }
+
+    private HashSet<UiId>? LocalViewSet()
+    {
+        var selected = _workspace.Selection.SelectedIds
+            .Select(_workspace.Document.Find)
+            .Where(node => node is not null)
+            .Select(node => node!)
+            .ToArray();
+        return selected.Length == 0
+            ? null
+            : SceneViewportGizmoPolicy.LocalViewVisibleSet(selected);
+    }
+
+    private HashSet<UiId> TagSet(string tag)
+    {
+        var set = new HashSet<UiId>();
+        foreach (var node in _workspace.Document.AllNodes())
+        {
+            if (ReferenceEquals(node, _workspace.Document.Root))
+                continue;
+            if (string.Equals(TagOf(node), tag, StringComparison.Ordinal))
+                set.Add(node.Id);
+        }
+        return set;
+    }
+
+    private static string TagOf(SceneNode node)
+    {
+        var tag = node.GetProperty("entity.tag") as string;
+        return string.IsNullOrWhiteSpace(tag) ? "Untagged" : tag;
+    }
+
+    private void InvalidateVisibility()
+    {
+        _visibilityVersion++;
+        _visibilitySet = null;
     }
 
     private void SetCursorCoordinate(
