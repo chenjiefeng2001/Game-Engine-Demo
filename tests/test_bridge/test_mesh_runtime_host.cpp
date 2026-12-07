@@ -57,6 +57,47 @@ std::string MeshJson() {
     return doc.dump();
 }
 
+/// Two triangles that share the 3D edge B-C but carry different UVs on it. The
+/// duplicated B/C vertices reproduce how importers split vertices along a UV
+/// seam, so the seam overlay must match edges by position instead of index.
+std::string SeamMeshJson() {
+    nlohmann::json a = {{"position", {0.0f, 0.0f, 0.0f}},
+                        {"normal", {0.0f, 0.0f, 1.0f}},
+                        {"uv0", {0.0f, 0.0f}},
+                        {"tangent", {1.0f, 0.0f, 0.0f}},
+                        {"flags", 7}};
+    nlohmann::json b = a;
+    b["position"] = {1.0f, 0.0f, 0.0f};
+    b["uv0"] = {1.0f, 0.0f};
+    nlohmann::json c = a;
+    c["position"] = {0.0f, 1.0f, 0.0f};
+    c["uv0"] = {0.0f, 1.0f};
+    nlohmann::json bSeam = b;
+    bSeam["uv0"] = {0.6f, 0.0f};
+    nlohmann::json cSeam = c;
+    cSeam["uv0"] = {0.4f, 1.0f};
+    nlohmann::json f = a;
+    f["position"] = {1.0f, 1.0f, 0.0f};
+    f["uv0"] = {0.5f, 1.0f};
+    nlohmann::json transform = nlohmann::json::array(
+        {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+    nlohmann::json doc = {
+        {"format", "mesh"},
+        {"formatVersion", 1},
+        {"sourceFile", "seam_quad.obj"},
+        {"vertices", {a, b, c, bSeam, cSeam, f}},
+        {"indices", {0, 1, 2, 3, 5, 4}},
+        {"primitives",
+         nlohmann::json::array({{{"firstIndex", 0},
+                                 {"indexCount", 6},
+                                 {"materialIndex", nullptr},
+                                 {"nodeName", "Root"},
+                                 {"sourceTransform", transform}}})},
+        {"materialNames", nlohmann::json::array()},
+        {"imageUris", nlohmann::json::array()}};
+    return doc.dump();
+}
+
 } // namespace
 
 TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
@@ -1538,6 +1579,116 @@ TEST(EngineHostMeshRuntimeTest, BoundsOverlayCoversCameraLightAndColliderMetadat
 
     // Restore the historical default mask before teardown so the next test
     // starts from the same overlay state as a fresh host.
+    (void)EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                              1 | 8 | 16, 0, nullptr, nullptr, nullptr, nullptr,
+                              &result);
+    EngineHost_Destroy(host);
+
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST(EngineHostMeshRuntimeTest, MeshAttributeOverlaysDrawTangentsAndUvSeams) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() /
+                          ("gd_mesh_attr_overlay_" + std::to_string(stamp));
+    fs::create_directories(root / "assets");
+    ProjectRoot project;
+    PathError pathError = PathError::None;
+    std::string pathDiagnostic;
+    ASSERT_TRUE(ProjectRoot::Create(root.string(), &project, &pathError,
+                                    &pathDiagnostic))
+        << pathDiagnostic;
+
+    const std::string meshPath = "assets/seam_quad.89abcdef.mesh";
+    {
+        std::ofstream f(root / meshPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes = SeamMeshJson();
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ContentRegistry registry;
+    const ResourceGUID guid = registry.Import(meshPath, AssetType::Mesh);
+    const std::string manifestJson = registry.SerializeManifest();
+    const std::string sceneJson =
+        R"({"format":"engine.scene","version":1,"entities":[{"name":"SeamMesh","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
+        guid.ToHex() +
+        R"(","roughness":1.0,"metallic":0.0}}]}]})";
+    {
+        std::ofstream f(root / "assets" / "manifest.json",
+                        std::ios::binary | std::ios::trunc);
+        f.write(manifestJson.data(),
+                static_cast<std::streamsize>(manifestJson.size()));
+        std::ofstream s(root / "assets" / "Main.scene",
+                        std::ios::binary | std::ios::trunc);
+        s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+    }
+    RevisionStore revisions;
+    (void)revisions.Open(project);
+    const RevisionPublishResult published =
+        revisions.Publish(project, manifestJson, sceneJson);
+    ASSERT_TRUE(published.ok && published.committed) << published.diagnostic;
+
+    RuntimeResult result{};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(host, root.string().c_str(),
+                                           "assets/manifest.json",
+                                           "assets/Main.scene", &result),
+              0);
+    auto *impl = static_cast<editor_bridge::EngineHost *>(host);
+    auto *scene = impl->PresentationSceneForTesting();
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(scene->FindObject("SeamMesh"), nullptr);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  0, 0, nullptr, nullptr, nullptr, nullptr,
+                                  &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> baseline;
+    ASSERT_GT(impl->ReadPresentationPixels(baseline), 0);
+
+    const auto differingPixels = [&baseline](const std::vector<uint8_t> &next) {
+        size_t differing = 0;
+        for (size_t i = 0; i + 3 < baseline.size() && i + 3 < next.size();
+             i += 4) {
+            int delta = 0;
+            for (size_t channel = 0; channel < 4; ++channel) {
+                const int diff = static_cast<int>(next[i + channel]) -
+                                 static_cast<int>(baseline[i + channel]);
+                delta = std::max(delta, diff < 0 ? -diff : diff);
+            }
+            if (delta > 2) ++differing;
+        }
+        return differing;
+    };
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  512, 0, nullptr, nullptr, nullptr, nullptr,
+                                  &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> tangents;
+    ASSERT_GT(impl->ReadPresentationPixels(tangents), 0);
+    EXPECT_GT(differingPixels(tangents), 10u)
+        << "tangent overlay must draw authored tangents and bitangents";
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  1024, 0, nullptr, nullptr, nullptr, nullptr,
+                                  &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    std::vector<uint8_t> seams;
+    ASSERT_GT(impl->ReadPresentationPixels(seams), 0);
+    EXPECT_GT(differingPixels(seams), 10u)
+        << "UV seam overlay must find the shared edge with mismatched UVs";
+
+    // Restore the historical default mask before teardown.
     (void)EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
                               1 | 8 | 16, 0, nullptr, nullptr, nullptr, nullptr,
                               &result);

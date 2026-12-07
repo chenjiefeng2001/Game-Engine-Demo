@@ -58,7 +58,9 @@
 #include <chrono>
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <map>
 
 namespace Engine {
 
@@ -1253,6 +1255,177 @@ void Application::RenderProductionOverlays(
                                base.y + normal.y * scale,
                                base.z + normal.z * scale},
                   color);
+      }
+    }
+  }
+  if ((m_ProductionOverlayMask & 512u) != 0) {
+    // Per-vertex tangents (bit 9) and their bitangents (normal x tangent).
+    // Vertices without authored tangent data are skipped instead of inventing
+    // a direction: OBJ assets and some glTF files carry no TANGENT attribute.
+    const Engine::Vec4 tangentColor =
+        StyleOverlayColor({1.0f, 0.42f, 0.82f, 0.90f});
+    const Engine::Vec4 bitangentColor =
+        StyleOverlayColor({0.35f, 1.0f, 0.55f, 0.90f});
+    int budget = 2000;
+    for (GameObject *obj : meshObjects) {
+      if (budget <= 0) break;
+      if (!obj) continue;
+      auto *mc = obj->GetComponent<MeshComponent>();
+      if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
+      const auto mesh = mc->GetMesh();
+      if (!mesh) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const auto direction = [&world](const Engine::Vec3 &v) {
+        return Engine::Vec3{
+            world.data[0] * v.x + world.data[4] * v.y + world.data[8] * v.z,
+            world.data[1] * v.x + world.data[5] * v.y + world.data[9] * v.z,
+            world.data[2] * v.x + world.data[6] * v.y + world.data[10] * v.z};
+      };
+      for (const auto &vertex : mesh->GetVertices()) {
+        if (budget <= 0) break;
+        const Engine::Vec3 tangent = direction(vertex.tangent);
+        const float tangentLength = std::sqrt(
+            tangent.x * tangent.x + tangent.y * tangent.y +
+            tangent.z * tangent.z);
+        if (tangentLength < 1e-5f) continue;
+        --budget;
+        const Engine::Vec3 base{
+            world.data[0] * vertex.position.x +
+                world.data[4] * vertex.position.y +
+                world.data[8] * vertex.position.z + world.data[12],
+            world.data[1] * vertex.position.x +
+                world.data[5] * vertex.position.y +
+                world.data[9] * vertex.position.z + world.data[13],
+            world.data[2] * vertex.position.x +
+                world.data[6] * vertex.position.y +
+                world.data[10] * vertex.position.z + world.data[14]};
+        const float tangentScale = 0.2f / tangentLength;
+        draw.Line(base,
+                  Engine::Vec3{base.x + tangent.x * tangentScale,
+                               base.y + tangent.y * tangentScale,
+                               base.z + tangent.z * tangentScale},
+                  tangentColor);
+
+        const Engine::Vec3 normal = direction(vertex.normal);
+        const float normalLength = std::sqrt(
+            normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+        if (normalLength < 1e-5f) continue;
+        const Engine::Vec3 bitangent{
+            (normal.y * tangent.z - normal.z * tangent.y) / tangentLength,
+            (normal.z * tangent.x - normal.x * tangent.z) / tangentLength,
+            (normal.x * tangent.y - normal.y * tangent.x) / tangentLength};
+        draw.Line(base,
+                  Engine::Vec3{base.x + bitangent.x * 0.2f,
+                               base.y + bitangent.y * 0.2f,
+                               base.z + bitangent.z * 0.2f},
+                  bitangentColor);
+      }
+    }
+  }
+  if ((m_ProductionOverlayMask & 1024u) != 0) {
+    // UV seams (bit 10): an edge shared by two or more triangles whose
+    // texture coordinates disagree at either endpoint. Position-based keys
+    // catch importers that duplicate vertices along a seam; boundary edges are
+    // not seams, so a single triangle produces no lines. Seams sit exactly on
+    // the mesh surface, so they draw without depth test instead of z-fighting
+    // against the triangles that define them.
+    const Engine::Vec4 color = StyleOverlayColor({1.0f, 0.80f, 0.28f, 0.95f});
+    int budget = 2000;
+    for (GameObject *obj : meshObjects) {
+      if (budget <= 0) break;
+      if (!obj) continue;
+      auto *mc = obj->GetComponent<MeshComponent>();
+      if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
+      const auto mesh = mc->GetMesh();
+      if (!mesh) continue;
+      const auto &vertices = mesh->GetVertices();
+      const auto &indices = mesh->GetIndices();
+      if (vertices.empty() || indices.size() < 3) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+
+      struct Edge {
+        Engine::Vec3 a{};
+        Engine::Vec3 b{};
+        Engine::Vec2 uvA{};
+        Engine::Vec2 uvB{};
+        bool seam = false;
+      };
+      std::map<std::array<long long, 6>, Edge> edges;
+      const auto quantize = [](float value) {
+        return static_cast<long long>(std::llround(value * 10000.0f));
+      };
+      const size_t scanCount = std::min(indices.size(), size_t{300000});
+      for (size_t triangle = 0; triangle + 2 < scanCount; triangle += 3) {
+        const uint32_t triangleIndices[3] = {indices[triangle],
+                                             indices[triangle + 1],
+                                             indices[triangle + 2]};
+        if (triangleIndices[0] >= vertices.size() ||
+            triangleIndices[1] >= vertices.size() ||
+            triangleIndices[2] >= vertices.size())
+          continue;
+        for (int edgeIndex = 0; edgeIndex < 3; ++edgeIndex) {
+          const uint32_t first = triangleIndices[edgeIndex];
+          const uint32_t second = triangleIndices[(edgeIndex + 1) % 3];
+          Engine::Vec3 a = vertices[first].position;
+          Engine::Vec3 b = vertices[second].position;
+          Engine::Vec2 uvA = vertices[first].texCoord;
+          Engine::Vec2 uvB = vertices[second].texCoord;
+          long long keys[2][3] = {{quantize(a.x), quantize(a.y), quantize(a.z)},
+                                  {quantize(b.x), quantize(b.y), quantize(b.z)}};
+          if (keys[0][0] == keys[1][0] && keys[0][1] == keys[1][1] &&
+              keys[0][2] == keys[1][2])
+            continue;
+          bool reverse = false;
+          for (int axis = 0; axis < 3; ++axis) {
+            if (keys[0][axis] == keys[1][axis]) continue;
+            reverse = keys[0][axis] > keys[1][axis];
+            break;
+          }
+          if (reverse) {
+            std::swap(a, b);
+            std::swap(uvA, uvB);
+            std::swap(keys[0], keys[1]);
+          }
+          const std::array<long long, 6> key{
+              keys[0][0], keys[0][1], keys[0][2],
+              keys[1][0], keys[1][1], keys[1][2]};
+          const auto found = edges.find(key);
+          if (found == edges.end()) {
+            Edge record;
+            record.a = a;
+            record.b = b;
+            record.uvA = uvA;
+            record.uvB = uvB;
+            edges.emplace(key, record);
+          } else if (!found->second.seam) {
+            const float deltaA = std::max(std::abs(uvA.x - found->second.uvA.x),
+                                          std::abs(uvA.y - found->second.uvA.y));
+            const float deltaB = std::max(std::abs(uvB.x - found->second.uvB.x),
+                                          std::abs(uvB.y - found->second.uvB.y));
+            if (deltaA > 1e-5f || deltaB > 1e-5f) found->second.seam = true;
+          }
+        }
+      }
+      for (const auto &entry : edges) {
+        if (!entry.second.seam) continue;
+        if (budget <= 0) break;
+        --budget;
+        const Engine::Vec3 &a = entry.second.a;
+        const Engine::Vec3 &b = entry.second.b;
+        draw.Line(
+            Engine::Vec3{world.data[0] * a.x + world.data[4] * a.y +
+                             world.data[8] * a.z + world.data[12],
+                         world.data[1] * a.x + world.data[5] * a.y +
+                             world.data[9] * a.z + world.data[13],
+                         world.data[2] * a.x + world.data[6] * a.y +
+                             world.data[10] * a.z + world.data[14]},
+            Engine::Vec3{world.data[0] * b.x + world.data[4] * b.y +
+                             world.data[8] * b.z + world.data[12],
+                         world.data[1] * b.x + world.data[5] * b.y +
+                             world.data[9] * b.z + world.data[13],
+                         world.data[2] * b.x + world.data[6] * b.y +
+                             world.data[10] * b.z + world.data[14]},
+            color, 0.0f, false);
       }
     }
   }

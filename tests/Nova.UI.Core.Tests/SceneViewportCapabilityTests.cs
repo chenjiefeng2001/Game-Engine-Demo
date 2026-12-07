@@ -71,17 +71,26 @@ public sealed class SceneViewportCapabilityTests
     [TestMethod]
     public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 37, 93);
-        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadStyled, current);
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 38, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadMeshOverlays,
+            current);
         Assert.IsTrue(current.SupportsViewportLayout);
         Assert.IsTrue(current.SupportsViewportSplit);
         Assert.IsTrue(current.SupportsOverlayStyle);
+        Assert.IsTrue(current.SupportsMeshAttributeOverlays);
+
+        // v1.37 has the style payload but not the tangent/UV-seam mask bits.
+        var styled = SceneViewportCapabilities.FromAbi((1 << 16) | 37, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadStyled, styled);
+        Assert.IsTrue(styled.SupportsOverlayStyle);
+        Assert.IsFalse(styled.SupportsMeshAttributeOverlays);
 
         // v1.36 already ordered async rows top-left but has no op-77 style
         // payload, so the styled profile must not leak backwards.
         var frameRows = SceneViewportCapabilities.FromAbi((1 << 16) | 36, 93);
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuad, frameRows);
         Assert.IsFalse(frameRows.SupportsOverlayStyle);
+        Assert.IsFalse(frameRows.SupportsMeshAttributeOverlays);
 
         // v1.35 already had the split exports; v1.36 only changes how async
         // frames are ordered, so the capability profile must stay identical.

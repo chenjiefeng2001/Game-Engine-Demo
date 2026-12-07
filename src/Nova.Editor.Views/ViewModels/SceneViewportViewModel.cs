@@ -1162,6 +1162,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public bool SupportsOverlayStyle => Capabilities.SupportsOverlayStyle;
 
+    /// <summary>v1.38 tangent and UV-seam mask bits.</summary>
+    public bool SupportsMeshAttributeOverlays =>
+        Capabilities.SupportsMeshAttributeOverlays;
+
     public bool ShowOriginOverlay
     {
         get => (_overlayMask & 1) != 0;
@@ -1225,6 +1229,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         get => (_overlayMask & 256) != 0;
         set => OverlayMask = value ? _overlayMask | 256 : _overlayMask & ~256;
+    }
+
+    /// <summary>
+    /// Per-vertex tangent and bitangent lines (bit 9). Native side skips
+    /// vertices whose mesh has no authored tangent, so the overlay never invents
+    /// a direction for OBJ or tangent-less glTF assets.
+    /// </summary>
+    public bool ShowTangentOverlay
+    {
+        get => (_overlayMask & 512) != 0;
+        set => OverlayMask = value ? _overlayMask | 512 : _overlayMask & ~512;
+    }
+
+    /// <summary>
+    /// UV seam edges (bit 10). Native side compares the UVs of 3D edges shared
+    /// by multiple triangles; boundary edges and single triangles are not seams.
+    /// </summary>
+    public bool ShowUvSeamOverlay
+    {
+        get => (_overlayMask & 1024) != 0;
+        set => OverlayMask = value ? _overlayMask | 1024 : _overlayMask & ~1024;
     }
 
     public float FieldOfView

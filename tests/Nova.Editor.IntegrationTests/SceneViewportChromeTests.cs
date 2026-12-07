@@ -159,6 +159,20 @@ public sealed class SceneViewportChromeTests
         scene.ShowEmptyOverlay = false;
         Assert.AreEqual(6, scene.OverlayMask);
         Assert.IsFalse(scene.ShowEmptyOverlay);
+
+        scene.ShowTangentOverlay = true;
+        Assert.AreEqual(518, scene.OverlayMask);
+        Assert.IsTrue(scene.ShowTangentOverlay);
+        scene.ShowTangentOverlay = false;
+        Assert.AreEqual(6, scene.OverlayMask);
+        Assert.IsFalse(scene.ShowTangentOverlay);
+
+        scene.ShowUvSeamOverlay = true;
+        Assert.AreEqual(1030, scene.OverlayMask);
+        Assert.IsTrue(scene.ShowUvSeamOverlay);
+        scene.ShowUvSeamOverlay = false;
+        Assert.AreEqual(6, scene.OverlayMask);
+        Assert.IsFalse(scene.ShowUvSeamOverlay);
     }
 
     [TestMethod]
