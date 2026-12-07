@@ -2434,6 +2434,25 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             ? Vector3.Distance(start, end)
             : null;
 
+    /// <summary>World-space delta of the current ruler segment.</summary>
+    public Vector3? MeasureDelta
+        => _measureStart is { } start && _measureEnd is { } end
+            ? end - start
+            : null;
+
+    public bool HasMeasureDelta
+        => _measureStart.HasValue && _measureEnd.HasValue;
+
+    /// <summary>
+    /// Per-axis delta readout for the current segment, shown next to the ruler
+    /// controls so dimension work does not require reading the canvas label.
+    /// </summary>
+    public string MeasureDeltaText
+        => MeasureDelta is { } delta
+            ? NovaStrings.Format("viewport.measure.delta",
+                delta.X, delta.Y, delta.Z)
+            : string.Empty;
+
     /// <summary>
     /// True while a pending pick or at least one completed annotation exists,
     /// so the clear action is only enabled when it would change something.
@@ -2551,6 +2570,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(MeasureHasStart));
         Raise(nameof(MeasureHasEnd));
         Raise(nameof(MeasureDistance));
+        Raise(nameof(MeasureDelta));
+        Raise(nameof(HasMeasureDelta));
+        Raise(nameof(MeasureDeltaText));
         Raise(nameof(MeasureVisible));
         Raise(nameof(CompletedMeasurements));
         Raise(nameof(HasMeasureAnnotations));

@@ -195,6 +195,11 @@ public sealed class SceneViewportChromeTests
         Assert.IsTrue(scene.AddMeasurePoint(new Vector3(3f, 4f, 0f)));
         Assert.IsTrue(scene.MeasureHasEnd);
         Assert.AreEqual(5d, scene.MeasureDistance!.Value, 1e-6d);
+        Assert.IsTrue(scene.HasMeasureDelta);
+        Assert.AreEqual(new Vector3(3f, 4f, 0f),
+            scene.MeasureDelta!.Value);
+        Assert.AreEqual("X 3  Y 4  Z 0", scene.MeasureDeltaText,
+            "the per-axis readout is derived from the real endpoints");
 
         // A third point starts a fresh measurement instead of leaving the
         // completed segment frozen.
@@ -202,6 +207,8 @@ public sealed class SceneViewportChromeTests
         Assert.IsTrue(scene.MeasureHasStart);
         Assert.IsFalse(scene.MeasureHasEnd);
         Assert.IsNull(scene.MeasureDistance);
+        Assert.IsFalse(scene.HasMeasureDelta);
+        Assert.AreEqual(string.Empty, scene.MeasureDeltaText);
 
         scene.ExitMeasure();
         Assert.IsFalse(scene.MeasureActive);
