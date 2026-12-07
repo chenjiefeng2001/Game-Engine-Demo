@@ -201,6 +201,18 @@ public static class LayoutValidator
             var normalizedSplit = FiniteFloat(splitY, 0.5f, MinQuadSplit, MaxQuadSplit);
             quadSplitY = normalizedSplit == 0.5f ? null : normalizedSplit;
         }
+        var slotCameras = (candidate.SlotCameras ?? Array.Empty<ViewportSlotCamera>())
+            .Where(camera => camera is not null
+                && camera.Slot >= 2
+                && camera.Slot <= ViewportSlotCount)
+            .Select(camera => camera with
+            {
+                Snapshot = NormalizeCameraSnapshot(camera.Snapshot),
+            })
+            .GroupBy(camera => camera.Slot)
+            .Select(group => group.First())
+            .OrderBy(camera => camera.Slot)
+            .ToArray();
 
         if (bookmarks.Length == 0
             && measureStart is null
@@ -216,7 +228,8 @@ public static class LayoutValidator
             && quadView is null
             && activeViewportSlot is null
             && quadSplitX is null
-            && quadSplitY is null)
+            && quadSplitY is null
+            && slotCameras.Length == 0)
         {
             return null;
         }
@@ -238,6 +251,7 @@ public static class LayoutValidator
             ActiveViewportSlot = activeViewportSlot,
             QuadSplitX = quadSplitX,
             QuadSplitY = quadSplitY,
+            SlotCameras = slotCameras.Length == 0 ? null : slotCameras,
         };
     }
 

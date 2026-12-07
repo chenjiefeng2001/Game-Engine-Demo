@@ -85,6 +85,13 @@ public sealed record ViewportWorkspaceState
     /// Horizontal quad splitter fraction in 0.1..0.9. Null keeps 0.5.
     /// </summary>
     public float? QuadSplitY { get; init; }
+
+    /// <summary>
+    /// Camera snapshots for quad panes 2..4, sorted by slot. Null keeps the
+    /// one-time Top/Front/Right seed. Slot 1 is the live camera and is never
+    /// stored here.
+    /// </summary>
+    public IReadOnlyList<ViewportSlotCamera>? SlotCameras { get; init; }
 }
 
 /// <summary>

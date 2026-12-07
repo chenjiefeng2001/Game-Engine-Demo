@@ -210,6 +210,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _viewModel.PropertyChanged -= OnSceneViewModelPropertyChanged;
         }
 
+        // Capture the final pane cameras before the source is released.
+        _viewModel?.PersistViewportState();
         foreach (var binding in _bindings)
             binding.Dispose();
         _bindings.Clear();
@@ -244,6 +246,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _schedule.Stop();
+        _viewModel?.PersistViewportState();
         if (_window is not null)
             _window.Deactivated -= OnWindowDeactivated;
         _window = null;
@@ -2140,6 +2143,21 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     }
 
     private void OnCanvasPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        try
+        {
+            HandleCanvasPointerReleased(e);
+        }
+        finally
+        {
+            // Native owns orbit/pan, so the settled pane camera is only
+            // readable once the pointer is released. Persist here instead of
+            // every frame; the workspace deduplicates unchanged snapshots.
+            _viewModel?.PersistViewportState();
+        }
+    }
+
+    private void HandleCanvasPointerReleased(PointerReleasedEventArgs e)
     {
         if (_splitDragAxis != 0)
         {
