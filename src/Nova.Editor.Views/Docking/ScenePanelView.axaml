@@ -537,6 +537,14 @@
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{loc:Text viewport.measure.hint}" />
+                            <Button x:Name="ClearMeasureButton"
+                                    Classes="nova-subtle"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    Content="{loc:Text viewport.measure.clear}"
+                                    IsEnabled="{Binding HasMeasureAnnotations}"
+                                    Click="OnClearMeasureClick"
+                                    AutomationProperties.Name="{loc:Text viewport.measure.clear}" />
                             <CheckBox
                                       Content="{loc:Text viewport.hints.toggle}"
                                       IsChecked="{Binding ShowNavigationHints, Mode=TwoWay}" />

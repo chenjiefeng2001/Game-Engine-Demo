@@ -424,6 +424,7 @@ public static class TextCatalogFactory
         yield return New("viewport.measure.hint", "Click two surface points to measure");
         yield return New("viewport.measure.length", "{0:0.###}");
         yield return New("viewport.measure.no-hit", "Measurement needs a surface hit");
+        yield return New("viewport.measure.clear", "Clear annotations");
         yield return New("viewport.tool.unavailable", "Engine host ABI v1.25 has no gizmo op: select-only mode");
         yield return New("viewport.space.world", "World");
         yield return New("viewport.space.local", "Local");
