@@ -1429,7 +1429,8 @@ public sealed class SceneViewportWiringTests
     [TestMethod]
     public void Overlay_style_reaches_the_source_when_the_host_supports_it()
     {
-        using var fixture = new Fixture(overlayStyle: true);
+        using var fixture = new Fixture(
+            overlayStyle: true, overlayLineWidth: true);
 
         Assert.IsTrue(fixture.Scene.SupportsOverlayStyle);
         Assert.AreEqual(1, fixture.Source.OverlayStyleCalls);
@@ -1449,12 +1450,18 @@ public sealed class SceneViewportWiringTests
         fixture.Scene.OverlayMarkerScale = 2f;
         Assert.AreEqual(2f, fixture.Source.LastOverlayStyle.MarkerScale, 1e-4f);
 
+        fixture.Scene.OverlayLineWidth = 2.5f;
+        Assert.AreEqual(2.5f, fixture.Source.LastOverlayStyle.LineWidth, 1e-4f);
+
         // Out-of-range values clamp before leaving the view model.
         fixture.Scene.OverlayOpacity = 3f;
         Assert.AreEqual(1f, fixture.Source.LastOverlayStyle.Opacity, 1e-4f);
         fixture.Scene.OverlayMarkerScale = 0f;
         Assert.AreEqual(ViewportOverlayStyle.MinMarkerScale,
             fixture.Source.LastOverlayStyle.MarkerScale, 1e-4f);
+        fixture.Scene.OverlayLineWidth = 0f;
+        Assert.AreEqual(ViewportOverlayStyle.MinLineWidth,
+            fixture.Source.LastOverlayStyle.LineWidth, 1e-4f);
 
         // Unknown tint names fall back to neutral instead of reaching native.
         fixture.Scene.OverlayTint = "Missing";
@@ -1464,23 +1471,47 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Overlay_line_width_is_gated_by_capability_and_clamped()
+    {
+        using var legacy = new Fixture(overlayStyle: true);
+        Assert.IsFalse(legacy.Scene.SupportsOverlayLineWidth);
+        legacy.Scene.OverlayLineWidth = 3f;
+        Assert.AreEqual(ViewportOverlayStyle.DefaultLineWidth,
+            legacy.Source.LastOverlayStyle.LineWidth, 1e-4f,
+            "a v1.38 host must keep the five-float style payload");
+
+        using var modern = new Fixture(
+            overlayStyle: true, overlayLineWidth: true);
+        Assert.IsTrue(modern.Scene.SupportsOverlayLineWidth);
+        modern.Scene.OverlayLineWidth = 2.5f;
+        Assert.AreEqual(2.5f, modern.Source.LastOverlayStyle.LineWidth, 1e-4f);
+        modern.Scene.OverlayLineWidth = 9f;
+        Assert.AreEqual(ViewportOverlayStyle.MaxLineWidth,
+            modern.Source.LastOverlayStyle.LineWidth, 1e-4f);
+    }
+
+    [TestMethod]
     public void Overlay_style_persists_and_restores()
     {
-        using var fixture = new Fixture(overlayStyle: true);
+        using var fixture = new Fixture(
+            overlayStyle: true, overlayLineWidth: true);
         fixture.Scene.OverlayOpacity = 0.35f;
         fixture.Scene.OverlayTint = "Cool";
         fixture.Scene.OverlayMarkerScale = 1.5f;
+        fixture.Scene.OverlayLineWidth = 3f;
 
         var stored = fixture.Workspace.Layout.Viewport;
         Assert.IsNotNull(stored);
         Assert.AreEqual(0.35f, stored!.OverlayOpacity!.Value, 1e-4f);
         Assert.AreEqual("Cool", stored.OverlayTint);
         Assert.AreEqual(1.5f, stored.OverlayMarkerScale!.Value, 1e-4f);
+        Assert.AreEqual(3f, stored.OverlayLineWidth!.Value, 1e-4f);
 
         using var restored = new SceneViewportViewModel(fixture.Workspace);
         Assert.AreEqual(0.35f, restored.OverlayOpacity, 1e-4f);
         Assert.AreEqual("Cool", restored.OverlayTint);
         Assert.AreEqual(1.5f, restored.OverlayMarkerScale, 1e-4f);
+        Assert.AreEqual(3f, restored.OverlayLineWidth, 1e-4f);
         Assert.AreEqual(0.35f, fixture.Source.LastOverlayStyle.Opacity, 1e-4f);
         Assert.AreEqual(0.55f, fixture.Source.LastOverlayStyle.TintR, 1e-4f);
     }
@@ -1737,7 +1768,8 @@ public sealed class SceneViewportWiringTests
     private sealed class Fixture : IDisposable
     {
         public Fixture(bool gizmo = true, bool quadLayout = false,
-            bool overlayStyle = false)
+            bool overlayStyle = false,
+            bool overlayLineWidth = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -1749,6 +1781,7 @@ public sealed class SceneViewportWiringTests
             {
                 SupportsGizmoState = gizmo,
                 SupportsOverlayStyle = overlayStyle,
+                SupportsOverlayLineWidth = overlayLineWidth,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;

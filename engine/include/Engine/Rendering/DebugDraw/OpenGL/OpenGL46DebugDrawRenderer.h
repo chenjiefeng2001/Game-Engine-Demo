@@ -47,6 +47,8 @@ private:
     uint32 m_VAO = 0;
     uint32 m_VBO = 0;
     int32 m_ViewProjectionLocation = -1;
+    float32 m_MinLineWidth = 1.0f;
+    float32 m_MaxLineWidth = 1.0f;
 };
 
 } // namespace DebugDraw

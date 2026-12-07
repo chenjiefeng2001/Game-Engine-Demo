@@ -1189,7 +1189,8 @@ void Application::RenderProductionGrid(
 
 void Application::SetProductionOverlayStyle(float opacity, float tintR,
                                            float tintG, float tintB,
-                                           float markerScale) {
+                                           float markerScale,
+                                           float lineWidth) {
   const auto finite = [](float value, float fallback) {
     return std::isfinite(value) ? value : fallback;
   };
@@ -1200,6 +1201,8 @@ void Application::SetProductionOverlayStyle(float opacity, float tintR,
   m_ProductionOverlayTintB = std::clamp(finite(tintB, 1.0f), 0.0f, 1.0f);
   m_ProductionOverlayMarkerScale =
       std::clamp(finite(markerScale, 1.0f), 0.25f, 4.0f);
+  m_ProductionOverlayLineWidth =
+      std::clamp(finite(lineWidth, 1.0f), 1.0f, 6.0f);
 }
 
 Engine::Vec4 Application::StyleOverlayColor(const Vec4 &color) const {
@@ -1212,6 +1215,10 @@ Engine::Vec4 Application::StyleOverlayColor(const Vec4 &color) const {
 void Application::RenderProductionOverlays(
     Engine::Rendering::DebugDraw::DebugDraw &draw,
     const std::vector<GameObject *> &meshObjects, const Scene &scene) {
+  // Style applies to the whole overlay batch for this frame. The backend clamps
+  // the requested width to the driver-reported aliased line range, so width is
+  // a real presentation knob rather than a hard-coded 1px assumption.
+  (void)draw.SetLineWidth(m_ProductionOverlayLineWidth);
   if ((m_ProductionOverlayMask & 64u) != 0) {
     // Mesh vertex normals. Capped so a dense mesh cannot turn the overlay
     // into a multi-thousand-line frame.

@@ -1153,6 +1153,7 @@ public sealed class EditorWorkspace
             && string.Equals(left.OverlayTint, right.OverlayTint,
                 StringComparison.Ordinal)
             && left.OverlayMarkerScale == right.OverlayMarkerScale
+            && left.OverlayLineWidth == right.OverlayLineWidth
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
             && left.ShowNavigationHints == right.ShowNavigationHints

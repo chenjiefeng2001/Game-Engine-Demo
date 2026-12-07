@@ -367,6 +367,7 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 1.0f);
     EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintRForTesting(), 1.0f);
     EXPECT_FLOAT_EQ(engineHost->ProductionOverlayMarkerScaleForTesting(), 1.0f);
+    EXPECT_FLOAT_EQ(engineHost->ProductionOverlayLineWidthForTesting(), 1.0f);
     {
         const float style[5] = {1.4f, -0.5f, 0.78f, 0.55f, 9.0f};
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
@@ -388,6 +389,25 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 0.35f);
         EXPECT_FLOAT_EQ(engineHost->ProductionOverlayTintRForTesting(), 1.0f);
         EXPECT_FLOAT_EQ(engineHost->ProductionOverlayMarkerScaleForTesting(), 2.0f);
+    }
+    // v1.39 extended payload: the line width is only read when arg1 opts in,
+    // so a v1.37/v1.38 five-float caller never has a sixth element read.
+    {
+        const float style[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 9.5f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                      1 | 8 | 16,
+                                      ENGINE_HOST_OVERLAY_ARG_STYLE_EXTENDED,
+                                      nullptr, nullptr, nullptr, style, &result),
+                  0);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayLineWidthForTesting(), 6.0f);
+    }
+    {
+        const float style[5] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                      1 | 8 | 16, 0, nullptr, nullptr, nullptr,
+                                      style, &result),
+                  0);
+        EXPECT_FLOAT_EQ(engineHost->ProductionOverlayLineWidthForTesting(), 1.0f);
     }
     // Legacy mask-only call restores the neutral style too.
     ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,

@@ -71,13 +71,21 @@ public sealed class SceneViewportCapabilityTests
     [TestMethod]
     public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 38, 93);
-        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadMeshOverlays,
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 39, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLineWidth,
             current);
         Assert.IsTrue(current.SupportsViewportLayout);
         Assert.IsTrue(current.SupportsViewportSplit);
         Assert.IsTrue(current.SupportsOverlayStyle);
         Assert.IsTrue(current.SupportsMeshAttributeOverlays);
+        Assert.IsTrue(current.SupportsOverlayLineWidth);
+
+        // v1.38 has the mesh-overlay bits but not the extended line-width float.
+        var mesh = SceneViewportCapabilities.FromAbi((1 << 16) | 38, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadMeshOverlays,
+            mesh);
+        Assert.IsTrue(mesh.SupportsMeshAttributeOverlays);
+        Assert.IsFalse(mesh.SupportsOverlayLineWidth);
 
         // v1.37 has the style payload but not the tangent/UV-seam mask bits.
         var styled = SceneViewportCapabilities.FromAbi((1 << 16) | 37, 93);

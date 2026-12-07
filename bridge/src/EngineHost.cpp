@@ -696,6 +696,10 @@ float EngineHost::ProductionOverlayMarkerScaleForTesting() const {
     return m_Application ? m_Application->ProductionOverlayMarkerScale() : 1.0f;
 }
 
+float EngineHost::ProductionOverlayLineWidthForTesting() const {
+    return m_Application ? m_Application->ProductionOverlayLineWidth() : 1.0f;
+}
+
 size_t EngineHost::GpuMeshCountForTesting() const {
     auto* renderer =
         m_Application ? m_Application->GetProduction3DMeshRenderer() : nullptr;
@@ -3686,6 +3690,7 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         float tintG = 1.0f;
         float tintB = 1.0f;
         float markerScale = 1.0f;
+        float lineWidth = 1.0f;
         if (floatArg) {
             // v1.37 additive style payload. Older callers pass null and keep
             // the historical fully opaque, untinted, unit-scale overlay.
@@ -3694,9 +3699,15 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             tintG = floatArg[2];
             tintB = floatArg[3];
             markerScale = floatArg[4];
+            // v1.39: the extra float is read only when the caller explicitly
+            // marks the payload as extended, so a v1.37/v1.38 caller that
+            // still passes a five-element array can never be read past its end.
+            if (arg1 == ENGINE_HOST_OVERLAY_ARG_STYLE_EXTENDED) {
+                lineWidth = floatArg[5];
+            }
         }
         m_Application->SetProductionOverlayStyle(
-            opacity, tintR, tintG, tintB, markerScale);
+            opacity, tintR, tintG, tintB, markerScale, lineWidth);
         m_Application->SetProductionOverlays(
             static_cast<uint32_t>(arg0 < 0 ? 0 : arg0));
         return 0;

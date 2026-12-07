@@ -10,13 +10,17 @@ namespace Nova.Editor.Native;
 /// adds multi-viewport camera slots (exports) and the shared-texture capability
 /// probe (op 92), v1.34 adds quad layout exports, v1.35 adds the asymmetric
 /// quad split exports, v1.36 adds top-left async frame rows, v1.37 adds
-/// overlay opacity/tint/marker-scale style, and v1.38 adds tangent and UV-seam
-/// mask bits to the same op-77 payload (none adds an op; the count stays 93).
+/// overlay opacity/tint/marker-scale style, v1.38 adds tangent and UV-seam
+/// mask bits, and v1.39 adds the overlay line-width float on the same op-77
+/// payload (none adds an op; the count stays 93).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 38;
+    public const int ExpectedAbiVersion = (1 << 16) | 39;
     public const int OpCount = 93;
+
+    /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
+    public const int OverlayArgStyleExtended = 1;
 
     public const int MaxFrameWidth = 3840;
     public const int MaxFrameHeight = 2160;

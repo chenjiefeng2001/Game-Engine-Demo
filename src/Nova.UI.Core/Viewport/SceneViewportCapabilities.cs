@@ -52,6 +52,8 @@ public interface ISceneViewportCapabilities
     bool SupportsOverlayStyle { get; }
     /// <summary>v1.38: op-77 tangent and UV-seam mask bits.</summary>
     bool SupportsMeshAttributeOverlays { get; }
+    /// <summary>v1.39: op-77 extended payload with an overlay line width.</summary>
+    bool SupportsOverlayLineWidth { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -77,7 +79,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsViewportLayout = false,
     bool SupportsViewportSplit = false,
     bool SupportsOverlayStyle = false,
-    bool SupportsMeshAttributeOverlays = false) : ISceneViewportCapabilities
+    bool SupportsMeshAttributeOverlays = false,
+    bool SupportsOverlayLineWidth = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -193,12 +196,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostQuadStyled with { SupportsMeshAttributeOverlays = true };
 
     /// <summary>
+    /// v1.39 profile: the mesh-overlay surface plus the op-77 extended style
+    /// payload carrying a line width. Kept separate so a v1.38 host keeps the
+    /// width control disabled instead of accepting a float it cannot read.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostQuadLineWidth { get; } =
+        EngineHostQuadMeshOverlays with { SupportsOverlayLineWidth = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 38) && opCount >= 93
+        => abiVersion >= ((1 << 16) | 39) && opCount >= 93
+               ? EngineHostQuadLineWidth
+         : abiVersion >= ((1 << 16) | 38) && opCount >= 93
                ? EngineHostQuadMeshOverlays
          : abiVersion >= ((1 << 16) | 37) && opCount >= 93 ? EngineHostQuadStyled
          : abiVersion >= ((1 << 16) | 35) && opCount >= 93 ? EngineHostQuad

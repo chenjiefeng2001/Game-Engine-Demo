@@ -8,6 +8,8 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <cmath>
+#include <algorithm>
 
 namespace Engine {
 namespace Rendering {
@@ -267,6 +269,17 @@ Status OpenGL46DebugDrawRenderer::Initialize() {
         return bufferStatus;
     }
 
+    // Core-profile implementations are only required to support width 1; the
+    // aliased range says what this driver can actually rasterize. Cache it so
+    // Render can clamp instead of emitting GL_INVALID_VALUE.
+    GLfloat lineWidthRange[2] = {1.0f, 1.0f};
+    m_GL.GetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
+    if (std::isfinite(lineWidthRange[0]) && std::isfinite(lineWidthRange[1]) &&
+        lineWidthRange[0] > 0.0f && lineWidthRange[1] >= lineWidthRange[0]) {
+        m_MinLineWidth = lineWidthRange[0];
+        m_MaxLineWidth = lineWidthRange[1];
+    }
+
     m_Initialized = true;
     return Status::Ok;
 }
@@ -343,7 +356,11 @@ Status OpenGL46DebugDrawRenderer::Render(
     m_GL.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
                            GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     m_GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-    m_GL.LineWidth(1.0f);
+    const float32 requestedLineWidth =
+        std::isfinite(geometry.lineWidth) && geometry.lineWidth > 0.0f
+            ? geometry.lineWidth
+            : 1.0f;
+    m_GL.LineWidth(std::clamp(requestedLineWidth, m_MinLineWidth, m_MaxLineWidth));
 
     auto drawBatch = [&](const Vertex* vertices, uint32 vertexCount) {
         if (vertexCount == 0) return;

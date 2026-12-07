@@ -14,18 +14,22 @@ public readonly record struct ViewportOverlayStyle(
     float TintR,
     float TintG,
     float TintB,
-    float MarkerScale)
+    float MarkerScale,
+    float LineWidth)
 {
     public const float DefaultOpacity = 1f;
     public const float DefaultMarkerScale = 1f;
+    public const float DefaultLineWidth = 1f;
     public const float MinOpacity = 0f;
     public const float MaxOpacity = 1f;
     public const float MinMarkerScale = 0.25f;
     public const float MaxMarkerScale = 4f;
+    public const float MinLineWidth = 1f;
+    public const float MaxLineWidth = 6f;
     public const string DefaultTintName = "Neutral";
 
     public static readonly ViewportOverlayStyle Default =
-        new(DefaultOpacity, 1f, 1f, 1f, DefaultMarkerScale);
+        new(DefaultOpacity, 1f, 1f, 1f, DefaultMarkerScale, DefaultLineWidth);
 
     /// <summary>
     /// Tint presets are multipliers over the author colors. They are kept as
@@ -41,7 +45,8 @@ public readonly record struct ViewportOverlayStyle(
     ];
 
     public static ViewportOverlayStyle Create(
-        float opacity, string? tintName, float markerScale)
+        float opacity, string? tintName, float markerScale,
+        float lineWidth = DefaultLineWidth)
     {
         var tint = ResolveTint(tintName);
         return new ViewportOverlayStyle(
@@ -50,7 +55,9 @@ public readonly record struct ViewportOverlayStyle(
             tint.G,
             tint.B,
             ClampFinite(
-                markerScale, DefaultMarkerScale, MinMarkerScale, MaxMarkerScale));
+                markerScale, DefaultMarkerScale, MinMarkerScale, MaxMarkerScale),
+            ClampFinite(
+                lineWidth, DefaultLineWidth, MinLineWidth, MaxLineWidth));
     }
 
     public static ViewportOverlayTint ResolveTint(string? name)
