@@ -304,6 +304,70 @@ public sealed class ViewportPaneLayoutTests
     }
 
     [TestMethod]
+    public void Dpi_pane_hit_testing_matches_the_rects_it_draws()
+    {
+        var scales = new[] { 1d, 1.25d, 1.5d, 1.75d, 2d };
+        var sizes = new[]
+        {
+            (Width: 801d, Height: 601d),
+            (Width: 1001d, Height: 999d),
+            (Width: 1920d, Height: 1080d),
+        };
+
+        foreach (var scale in scales)
+        {
+            foreach (var (width, height) in sizes)
+            {
+                foreach (var (splitX, splitY) in new[]
+                {
+                    (X: 0.5d, Y: 0.5d),
+                    (X: 0.3d, Y: 0.7d),
+                    (X: 0.9d, Y: 0.1d),
+                })
+                {
+                    for (var slot = 1; slot <= ViewportPaneLayout.SlotCount;
+                        slot++)
+                    {
+                        ViewportPaneLayout.PaneRectDip(slot, width, height,
+                            scale, splitX, splitY,
+                            out var x, out var y, out var w, out var h);
+
+                        // Pane centers and near-corner insets must resolve back
+                        // to the slot that owns the rect. This is the contract
+                        // the canvas relies on for activation and pick rays in
+                        // every quad pane, including the non-active ones.
+                        var inset = Math.Min(0.5d, Math.Min(w, h) / 4d);
+                        Assert.AreEqual(slot, ViewportPaneLayout.PaneAtPointDip(
+                            x + w / 2d, y + h / 2d, width, height, scale,
+                            splitX, splitY), $"center of slot {slot} at "
+                            + $"{width}x{height} DIP @ {scale}");
+                        Assert.AreEqual(slot, ViewportPaneLayout.PaneAtPointDip(
+                            x + inset, y + inset, width, height, scale,
+                            splitX, splitY), $"top-left inset of slot {slot}");
+                        Assert.AreEqual(slot, ViewportPaneLayout.PaneAtPointDip(
+                            x + w - inset, y + h - inset, width, height,
+                            scale, splitX, splitY),
+                            $"bottom-right inset of slot {slot}");
+                    }
+
+                    // The half-open boundary belongs to the right/bottom
+                    // pane, exactly like the native integer split.
+                    var splitDipX = ViewportPaneLayout.SplitDip(
+                        width, scale, splitX);
+                    var splitDipY = ViewportPaneLayout.SplitDip(
+                        height, scale, splitY);
+                    Assert.AreEqual(1, ViewportPaneLayout.PaneAtPointDip(
+                        splitDipX - 0.5d / scale, splitDipY - 0.5d / scale,
+                        width, height, scale, splitX, splitY));
+                    Assert.AreEqual(4, ViewportPaneLayout.PaneAtPointDip(
+                        splitDipX, splitDipY,
+                        width, height, scale, splitX, splitY));
+                }
+            }
+        }
+    }
+
+    [TestMethod]
     public void Dpi_helpers_fall_back_to_unity_for_invalid_scales()
     {
         Assert.AreEqual(801,
