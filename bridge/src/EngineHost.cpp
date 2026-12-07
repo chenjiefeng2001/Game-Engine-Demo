@@ -5863,6 +5863,10 @@ bool EngineHost::LastSelectionMaskUsedForTest() const {
     return m_Application && m_Application->LastSelectionMaskUsedForTesting();
 }
 
+uint32_t EngineHost::SelectionMaskBuildCountForTest() const {
+    return m_Application ? m_Application->SelectionMaskBuildCountForTesting() : 0;
+}
+
 Engine::Application::ScreenGizmoProbe
 EngineHost::ScreenGizmoProbeForTest() const {
     return m_Application ? m_Application->ScreenGizmoProbeForTesting()

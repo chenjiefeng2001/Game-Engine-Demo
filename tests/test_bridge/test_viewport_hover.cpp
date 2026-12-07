@@ -243,6 +243,33 @@ TEST(EngineHostHoverTest, ObjectIdHoverIsCurrentFrameOnlyAndNeverSelects)
         }
         EXPECT_GT(selectedChangedPixels, 0u)
             << "selection highlight must change visible framebuffer pixels";
+
+        // VP3-D mask cache: the host republishes the same selection every
+        // frame, so a static pointer plus an unchanged Object-ID attachment
+        // must reuse the R8 mask instead of re-rasterizing the fullscreen
+        // membership lookup.
+        const uint32_t maskBuilds = impl->SelectionMaskBuildCountForTest();
+        ASSERT_GT(maskBuilds, 0u);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        EXPECT_TRUE(impl->LastSelectionMaskUsedForTest())
+            << "the cached mask must still feed the outline";
+        EXPECT_EQ(impl->SelectionMaskBuildCountForTest(), maskBuilds)
+            << "a static frame must reuse the previous selection mask";
+        impl->SetSelectionSceneIdsForTest({sceneEntityId});
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        EXPECT_GT(impl->SelectionMaskBuildCountForTest(), maskBuilds)
+            << "a selection membership change must rebuild the mask";
+
+        // A new Object-ID pass invalidates the mask even when the selection did
+        // not change, because the pick attachment it mirrors was rewritten.
+        const uint32_t buildsAfterSelection =
+            impl->SelectionMaskBuildCountForTest();
+        impl->SetHoverPointerForTest(static_cast<float>(hitX),
+                                     static_cast<float>(height - 1 - hitY),
+                                     true);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        EXPECT_GT(impl->SelectionMaskBuildCountForTest(), buildsAfterSelection)
+            << "a pick-pass rebuild must invalidate the cached selection mask";
         impl->SetSelectionSceneIdsForTest({});
 
         // Hover must not publish a pick result or change selection state.
