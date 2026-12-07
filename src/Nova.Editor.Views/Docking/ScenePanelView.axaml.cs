@@ -1464,8 +1464,25 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _viewModel.SetDelta(NovaStrings.Get("viewport.measure.no-hit"));
             return false;
         }
-        return _viewModel.AddMeasurePoint(
-            new Vector3(detail.HitX, detail.HitY, detail.HitZ));
+
+        var point = new Vector3(detail.HitX, detail.HitY, detail.HitZ);
+        // Ruler placement honors the viewport snap settings: vertex/edge
+        // targets and the absolute grid come from the same native snap detail
+        // the gizmo uses, so measuring can land exactly on authored geometry.
+        if (_viewModel.SnapEnabled
+            && _source.TryGetViewportSnapDetail(
+                (float)(position.X * scale), (float)(position.Y * scale),
+                out var snap) && snap.Valid)
+        {
+            point = TransformGizmoMath.SnapPickPoint(
+                point,
+                new Vector3(snap.VertexX, snap.VertexY, snap.VertexZ),
+                new Vector3(snap.EdgeAX, snap.EdgeAY, snap.EdgeAZ),
+                new Vector3(snap.EdgeBX, snap.EdgeBY, snap.EdgeBZ),
+                _viewModel.SnapMode, _viewModel.SnapStep);
+        }
+
+        return _viewModel.AddMeasurePoint(point);
     }
 
     private void UpdateGizmoDrag(Point position, KeyModifiers modifiers)

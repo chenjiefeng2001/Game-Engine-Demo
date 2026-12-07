@@ -354,6 +354,40 @@ public sealed class TransformGizmoMathTests
     }
 
     [TestMethod]
+    public void Pick_point_snap_resolves_each_mode_from_native_targets()
+    {
+        var hit = new Vector3(3.2f, 4.1f, 0f);
+        var vertex = hit + new Vector3(0f, 0f, 0.1f);
+        var edgeA = Vector3.Zero;
+        var edgeB = new Vector3(10f, 0f, 0f);
+
+        Assert.AreEqual(hit, TransformGizmoMath.SnapPickPoint(
+            hit, vertex, edgeA, edgeB,
+            SceneViewportSnapMode.Surface, 0.5f),
+            "surface snap keeps the existing hit point");
+        Assert.AreEqual(vertex, TransformGizmoMath.SnapPickPoint(
+            hit, vertex, edgeA, edgeB,
+            SceneViewportSnapMode.Vertex, 0.5f));
+        var edgePoint = TransformGizmoMath.SnapPickPoint(
+            hit, vertex, edgeA, edgeB,
+            SceneViewportSnapMode.Edge, 0.5f);
+        Assert.AreEqual(hit.X, edgePoint.X, 1e-5f);
+        Assert.AreEqual(0f, edgePoint.Y, 1e-5f);
+        Assert.AreEqual(0f, edgePoint.Z, 1e-5f);
+
+        var absolute = TransformGizmoMath.SnapPickPoint(
+            hit, vertex, edgeA, edgeB,
+            SceneViewportSnapMode.Absolute, 0.5f);
+        Assert.AreEqual(3f, absolute.X, 1e-5f);
+        Assert.AreEqual(4f, absolute.Y, 1e-5f);
+        Assert.AreEqual(0f, absolute.Z, 1e-5f);
+        Assert.AreEqual(hit, TransformGizmoMath.SnapPickPoint(
+            hit, vertex, edgeA, edgeB,
+            SceneViewportSnapMode.Incremental, 0.5f),
+            "incremental snap is delta-based, not a point snap");
+    }
+
+    [TestMethod]
     public void Surface_snap_projects_the_pivot_onto_the_picked_plane()
     {
         var pivot = new Vector3(0f, 1f, 0f);

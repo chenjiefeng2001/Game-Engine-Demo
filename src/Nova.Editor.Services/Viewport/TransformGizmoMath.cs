@@ -211,6 +211,48 @@ public static class TransformGizmoMath
         return edgeA + edge * t - pivot;
     }
 
+    /// <summary>
+    /// Resolves a picked surface point through the active snap mode. Surface
+    /// snap keeps the hit (it is already on the triangle); vertex/edge snap
+    /// moves the annotation to the native-reported vertex or the closest edge
+    /// point; absolute snap rounds the world coordinates to the grid step.
+    /// Incremental snap is delta-based, so a single placed point stays where
+    /// it was picked.
+    /// </summary>
+    public static Vector3 SnapPickPoint(
+        Vector3 point, Vector3 vertex, Vector3 edgeA, Vector3 edgeB,
+        SceneViewportSnapMode mode, float step)
+    {
+        switch (mode)
+        {
+            case SceneViewportSnapMode.Vertex:
+                return vertex;
+            case SceneViewportSnapMode.Edge:
+                return ClosestPointOnSegment(point, edgeA, edgeB);
+            case SceneViewportSnapMode.Absolute:
+                if (!float.IsFinite(step) || step <= 0f)
+                    return point;
+                return new Vector3(
+                    MathF.Round(point.X / step) * step,
+                    MathF.Round(point.Y / step) * step,
+                    MathF.Round(point.Z / step) * step);
+            default:
+                return point;
+        }
+    }
+
+    private static Vector3 ClosestPointOnSegment(
+        Vector3 point, Vector3 edgeA, Vector3 edgeB)
+    {
+        var edge = edgeB - edgeA;
+        var lengthSq = edge.LengthSquared();
+        if (lengthSq < 1e-8f)
+            return edgeA;
+        var t = Math.Clamp(
+            Vector3.Dot(point - edgeA, edge) / lengthSq, 0f, 1f);
+        return edgeA + edge * t;
+    }
+
     public static TransformSnapshot RotateAroundPivot(SceneNode node, Vector3 pivot,
         Vector3 worldAxis, float degrees)
     {
