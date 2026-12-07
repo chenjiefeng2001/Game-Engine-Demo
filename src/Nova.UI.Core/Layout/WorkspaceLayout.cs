@@ -11,7 +11,7 @@ namespace Nova.UI.Core.Layout;
 /// </summary>
 public sealed record WorkspaceLayout
 {
-    public const int CurrentSchemaVersion = 8;
+    public const int CurrentSchemaVersion = 9;
     public const int HiddenPanelsSchemaVersion = 3;
 
     /// <summary>First schema that carries the current viewport state block.</summary>

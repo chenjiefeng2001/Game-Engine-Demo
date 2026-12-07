@@ -920,6 +920,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _snapEnabled, value))
                 return;
             Raise(nameof(SnapLabel));
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -928,9 +929,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         get => _snapStep;
         set
         {
-            if (!Set(ref _snapStep, value))
+            if (!float.IsFinite(value))
+                return;
+            var clamped = Math.Clamp(value, 0.01f, 10f);
+            if (!Set(ref _snapStep, clamped))
                 return;
             Raise(nameof(SnapLabel));
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -942,6 +947,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _snapMode, value))
                 return;
             Raise(nameof(SnapModeLabel));
+            PersistWorkspaceViewportState();
         }
     }
 
@@ -973,13 +979,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public float RotationSnapDegrees
     {
         get => _rotationSnapDegrees;
-        set => Set(ref _rotationSnapDegrees, Math.Clamp(value, 1f, 90f));
+        set
+        {
+            if (!float.IsFinite(value))
+                return;
+            if (!Set(ref _rotationSnapDegrees, Math.Clamp(value, 1f, 90f)))
+                return;
+            PersistWorkspaceViewportState();
+        }
     }
 
     public float ScaleSnapStep
     {
         get => _scaleSnapStep;
-        set => Set(ref _scaleSnapStep, Math.Clamp(value, 0.01f, 2f));
+        set
+        {
+            if (!float.IsFinite(value))
+                return;
+            if (!Set(ref _scaleSnapStep, Math.Clamp(value, 0.01f, 2f)))
+                return;
+            PersistWorkspaceViewportState();
+        }
     }
 
     public string SnapLabel => NovaStrings.Format("viewport.snap.step", SnapStep);
@@ -2658,6 +2678,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ? state!.RenderMode!
                 : "Shaded";
             ShowNavigationHints = state?.ShowNavigationHints ?? true;
+            SnapEnabled = state?.SnapEnabled ?? false;
+            SnapMode = (SceneViewportSnapMode)Math.Clamp(
+                state?.SnapMode ?? 0, 0,
+                (int)SceneViewportSnapMode.Face);
+            SnapStep = state?.SnapStep ?? 0.25f;
+            RotationSnapDegrees = state?.RotationSnapDegrees ?? 15f;
+            ScaleSnapStep = state?.ScaleSnapStep ?? 0.1f;
 
             // Quad presentation comes last: the split ratios and active pane
             // must be in place before enabling the layout, and the QuadView
@@ -2748,6 +2775,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
             && left.ShowNavigationHints == right.ShowNavigationHints
+            && left.SnapEnabled == right.SnapEnabled
+            && left.SnapMode == right.SnapMode
+            && left.SnapStep == right.SnapStep
+            && left.RotationSnapDegrees == right.RotationSnapDegrees
+            && left.ScaleSnapStep == right.ScaleSnapStep
             && left.QuadView == right.QuadView
             && left.ActiveViewportSlot == right.ActiveViewportSlot
             && left.QuadSplitX == right.QuadSplitX
@@ -2826,6 +2858,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 ? _renderMode
                 : null;
         var navigationHints = _showNavigationHints ? (bool?)null : false;
+        var snapEnabled = _snapEnabled ? true : (bool?)null;
+        var snapMode = _snapMode == SceneViewportSnapMode.Absolute
+            ? (int?)null
+            : (int)_snapMode;
+        var snapStep = _snapStep == 0.25f ? (float?)null : _snapStep;
+        var rotationSnap =
+            _rotationSnapDegrees == 15f ? (float?)null : _rotationSnapDegrees;
+        var scaleSnap = _scaleSnapStep == 0.1f ? (float?)null : _scaleSnapStep;
         var quadView = _quadView ? true : (bool?)null;
         var activeSlot = _quadView && _activeViewportSlot != 1
             ? (int?)_activeViewportSlot
@@ -2839,7 +2879,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && overlayMask is null && renderMode is null
             && overlayOpacity is null && overlayTint is null
             && overlayMarkerScale is null
-            && navigationHints is null && quadView is null
+            && navigationHints is null
+            && snapEnabled is null && snapMode is null && snapStep is null
+            && rotationSnap is null && scaleSnap is null
+            && quadView is null
             && activeSlot is null && quadSplitX is null
             && quadSplitY is null && slotCameras is null)
         {
@@ -2863,6 +2906,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             OverlayMarkerScale = overlayMarkerScale,
             RenderMode = renderMode,
             ShowNavigationHints = navigationHints,
+            SnapEnabled = snapEnabled,
+            SnapMode = snapMode,
+            SnapStep = snapStep,
+            RotationSnapDegrees = rotationSnap,
+            ScaleSnapStep = scaleSnap,
             QuadView = quadView,
             ActiveViewportSlot = activeSlot,
             QuadSplitX = quadSplitX,

@@ -1156,6 +1156,11 @@ public sealed class EditorWorkspace
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
             && left.ShowNavigationHints == right.ShowNavigationHints
+            && left.SnapEnabled == right.SnapEnabled
+            && left.SnapMode == right.SnapMode
+            && left.SnapStep == right.SnapStep
+            && left.RotationSnapDegrees == right.RotationSnapDegrees
+            && left.ScaleSnapStep == right.ScaleSnapStep
             && left.QuadView == right.QuadView
             && left.ActiveViewportSlot == right.ActiveViewportSlot
             && left.QuadSplitX == right.QuadSplitX

@@ -18,6 +18,10 @@ public static class LayoutValidator
     private const int DefaultOverlayMask = (1 << 0) | (1 << 3) | (1 << 4);
     private const float MinQuadSplit = 0.1f;
     private const float MaxQuadSplit = 0.9f;
+    private const float DefaultSnapStep = 0.25f;
+    private const float DefaultRotationSnapDegrees = 15f;
+    private const float DefaultScaleSnapStep = 0.1f;
+    private const int MaxSnapMode = 5;
 
     public static WorkspaceLayout Normalize(WorkspaceLayout? candidate, WorkspaceLayout? defaults = null)
     {
@@ -230,6 +234,40 @@ public static class LayoutValidator
         var showNavigationHints = candidate.ShowNavigationHints == true
             ? (bool?)null
             : candidate.ShowNavigationHints;
+        var snapEnabled = candidate.SnapEnabled == true ? true : (bool?)null;
+        int? snapMode = null;
+        if (candidate.SnapMode is { } mode)
+        {
+            var normalizedMode = Math.Clamp(mode, 0, MaxSnapMode);
+            snapMode = normalizedMode == 0 ? null : normalizedMode;
+        }
+        float? snapStep = null;
+        if (candidate.SnapStep is { } translationStep)
+        {
+            var normalizedStep = FiniteFloat(
+                translationStep, DefaultSnapStep, 0.01f, 10f);
+            snapStep = normalizedStep == DefaultSnapStep
+                ? null
+                : normalizedStep;
+        }
+        float? rotationSnapDegrees = null;
+        if (candidate.RotationSnapDegrees is { } rotation)
+        {
+            var normalizedRotation = FiniteFloat(
+                rotation, DefaultRotationSnapDegrees, 1f, 90f);
+            rotationSnapDegrees = normalizedRotation == DefaultRotationSnapDegrees
+                ? null
+                : normalizedRotation;
+        }
+        float? scaleSnapStep = null;
+        if (candidate.ScaleSnapStep is { } scale)
+        {
+            var normalizedScale = FiniteFloat(
+                scale, DefaultScaleSnapStep, 0.01f, 2f);
+            scaleSnapStep = normalizedScale == DefaultScaleSnapStep
+                ? null
+                : normalizedScale;
+        }
         var quadView = candidate.QuadView == true ? true : (bool?)null;
         int? activeViewportSlot = null;
         if (candidate.ActiveViewportSlot is { } slot)
@@ -277,6 +315,11 @@ public static class LayoutValidator
             && overlayMarkerScale is null
             && renderMode is null
             && showNavigationHints is null
+            && snapEnabled is null
+            && snapMode is null
+            && snapStep is null
+            && rotationSnapDegrees is null
+            && scaleSnapStep is null
             && quadView is null
             && activeViewportSlot is null
             && quadSplitX is null
@@ -305,6 +348,11 @@ public static class LayoutValidator
             OverlayMarkerScale = overlayMarkerScale,
             RenderMode = renderMode,
             ShowNavigationHints = showNavigationHints,
+            SnapEnabled = snapEnabled,
+            SnapMode = snapMode,
+            SnapStep = snapStep,
+            RotationSnapDegrees = rotationSnapDegrees,
+            ScaleSnapStep = scaleSnapStep,
             QuadView = quadView,
             ActiveViewportSlot = activeViewportSlot,
             QuadSplitX = quadSplitX,

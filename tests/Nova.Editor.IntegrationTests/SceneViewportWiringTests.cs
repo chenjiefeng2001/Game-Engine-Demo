@@ -518,6 +518,43 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Snap_preferences_persist_and_restore_across_restart()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.SnapEnabled = true;
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Face;
+        fixture.Scene.SnapStep = 2f;
+        fixture.Scene.RotationSnapDegrees = 45f;
+        fixture.Scene.ScaleSnapStep = 0.25f;
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored, "changing snap preferences writes the layout");
+        Assert.IsTrue(stored!.SnapEnabled);
+        Assert.AreEqual(5, stored.SnapMode);
+        Assert.AreEqual(2f, stored.SnapStep!.Value, 1e-4f);
+        Assert.AreEqual(45f, stored.RotationSnapDegrees!.Value, 1e-4f);
+        Assert.AreEqual(0.25f, stored.ScaleSnapStep!.Value, 1e-4f);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.IsTrue(restored.SnapEnabled);
+        Assert.AreEqual(SceneViewportSnapMode.Face, restored.SnapMode);
+        Assert.AreEqual(2f, restored.SnapStep, 1e-4f);
+        Assert.AreEqual(45f, restored.RotationSnapDegrees, 1e-4f);
+        Assert.AreEqual(0.25f, restored.ScaleSnapStep, 1e-4f);
+
+        // Turning snap back off and resetting the steps to their defaults
+        // collapses the block so the layout stays free of empty state.
+        restored.SnapEnabled = false;
+        restored.SnapMode = SceneViewportSnapMode.Absolute;
+        restored.SnapStep = 0.25f;
+        restored.RotationSnapDegrees = 15f;
+        restored.ScaleSnapStep = 0.1f;
+        Assert.IsNull(fixture.Workspace.Layout.Viewport?.SnapEnabled);
+        Assert.IsNull(fixture.Workspace.Layout.Viewport?.SnapMode);
+        Assert.IsNull(fixture.Workspace.Layout.Viewport?.SnapStep);
+    }
+
+    [TestMethod]
     public void Orthographic_size_round_trips_through_the_camera_source()
     {
         using var fixture = new Fixture();
