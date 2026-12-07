@@ -1337,6 +1337,28 @@ void Application::RenderProductionOverlays(
   }
   if ((m_ProductionOverlayMask & 2u) != 0) {
     const Engine::Vec4 color = StyleOverlayColor({0.25f, 0.80f, 1.0f, 0.95f});
+    const auto drawWorldAabb =
+        [&draw, &color](const Engine::Mat4 &world, float minX, float minY,
+                        float minZ, float maxX, float maxY, float maxZ) {
+          Engine::Vec3 corners[8];
+          for (int corner = 0; corner < 8; ++corner) {
+            const float lx = (corner & 1) ? maxX : minX;
+            const float ly = (corner & 2) ? maxY : minY;
+            const float lz = (corner & 4) ? maxZ : minZ;
+            corners[corner] = Engine::Vec3{
+                world.data[0] * lx + world.data[4] * ly +
+                    world.data[8] * lz + world.data[12],
+                world.data[1] * lx + world.data[5] * ly +
+                    world.data[9] * lz + world.data[13],
+                world.data[2] * lx + world.data[6] * ly +
+                    world.data[10] * lz + world.data[14]};
+          }
+          static const int edges[12][2] = {
+              {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
+              {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+          for (const auto &edge : edges)
+            draw.Line(corners[edge[0]], corners[edge[1]], color);
+        };
     for (GameObject *obj : meshObjects) {
       if (!obj) continue;
       auto *mc = obj->GetComponent<MeshComponent>();
@@ -1358,24 +1380,7 @@ void Application::RenderProductionOverlays(
         maxZ = std::max(maxZ, vertex.position.z);
       }
       const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
-      Engine::Vec3 corners[8];
-      for (int corner = 0; corner < 8; ++corner) {
-        const float lx = (corner & 1) ? maxX : minX;
-        const float ly = (corner & 2) ? maxY : minY;
-        const float lz = (corner & 4) ? maxZ : minZ;
-        corners[corner] = Engine::Vec3{
-            world.data[0] * lx + world.data[4] * ly +
-                world.data[8] * lz + world.data[12],
-            world.data[1] * lx + world.data[5] * ly +
-                world.data[9] * lz + world.data[13],
-            world.data[2] * lx + world.data[6] * ly +
-                world.data[10] * lz + world.data[14]};
-      }
-      static const int edges[12][2] = {
-          {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
-          {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-      for (const auto &edge : edges)
-        draw.Line(corners[edge[0]], corners[edge[1]], color);
+      drawWorldAabb(world, minX, minY, minZ, maxX, maxY, maxZ);
     }
 
     // Sprite renderers have no vertex buffer to measure, so their local
@@ -1383,7 +1388,8 @@ void Application::RenderProductionOverlays(
     // "bounds overlay only covers MeshComponent" gap for 2D entities.
     for (GameObject *obj : scene.GetAllEntities()) {
       if (!obj || !obj->IsActiveInHierarchy()) continue;
-      if (obj->GetComponent<MeshComponent>() != nullptr) continue;
+      auto *mesh = obj->GetComponent<MeshComponent>();
+      if (mesh && mesh->m_Visible && mesh->HasMesh()) continue;
       auto *sprite = obj->GetComponent<SpriteComponent>();
       if (!sprite || !sprite->IsVisible()) continue;
       const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
@@ -1400,6 +1406,44 @@ void Application::RenderProductionOverlays(
       }
       for (int edge = 0; edge < 4; ++edge)
         draw.Line(corners[edge], corners[(edge + 1) % 4], color);
+    }
+
+    // Non-renderable components have no vertex buffer either. Camera, light
+    // and collider bounds use the same editor proxy extents as the managed
+    // SelectionBounds provider, so bit 2 no longer hides those entities while
+    // it keeps reporting authored component metadata rather than a fake mesh.
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *mesh = obj->GetComponent<MeshComponent>();
+      if (mesh && mesh->m_Visible && mesh->HasMesh()) continue;
+      auto *sprite = obj->GetComponent<SpriteComponent>();
+      if (sprite && sprite->IsVisible()) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      auto *collider = obj->GetComponent<ColliderComponent>();
+      if (collider && collider->IsEnabled()) {
+        if (collider->GetShape() == ColliderShape::Circle) {
+          const float radius = std::abs(collider->GetRadius());
+          if (std::isfinite(radius) && radius > 0.0f)
+            drawWorldAabb(world, -radius, -radius, -radius, radius, radius,
+                          radius);
+        } else {
+          const float hx = std::abs(collider->GetHalfExtentsX());
+          const float hy = std::abs(collider->GetHalfExtentsY());
+          if (std::isfinite(hx) && std::isfinite(hy) && hx > 0.0f &&
+              hy > 0.0f)
+            drawWorldAabb(world, -hx, -hy, -hy, hx, hy, hy);
+        }
+        continue;
+      }
+      auto *camera = obj->GetComponent<CameraComponent>();
+      if (camera && camera->IsEnabled()) {
+        drawWorldAabb(world, -0.25f, -0.2f, -0.3f, 0.25f, 0.2f, 0.3f);
+        continue;
+      }
+      auto *light = obj->GetComponent<LightComponent>();
+      if (light && light->IsEnabled()) {
+        drawWorldAabb(world, -0.25f, -0.25f, -0.25f, 0.25f, 0.25f, 0.25f);
+      }
     }
   }
   if ((m_ProductionOverlayMask & 4u) != 0) {
