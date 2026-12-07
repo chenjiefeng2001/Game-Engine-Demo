@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using Nova.UI.Core.Viewport;
 
 namespace Nova.UI.Avalonia.Viewport;
@@ -35,6 +36,9 @@ public sealed class SceneFramePresenter
     {
         if (Target is not null)
             Target.Source = null;
+        // The image no longer references the surface, so release the
+        // GPU-backed bitmap instead of waiting for a finalizer.
+        ReleaseSurface(_bitmap);
         _bitmap = null;
         _bitmapSize = default;
         _bitmapScale = 0d;
@@ -93,6 +97,7 @@ public sealed class SceneFramePresenter
         if (RequiresReallocation(
                 _bitmap is null ? null : _bitmapSize, _bitmapScale, size, scale))
         {
+            var previous = _bitmap;
             _bitmap = new WriteableBitmap(
                 size,
                 new Vector(96d * scale, 96d * scale),
@@ -102,6 +107,11 @@ public sealed class SceneFramePresenter
             _bitmapScale = scale;
             BitmapAllocations++;
             Target.Source = _bitmap;
+            // Resize/DPI moves allocate a new surface; the old one must not
+            // linger until finalization, otherwise a drag-resize can pin
+            // several full-resolution framebuffers at once. Release it after
+            // the compositor has drained the frame that still referenced it.
+            ReleaseSurface(previous);
         }
 
         // Async frames already arrive in Avalonia top-left row order, so the
@@ -133,5 +143,20 @@ public sealed class SceneFramePresenter
         Target.InvalidateVisual();
         DisplayedFrameId = frame.FrameId;
         return true;
+    }
+
+    private static void ReleaseSurface(WriteableBitmap? bitmap)
+    {
+        if (bitmap is null)
+            return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            bitmap.Dispose();
+            return;
+        }
+        // The compositor can still hold the last draw list for one frame;
+        // defer disposal past rendering so the old surface is never used
+        // after its platform resource is released.
+        Dispatcher.UIThread.Post(bitmap.Dispose, DispatcherPriority.Background);
     }
 }
