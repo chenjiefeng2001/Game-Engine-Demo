@@ -90,6 +90,24 @@ public sealed record ViewportWorkspaceState
     /// </summary>
     public bool? ShowNavigationHints { get; init; }
 
+    /// <summary>Snap toggle. Null keeps the default (disabled).</summary>
+    public bool? SnapEnabled { get; init; }
+
+    /// <summary>
+    /// Snap mode ordinal (Absolute first, then Incremental, Surface, Vertex,
+    /// Edge, Face). Null keeps Absolute; unknown ordinals are normalized away.
+    /// </summary>
+    public int? SnapMode { get; init; }
+
+    /// <summary>Translation snap step. Null keeps the 0.25 default.</summary>
+    public float? SnapStep { get; init; }
+
+    /// <summary>Rotation snap step in degrees. Null keeps the 15 default.</summary>
+    public float? RotationSnapDegrees { get; init; }
+
+    /// <summary>Scale snap step. Null keeps the 0.1 default.</summary>
+    public float? ScaleSnapStep { get; init; }
+
     /// <summary>
     /// Quad-view presentation. Null keeps the single full-frame layout. A host
     /// without quad-layout capability ignores the stored value at restore time.

@@ -237,6 +237,11 @@ public sealed class LayoutSerializerTests
                 OverlayMask = 0x7FFFFFFF,
                 RenderMode = "Cavity",
                 ShowNavigationHints = false,
+                SnapEnabled = true,
+                SnapMode = 99,
+                SnapStep = -3f,
+                RotationSnapDegrees = 0f,
+                ScaleSnapStep = float.NaN,
                 QuadView = true,
                 ActiveViewportSlot = 9,
                 QuadSplitX = -1f,
@@ -258,6 +263,13 @@ public sealed class LayoutSerializerTests
             "the overlay mask stays inside the documented bits 0..10");
         Assert.AreEqual("Cavity", viewport.RenderMode);
         Assert.IsFalse(viewport.ShowNavigationHints);
+        Assert.IsTrue(viewport.SnapEnabled);
+        Assert.AreEqual(5, viewport.SnapMode,
+            "unknown snap ordinals clamp to the last known mode (Face)");
+        Assert.AreEqual(0.01f, viewport.SnapStep!.Value, 1e-4f);
+        Assert.AreEqual(1f, viewport.RotationSnapDegrees!.Value, 1e-4f);
+        Assert.IsNull(viewport.ScaleSnapStep,
+            "a non-finite snap step falls back to the default and is omitted");
         Assert.IsTrue(viewport.QuadView);
         Assert.AreEqual(4, viewport.ActiveViewportSlot,
             "pane indexes clamp to the four native slots");
@@ -392,6 +404,11 @@ public sealed class LayoutSerializerTests
                 OverlayMask = 25,
                 RenderMode = "Shaded",
                 ShowNavigationHints = true,
+                SnapEnabled = false,
+                SnapMode = 0,
+                SnapStep = 0.25f,
+                RotationSnapDegrees = 15f,
+                ScaleSnapStep = 0.1f,
                 QuadView = false,
                 ActiveViewportSlot = 1,
                 QuadSplitX = 0.5f,
@@ -401,6 +418,35 @@ public sealed class LayoutSerializerTests
 
         Assert.IsNull(normalized.Viewport,
             "defaults must collapse so applying the layout stays idempotent");
+    }
+
+    [TestMethod]
+    public void Snap_preferences_round_trip_and_omit_defaults()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                SnapEnabled = true,
+                SnapMode = 5,
+                SnapStep = 1.5f,
+                RotationSnapDegrees = 30f,
+                ScaleSnapStep = 0.5f,
+            },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNotNull(parsed.Layout.Viewport);
+        Assert.IsTrue(parsed.Layout.Viewport!.SnapEnabled);
+        Assert.AreEqual(5, parsed.Layout.Viewport.SnapMode);
+        Assert.AreEqual(1.5f, parsed.Layout.Viewport.SnapStep!.Value, 1e-4f);
+        Assert.AreEqual(30f, parsed.Layout.Viewport.RotationSnapDegrees!.Value,
+            1e-4f);
+        Assert.AreEqual(0.5f, parsed.Layout.Viewport.ScaleSnapStep!.Value,
+            1e-4f);
     }
 
     [TestMethod]
