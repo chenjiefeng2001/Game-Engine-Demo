@@ -189,6 +189,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _disposed = true;
         _schedule.Stop();
         _presenter.Reset();
+        _gameViewPresenter.Reset();
         GameDebugButton.Flyout?.Hide();
 
         ViewportGrid.ViewportLayoutChanged -= OnViewportLayoutChanged;
