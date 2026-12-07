@@ -10,6 +10,10 @@ public static class LayoutValidator
 {
     private const int MaxViewportBookmarks = 64;
     private const float MaxViewportCoordinate = 1_000_000f;
+    private const int MaxOverlayMask = (1 << 9) - 1;
+    private const float DefaultGridCellSize = 1f;
+    private const float DefaultGridOpacity = 0.5f;
+    private const int DefaultOverlayMask = (1 << 0) | (1 << 3) | (1 << 4);
 
     public static WorkspaceLayout Normalize(WorkspaceLayout? candidate, WorkspaceLayout? defaults = null)
     {
@@ -128,10 +132,65 @@ public static class LayoutValidator
 
         var measureStart = NormalizeMeasurePoint(candidate.MeasureStart);
         var measureEnd = NormalizeMeasurePoint(candidate.MeasureEnd);
+        // Default-valued display preferences are stored as null so the block
+        // stays empty when the user never changed them. This also keeps the
+        // view-model's idempotent apply check stable for hand-edited layouts
+        // that spell out a default explicitly.
+        var gridVisible = candidate.GridVisible == true
+            ? (bool?)null
+            : candidate.GridVisible;
+        float? gridCellSize = null;
+        if (candidate.GridCellSize is { } cell)
+        {
+            var normalizedCell = FiniteFloat(
+                cell, DefaultGridCellSize, 0.01f, 1000f);
+            gridCellSize = normalizedCell == DefaultGridCellSize
+                ? null
+                : normalizedCell;
+        }
+        float? gridOpacity = null;
+        if (candidate.GridOpacity is { } opacity)
+        {
+            var normalizedOpacity = FiniteFloat(
+                opacity, DefaultGridOpacity, 0f, 1f);
+            gridOpacity = normalizedOpacity == DefaultGridOpacity
+                ? null
+                : normalizedOpacity;
+        }
+        int? gridPlane = null;
+        if (candidate.GridPlane is { } plane)
+        {
+            var normalizedPlane = Math.Clamp(plane, 0, 2);
+            gridPlane = normalizedPlane == 0 ? null : normalizedPlane;
+        }
+        int? overlayMask = null;
+        if (candidate.OverlayMask is { } mask)
+        {
+            var normalizedMask = Math.Clamp(mask, 0, MaxOverlayMask);
+            overlayMask = normalizedMask == DefaultOverlayMask
+                ? null
+                : normalizedMask;
+        }
+        var renderMode = SceneViewportRenderMode.IsKnown(candidate.RenderMode)
+            && !string.Equals(candidate.RenderMode, "Shaded",
+                StringComparison.Ordinal)
+            ? candidate.RenderMode
+            : null;
+        var showNavigationHints = candidate.ShowNavigationHints == true
+            ? (bool?)null
+            : candidate.ShowNavigationHints;
+
         if (bookmarks.Length == 0
             && measureStart is null
             && measureEnd is null
-            && candidate.TurntableOrbit)
+            && candidate.TurntableOrbit
+            && gridVisible is null
+            && gridCellSize is null
+            && gridOpacity is null
+            && gridPlane is null
+            && overlayMask is null
+            && renderMode is null
+            && showNavigationHints is null)
         {
             return null;
         }
@@ -142,6 +201,13 @@ public static class LayoutValidator
             MeasureStart = measureStart,
             MeasureEnd = measureEnd,
             TurntableOrbit = candidate.TurntableOrbit,
+            GridVisible = gridVisible,
+            GridCellSize = gridCellSize,
+            GridOpacity = gridOpacity,
+            GridPlane = gridPlane,
+            OverlayMask = overlayMask,
+            RenderMode = renderMode,
+            ShowNavigationHints = showNavigationHints,
         };
     }
 

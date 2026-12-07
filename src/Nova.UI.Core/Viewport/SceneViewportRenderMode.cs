@@ -31,6 +31,14 @@ public static class SceneViewportRenderMode
          "Albedo", "Roughness", "Metallic", "Specular", "Ambient Occlusion",
          "Lighting Only"];
 
+    /// <summary>
+    /// True when the name maps to a mode the renderer actually produces. Used
+    /// when restoring a persisted layout so a stale/unknown name falls back to
+    /// Shaded instead of being sent to the native boundary.
+    /// </summary>
+    public static bool IsKnown(string? name)
+        => name is not null && Names.Contains(name);
+
     /// <summary>Maps a display name to the engine enum; unknown names stay Shaded.</summary>
     public static int ToViewMode(string? name) => name switch
     {
