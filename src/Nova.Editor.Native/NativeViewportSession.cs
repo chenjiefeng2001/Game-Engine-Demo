@@ -94,6 +94,13 @@ public sealed class NativeViewportSession : IDisposable
 
     public int AbiVersion { get; }
 
+    /// <summary>
+    /// v1.36 hosts already write async packets in top-left row order. Older
+    /// hosts only know bottom-up values 2/1 for the async modes, so the top-
+    /// left mode must stay gated on this version to avoid an upside-down frame.
+    /// </summary>
+    private bool SupportsTopLeftFrameRows => AbiVersion >= ((1 << 16) | 36);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1046,8 +1053,12 @@ public sealed class NativeViewportSession : IDisposable
             _frameFetchAllocations = 1;
 
         var result = default(EditorBridgeApi.RuntimeResult);
+        // v1.36: arg0=3 uses the same bounded PBO ring but writes the packet in
+        // top-left row order, so the managed side can present it without a
+        // second full-frame reorder copy. Older hosts only understand arg0=2.
+        var topLeft = SupportsTopLeftFrameRows;
         var code = EditorBridgeApi.EngineHost_Fetch(
-            _host, EditorBridgeApi.OpGetPresentationFrame, 2,
+            _host, EditorBridgeApi.OpGetPresentationFrame, topLeft ? 3 : 2,
             null, null, null, _frameBuffer, _frameBuffer.Length, ref result);
         if (code == 0 && result.Status == EditorBridgeApi.StatusNoNewFrame)
         {
@@ -1057,13 +1068,23 @@ public sealed class NativeViewportSession : IDisposable
         if (code < 0)
             return false;
 
-        if (!ViewportFrameCodec.TryDecode(
-                _frameBuffer, code, out frame, out _, _frameRgba))
-            return false;
-        _frameRgba = frame!.Rgba;
+        if (topLeft)
+        {
+            if (!ViewportFrameCodec.TryDecodeTopLeft(
+                    _frameBuffer, code, out frame, out _))
+                return false;
+        }
+        else
+        {
+            if (!ViewportFrameCodec.TryDecode(
+                    _frameBuffer, code, out frame, out _, _frameRgba))
+                return false;
+            _frameRgba = frame!.Rgba;
+        }
 
         if (TryGetFrameMetadata(out var metadata) && metadata.FrameId == frame.FrameId)
-            frame = new ViewportFrame(frame.FrameId, frame.Width, frame.Height, frame.Rgba)
+            frame = new ViewportFrame(frame.FrameId, frame.Width, frame.Height,
+                frame.Rgba, frame.RgbaOffset)
             {
                 Metadata = metadata,
             };
@@ -1108,8 +1129,11 @@ public sealed class NativeViewportSession : IDisposable
         if (!IsOpen || _disposed)
             return false;
         var result = default(EditorBridgeApi.RuntimeResult);
+        // v1.36: arg0=2 is the async top-left mode for the PiP surface. Older
+        // hosts only understand arg0=1 and keep the bottom-up rows.
+        var topLeft = SupportsTopLeftFrameRows;
         var code = EditorBridgeApi.EngineHost_Fetch(
-            _host, EditorBridgeApi.OpGetGameViewFrame, 1,
+            _host, EditorBridgeApi.OpGetGameViewFrame, topLeft ? 2 : 1,
             null, null, null, _gameFrameBuffer, _gameFrameBuffer.Length, ref result);
         if (code == 0 && result.Status == EditorBridgeApi.StatusNoNewFrame)
         {
@@ -1118,10 +1142,19 @@ public sealed class NativeViewportSession : IDisposable
         }
         if (code <= 0 || result.Status != EditorBridgeApi.StatusSuccess)
             return false;
-        if (!ViewportFrameCodec.TryDecode(
-                _gameFrameBuffer, code, out frame, out _, _gameFrameRgba))
-            return false;
-        _gameFrameRgba = frame!.Rgba;
+        if (topLeft)
+        {
+            if (!ViewportFrameCodec.TryDecodeTopLeft(
+                    _gameFrameBuffer, code, out frame, out _))
+                return false;
+        }
+        else
+        {
+            if (!ViewportFrameCodec.TryDecode(
+                    _gameFrameBuffer, code, out frame, out _, _gameFrameRgba))
+                return false;
+            _gameFrameRgba = frame!.Rgba;
+        }
         return true;
     }
 

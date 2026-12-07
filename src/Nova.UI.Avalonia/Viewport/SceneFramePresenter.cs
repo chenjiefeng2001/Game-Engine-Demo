@@ -55,6 +55,21 @@ public sealed class SceneFramePresenter
            || Math.Abs(currentScale - scale) > 0.0001d;
 
     /// <summary>
+    /// True when the frame's pixel window lies inside its backing buffer. Async
+    /// frames reference the reusable packet with a header offset, so the
+    /// presenter must never derive the copy length from the array length.
+    /// </summary>
+    public static bool PayloadFits(ViewportFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        if (frame.Width <= 0 || frame.Height <= 0 || frame.RgbaOffset < 0)
+            return false;
+        var payload = (long)frame.Width * frame.Height * 4;
+        return payload > 0
+            && frame.RgbaOffset + payload <= frame.Rgba.Length;
+    }
+
+    /// <summary>
     /// Writes one frame. Returns false for a stale frame id or a missing target;
     /// callers must not treat that as an error.
     /// </summary>
@@ -67,6 +82,9 @@ public sealed class SceneFramePresenter
 
         // Frames are strictly monotonic; a late packet must never win.
         if (frame.FrameId <= DisplayedFrameId)
+            return false;
+
+        if (!PayloadFits(frame))
             return false;
 
         var scale = double.IsFinite(renderScaling) && renderScaling > 0d ? renderScaling : 1d;
@@ -86,15 +104,18 @@ public sealed class SceneFramePresenter
             Target.Source = _bitmap;
         }
 
-        // ViewportFrameCodec already flips GL's bottom-left rows. The common
-        // stride-equals-width*4 case is therefore one whole-buffer copy.
+        // Async frames already arrive in Avalonia top-left row order, so the
+        // common stride-equals-width*4 case is one whole-buffer copy from the
+        // packet's pixel offset (header excluded).
+        var rowBytes = frame.Width * 4;
+        var payloadBytes = frame.Width * frame.Height * 4;
         using (var framebuffer = _bitmap.Lock())
         {
-            var rowBytes = frame.Width * 4;
             if (framebuffer.RowBytes == rowBytes)
             {
                 Marshal.Copy(
-                    frame.Rgba, 0, framebuffer.Address, frame.Rgba.Length);
+                    frame.Rgba, frame.RgbaOffset, framebuffer.Address,
+                    payloadBytes);
             }
             else
             {
@@ -102,7 +123,7 @@ public sealed class SceneFramePresenter
                 {
                     Marshal.Copy(
                         frame.Rgba,
-                        y * rowBytes,
+                        frame.RgbaOffset + y * rowBytes,
                         framebuffer.Address + y * framebuffer.RowBytes,
                         rowBytes);
                 }

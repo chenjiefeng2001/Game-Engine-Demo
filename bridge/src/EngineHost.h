@@ -242,6 +242,12 @@ public:
     /// 返回写入的字节数；失败返回 0。
     ENGINE_HOST_P1_TEST_SEAM int32_t ReadPresentationPixels(std::vector<uint8_t>& out);
     ENGINE_HOST_P1_TEST_SEAM int32_t ReadPresentationPickIdsForTest(std::vector<int32_t>& out);
+    /// v1.36: shared row writer for the async PBO readback. `topLeft = false`
+    /// keeps GL's bottom-up rows; `topLeft = true` reverses them into Avalonia
+    /// order. C++ seam only, not a C ABI export.
+    ENGINE_HOST_P1_TEST_SEAM static void CopyReadbackRows(
+        const uint8_t* source, uint8_t* destination, int32_t width,
+        int32_t height, bool topLeft);
     /// Slice E：待应用的 viewport 尺寸（capacity=1，**last-wins**）。
     /// `Dispatch(SET_VIEWPORT_SIZE)` 只写这里；真正生效在下一帧的
     /// current-context 窗口内、渲染之前。
@@ -480,9 +486,11 @@ private:
                                   uint64_t sceneGeneration);
     void TeardownGameViewSurface() noexcept;
     int32_t FetchAsyncPresentationFrame(uint8_t* outBuffer, int32_t capacity,
-                                        RuntimeResult* result);
+                                        RuntimeResult* result,
+                                        bool topLeft = false);
     int32_t FetchAsyncGameViewFrame(uint8_t* outBuffer, int32_t capacity,
-                                    RuntimeResult* result);
+                                    RuntimeResult* result,
+                                    bool topLeft = false);
     /// Moves any queued copy whose fence has signalled into the "ready" state.
     void PromoteAsyncReadbackSlots(AsyncReadbackPool& pool, bool& failed);
     /// Queues a copy into the next free slot of `pool`.
@@ -495,14 +503,16 @@ private:
     /// Returns the packet length, 0 for "pending" (nothing complete yet) or -1
     /// for a rejected readback. When nothing is queued yet but the target has
     /// advanced past `lastFetchedFrameId`, the copy is started here so a
-    /// consumer that does not pump again still gets a frame.
+    /// consumer that does not pump again still gets a frame. `topLeft` writes
+    /// the rows already in Avalonia order instead of GL's bottom-up order.
     int32_t FetchAsyncPooledFrame(AsyncReadbackPool& pool,
                                   std::atomic<uint64_t>& lastFetchedFrameId,
                                   Engine::OpenGLFramebuffer* lazyTarget,
                                   uint64_t currentFrameId,
                                   uint8_t* outBuffer,
                                   int32_t capacity,
-                                  RuntimeResult* result);
+                                  RuntimeResult* result,
+                                  bool topLeft = false);
     void CancelAsyncPresentationReadback(bool deleteObjects);
     void CancelAsyncGameViewReadback(bool deleteObjects);
     int32_t FetchViewportDepthRegion(const char* region,
