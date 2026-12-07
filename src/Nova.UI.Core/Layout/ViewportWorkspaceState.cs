@@ -5,11 +5,11 @@ namespace Nova.UI.Core.Layout;
 
 /// <summary>
 /// Persisted viewport authoring state (layout schema v7): named camera
-/// bookmarks, the last completed ruler segment, the orbit-style preference and
-/// the display preferences (grid, overlays, render mode, navigation hints)
-/// survive a restart. Tool mode, selection and live game-view state stay
-/// session-only on purpose. Kept in UI.Core so the layout serializer never
-/// depends on the Views assembly.
+/// bookmarks, the last completed ruler segment, the orbit-style preference,
+/// the display preferences (grid, overlays, render mode, navigation hints) and
+/// the quad presentation layout survive a restart. Tool mode, selection and
+/// live game-view state stay session-only on purpose. Kept in UI.Core so the
+/// layout serializer never depends on the Views assembly.
 /// </summary>
 public sealed record ViewportWorkspaceState
 {
@@ -63,6 +63,28 @@ public sealed record ViewportWorkspaceState
     /// explicit opt-out.
     /// </summary>
     public bool? ShowNavigationHints { get; init; }
+
+    /// <summary>
+    /// Quad-view presentation. Null keeps the single full-frame layout. A host
+    /// without quad-layout capability ignores the stored value at restore time.
+    /// </summary>
+    public bool? QuadView { get; init; }
+
+    /// <summary>
+    /// Active quad pane (1..4). Null keeps the top-left pane; the value only
+    /// matters while <see cref="QuadView"/> is on.
+    /// </summary>
+    public int? ActiveViewportSlot { get; init; }
+
+    /// <summary>
+    /// Vertical quad splitter fraction in 0.1..0.9. Null keeps 0.5.
+    /// </summary>
+    public float? QuadSplitX { get; init; }
+
+    /// <summary>
+    /// Horizontal quad splitter fraction in 0.1..0.9. Null keeps 0.5.
+    /// </summary>
+    public float? QuadSplitY { get; init; }
 }
 
 /// <summary>

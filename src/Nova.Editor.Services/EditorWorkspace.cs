@@ -1150,7 +1150,11 @@ public sealed class EditorWorkspace
             && left.OverlayMask == right.OverlayMask
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
-            && left.ShowNavigationHints == right.ShowNavigationHints;
+            && left.ShowNavigationHints == right.ShowNavigationHints
+            && left.QuadView == right.QuadView
+            && left.ActiveViewportSlot == right.ActiveViewportSlot
+            && left.QuadSplitX == right.QuadSplitX
+            && left.QuadSplitY == right.QuadSplitY;
     }
 
     private static bool SameConsoleState(ConsoleState? left, ConsoleState? right)
