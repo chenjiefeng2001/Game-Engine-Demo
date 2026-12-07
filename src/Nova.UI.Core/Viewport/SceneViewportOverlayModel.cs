@@ -38,6 +38,13 @@ public enum SceneViewportPivotMode
     Cursor,
 }
 
+/// <summary>Ruler gesture: distance between two picks or an angle on three picks.</summary>
+public enum SceneViewportMeasureMode
+{
+    Distance,
+    Angle,
+}
+
 /// <summary>Marquee gesture used by box/lasso/circle selection.</summary>
 public enum SceneViewportSelectionShape
 {

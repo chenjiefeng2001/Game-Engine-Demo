@@ -22,6 +22,8 @@ public sealed class ViewportEnumLabelConverter : IValueConverter
                 SceneViewportViewModel.SnapModeDisplayName(snap),
             SceneViewportPivotMode pivot =>
                 SceneViewportViewModel.PivotModeDisplayName(pivot),
+            SceneViewportMeasureMode measure =>
+                SceneViewportViewModel.MeasureModeDisplayName(measure),
             _ => null,
         };
 

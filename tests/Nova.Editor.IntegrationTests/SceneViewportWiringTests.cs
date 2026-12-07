@@ -1250,6 +1250,34 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Viewport_restores_a_completed_angle_annotation()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.MeasureActive = true;
+        fixture.Scene.MeasureMode = SceneViewportMeasureMode.Angle;
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(1f, 0f, 0f)));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(Vector3.Zero));
+        Assert.IsTrue(fixture.Scene.AddMeasurePoint(new Vector3(0f, 0f, 1f)));
+
+        Assert.AreEqual(1, fixture.Scene.CompletedMeasurements.Count);
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored?.Measurements);
+        Assert.IsTrue(stored!.Measurements![0].IsAngle);
+        Assert.AreEqual(
+            new ViewportMeasurePoint(0f, 0f, 0f),
+            stored.Measurements[0].Vertex);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.AreEqual(1, restored.CompletedMeasurements.Count);
+        Assert.IsTrue(restored.CompletedMeasurements[0].IsAngle);
+        Assert.AreEqual(90d,
+            restored.CompletedMeasurements[0].AngleDegrees, 1e-4d);
+        Assert.AreEqual(new Vector3(0f, 0f, 0f),
+            restored.MeasureVertexWorld!.Value,
+            "the restored anchor keeps the angle vertex");
+    }
+
+    [TestMethod]
     public void Clearing_ruler_annotations_removes_them_from_the_layout()
     {
         using var fixture = new Fixture();

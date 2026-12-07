@@ -62,7 +62,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private ViewportCameraSnapshot? _cameraBeforeView;
     private bool _measureActive;
     private Vector3? _measureStart;
+    private Vector3? _measureVertex;
     private Vector3? _measureEnd;
+    private SceneViewportMeasureMode _measureMode = SceneViewportMeasureMode.Distance;
     private bool _applyingWorkspaceViewportState;
     private bool _snapEnabled;
     private float _snapStep = 0.25f;
@@ -2397,7 +2399,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Ruler mode. While active, left clicks in the viewport pick a surface
-    /// point instead of selecting; two points produce a world-space distance.
+    /// point instead of selecting. Distance mode uses two points; angle mode
+    /// uses three (ray A end, vertex, ray B end).
     /// </summary>
     public bool MeasureActive
     {
@@ -2406,18 +2409,56 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _measureActive, value))
                 return;
-            _measureStart = null;
-            _measureEnd = null;
+            ResetPendingMeasure();
             RaiseMeasureChanged();
             PersistWorkspaceViewportState();
         }
     }
 
+    /// <summary>
+    /// Distance or angle ruler gesture. Switching modes drops the half-picked
+    /// points but keeps completed annotations, which carry their own kind.
+    /// </summary>
+    public SceneViewportMeasureMode MeasureMode
+    {
+        get => _measureMode;
+        set
+        {
+            if (!Set(ref _measureMode, value))
+                return;
+            ResetPendingMeasure();
+            Raise(nameof(MeasureModeLabel));
+            Raise(nameof(MeasureHint));
+            RaiseMeasureChanged();
+        }
+    }
+
+    public IReadOnlyList<SceneViewportMeasureMode> MeasureModes { get; } =
+    [
+        SceneViewportMeasureMode.Distance,
+        SceneViewportMeasureMode.Angle,
+    ];
+
+    public string MeasureModeLabel => MeasureModeDisplayName(MeasureMode);
+
+    public static string MeasureModeDisplayName(SceneViewportMeasureMode mode)
+        => mode == SceneViewportMeasureMode.Angle
+            ? NovaStrings.Get("viewport.measure.mode.angle")
+            : NovaStrings.Get("viewport.measure.mode.distance");
+
+    public string MeasureHint => MeasureMode == SceneViewportMeasureMode.Angle
+        ? NovaStrings.Get("viewport.measure.hint.angle")
+        : NovaStrings.Get("viewport.measure.hint");
+
     public Vector3? MeasureStartWorld => _measureStart;
+
+    public Vector3? MeasureVertexWorld => _measureVertex;
 
     public Vector3? MeasureEndWorld => _measureEnd;
 
     public bool MeasureHasStart => _measureStart.HasValue;
+
+    public bool MeasureHasVertex => _measureVertex.HasValue;
 
     public bool MeasureHasEnd => _measureEnd.HasValue;
 
@@ -2427,21 +2468,23 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool MeasureVisible
         => _measureActive || _measureStart.HasValue
+            || _measureVertex.HasValue || _measureEnd.HasValue
             || CompletedMeasurements.Count > 0;
 
     public double? MeasureDistance
-        => _measureStart is { } start && _measureEnd is { } end
+        => _measureMode == SceneViewportMeasureMode.Distance
+            && _measureStart is { } start && _measureEnd is { } end
             ? Vector3.Distance(start, end)
             : null;
 
-    /// <summary>World-space delta of the current ruler segment.</summary>
+    /// <summary>World-space delta of the current distance segment.</summary>
     public Vector3? MeasureDelta
-        => _measureStart is { } start && _measureEnd is { } end
+        => MeasureDistance is not null
+            && _measureStart is { } start && _measureEnd is { } end
             ? end - start
             : null;
 
-    public bool HasMeasureDelta
-        => _measureStart.HasValue && _measureEnd.HasValue;
+    public bool HasMeasureDelta => MeasureDelta is not null;
 
     /// <summary>
     /// Per-axis delta readout for the current segment, shown next to the ruler
@@ -2453,15 +2496,48 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 delta.X, delta.Y, delta.Z)
             : string.Empty;
 
+    /// <summary>Angle at the pending vertex, only when all three picks exist.</summary>
+    public double? MeasureAngle
+    {
+        get
+        {
+            if (_measureMode != SceneViewportMeasureMode.Angle
+                || _measureStart is not { } start
+                || _measureVertex is not { } vertex
+                || _measureEnd is not { } end)
+            {
+                return null;
+            }
+            var toStart = start - vertex;
+            var toEnd = end - vertex;
+            var lengths = toStart.Length() * toEnd.Length();
+            if (!float.IsFinite(lengths) || lengths <= 0f)
+                return null;
+            var cosine = Math.Clamp(
+                Vector3.Dot(toStart, toEnd) / lengths, -1f, 1f);
+            return Math.Acos(cosine) * (180d / Math.PI);
+        }
+    }
+
+    public bool HasMeasureAngle => MeasureAngle is not null;
+
+    public string MeasureAngleText
+        => MeasureAngle is { } angle
+            ? NovaStrings.Format("viewport.measure.angle.value", angle)
+            : string.Empty;
+
     /// <summary>
     /// True while a pending pick or at least one completed annotation exists,
     /// so the clear action is only enabled when it would change something.
     /// </summary>
     public bool HasMeasureAnnotations
-        => _measureStart.HasValue || CompletedMeasurements.Count > 0;
+        => _measureStart.HasValue || _measureVertex.HasValue
+            || _measureEnd.HasValue
+            || CompletedMeasurements.Count > 0;
 
     /// <summary>
-    /// Completed ruler segments. They persist in layout schema v8 and remain
+    /// Completed ruler annotations. Distance segments store two points; angle
+    /// segments also store the shared vertex (layout schema v10). They remain
     /// drawn independently of <see cref="MeasureActive"/>.
     /// </summary>
     public ObservableCollection<ViewportMeasureSegment> CompletedMeasurements
@@ -2470,56 +2546,79 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public void ToggleMeasure() => MeasureActive = !MeasureActive;
 
     /// <summary>
-    /// Adds one picked surface point. The first point starts a measurement,
-    /// the second closes it, and a third starts a fresh one so measuring does
-    /// not force the user to leave and re-enter the tool.
+    /// Adds one picked surface point. Distance completes on the second point;
+    /// angle completes on the third (ray A end, vertex, ray B end). The next
+    /// pick starts a fresh annotation so measuring stays a continuous gesture.
     /// </summary>
     public bool AddMeasurePoint(Vector3 world)
     {
         if (!_measureActive)
             return false;
-        if (_measureStart is null)
+
+        if (_measureMode == SceneViewportMeasureMode.Angle)
+        {
+            if (_measureStart is null)
+                _measureStart = world;
+            else if (_measureVertex is null)
+                _measureVertex = world;
+            else if (_measureEnd is null)
+            {
+                _measureEnd = world;
+                AddCompletedMeasurement(new ViewportMeasureSegment(
+                    ViewportMeasurePoint.FromVector(_measureStart.Value),
+                    ViewportMeasurePoint.FromVector(world),
+                    ViewportMeasurePoint.FromVector(_measureVertex.Value)));
+            }
+            else
+            {
+                // Keep the completed annotation and start the next angle.
+                _measureStart = world;
+                _measureVertex = null;
+                _measureEnd = null;
+            }
+        }
+        else if (_measureStart is null)
             _measureStart = world;
         else if (_measureEnd is null)
         {
             _measureEnd = world;
-            CompletedMeasurements.Add(new ViewportMeasureSegment(
+            AddCompletedMeasurement(new ViewportMeasureSegment(
                 ViewportMeasurePoint.FromVector(_measureStart.Value),
                 ViewportMeasurePoint.FromVector(world)));
-            if (CompletedMeasurements.Count > MaxCompletedMeasurements)
-            {
-                // Keep the newest annotations, the same slice the layout
-                // validator persists, instead of silently dropping only on save.
-                CompletedMeasurements.RemoveAt(0);
-            }
         }
         else
         {
-            // Keep the completed annotation and start the next ruler segment.
+            // Keep the completed annotation and start the next distance.
             _measureStart = world;
+            _measureVertex = null;
             _measureEnd = null;
         }
+
         RaiseMeasureChanged();
         PersistWorkspaceViewportState();
         return true;
     }
 
     /// <summary>
-    /// Drops the pending first pick, or the newest completed annotation when no
+    /// Drops the pending last pick, or the newest completed annotation when no
     /// pick is pending. The remaining completed segment becomes the anchor so
     /// the ruler keeps its active/inactive endpoint invariant.
     /// </summary>
     public bool RemoveLastMeasure()
     {
-        if (_measureStart is null && CompletedMeasurements.Count == 0)
+        if (_measureStart is null && _measureVertex is null
+            && _measureEnd is null && CompletedMeasurements.Count == 0)
+        {
             return false;
+        }
 
-        // A start without an end is a pending first pick. With no start the
-        // ruler is inactive and the stored endpoints mirror the newest
-        // completed annotation, which is the one to remove.
         if (_measureStart is not null && _measureEnd is null)
         {
-            _measureStart = null;
+            // Pending picks: angle drops the vertex first, then the start.
+            if (_measureVertex is not null)
+                _measureVertex = null;
+            else
+                _measureStart = null;
         }
         else
         {
@@ -2528,17 +2627,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 CompletedMeasurements.RemoveAt(
                     CompletedMeasurements.Count - 1);
             }
-            if (CompletedMeasurements.Count > 0)
-            {
-                var last = CompletedMeasurements[^1];
-                _measureStart = last.Start.ToVector();
-                _measureEnd = last.End.ToVector();
-            }
-            else
-            {
-                _measureStart = null;
-                _measureEnd = null;
-            }
+            ApplyPendingFrom(CompletedMeasurements.Count > 0
+                ? CompletedMeasurements[^1]
+                : null);
         }
         RaiseMeasureChanged();
         PersistWorkspaceViewportState();
@@ -2548,13 +2639,12 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// <summary>Removes every completed annotation and the pending segment.</summary>
     public void ClearMeasure()
     {
-        if (_measureStart is null && _measureEnd is null
-            && CompletedMeasurements.Count == 0)
+        if (_measureStart is null && _measureVertex is null
+            && _measureEnd is null && CompletedMeasurements.Count == 0)
         {
             return;
         }
-        _measureStart = null;
-        _measureEnd = null;
+        ResetPendingMeasure();
         CompletedMeasurements.Clear();
         RaiseMeasureChanged();
         PersistWorkspaceViewportState();
@@ -2563,16 +2653,45 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// <summary>Leaves ruler mode and drops the pending/committed segment.</summary>
     public void ExitMeasure() => MeasureActive = false;
 
+    private void AddCompletedMeasurement(ViewportMeasureSegment segment)
+    {
+        CompletedMeasurements.Add(segment);
+        if (CompletedMeasurements.Count <= MaxCompletedMeasurements)
+            return;
+        // Keep the newest annotations, the same slice the layout validator
+        // persists, instead of silently dropping only on save.
+        CompletedMeasurements.RemoveAt(0);
+    }
+
+    private void ApplyPendingFrom(ViewportMeasureSegment? segment)
+    {
+        _measureStart = segment?.Start.ToVector();
+        _measureVertex = segment?.Vertex?.ToVector();
+        _measureEnd = segment?.End.ToVector();
+    }
+
+    private void ResetPendingMeasure()
+    {
+        _measureStart = null;
+        _measureVertex = null;
+        _measureEnd = null;
+    }
+
     private void RaiseMeasureChanged()
     {
         Raise(nameof(MeasureStartWorld));
+        Raise(nameof(MeasureVertexWorld));
         Raise(nameof(MeasureEndWorld));
         Raise(nameof(MeasureHasStart));
+        Raise(nameof(MeasureHasVertex));
         Raise(nameof(MeasureHasEnd));
         Raise(nameof(MeasureDistance));
         Raise(nameof(MeasureDelta));
         Raise(nameof(HasMeasureDelta));
         Raise(nameof(MeasureDeltaText));
+        Raise(nameof(MeasureAngle));
+        Raise(nameof(HasMeasureAngle));
+        Raise(nameof(MeasureAngleText));
         Raise(nameof(MeasureVisible));
         Raise(nameof(CompletedMeasurements));
         Raise(nameof(HasMeasureAnnotations));
@@ -2688,14 +2807,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             }
             if (CompletedMeasurements.Count > 0)
             {
-                var last = CompletedMeasurements[^1];
-                _measureStart = last.Start.ToVector();
-                _measureEnd = last.End.ToVector();
+                ApplyPendingFrom(CompletedMeasurements[^1]);
             }
             else
             {
-                _measureStart = null;
-                _measureEnd = null;
+                ResetPendingMeasure();
             }
             Set(ref _turntableOrbit, state?.TurntableOrbit ?? true);
 
