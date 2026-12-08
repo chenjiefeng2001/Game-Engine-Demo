@@ -85,6 +85,10 @@ content_scratch/
 script_gameplay_scratch/
 script_mvp_scratch/
 logs/
+# Stray gate-capture stdout/stderr pairs written to the repo root.
+/g_gate*.txt
+/*.txt.err
+/*.err
 # Generated asset identity/index sidecar; never commit it.
 .nova/
 *.scene
