@@ -226,6 +226,12 @@ public interface IViewportFrameSource
     // without a real backend behind it.
     bool SetViewMode(int viewMode) => false;
 
+    /// <summary>
+    /// v1.42 (op 93): toggles depth-based SSAO on the Shaded channel and sets
+    /// its strength in [0,1]. Offline/fake sources stay inert.
+    /// </summary>
+    bool SetSSAO(bool enabled, float strength) => false;
+
     bool TryGetViewMode(out int viewMode)
     {
         viewMode = 0;

@@ -1156,6 +1156,8 @@ public sealed class EditorWorkspace
             && left.OverlayLineWidth == right.OverlayLineWidth
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
+            && left.SsaoEnabled == right.SsaoEnabled
+            && left.SsaoStrength == right.SsaoStrength
             && left.ShowNavigationHints == right.ShowNavigationHints
             && left.SnapEnabled == right.SnapEnabled
             && left.SnapMode == right.SnapMode

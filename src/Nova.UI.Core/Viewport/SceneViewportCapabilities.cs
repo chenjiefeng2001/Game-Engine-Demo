@@ -66,6 +66,11 @@ public interface ISceneViewportCapabilities
     /// synchronization; otherwise it keeps the RGBA readback path.
     /// </summary>
     bool SupportsGpuSharedTexture { get; }
+    /// <summary>
+    /// v1.42: op 93 toggles depth-based screen-space AO on the Shaded channel
+    /// and carries its strength. Older hosts reject the op outright.
+    /// </summary>
+    bool SupportsSSAO { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -94,7 +99,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsMeshAttributeOverlays = false,
     bool SupportsOverlayLineWidth = false,
     bool SupportsTwoPaneLayout = false,
-    bool SupportsGpuSharedTexture = false) : ISceneViewportCapabilities
+    bool SupportsGpuSharedTexture = false,
+    bool SupportsSSAO = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -234,12 +240,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostTwoPane with { SupportsGpuSharedTexture = true };
 
     /// <summary>
+    /// v1.42 profile: the shared-texture surface plus op 93 SSAO on Shaded.
+    /// Kept separate so a v1.41 host keeps the AO controls disabled instead of
+    /// dispatching an op its op count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostSSAO { get; } =
+        EngineHostSharedTexture with { SupportsSSAO = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 41) && opCount >= 93
+        => abiVersion >= ((1 << 16) | 42) && opCount >= 94
+               ? EngineHostSSAO
+         : abiVersion >= ((1 << 16) | 41) && opCount >= 93
                ? EngineHostSharedTexture
          : abiVersion >= ((1 << 16) | 40) && opCount >= 93
                ? EngineHostTwoPane

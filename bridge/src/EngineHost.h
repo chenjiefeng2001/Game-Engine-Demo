@@ -296,6 +296,8 @@ public:
   ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayTintBForTesting() const;
   ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayMarkerScaleForTesting() const;
   ENGINE_HOST_P1_TEST_SEAM float ProductionOverlayLineWidthForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM bool ProductionSSAOEnabledForTesting() const;
+  ENGINE_HOST_P1_TEST_SEAM float ProductionSSAOStrengthForTesting() const;
     ENGINE_HOST_P1_TEST_SEAM void SetMeshGpuUploadFailureStageForTesting(
         int32_t stage);
     ENGINE_HOST_P1_TEST_SEAM bool QueryRuntimeMeshErrorForTesting(

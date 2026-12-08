@@ -103,6 +103,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private float _farPlane = 1000f;
     private float _flySpeed = 1f;
     private string _renderMode = "Shaded";
+    private bool _ssaoEnabled;
+    private float _ssaoStrength = 1f;
     private double _widthDip;
     private string _fpsText = "—";
     private string _frameTimeText = "—";
@@ -1628,6 +1630,40 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>v1.42: op 93 can enable depth-based AO on the Shaded channel.</summary>
+    public bool SupportsSSAO => Capabilities.SupportsSSAO;
+
+    /// <summary>
+    /// Screen-space ambient occlusion applied to the Shaded channel only. The
+    /// native pass reuses the depth-curvature cavity buffer; debug channels
+    /// (Cavity/AO) keep their own fixed full strength.
+    /// </summary>
+    public bool SsaoEnabled
+    {
+        get => _ssaoEnabled;
+        set
+        {
+            if (!Set(ref _ssaoEnabled, value))
+                return;
+            ApplySSAO();
+            PersistWorkspaceViewportState();
+        }
+    }
+
+    /// <summary>AO strength in [0,1]; 1 is the strongest occlusion.</summary>
+    public float SsaoStrength
+    {
+        get => _ssaoStrength;
+        set
+        {
+            var clamped = Math.Clamp(value, 0f, 1f);
+            if (!Set(ref _ssaoStrength, clamped))
+                return;
+            ApplySSAO();
+            PersistWorkspaceViewportState();
+        }
+    }
+
     public string ProjectionLabel => Orthographic
         ? NovaStrings.Get("viewport.projection.ortho")
         : NovaStrings.Get("viewport.projection.perspective");
@@ -1926,6 +1962,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         PushGizmoState();
         if (source.Capabilities.SupportsRenderModes)
             source.SetViewMode(SceneViewportRenderMode.ToViewMode(_renderMode));
+        // v1.42: seed the host AO state so a saved workspace survives restart.
+        ApplySSAO();
         // Fly speed is a native camera parameter: adopt the host value when it
         // can be read; otherwise seed the host with the UI default so the panel
         // and the camera cannot disagree.
@@ -2988,6 +3026,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             RenderMode = SceneViewportRenderMode.IsKnown(state?.RenderMode)
                 ? state!.RenderMode!
                 : "Shaded";
+            SsaoStrength = state?.SsaoStrength ?? 1f;
+            SsaoEnabled = state?.SsaoEnabled ?? false;
             ShowNavigationHints = state?.ShowNavigationHints ?? true;
             SnapEnabled = state?.SnapEnabled ?? false;
             SnapMode = (SceneViewportSnapMode)Math.Clamp(
@@ -3088,6 +3128,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.OverlayLineWidth == right.OverlayLineWidth
             && string.Equals(left.RenderMode, right.RenderMode,
                 StringComparison.Ordinal)
+            && left.SsaoEnabled == right.SsaoEnabled
+            && left.SsaoStrength == right.SsaoStrength
             && left.ShowNavigationHints == right.ShowNavigationHints
             && left.SnapEnabled == right.SnapEnabled
             && left.SnapMode == right.SnapMode
@@ -3176,6 +3218,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && _renderMode != "Shaded"
                 ? _renderMode
                 : null;
+        var ssaoEnabled = _ssaoEnabled ? true : (bool?)null;
+        var ssaoStrength = _ssaoStrength == 1f ? (float?)null : _ssaoStrength;
         var navigationHints = _showNavigationHints ? (bool?)null : false;
         var snapEnabled = _snapEnabled ? true : (bool?)null;
         var snapMode = _snapMode == SceneViewportSnapMode.Absolute
@@ -3203,6 +3247,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && overlayMask is null && renderMode is null
             && overlayOpacity is null && overlayTint is null
             && overlayMarkerScale is null && overlayLineWidth is null
+            && renderMode is null
+            && ssaoEnabled is null && ssaoStrength is null
             && navigationHints is null
             && snapEnabled is null && snapMode is null && snapStep is null
             && rotationSnap is null && scaleSnap is null
@@ -3231,6 +3277,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             OverlayMarkerScale = overlayMarkerScale,
             OverlayLineWidth = overlayLineWidth,
             RenderMode = renderMode,
+            SsaoEnabled = ssaoEnabled,
+            SsaoStrength = ssaoStrength,
             ShowNavigationHints = navigationHints,
             SnapEnabled = snapEnabled,
             SnapMode = snapMode,
@@ -3457,6 +3505,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             source.SetOverlays(_overlayMask);
         }
+    }
+
+    private void ApplySSAO()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsSSAO)
+            return;
+        source.SetSSAO(_ssaoEnabled, _ssaoStrength);
     }
 
     private ViewportOverlayStyle BuildOverlayStyle()

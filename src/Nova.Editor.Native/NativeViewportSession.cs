@@ -107,6 +107,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.39 hosts read the extended floatArg[5] overlay line width.</summary>
     private bool SupportsOverlayLineWidth => AbiVersion >= ((1 << 16) | 39);
 
+    /// <summary>v1.42 hosts accept the op-93 Shaded-channel SSAO toggle/strength.</summary>
+    public bool SupportsSSAO => AbiVersion >= ((1 << 16) | 42);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1274,6 +1277,26 @@ public sealed class NativeViewportSession : IDisposable
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpSetViewMode, viewMode, 0,
             null, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.42 op 93. Toggles depth-based screen-space AO on the Shaded channel
+    /// and sets its strength. The native host applies it on the next rendered
+    /// frame; older hosts reject the op, so the call is gated on the ABI.
+    /// </summary>
+    public bool SetSSAO(bool enabled, float strength)
+    {
+        if (!IsOpen || _disposed || !SupportsSSAO)
+            return false;
+
+        var normalized = float.IsFinite(strength)
+            ? System.Math.Clamp(strength, 0f, 1f)
+            : 1f;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetViewportSsao, enabled ? 1 : 0, 0,
+            null, null, null, new[] { normalized }, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 

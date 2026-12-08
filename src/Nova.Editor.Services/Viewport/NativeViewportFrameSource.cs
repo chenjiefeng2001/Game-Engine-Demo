@@ -316,6 +316,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetViewMode(int viewMode)
         => !_disposed && _session.SetViewMode(viewMode);
 
+    public bool SetSSAO(bool enabled, float strength)
+        => !_disposed && _session.SetSSAO(enabled, strength);
+
     public bool TryGetViewMode(out int viewMode)
     {
         if (_disposed)

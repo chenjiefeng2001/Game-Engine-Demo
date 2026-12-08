@@ -1427,6 +1427,56 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Ssao_preference_survives_a_new_view_model_and_reaches_the_source()
+    {
+        using var fixture = new Fixture(ssao: true);
+        fixture.Scene.SsaoEnabled = true;
+        fixture.Scene.SsaoStrength = 0.4f;
+
+        var stored = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(stored);
+        Assert.IsTrue(stored!.SsaoEnabled);
+        Assert.AreEqual(0.4f, stored.SsaoStrength!.Value, 1e-4f);
+
+        using var restored = new SceneViewportViewModel(fixture.Workspace);
+        Assert.IsTrue(restored.SsaoEnabled);
+        Assert.AreEqual(0.4, restored.SsaoStrength, 1e-4);
+
+        Assert.IsTrue(fixture.Source.LastSsaoEnabled,
+            "a restored AO toggle must reach the frame source, not just bind");
+        Assert.AreEqual(0.4f, fixture.Source.LastSsaoStrength, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Ssao_toggle_and_strength_reach_the_source_when_supported()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsSSAO);
+        legacy.Scene.SsaoEnabled = true;
+        legacy.Scene.SsaoStrength = 0.4f;
+        Assert.AreEqual(0, legacy.Source.SsaoCalls,
+            "a pre-v1.42 host must never receive op 93");
+
+        using var modern = new Fixture(ssao: true);
+        Assert.IsTrue(modern.Scene.SupportsSSAO);
+        modern.Scene.SsaoEnabled = true;
+        Assert.AreEqual(2, modern.Source.SsaoCalls,
+            "SyncSourceState seeds the disabled default, then the toggle");
+        Assert.IsTrue(modern.Source.LastSsaoEnabled);
+        Assert.AreEqual(1f, modern.Source.LastSsaoStrength, 1e-4f);
+
+        modern.Scene.SsaoStrength = 0.35f;
+        Assert.AreEqual(0.35f, modern.Source.LastSsaoStrength, 1e-4f);
+
+        // Out-of-range strength clamps inside the view model before dispatch.
+        modern.Scene.SsaoStrength = 2f;
+        Assert.AreEqual(1f, modern.Scene.SsaoStrength, 1e-4f);
+
+        modern.Scene.SsaoEnabled = false;
+        Assert.IsFalse(modern.Source.LastSsaoEnabled);
+    }
+
+    [TestMethod]
     public void Overlay_style_reaches_the_source_when_the_host_supports_it()
     {
         using var fixture = new Fixture(
@@ -1769,7 +1819,8 @@ public sealed class SceneViewportWiringTests
     {
         public Fixture(bool gizmo = true, bool quadLayout = false,
             bool overlayStyle = false,
-            bool overlayLineWidth = false)
+            bool overlayLineWidth = false,
+            bool ssao = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -1782,6 +1833,7 @@ public sealed class SceneViewportWiringTests
                 SupportsGizmoState = gizmo,
                 SupportsOverlayStyle = overlayStyle,
                 SupportsOverlayLineWidth = overlayLineWidth,
+                SupportsSSAO = ssao,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -1875,6 +1927,9 @@ public sealed class SceneViewportWiringTests
         public ViewportCameraSnapshot? LastCameraSnapshot { get; private set; }
         public int ViewModeCalls { get; private set; }
         public int LastViewMode { get; private set; }
+        public int SsaoCalls { get; private set; }
+        public bool LastSsaoEnabled { get; private set; }
+        public float LastSsaoStrength { get; private set; }
         public int GizmoCalls { get; private set; }
         public int LastGizmoTool { get; private set; }
         public bool LastGizmoLocal { get; private set; }
@@ -2025,6 +2080,14 @@ public sealed class SceneViewportWiringTests
         {
             ViewModeCalls++;
             LastViewMode = viewMode;
+            return true;
+        }
+
+        public bool SetSSAO(bool enabled, float strength)
+        {
+            SsaoCalls++;
+            LastSsaoEnabled = enabled;
+            LastSsaoStrength = strength;
             return true;
         }
 

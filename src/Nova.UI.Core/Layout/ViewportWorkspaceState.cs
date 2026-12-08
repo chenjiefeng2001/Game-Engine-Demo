@@ -90,6 +90,16 @@ public sealed record ViewportWorkspaceState
     public string? RenderMode { get; init; }
 
     /// <summary>
+    /// v1.42: Shaded-channel screen-space AO toggle. Null keeps it disabled.
+    /// </summary>
+    public bool? SsaoEnabled { get; init; }
+
+    /// <summary>
+    /// v1.42: SSAO strength in 0..1. Null keeps the full default.
+    /// </summary>
+    public float? SsaoStrength { get; init; }
+
+    /// <summary>
     /// Numpad hint-strip preference. Null keeps it enabled; false stores an
     /// explicit opt-out.
     /// </summary>

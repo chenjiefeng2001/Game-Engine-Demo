@@ -704,6 +704,14 @@ float EngineHost::ProductionOverlayLineWidthForTesting() const {
     return m_Application ? m_Application->ProductionOverlayLineWidth() : 1.0f;
 }
 
+bool EngineHost::ProductionSSAOEnabledForTesting() const {
+    return m_Application ? m_Application->ProductionSSAOEnabled() : false;
+}
+
+float EngineHost::ProductionSSAOStrengthForTesting() const {
+    return m_Application ? m_Application->ProductionSSAOStrength() : 1.0f;
+}
+
 size_t EngineHost::GpuMeshCountForTesting() const {
     auto* renderer =
         m_Application ? m_Application->GetProduction3DMeshRenderer() : nullptr;
@@ -3828,6 +3836,22 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             opacity, tintR, tintG, tintB, markerScale, lineWidth);
         m_Application->SetProductionOverlays(
             static_cast<uint32_t>(arg0 < 0 ? 0 : arg0));
+        return 0;
+    }
+    case ENGINE_HOST_OP_SET_VIEWPORT_SSAO: {
+        if (!m_Application)
+            return fail("set viewport ssao: runtime unavailable");
+        if (arg0 != 0 && arg0 != 1)
+            return fail("set viewport ssao: enabled flag must be 0 or 1");
+        float strength = 1.0f;
+        if (floatArg) {
+            if (!std::isfinite(floatArg[0]))
+                return fail("set viewport ssao: strength must be finite");
+            strength = floatArg[0];
+        }
+        if (strength < 0.0f || strength > 1.0f)
+            return fail("set viewport ssao: strength outside [0,1]");
+        m_Application->SetProductionSSAO(arg0 != 0, strength);
         return 0;
     }
 

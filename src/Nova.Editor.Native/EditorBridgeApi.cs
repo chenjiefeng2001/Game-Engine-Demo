@@ -14,12 +14,13 @@ namespace Nova.Editor.Native;
 /// mask bits, and v1.39 adds the overlay line-width float on the same op-77
 /// payload; v1.40 extends EngineHost_SetViewportLayout with two-pane
 /// columns/rows ids on the same export; v1.41 makes op 92 report a real
-/// D3D11/WGL shared texture producer (none adds an op; the count stays 93).
+/// D3D11/WGL shared texture producer; v1.42 adds op 93 for the Shaded-channel
+/// screen-space AO toggle and strength (count 93 -> 94).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 41;
-    public const int OpCount = 93;
+    public const int ExpectedAbiVersion = (1 << 16) | 42;
+    public const int OpCount = 94;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -81,6 +82,7 @@ public static class EditorBridgeApi
     public const int OpSetPresentationSurface = 90;
     public const int OpGetPresentationSurfaceState = 91;
     public const int OpGetPresentationSharedTexture = 92;
+    public const int OpSetViewportSsao = 93;
 
     // Engine log channel (ABI v1.9; V2 metadata is additive in v1.31).
     public const int EngineLogCategoryBytes = 64;
