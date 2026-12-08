@@ -7,6 +7,10 @@ uniform sampler2D u_Texture;uniform bool u_HasTexture;uniform vec4 u_ObjectColor
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
 uniform float u_ParallaxScale=0.05,u_Shininess=32,u_SpecularStrength=0.5;
+// Metallic-roughness workflow (E2.1): these two authored factors drive the
+// Cook-Torrance BRDF below. u_Shininess is retained for legacy callers but is
+// unused by the PBR integrator; the specular view channel keeps its own
+// meaning (u_SpecularStrength still scales the dielectric F0).
 uniform float u_Roughness=0.5,u_Metallic=0.0;
 uniform vec3 u_ViewPos,u_AmbientColor;
 // UI-EC EC-05 (v1.26): debug view channel. Values follow Engine::ViewMode.
@@ -20,6 +24,8 @@ uniform vec3 u_LightColor[MAX_LIGHTS];uniform float u_LightIntensity[MAX_LIGHTS]
 uniform sampler2D u_ShadowMap;uniform mat4 u_LightSpaceMatrix;
 uniform float u_ShadowBias=0.005;uniform bool u_ShadowEnabled=false;
 uniform sampler2D u_SSAOMap;uniform bool u_SSAOEnabled=false;uniform float u_SSAOStrength=1;
+
+const float PI=3.14159265358979323846;
 
 vec2 ParallaxOffset(sampler2D hm,vec2 uv,vec3 vTS){
     if(!u_HasHeightMap||u_ParallaxScale<=0)return uv;
@@ -42,12 +48,46 @@ float ShadowPCF(vec3 lp){
     for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)s+=cur>texture(u_ShadowMap,p.xy+vec2(x,y)*ts).r?1:0;
     return s/9.0;
 }
-vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,float shin,float ss){
-    vec3 L=normalize(lP-P);vec3 H=normalize(L+V);
-    float d=length(lP-P);float a=1/(1+0.07*d+0.03*d*d);
-    float diff=max(dot(N,L),0);float spec=pow(max(dot(N,H),0),shin)*ss;
-    return (diff*lC+spec*lC)*I*a*base;
+
+// Cook-Torrance metallic-roughness BRDF (E2.1). GGX distribution + Smith
+// geometry + Schlick Fresnel, evaluated per analytic light.
+float DistributionGGX(float NdotH,float roughness){
+    float a=roughness*roughness;
+    float a2=a*a;
+    float d=NdotH*NdotH*(a2-1.0)+1.0;
+    return a2/max(PI*d*d,1e-6);
 }
+float GeometrySchlickGGX(float NdotX,float roughness){
+    float r=roughness+1.0;
+    float k=(r*r)/8.0;
+    return NdotX/max(NdotX*(1.0-k)+k,1e-6);
+}
+float GeometrySmith(float NdotV,float NdotL,float roughness){
+    return GeometrySchlickGGX(NdotV,roughness)*GeometrySchlickGGX(NdotL,roughness);
+}
+vec3 FresnelSchlick(float cosTheta,vec3 F0){
+    return F0+(1.0-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
+}
+vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,
+               vec3 F0,float roughness,float metallic){
+    vec3 L=normalize(lP-P);
+    float NdotL=max(dot(N,L),0.0);
+    if(NdotL<=0.0)return vec3(0.0);
+    vec3 H=normalize(L+V);
+    float NdotV=max(dot(N,V),1e-4);
+    float NdotH=max(dot(N,H),0.0);
+    float VdotH=max(dot(V,H),0.0);
+    float d=length(lP-P);
+    float atten=1/(1+0.07*d+0.03*d*d);
+    float D=DistributionGGX(NdotH,roughness);
+    float G=GeometrySmith(NdotV,NdotL,roughness);
+    vec3 F=FresnelSchlick(VdotH,F0);
+    vec3 spec=(D*G*F)/max(4.0*NdotV*NdotL,1e-4);
+    vec3 kD=(vec3(1.0)-F)*(1.0-metallic);
+    vec3 diffuse=kD*base/PI;
+    return (diffuse+spec)*lC*I*NdotL*atten;
+}
+
 void main(){
     vec3 vTS=normalize(vec3(dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Tangent)),
         dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Bitangent)),
@@ -56,10 +96,20 @@ void main(){
     vec3 N=GetNormal(uv);vec3 V=normalize(u_ViewPos-v_WorldPos);
     vec4 base=u_HasTexture?texture(u_Texture,uv):u_ObjectColor;
     float ao=1.0;if(u_SSAOEnabled)ao=mix(1.0,texture(u_SSAOMap,gl_FragCoord.xy/textureSize(u_SSAOMap,0)).r,u_SSAOStrength);
-    vec3 result=u_AmbientColor*base.rgb*ao;
+    float roughness=clamp(u_Roughness,0.045,1.0);
+    float metallic=clamp(u_Metallic,0.0,1.0);
+    // The authored specular strength only scales the dielectric F0; metals get
+    // their reflectance from the albedo, as the metallic workflow requires.
+    vec3 dielectricF0=vec3(0.04*clamp(u_SpecularStrength*2.0,0.0,1.0));
+    vec3 F0=mix(dielectricF0,base.rgb,metallic);
+    // Ambient is still a single authored term until IBL lands; it contributes
+    // diffuse irradiance only, so it is muted for metals to stay energy-honest.
+    vec3 result=u_AmbientColor*base.rgb*ao*(1.0-metallic);
+    vec3 direct=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
-        result+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,u_Shininess,u_SpecularStrength);}
-    if(u_ShadowEnabled&&u_LightCount>0)result*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
+        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);}
+    if(u_ShadowEnabled&&u_LightCount>0)direct*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
+    result+=direct;
     // UI-EC EC-05 (v1.26): debug channels produced by this shader. Values follow
     // Engine::ViewMode; the native boundary only accepts the ones listed here.
     if(u_ViewMode==1){                      // Unlit: base color only
