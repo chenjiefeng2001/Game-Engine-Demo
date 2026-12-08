@@ -284,6 +284,12 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     ASSERT_GT(engineHost->ReadPresentationPixels(normalPixels), 0);
     const double normalMean = meanRed(normalPixels);
 
+    // -- E2.3 IBL is real ------------------------------------------------
+    // The production context must have loaded the committed HDR and baked the
+    // irradiance/prefilter/BRDF chain; a missing asset or failed FBO would
+    // leave this false and silently fall back to the single ambient term.
+    EXPECT_TRUE(engineHost->ProductionIBLActiveForTesting());
+
     // The AO debug channel replaces the frame with the raw AO term. Cleared
     // background depth maps to AO = 1.0 (white), so a real post-pass makes the
     // frame far brighter than normal shading; a no-op would look unchanged.
@@ -523,7 +529,38 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(again, drawCalls);
     }
 
-    // Restore the default mode before shutdown.
+    // -- E2.3 IBL actually changes the shaded result ----------------------
+    // Compare the same frame with baked IBL and with the honest single-ambient
+    // fallback. A no-op binding would render identically.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    engineHost->SetProductionIBLEnabledForTesting(true);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_TRUE(engineHost->ProductionIBLActiveForTesting());
+    std::vector<uint8_t> iblOnPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(iblOnPixels), 0);
+
+    engineHost->SetProductionIBLEnabledForTesting(false);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_FALSE(engineHost->ProductionIBLActiveForTesting());
+    std::vector<uint8_t> iblOffPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(iblOffPixels), 0);
+
+    ASSERT_EQ(iblOnPixels.size(), iblOffPixels.size());
+    int iblDiffering = 0;
+    int iblMaxDelta = 0;
+    for (size_t i = 0; i + 3 < iblOnPixels.size(); i += 4) {
+        const int delta = std::abs(static_cast<int>(iblOnPixels[i]) -
+                                   static_cast<int>(iblOffPixels[i]));
+        if (delta > 0) ++iblDiffering;
+        if (delta > iblMaxDelta) iblMaxDelta = delta;
+    }
+    EXPECT_GT(iblDiffering, 0);
+    EXPECT_GE(iblMaxDelta, 3);
+
+    // Restore IBL and the default mode before shutdown.
+    engineHost->SetProductionIBLEnabledForTesting(true);
     EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
                                   nullptr, nullptr, nullptr, nullptr, &result),
               0);

@@ -712,6 +712,14 @@ float EngineHost::ProductionSSAOStrengthForTesting() const {
     return m_Application ? m_Application->ProductionSSAOStrength() : 1.0f;
 }
 
+bool EngineHost::ProductionIBLActiveForTesting() const {
+    return m_Application ? m_Application->ProductionIBLActive() : false;
+}
+
+void EngineHost::SetProductionIBLEnabledForTesting(bool enabled) {
+    if (m_Application) m_Application->SetProductionIBLEnabled(enabled);
+}
+
 size_t EngineHost::GpuMeshCountForTesting() const {
     auto* renderer =
         m_Application ? m_Application->GetProduction3DMeshRenderer() : nullptr;

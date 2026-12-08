@@ -28,6 +28,7 @@
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
 #include "Engine/OpenGL/OpenGLContext.h"
+#include "Engine/Rendering/IBLBaker.h"
 // HRC-3 P1：production scene render（sprite batch 路径）。刻意**不**引入
 // ViewportPanel / EngineEditor 的任何渲染依赖（P1-H1 / P1-H2）。
 #include "Engine/Core/Scene/Scene.h"
@@ -168,6 +169,16 @@ bool Application::PumpOneFrame(float32 dt) {
 
 void Application::Shutdown() {
   if (m_ShutdownComplete) return;
+  // E2.3: release the baked IBL textures while the GL context is still
+  // current, and detach the renderer's non-owning pointer first so it can
+  // never outlive the baker during teardown.
+  if (m_Production3DMeshRenderer) {
+    m_Production3DMeshRenderer->SetIBL(nullptr);
+  }
+  if (m_ProductionIBLBaker) {
+    m_ProductionIBLBaker.reset();
+    m_ProductionIBLBaked = false;
+  }
   if (m_ProductionDebugDraw) {
     m_ProductionDebugDraw->Shutdown();
     m_ProductionDebugDraw.reset();
@@ -1057,6 +1068,23 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DMeshRenderer->AddLight({Vec3(5.0f, 10.0f, 5.0f),
                                        Vec3(1.0f, 1.0f, 1.0f), 1.0f});
 
+  // E2.3: bake image-based lighting from a real Radiance HDR. Every failure
+  // path (missing asset, non-GL backend, incomplete FBO) leaves m_IBL detached
+  // so the shader keeps the honest single-ambient fallback.
+  m_ProductionIBLBaker = std::make_shared<Rendering::IBLBaker>();
+  const std::string environmentPath =
+      "assets/environment/studio_small_09_1k.hdr";
+  if (m_ProductionIBLBaker->Initialize(m_Factory, environmentPath) &&
+      m_ProductionIBLBaker->ComputeAll()) {
+    m_ProductionIBLBaked = true;
+    SetProductionIBLEnabled(m_ProductionIBLEnabled);
+    Log::Info("[E2.3] IBL baked from {}", environmentPath);
+  } else {
+    m_ProductionIBLBaked = false;
+    m_Production3DMeshRenderer->SetIBL(nullptr);
+    Log::Warn("[E2.3] IBL unavailable; Shaded keeps its single ambient term");
+  }
+
   // Default EditorCamera (external input mode, perspective)
   m_Production3DCamera = std::make_unique<EditorCamera>();
   m_Production3DCamera->SetExternalInputMode(true);
@@ -1110,6 +1138,22 @@ void Application::SetProductionSurfaceGeneration(uint64_t generation) {
   if (m_ProductionRenderGraph) {
     m_ProductionRenderGraph->SetSurfaceIdentity(
         generation, m_ProductionRenderTargetFbo);
+  }
+}
+
+bool Application::ProductionIBLActive() const {
+  return m_Production3DMeshRenderer != nullptr &&
+         m_Production3DMeshRenderer->HasIBL();
+}
+
+void Application::SetProductionIBLEnabled(bool enabled) {
+  m_ProductionIBLEnabled = enabled;
+  if (!m_Production3DMeshRenderer) return;
+  if (enabled && m_ProductionIBLBaked && m_ProductionIBLBaker &&
+      m_ProductionIBLBaker->IsComputed()) {
+    m_Production3DMeshRenderer->SetIBL(&m_ProductionIBLBaker->GetResult());
+  } else {
+    m_Production3DMeshRenderer->SetIBL(nullptr);
   }
 }
 
