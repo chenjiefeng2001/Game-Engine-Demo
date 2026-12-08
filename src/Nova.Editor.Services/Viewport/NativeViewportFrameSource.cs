@@ -29,6 +29,13 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
 
     public double LastFrameSeconds => _session.LastFrameSeconds;
 
+    public bool TryGetPresentationSharedTexture(
+        out PresentationSharedTextureSnapshot snapshot)
+    {
+        snapshot = default;
+        return !_disposed && _session.TryGetPresentationSharedTexture(out snapshot);
+    }
+
     public bool TryGetRuntimeGameCamera(out RuntimeGameCameraSnapshot camera)
     {
         camera = default;

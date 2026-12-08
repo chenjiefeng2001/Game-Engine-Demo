@@ -36,8 +36,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly List<IDisposable> _bindings = [];
     private readonly SceneFramePresenter _presenter = new();
     private readonly SceneFramePresenter _gameViewPresenter = new();
+    private SharedTexturePresenter _sharedTexturePresenter = new();
     private readonly SceneViewportSchedule _schedule = new();
     private IViewportFrameSource? _source;
+    private bool _sharedTextureDisabled;
+    private bool _sharedTextureActive;
     private static readonly (UiId Id, string Label)[] AlignMenuEntries =
     [
         (NovaCommandIds.ViewportAlignXMin, NovaStrings.Get("viewport.align.x-min")),
@@ -177,7 +180,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     public int FrameBitmapAllocations => _presenter.BitmapAllocations;
 
-    public ulong DisplayedFrameId => _presenter.DisplayedFrameId;
+    public ulong DisplayedFrameId => Math.Max(
+        _presenter.DisplayedFrameId, _sharedTexturePresenter.DisplayedFrameId);
 
     Control IDockPanelView.Content => this;
 
@@ -190,6 +194,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _schedule.Stop();
         _presenter.Reset();
         _gameViewPresenter.Reset();
+        _sharedTexturePresenter.Dispose();
         GameDebugButton.Flyout?.Hide();
 
         ViewportGrid.ViewportLayoutChanged -= OnViewportLayoutChanged;
@@ -260,6 +265,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _window = null;
         _topLevel = null;
         _source?.ReleaseCameraInput();
+        ResetSharedTexturePath();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -421,7 +427,18 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             : (timestamp - _lastFrameTime).TotalSeconds;
         _viewModel?.AdvanceCameraTransition(transitionDelta);
 
-        var tick = _schedule.Evaluate(IsEffectivelyVisible, _disposed, _source.LastFrameId);
+        var sharedTextureActive = false;
+        var sharedSnapshot = default(PresentationSharedTextureSnapshot);
+        if (IsEffectivelyVisible)
+            sharedTextureActive = TryUseSharedTexture(out sharedSnapshot);
+
+        // On the GPU path the shared texture owns the frame id, so the schedule
+        // must not fall behind the readback transport's last frame.
+        var scheduleFrameId = sharedTextureActive
+            ? sharedSnapshot.FrameId
+            : _source.LastFrameId;
+        var tick = _schedule.Evaluate(
+            IsEffectivelyVisible, _disposed, scheduleFrameId);
         if (tick == SceneViewportTick.Idle)
             return;
 
@@ -438,7 +455,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
         _lastFrameTime = timestamp;
 
-        if (_source.Capabilities.SupportsAsyncReadback)
+        if (sharedTextureActive)
+        {
+            if (_sharedTexturePresenter.TryPresent(
+                    sharedSnapshot, ViewportGrid.RenderScaling))
+                PresentSharedTexture(sharedSnapshot);
+        }
+        else if (_source.Capabilities.SupportsAsyncReadback)
         {
             if (_source.TryFetchFrameAsync(out var asyncFrame, out var pending) &&
                 asyncFrame is not null)
@@ -911,6 +934,79 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         return region.ContainsBounds(screenMin, screenMax);
     }
 
+    /// <summary>
+    /// Resolves the GPU shared-texture path for this tick. The native snapshot
+    /// is only trusted when the producer reports a real keyed-mutex handle and
+    /// a published frame; until the compositor import is ready the caller must
+    /// keep the RGBA readback path alive.
+    /// </summary>
+    private bool TryUseSharedTexture(
+        out PresentationSharedTextureSnapshot snapshot)
+    {
+        snapshot = default;
+        if (_sharedTextureDisabled ||
+            _source is not { Capabilities.SupportsGpuSharedTexture: true })
+            return false;
+
+        if (!_source.TryGetPresentationSharedTexture(out snapshot))
+            return false;
+
+        if (_sharedTexturePresenter.IsFailed)
+        {
+            _sharedTexturePresenter.Dispose();
+            _sharedTextureDisabled = true;
+            ResetSharedTexturePath();
+            return false;
+        }
+
+        if (!SharedTexturePresenter.IsUsableSnapshot(snapshot))
+        {
+            if (_sharedTextureActive)
+                ResetSharedTexturePath();
+            return false;
+        }
+
+        if (!_sharedTexturePresenter.IsReady)
+        {
+            _sharedTexturePresenter.TryStart(ViewportSurface);
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ResetSharedTexturePath()
+    {
+        _sharedTexturePresenter.Reset();
+        _sharedTextureActive = false;
+        ViewportImage.IsVisible = true;
+    }
+
+    private void ResetSharedTextureState()
+    {
+        _sharedTexturePresenter.Dispose();
+        _sharedTexturePresenter = new SharedTexturePresenter();
+        _sharedTextureDisabled = false;
+        _sharedTextureActive = false;
+        ViewportImage.IsVisible = true;
+    }
+
+    private void PresentSharedTexture(PresentationSharedTextureSnapshot snapshot)
+    {
+        _sharedTextureActive = true;
+        // The composition visual is drawn above the readback Image; hiding
+        // the bitmap prevents a stale PBO frame from peeking through if the
+        // GPU update is skipped.
+        ViewportImage.IsVisible = false;
+        ViewportEmptyHint.IsVisible = false;
+        ViewportStateText.Text = _source?.BackendName ?? string.Empty;
+        ViewportFrameIdText.Text = NovaStrings.Format(
+            "viewport.stats.frame-readout",
+            snapshot.FrameId,
+            NovaStrings.Get("viewport.readback.shared"));
+        UpdateMeasureOverlay();
+    }
+
     private void Present(ViewportFrame frame, bool async)
     {
         if (!_presenter.Present(frame, ViewportGrid.RenderScaling))
@@ -1083,6 +1179,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             _schedule.Stop();
         }
+        ResetSharedTextureState();
     }
 
     private void ApplyAvailability(bool available, string backendName)

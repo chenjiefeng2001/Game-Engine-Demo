@@ -65,7 +65,15 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsTrue(
             SceneViewportCapabilities.EngineHostTwoPane
                 .SupportsTwoPaneLayout);
+        Assert.IsFalse(
+            SceneViewportCapabilities.EngineHostTwoPane
+                .SupportsGpuSharedTexture);
+        Assert.IsTrue(
+            SceneViewportCapabilities.EngineHostSharedTexture
+                .SupportsGpuSharedTexture);
 
+        Assert.AreSame(SceneViewportCapabilities.EngineHostSharedTexture,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93));
         Assert.AreSame(SceneViewportCapabilities.EngineHostTwoPane,
             SceneViewportCapabilities.FromAbi((1 << 16) | 40, 93));
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLineWidth,
