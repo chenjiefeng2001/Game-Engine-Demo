@@ -306,6 +306,18 @@ public interface IViewportFrameSource
     /// <summary>Last pump's frame time in seconds (0 when unknown).</summary>
     double LastFrameSeconds { get; }
 
+    /// <summary>
+    /// v1.41: probes the native D3D11 shared presentation texture. A successful
+    /// read with <c>Available == false</c> or <c>Status != 0</c> means the
+    /// presenter must keep consuming RGBA readback frames.
+    /// </summary>
+    bool TryGetPresentationSharedTexture(
+        out PresentationSharedTextureSnapshot snapshot)
+    {
+        snapshot = default;
+        return false;
+    }
+
     bool TryGetRuntimeGameCamera(out RuntimeGameCameraSnapshot camera)
     {
         camera = default;

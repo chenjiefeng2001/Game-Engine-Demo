@@ -59,6 +59,13 @@ public interface ISceneViewportCapabilities
     /// ids in addition to single/quad. Older hosts reject those values.
     /// </summary>
     bool SupportsTwoPaneLayout { get; }
+    /// <summary>
+    /// v1.41: op 92 can expose a real D3D11 keyed-mutex texture produced from
+    /// the GL presentation frame. The presenter still imports it only when the
+    /// Avalonia compositor advertises the global shared handle and keyed-mutex
+    /// synchronization; otherwise it keeps the RGBA readback path.
+    /// </summary>
+    bool SupportsGpuSharedTexture { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -86,7 +93,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsOverlayStyle = false,
     bool SupportsMeshAttributeOverlays = false,
     bool SupportsOverlayLineWidth = false,
-    bool SupportsTwoPaneLayout = false) : ISceneViewportCapabilities
+    bool SupportsTwoPaneLayout = false,
+    bool SupportsGpuSharedTexture = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -218,12 +226,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostQuadLineWidth with { SupportsTwoPaneLayout = true };
 
     /// <summary>
+    /// v1.41 profile: the two-pane surface plus a real D3D11 shared-texture
+    /// producer on op 92. Kept separate so a v1.40 host keeps the GPU import
+    /// disabled instead of probing an op that only reports the PBO fallback.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostSharedTexture { get; } =
+        EngineHostTwoPane with { SupportsGpuSharedTexture = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 40) && opCount >= 93
+        => abiVersion >= ((1 << 16) | 41) && opCount >= 93
+               ? EngineHostSharedTexture
+         : abiVersion >= ((1 << 16) | 40) && opCount >= 93
                ? EngineHostTwoPane
          : abiVersion >= ((1 << 16) | 39) && opCount >= 93
                ? EngineHostQuadLineWidth

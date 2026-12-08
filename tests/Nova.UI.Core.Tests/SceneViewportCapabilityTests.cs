@@ -34,6 +34,8 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(caps.SupportsSceneSelectionMapping);
         Assert.IsTrue(caps.SupportsSceneSave);
         Assert.IsTrue(caps.SupportsAsyncReadback);
+        // The frozen v1.28 profile predates the v1.41 op-92 producer.
+        Assert.IsFalse(caps.SupportsGpuSharedTexture);
     }
 
     [TestMethod]
@@ -50,6 +52,7 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsFalse(caps.SupportsSceneSelectionMapping);
         Assert.IsFalse(caps.SupportsSceneSave);
         Assert.IsFalse(caps.SupportsAsyncReadback);
+        Assert.IsFalse(caps.SupportsGpuSharedTexture);
         Assert.AreEqual("offline", caps.BackendName);
     }
 
@@ -71,8 +74,8 @@ public sealed class SceneViewportCapabilityTests
     [TestMethod]
     public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 40, 93);
-        Assert.AreSame(SceneViewportCapabilities.EngineHostTwoPane,
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostSharedTexture,
             current);
         Assert.IsTrue(current.SupportsViewportLayout);
         Assert.IsTrue(current.SupportsViewportSplit);
@@ -80,12 +83,21 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(current.SupportsMeshAttributeOverlays);
         Assert.IsTrue(current.SupportsOverlayLineWidth);
         Assert.IsTrue(current.SupportsTwoPaneLayout);
+        Assert.IsTrue(current.SupportsGpuSharedTexture);
+
+        // v1.40 has the two-pane layout ids but no op-92 GPU producer.
+        var twoPane = SceneViewportCapabilities.FromAbi((1 << 16) | 40, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostTwoPane,
+            twoPane);
+        Assert.IsTrue(twoPane.SupportsTwoPaneLayout);
+        Assert.IsFalse(twoPane.SupportsGpuSharedTexture);
 
         // v1.39 has the line width but not the two-pane layout ids.
         var lineWidth = SceneViewportCapabilities.FromAbi((1 << 16) | 39, 93);
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLineWidth,
             lineWidth);
         Assert.IsFalse(lineWidth.SupportsTwoPaneLayout);
+        Assert.IsFalse(lineWidth.SupportsGpuSharedTexture);
 
         // v1.38 has the mesh-overlay bits but not the extended line-width float.
         var mesh = SceneViewportCapabilities.FromAbi((1 << 16) | 38, 93);

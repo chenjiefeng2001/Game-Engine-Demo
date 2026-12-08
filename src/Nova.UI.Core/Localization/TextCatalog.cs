@@ -552,6 +552,7 @@ public static class TextCatalogFactory
         yield return New("viewport.stats.frame-readout", "frame {0} {1}");
         yield return New("viewport.readback.async", "async");
         yield return New("viewport.readback.sync", "sync");
+        yield return New("viewport.readback.shared", "shared GPU");
         yield return New("viewport.game-view.frame-readout", "view {0} {1}");
         yield return New("viewport.game-view.camera", "Camera: {0}");
         yield return New("viewport.game-view.camera-fallback", "No scene camera - editor view");
