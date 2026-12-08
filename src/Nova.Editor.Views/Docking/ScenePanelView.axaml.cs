@@ -1099,24 +1099,31 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private int PaneIndex(Point position, double width, double height)
     {
         var scale = ViewportGrid.RenderScaling;
-        if (_viewModel is { SupportsViewportSplit: true } viewModel)
+        if (_viewModel is { SupportsViewportLayout: true } layoutViewModel)
         {
+            var splitX = layoutViewModel.SupportsViewportSplit
+                ? layoutViewModel.QuadSplitX
+                : 0.5d;
+            var splitY = layoutViewModel.SupportsViewportSplit
+                ? layoutViewModel.QuadSplitY
+                : 0.5d;
             return ViewportPaneLayout.PaneAtPointDip(
                 position.X, position.Y, width, height, scale,
-                viewModel.QuadSplitX, viewModel.QuadSplitY);
+                layoutViewModel.ViewportLayoutMode, splitX, splitY);
         }
         return ViewportPaneLayout.PaneAtPointDip(
             position.X, position.Y, width, height, scale, 0.5d, 0.5d);
     }
 
     /// <summary>
-    /// v1.35: splitter hit test in canvas DIPs. The tolerance covers the
+    /// v1.35/v1.40: splitter hit test in canvas DIPs. The tolerance covers the
     /// native integer rounding at the ratio boundary. Axis 1 is the vertical
     /// splitter (moves X), axis 2 the horizontal one (moves Y); 0 is a miss.
+    /// Columns only own the vertical splitter, rows only the horizontal one.
     /// </summary>
     private int HitTestSplitter(Point position, double width, double height)
     {
-        if (_viewModel is not { QuadView: true, SupportsViewportSplit: true } vm ||
+        if (_viewModel is not { IsMultiPane: true, SupportsViewportSplit: true } vm ||
             width <= 0d || height <= 0d)
         {
             return 0;
@@ -1127,6 +1134,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             ViewportPaneLayout.SplitDip(width, scale, vm.QuadSplitX));
         var dy = Math.Abs(position.Y -
             ViewportPaneLayout.SplitDip(height, scale, vm.QuadSplitY));
+        if (vm.ViewportLayoutMode == ViewportPaneLayout.LayoutColumns)
+            return dx <= tolerance ? 1 : 0;
+        if (vm.ViewportLayoutMode == ViewportPaneLayout.LayoutRows)
+            return dy <= tolerance ? 2 : 0;
         if (dx <= tolerance && dx <= dy)
             return 1;
         return dy <= tolerance ? 2 : 0;
@@ -1172,11 +1183,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     }
 
     /// <summary>
-    /// v1.34: true when interactions must use a single quad pane instead of the
-    /// full live view.
+    /// v1.34/v1.40: true when interactions must use one composed pane instead
+    /// of the full live view.
     /// </summary>
-    private bool IsQuadPaneActive
-        => _viewModel is { QuadView: true, SupportsViewportLayout: true };
+    private bool IsPaneActive
+        => _viewModel is { IsMultiPane: true, SupportsViewportLayout: true };
 
     /// <summary>
     /// Active pane rectangle in DIPs. Single layout returns the whole canvas so
@@ -1190,34 +1201,36 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         originY = 0d;
         width = Math.Max(1d, ViewportCanvas.Bounds.Width);
         height = Math.Max(1d, ViewportCanvas.Bounds.Height);
-        if (!IsQuadPaneActive)
+        if (!IsPaneActive)
             return true;
         var slot = _viewModel?.ActiveViewportSlot ?? 1;
         var scale = ViewportGrid.RenderScaling;
+        var layout = _viewModel?.ViewportLayoutMode
+            ?? ViewportPaneLayout.LayoutQuad;
         if (_viewModel is { SupportsViewportSplit: true } viewModel)
         {
             ViewportPaneLayout.PaneRectDip(slot, width, height, scale,
-                viewModel.QuadSplitX, viewModel.QuadSplitY,
+                layout, viewModel.QuadSplitX, viewModel.QuadSplitY,
                 out originX, out originY, out width, out height);
         }
         else
         {
             ViewportPaneLayout.PaneRectDip(slot, width, height, scale,
-                0.5d, 0.5d,
+                layout, 0.5d, 0.5d,
                 out originX, out originY, out width, out height);
         }
         return width > 0d && height > 0d;
     }
 
     /// <summary>
-    /// v1.34: projection for the active quad pane; the live editor matrix in
-    /// single layout.
+    /// v1.34: projection for the active pane; the live editor matrix in single
+    /// layout.
     /// </summary>
     private bool TryGetActiveViewProjection(float[] destination)
     {
         if (_source is null)
             return false;
-        if (!IsQuadPaneActive)
+        if (!IsPaneActive)
             return _source.TryGetEditorViewProjection(destination);
         return _source.TryGetViewportViewProjection(
             _viewModel?.ActiveViewportSlot ?? 1, destination);
@@ -1248,7 +1261,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
-        if (_viewModel is { QuadView: true, SupportsViewportLayout: true } &&
+        if (_viewModel is { IsMultiPane: true, SupportsViewportLayout: true } &&
             point.Properties.IsLeftButtonPressed)
         {
             // v1.34: clicking a pane makes it the navigation target. The pick

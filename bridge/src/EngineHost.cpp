@@ -70,6 +70,9 @@ static bool SurfaceDebugLoggingEnabled() {
 // Shared quad-split rounding; defined with PaneRect below so the render pass,
 // hit testing and CPU pick rays cannot drift apart.
 int32_t PaneSplit(int32_t extent, float ratio);
+/// Pane count for a layout: 1 single, 2 columns/rows, 4 quad. Defined with
+/// PaneRect below; used by the render pass and the layout export validation.
+int32_t PaneSlotCount(int32_t layout);
 
 // A7-1 起冻结的 EngineHost ABI 版本，单一来源见 capi.h。
 // HRC-2-A Readiness 之前不得再新增导出；新增必须同时给出 gate 归属与 negative evidence。
@@ -1729,8 +1732,9 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         float hoverY = 0.0f;
         bool hoverInside = false;
         bool skippedHoverPickPass = false;
-        const bool quadLayout =
-            m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD;
+        const int32_t viewportLayout = m_ViewportLayout.load();
+        const int32_t paneCount = PaneSlotCount(viewportLayout);
+        const bool multiPane = paneCount > 1;
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
             hoverX = m_HoverState.lastX;
@@ -1754,7 +1758,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 // Quad layout composites four Object-ID images into one
                 // attachment; a per-point CPU candidate cannot gate the other
                 // panes, so keep the GPU pass on and let the readback decide.
-                m_Application->SetProduction3DPickEnabled(quadLayout || candidate);
+                m_Application->SetProduction3DPickEnabled(multiPane || candidate);
             } else if (hoverInside) {
                 // VP3-C: hover uses the same Object-ID pass but never enqueues
                 // a pick request, so capacity=1 / PICK_BUSY is unchanged.
@@ -1766,7 +1770,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 // highlight pass still runs from the cached token.
                 const int32_t hoverSlot = m_ActiveViewportSlot.load();
                 const Engine::EditorCamera* hoverCamera = nullptr;
-                if (quadLayout) {
+                if (multiPane) {
                     hoverCamera = hoverSlot == 1
                                       ? m_Application->GetProduction3DCameraMutable()
                                       : ResolveSlotCamera(hoverSlot);
@@ -1789,7 +1793,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                     m_HoverState.cachedCameraRevision == hoverCameraRevision &&
                     m_HoverState.cachedActiveSlot ==
                         static_cast<uint32_t>(hoverSlot) &&
-                    m_HoverState.cachedQuadLayout == quadLayout;
+                    m_HoverState.cachedLayout == viewportLayout;
                 if (reusable) {
                     skippedHoverPickPass = true;
                     m_Application->SetProductionPickPassEnabled(false);
@@ -1799,7 +1803,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                     ++m_HoverState.pickPassCount;
                     const bool candidate = AnyMeshUnderPickRay(hoverX, hoverY);
                     m_LastPickCpuCandidate.store(candidate);
-                    m_Application->SetProduction3DPickEnabled(quadLayout || candidate);
+                    m_Application->SetProduction3DPickEnabled(multiPane || candidate);
                 }
             } else {
                 m_LastPickCpuCandidate.store(false);
@@ -1900,7 +1904,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // must run before RenderProductionFrame or it would paint over the
             // sprite layer. Quad layout draws one backdrop per pane below.
             Engine::EditorCamera* singleActiveCamera = nullptr;
-            if (!quadLayout && activeSlot > 1) {
+            if (!multiPane && activeSlot > 1) {
                 singleActiveCamera = ResolveSlotCamera(activeSlot);
                 if (singleActiveCamera) {
                     singleActiveCamera->SetViewportSize(
@@ -1912,7 +1916,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                     singleActiveCamera->OnUpdate(effectiveDt);
                 }
             }
-            if (!quadLayout) {
+            if (!multiPane) {
                 m_Application->RenderProductionViewportBackground(
                     targetWidth, targetHeight, singleActiveCamera);
             }
@@ -1921,7 +1925,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // 2D pass into each pane below so it is not painted over by that
             // pane's backdrop; the sprite camera then fits the pane aspect.
             bool rendered2D = false;
-            if (!quadLayout) {
+            if (!multiPane) {
                 rendered2D = m_Application->RenderProductionFrame(
                     *m_RenderContext,
                     *frameScene,
@@ -1936,25 +1940,25 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 m_ViewportRuntime.SurfaceGeneration());
             bool rendered3D = false;
             uint32_t rendered3DCount = 0;
-            if (quadLayout) {
-                // v1.34: compose four independent cameras into one presentation
-                // surface. Every pane renders its own backdrop + 3D pass; the
-                // active pane is the only one that consumes live navigation.
+            if (multiPane) {
+                // v1.34/v1.40: compose independent cameras into one
+                // presentation surface (2 panes for columns/rows, 4 for quad).
+                // Every pane renders its own backdrop + 3D pass; the active
+                // pane is the only one that consumes live navigation.
                 // RenderProduction3DFrame clears depth full-frame and toggles
                 // scissor internally, so the box + enable are re-applied per
                 // pane and the pane viewport confines rasterization.
                 //
                 // v1.34: the RenderGraph mesh pass now receives the pane rectangle
-                // in native bottom-left coordinates, so quad no longer forces the
-                // Direct renderer. Both paths confine rasterization to the pane.
-                for (int32_t slot = 1; slot <= ENGINE_HOST_VIEWPORT_SLOT_COUNT;
-                     ++slot) {
+                // in native bottom-left coordinates, so multi-pane no longer forces
+                // the Direct renderer. Both paths confine rasterization to the pane.
+                for (int32_t slot = 1; slot <= paneCount; ++slot) {
                     int32_t px = 0;
                     int32_t py = 0;
                     int32_t pw = 0;
                     int32_t ph = 0;
-                    PaneRect(slot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
-                             targetWidth, targetHeight, &px, &py, &pw, &ph);
+                    PaneRect(slot, viewportLayout, targetWidth, targetHeight,
+                             &px, &py, &pw, &ph);
                     const int32_t glY = targetHeight - (py + ph);
                     gl.Viewport(px, glY, pw, ph);
                     gl.Scissor(px, glY, pw, ph);
@@ -2022,16 +2026,25 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 gl.Disable(GL_SCISSOR_TEST);
                 // Thin pane separators: 2 physical pixels so the split survives
                 // downscaling without stealing a meaningful part of the view.
+                // Only the splits the active layout actually has are drawn,
+                // otherwise a columns layout would paint a stray horizontal
+                // line through both panes.
                 gl.Enable(GL_SCISSOR_TEST);
                 gl.ClearColor(0.10f, 0.12f, 0.16f, 1.0f);
                 const int32_t splitX =
                     PaneSplit(targetWidth, m_ViewportSplitX.load());
                 const int32_t splitY =
                     PaneSplit(targetHeight, m_ViewportSplitY.load());
-                gl.Scissor(splitX - 1, 0, 2, targetHeight);
-                gl.Clear(GL_COLOR_BUFFER_BIT);
-                gl.Scissor(0, targetHeight - splitY - 1, targetWidth, 2);
-                gl.Clear(GL_COLOR_BUFFER_BIT);
+                if (viewportLayout == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD ||
+                    viewportLayout == ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS) {
+                    gl.Scissor(splitX - 1, 0, 2, targetHeight);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                }
+                if (viewportLayout == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD ||
+                    viewportLayout == ENGINE_HOST_VIEWPORT_LAYOUT_ROWS) {
+                    gl.Scissor(0, targetHeight - splitY - 1, targetWidth, 2);
+                    gl.Clear(GL_COLOR_BUFFER_BIT);
+                }
                 gl.Disable(GL_SCISSOR_TEST);
                 gl.ClearColor(0.05f, 0.05f, 0.07f, 1.0f);
                 gl.Viewport(0, 0, targetWidth, targetHeight);
@@ -2058,7 +2071,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             uint64_t hoverEntityId = 0;
             if (hoverInside) {
                 const Engine::EditorCamera* hoverCamera = nullptr;
-                if (quadLayout) {
+                if (multiPane) {
                     hoverCamera = activeSlot == 1
                                       ? m_Application->GetProduction3DCameraMutable()
                                       : ResolveSlotCamera(activeSlot);
@@ -2083,7 +2096,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                         m_HoverState.cachedCameraRevision == hoverCameraRevision &&
                         m_HoverState.cachedActiveSlot ==
                             static_cast<uint32_t>(activeSlot) &&
-                        m_HoverState.cachedQuadLayout == quadLayout;
+                        m_HoverState.cachedLayout == viewportLayout;
                     if (useCachedHover) {
                         hoverObjectId = m_HoverState.cachedObjectId;
                         hoverEntityId = m_HoverState.cachedEntityId;
@@ -2122,7 +2135,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                     m_HoverState.cachedCameraRevision = hoverCameraRevision;
                     m_HoverState.cachedActiveSlot =
                         static_cast<uint32_t>(activeSlot);
-                    m_HoverState.cachedQuadLayout = quadLayout;
+                    m_HoverState.cachedLayout = viewportLayout;
                     m_HoverState.cacheValid = true;
                     ++m_HoverState.readbackCount;
                 }
@@ -2150,14 +2163,13 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // follows the active pane camera inside that pane's rectangle, so
             // the managed hit test (which now also uses the pane projection)
             // and the native visual cannot drift apart.
-            if (quadLayout) {
+            if (multiPane) {
                 int32_t gizmoX = 0;
                 int32_t gizmoY = 0;
                 int32_t gizmoWidth = 0;
                 int32_t gizmoHeight = 0;
-                PaneRect(activeSlot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
-                         targetWidth, targetHeight, &gizmoX, &gizmoY,
-                         &gizmoWidth, &gizmoHeight);
+                PaneRect(activeSlot, viewportLayout, targetWidth, targetHeight,
+                         &gizmoX, &gizmoY, &gizmoWidth, &gizmoHeight);
                 const int32_t gizmoGlY = targetHeight - (gizmoY + gizmoHeight);
                 gl.Viewport(gizmoX, gizmoGlY, gizmoWidth, gizmoHeight);
                 gl.Scissor(gizmoX, gizmoGlY, gizmoWidth, gizmoHeight);
@@ -2687,10 +2699,18 @@ int32_t EngineHost::SetViewportCameraState(uint32_t viewportId,
 
 int32_t EngineHost::SetViewportLayout(int32_t layout, int32_t activeSlot) {
     if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE &&
-        layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
+        layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD &&
+        layout != ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS &&
+        layout != ENGINE_HOST_VIEWPORT_LAYOUT_ROWS) {
         return -1;
     }
-    if (activeSlot < 1 || activeSlot > ENGINE_HOST_VIEWPORT_SLOT_COUNT)
+    // Two-pane layouts only expose camera slots 1 and 2; quad and single keep
+    // the historical 1..4 range (single with slot >1 previews that snapshot).
+    const int32_t slotLimit =
+        (layout == ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS ||
+         layout == ENGINE_HOST_VIEWPORT_LAYOUT_ROWS)
+            ? 2 : ENGINE_HOST_VIEWPORT_SLOT_COUNT;
+    if (activeSlot < 1 || activeSlot > slotLimit)
         return -1;
     m_ViewportLayout.store(layout);
     m_ActiveViewportSlot.store(activeSlot);
@@ -2749,11 +2769,38 @@ int32_t PaneSplit(int32_t extent, float ratio) {
         static_cast<int32_t>(std::floor(static_cast<float>(extent) * clamped));
     return std::max(1, std::min(extent - 1, split));
 }
+
+int32_t PaneSlotCount(int32_t layout) {
+    if (layout == ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS ||
+        layout == ENGINE_HOST_VIEWPORT_LAYOUT_ROWS) {
+        return 2;
+    }
+    if (layout == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) return 4;
+    return 1;
+}
 }  // namespace
 
 void EngineHost::PaneRect(int32_t slot, int32_t layout, int32_t width,
                           int32_t height, int32_t* x, int32_t* y,
                           int32_t* outWidth, int32_t* outHeight) const {
+    if (layout == ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS) {
+        const int32_t splitX = PaneSplit(width, m_ViewportSplitX.load());
+        const bool right = std::max(1, std::min(slot, 2)) == 2;
+        if (x) *x = right ? splitX : 0;
+        if (y) *y = 0;
+        if (outWidth) *outWidth = right ? width - splitX : splitX;
+        if (outHeight) *outHeight = height;
+        return;
+    }
+    if (layout == ENGINE_HOST_VIEWPORT_LAYOUT_ROWS) {
+        const int32_t splitY = PaneSplit(height, m_ViewportSplitY.load());
+        const bool bottom = std::max(1, std::min(slot, 2)) == 2;
+        if (x) *x = 0;
+        if (y) *y = bottom ? splitY : 0;
+        if (outWidth) *outWidth = width;
+        if (outHeight) *outHeight = bottom ? height - splitY : splitY;
+        return;
+    }
     const int32_t fullX = 0;
     const int32_t fullY = 0;
     if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
@@ -2779,6 +2826,16 @@ void EngineHost::PaneRect(int32_t slot, int32_t layout, int32_t width,
 int32_t EngineHost::PaneAtPoint(float x, float y, int32_t width,
                                 int32_t height) const {
     if (width <= 0 || height <= 0) return 1;
+    const int32_t layout = m_ViewportLayout.load();
+    if (layout == ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS) {
+        const int32_t splitX = PaneSplit(width, m_ViewportSplitX.load());
+        return x >= static_cast<float>(splitX) ? 2 : 1;
+    }
+    if (layout == ENGINE_HOST_VIEWPORT_LAYOUT_ROWS) {
+        const int32_t splitY = PaneSplit(height, m_ViewportSplitY.load());
+        return y >= static_cast<float>(splitY) ? 2 : 1;
+    }
+    if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) return 1;
     const int32_t splitX = PaneSplit(width, m_ViewportSplitX.load());
     const int32_t splitY = PaneSplit(height, m_ViewportSplitY.load());
     const bool right = x >= static_cast<float>(splitX);
@@ -4040,22 +4097,23 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
             return -1;
         }
         float viewProj[16] = {};
-        // v1.34: arg0 selects a quad pane (1..4). Slot 1 keeps the live editor
-        // camera; slots 2..4 report their own camera with pane-sized aspect.
+        // v1.34: arg0 selects a multi-pane slot. Slot 1 keeps the live editor
+        // camera; slots 2..N report their own camera with pane-sized aspect.
         // Single layout ignores arg0 and keeps the historical op output.
+        const int32_t layout = m_ViewportLayout.load();
         const int32_t slot = (arg0 >= 1 && arg0 <= ENGINE_HOST_VIEWPORT_SLOT_COUNT)
                                  ? arg0 : 1;
-        if (m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD &&
-            slot > 1) {
+        if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE && slot > 1 &&
+            slot <= PaneSlotCount(layout)) {
             Engine::EditorCamera* slotCamera = ResolveSlotCamera(slot);
             if (!slotCamera) return fail("get viewport camera failed");
             int32_t rectX = 0;
             int32_t rectY = 0;
             int32_t rectWidth = 0;
             int32_t rectHeight = 0;
-            PaneRect(slot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
-                     PresentationTargetWidth(), PresentationTargetHeight(),
-                     &rectX, &rectY, &rectWidth, &rectHeight);
+            PaneRect(slot, layout, PresentationTargetWidth(),
+                     PresentationTargetHeight(), &rectX, &rectY, &rectWidth,
+                     &rectHeight);
             slotCamera->SetViewportSize(static_cast<float>(rectWidth),
                                         static_cast<float>(rectHeight));
             slotCamera->OnUpdate(0.0f);
@@ -6435,16 +6493,17 @@ bool EngineHost::BuildViewportPickRay(float x, float y,
     float localY = y;
     const Engine::EditorCamera* camera =
         m_Application->GetProduction3DCamera();
-    if (m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) {
+    const int32_t layout = m_ViewportLayout.load();
+    if (layout != ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE) {
         const int32_t slot = PaneAtPoint(x, y, static_cast<int32_t>(width),
                                          static_cast<int32_t>(height));
         int32_t rectX = 0;
         int32_t rectY = 0;
         int32_t rectWidth = 0;
         int32_t rectHeight = 0;
-        PaneRect(slot, ENGINE_HOST_VIEWPORT_LAYOUT_QUAD,
-                 static_cast<int32_t>(width), static_cast<int32_t>(height),
-                 &rectX, &rectY, &rectWidth, &rectHeight);
+        PaneRect(slot, layout, static_cast<int32_t>(width),
+                 static_cast<int32_t>(height), &rectX, &rectY, &rectWidth,
+                 &rectHeight);
         paneX = static_cast<float>(rectX);
         paneY = static_cast<float>(rectY);
         paneWidth = static_cast<float>(rectWidth);
@@ -6586,10 +6645,12 @@ bool EngineHost::AnyMeshUnderPickRay(float x, float y) const {
 
 bool EngineHost::AnyMeshInPickRegion(const PickFrameRequest& request) const {
     if (!m_Session || !PresentationScene()) return false;
-    // v1.34: a region can span several panes with different cameras. The CPU
-    // projection can only prove absence for the live camera, so in quad layout
-    // stay conservative and let the per-pane Object-ID pass decide.
-    if (m_ViewportLayout.load() == ENGINE_HOST_VIEWPORT_LAYOUT_QUAD) return true;
+    // v1.34/v1.40: a region can span several panes with different cameras. The
+    // CPU projection can only prove absence for the live camera, so in any
+    // multi-pane layout stay conservative and let the per-pane Object-ID pass
+    // decide.
+    if (m_ViewportLayout.load() != ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE)
+        return true;
     Engine::Scene* scene = PresentationScene();
     float viewProjection[16]{};
     if (!m_Session->GetEditorViewProjection(viewProjection)) {

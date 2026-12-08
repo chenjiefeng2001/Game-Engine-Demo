@@ -15,7 +15,7 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 39, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual((1 << 16) | 40, EditorBridgeApi.ExpectedAbiVersion);
         Assert.AreEqual(93, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
@@ -27,10 +27,12 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 39, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual((1 << 16) | 40, EditorBridgeApi.ExpectedAbiVersion);
         Assert.AreEqual(93, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
+        Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);
+        Assert.AreEqual(3, EditorBridgeApi.ViewportLayoutRows);
         Assert.AreEqual(4, EditorBridgeApi.ViewportSlotCount);
 
         Assert.IsFalse(SceneViewportCapabilities.EngineHost.SupportsViewportLayout);
@@ -57,7 +59,15 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsTrue(
             SceneViewportCapabilities.EngineHostQuadLineWidth
                 .SupportsOverlayLineWidth);
+        Assert.IsFalse(
+            SceneViewportCapabilities.EngineHostQuadLineWidth
+                .SupportsTwoPaneLayout);
+        Assert.IsTrue(
+            SceneViewportCapabilities.EngineHostTwoPane
+                .SupportsTwoPaneLayout);
 
+        Assert.AreSame(SceneViewportCapabilities.EngineHostTwoPane,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 40, 93));
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLineWidth,
             SceneViewportCapabilities.FromAbi((1 << 16) | 39, 93));
         Assert.AreSame(SceneViewportCapabilities.EngineHostQuadMeshOverlays,

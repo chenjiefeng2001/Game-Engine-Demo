@@ -605,7 +605,11 @@ public static class TextCatalogFactory
         yield return New("viewport.bookmark.applied", "Applied bookmark {0}");
         yield return New("viewport.bookmark.none", "No camera bookmark selected");
         yield return New("viewport.smooth-view.toggle", "Smooth view transitions");
+        yield return New("viewport.layout.mode", "Viewport layout");
+        yield return New("viewport.layout.single", "Single view");
         yield return New("viewport.layout.quad", "Quad view");
+        yield return New("viewport.layout.columns", "Two columns");
+        yield return New("viewport.layout.rows", "Two rows");
         yield return New("viewport.layout.active", "Active pane");
         yield return New("viewport.layout.split-x", "Vertical split");
         yield return New("viewport.layout.split-y", "Horizontal split");

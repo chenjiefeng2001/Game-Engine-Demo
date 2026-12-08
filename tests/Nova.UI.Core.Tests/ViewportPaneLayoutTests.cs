@@ -381,4 +381,128 @@ public sealed class ViewportPaneLayoutTests
         Assert.AreEqual(400d, x);
         Assert.AreEqual(401d, w);
     }
+
+    [TestMethod]
+    public void Two_pane_layouts_mirror_the_native_split()
+    {
+        Assert.AreEqual(1, ViewportPaneLayout.SlotCountForLayout(
+            ViewportPaneLayout.LayoutSingle));
+        Assert.AreEqual(4, ViewportPaneLayout.SlotCountForLayout(
+            ViewportPaneLayout.LayoutQuad));
+        Assert.AreEqual(2, ViewportPaneLayout.SlotCountForLayout(
+            ViewportPaneLayout.LayoutColumns));
+        Assert.AreEqual(2, ViewportPaneLayout.SlotCountForLayout(
+            ViewportPaneLayout.LayoutRows));
+
+        const double width = 801d;
+        const double height = 601d;
+        const double splitX = 0.3d;
+        const double splitY = 0.7d;
+        var splitPixelX = ViewportPaneLayout.SplitPixel(width, splitX);
+        var splitPixelY = ViewportPaneLayout.SplitPixel(height, splitY);
+
+        // Columns splits left/right against the width ratio and ignores the
+        // height ratio; every pane spans the full height.
+        ViewportPaneLayout.PaneRect(1, width, height,
+            ViewportPaneLayout.LayoutColumns, splitX, splitY,
+            out var x1, out var y1, out var w1, out var h1);
+        Assert.AreEqual(0d, x1);
+        Assert.AreEqual(0d, y1);
+        Assert.AreEqual(splitPixelX, w1);
+        Assert.AreEqual(height, h1);
+        ViewportPaneLayout.PaneRect(2, width, height,
+            ViewportPaneLayout.LayoutColumns, splitX, splitY,
+            out var x2, out var y2, out var w2, out var h2);
+        Assert.AreEqual(splitPixelX, x2);
+        Assert.AreEqual(0d, y2);
+        Assert.AreEqual(width - splitPixelX, w2);
+        Assert.AreEqual(height, h2);
+
+        // Rows splits top/bottom against the height ratio and ignores the
+        // width ratio; every pane spans the full width.
+        ViewportPaneLayout.PaneRect(1, width, height,
+            ViewportPaneLayout.LayoutRows, splitX, splitY,
+            out var rx1, out var ry1, out var rw1, out var rh1);
+        Assert.AreEqual(0d, rx1);
+        Assert.AreEqual(0d, ry1);
+        Assert.AreEqual(width, rw1);
+        Assert.AreEqual(splitPixelY, rh1);
+        ViewportPaneLayout.PaneRect(2, width, height,
+            ViewportPaneLayout.LayoutRows, splitX, splitY,
+            out var rx2, out var ry2, out var rw2, out var rh2);
+        Assert.AreEqual(0d, rx2);
+        Assert.AreEqual(splitPixelY, ry2);
+        Assert.AreEqual(width, rw2);
+        Assert.AreEqual(height - splitPixelY, rh2);
+
+        // The split pixel belongs to the second pane, exactly like the native
+        // half-open comparison.
+        Assert.AreEqual(1, ViewportPaneLayout.PaneAtPoint(
+            splitPixelX - 0.5d, height * 0.5d, width, height,
+            ViewportPaneLayout.LayoutColumns, splitX, splitY));
+        Assert.AreEqual(2, ViewportPaneLayout.PaneAtPoint(
+            splitPixelX, height * 0.5d, width, height,
+            ViewportPaneLayout.LayoutColumns, splitX, splitY));
+        Assert.AreEqual(1, ViewportPaneLayout.PaneAtPoint(
+            width * 0.5d, splitPixelY - 0.5d, width, height,
+            ViewportPaneLayout.LayoutRows, splitX, splitY));
+        Assert.AreEqual(2, ViewportPaneLayout.PaneAtPoint(
+            width * 0.5d, splitPixelY, width, height,
+            ViewportPaneLayout.LayoutRows, splitX, splitY));
+
+        // Single ignores both slot and ratios.
+        ViewportPaneLayout.PaneRect(2, width, height,
+            ViewportPaneLayout.LayoutSingle, splitX, splitY,
+            out var sx, out var sy, out var sw, out var sh);
+        Assert.AreEqual(0d, sx);
+        Assert.AreEqual(0d, sy);
+        Assert.AreEqual(width, sw);
+        Assert.AreEqual(height, sh);
+        Assert.AreEqual(1, ViewportPaneLayout.PaneAtPoint(
+            width, height, width, height,
+            ViewportPaneLayout.LayoutSingle, splitX, splitY));
+    }
+
+    [TestMethod]
+    public void Two_pane_dip_rects_and_hit_testing_agree()
+    {
+        const double width = 1001d;
+        const double height = 999d;
+        const double scale = 1.5d;
+        const double splitX = 0.3d;
+        const double splitY = 0.7d;
+
+        foreach (var layout in new[]
+        {
+            ViewportPaneLayout.LayoutColumns,
+            ViewportPaneLayout.LayoutRows,
+        })
+        {
+            for (var slot = 1; slot <= 2; slot++)
+            {
+                ViewportPaneLayout.PaneRectDip(slot, width, height,
+                    scale, layout, splitX, splitY,
+                    out var x, out var y, out var w, out var h);
+                Assert.AreEqual(slot, ViewportPaneLayout.PaneAtPointDip(
+                    x + w / 2d, y + h / 2d, width, height, scale,
+                    layout, splitX, splitY),
+                    $"center of slot {slot} for layout {layout}");
+            }
+        }
+
+        var splitDipX = ViewportPaneLayout.SplitDip(width, scale, splitX);
+        var splitDipY = ViewportPaneLayout.SplitDip(height, scale, splitY);
+        Assert.AreEqual(1, ViewportPaneLayout.PaneAtPointDip(
+            splitDipX - 0.5d / scale, height * 0.5d, width, height, scale,
+            ViewportPaneLayout.LayoutColumns, splitX, splitY));
+        Assert.AreEqual(2, ViewportPaneLayout.PaneAtPointDip(
+            splitDipX, height * 0.5d, width, height, scale,
+            ViewportPaneLayout.LayoutColumns, splitX, splitY));
+        Assert.AreEqual(1, ViewportPaneLayout.PaneAtPointDip(
+            width * 0.5d, splitDipY - 0.5d / scale, width, height, scale,
+            ViewportPaneLayout.LayoutRows, splitX, splitY));
+        Assert.AreEqual(2, ViewportPaneLayout.PaneAtPointDip(
+            width * 0.5d, splitDipY, width, height, scale,
+            ViewportPaneLayout.LayoutRows, splitX, splitY));
+    }
 }
