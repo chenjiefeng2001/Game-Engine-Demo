@@ -2536,6 +2536,60 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
+    /// Aligns every selected subtree root to the active object's world AABB
+    /// edge/centre instead of to the combined selection box. The active object
+    /// stays fixed, matching Blender's "Align Objects" and Unity's "Align
+    /// Selected Objects to Active". When the active node is a descendant of a
+    /// selected root that root is used, because moving the parent is what
+    /// actually moves the active object.
+    /// </summary>
+    public CommandResult AlignSelectionToActive(
+        SelectionAlignAxis axis,
+        SelectionAlignMode mode,
+        string label)
+    {
+        if (!TryValidateSelectionTransformEdit(out var rejection))
+            return rejection;
+
+        var roots = SelectedSubtreeRoots();
+        if (roots.Count < 2)
+            return Fail(NovaStrings.Get("viewport.align.requires-two"));
+
+        var active = ActiveSubtreeRoot(roots);
+        if (active is null)
+            return Fail(NovaStrings.Get("viewport.align.requires-active"));
+
+        var targets = SelectionAlignment.Plan(roots, axis, mode,
+            SelectionMeshBoundsProvider, active);
+        if (targets.Count == 0)
+            return Fail(NovaStrings.Get("viewport.align.requires-active"));
+
+        return ApplySelectionTransforms(
+            targets, label, NovaStrings.Get("viewport.align.unchanged"));
+    }
+
+    /// <summary>
+    /// Resolves the active selection to the supplied subtree root that owns it.
+    /// Returns null when nothing usable is selected, so callers can reject the
+    /// command instead of silently aligning to an arbitrary object.
+    /// </summary>
+    private SceneNode? ActiveSubtreeRoot(IReadOnlyList<SceneNode> roots)
+    {
+        if (Selection.SelectedId is not { } activeId)
+            return null;
+        for (var node = Document.Find(activeId); node is not null;
+             node = node.Parent)
+        {
+            foreach (var root in roots)
+            {
+                if (root.Id == node.Id)
+                    return root;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Distributes three or more subtree roots along one world axis. The
     /// extreme objects stay fixed and the intermediate ones are moved so their
     /// centres are evenly spaced or the gaps between bounds are equal, matching

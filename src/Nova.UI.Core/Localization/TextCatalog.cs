@@ -595,7 +595,19 @@ public static class TextCatalogFactory
         yield return New("viewport.align.z-max", "Max Z");
         yield return New("viewport.align.requires-two",
             "Select at least two entities to align");
+        yield return New("viewport.align.requires-active",
+            "Select an active entity within the selection");
         yield return New("viewport.align.unchanged", "Selection is already aligned");
+        yield return New("viewport.context.align-active", "Align to Active");
+        yield return New("viewport.align-active.x-min", "Min X (active)");
+        yield return New("viewport.align-active.x-center", "Center X (active)");
+        yield return New("viewport.align-active.x-max", "Max X (active)");
+        yield return New("viewport.align-active.y-min", "Min Y (active)");
+        yield return New("viewport.align-active.y-center", "Center Y (active)");
+        yield return New("viewport.align-active.y-max", "Max Y (active)");
+        yield return New("viewport.align-active.z-min", "Min Z (active)");
+        yield return New("viewport.align-active.z-center", "Center Z (active)");
+        yield return New("viewport.align-active.z-max", "Max Z (active)");
         yield return New("viewport.context.distribute", "Distribute");
         yield return New("viewport.distribute.x-centers", "Distribute X (centers)");
         yield return New("viewport.distribute.x-gaps", "Distribute X (gaps)");
