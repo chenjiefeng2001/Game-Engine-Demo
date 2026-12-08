@@ -247,6 +247,34 @@ public sealed class EditorWorkspace
 
     private IViewportFrameSource? _viewportFrameSource;
     private SceneProjectionBridge? _projectionBridge;
+    private AssetCatalog? _selectionMeshBoundsCatalog;
+    private AssetMeshBoundsProvider? _selectionMeshBounds;
+
+    /// <summary>
+    /// Lazily-built real mesh AABB source for align/distribute. It follows the
+    /// attached <see cref="AssetCatalog"/>; with no catalog the operations fall
+    /// back to the conservative component metadata in SelectionBounds.
+    /// </summary>
+    private IMeshBoundsProvider? SelectionMeshBoundsProvider
+    {
+        get
+        {
+            var catalog = AssetCatalog;
+            if (catalog is null)
+            {
+                _selectionMeshBoundsCatalog = null;
+                _selectionMeshBounds = null;
+                return null;
+            }
+            if (_selectionMeshBounds is null ||
+                !ReferenceEquals(_selectionMeshBoundsCatalog, catalog))
+            {
+                _selectionMeshBoundsCatalog = catalog;
+                _selectionMeshBounds = new AssetMeshBoundsProvider(catalog);
+            }
+            return _selectionMeshBounds;
+        }
+    }
 
     /// <summary>
     /// Live engine frame source, attached by the app when EditorBridge is
@@ -2483,27 +2511,83 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
-    /// Aligns the selected subtree roots along one world axis. Only position
-    /// properties that actually differ are committed, and every node shares a
-    /// single undo entry so align/undo is one history step.
+    /// Aligns the selected subtree roots along one world axis using their world
+    /// AABB edges/centres (falling back to pivots when bounds are unavailable).
+    /// Only position properties that actually differ are committed, and every
+    /// node shares a single undo entry so align/undo is one history step.
     /// </summary>
     public CommandResult AlignSelection(
         SelectionAlignAxis axis,
         SelectionAlignMode mode,
         string label)
     {
-        if (!IsOpen)
-            return Fail("No open scene.");
-        if (!CanEditScene)
-            return IsSavingScene
-                ? Fail("edit rejected: scene save is in progress")
-                : RejectRuntimeEdit();
+        if (!TryValidateSelectionTransformEdit(out var rejection))
+            return rejection;
 
         var roots = SelectedSubtreeRoots();
         if (roots.Count < 2)
             return Fail(NovaStrings.Get("viewport.align.requires-two"));
 
-        var targets = SelectionAlignment.Plan(roots, axis, mode);
+        return ApplySelectionTransforms(
+            SelectionAlignment.Plan(roots, axis, mode,
+                SelectionMeshBoundsProvider),
+            label,
+            NovaStrings.Get("viewport.align.unchanged"));
+    }
+
+    /// <summary>
+    /// Distributes three or more subtree roots along one world axis. The
+    /// extreme objects stay fixed and the intermediate ones are moved so their
+    /// centres are evenly spaced or the gaps between bounds are equal, matching
+    /// the Align/Distribute toolset of mainstream DCC editors.
+    /// </summary>
+    public CommandResult DistributeSelection(
+        SelectionAlignAxis axis,
+        SelectionDistributeMode mode,
+        string label)
+    {
+        if (!TryValidateSelectionTransformEdit(out var rejection))
+            return rejection;
+
+        var roots = SelectedSubtreeRoots();
+        if (roots.Count < 3)
+            return Fail(NovaStrings.Get("viewport.distribute.requires-three"));
+
+        return ApplySelectionTransforms(
+            SelectionDistribution.Plan(roots, axis, mode,
+                SelectionMeshBoundsProvider),
+            label,
+            NovaStrings.Get("viewport.distribute.unchanged"));
+    }
+
+    private bool TryValidateSelectionTransformEdit(out CommandResult rejection)
+    {
+        if (!IsOpen)
+        {
+            rejection = Fail("No open scene.");
+            return false;
+        }
+        if (!CanEditScene)
+        {
+            rejection = IsSavingScene
+                ? Fail("edit rejected: scene save is in progress")
+                : RejectRuntimeEdit();
+            return false;
+        }
+        rejection = default;
+        return true;
+    }
+
+    /// <summary>
+    /// Applies a planned set of world translations as one composite undo entry.
+    /// The plan already contains world-transformed snapshots, so unchanged or
+    /// missing position properties are skipped instead of writing stale data.
+    /// </summary>
+    private CommandResult ApplySelectionTransforms(
+        IReadOnlyList<SelectionAlignTarget> targets,
+        string label,
+        string unchangedMessage)
+    {
         var keys = new[] { "position.x", "position.y", "position.z" };
         var commands = new List<IUndoableCommand>();
         foreach (var target in targets)
@@ -2526,7 +2610,7 @@ public sealed class EditorWorkspace
         }
 
         if (commands.Count == 0)
-            return CommandResult.Ok(NovaStrings.Get("viewport.align.unchanged"));
+            return CommandResult.Ok(unchangedMessage);
 
         History.Execute(new CompositeCommand(label, Document.ContextId, commands));
         return CommandResult.Ok();

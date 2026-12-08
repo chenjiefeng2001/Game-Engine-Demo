@@ -1096,6 +1096,36 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
                 () => _workspace.AlignSelection(align.Axis, align.Mode, align.Label),
                 null, null, viewportCategory));
         }
+
+        // Distribute matches the second half of the Align/Distribute toolset
+        // in Blender/Unity: three or more objects, extremes fixed, intermediate
+        // centres or gaps made even.
+        var distributeCommands = new (UiId Id, SelectionAlignAxis Axis,
+            SelectionDistributeMode Mode, string Label)[]
+        {
+            (NovaCommandIds.ViewportDistributeXCenters, SelectionAlignAxis.X,
+                SelectionDistributeMode.Centers, NovaStrings.Get("viewport.distribute.x-centers")),
+            (NovaCommandIds.ViewportDistributeXGaps, SelectionAlignAxis.X,
+                SelectionDistributeMode.Gaps, NovaStrings.Get("viewport.distribute.x-gaps")),
+            (NovaCommandIds.ViewportDistributeYCenters, SelectionAlignAxis.Y,
+                SelectionDistributeMode.Centers, NovaStrings.Get("viewport.distribute.y-centers")),
+            (NovaCommandIds.ViewportDistributeYGaps, SelectionAlignAxis.Y,
+                SelectionDistributeMode.Gaps, NovaStrings.Get("viewport.distribute.y-gaps")),
+            (NovaCommandIds.ViewportDistributeZCenters, SelectionAlignAxis.Z,
+                SelectionDistributeMode.Centers, NovaStrings.Get("viewport.distribute.z-centers")),
+            (NovaCommandIds.ViewportDistributeZGaps, SelectionAlignAxis.Z,
+                SelectionDistributeMode.Gaps, NovaStrings.Get("viewport.distribute.z-gaps")),
+        };
+        foreach (var distribute in distributeCommands)
+        {
+            router.Register(new CommandDescriptor(
+                distribute.Id, distribute.Label,
+                () => _workspace.CanEditScene
+                      && _workspace.Selection.SelectedIds.Count >= 3,
+                () => _workspace.DistributeSelection(
+                    distribute.Axis, distribute.Mode, distribute.Label),
+                null, null, viewportCategory));
+        }
     }
 
     public EditorWorkspace Workspace => _workspace;

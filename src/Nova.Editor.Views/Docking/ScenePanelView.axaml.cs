@@ -53,6 +53,16 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         (NovaCommandIds.ViewportAlignZCenter, NovaStrings.Get("viewport.align.z-center")),
         (NovaCommandIds.ViewportAlignZMax, NovaStrings.Get("viewport.align.z-max")),
     ];
+
+    private static readonly (UiId Id, string Label)[] DistributeMenuEntries =
+    [
+        (NovaCommandIds.ViewportDistributeXCenters, NovaStrings.Get("viewport.distribute.x-centers")),
+        (NovaCommandIds.ViewportDistributeXGaps, NovaStrings.Get("viewport.distribute.x-gaps")),
+        (NovaCommandIds.ViewportDistributeYCenters, NovaStrings.Get("viewport.distribute.y-centers")),
+        (NovaCommandIds.ViewportDistributeYGaps, NovaStrings.Get("viewport.distribute.y-gaps")),
+        (NovaCommandIds.ViewportDistributeZCenters, NovaStrings.Get("viewport.distribute.z-centers")),
+        (NovaCommandIds.ViewportDistributeZGaps, NovaStrings.Get("viewport.distribute.z-gaps")),
+    ];
     private SceneViewportViewModel? _viewModel;
     private TopLevel? _topLevel;
     private Window? _window;
@@ -2878,6 +2888,27 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                         shell.Workspace.Router.CanExecute(id)));
                 }
                 menu.Items.Add(align);
+            }
+            if (shell.Workspace.Selection.SelectedIds.Count >= 3)
+            {
+                var distribute = new MenuItem
+                {
+                    Header = NovaStrings.Get("viewport.context.distribute"),
+                    Icon = new NovaPathIcon
+                    {
+                        Kind = NovaIconKind.Move,
+                        Width = 12,
+                        Height = 12,
+                    },
+                };
+                foreach (var (id, label) in DistributeMenuEntries)
+                {
+                    distribute.Items.Add(ContextItem(
+                        label, NovaIconKind.Move,
+                        () => shell.Workspace.Execute(id),
+                        shell.Workspace.Router.CanExecute(id)));
+                }
+                menu.Items.Add(distribute);
             }
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.command.select-similar"),
                 NovaIconKind.Select, () => shell.Workspace.Execute(

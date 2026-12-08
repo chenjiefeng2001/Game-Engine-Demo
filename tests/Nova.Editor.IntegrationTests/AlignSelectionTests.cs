@@ -82,6 +82,33 @@ public sealed class AlignSelectionTests
     }
 
     [TestMethod]
+    public void AlignUsesWorldBoundsSoDifferentlySizedObjectsShareAnEdge()
+    {
+        var workspace = CreateWorkspace();
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+        arena.SetProperty("position.x", 0d);
+        player.SetProperty("position.x", 4d);
+        Assert.IsTrue(workspace.TryAddComponent(
+            arena.Id, SceneComponentTypes.Collider).Success);
+        arena.SetProperty("collider.halfX", 2d);
+
+        workspace.Selection.SetSelection([arena.Id, player.Id], arena.Id);
+        Assert.IsTrue(workspace.AlignSelection(
+            SelectionAlignAxis.X, SelectionAlignMode.Max, "Max X").Success);
+
+        // The pivot-only implementation would have moved arena to x=4. With
+        // bounds the right edges meet: arena 2.5 + 2 == player 4 + 0.5.
+        Assert.AreEqual(2.5f, WorldX(arena), 1e-4f);
+        Assert.AreEqual(4f, WorldX(player), 1e-4f);
+        Assert.AreEqual(WorldX(arena) + 2f, WorldX(player) + 0.5f, 1e-4f);
+
+        workspace.History.Undo();
+        Assert.AreEqual(0d, (double)arena.GetProperty("position.x")!);
+        Assert.AreEqual(4d, (double)player.GetProperty("position.x")!);
+    }
+
+    [TestMethod]
     public void NestedSelectionAlignsTheParentOnceAndLeavesChildLocalPose()
     {
         var workspace = CreateWorkspace();
