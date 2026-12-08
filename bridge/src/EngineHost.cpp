@@ -1,5 +1,6 @@
 #include "EngineHost.h"
 #include "PresentationSurfaceD3D12.h"
+#include "SharedTextureProducerD3D11.h"
 #include "ViewportSelectionMask.h"
 #include <array>
 #include "Engine/Application.h"
@@ -910,6 +911,14 @@ bool EngineHost::TeardownRuntimeResources() noexcept {
     }
     m_SessionAttached = false;
     PublishSessionProofState();
+    // v1.41: release the WGL interop object / GL texture before the
+    // presentation FBO and the GL context itself are destroyed.
+    try {
+        m_SharedTextureProducer.reset();
+    } catch (...) {
+        success = false;
+    }
+    m_SharedTextureProbeAttempted = false;
     if (m_OffscreenFbo) {
     try {
     m_OffscreenFbo.reset();
@@ -1055,21 +1064,61 @@ int32_t EngineHost::FetchPresentationSharedTexture(
     PresentationSharedTextureV1 state{};
     state.struct_size = sizeof(state);
     state.version = 1;
+    state.format = 0;
+
+    uint32_t targetWidth = 0;
+    uint32_t targetHeight = 0;
+    bool hasPresentationTarget = false;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        state.backend = m_PresentationSurface ? 2u : 0u;
-        state.width = m_PresentWidth;
-        state.height = m_PresentHeight;
+        if (m_PresentationFbo) {
+            targetWidth = m_PresentationFbo->GetWidth();
+            targetHeight = m_PresentationFbo->GetHeight();
+            hasPresentationTarget = targetWidth > 0 && targetHeight > 0;
+        } else {
+            targetWidth = m_PresentWidth;
+            targetHeight = m_PresentHeight;
+        }
     }
-    // The GL presentation target is published through a CPU readback, not a
-    // shareable GPU image. Report that honestly: status 1 tells the managed
-    // presenter to keep the RGBA path instead of waiting for a handle.
-    state.available = 0;
-    state.handle = 0;
-    state.format = 0;
-    state.generation = m_PresentSurfaceGeneration;
-    state.frame_id = m_FrameId.load();
-    state.status = 1;
+
+    // The D3D11/WGL producer is created lazily on the first capability probe.
+    // `available == 1` is only ever reported after a real keyed-mutex texture
+    // was created; a machine without WGL_NV_DX_interop2 keeps status 1 and the
+    // PBO readback path, so this is never a static "supported" flag.
+    if (hasPresentationTarget && m_GraphicsFactory &&
+        !m_SharedTextureProbeAttempted) {
+        if (m_GraphicsFactory->MakePersistentContextCurrent()) {
+            auto& gl = m_GraphicsFactory->GetGLContext();
+            m_SharedTextureProducer =
+                EngineHostBridge::SharedTextureProducerD3D11::Create(
+                    gl, targetWidth, targetHeight);
+            m_SharedTextureProbeAttempted = true;
+            m_GraphicsFactory->UncurrentPersistentContext();
+        }
+    }
+
+    if (m_SharedTextureProducer && m_SharedTextureProducer->IsAvailable()) {
+        state.backend = 3u; // GL presentation via D3D11/WGL interop
+        state.available = 1u;
+        state.handle = m_SharedTextureProducer->SharedHandle();
+        state.width = m_SharedTextureProducer->Width();
+        state.height = m_SharedTextureProducer->Height();
+        state.format = m_SharedTextureProducer->Format();
+        state.generation = m_SharedTextureProducer->Generation();
+        state.frame_id = m_SharedTextureProducer->FrameId();
+        state.status = 0u;
+    } else {
+        state.backend = 0u;
+        state.available = 0u;
+        state.handle = 0;
+        state.width = targetWidth;
+        state.height = targetHeight;
+        state.generation = m_PresentSurfaceGeneration;
+        state.frame_id = m_FrameId.load();
+        state.status = m_SharedTextureProducer
+                           ? m_SharedTextureProducer->Status()
+                           : 1u;
+    }
     std::memcpy(out, &state, sizeof(state));
     return static_cast<int32_t>(sizeof(state));
 }
@@ -2229,6 +2278,18 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             m_LastProductionRenderableCount =
                 m_Application->LastProductionRenderableCount() +
                 rendered3DCount;
+            // v1.41: publish the finished frame into the D3D11 keyed-mutex
+            // texture while the GL context is still current. A false return
+            // only means "consumer still owns the previous frame" or "the
+            // producer went unavailable"; the PBO path below is unchanged.
+            if (m_SharedTextureProducer &&
+                m_SharedTextureProducer->IsAvailable()) {
+                const uint64_t publishedFrame = m_FrameId.load() + 1;
+                m_SharedTextureProducer->Publish(
+                    gl, m_PresentationFbo->GetColorTextureID(),
+                    m_PresentationFbo->GetWidth(),
+                    m_PresentationFbo->GetHeight(), publishedFrame);
+            }
         }
 
         // ── HRC-3 D3：本帧 pick 的第二阶段 ──
@@ -5936,6 +5997,15 @@ uint32_t EngineHost::SelectionMaskBuildCountForTest() const {
     return m_Application ? m_Application->SelectionMaskBuildCountForTesting() : 0;
 }
 
+bool EngineHost::SharedTextureAvailableForTest() const {
+    return m_SharedTextureProducer && m_SharedTextureProducer->IsAvailable();
+}
+
+bool EngineHost::ConsumeSharedTextureForTest() {
+    return m_SharedTextureProducer &&
+           m_SharedTextureProducer->ConsumeForTest();
+}
+
 Engine::Application::ScreenGizmoProbe
 EngineHost::ScreenGizmoProbeForTest() const {
     return m_Application ? m_Application->ScreenGizmoProbeForTesting()
@@ -6244,6 +6314,21 @@ int32_t EngineHost::ApplyPendingViewportSize(RuntimeResult* result) {
     m_ReadbackVerified = false;
     m_PresentationTargetValid = true;
     CancelAsyncPresentationReadback(false);
+    // v1.41: re-register the shared texture at the committed size while the GL
+    // context is current. A successful resize bumps the producer generation; a
+    // failed one drops the producer so the next op-92 probe recreates it.
+    if (m_SharedTextureProducer) {
+        const bool resized =
+            m_GraphicsFactory && m_SharedTextureProducer->IsAvailable() &&
+            m_SharedTextureProducer->Resize(
+                m_GraphicsFactory->GetGLContext(),
+                m_PresentationFbo->GetWidth(),
+                m_PresentationFbo->GetHeight());
+        if (!resized) {
+            m_SharedTextureProducer.reset();
+            m_SharedTextureProbeAttempted = false;
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_ViewportResizeRetries = 0;

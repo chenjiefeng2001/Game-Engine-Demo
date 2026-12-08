@@ -608,7 +608,13 @@ typedef int32_t EngineHostStage;
 /// 2 with the same rounded split ratios. A v1.39 host rejects those values, so
 /// the managed UI only offers them after the ABI gate.
 /// Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 40)
+/// v1.40 -> v1.41: op 92 (GET_PRESENTATION_SHARED_TEXTURE) now reports a real
+/// D3D11 keyed-mutex producer registered into the GL context through
+/// WGL_NV_DX_interop2 and exported as a legacy global share handle.
+/// `available == 1` only after the GPU texture was actually created; hosts
+/// without the extension keep `status == 1` and the PBO readback path.
+/// No new struct/op: op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 41)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1189,16 +1195,19 @@ typedef struct PresentationSurfaceStateV1 {
 
 /// v1.33 additive: GPU shared-texture negotiation. Fixed 64B.
 ///
-/// The handle is an NT shared handle (D3D12 `CreateSharedHandle`) when
-/// `available == 1`; `status == 1` explicitly means "interop unsupported" and
-/// the managed presenter must keep consuming RGBA readback frames. This struct
-/// is a capability handshake, not a promise that a producer exists.
+/// v1.41: `available == 1` means the native host created a D3D11 keyed-mutex
+/// texture, registered it through WGL_NV_DX_interop2, and exported the legacy
+/// global shared handle; the managed presenter imports it with
+/// `OpenSharedResource` and takes key 1 / releases key 0. `status == 1`
+/// explicitly means "interop unsupported" and the presenter must keep consuming
+/// RGBA readback frames. `frame_id == 0` means the texture is created but no
+/// frame has been published yet, so there is nothing to present.
 typedef struct PresentationSharedTextureV1 {
     uint32_t struct_size;          ///< sizeof == 64
     uint32_t version;              ///< 1
-    uint32_t backend;              ///< 0 none, 2 D3D12
+    uint32_t backend;              ///< 0 none, 2 D3D12, 3 GL via D3D11/WGL interop
     uint32_t available;            ///< 1 when a shared handle is exportable
-    uint64_t handle;               ///< NT handle value, 0 when unavailable
+    uint64_t handle;               ///< legacy global share handle, 0 when unavailable
     uint32_t width;                ///< texture width in physical pixels
     uint32_t height;               ///< texture height in physical pixels
     uint32_t format;               ///< 0 RGBA8, 1 BGRA8

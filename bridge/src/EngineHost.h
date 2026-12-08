@@ -36,6 +36,7 @@ namespace Content { class MeshAssetResolver; }
 #define ENGINE_HOST_DEBUG_CONTROL 0
 #endif
 namespace EngineHostBridge { class PresentationSurfaceD3D12; }
+namespace EngineHostBridge { class SharedTextureProducerD3D11; }
 
 namespace editor_bridge {
 
@@ -220,6 +221,12 @@ public:
     ENGINE_HOST_P1_TEST_SEAM uint32_t SelectionHighlightCountForTest() const;
     ENGINE_HOST_P1_TEST_SEAM bool LastSelectionMaskUsedForTest() const;
     ENGINE_HOST_P1_TEST_SEAM uint32_t SelectionMaskBuildCountForTest() const;
+    /// v1.41: true only while the D3D11/WGL shared-texture producer exists and
+    /// has a live keyed-mutex texture. False hosts keep the PBO readback path.
+    ENGINE_HOST_P1_TEST_SEAM bool SharedTextureAvailableForTest() const;
+    /// v1.41: takes and releases the consumer side of the keyed mutex, proving
+    /// the producer released the frame it published. D3D11-only, no GL access.
+    ENGINE_HOST_P1_TEST_SEAM bool ConsumeSharedTextureForTest();
     /// M2.2: the depth-aware gizmo the last presentation frame actually
     /// submitted (two passes, world-space geometry, drain of the probe is the
     /// application's own report, never a reconstruction).
@@ -698,6 +705,12 @@ private:
     std::unique_ptr<Engine::OpenGLFramebuffer> m_OffscreenFbo;
     /// HRC-3 P1：production presentation target（与上面的 64×64 探针 FBO 相互独立）。
     std::unique_ptr<Engine::OpenGLFramebuffer> m_PresentationFbo;
+    // v1.41: lazily created D3D11/WGL shared-texture producer. It stays null
+    // until a consumer actually asks for op 92, so hosts that never use GPU
+    // interop allocate nothing and keep the PBO readback path untouched.
+    std::unique_ptr<EngineHostBridge::SharedTextureProducerD3D11>
+        m_SharedTextureProducer;
+    bool m_SharedTextureProbeAttempted = false;
     // EC-ALIGN v1.28: independent Game View / PiP surface. It never shares the
     // editor selection/highlight/pick output.
     std::unique_ptr<Engine::OpenGLFramebuffer> m_GameViewFbo;

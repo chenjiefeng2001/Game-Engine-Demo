@@ -1789,3 +1789,181 @@ TEST(EngineHostMeshRuntimeTest, MeshAttributeOverlaysDrawTangentsAndUvSeams) {
         fs::remove_all(root, ec);
     }
 }
+
+TEST(EngineHostMeshRuntimeTest, SharedTextureReportsRealProducerOrHonestFallback) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+
+    const auto stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() /
+                          ("gd_shared_texture_" + std::to_string(stamp));
+    fs::create_directories(root / "assets");
+    ProjectRoot project;
+    PathError pathError = PathError::None;
+    std::string pathDiagnostic;
+    ASSERT_TRUE(ProjectRoot::Create(root.string(), &project, &pathError,
+                                    &pathDiagnostic))
+        << pathDiagnostic;
+
+    const std::string meshPath = "assets/shared_tri.89abcdef.mesh";
+    {
+        std::ofstream f(root / meshPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes = MeshJson();
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ContentRegistry registry;
+    const ResourceGUID guid = registry.Import(meshPath, AssetType::Mesh);
+    const std::string manifestJson = registry.SerializeManifest();
+    const std::string sceneJson =
+        R"({"format":"engine.scene","version":1,"entities":[{"name":"SharedTex","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
+        guid.ToHex() +
+        R"(","roughness":1.0,"metallic":0.25}}]}]})";
+    {
+        std::ofstream f(root / "assets" / "manifest.json",
+                        std::ios::binary | std::ios::trunc);
+        f.write(manifestJson.data(),
+                static_cast<std::streamsize>(manifestJson.size()));
+        std::ofstream s(root / "assets" / "Main.scene",
+                        std::ios::binary | std::ios::trunc);
+        s.write(sceneJson.data(), static_cast<std::streamsize>(sceneJson.size()));
+    }
+    RevisionStore revisions;
+    (void)revisions.Open(project);
+    const RevisionPublishResult published =
+        revisions.Publish(project, manifestJson, sceneJson);
+    ASSERT_TRUE(published.ok && published.committed) << published.diagnostic;
+
+    RuntimeResult result{};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+    ASSERT_EQ(EngineHost_OpenProjectRooted(host, root.string().c_str(),
+                                           "assets/manifest.json",
+                                           "assets/Main.scene", &result),
+              0);
+    auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+
+    auto fetchSharedTexture = [&]() {
+        std::vector<uint8_t> buffer(sizeof(PresentationSharedTextureV1), 0xCD);
+        RuntimeResult fetchResult{};
+        const int32_t length = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE, 0, nullptr,
+            nullptr, nullptr, buffer.data(),
+            static_cast<int32_t>(buffer.size()), &fetchResult);
+        EXPECT_EQ(length,
+                  static_cast<int32_t>(sizeof(PresentationSharedTextureV1)));
+        PresentationSharedTextureV1 state{};
+        std::memcpy(&state, buffer.data(), sizeof(state));
+        return state;
+    };
+
+    PresentationSharedTextureV1 state = fetchSharedTexture();
+    ASSERT_EQ(state.struct_size, sizeof(PresentationSharedTextureV1));
+    ASSERT_EQ(state.version, 1u);
+    EXPECT_EQ(state.width,
+              static_cast<uint32_t>(impl->PresentationTargetWidth()));
+    EXPECT_EQ(state.height,
+              static_cast<uint32_t>(impl->PresentationTargetHeight()));
+
+    if (state.available == 0) {
+        // No WGL_NV_DX_interop2 (or no reachable D3D11 adapter): the host must
+        // say so instead of advertising a handle, and the PBO path must still
+        // be the one that actually produces pixels.
+        EXPECT_EQ(state.status, 1u);
+        EXPECT_EQ(state.backend, 0u);
+        EXPECT_EQ(state.handle, 0u);
+        EXPECT_FALSE(impl->SharedTextureAvailableForTest());
+        std::vector<uint8_t> pixels;
+        EXPECT_GT(impl->ReadPresentationPixels(pixels), 0);
+        EngineHost_Destroy(host);
+        if (!std::getenv("VP3_KEEP_FIXTURE")) {
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+        return;
+    }
+
+    ASSERT_EQ(state.status, 0u);
+    ASSERT_EQ(state.backend, 3u);
+    ASSERT_NE(state.handle, 0u);
+    ASSERT_EQ(state.format, 0u);
+    ASSERT_GE(state.generation, 1u);
+    ASSERT_TRUE(impl->SharedTextureAvailableForTest());
+    // The producer is created on this probe, after the frame that already
+    // rendered, so the first publish is the next pump.
+    const uint32_t creationGeneration = state.generation;
+
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    state = fetchSharedTexture();
+    ASSERT_GT(state.frame_id, 0u);
+    ASSERT_EQ(state.generation, creationGeneration);
+    ASSERT_TRUE(impl->ConsumeSharedTextureForTest());
+
+    // The consumer released key 0 in ConsumeForTest, so the producer must be
+    // able to publish the next frame into the same handle.
+    const uint64_t consumedFrame = state.frame_id;
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    state = fetchSharedTexture();
+    ASSERT_GT(state.frame_id, consumedFrame);
+
+    // A committed viewport resize must re-register the texture and advance the
+    // generation instead of silently exporting a stale size.
+    const uint32_t resizedFrom = state.generation;
+    float resized[2] = {640.0f, 480.0f};
+    RuntimeResult resizeResult{};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SIZE, 0, 0,
+                                  nullptr, nullptr, nullptr, resized,
+                                  &resizeResult),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    state = fetchSharedTexture();
+    ASSERT_GT(state.generation, resizedFrom);
+    ASSERT_EQ(state.width, 640u);
+    ASSERT_EQ(state.height, 480u);
+    ASSERT_NE(state.handle, 0u);
+    // The resized producer has not published yet; the next pump must do so.
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    state = fetchSharedTexture();
+    ASSERT_GT(state.frame_id, 0u);
+
+    EngineHost_Destroy(host);
+    if (!std::getenv("VP3_KEEP_FIXTURE")) {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST(EngineHostMeshRuntimeTest, SharedTextureBeforeAnyPublishedFrameNeverAdvertisesAFrame) {
+    ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+
+    RuntimeResult result{};
+    EngineHostHandle host = EngineHost_Create(&result);
+    ASSERT_NE(host, nullptr);
+
+    std::vector<uint8_t> buffer(sizeof(PresentationSharedTextureV1), 0xCD);
+    RuntimeResult fetchResult{};
+    ASSERT_EQ(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE,
+                               0, nullptr, nullptr, nullptr, buffer.data(),
+                               static_cast<int32_t>(buffer.size()), &fetchResult),
+              static_cast<int32_t>(sizeof(PresentationSharedTextureV1)));
+    PresentationSharedTextureV1 state{};
+    std::memcpy(&state, buffer.data(), sizeof(state));
+    EXPECT_EQ(state.struct_size, sizeof(state));
+    EXPECT_EQ(state.version, 1u);
+    if (state.available == 0) {
+        // No interop capability: no handle may be advertised.
+        EXPECT_EQ(state.backend, 0u);
+        EXPECT_EQ(state.handle, 0u);
+        EXPECT_EQ(state.status, 1u);
+    } else {
+        // A producer can exist on the idle host, but no frame has been
+        // published yet, so the presenter must wait for frame_id != 0.
+        EXPECT_EQ(state.backend, 3u);
+        EXPECT_NE(state.handle, 0u);
+        EXPECT_EQ(state.status, 0u);
+        EXPECT_EQ(state.frame_id, 0u);
+        EXPECT_GE(state.generation, 1u);
+    }
+
+    EngineHost_Destroy(host);
+}
