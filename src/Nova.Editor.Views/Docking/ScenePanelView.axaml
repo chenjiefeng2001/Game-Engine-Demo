@@ -412,7 +412,7 @@
                       <Flyout Placement="BottomEdgeAlignedRight"
                               Opened="OnViewOptionsFlyoutOpened">
                         <ScrollViewer MaxHeight="760">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -718,6 +718,19 @@
                                   Value="{Binding OverlayLineWidth, Mode=TwoWay}"
                                   IsEnabled="{Binding SupportsOverlayLineWidth}"
                                   AutomationProperties.Name="{loc:Text viewport.overlay.line-width}" />
+                          <CheckBox Grid.Row="51"
+                                    Content="{loc:Text viewport.ssao.toggle}"
+                                    IsChecked="{Binding SsaoEnabled, Mode=TwoWay}"
+                                    IsEnabled="{Binding SupportsSSAO}" />
+                          <TextBlock Grid.Row="52"
+                                     Text="{loc:Text viewport.ssao.strength}"
+                                     Classes="nova-muted"
+                                     IsEnabled="{Binding SupportsSSAO}" />
+                          <Slider Grid.Row="53" Minimum="0" Maximum="1"
+                                  TickFrequency="0.05"
+                                  Value="{Binding SsaoStrength, Mode=TwoWay}"
+                                  IsEnabled="{Binding SupportsSSAO}"
+                                  AutomationProperties.Name="{loc:Text viewport.ssao.strength}" />
                         </nova:NovaGrid>
                         </ScrollViewer>
                       </Flyout>

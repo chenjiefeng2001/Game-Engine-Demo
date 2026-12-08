@@ -243,6 +243,13 @@ public static class LayoutValidator
                 StringComparison.Ordinal)
             ? candidate.RenderMode
             : null;
+        var ssaoEnabled = candidate.SsaoEnabled == true ? true : (bool?)null;
+        float? ssaoStrength = null;
+        if (candidate.SsaoStrength is { } strength)
+        {
+            var normalizedStrength = FiniteFloat(strength, 1f, 0f, 1f);
+            ssaoStrength = normalizedStrength == 1f ? null : normalizedStrength;
+        }
         var showNavigationHints = candidate.ShowNavigationHints == true
             ? (bool?)null
             : candidate.ShowNavigationHints;
@@ -345,7 +352,10 @@ public static class LayoutValidator
             && overlayOpacity is null
             && overlayTint is null
             && overlayMarkerScale is null
+            && overlayLineWidth is null
             && renderMode is null
+            && ssaoEnabled is null
+            && ssaoStrength is null
             && showNavigationHints is null
             && snapEnabled is null
             && snapMode is null
@@ -381,6 +391,8 @@ public static class LayoutValidator
             OverlayMarkerScale = overlayMarkerScale,
             OverlayLineWidth = overlayLineWidth,
             RenderMode = renderMode,
+            SsaoEnabled = ssaoEnabled,
+            SsaoStrength = ssaoStrength,
             ShowNavigationHints = showNavigationHints,
             SnapEnabled = snapEnabled,
             SnapMode = snapMode,

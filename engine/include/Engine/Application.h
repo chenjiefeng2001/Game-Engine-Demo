@@ -263,6 +263,17 @@ public:
   void SetProductionViewMode(ViewMode mode) { m_ProductionViewMode = mode; }
   ViewMode ProductionViewMode() const { return m_ProductionViewMode; }
 
+  // E2.2 (ABI v1.42): screen-space AO for the Shaded channel. The depth
+  // curvature pass already backs the Cavity/AO debug modes; enabling SSAO
+  // reuses it as a multiply composite on ViewMode::Normal without changing the
+  // debug channels. Strength is applied inside the cavity shader.
+  void SetProductionSSAO(bool enabled, float strength) {
+    m_ProductionSSAOEnabled = enabled;
+    m_ProductionSSAOStrength = strength;
+  }
+  bool ProductionSSAOEnabled() const { return m_ProductionSSAOEnabled; }
+  float ProductionSSAOStrength() const { return m_ProductionSSAOStrength; }
+
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.
   void SetProductionUseRenderGraph(bool v) { m_ProductionUseRenderGraph = v; }
@@ -328,10 +339,10 @@ public:
                                   const float inverseProjection[16],
                                   int32_t viewportX, int32_t viewportY,
                                   uint32_t viewportWidth, uint32_t viewportHeight,
-                                  bool replaceColor);
+                                  bool replaceColor, float strength = 1.0f);
   /// Executable observation: the last 3D frame actually ran the Cavity/AO
-  /// post-pass. False when the view mode was not Cavity/AO, or the pass was
-  /// skipped because the depth attachment is not sampleable.
+  /// post-pass. False when the view mode was not Cavity/AO/SSAO-shaded, or the
+  /// pass was skipped because the depth attachment is not sampleable.
   bool LastProductionAOPostRanForTesting() const noexcept {
     return m_LastProductionAOPostRan;
   }
@@ -589,6 +600,8 @@ private:
   float m_ProductionOverlayLineWidth = 1.0f;
   Vec4 StyleOverlayColor(const Vec4 &color) const;
   ViewMode m_ProductionViewMode = ViewMode::Normal;
+  bool m_ProductionSSAOEnabled = false;
+  float m_ProductionSSAOStrength = 1.0f;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,

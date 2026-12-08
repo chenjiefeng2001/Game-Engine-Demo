@@ -15,20 +15,22 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 41, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(93, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 42, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(94, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
         Assert.AreEqual(90, EditorBridgeApi.OpSetPresentationSurface);
         Assert.AreEqual(91, EditorBridgeApi.OpGetPresentationSurfaceState);
+        Assert.AreEqual(92, EditorBridgeApi.OpGetPresentationSharedTexture);
+        Assert.AreEqual(93, EditorBridgeApi.OpSetViewportSsao);
     }
 
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 41, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(93, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 42, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(94, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);
@@ -71,7 +73,14 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsTrue(
             SceneViewportCapabilities.EngineHostSharedTexture
                 .SupportsGpuSharedTexture);
+        Assert.IsFalse(
+            SceneViewportCapabilities.EngineHostSharedTexture
+                .SupportsSSAO);
+        Assert.IsTrue(
+            SceneViewportCapabilities.EngineHostSSAO.SupportsSSAO);
 
+        Assert.AreSame(SceneViewportCapabilities.EngineHostSSAO,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 42, 94));
         Assert.AreSame(SceneViewportCapabilities.EngineHostSharedTexture,
             SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93));
         Assert.AreSame(SceneViewportCapabilities.EngineHostTwoPane,

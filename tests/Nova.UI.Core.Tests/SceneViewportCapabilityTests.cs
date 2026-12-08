@@ -36,6 +36,8 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(caps.SupportsAsyncReadback);
         // The frozen v1.28 profile predates the v1.41 op-92 producer.
         Assert.IsFalse(caps.SupportsGpuSharedTexture);
+        // It also predates op 93, so SSAO stays disabled.
+        Assert.IsFalse(caps.SupportsSSAO);
     }
 
     [TestMethod]
@@ -53,6 +55,7 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsFalse(caps.SupportsSceneSave);
         Assert.IsFalse(caps.SupportsAsyncReadback);
         Assert.IsFalse(caps.SupportsGpuSharedTexture);
+        Assert.IsFalse(caps.SupportsSSAO);
         Assert.AreEqual("offline", caps.BackendName);
     }
 
@@ -74,8 +77,8 @@ public sealed class SceneViewportCapabilityTests
     [TestMethod]
     public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);
-        Assert.AreSame(SceneViewportCapabilities.EngineHostSharedTexture,
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 42, 94);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostSSAO,
             current);
         Assert.IsTrue(current.SupportsViewportLayout);
         Assert.IsTrue(current.SupportsViewportSplit);
@@ -84,6 +87,13 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(current.SupportsOverlayLineWidth);
         Assert.IsTrue(current.SupportsTwoPaneLayout);
         Assert.IsTrue(current.SupportsGpuSharedTexture);
+        Assert.IsTrue(current.SupportsSSAO);
+
+        // v1.41 has the shared texture but no op-93 SSAO.
+        var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostSharedTexture,
+            shared);
+        Assert.IsFalse(shared.SupportsSSAO);
 
         // v1.40 has the two-pane layout ids but no op-92 GPU producer.
         var twoPane = SceneViewportCapabilities.FromAbi((1 << 16) | 40, 93);

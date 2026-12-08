@@ -614,7 +614,11 @@ typedef int32_t EngineHostStage;
 /// `available == 1` only after the GPU texture was actually created; hosts
 /// without the extension keep `status == 1` and the PBO readback path.
 /// No new struct/op: op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 41)
+/// v1.41 -> v1.42: additive Dispatch op 93 SET_VIEWPORT_SSAO. arg0 = enabled
+/// (0/1), floatArg[0] = strength in [0,1] for the depth-based screen-space
+/// occlusion pass applied to the Shaded channel. Out-of-range values are
+/// rejected, never clamped. No existing op, export or struct changed.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 42)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -892,7 +896,13 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// GL render path has no WGL/D3D interop producer, so the managed presenter
     /// must keep using the RGBA readback frames.
     ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE = 92,
-    ENGINE_HOST_OP_COUNT = 93
+    /// v1.42 additive Dispatch: depth-based screen-space ambient occlusion for
+    /// the Shaded channel. arg0 = enabled (0/1); floatArg[0] = strength in
+    /// [0,1]. The pass reads the presentation depth buffer after the mesh pass
+    /// and composites before overlays, so outlines/gizmos are never dimmed.
+    /// Off by default; a missing floatArg means full strength.
+    ENGINE_HOST_OP_SET_VIEWPORT_SSAO = 93,
+    ENGINE_HOST_OP_COUNT = 94
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

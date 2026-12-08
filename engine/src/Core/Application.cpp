@@ -2056,18 +2056,23 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
 
   // Screen-space Cavity/AO runs against the depth buffer the mesh pass just
   // wrote, before the DebugDraw overlays and pick pass, so selection outlines
-  // and the gizmo are never dimmed by the AO term.
+  // and the gizmo are never dimmed by the AO term. E2.2 reuses the same pass as
+  // an optional multiply composite on the Shaded channel.
+  const bool ssaoOnShaded = m_ProductionViewMode == ViewMode::Normal &&
+                            m_ProductionSSAOEnabled;
   if (m_ProductionViewMode == ViewMode::Cavity ||
-      m_ProductionViewMode == ViewMode::GBuffer_AO) {
+      m_ProductionViewMode == ViewMode::GBuffer_AO || ssaoOnShaded) {
     const int32_t vpX = viewportWidth > 0 ? viewportX : 0;
     const int32_t vpY = viewportHeight > 0 ? viewportY : 0;
     const uint32_t vpW = viewportWidth > 0 ? viewportWidth : targetWidth;
     const uint32_t vpH = viewportHeight > 0 ? viewportHeight : targetHeight;
     const glm::mat4 projection = glm::make_mat4(projMat.Data());
     const glm::mat4 inverseProjection = glm::inverse(projection);
+    const bool replaceColor = m_ProductionViewMode == ViewMode::GBuffer_AO;
+    const float strength = ssaoOnShaded ? m_ProductionSSAOStrength : 1.0f;
     m_LastProductionAOPostRan = RenderProductionCavityPost(
         targetWidth, targetHeight, glm::value_ptr(inverseProjection), vpX, vpY,
-        vpW, vpH, m_ProductionViewMode == ViewMode::GBuffer_AO);
+        vpW, vpH, replaceColor, strength);
   }
 
   // C5-1: DebugDraw EndFrame after scene geometry
@@ -2405,7 +2410,7 @@ bool Application::RenderProductionCavityPost(
     const float inverseProjection[16],
     int32_t viewportX, int32_t viewportY,
     uint32_t viewportWidth, uint32_t viewportHeight,
-    bool replaceColor) {
+    bool replaceColor, float strength) {
   if (!m_GL || !m_ProductionAOPostReady || !m_ProductionCavityShader ||
       !m_ProductionAOCompositeShader || m_ProductionAOVao == 0 ||
       m_ProductionRenderTargetDepthTexture == 0 ||
@@ -2491,7 +2496,8 @@ bool Application::RenderProductionCavityPost(
   // creases dark without flooding broad surfaces, and MaxDelta rejects
   // silhouette jumps so object edges do not halo.
   cavity->SetFloat("u_Radius", 6.0f);
-  cavity->SetFloat("u_Strength", 1.0f);
+  cavity->SetFloat("u_Strength", strength < 0.0f ? 0.0f
+                     : (strength > 1.0f ? 1.0f : strength));
   cavity->SetFloat("u_Bias", 0.35f);
   cavity->SetFloat("u_MaxDelta", 20.0f);
 

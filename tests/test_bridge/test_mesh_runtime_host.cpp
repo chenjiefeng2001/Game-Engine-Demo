@@ -307,6 +307,54 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     EXPECT_LT(meanRed(cavityPixels), meanRed(aoPixels) - 40.0);
     EXPECT_NEAR(meanRed(cavityPixels), normalMean, 40.0);
 
+    // -- E2.2 SSAO on the Shaded channel (op 93) -------------------------
+    // Enabling SSAO must run the same depth-curvature pass on ViewMode::Normal
+    // and darken (never brighten) the shaded frame; strength 0 is a no-op
+    // composite, and disabling it stops the pass entirely.
+    const float ssaoFull[1] = {1.0f};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SSAO, 1, 0,
+                                  nullptr, nullptr, nullptr, ssaoFull, &result),
+              0);
+    EXPECT_TRUE(engineHost->ProductionSSAOEnabledForTesting());
+    EXPECT_FLOAT_EQ(engineHost->ProductionSSAOStrengthForTesting(), 1.0f);
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_TRUE(engineHost->LastProductionAOPostRanForTesting());
+    std::vector<uint8_t> ssaoPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(ssaoPixels), 0);
+    EXPECT_LE(meanRed(ssaoPixels), normalMean + 1.0);
+
+    const float ssaoZero[1] = {0.0f};
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SSAO, 1, 0,
+                                  nullptr, nullptr, nullptr, ssaoZero, &result),
+              0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_TRUE(engineHost->LastProductionAOPostRanForTesting());
+    std::vector<uint8_t> ssaoZeroPixels;
+    ASSERT_GT(engineHost->ReadPresentationPixels(ssaoZeroPixels), 0);
+    EXPECT_NEAR(meanRed(ssaoZeroPixels), normalMean, 2.0);
+    EXPECT_LE(meanRed(ssaoPixels), meanRed(ssaoZeroPixels) + 1.0);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SSAO, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    EXPECT_FALSE(engineHost->ProductionSSAOEnabledForTesting());
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    EXPECT_FALSE(engineHost->LastProductionAOPostRanForTesting());
+
+    // Out-of-range strength and an invalid enabled flag are rejected instead
+    // of being silently clamped.
+    const float ssaoTooStrong[1] = {1.5f};
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SSAO, 1, 0,
+                                  nullptr, nullptr, nullptr, ssaoTooStrong,
+                                  &result),
+              -1);
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_SSAO, 2, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              -1);
+
     // Roughness (13) and Metallic (14) are real material-factor channels. The
     // scene authored roughness=1.0 and metallic=0.25, so the two channel frames
     // must differ exactly on the mesh pixels; a no-op would render identically.

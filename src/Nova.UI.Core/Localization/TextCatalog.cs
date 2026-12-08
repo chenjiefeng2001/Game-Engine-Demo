@@ -507,6 +507,8 @@ public static class TextCatalogFactory
         yield return New("viewport.overlay.uv-seams", "Show UV seams");
         yield return New("viewport.overlay.relationships", "Relationship lines");
         yield return New("viewport.overlay.opacity", "Overlay opacity");
+        yield return New("viewport.ssao.toggle", "Screen-space AO");
+        yield return New("viewport.ssao.strength", "AO strength");
         yield return New("viewport.overlay.tint", "Overlay tint");
         yield return New("viewport.overlay.tint.neutral", "Neutral");
         yield return New("viewport.overlay.tint.warm", "Warm");
