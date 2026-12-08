@@ -1097,6 +1097,42 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
                 null, null, viewportCategory));
         }
 
+        // "Align to Active" is the reference-object variant used by Blender
+        // and Unity: the last selected object stays fixed and every other root
+        // snaps to its bounds instead of to the combined selection box.
+        var alignActiveCommands = new (UiId Id, SelectionAlignAxis Axis,
+            SelectionAlignMode Mode, string Label)[]
+        {
+            (NovaCommandIds.ViewportAlignActiveXMin, SelectionAlignAxis.X,
+                SelectionAlignMode.Min, NovaStrings.Get("viewport.align-active.x-min")),
+            (NovaCommandIds.ViewportAlignActiveXCenter, SelectionAlignAxis.X,
+                SelectionAlignMode.Center, NovaStrings.Get("viewport.align-active.x-center")),
+            (NovaCommandIds.ViewportAlignActiveXMax, SelectionAlignAxis.X,
+                SelectionAlignMode.Max, NovaStrings.Get("viewport.align-active.x-max")),
+            (NovaCommandIds.ViewportAlignActiveYMin, SelectionAlignAxis.Y,
+                SelectionAlignMode.Min, NovaStrings.Get("viewport.align-active.y-min")),
+            (NovaCommandIds.ViewportAlignActiveYCenter, SelectionAlignAxis.Y,
+                SelectionAlignMode.Center, NovaStrings.Get("viewport.align-active.y-center")),
+            (NovaCommandIds.ViewportAlignActiveYMax, SelectionAlignAxis.Y,
+                SelectionAlignMode.Max, NovaStrings.Get("viewport.align-active.y-max")),
+            (NovaCommandIds.ViewportAlignActiveZMin, SelectionAlignAxis.Z,
+                SelectionAlignMode.Min, NovaStrings.Get("viewport.align-active.z-min")),
+            (NovaCommandIds.ViewportAlignActiveZCenter, SelectionAlignAxis.Z,
+                SelectionAlignMode.Center, NovaStrings.Get("viewport.align-active.z-center")),
+            (NovaCommandIds.ViewportAlignActiveZMax, SelectionAlignAxis.Z,
+                SelectionAlignMode.Max, NovaStrings.Get("viewport.align-active.z-max")),
+        };
+        foreach (var align in alignActiveCommands)
+        {
+            router.Register(new CommandDescriptor(
+                align.Id, align.Label,
+                () => _workspace.CanEditScene
+                      && _workspace.Selection.SelectedIds.Count >= 2,
+                () => _workspace.AlignSelectionToActive(
+                    align.Axis, align.Mode, align.Label),
+                null, null, viewportCategory));
+        }
+
         // Distribute matches the second half of the Align/Distribute toolset
         // in Blender/Unity: three or more objects, extremes fixed, intermediate
         // centres or gaps made even.

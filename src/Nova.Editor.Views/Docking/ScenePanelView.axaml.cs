@@ -63,6 +63,19 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         (NovaCommandIds.ViewportDistributeZCenters, NovaStrings.Get("viewport.distribute.z-centers")),
         (NovaCommandIds.ViewportDistributeZGaps, NovaStrings.Get("viewport.distribute.z-gaps")),
     ];
+
+    private static readonly (UiId Id, string Label)[] AlignActiveMenuEntries =
+    [
+        (NovaCommandIds.ViewportAlignActiveXMin, NovaStrings.Get("viewport.align-active.x-min")),
+        (NovaCommandIds.ViewportAlignActiveXCenter, NovaStrings.Get("viewport.align-active.x-center")),
+        (NovaCommandIds.ViewportAlignActiveXMax, NovaStrings.Get("viewport.align-active.x-max")),
+        (NovaCommandIds.ViewportAlignActiveYMin, NovaStrings.Get("viewport.align-active.y-min")),
+        (NovaCommandIds.ViewportAlignActiveYCenter, NovaStrings.Get("viewport.align-active.y-center")),
+        (NovaCommandIds.ViewportAlignActiveYMax, NovaStrings.Get("viewport.align-active.y-max")),
+        (NovaCommandIds.ViewportAlignActiveZMin, NovaStrings.Get("viewport.align-active.z-min")),
+        (NovaCommandIds.ViewportAlignActiveZCenter, NovaStrings.Get("viewport.align-active.z-center")),
+        (NovaCommandIds.ViewportAlignActiveZMax, NovaStrings.Get("viewport.align-active.z-max")),
+    ];
     private SceneViewportViewModel? _viewModel;
     private TopLevel? _topLevel;
     private Window? _window;
@@ -2888,6 +2901,25 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                         shell.Workspace.Router.CanExecute(id)));
                 }
                 menu.Items.Add(align);
+
+                var alignActive = new MenuItem
+                {
+                    Header = NovaStrings.Get("viewport.context.align-active"),
+                    Icon = new NovaPathIcon
+                    {
+                        Kind = NovaIconKind.Move,
+                        Width = 12,
+                        Height = 12,
+                    },
+                };
+                foreach (var (id, label) in AlignActiveMenuEntries)
+                {
+                    alignActive.Items.Add(ContextItem(
+                        label, NovaIconKind.Move,
+                        () => shell.Workspace.Execute(id),
+                        shell.Workspace.Router.CanExecute(id)));
+                }
+                menu.Items.Add(alignActive);
             }
             if (shell.Workspace.Selection.SelectedIds.Count >= 3)
             {

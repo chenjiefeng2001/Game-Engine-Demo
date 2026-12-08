@@ -139,6 +139,94 @@ public sealed class AlignSelectionTests
     }
 
     [TestMethod]
+    public void AlignToActiveKeepsActiveFixedAndMatchesItsWorldBounds()
+    {
+        var workspace = CreateWorkspace();
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+        var enemy = Find(workspace, "entity.enemy");
+        Assert.IsTrue(workspace.TryAddComponent(
+            arena.Id, SceneComponentTypes.Collider).Success);
+        arena.SetProperty("collider.halfX", 2d);
+        arena.SetProperty("position.x", 0d);
+        player.SetProperty("position.x", 4d);
+        enemy.SetProperty("position.x", 9d);
+        workspace.Selection.SetSelection(
+            [arena.Id, player.Id, enemy.Id], arena.Id);
+
+        Assert.IsTrue(workspace.AlignSelectionToActive(
+            SelectionAlignAxis.X, SelectionAlignMode.Max,
+            "Max X (active)").Success);
+
+        // Active arena keeps its pose; its right edge (0 + 2) is the target, so
+        // the other two right edges (their half width is 0.5) land there.
+        Assert.AreEqual(0f, WorldX(arena), 1e-4f);
+        Assert.AreEqual(1.5f, WorldX(player), 1e-4f);
+        Assert.AreEqual(1.5f, WorldX(enemy), 1e-4f);
+        Assert.AreEqual(WorldX(arena) + 2f, WorldX(player) + 0.5f, 1e-4f);
+        Assert.AreEqual(WorldX(arena) + 2f, WorldX(enemy) + 0.5f, 1e-4f);
+
+        workspace.History.Undo();
+        Assert.AreEqual(0d, (double)arena.GetProperty("position.x")!);
+        Assert.AreEqual(4d, (double)player.GetProperty("position.x")!);
+        Assert.AreEqual(9d, (double)enemy.GetProperty("position.x")!);
+    }
+
+    [TestMethod]
+    public void AlignToActiveUsesTheRootOwningTheActiveChildAndLeavesLocalPose()
+    {
+        var workspace = CreateWorkspace();
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+        var child = SceneNodeSchema.CreateNode(
+            new UiId("entity." + Guid.NewGuid().ToString("N")), "Child", "Entity");
+        workspace.Document.AddNode(arena, child);
+        arena.SetProperty("position.x", 0d);
+        child.SetProperty("position.x", 2d);
+        player.SetProperty("position.x", 5d);
+
+        workspace.Selection.SetSelection(
+            [arena.Id, child.Id, player.Id], child.Id);
+        Assert.IsTrue(workspace.AlignSelectionToActive(
+            SelectionAlignAxis.X, SelectionAlignMode.Max,
+            "Max X (active)").Success);
+
+        // The active child resolves to its selected root (arena); moving the
+        // parent is what would move the child, so the parent stays fixed and
+        // the sibling's right edge meets the parent's right edge.
+        Assert.AreEqual(0f, WorldX(arena), 1e-4f);
+        Assert.AreEqual(2d, (double)child.GetProperty("position.x")!);
+        Assert.AreEqual(2f, WorldX(child), 1e-4f);
+        Assert.AreEqual(0f, WorldX(player), 1e-4f);
+        Assert.AreEqual(WorldX(arena) + 0.5f, WorldX(player) + 0.5f, 1e-4f);
+    }
+
+    [TestMethod]
+    public void AlignToActiveIsRegisteredWithTheSameSelectionGate()
+    {
+        var workspace = CreateWorkspace();
+        using var shell = new EditorShellViewModel(workspace);
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+
+        workspace.Selection.Select(arena.Id);
+        Assert.IsFalse(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignActiveXCenter));
+
+        workspace.Selection.SetSelection([arena.Id, player.Id], player.Id);
+        Assert.IsTrue(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignActiveXMin));
+        Assert.IsTrue(shell.Workspace.Execute(
+            NovaCommandIds.ViewportAlignActiveXMin).Success);
+
+        var palette = shell.CommandPalette.Entries;
+        Assert.IsTrue(palette.Any(entry =>
+            entry.Id == NovaCommandIds.ViewportAlignActiveYMax));
+        Assert.IsTrue(palette.Any(entry =>
+            entry.Id == NovaCommandIds.ViewportAlignActiveZCenter));
+    }
+
+    [TestMethod]
     public void SingleSelectionIsRejectedAndShellRegistersAlignCommands()
     {
         var workspace = CreateWorkspace();

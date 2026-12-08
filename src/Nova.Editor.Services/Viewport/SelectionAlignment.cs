@@ -30,14 +30,18 @@ public readonly record struct SelectionAlignTarget(
 
 /// <summary>
 /// World-space alignment over a multi-selection. Each node is translated so
-/// its world AABB edge (Min/Max) or centre (Center) lands on the selection's
-/// corresponding coordinate along one axis. This matches the bounds-based
-/// Align tools in Blender/Unity; when mesh bounds are unavailable the node's
-/// pivot stands in for its box, which is the documented conservative fallback.
+/// its world AABB edge (Min/Max) or centre (Center) lands on the reference
+/// coordinate along one axis. Without a reference the whole selection's
+/// combined box is the target; with a reference (the active object) that
+/// object's own box is the target and it stays fixed. Both behaviours match
+/// the bounds-based Align tools in Blender/Unity ("Align Objects" relative to
+/// the active object). When mesh bounds are unavailable the node's pivot stands
+/// in for its box, which is the documented conservative fallback.
 ///
 /// Callers must pass subtree roots only: an ancestor and its descendant cannot
 /// both be aligned independently because moving the parent changes the child's
-/// world frame after the plan was computed.
+/// world frame after the plan was computed. A reference that is not one of the
+/// supplied roots yields an empty plan so callers can reject it honestly.
 /// </summary>
 public static class SelectionAlignment
 {
@@ -45,34 +49,37 @@ public static class SelectionAlignment
         IEnumerable<SceneNode> nodes,
         SelectionAlignAxis axis,
         SelectionAlignMode mode,
-        IMeshBoundsProvider? meshBounds = null)
+        IMeshBoundsProvider? meshBounds = null,
+        SceneNode? reference = null)
     {
         ArgumentNullException.ThrowIfNull(nodes);
         var list = nodes.ToArray();
         if (list.Length == 0)
             return Array.Empty<SelectionAlignTarget>();
 
+        var referenceIndex = reference is null
+            ? -1
+            : IndexOf(list, reference);
+        if (reference is not null && referenceIndex < 0)
+            return Array.Empty<SelectionAlignTarget>();
+
         var axisIndex = (int)axis;
         var boxes = SelectionAlignmentBounds.Compute(list, meshBounds);
 
-        var target = mode switch
-        {
-            SelectionAlignMode.Min => boxes.SelectionMin(axisIndex),
-            SelectionAlignMode.Max => boxes.SelectionMax(axisIndex),
-            _ => (boxes.SelectionMin(axisIndex) + boxes.SelectionMax(axisIndex))
-                * 0.5f,
-        };
+        var target = referenceIndex >= 0
+            ? Edge(boxes, referenceIndex, axisIndex, mode)
+            : mode switch
+            {
+                SelectionAlignMode.Min => boxes.SelectionMin(axisIndex),
+                SelectionAlignMode.Max => boxes.SelectionMax(axisIndex),
+                _ => (boxes.SelectionMin(axisIndex) + boxes.SelectionMax(axisIndex))
+                    * 0.5f,
+            };
 
         var result = new SelectionAlignTarget[list.Length];
         for (var index = 0; index < list.Length; index++)
         {
-            var edge = mode switch
-            {
-                SelectionAlignMode.Min => boxes.Min(index, axisIndex),
-                SelectionAlignMode.Max => boxes.Max(index, axisIndex),
-                _ => (boxes.Min(index, axisIndex) + boxes.Max(index, axisIndex))
-                    * 0.5f,
-            };
+            var edge = Edge(boxes, index, axisIndex, mode);
             var deltaValue = target - edge;
             var delta = axisIndex switch
             {
@@ -86,6 +93,26 @@ public static class SelectionAlignment
 
         return result;
     }
+
+    private static int IndexOf(
+        IReadOnlyList<SceneNode> nodes, SceneNode reference)
+    {
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            if (nodes[index].Id == reference.Id)
+                return index;
+        }
+        return -1;
+    }
+
+    private static float Edge(
+        SelectionAlignmentBounds boxes, int index, int axis,
+        SelectionAlignMode mode) => mode switch
+        {
+            SelectionAlignMode.Min => boxes.Min(index, axis),
+            SelectionAlignMode.Max => boxes.Max(index, axis),
+            _ => (boxes.Min(index, axis) + boxes.Max(index, axis)) * 0.5f,
+        };
 }
 
 /// <summary>

@@ -175,4 +175,13 @@ public static class NovaCommandIds
     public static readonly UiId ViewportDistributeYGaps = new("viewport.distribute.y-gaps");
     public static readonly UiId ViewportDistributeZCenters = new("viewport.distribute.z-centers");
     public static readonly UiId ViewportDistributeZGaps = new("viewport.distribute.z-gaps");
+    public static readonly UiId ViewportAlignActiveXMin = new("viewport.align-active.x-min");
+    public static readonly UiId ViewportAlignActiveXCenter = new("viewport.align-active.x-center");
+    public static readonly UiId ViewportAlignActiveXMax = new("viewport.align-active.x-max");
+    public static readonly UiId ViewportAlignActiveYMin = new("viewport.align-active.y-min");
+    public static readonly UiId ViewportAlignActiveYCenter = new("viewport.align-active.y-center");
+    public static readonly UiId ViewportAlignActiveYMax = new("viewport.align-active.y-max");
+    public static readonly UiId ViewportAlignActiveZMin = new("viewport.align-active.z-min");
+    public static readonly UiId ViewportAlignActiveZCenter = new("viewport.align-active.z-center");
+    public static readonly UiId ViewportAlignActiveZMax = new("viewport.align-active.z-max");
 }
