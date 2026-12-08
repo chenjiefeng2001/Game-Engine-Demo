@@ -49,6 +49,7 @@ class MeshRenderer;
 namespace Rendering {
 class RenderGraph;
 class TransientHeap;
+class IBLBaker;
 }
 
 namespace RHI {
@@ -273,6 +274,14 @@ public:
   }
   bool ProductionSSAOEnabled() const { return m_ProductionSSAOEnabled; }
   float ProductionSSAOStrength() const { return m_ProductionSSAOStrength; }
+
+  // E2.3 image-based lighting. The baker loads a real Radiance .hdr, converts
+  // it to a cubemap, and bakes irradiance/prefilter/BRDF LUT on the production
+  // GL context. If the asset or GPU path is unavailable the renderer keeps the
+  // single-ambient fallback and ProductionIBLActive() stays false.
+  bool ProductionIBLActive() const;
+  bool ProductionIBLEnabled() const { return m_ProductionIBLEnabled; }
+  void SetProductionIBLEnabled(bool enabled);
 
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.
@@ -602,6 +611,9 @@ private:
   ViewMode m_ProductionViewMode = ViewMode::Normal;
   bool m_ProductionSSAOEnabled = false;
   float m_ProductionSSAOStrength = 1.0f;
+  bool m_ProductionIBLEnabled = true;
+  std::shared_ptr<Rendering::IBLBaker> m_ProductionIBLBaker;
+  bool m_ProductionIBLBaked = false;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,

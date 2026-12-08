@@ -203,6 +203,15 @@ target_include_directories(test_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../br
 add_test(NAME test_bridge COMMAND test_bridge)
 set_tests_properties(test_bridge PROPERTIES TIMEOUT 300)
 
+# ── E2.3: native IBL bake evidence (real HDR + GL convolutions) ──
+add_executable(test_ibl
+    test_ibl/test_ibl.cpp
+)
+target_link_libraries(test_ibl PRIVATE EngineCore GTest::gtest_main)
+add_test(NAME test_ibl COMMAND test_ibl)
+set_tests_properties(test_ibl PROPERTIES TIMEOUT 300
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # ── HRC-3 D3：pick request/result transport contract（ABI v1.3）──
 # 刻意**独立成 target**，不并入 test_bridge：
 #   1) 这些用例会反复增删，放进 test_editor_capi.cpp（2000+ 行 P1/P2 综合证据）

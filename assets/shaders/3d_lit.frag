@@ -24,6 +24,12 @@ uniform vec3 u_LightColor[MAX_LIGHTS];uniform float u_LightIntensity[MAX_LIGHTS]
 uniform sampler2D u_ShadowMap;uniform mat4 u_LightSpaceMatrix;
 uniform float u_ShadowBias=0.005;uniform bool u_ShadowEnabled=false;
 uniform sampler2D u_SSAOMap;uniform bool u_SSAOEnabled=false;uniform float u_SSAOStrength=1;
+// E2.3 image-based lighting. When u_HasIBL is false the shader keeps the
+// original single ambient term (diffuse only, muted for metals) so a missing
+// environment never pretends to reflect.
+uniform samplerCube u_IrradianceMap;uniform samplerCube u_PrefilterMap;
+uniform sampler2D u_BRDFLUT;uniform bool u_HasIBL=false;
+uniform float u_IBLIntensity=1.0;
 
 const float PI=3.14159265358979323846;
 
@@ -68,6 +74,9 @@ float GeometrySmith(float NdotV,float NdotL,float roughness){
 vec3 FresnelSchlick(float cosTheta,vec3 F0){
     return F0+(1.0-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
 }
+vec3 FresnelSchlickRoughness(float cosTheta,vec3 F0,float roughness){
+    return F0+(max(vec3(1.0-roughness),F0)-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
+}
 vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,
                vec3 F0,float roughness,float metallic){
     vec3 L=normalize(lP-P);
@@ -102,9 +111,27 @@ void main(){
     // their reflectance from the albedo, as the metallic workflow requires.
     vec3 dielectricF0=vec3(0.04*clamp(u_SpecularStrength*2.0,0.0,1.0));
     vec3 F0=mix(dielectricF0,base.rgb,metallic);
-    // Ambient is still a single authored term until IBL lands; it contributes
-    // diffuse irradiance only, so it is muted for metals to stay energy-honest.
-    vec3 result=u_AmbientColor*base.rgb*ao*(1.0-metallic);
+    // Ambient: real split-sum IBL when baked textures are bound, otherwise the
+    // original single authored term. The fallback contributes diffuse
+    // irradiance only and is muted for metals to stay energy-honest.
+    vec3 ambient;
+    if(u_HasIBL){
+        float NdotV=max(dot(N,V),1e-4);
+        vec3 F=FresnelSchlickRoughness(NdotV,F0,roughness);
+        vec3 kS=F;
+        vec3 kD=(vec3(1.0)-F)*(1.0-metallic);
+        vec3 irradiance=texture(u_IrradianceMap,N).rgb*u_IBLIntensity;
+        vec3 diffuse=irradiance*base.rgb;
+        vec3 R=reflect(-V,N);
+        float maxLod=float(max(textureQueryLevels(u_PrefilterMap)-1,1));
+        vec3 prefiltered=textureLod(u_PrefilterMap,R,roughness*maxLod).rgb*u_IBLIntensity;
+        vec2 brdf=texture(u_BRDFLUT,vec2(NdotV,roughness)).rg;
+        vec3 specularIBL=prefiltered*(F*brdf.x+brdf.y);
+        ambient=(kD*diffuse+specularIBL)*ao;
+    }else{
+        ambient=u_AmbientColor*base.rgb*ao*(1.0-metallic);
+    }
+    vec3 result=ambient;
     vec3 direct=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
         direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);}

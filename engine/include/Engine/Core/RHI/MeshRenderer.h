@@ -9,6 +9,7 @@
 #include "Engine/Core/RHI/IRHIVertexBuffer.h"
 #include "Engine/Core/RHI/IRHIIndexBuffer.h"
 #include "Engine/Rendering/ShadowMapper.h"
+#include "Engine/Rendering/IBLBaker.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
 #include <memory>
 #include <vector>
@@ -165,6 +166,17 @@ namespace AssetImport { struct MeshMaterialBinding; }
         bool IsSSAOEnabled() const { return m_SSAOEnabled; }
         void SetSSAOStrength(float strength) { m_SSAOStrength = strength; }
 
+        // ── Image-based lighting (E2.3) ──
+        /// Baked irradiance/prefilter/BRDF textures from IBLBaker. Passing
+        /// nullptr (or a non-valid IBLData) keeps the honest single-ambient
+        /// fallback instead of faking an environment.
+        void SetIBL(const Rendering::IBLData* ibl) {
+            m_IBL = (ibl && ibl->IsValid()) ? ibl : nullptr;
+        }
+        bool HasIBL() const { return m_IBL != nullptr && m_IBL->IsValid(); }
+        void SetIBLIntensity(float intensity) { m_IBLIntensity = intensity; }
+        float GetIBLIntensity() const { return m_IBLIntensity; }
+
         // ── 焦散 ──
         void SetCausticsEnabled(bool enable) { m_CausticsEnabled = enable; }
         bool IsCausticsEnabled() const { return m_CausticsEnabled; }
@@ -275,6 +287,10 @@ namespace AssetImport { struct MeshMaterialBinding; }
         float m_SSAOStrength = 1.0f;
         std::shared_ptr<class Shader> m_SSAOShader;
         uint32 m_SSAOFBO = 0, m_SSAOTex = 0;
+
+        // ── Image-based lighting (E2.3) ──
+        const Rendering::IBLData* m_IBL = nullptr;
+        float m_IBLIntensity = 1.0f;
 
         // ── 焦散 ──
         bool m_CausticsEnabled = false;
