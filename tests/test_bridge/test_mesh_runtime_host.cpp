@@ -1005,6 +1005,76 @@ TEST(EngineHostMeshRuntimeTest, Production3DQuadLayoutUsesPerPaneCameras) {
     ASSERT_EQ(EngineHost_SetViewportSplit(host, 0.5f, 0.5f), 0);
     EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.3f, h * 0.1f), 1);
 
+    // v1.40: two-pane layouts reuse the same layout exports. Columns uses
+    // camera slots 1..2 and the vertical ratio; rows uses the horizontal
+    // ratio. active_slot is rejected outside 1..2 instead of clamped.
+    EXPECT_EQ(EngineHost_SetViewportLayout(
+                  host, ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS, 3), -1);
+    EXPECT_EQ(EngineHost_SetViewportLayout(
+                  host, ENGINE_HOST_VIEWPORT_LAYOUT_ROWS, 0), -1);
+    ASSERT_EQ(EngineHost_SetViewportLayout(
+                  host, ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS, 1), 0);
+    ASSERT_EQ(EngineHost_GetViewportLayout(host, &layout, &active), 0);
+    EXPECT_EQ(layout, ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS);
+    EXPECT_EQ(active, 1);
+    const int32_t halfX = std::max(
+        1, std::min(width - 1,
+                    static_cast<int32_t>(std::floor(width * 0.5f))));
+    impl->ViewportPaneRectForTest(1, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, 0);
+    EXPECT_EQ(ry, 0);
+    EXPECT_EQ(rw, halfX);
+    EXPECT_EQ(rh, height);
+    impl->ViewportPaneRectForTest(2, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, halfX);
+    EXPECT_EQ(ry, 0);
+    EXPECT_EQ(rw, width - halfX);
+    EXPECT_EQ(rh, height);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.2f, h * 0.1f), 1);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.7f, h * 0.1f), 2);
+
+    // Pane 2 must render through its own slot-2 camera, not the live frame
+    // stretched across both columns. Slot 2 was seeded with the visible
+    // framing above, so both panes carry Object-IDs.
+    float columnPickXy[2] = {w * 0.75f, h * 0.5f};
+    ASSERT_GT(EngineHost_Dispatch(host, ENGINE_HOST_OP_PICK, 0, 0, nullptr,
+                                  nullptr, nullptr, columnPickXy, &result), 0);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    RuntimeResult columnFetch{};
+    ASSERT_GE(EngineHost_Fetch(host, ENGINE_HOST_OP_PICK, 0, nullptr, nullptr,
+                               nullptr, pickPacket.data(),
+                               static_cast<int32_t>(pickPacket.size()),
+                               &columnFetch), 0);
+    ids.clear();
+    ASSERT_GT(impl->ReadPresentationPickIdsForTest(ids), 0);
+    EXPECT_TRUE(paneHasObjectId(1))
+        << "columns left pane must render the live camera";
+    EXPECT_TRUE(paneHasObjectId(2))
+        << "columns right pane must render the slot-2 camera";
+
+    ASSERT_EQ(EngineHost_SetViewportLayout(
+                  host, ENGINE_HOST_VIEWPORT_LAYOUT_ROWS, 2), 0);
+    ASSERT_EQ(EngineHost_GetViewportLayout(host, &layout, &active), 0);
+    EXPECT_EQ(layout, ENGINE_HOST_VIEWPORT_LAYOUT_ROWS);
+    EXPECT_EQ(active, 2);
+    const int32_t halfY = std::max(
+        1, std::min(height - 1,
+                    static_cast<int32_t>(std::floor(height * 0.5f))));
+    impl->ViewportPaneRectForTest(1, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, 0);
+    EXPECT_EQ(ry, 0);
+    EXPECT_EQ(rw, width);
+    EXPECT_EQ(rh, halfY);
+    impl->ViewportPaneRectForTest(2, &rx, &ry, &rw, &rh);
+    EXPECT_EQ(rx, 0);
+    EXPECT_EQ(ry, halfY);
+    EXPECT_EQ(rw, width);
+    EXPECT_EQ(rh, height - halfY);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.5f, h * 0.2f), 1);
+    EXPECT_EQ(impl->ViewportPaneAtPointForTest(w * 0.5f, h * 0.8f), 2);
+    ASSERT_EQ(EngineHost_SetViewportLayout(
+                  host, ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE, 1), 0);
+
     EngineHost_Destroy(host);
 
     if (!std::getenv("VP3_KEEP_FIXTURE")) {

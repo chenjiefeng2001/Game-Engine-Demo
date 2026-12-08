@@ -403,7 +403,10 @@ private:
         uint64_t cachedSceneGeneration = 0;
         uint32_t cachedCameraRevision = 0;
         uint32_t cachedActiveSlot = 0;
-        bool cachedQuadLayout = false;
+        /// v1.40: cache key is the concrete layout id (single/quad/columns/
+        /// rows), not a single/quad bool, so switching between two-pane and
+        /// quad geometry invalidates the reused Object-ID attachment.
+        int32_t cachedLayout = -1;
         bool cacheValid = false;
         uint64_t readbackCount = 0;
         // Number of frames whose Object-ID attachment was re-rendered. A

@@ -138,12 +138,27 @@ public interface IViewportFrameSource
     /// <summary>v1.34: selects single/quad layout and the active pane.</summary>
     bool TrySetViewportLayout(bool quad, int activeSlot) => false;
 
+    /// <summary>
+    /// v1.40: concrete layout id (0 single, 1 quad, 2 columns, 3 rows).
+    /// Backends that only know the bool export keep the v1.34 behavior.
+    /// </summary>
+    bool TrySetViewportLayoutMode(int layout, int activeSlot)
+        => layout is 0 or 1 && TrySetViewportLayout(layout == 1, activeSlot);
+
     /// <summary>v1.34: reads the effective layout and active pane.</summary>
     bool TryGetViewportLayout(out bool quad, out int activeSlot)
     {
         quad = false;
         activeSlot = 1;
         return false;
+    }
+
+    /// <summary>v1.40: reads the concrete layout id and active pane.</summary>
+    bool TryGetViewportLayoutMode(out int layout, out int activeSlot)
+    {
+        var ok = TryGetViewportLayout(out var quad, out activeSlot);
+        layout = ok && quad ? 1 : 0;
+        return ok;
     }
 
     /// <summary>v1.35: asymmetric quad split as width/height fractions.</summary>

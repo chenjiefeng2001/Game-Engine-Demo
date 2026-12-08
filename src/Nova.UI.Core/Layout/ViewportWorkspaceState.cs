@@ -114,24 +114,35 @@ public sealed record ViewportWorkspaceState
     public float? ScaleSnapStep { get; init; }
 
     /// <summary>
+    /// v1.40: concrete presentation layout id (0 single, 1 quad, 2 columns,
+    /// 3 rows). Null falls back to <see cref="QuadView"/> for layouts written
+    /// before v1.40.
+    /// </summary>
+    public int? LayoutMode { get; init; }
+
+    /// <summary>
     /// Quad-view presentation. Null keeps the single full-frame layout. A host
     /// without quad-layout capability ignores the stored value at restore time.
+    /// v1.40 keeps this for backward compatibility; <see cref="LayoutMode"/>
+    /// wins when both are present.
     /// </summary>
     public bool? QuadView { get; init; }
 
     /// <summary>
-    /// Active quad pane (1..4). Null keeps the top-left pane; the value only
-    /// matters while <see cref="QuadView"/> is on.
+    /// Active pane (1..4 for quad, 1..2 for two-pane layouts). Null keeps the
+    /// first pane.
     /// </summary>
     public int? ActiveViewportSlot { get; init; }
 
     /// <summary>
-    /// Vertical quad splitter fraction in 0.1..0.9. Null keeps 0.5.
+    /// Vertical splitter fraction in 0.1..0.9. Null keeps 0.5. It drives the
+    /// quad column split and the columns layout.
     /// </summary>
     public float? QuadSplitX { get; init; }
 
     /// <summary>
-    /// Horizontal quad splitter fraction in 0.1..0.9. Null keeps 0.5.
+    /// Horizontal splitter fraction in 0.1..0.9. Null keeps 0.5. It drives the
+    /// quad row split and the rows layout.
     /// </summary>
     public float? QuadSplitY { get; init; }
 

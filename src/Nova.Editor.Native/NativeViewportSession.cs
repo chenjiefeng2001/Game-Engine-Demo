@@ -1632,30 +1632,47 @@ public sealed class NativeViewportSession : IDisposable
     /// Presentation state only; it never edits the scene document.
     /// </summary>
     public bool TrySetViewportLayout(bool quad, int activeSlot)
+        => TrySetViewportLayoutMode(
+            quad ? EditorBridgeApi.ViewportLayoutQuad
+                 : EditorBridgeApi.ViewportLayoutSingle, activeSlot);
+
+    /// <summary>
+    /// v1.40: selects the concrete layout id (0 single, 1 quad, 2 columns,
+    /// 3 rows). Two-pane layouts only accept camera slots 1..2. Presentation
+    /// state only; it never edits the scene document.
+    /// </summary>
+    public bool TrySetViewportLayoutMode(int layout, int activeSlot)
     {
         if (!IsOpen || _disposed ||
-            activeSlot < 1 || activeSlot > EditorBridgeApi.ViewportSlotCount)
+            layout < EditorBridgeApi.ViewportLayoutSingle ||
+            layout > EditorBridgeApi.ViewportLayoutRows)
+            return false;
+        var slotLimit = layout is EditorBridgeApi.ViewportLayoutColumns
+            or EditorBridgeApi.ViewportLayoutRows
+            ? 2 : EditorBridgeApi.ViewportSlotCount;
+        if (activeSlot < 1 || activeSlot > slotLimit)
             return false;
         return EditorBridgeApi.EngineHost_SetViewportLayout(
-            _host,
-            quad ? EditorBridgeApi.ViewportLayoutQuad
-                 : EditorBridgeApi.ViewportLayoutSingle,
-            activeSlot) == 0;
+            _host, layout, activeSlot) == 0;
     }
 
     /// <summary>v1.34: reads the effective layout and active pane.</summary>
     public bool TryGetViewportLayout(out bool quad, out int activeSlot)
     {
-        quad = false;
+        var ok = TryGetViewportLayoutMode(out var layout, out activeSlot);
+        quad = ok && layout == EditorBridgeApi.ViewportLayoutQuad;
+        return ok;
+    }
+
+    /// <summary>v1.40: reads the effective layout id and active pane.</summary>
+    public bool TryGetViewportLayoutMode(out int layout, out int activeSlot)
+    {
+        layout = EditorBridgeApi.ViewportLayoutSingle;
         activeSlot = 1;
         if (!IsOpen || _disposed)
             return false;
-        if (EditorBridgeApi.EngineHost_GetViewportLayout(
-                _host, out var layout, out var slot) != 0)
-            return false;
-        quad = layout == EditorBridgeApi.ViewportLayoutQuad;
-        activeSlot = slot;
-        return true;
+        return EditorBridgeApi.EngineHost_GetViewportLayout(
+            _host, out layout, out activeSlot) == 0;
     }
 
     /// <summary>

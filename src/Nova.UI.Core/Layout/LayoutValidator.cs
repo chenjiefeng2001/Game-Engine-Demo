@@ -280,11 +280,31 @@ public static class LayoutValidator
                 ? null
                 : normalizedScale;
         }
-        var quadView = candidate.QuadView == true ? true : (bool?)null;
+        int? layoutMode = null;
+        if (candidate.LayoutMode is { } layoutCandidate)
+        {
+            var normalizedMode = Math.Clamp(layoutCandidate,
+                ViewportPaneLayout.LayoutSingle,
+                ViewportPaneLayout.LayoutRows);
+            layoutMode = normalizedMode == ViewportPaneLayout.LayoutSingle
+                ? null
+                : normalizedMode;
+        }
+        else if (candidate.QuadView == true)
+        {
+            // Pre-v1.40 layouts only stored the quad bool.
+            layoutMode = ViewportPaneLayout.LayoutQuad;
+        }
+        var quadView = layoutMode == ViewportPaneLayout.LayoutQuad
+            ? true
+            : (bool?)null;
         int? activeViewportSlot = null;
         if (candidate.ActiveViewportSlot is { } slot)
         {
-            var normalizedSlot = Math.Clamp(slot, 1, ViewportSlotCount);
+            var maxSlot = layoutMode is ViewportPaneLayout.LayoutColumns
+                or ViewportPaneLayout.LayoutRows
+                ? 2 : ViewportSlotCount;
+            var normalizedSlot = Math.Clamp(slot, 1, maxSlot);
             activeViewportSlot = normalizedSlot == 1 ? null : normalizedSlot;
         }
         float? quadSplitX = null;
@@ -332,6 +352,7 @@ public static class LayoutValidator
             && snapStep is null
             && rotationSnapDegrees is null
             && scaleSnapStep is null
+            && layoutMode is null
             && quadView is null
             && activeViewportSlot is null
             && quadSplitX is null
@@ -366,6 +387,7 @@ public static class LayoutValidator
             SnapStep = snapStep,
             RotationSnapDegrees = rotationSnapDegrees,
             ScaleSnapStep = scaleSnapStep,
+            LayoutMode = layoutMode,
             QuadView = quadView,
             ActiveViewportSlot = activeViewportSlot,
             QuadSplitX = quadSplitX,

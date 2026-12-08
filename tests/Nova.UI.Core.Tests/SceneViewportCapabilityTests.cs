@@ -71,14 +71,21 @@ public sealed class SceneViewportCapabilityTests
     [TestMethod]
     public void Quad_layout_and_split_are_gated_by_abi_version()
     {
-        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 39, 93);
-        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLineWidth,
+        var current = SceneViewportCapabilities.FromAbi((1 << 16) | 40, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostTwoPane,
             current);
         Assert.IsTrue(current.SupportsViewportLayout);
         Assert.IsTrue(current.SupportsViewportSplit);
         Assert.IsTrue(current.SupportsOverlayStyle);
         Assert.IsTrue(current.SupportsMeshAttributeOverlays);
         Assert.IsTrue(current.SupportsOverlayLineWidth);
+        Assert.IsTrue(current.SupportsTwoPaneLayout);
+
+        // v1.39 has the line width but not the two-pane layout ids.
+        var lineWidth = SceneViewportCapabilities.FromAbi((1 << 16) | 39, 93);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostQuadLineWidth,
+            lineWidth);
+        Assert.IsFalse(lineWidth.SupportsTwoPaneLayout);
 
         // v1.38 has the mesh-overlay bits but not the extended line-width float.
         var mesh = SceneViewportCapabilities.FromAbi((1 << 16) | 38, 93);
@@ -86,6 +93,7 @@ public sealed class SceneViewportCapabilityTests
             mesh);
         Assert.IsTrue(mesh.SupportsMeshAttributeOverlays);
         Assert.IsFalse(mesh.SupportsOverlayLineWidth);
+        Assert.IsFalse(mesh.SupportsTwoPaneLayout);
 
         // v1.37 has the style payload but not the tangent/UV-seam mask bits.
         var styled = SceneViewportCapabilities.FromAbi((1 << 16) | 37, 93);

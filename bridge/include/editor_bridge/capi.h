@@ -602,7 +602,13 @@ typedef int32_t EngineHostStage;
 /// aliased line-width range. A v1.37/v1.38 caller keeps passing arg1=0 and a
 /// five-element array, so the host never reads past the array it was handed.
 /// Op count stays 93.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 39)
+/// v1.39 -> v1.40: additive two-pane layout values on the existing
+/// EngineHost_Set/GetViewportLayout exports (no new struct/op). Layout 2 is a
+/// left/right split, layout 3 a top/bottom split; each uses camera slots 1 and
+/// 2 with the same rounded split ratios. A v1.39 host rejects those values, so
+/// the managed UI only offers them after the ABI gate.
+/// Op count stays 93.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 40)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -955,8 +961,14 @@ enum {
 /// = 2x2 quad view. Pane 1 is top-left, 2 top-right, 3 bottom-left, 4
 /// bottom-right. `active_slot` (1..4) selects the pane that receives live
 /// camera navigation input; when layout is 0 it selects the rendered camera.
+/// v1.40 adds layout 2 (two columns: pane 1 left, pane 2 right) and layout 3
+/// (two rows: pane 1 top, pane 2 bottom). Those layouts use camera slots 1..2,
+/// so active_slot must stay in 1..2; the vertical split ratio drives layout 2
+/// and the horizontal ratio drives layout 3.
 #define ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE 0
 #define ENGINE_HOST_VIEWPORT_LAYOUT_QUAD 1
+#define ENGINE_HOST_VIEWPORT_LAYOUT_COLUMNS 2
+#define ENGINE_HOST_VIEWPORT_LAYOUT_ROWS 3
 #define ENGINE_HOST_REGION_PICK_HEADER_BYTES 64
 #define ENGINE_HOST_REGION_PICK_ENTITY_BYTES 8
 #define ENGINE_HOST_REGION_PICK_MAX_ENTITIES 4096
@@ -1362,10 +1374,11 @@ EDITOR_BRIDGE_API int32_t EngineHost_SetViewportCameraState(
 EDITOR_BRIDGE_API int32_t EngineHost_GetViewportCameraState(
     EngineHostHandle h, uint32_t viewport_id, EditorCameraState* out);
 /// v1.34 additive: viewport layout + active pane. `layout` must be
-/// ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE or _QUAD; `active_slot` must be 1..4.
-/// Out-of-range values are rejected (-1) instead of clamped. The layout is
-/// presentation state only: it changes how the next frame renders, never the
-/// scene document. Get writes both outputs and returns 0.
+/// ENGINE_HOST_VIEWPORT_LAYOUT_SINGLE, _QUAD, or (v1.40) _COLUMNS/_ROWS.
+/// `active_slot` must be 1..4 for quad and single, 1..2 for the two-pane
+/// layouts. Out-of-range values are rejected (-1) instead of clamped. The
+/// layout is presentation state only: it changes how the next frame renders,
+/// never the scene document. Get writes both outputs and returns 0.
 EDITOR_BRIDGE_API int32_t EngineHost_SetViewportLayout(
     EngineHostHandle h, int32_t layout, int32_t active_slot);
 EDITOR_BRIDGE_API int32_t EngineHost_GetViewportLayout(

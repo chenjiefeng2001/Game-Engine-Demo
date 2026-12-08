@@ -1162,6 +1162,7 @@ public sealed class EditorWorkspace
             && left.SnapStep == right.SnapStep
             && left.RotationSnapDegrees == right.RotationSnapDegrees
             && left.ScaleSnapStep == right.ScaleSnapStep
+            && left.LayoutMode == right.LayoutMode
             && left.QuadView == right.QuadView
             && left.ActiveViewportSlot == right.ActiveViewportSlot
             && left.QuadSplitX == right.QuadSplitX

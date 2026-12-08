@@ -13,6 +13,18 @@ public static class ViewportPaneLayout
     public const double MinSplit = 0.1d;
     public const double MaxSplit = 0.9d;
 
+    /// <summary>v1.40 layout ids, matching EngineHost_SetViewportLayout.</summary>
+    public const int LayoutSingle = 0;
+    public const int LayoutQuad = 1;
+    public const int LayoutColumns = 2;
+    public const int LayoutRows = 3;
+
+    /// <summary>Number of panes a layout composes (1, 2 or 4).</summary>
+    public static int SlotCountForLayout(int layout)
+        => layout is LayoutColumns or LayoutRows ? 2
+         : layout == LayoutQuad ? SlotCount
+         : 1;
+
     /// <summary>
     /// Mirror of the native rounded split: at least one pixel on each side,
     /// otherwise the ratio scaled to the extent.
@@ -48,6 +60,25 @@ public static class ViewportPaneLayout
         var bottom = y >= splitPixelY;
         // Slots are 1 TL, 2 TR, 3 BL, 4 BR: the column adds 1, the row adds 2.
         return (bottom ? 2 : 0) + (right ? 1 : 0) + 1;
+    }
+
+    /// <summary>
+    /// v1.40: pane under a top-left-origin point for a concrete layout id.
+    /// Columns only consumes <paramref name="splitX"/> and rows only
+    /// <paramref name="splitY"/>, mirroring <c>EngineHost::PaneAtPoint</c>.
+    /// </summary>
+    public static int PaneAtPoint(double x, double y, double width, double height,
+        int layout, double splitX, double splitY)
+    {
+        if (width <= 0d || height <= 0d)
+            return 1;
+        if (layout == LayoutColumns)
+            return x >= SplitPixel(width, splitX) ? 2 : 1;
+        if (layout == LayoutRows)
+            return y >= SplitPixel(height, splitY) ? 2 : 1;
+        if (layout == LayoutQuad)
+            return PaneAtPoint(x, y, width, height, splitX, splitY);
+        return 1;
     }
 
     /// <summary>
@@ -126,6 +157,34 @@ public static class ViewportPaneLayout
     }
 
     /// <summary>
+    /// v1.40: DIP hit test for a concrete layout id. Mirrors the native pixel
+    /// split so two-pane activation uses the same boundary the host rendered.
+    /// </summary>
+    public static int PaneAtPointDip(double x, double y,
+        double width, double height, double dpiScale, int layout,
+        double splitX, double splitY)
+    {
+        if (layout == LayoutColumns || layout == LayoutRows || layout == LayoutQuad)
+        {
+            var scale = ValidScale(dpiScale);
+            var pixelWidth = PhysicalExtent(width, scale);
+            var pixelHeight = PhysicalExtent(height, scale);
+            if (pixelWidth <= 0 || pixelHeight <= 0)
+                return 1;
+            if (layout == LayoutColumns)
+                return x * scale >= SplitPixel(pixelWidth, splitX) ? 2 : 1;
+            if (layout == LayoutRows)
+                return y * scale >= SplitPixel(pixelHeight, splitY) ? 2 : 1;
+            var splitPixelX = SplitPixel(pixelWidth, splitX);
+            var splitPixelY = SplitPixel(pixelHeight, splitY);
+            var right = x * scale >= splitPixelX;
+            var bottom = y * scale >= splitPixelY;
+            return (bottom ? 2 : 0) + (right ? 1 : 0) + 1;
+        }
+        return 1;
+    }
+
+    /// <summary>
     /// DIP rect of one slot computed from the native physical split and mapped
     /// back to DIPs. Overlay/gizmo projection uses it so the active pane covers
     /// exactly the pixels native rendered, with no sub-pixel gap or overlap.
@@ -183,5 +242,77 @@ public static class ViewportPaneLayout
         y = bottom ? splitPixelY : 0d;
         paneWidth = right ? clampedWidth - splitPixelX : splitPixelX;
         paneHeight = bottom ? clampedHeight - splitPixelY : splitPixelY;
+    }
+
+    /// <summary>
+    /// v1.40: rectangle of one slot for a concrete layout id. Columns consumes
+    /// only <paramref name="splitX"/>, rows only <paramref name="splitY"/>;
+    /// single fills the frame. Mirrors <c>EngineHost::PaneRect</c> so the drawn
+    /// separators, hit testing and gizmo projection stay aligned.
+    /// </summary>
+    public static void PaneRect(int slot, double width, double height,
+        int layout, double splitX, double splitY,
+        out double x, out double y, out double paneWidth, out double paneHeight)
+    {
+        var clampedWidth = Math.Max(0d, width);
+        var clampedHeight = Math.Max(0d, height);
+        if (layout == LayoutColumns)
+        {
+            var splitPixel = SplitPixel(clampedWidth, splitX);
+            var right = Math.Clamp(slot, 1, 2) == 2;
+            x = right ? splitPixel : 0d;
+            y = 0d;
+            paneWidth = right ? clampedWidth - splitPixel : splitPixel;
+            paneHeight = clampedHeight;
+            return;
+        }
+        if (layout == LayoutRows)
+        {
+            var splitPixel = SplitPixel(clampedHeight, splitY);
+            var bottom = Math.Clamp(slot, 1, 2) == 2;
+            x = 0d;
+            y = bottom ? splitPixel : 0d;
+            paneWidth = clampedWidth;
+            paneHeight = bottom ? clampedHeight - splitPixel : splitPixel;
+            return;
+        }
+        if (layout == LayoutQuad)
+        {
+            PaneRect(slot, clampedWidth, clampedHeight, splitX, splitY,
+                out x, out y, out paneWidth, out paneHeight);
+            return;
+        }
+        x = 0d;
+        y = 0d;
+        paneWidth = clampedWidth;
+        paneHeight = clampedHeight;
+    }
+
+    /// <summary>
+    /// v1.40: DIP rect for a concrete layout id, resolved through the native
+    /// physical split like <see cref="PaneRectDip(int,double,double,double,double,double,out double,out double,out double,out double)"/>.
+    /// </summary>
+    public static void PaneRectDip(int slot, double width, double height,
+        double dpiScale, int layout, double splitX, double splitY,
+        out double x, out double y, out double paneWidth, out double paneHeight)
+    {
+        var scale = ValidScale(dpiScale);
+        var pixelWidth = PhysicalExtent(width, scale);
+        var pixelHeight = PhysicalExtent(height, scale);
+        if (pixelWidth <= 0 || pixelHeight <= 0)
+        {
+            x = 0d;
+            y = 0d;
+            paneWidth = 0d;
+            paneHeight = 0d;
+            return;
+        }
+        PaneRect(slot, pixelWidth, pixelHeight, layout, splitX, splitY,
+            out var pixelX, out var pixelY,
+            out var pixelPaneWidth, out var pixelPaneHeight);
+        x = pixelX / scale;
+        y = pixelY / scale;
+        paneWidth = pixelPaneWidth / scale;
+        paneHeight = pixelPaneHeight / scale;
     }
 }

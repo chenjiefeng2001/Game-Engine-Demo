@@ -54,6 +54,11 @@ public interface ISceneViewportCapabilities
     bool SupportsMeshAttributeOverlays { get; }
     /// <summary>v1.39: op-77 extended payload with an overlay line width.</summary>
     bool SupportsOverlayLineWidth { get; }
+    /// <summary>
+    /// v1.40: EngineHost_SetViewportLayout accepts the two-pane columns/rows
+    /// ids in addition to single/quad. Older hosts reject those values.
+    /// </summary>
+    bool SupportsTwoPaneLayout { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -80,7 +85,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsViewportSplit = false,
     bool SupportsOverlayStyle = false,
     bool SupportsMeshAttributeOverlays = false,
-    bool SupportsOverlayLineWidth = false) : ISceneViewportCapabilities
+    bool SupportsOverlayLineWidth = false,
+    bool SupportsTwoPaneLayout = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -204,12 +210,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostQuadMeshOverlays with { SupportsOverlayLineWidth = true };
 
     /// <summary>
+    /// v1.40 profile: the line-width surface plus two-pane columns/rows layout.
+    /// Kept separate so a v1.39 host keeps those layout choices disabled
+    /// instead of sending ids its SetViewportLayout export rejects.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostTwoPane { get; } =
+        EngineHostQuadLineWidth with { SupportsTwoPaneLayout = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 39) && opCount >= 93
+        => abiVersion >= ((1 << 16) | 40) && opCount >= 93
+               ? EngineHostTwoPane
+         : abiVersion >= ((1 << 16) | 39) && opCount >= 93
                ? EngineHostQuadLineWidth
          : abiVersion >= ((1 << 16) | 38) && opCount >= 93
                ? EngineHostQuadMeshOverlays

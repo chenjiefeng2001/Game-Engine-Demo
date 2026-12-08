@@ -24,6 +24,8 @@ public sealed class ViewportEnumLabelConverter : IValueConverter
                 SceneViewportViewModel.PivotModeDisplayName(pivot),
             SceneViewportMeasureMode measure =>
                 SceneViewportViewModel.MeasureModeDisplayName(measure),
+            int layout when parameter is string key && key == "layout" =>
+                SceneViewportViewModel.ViewportLayoutDisplayName(layout),
             _ => null,
         };
 

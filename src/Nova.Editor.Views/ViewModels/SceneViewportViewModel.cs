@@ -52,7 +52,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private HashSet<UiId>? _visibilitySet;
     private long _visibilitySetVersion = -1;
     private SceneProjectionBridge? _appliedProjection;
-    private bool _quadView;
+    private int _layoutMode;
     private int _activeViewportSlot = 1;
     private bool _quadViewSeeded;
     private double _quadSplitX = 0.5d;
@@ -1665,28 +1665,120 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public bool SupportsViewportLayout => Capabilities.SupportsViewportLayout;
 
-    /// <summary>v1.34: single/quad presentation layout.</summary>
-    public bool QuadView
+    /// <summary>v1.40: the host accepts columns/rows layout ids.</summary>
+    public bool SupportsTwoPaneLayout => Capabilities.SupportsTwoPaneLayout;
+
+    /// <summary>True when the current layout composes more than one pane.</summary>
+    public bool IsMultiPane => _layoutMode != ViewportPaneLayout.LayoutSingle;
+
+    /// <summary>v1.40: the vertical splitter exists in quad and columns.</summary>
+    public bool ShowsVerticalSplit =>
+        _layoutMode is ViewportPaneLayout.LayoutQuad
+            or ViewportPaneLayout.LayoutColumns;
+
+    /// <summary>v1.40: the horizontal splitter exists in quad and rows.</summary>
+    public bool ShowsHorizontalSplit =>
+        _layoutMode is ViewportPaneLayout.LayoutQuad
+            or ViewportPaneLayout.LayoutRows;
+
+    /// <summary>
+    /// v1.40: concrete presentation layout (0 single, 1 quad, 2 columns,
+    /// 3 rows). Columns/rows stay gated on the host capability; requesting an
+    /// unsupported id falls back to the nearest supported layout instead of
+    /// writing a value the native export rejects.
+    /// </summary>
+    public int ViewportLayoutMode
     {
-        get => _quadView;
+        get => _layoutMode;
         set
         {
-            var enabled = value && SupportsViewportLayout;
-            if (!Set(ref _quadView, enabled))
-                return;
-            if (enabled)
+            var requested = Math.Clamp(value, ViewportPaneLayout.LayoutSingle,
+                ViewportPaneLayout.LayoutRows);
+            if (requested is ViewportPaneLayout.LayoutColumns
+                    or ViewportPaneLayout.LayoutRows
+                && !SupportsTwoPaneLayout)
             {
-                // Passepartout is a single-pane overlay; a quad split does not
-                // have one unambiguous camera frame.
-                ExitCameraView();
-                SeedQuadViewCameras();
+                requested = ViewportPaneLayout.LayoutQuad;
             }
+            if (requested != ViewportPaneLayout.LayoutSingle
+                && !SupportsViewportLayout)
+            {
+                requested = ViewportPaneLayout.LayoutSingle;
+            }
+            if (!Set(ref _layoutMode, requested, nameof(ViewportLayoutMode)))
+                return;
+            var maxSlot = MaxViewportSlot;
+            if (_activeViewportSlot > maxSlot)
+            {
+                _activeViewportSlot = maxSlot;
+                Raise(nameof(ActiveViewportSlot));
+            }
+            if (requested != ViewportPaneLayout.LayoutSingle)
+            {
+                // Passepartout is a single-pane overlay; a composed layout does
+                // not have one unambiguous camera frame.
+                ExitCameraView();
+                SeedLayoutCameras();
+            }
+            Raise(nameof(QuadView));
+            Raise(nameof(IsMultiPane));
+            Raise(nameof(ShowsVerticalSplit));
+            Raise(nameof(ShowsHorizontalSplit));
+            Raise(nameof(ViewportLayoutLabel));
+            Raise(nameof(ActiveViewportSlots));
             PushViewportLayout();
             PushViewportSplit();
             RefreshCameraSnapshot();
             PersistWorkspaceViewportState();
         }
     }
+
+    /// <summary>v1.34: compatibility alias for the quad layout.</summary>
+    public bool QuadView
+    {
+        get => _layoutMode == ViewportPaneLayout.LayoutQuad;
+        set
+        {
+            if (value)
+            {
+                ViewportLayoutMode = ViewportPaneLayout.LayoutQuad;
+            }
+            else if (_layoutMode == ViewportPaneLayout.LayoutQuad)
+            {
+                ViewportLayoutMode = ViewportPaneLayout.LayoutSingle;
+            }
+        }
+    }
+
+    public static string ViewportLayoutDisplayName(int mode)
+        => mode switch
+        {
+            ViewportPaneLayout.LayoutQuad =>
+                NovaStrings.Get("viewport.layout.quad"),
+            ViewportPaneLayout.LayoutColumns =>
+                NovaStrings.Get("viewport.layout.columns"),
+            ViewportPaneLayout.LayoutRows =>
+                NovaStrings.Get("viewport.layout.rows"),
+            _ => NovaStrings.Get("viewport.layout.single"),
+        };
+
+    public string ViewportLayoutLabel =>
+        ViewportLayoutDisplayName(_layoutMode);
+
+    /// <summary>
+    /// Presentation menu entries. Every entry is real for the frozen M2 ABI;
+    /// the v1.40 two-pane ids stay hidden unless the host advertises them.
+    /// </summary>
+    public IReadOnlyList<int> ViewportLayoutModes =>
+        !SupportsViewportLayout ? [ViewportPaneLayout.LayoutSingle]
+        : SupportsTwoPaneLayout
+            ? [
+                ViewportPaneLayout.LayoutSingle,
+                ViewportPaneLayout.LayoutQuad,
+                ViewportPaneLayout.LayoutColumns,
+                ViewportPaneLayout.LayoutRows,
+              ]
+            : [ViewportPaneLayout.LayoutSingle, ViewportPaneLayout.LayoutQuad];
 
     /// <summary>
     /// v1.34: pane that receives camera navigation. 1 is top-left, 2 top-right,
@@ -1697,7 +1789,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         get => _activeViewportSlot;
         set
         {
-            var clamped = Math.Clamp(value, 1, ViewportSlotCount);
+            var clamped = Math.Clamp(value, 1, MaxViewportSlot);
             if (!Set(ref _activeViewportSlot, clamped))
                 return;
             PushViewportLayout();
@@ -1708,7 +1800,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public const int ViewportSlotCount = 4;
 
-    public IReadOnlyList<int> ViewportSlots { get; } = new[] { 1, 2, 3, 4 };
+    private int MaxViewportSlot =>
+        _layoutMode is ViewportPaneLayout.LayoutColumns
+            or ViewportPaneLayout.LayoutRows
+            ? 2
+            : ViewportSlotCount;
+
+    public IReadOnlyList<int> ActiveViewportSlots =>
+        MaxViewportSlot == 2 ? [1, 2] : [1, 2, 3, 4];
 
     /// <summary>v1.35: the native host exposes asymmetric split exports.</summary>
     public bool SupportsViewportSplit => Capabilities.SupportsViewportSplit;
@@ -1758,15 +1857,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             return;
         }
-        source.TrySetViewportLayout(_quadView, _activeViewportSlot);
+        source.TrySetViewportLayoutMode(_layoutMode, _activeViewportSlot);
     }
 
     /// <summary>
-    /// Seeds panes 2..4 with the classic Top/Front/Right standard views the
-    /// first time quad layout is enabled. Only the first activation seeds, so a
+    /// Seeds panes with standard views the first time a composed layout is
+    /// enabled. Quad gets Top/Front/Right on slots 2..4; two-pane layouts copy
+    /// the live framing into slot 2. Only the first activation seeds, so a
     /// user-modified pane survives toggling the layout off and on again.
     /// </summary>
-    private void SeedQuadViewCameras()
+    private void SeedLayoutCameras()
     {
         if (_quadViewSeeded ||
             !SupportsViewportLayout ||
@@ -1777,6 +1877,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (!source.TryGetCameraSnapshot(out var live) || live.FieldOfView <= 0f)
             return;
         _quadViewSeeded = true;
+        if (_layoutMode != ViewportPaneLayout.LayoutQuad)
+        {
+            source.TrySetViewportCameraSnapshot(2, live);
+            return;
+        }
         var ortho = ViewportCameraState.ProjectionOrthographic;
         // Angles match SceneViewportViewModel.SetCameraAxis so the seeded panes
         // read as the same Top / Front / Right standard views as Numpad 7/1/3.
@@ -1835,22 +1940,35 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             // Adopt the host layout when the native side already has one (for
             // example after a panel rebuild) instead of forcing single view.
-            if (source.TryGetViewportLayout(out var quad, out var slot))
+            if (source.TryGetViewportLayoutMode(out var mode, out var slot))
             {
-                if (_quadView != quad)
+                var adopted = mode;
+                if (adopted is ViewportPaneLayout.LayoutColumns
+                        or ViewportPaneLayout.LayoutRows
+                    && !SupportsTwoPaneLayout)
                 {
-                    _quadView = quad;
-                    Raise(nameof(QuadView));
+                    adopted = ViewportPaneLayout.LayoutQuad;
                 }
-                slot = Math.Clamp(slot, 1, ViewportSlotCount);
+                if (_layoutMode != adopted)
+                {
+                    _layoutMode = adopted;
+                    Raise(nameof(ViewportLayoutMode));
+                    Raise(nameof(QuadView));
+                    Raise(nameof(IsMultiPane));
+                    Raise(nameof(ShowsVerticalSplit));
+                    Raise(nameof(ShowsHorizontalSplit));
+                    Raise(nameof(ViewportLayoutLabel));
+                    Raise(nameof(ActiveViewportSlots));
+                }
+                slot = Math.Clamp(slot, 1, MaxViewportSlot);
                 if (_activeViewportSlot != slot)
                 {
                     _activeViewportSlot = slot;
                     Raise(nameof(ActiveViewportSlot));
                 }
             }
-            if (_quadView)
-                SeedQuadViewCameras();
+            if (IsMultiPane)
+                SeedLayoutCameras();
             PushViewportLayout();
             if (SupportsViewportSplit)
             {
@@ -2879,10 +2997,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             RotationSnapDegrees = state?.RotationSnapDegrees ?? 15f;
             ScaleSnapStep = state?.ScaleSnapStep ?? 0.1f;
 
-            // Quad presentation comes last: the split ratios and active pane
-            // must be in place before enabling the layout, and the QuadView
-            // setter itself ignores the request when the host lacks layout
-            // capability.
+            // Composed presentation comes last: the split ratios and active
+            // pane must be in place before enabling the layout, and the layout
+            // setter itself ignores unsupported ids.
             QuadSplitX = state?.QuadSplitX ?? 0.5d;
             QuadSplitY = state?.QuadSplitY ?? 0.5d;
             if (state?.SlotCameras is { Count: > 0 } slotCameras
@@ -2909,7 +3026,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                     _quadViewSeeded = true;
             }
             ActiveViewportSlot = state?.ActiveViewportSlot ?? 1;
-            QuadView = state?.QuadView ?? false;
+            ViewportLayoutMode = state?.LayoutMode
+                ?? (state?.QuadView == true
+                    ? ViewportPaneLayout.LayoutQuad
+                    : ViewportPaneLayout.LayoutSingle);
             RaiseMeasureChanged();
         }
         finally
@@ -2974,6 +3094,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.SnapStep == right.SnapStep
             && left.RotationSnapDegrees == right.RotationSnapDegrees
             && left.ScaleSnapStep == right.ScaleSnapStep
+            && left.LayoutMode == right.LayoutMode
             && left.QuadView == right.QuadView
             && left.ActiveViewportSlot == right.ActiveViewportSlot
             && left.QuadSplitX == right.QuadSplitX
@@ -3064,8 +3185,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var rotationSnap =
             _rotationSnapDegrees == 15f ? (float?)null : _rotationSnapDegrees;
         var scaleSnap = _scaleSnapStep == 0.1f ? (float?)null : _scaleSnapStep;
-        var quadView = _quadView ? true : (bool?)null;
-        var activeSlot = _quadView && _activeViewportSlot != 1
+        var layoutMode = _layoutMode == ViewportPaneLayout.LayoutSingle
+            ? (int?)null
+            : _layoutMode;
+        var quadView = _layoutMode == ViewportPaneLayout.LayoutQuad
+            ? true
+            : (bool?)null;
+        var activeSlot = IsMultiPane && _activeViewportSlot != 1
             ? (int?)_activeViewportSlot
             : null;
         var quadSplitX = _quadSplitX == 0.5d ? (float?)null : (float)_quadSplitX;
@@ -3080,6 +3206,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && navigationHints is null
             && snapEnabled is null && snapMode is null && snapStep is null
             && rotationSnap is null && scaleSnap is null
+            && layoutMode is null
             && quadView is null
             && activeSlot is null && quadSplitX is null
             && quadSplitY is null && slotCameras is null)
@@ -3110,6 +3237,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             SnapStep = snapStep,
             RotationSnapDegrees = rotationSnap,
             ScaleSnapStep = scaleSnap,
+            LayoutMode = layoutMode,
             QuadView = quadView,
             ActiveViewportSlot = activeSlot,
             QuadSplitX = quadSplitX,
@@ -3124,15 +3252,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// </summary>
     private ViewportSlotCamera[]? CaptureSlotCameras()
     {
-        if (!_quadView ||
+        if (!IsMultiPane ||
             !SupportsViewportLayout ||
             _workspace.ViewportFrameSource is not { } source)
         {
             return null;
         }
 
-        var cameras = new List<ViewportSlotCamera>(ViewportSlotCount - 1);
-        for (var slot = 2; slot <= ViewportSlotCount; slot++)
+        var maxSlot = MaxViewportSlot;
+        var cameras = new List<ViewportSlotCamera>(maxSlot - 1);
+        for (var slot = 2; slot <= maxSlot; slot++)
         {
             if (source.TryGetViewportCameraSnapshot(slot, out var snapshot))
                 cameras.Add(new ViewportSlotCamera(slot, snapshot));
