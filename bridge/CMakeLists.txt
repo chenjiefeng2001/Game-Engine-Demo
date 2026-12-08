@@ -11,6 +11,8 @@ add_library(EditorBridge SHARED
     src/EngineHost.h
     src/PresentationSurfaceD3D12.cpp
     src/PresentationSurfaceD3D12.h
+    src/SharedTextureProducerD3D11.cpp
+    src/SharedTextureProducerD3D11.h
 )
 
 target_include_directories(EditorBridge PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -19,6 +21,8 @@ target_include_directories(EditorBridge PRIVATE ${CMAKE_SOURCE_DIR}/engine/src)
 target_compile_definitions(EditorBridge PRIVATE EDITOR_BRIDGE_EXPORTS)
 if(WIN32 AND TARGET EngineCore)
   target_compile_definitions(EditorBridge PRIVATE ENGINE_HAS_D3D12)
+  # v1.41: D3D11 keyed-mutex producer + WGL_NV_DX_interop2 entry points.
+  target_link_libraries(EditorBridge PRIVATE d3d11.lib dxgi.lib opengl32.lib)
 endif()
 find_package(Threads REQUIRED)
 target_link_libraries(EditorBridge PRIVATE EngineCore Threads::Threads)
