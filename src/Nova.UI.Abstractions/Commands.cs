@@ -169,4 +169,10 @@ public static class NovaCommandIds
     public static readonly UiId ViewportAlignZMin = new("viewport.align.z-min");
     public static readonly UiId ViewportAlignZCenter = new("viewport.align.z-center");
     public static readonly UiId ViewportAlignZMax = new("viewport.align.z-max");
+    public static readonly UiId ViewportDistributeXCenters = new("viewport.distribute.x-centers");
+    public static readonly UiId ViewportDistributeXGaps = new("viewport.distribute.x-gaps");
+    public static readonly UiId ViewportDistributeYCenters = new("viewport.distribute.y-centers");
+    public static readonly UiId ViewportDistributeYGaps = new("viewport.distribute.y-gaps");
+    public static readonly UiId ViewportDistributeZCenters = new("viewport.distribute.z-centers");
+    public static readonly UiId ViewportDistributeZGaps = new("viewport.distribute.z-gaps");
 }
