@@ -102,6 +102,38 @@ public sealed class TransformGizmoMathTests
     }
 
     [TestMethod]
+    public void Plane_scale_keeps_the_excluded_axis_and_expands_around_the_pivot()
+    {
+        var node = new SceneNode(new UiId("gizmo.plane-scale"), "Node", "Entity");
+        node.AttachComponent(SceneComponentTypes.Transform);
+        TransformGizmoMath.WritePreview(node, TransformSnapshot.FromValues(
+            [1d, 0d, 0d, 0d, 0d, 0d, 1d, 1d, 1d]));
+
+        var scaled = TransformGizmoMath.ScalePlaneAroundPivot(
+            node, Vector3.Zero, excludedAxis: 0,
+            Vector3.UnitY, Vector3.UnitZ, factor: 2f);
+        Assert.AreEqual(1f, scaled[6], 1e-4f,
+            "the excluded X scale must stay at its neutral value");
+        Assert.AreEqual(2f, scaled[7], 1e-4f);
+        Assert.AreEqual(2f, scaled[8], 1e-4f);
+        Assert.AreEqual(1f, scaled[0], 1e-4f, "position X is untouched");
+        Assert.AreEqual(0f, scaled[1], 1e-4f);
+        Assert.AreEqual(0f, scaled[2], 1e-4f);
+
+        var offset = new SceneNode(new UiId("gizmo.plane-offset"), "Offset",
+            "Entity");
+        offset.AttachComponent(SceneComponentTypes.Transform);
+        offset.SetProperty("position.x", 5d);
+        offset.SetProperty("position.y", 2d);
+        var moved = TransformGizmoMath.ScalePlaneAroundPivot(
+            offset, Vector3.Zero, excludedAxis: 0,
+            Vector3.UnitY, Vector3.UnitZ, factor: 2f);
+        Assert.AreEqual(5f, moved[0], 1e-4f,
+            "the excluded axis must not move the pivot offset");
+        Assert.AreEqual(4f, moved[1], 1e-4f);
+    }
+
+    [TestMethod]
     public void Preview_roundtrips_all_nine_transform_properties()
     {
         var node = new SceneNode(new UiId("gizmo.roundtrip"), "Roundtrip", "Entity");

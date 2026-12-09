@@ -104,4 +104,44 @@ public sealed class TransformDragPolicyTests
         Assert.AreEqual(2, TransformDragPolicy.ResolveAxis(hitAxis: -1, constraintAxis: 2));
         Assert.AreEqual(0, TransformDragPolicy.ResolveAxis(hitAxis: -1, constraintAxis: -1));
     }
+
+    [TestMethod]
+    public void Plane_lock_excludes_the_named_axis_and_keeps_the_other_two()
+    {
+        Assert.AreEqual((1, 2), TransformDragPolicy.PlaneAxesExcluding(0));
+        Assert.AreEqual((0, 2), TransformDragPolicy.PlaneAxesExcluding(1));
+        Assert.AreEqual((0, 1), TransformDragPolicy.PlaneAxesExcluding(2));
+
+        var delta = new Vector3(3f, 4f, 5f);
+        var projected = TransformDragPolicy.ProjectOntoPlane(
+            delta, Vector3.UnitX);
+        Assert.AreEqual(0f, projected.X, 1e-4f);
+        Assert.AreEqual(4f, projected.Y, 1e-4f);
+        Assert.AreEqual(5f, projected.Z, 1e-4f);
+
+        var xy = TransformDragPolicy.ProjectOntoPlane(
+            delta, Vector3.UnitZ);
+        Assert.AreEqual(3f, xy.X, 1e-4f);
+        Assert.AreEqual(4f, xy.Y, 1e-4f);
+        Assert.AreEqual(0f, xy.Z, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Constraint_toggle_switches_between_axis_and_plane_then_clears()
+    {
+        var (axis, plane) = TransformDragPolicy.ToggleConstraint(
+            -1, false, 0, plane: false);
+        Assert.AreEqual(0, axis);
+        Assert.IsFalse(plane);
+
+        (axis, plane) = TransformDragPolicy.ToggleConstraint(
+            axis, plane, 0, plane: true);
+        Assert.AreEqual(0, axis);
+        Assert.IsTrue(plane, "Shift+axis replaces an axis lock with a plane lock");
+
+        (axis, plane) = TransformDragPolicy.ToggleConstraint(
+            axis, plane, 0, plane: true);
+        Assert.AreEqual(-1, axis);
+        Assert.IsFalse(plane, "repeating the same constraint clears it");
+    }
 }
