@@ -51,6 +51,7 @@ public static class PrefabOverrideMapping
             ["camera.fov"] = new("Camera", "fov", ValueKind.Float),
             ["camera.near"] = new("Camera", "near", ValueKind.Float),
             ["camera.far"] = new("Camera", "far", ValueKind.Float),
+            ["collider.enabled"] = new("Collider", "enabled", ValueKind.Bool),
             ["collider.shape"] = new("Collider", "shape", ValueKind.String),
             ["collider.radius"] = new("Collider", "radius", ValueKind.Float),
             ["collider.halfX"] = new("Collider", "halfX", ValueKind.Float),
@@ -105,17 +106,16 @@ public static class PrefabOverrideMapping
                 }
                 return false;
             case "Collider":
-                if (field is "shape" or "radius" or "halfX" or "halfY"
+                if (field is "enabled" or "shape" or "radius" or "halfX" or "halfY"
                     or "isSensor" or "category" or "mask")
                 {
                     sceneKey = "collider." + field;
                     kind = field is "shape" ? ValueKind.String
-                        : field is "isSensor" ? ValueKind.Bool
+                        : field is "enabled" or "isSensor" ? ValueKind.Bool
                         : field is "category" or "mask" ? ValueKind.Integer
                         : ValueKind.Float;
                     return true;
                 }
-                // Collider.enabled has no managed property row.
                 return false;
             case "RigidBody":
                 if (field is "motionType" or "linearDamping" or "angularDamping")
