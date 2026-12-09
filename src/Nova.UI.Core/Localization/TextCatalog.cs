@@ -433,6 +433,10 @@ public static class TextCatalogFactory
         yield return New("viewport.measure.no-hit", "Measurement needs a surface hit");
         yield return New("viewport.measure.clear", "Clear annotations");
         yield return New("viewport.measure.remove-last", "Remove last");
+        yield return New("viewport.measure.annotations", "Annotations");
+        yield return New("viewport.measure.remove", "Remove");
+        yield return New("viewport.measure.annotation.distance", "Distance {0:0.###}");
+        yield return New("viewport.measure.annotation.angle", "Angle {0:0.##}\u00B0");
         yield return New("viewport.tool.unavailable", "Engine host ABI v1.25 has no gizmo op: select-only mode");
         yield return New("viewport.space.world", "World");
         yield return New("viewport.space.local", "Local");

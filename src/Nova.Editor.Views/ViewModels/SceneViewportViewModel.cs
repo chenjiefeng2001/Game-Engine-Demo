@@ -2728,6 +2728,12 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             || CompletedMeasurements.Count > 0;
 
     /// <summary>
+    /// True when the annotation list has rows to show. Pending picks are not
+    /// list entries, so the list stays hidden until a segment is completed.
+    /// </summary>
+    public bool HasCompletedMeasurements => CompletedMeasurements.Count > 0;
+
+    /// <summary>
     /// Completed ruler annotations. Distance segments store two points; angle
     /// segments also store the shared vertex (layout schema v10). They remain
     /// drawn independently of <see cref="MeasureActive"/>.
@@ -2828,6 +2834,44 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Removes one completed annotation by reference. The annotation list keeps
+    /// a stable order, so the row the user clicked can be resolved without
+    /// relying on value equality when two segments share the same endpoints.
+    /// </summary>
+    public bool RemoveMeasure(ViewportMeasureSegment segment)
+    {
+        for (var index = 0; index < CompletedMeasurements.Count; index++)
+        {
+            if (ReferenceEquals(CompletedMeasurements[index], segment))
+                return RemoveMeasureAt(index);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Removes the completed annotation at <paramref name="index"/>. Removing
+    /// the newest segment re-anchors the pending readout to the previous one;
+    /// a half-picked segment that has not completed yet is never disturbed.
+    /// </summary>
+    public bool RemoveMeasureAt(int index)
+    {
+        if (index < 0 || index >= CompletedMeasurements.Count)
+            return false;
+
+        var wasNewest = index == CompletedMeasurements.Count - 1;
+        CompletedMeasurements.RemoveAt(index);
+        if (wasNewest && _measureEnd is not null)
+        {
+            ApplyPendingFrom(CompletedMeasurements.Count > 0
+                ? CompletedMeasurements[^1]
+                : null);
+        }
+        RaiseMeasureChanged();
+        PersistWorkspaceViewportState();
+        return true;
+    }
+
     /// <summary>Removes every completed annotation and the pending segment.</summary>
     public void ClearMeasure()
     {
@@ -2886,6 +2930,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(MeasureAngleText));
         Raise(nameof(MeasureVisible));
         Raise(nameof(CompletedMeasurements));
+        Raise(nameof(HasCompletedMeasurements));
         Raise(nameof(HasMeasureAnnotations));
     }
 
