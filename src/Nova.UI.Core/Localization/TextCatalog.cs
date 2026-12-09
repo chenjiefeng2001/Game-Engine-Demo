@@ -612,6 +612,13 @@ public static class TextCatalogFactory
             "Align Rotation to Active");
         yield return New("viewport.align.rotation-unchanged",
             "Rotation is already aligned");
+        yield return New("viewport.context.align-cursor",
+            "Selection to 3D Cursor");
+        yield return New("viewport.align.cursor", "Selection to 3D Cursor");
+        yield return New("viewport.align.cursor.requires-selection",
+            "Select an entity to move to the 3D cursor");
+        yield return New("viewport.align.cursor.unchanged",
+            "Selection is already at the 3D cursor");
         yield return New("viewport.context.distribute", "Distribute");
         yield return New("viewport.distribute.x-centers", "Distribute X (centers)");
         yield return New("viewport.distribute.x-gaps", "Distribute X (gaps)");

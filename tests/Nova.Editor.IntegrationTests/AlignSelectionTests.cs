@@ -1,3 +1,4 @@
+using System.Numerics;
 using Nova.Editor.Services;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
@@ -277,6 +278,80 @@ public sealed class AlignSelectionTests
         var palette = shell.CommandPalette.Entries;
         Assert.IsTrue(palette.Any(entry =>
             entry.Id == NovaCommandIds.ViewportAlignActiveRotation));
+    }
+
+    [TestMethod]
+    public void AlignToCursorMovesTheGroupCentreAndPreservesRelativeLayout()
+    {
+        var workspace = CreateWorkspace();
+        var document = workspace.Document;
+        var first = SceneNodeSchema.CreateNode(
+            new UiId("entity." + Guid.NewGuid().ToString("N")), "First", "Entity");
+        var second = SceneNodeSchema.CreateNode(
+            new UiId("entity." + Guid.NewGuid().ToString("N")), "Second", "Entity");
+        document.AddNode(document.Root, first);
+        document.AddNode(document.Root, second);
+        first.SetProperty("position.x", 0d);
+        second.SetProperty("position.x", 6d);
+        first.SetProperty("position.y", 1d);
+        second.SetProperty("position.y", 3d);
+        workspace.Selection.SetSelection([first.Id, second.Id], first.Id);
+
+        var beforeOffset = TransformGizmoMath.WorldTransform(second).Position
+            - TransformGizmoMath.WorldTransform(first).Position;
+
+        var cursor = new Vector3(10f, -2f, 4f);
+        Assert.IsTrue(workspace.AlignSelectionToCursor(
+            cursor, "Selection to 3D Cursor").Success);
+
+        Assert.IsTrue(SelectionBounds.TryCompute(
+            [first, second], out var afterMin, out var afterMax));
+        var afterCentre = new Vector3(
+            (afterMin.X + afterMax.X) * 0.5f,
+            (afterMin.Y + afterMax.Y) * 0.5f,
+            (afterMin.Z + afterMax.Z) * 0.5f);
+        Assert.AreEqual(cursor.X, afterCentre.X, 1e-4f);
+        Assert.AreEqual(cursor.Y, afterCentre.Y, 1e-4f);
+        Assert.AreEqual(cursor.Z, afterCentre.Z, 1e-4f);
+        // Both roots moved by the same delta, so relative layout is intact.
+        var afterOffset = TransformGizmoMath.WorldTransform(second).Position
+            - TransformGizmoMath.WorldTransform(first).Position;
+        Assert.AreEqual(beforeOffset.X, afterOffset.X, 1e-4f);
+        Assert.AreEqual(beforeOffset.Y, afterOffset.Y, 1e-4f);
+        Assert.AreEqual(beforeOffset.Z, afterOffset.Z, 1e-4f);
+
+        workspace.History.Undo();
+        Assert.AreEqual(0d, (double)first.GetProperty("position.x")!);
+        Assert.AreEqual(6d, (double)second.GetProperty("position.x")!);
+        Assert.AreEqual(1d, (double)first.GetProperty("position.y")!);
+        Assert.AreEqual(3d, (double)second.GetProperty("position.y")!);
+    }
+
+    [TestMethod]
+    public void AlignToCursorIsRegisteredAndRejectsAnEmptySelection()
+    {
+        var workspace = CreateWorkspace();
+        using var shell = new EditorShellViewModel(workspace);
+        var arena = Find(workspace, "entity.arena");
+
+        workspace.Selection.Clear();
+        Assert.IsFalse(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignToCursor));
+        Assert.IsFalse(workspace.AlignSelectionToCursor(
+            Vector3.Zero, "Selection to 3D Cursor").Success);
+
+        shell.Scene.CursorX = 5d;
+        shell.Scene.CursorY = 2d;
+        shell.Scene.CursorZ = -1d;
+        workspace.Selection.Select(arena.Id);
+        Assert.IsTrue(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignToCursor));
+        Assert.IsTrue(shell.Workspace.Execute(
+            NovaCommandIds.ViewportAlignToCursor).Success);
+
+        var palette = shell.CommandPalette.Entries;
+        Assert.IsTrue(palette.Any(entry =>
+            entry.Id == NovaCommandIds.ViewportAlignToCursor));
     }
 
     [TestMethod]

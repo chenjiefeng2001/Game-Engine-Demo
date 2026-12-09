@@ -185,4 +185,5 @@ public static class NovaCommandIds
     public static readonly UiId ViewportAlignActiveZCenter = new("viewport.align-active.z-center");
     public static readonly UiId ViewportAlignActiveZMax = new("viewport.align-active.z-max");
     public static readonly UiId ViewportAlignActiveRotation = new("viewport.align-active.rotation");
+    public static readonly UiId ViewportAlignToCursor = new("viewport.align.cursor");
 }
