@@ -270,6 +270,95 @@ public sealed class SceneViewportChromeTests
     }
 
     [TestMethod]
+    public void Completed_annotations_can_be_removed_individually()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+
+        // Three unit-length distances along X: 0-1, 2-3, 4-5.
+        foreach (var x in new[] { 0f, 1f, 2f, 3f, 4f, 5f })
+            Assert.IsTrue(scene.AddMeasurePoint(new Vector3(x, 0f, 0f)));
+
+        Assert.AreEqual(3, scene.CompletedMeasurements.Count);
+        Assert.IsTrue(scene.HasCompletedMeasurements);
+        var newest = scene.CompletedMeasurements[2];
+
+        Assert.IsTrue(scene.RemoveMeasure(scene.CompletedMeasurements[1]),
+            "the row resolved from the list is removed by reference");
+        Assert.AreEqual(2, scene.CompletedMeasurements.Count);
+        Assert.AreEqual(0f, scene.CompletedMeasurements[0].Start.X, 1e-4f);
+        Assert.AreEqual(4f, scene.CompletedMeasurements[1].Start.X, 1e-4f,
+            "removing the middle row keeps the remaining order");
+
+        Assert.IsTrue(scene.RemoveMeasure(newest));
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count);
+        Assert.AreEqual(0f, scene.CompletedMeasurements[0].Start.X, 1e-4f,
+            "removing the newest row keeps the older annotation");
+        Assert.IsTrue(scene.MeasureHasEnd,
+            "the pending readout re-anchors to the surviving annotation");
+        Assert.AreEqual(1d, scene.MeasureDistance!.Value, 1e-6d);
+
+        Assert.IsTrue(scene.RemoveMeasureAt(0));
+        Assert.AreEqual(0, scene.CompletedMeasurements.Count);
+        Assert.IsFalse(scene.HasCompletedMeasurements);
+        Assert.IsFalse(scene.HasMeasureAnnotations);
+        Assert.IsFalse(scene.MeasureHasEnd);
+
+        Assert.IsFalse(scene.RemoveMeasureAt(0),
+            "out-of-range removal is a no-op");
+        Assert.IsFalse(scene.RemoveMeasureAt(-1));
+    }
+
+    [TestMethod]
+    public void Removing_a_completed_annotation_keeps_a_half_picked_segment()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        scene.ToggleMeasure();
+        scene.AddMeasurePoint(Vector3.Zero);
+        scene.AddMeasurePoint(Vector3.UnitX);
+        Assert.AreEqual(1, scene.CompletedMeasurements.Count);
+
+        // Start the next distance; the pending start must survive history edits.
+        scene.AddMeasurePoint(new Vector3(2f, 0f, 0f));
+        Assert.IsTrue(scene.MeasureHasStart);
+        Assert.IsFalse(scene.MeasureHasEnd);
+
+        Assert.IsTrue(scene.RemoveMeasureAt(0));
+        Assert.AreEqual(0, scene.CompletedMeasurements.Count);
+        Assert.IsTrue(scene.MeasureHasStart);
+        Assert.AreEqual(2f, scene.MeasureStartWorld!.Value.X, 1e-4f);
+        Assert.IsFalse(scene.MeasureHasEnd,
+            "the half-picked segment is not re-anchored to removed history");
+    }
+
+    [TestMethod]
+    public void Completed_annotation_rows_use_localized_labels()
+    {
+        var distance = ViewportEnumLabelConverter.Instance.Convert(
+            new ViewportMeasureSegment(
+                ViewportMeasurePoint.FromVector(Vector3.Zero),
+                ViewportMeasurePoint.FromVector(new Vector3(3f, 4f, 0f))),
+            typeof(string), "measure-annotation",
+            System.Globalization.CultureInfo.InvariantCulture);
+        Assert.AreEqual(
+            NovaStrings.Format("viewport.measure.annotation.distance", 5d),
+            distance);
+
+        var angle = ViewportEnumLabelConverter.Instance.Convert(
+            new ViewportMeasureSegment(
+                ViewportMeasurePoint.FromVector(Vector3.UnitX),
+                ViewportMeasurePoint.FromVector(Vector3.UnitZ),
+                ViewportMeasurePoint.FromVector(Vector3.Zero)),
+            typeof(string), "measure-annotation",
+            System.Globalization.CultureInfo.InvariantCulture);
+        Assert.AreEqual(
+            NovaStrings.Format("viewport.measure.annotation.angle", 90d),
+            angle);
+    }
+
+    [TestMethod]
     public void Switching_measure_mode_drops_pending_picks_but_keeps_completed_annotations()
     {
         using var fixture = new Fixture();

@@ -594,6 +594,33 @@
                                       Click="OnClearMeasureClick"
                                       AutomationProperties.Name="{loc:Text viewport.measure.clear}" />
                             </nova:NovaGrid>
+                            <TextBlock Text="{loc:Text viewport.measure.annotations}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasCompletedMeasurements}" />
+                            <ScrollViewer MaxHeight="160"
+                                          IsVisible="{Binding HasCompletedMeasurements}">
+                              <ItemsControl x:Name="MeasureAnnotationList"
+                                            ItemsSource="{Binding CompletedMeasurements}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                      <TextBlock Grid.Column="0"
+                                                 Classes="nova-muted"
+                                                 VerticalAlignment="Center"
+                                                 TextTrimming="CharacterEllipsis"
+                                                 Text="{Binding Converter={StaticResource ViewportEnumLabel}, ConverterParameter=measure-annotation}" />
+                                      <Button Grid.Column="1"
+                                              Classes="nova-subtle"
+                                              Margin="4,0,0,0"
+                                              Padding="6,0"
+                                              Content="{loc:Text viewport.measure.remove}"
+                                              Click="OnRemoveMeasureClick"
+                                              AutomationProperties.Name="{loc:Text viewport.measure.remove}" />
+                                    </Grid>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </ScrollViewer>
                             <TextBlock Text="{Binding MeasureDeltaText}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasMeasureDelta}" />

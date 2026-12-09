@@ -3408,6 +3408,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnRemoveLastMeasureClick(object? sender, RoutedEventArgs e)
         => _viewModel?.RemoveLastMeasure();
 
+    private void OnRemoveMeasureClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null
+            && sender is Button { DataContext: ViewportMeasureSegment segment })
+        {
+            _viewModel.RemoveMeasure(segment);
+        }
+    }
+
     private void OnSaveBookmarkClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SaveCameraBookmark();
 
