@@ -14,6 +14,7 @@ set(IMGUI_SOURCES
     ${IMGUI_SOURCE_DIR}/imgui_draw.cpp
     ${IMGUI_SOURCE_DIR}/imgui_tables.cpp
     ${IMGUI_SOURCE_DIR}/imgui_widgets.cpp
+    ${IMGUI_SOURCE_DIR}/misc/freetype/imgui_freetype.cpp
 )
 
 # std::string 支持
@@ -58,3 +59,9 @@ target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_LOADER_GLAD)
 if(WIN32)
     target_link_libraries(imgui PRIVATE opengl32)
 endif()
+
+# UI-ATLAS-1: imgui_freetype.cpp is compiled above and needs the pinned
+# FreeType headers/library.
+target_include_directories(imgui PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../freetype/include")
+target_link_libraries(imgui PUBLIC freetype)
