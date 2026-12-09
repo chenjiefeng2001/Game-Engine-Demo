@@ -145,6 +145,72 @@ public sealed class AssetSafetyTests
     }
 
     [TestMethod]
+    public void Keyboard_assign_of_a_mesh_adds_the_mesh_component_in_one_undo_step()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        workspace.Selection.Select(player.Id);
+
+        var before = workspace.History.UndoCount;
+        var result = workspace.AssignAssetToSelection("meshes/box.obj");
+
+        Assert.IsTrue(result.Success, result.Message);
+        Assert.IsTrue(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        Assert.AreEqual("meshes/box.obj", player.GetProperty("mesh.asset"));
+        Assert.AreEqual(before + 1, workspace.History.UndoCount);
+
+        workspace.History.Undo();
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        Assert.IsNull(player.GetProperty("mesh.asset"));
+    }
+
+    [TestMethod]
+    public void Keyboard_assign_keeps_the_legacy_mesh_renderer_contract()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        player.AttachComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.MeshRenderer);
+        Nova.Editor.Services.Model.SceneNodeSchema.ApplyDefaults(
+            player, Nova.Editor.Services.Model.SceneComponentTypes.MeshRenderer);
+        workspace.Selection.Select(player.Id);
+
+        var result = workspace.AssignAssetToSelection("meshes/box.glb");
+
+        Assert.IsTrue(result.Success, result.Message);
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        Assert.AreEqual("meshes/box.glb", player.GetProperty("meshRenderer.mesh"));
+
+        workspace.History.Undo();
+        Assert.AreEqual("meshes/placeholder.obj",
+            player.GetProperty("meshRenderer.mesh"));
+    }
+
+    [TestMethod]
+    public void Material_assets_have_no_entity_binding_and_are_rejected_honestly()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        workspace.Selection.Select(player.Id);
+
+        var before = workspace.History.UndoCount;
+        var result = workspace.AssignAssetToSelection("materials/probe.mat");
+
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.Message!, "Material");
+        Assert.AreEqual(before, workspace.History.UndoCount);
+        Assert.IsFalse(player.HasProperty("meshRenderer.material"));
+    }
+
+    [TestMethod]
     public void Rename_delete_and_create_folder_are_undoable()
     {
         File.WriteAllText(Path.Combine(_root, "hero.png"), "hero");

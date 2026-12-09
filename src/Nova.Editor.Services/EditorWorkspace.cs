@@ -2898,17 +2898,13 @@ public sealed class EditorWorkspace
             AssetKind.Script => TryEditProperty(
                 selectedId, "script.asset", relativePath, Document,
                 Document.Find(selectedId)),
-            AssetKind.Mesh => TryEditProperty(
-                selectedId,
-                Document.Find(selectedId)?.HasProperty("meshRenderer.mesh") == true
-                    ? "meshRenderer.mesh"
-                    : "mesh.asset",
-                relativePath,
-                Document,
-                Document.Find(selectedId)),
-            AssetKind.Material => TryEditProperty(
-                selectedId, "meshRenderer.material", relativePath, Document,
-                Document.Find(selectedId)),
+            AssetKind.Mesh => AssignMeshAsset(selectedId, relativePath),
+            // Material assets have no per-entity binding in the native scene
+            // contract: the importer derives material slots from the mesh, and
+            // the projection carries no material reference. Assigning one used
+            // to write the dead legacy meshRenderer.material key.
+            AssetKind.Material => Fail(
+                NovaStrings.Get("assets.assign.material-unsupported")),
             _ => Fail(NovaStrings.Format(
                 "assets.assign.unsupported", kind.ToString())),
         };
@@ -2960,6 +2956,70 @@ public sealed class EditorWorkspace
             RaiseStructureChanged();
         PublishSelection();
         Log.Info($"{node.Name}.sprite.asset = {normalized}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Assigns a mesh asset to an entity through the canonical Mesh contract.
+    /// A plain entity gets a Mesh component as part of the same undo entry;
+    /// legacy nodes that still carry the MeshRenderer alias keep their single
+    /// authoring key instead of growing a second mesh component.
+    /// </summary>
+    public CommandResult AssignMeshAsset(UiId nodeId, string relativePath)
+    {
+        if (!IsOpen)
+            return Fail("Assign mesh rejected: no project is open.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+            return Fail($"assign mesh: node '{nodeId}' no longer exists");
+        if (ReferenceEquals(node, Document.Root))
+            return Fail("assign mesh: the scene root cannot own a mesh component");
+
+        var hasMesh = node.HasComponent(SceneComponentTypes.Mesh);
+        var hasRenderer = node.HasComponent(SceneComponentTypes.MeshRenderer);
+        // Mesh is canonical whenever it is attached; the legacy renderer alias
+        // is only used when it is the sole mesh contract on the node.
+        var key = hasMesh
+            ? "mesh.asset"
+            : hasRenderer ? "meshRenderer.mesh" : "mesh.asset";
+        if (!AssetReferenceValidator.TryValidate(
+                key, relativePath, AssetCatalog, out var normalized, out var error))
+        {
+            return Fail(error ?? $"assign mesh: invalid path for '{key}'");
+        }
+
+        var addedMesh = !hasMesh && !hasRenderer;
+        var commands = new List<IUndoableCommand>();
+        if (addedMesh)
+            commands.Add(new AddComponentCommand(Document, node, SceneComponentTypes.Mesh));
+        commands.Add(new EditPropertyCommand(
+            Document, node, key, normalized,
+            (id, propertyKey, value) => UiState.Set(id, $"property.{propertyKey}", value),
+            LogProjectionFailure,
+            allowMissing: addedMesh));
+
+        var composite = new CompositeCommand(
+            addedMesh ? "Assign Mesh" : "Assign Mesh Asset",
+            Document.ContextId,
+            commands);
+        if (!composite.CanExecute())
+            return CommandResult.Ok("unchanged");
+        try
+        {
+            History.Execute(composite);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"assign mesh: {ex.Message}");
+        }
+
+        if (addedMesh)
+            RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"{node.Name}.{key} = {normalized}");
         return CommandResult.Ok();
     }
 
