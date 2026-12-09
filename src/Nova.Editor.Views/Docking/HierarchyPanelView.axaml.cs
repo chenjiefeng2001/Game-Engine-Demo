@@ -447,8 +447,8 @@ public partial class HierarchyPanelView : UserControl, IDockPanelView
                 return;
 
             var result = row is null
-                ? ViewModel.Workspace.AddEntity(relative)
-                : ViewModel.Workspace.AssignSpriteAsset(new Nova.UI.UiId(row.Id), relative);
+                ? ViewModel.Workspace.AddEntityFromAsset(relative)
+                : ViewModel.Workspace.AssignAsset(new Nova.UI.UiId(row.Id), relative);
             if (!result.Success)
                 ViewModel.Workspace.Log.Warning(result.Message ?? "asset drop failed");
             e.DragEffects = DragDropEffects.Copy;

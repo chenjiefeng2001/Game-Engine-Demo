@@ -2889,25 +2889,167 @@ public sealed class EditorWorkspace
     {
         if (Selection.SelectedId is not { } selectedId)
             return Fail(NovaStrings.Get("assets.assign.no-selection"));
+        return AssignAsset(selectedId, relativePath);
+    }
+
+    /// <summary>
+    /// Applies an asset drop to one explicit node, choosing the component
+    /// contract and property from the asset kind. The hierarchy drop and the
+    /// keyboard assign path share this routing so a mesh can never land in the
+    /// sprite slot just because the pointer targeted an entity.
+    /// </summary>
+    public CommandResult AssignAsset(UiId nodeId, string relativePath)
+    {
+        if (!IsOpen)
+            return Fail("Assign asset rejected: no project is open.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (Document.Find(nodeId) is not { } node)
+            return Fail($"assign asset: node '{nodeId}' no longer exists");
 
         var record = AssetCatalog?.FindByRelativePath(relativePath);
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
-        return kind switch
+        switch (kind)
         {
-            AssetKind.Image => AssignSpriteAsset(selectedId, relativePath),
-            AssetKind.Script => TryEditProperty(
-                selectedId, "script.asset", relativePath, Document,
-                Document.Find(selectedId)),
-            AssetKind.Mesh => AssignMeshAsset(selectedId, relativePath),
+            case AssetKind.Image:
+                return AssignSpriteAsset(nodeId, relativePath);
+            case AssetKind.Mesh:
+                return AssignMeshAsset(nodeId, relativePath);
+            case AssetKind.Script:
+                if (ReferenceEquals(node, Document.Root))
+                    return Fail("assign script: the scene root cannot own a script");
+                return AssignComponentAsset(
+                    nodeId, SceneComponentTypes.Script, "script.asset", relativePath);
             // Material assets have no per-entity binding in the native scene
             // contract: the importer derives material slots from the mesh, and
             // the projection carries no material reference. Assigning one used
             // to write the dead legacy meshRenderer.material key.
-            AssetKind.Material => Fail(
-                NovaStrings.Get("assets.assign.material-unsupported")),
-            _ => Fail(NovaStrings.Format(
-                "assets.assign.unsupported", kind.ToString())),
-        };
+            case AssetKind.Material:
+                return Fail(NovaStrings.Get("assets.assign.material-unsupported"));
+            default:
+                return Fail(NovaStrings.Format(
+                    "assets.assign.unsupported", kind.ToString()));
+        }
+    }
+
+    /// <summary>
+    /// Creates one entity from a dropped asset, using the contract that matches
+    /// the asset kind. Image drops keep the Sprite default; script and mesh
+    /// drops replace it so the new entity never carries an unrequested, empty
+    /// sprite card.
+    /// </summary>
+    public CommandResult AddEntityFromAsset(string relativePath)
+    {
+        if (!IsOpen)
+            return Fail("Add entity rejected: no project is open.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var record = AssetCatalog?.FindByRelativePath(relativePath);
+        var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
+        string? componentType;
+        string? key;
+        switch (kind)
+        {
+            case AssetKind.Image:
+                componentType = SceneComponentTypes.Sprite;
+                key = "sprite.asset";
+                break;
+            case AssetKind.Script:
+                componentType = SceneComponentTypes.Script;
+                key = "script.asset";
+                break;
+            case AssetKind.Mesh:
+                componentType = SceneComponentTypes.Mesh;
+                key = "mesh.asset";
+                break;
+            case AssetKind.Material:
+                return Fail(NovaStrings.Get("assets.assign.material-unsupported"));
+            default:
+                return Fail(NovaStrings.Format(
+                    "assets.assign.unsupported", kind.ToString()));
+        }
+
+        if (!AssetReferenceValidator.TryValidate(
+                key, relativePath, AssetCatalog, out var normalized, out var error))
+        {
+            return Fail(error ?? $"add entity: invalid path for '{key}'");
+        }
+
+        var selected = Selection.SelectedId is { } id ? Document.Find(id) : null;
+        var parent = selected ?? Document.Root;
+        var name = $"Entity {_newNodeCounter++:D2}";
+        var node = SceneNodeSchema.CreateNode(
+            new UiId($"entity.{Guid.NewGuid():N}"),
+            name,
+            "Entity");
+        if (!string.Equals(componentType, SceneComponentTypes.Sprite, StringComparison.Ordinal))
+        {
+            node.DetachComponent(SceneComponentTypes.Sprite);
+            foreach (var definition in SceneNodeSchema.DefinitionsFor(SceneComponentTypes.Sprite))
+                node.RemoveProperty(definition.Key);
+            node.AttachComponent(componentType);
+            SceneNodeSchema.ApplyDefaults(node, componentType);
+        }
+        node.SetProperty(key, normalized);
+
+        History.Execute(new AddNodeCommand(Document, parent, node));
+        Selection.Select(node.Id);
+        RaiseStructureChanged();
+        Log.Info($"Added {name} from {normalized}");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Assigns an asset to one component property, adding the owning component
+    /// in the same undo entry when the node does not carry it yet.
+    /// </summary>
+    private CommandResult AssignComponentAsset(
+        UiId nodeId,
+        string componentType,
+        string key,
+        string relativePath)
+    {
+        if (!AssetReferenceValidator.TryValidate(
+                key, relativePath, AssetCatalog, out var normalized, out var error))
+        {
+            return Fail(error ?? $"assign asset: invalid path for '{key}'");
+        }
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+            return Fail($"assign asset: node '{nodeId}' no longer exists");
+
+        var added = !node.HasComponent(componentType);
+        var commands = new List<IUndoableCommand>();
+        if (added)
+            commands.Add(new AddComponentCommand(Document, node, componentType));
+        commands.Add(new EditPropertyCommand(
+            Document, node, key, normalized,
+            (id, propertyKey, value) => UiState.Set(id, $"property.{propertyKey}", value),
+            LogProjectionFailure,
+            allowMissing: added));
+
+        var composite = new CompositeCommand(
+            added ? $"Assign {componentType}" : $"Assign {componentType} Asset",
+            Document.ContextId,
+            commands);
+        if (!composite.CanExecute())
+            return CommandResult.Ok("unchanged");
+        try
+        {
+            History.Execute(composite);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail($"assign asset: {ex.Message}");
+        }
+
+        if (added)
+            RaiseStructureChanged();
+        PublishSelection();
+        Log.Info($"{node.Name}.{key} = {normalized}");
+        return CommandResult.Ok();
     }
 
     /// <summary>
