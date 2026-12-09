@@ -306,6 +306,58 @@ public sealed class NativeComponentRoundtripTests
     }
 
     [TestMethod]
+    public void Removing_mesh_keeps_shared_native_overrides_while_the_renderer_alias_remains()
+    {
+        var root = SceneNodeSchema.CreateNode(new UiId("scene.root"), "Scene", "Scene");
+        var node = SceneNodeSchema.CreateNode(new UiId("entity.dual"), "Dual", "Entity");
+        root.AddChild(node);
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        SceneNodeSchema.ApplyDefaults(node, SceneComponentTypes.Mesh);
+        node.AttachComponent(SceneComponentTypes.MeshRenderer);
+        SceneNodeSchema.ApplyDefaults(node, SceneComponentTypes.MeshRenderer);
+        node.SetNativeComponent(SceneComponentTypes.Mesh, Json(
+            "{\"meshGuid\":\"" + MissingMeshGuid + "\",\"visible\":true}"));
+        var prefabId = Guid.Parse("44444444444444444444444444444444");
+        node.PrefabSourceId = prefabId;
+        node.PrefabLocalId = "1";
+        node.IsPrefabRoot = true;
+        node.NativePrefab = new NativePrefabInstance
+        {
+            PrefabId = prefabId,
+            SourceRevision = 1,
+            SourceDigest = "0123456789abcdef",
+            SourcePath = "prefabs/dual.prefab",
+            SyncState = "overrides",
+            Overrides = [new NativePrefabOverride(1, "Mesh", "visible", Json("false"))],
+            LocalToScene = new Dictionary<ulong, ulong> { [1] = 5 },
+        };
+        var workspace = EditorWorkspace.CreateFromDocument(
+            new SceneDocument(root),
+            layoutPath: Path.Combine(Path.GetTempPath(), $"nova-mesh-alias-{Guid.NewGuid():N}.json"));
+
+        Assert.IsTrue(workspace.TryRemoveComponent(node.Id, SceneComponentTypes.Mesh).Success);
+
+        // The renderer alias still projects native Mesh, so neither the payload
+        // nor its native-only override record may be pruned.
+        Assert.IsTrue(node.HasComponent(SceneComponentTypes.MeshRenderer));
+        Assert.IsTrue(node.NativeComponents.ContainsKey(SceneComponentTypes.Mesh));
+        Assert.AreEqual(1, node.NativePrefab!.Overrides.Count);
+        var projected = Project(workspace.Document, node.Id);
+        Assert.AreEqual("assets/meshes/placeholder.obj",
+            Component(projected, SceneComponentTypes.Mesh).GetProperty("meshPath").GetString());
+        var record = projected.GetProperty("prefabInstance")
+            .GetProperty("overrides").EnumerateArray().Single();
+        Assert.AreEqual("Mesh", record.GetProperty("component").GetString());
+        Assert.AreEqual("visible", record.GetProperty("field").GetString());
+
+        // Removing the last alias owner still prunes the shared records.
+        Assert.IsTrue(workspace.TryRemoveComponent(
+            node.Id, SceneComponentTypes.MeshRenderer).Success);
+        Assert.IsFalse(node.NativeComponents.ContainsKey(SceneComponentTypes.Mesh));
+        Assert.AreEqual(0, node.NativePrefab.Overrides.Count);
+    }
+
+    [TestMethod]
     public void Missing_asset_guids_keep_empty_managed_paths_and_raw_native_guids()
     {
         using var fixture = new NativeSceneFixture(
