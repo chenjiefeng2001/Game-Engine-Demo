@@ -168,6 +168,21 @@ public sealed class ComponentEditingTests
     }
 
     [TestMethod]
+    public void Component_registry_field_keys_are_the_schema_property_keys()
+    {
+        foreach (var component in ComponentRegistry.BuiltIn)
+        {
+            var schemaKeys = SceneNodeSchema.DefinitionsFor(component.TypeId)
+                .Select(property => property.Key)
+                .ToArray();
+            var registryKeys = component.Fields
+                .Select(field => field.Key)
+                .ToArray();
+            CollectionAssert.AreEquivalent(registryKeys, schemaKeys, component.TypeId);
+        }
+    }
+
+    [TestMethod]
     public void Component_changes_roundtrip_through_the_managed_scene_serializer()
     {
         var document = SampleSceneFactory.Create();

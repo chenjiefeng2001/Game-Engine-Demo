@@ -85,6 +85,62 @@ public sealed class SceneProjectionTests
     }
 
     [TestMethod]
+    public void Projection_carries_mesh_material_and_physics_component_state()
+    {
+        var document = SampleSceneFactory.Create();
+        var player = document.Find(new UiId("entity.player"))!;
+
+        player.AttachComponent(SceneComponentTypes.Mesh);
+        SceneNodeSchema.ApplyDefaults(player, SceneComponentTypes.Mesh);
+        player.SetProperty("mesh.asset", "meshes/box.obj");
+        player.SetProperty("mesh.visible", false);
+        player.SetProperty("mesh.roughness", 0.25d);
+        player.SetProperty("mesh.metallic", 0.75d);
+
+        player.AttachComponent(SceneComponentTypes.Collider);
+        SceneNodeSchema.ApplyDefaults(player, SceneComponentTypes.Collider);
+        player.SetProperty("collider.shape", "Circle");
+        player.SetProperty("collider.radius", 1.5d);
+        player.SetProperty("collider.isSensor", true);
+
+        player.AttachComponent(SceneComponentTypes.RigidBody);
+        SceneNodeSchema.ApplyDefaults(player, SceneComponentTypes.RigidBody);
+        player.SetProperty("rigidbody.motionType", "Kinematic");
+        player.SetProperty("rigidbody.linearDamping", 2d);
+
+        var json = SceneProjectionSerializer.SerializeFull(
+            document, new SceneProjectionIdentity(), document.Revision, 1);
+        using var parsed = JsonDocument.Parse(json);
+        var entity = parsed.RootElement.GetProperty("entities")
+            .EnumerateArray()
+            .Single(item => item.GetProperty("name").GetString() == "Player");
+        var components = entity.GetProperty("components").EnumerateArray().ToArray();
+
+        var mesh = components.Single(component =>
+            component.GetProperty("type").GetString() == SceneComponentTypes.Mesh);
+        var meshData = mesh.GetProperty("data");
+        Assert.AreEqual("assets/meshes/box.obj",
+            meshData.GetProperty("meshPath").GetString());
+        Assert.IsFalse(meshData.GetProperty("visible").GetBoolean());
+        Assert.AreEqual(0.25d, meshData.GetProperty("roughness").GetDouble());
+        Assert.AreEqual(0.75d, meshData.GetProperty("metallic").GetDouble());
+
+        var collider = components.Single(component =>
+            component.GetProperty("type").GetString() == SceneComponentTypes.Collider);
+        var colliderData = collider.GetProperty("data");
+        Assert.AreEqual("Circle", colliderData.GetProperty("shape").GetString());
+        Assert.AreEqual(1.5d, colliderData.GetProperty("radius").GetDouble());
+        Assert.IsTrue(colliderData.GetProperty("isSensor").GetBoolean());
+
+        var body = components.Single(component =>
+            component.GetProperty("type").GetString() == SceneComponentTypes.RigidBody);
+        var bodyData = body.GetProperty("data");
+        Assert.AreEqual("Kinematic", bodyData.GetProperty("motionType").GetString());
+        Assert.AreEqual(2d, bodyData.GetProperty("linearDamping").GetDouble());
+        Assert.AreEqual(0.05d, bodyData.GetProperty("angularDamping").GetDouble());
+    }
+
+    [TestMethod]
     public void Local_view_hides_non_isolated_renderers_without_deactivating_nodes()
     {
         var document = SampleSceneFactory.Create();
