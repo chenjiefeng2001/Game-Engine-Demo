@@ -1,0 +1,99 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:nova="using:Nova.UI.Controls"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
+             xmlns:conv="using:Nova.Editor.Views.Docking"
+             x:Class="Nova.Editor.Views.Docking.MeasurementsPanelView"
+             x:CompileBindings="True"
+             x:DataType="vm:SceneViewportViewModel">
+  <UserControl.Resources>
+    <conv:ViewportEnumLabelConverter x:Key="ViewportEnumLabel" />
+  </UserControl.Resources>
+
+  <Border Classes="nova-panel" Padding="0" ClipToBounds="True">
+    <DockPanel>
+      <Border DockPanel.Dock="Top"
+              Padding="8,6"
+              Background="{DynamicResource Nova.Brush.color.bg.panel}"
+              BorderBrush="{DynamicResource Nova.Brush.color.border}"
+              BorderThickness="0,0,0,1">
+        <nova:NovaGrid ColumnDefinitions="Auto,*"
+                       ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+          <ToggleButton Grid.Column="0"
+                        x:Name="MeasureToggle"
+                        Classes="nova-subtle"
+                        Content="{loc:Text viewport.measure.toggle}"
+                        IsChecked="{Binding MeasureActive, Mode=TwoWay}"
+                        ToolTip.Tip="{Binding MeasureHint}"
+                        AutomationProperties.Name="{loc:Text viewport.measure.toggle}" />
+          <TextBlock Grid.Column="1"
+                     Classes="nova-muted"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     Text="{Binding MeasureHint}" />
+        </nova:NovaGrid>
+      </Border>
+
+      <Border DockPanel.Dock="Bottom"
+              Padding="8,6"
+              Background="{DynamicResource Nova.Brush.color.bg.panel}"
+              BorderBrush="{DynamicResource Nova.Brush.color.border}"
+              BorderThickness="0,1,0,0">
+        <StackPanel Spacing="{DynamicResource Nova.Number.spacing.xxs}">
+          <TextBlock Text="{Binding MeasureDeltaText}"
+                     Classes="nova-muted"
+                     IsVisible="{Binding HasMeasureDelta}" />
+          <TextBlock Text="{Binding MeasureAngleText}"
+                     Classes="nova-muted"
+                     IsVisible="{Binding HasMeasureAngle}" />
+          <Button x:Name="ClearMeasurementsButton"
+                  Classes="nova-subtle"
+                  HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center"
+                  Content="{loc:Text viewport.measure.clear}"
+                  IsEnabled="{Binding HasMeasureAnnotations}"
+                  Click="OnClearClick"
+                  AutomationProperties.Name="{loc:Text viewport.measure.clear}" />
+        </StackPanel>
+      </Border>
+
+      <Grid>
+        <TextBlock x:Name="EmptyStateText"
+                   Text="{loc:Text panel.measurements.empty}"
+                   Classes="nova-muted"
+                   TextWrapping="Wrap"
+                   Margin="10"
+                   IsVisible="{Binding HasNoCompletedMeasurements}" />
+        <ScrollViewer x:Name="AnnotationsScroll"
+                      IsVisible="{Binding HasCompletedMeasurements}">
+          <ItemsControl x:Name="AnnotationsList"
+                        ItemsSource="{Binding CompletedMeasurements}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Padding="8,5"
+                        BorderBrush="{DynamicResource Nova.Brush.color.border}"
+                        BorderThickness="0,0,0,1">
+                  <nova:NovaGrid ColumnDefinitions="*,Auto"
+                                 ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+                    <TextBlock Grid.Column="0"
+                               Classes="nova-muted"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Text="{Binding Converter={StaticResource ViewportEnumLabel}, ConverterParameter=measure-annotation}" />
+                    <Button Grid.Column="1"
+                            Classes="nova-subtle"
+                            Padding="6,0"
+                            Content="{loc:Text viewport.measure.remove}"
+                            Click="OnRemoveClick"
+                            AutomationProperties.Name="{loc:Text viewport.measure.remove}" />
+                  </nova:NovaGrid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+  </Border>
+</UserControl>

@@ -120,6 +120,7 @@ public static class DockWorkspaceSnapshotCodec
         DockPanelIds.Inspector,
         DockPanelIds.Console,
         DockPanelIds.Assets,
+        DockPanelIds.Measurements,
     ];
 
     public static DockWorkspaceSnapshot FromWorkspace(DockWorkspace workspace)

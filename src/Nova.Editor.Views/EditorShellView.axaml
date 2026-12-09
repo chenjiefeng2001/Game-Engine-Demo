@@ -74,6 +74,9 @@
                     IsEnabled="{Binding CanToggleInspector}" />
         <MenuItem Header="{loc:Text shell.view.toggle-console}" Command="{Binding ToggleConsoleCommand}"
                     IsEnabled="{Binding CanToggleConsole}" />
+        <MenuItem x:Name="MeasurementsMenuItem"
+                  Header="{loc:Text shell.view.measurements}"
+                  Click="OnMeasurementsMenuClick" />
         <Separator />
         <MenuItem x:Name="ViewportMenu" Header="{loc:Text shell.view.viewport}">
           <MenuItem Header="{loc:Text viewport.context.focus}"

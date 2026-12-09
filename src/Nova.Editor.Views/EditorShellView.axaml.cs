@@ -535,6 +535,30 @@ public partial class EditorShellView : UserControl, IDisposable
         UpdateDockState();
     }
 
+    private void OnMeasurementsMenuClick(object? sender, RoutedEventArgs e)
+    {
+        if (DockWorkspace is not { IsDisposed: false } dock)
+            return;
+
+        var result = dock.OpenPanel(DockPanelIds.Measurements);
+        if (!result.Success)
+        {
+            if (ViewModel is not null)
+                ViewModel.StatusText = result.Diagnostic;
+            return;
+        }
+
+        // OpenPanel may have inserted the tab behind an existing one, so pull
+        // it to the front of its group to make the action visibly do something.
+        if (dock.Workspace.MainRoot.TryFindPanel(
+                DockPanelIds.Measurements, out var group, out _))
+        {
+            dock.ActivateTab(group!.Id, DockPanelIds.Measurements);
+        }
+
+        UpdateDockState();
+    }
+
     private void UpdateDockDiagnostic(EditorDockWorkspace? dock)
     {
         var unresolved = dock?.UnresolvedPanels ?? Array.Empty<PanelInstanceId>();

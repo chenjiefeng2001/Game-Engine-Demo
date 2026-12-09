@@ -504,6 +504,36 @@ public sealed class DockInteractionTests
         Assert.AreEqual(FivePanels, factory.Calls);
     }
 
+    [TestMethod]
+    public void On_demand_measurements_panel_opens_once_and_shares_the_scene_session()
+    {
+        var viewModel = CreateViewModel();
+        using var dock = new EditorDockWorkspace(
+            viewModel, panelFactory: new EditorDockPanelFactory(viewModel));
+
+        Assert.IsFalse(dock.Workspace.TryLocatePanel(DockPanelIds.Measurements, out _),
+            "the default layout stays at five panels until asked");
+        Assert.AreEqual(FivePanels, dock.Workspace.MainRoot.EnumeratePanels().Count());
+
+        var opened = dock.OpenPanel(DockPanelIds.Measurements);
+        Assert.IsTrue(opened.Success, opened.Diagnostic);
+        Assert.IsTrue(dock.Workspace.TryLocatePanel(DockPanelIds.Measurements, out _));
+
+        var view = Require<MeasurementsPanelView>(dock.FindPanel(DockPanelIds.Measurements));
+        Assert.AreSame(viewModel.Scene, view.DataContext,
+            "the panel binds the same viewport session the scene view uses");
+        Assert.AreEqual(
+            Nova.UI.Core.Localization.NovaStrings.Get("panel.measurements.title"),
+            view.Title);
+
+        // Opening again is idempotent: same panel and the same live view.
+        var reopened = dock.OpenPanel(DockPanelIds.Measurements);
+        Assert.IsTrue(reopened.Success);
+        Assert.AreSame(view, dock.FindPanel(DockPanelIds.Measurements));
+        Assert.AreEqual(FivePanels + 1,
+            dock.Workspace.MainRoot.EnumeratePanels().Count());
+    }
+
     private static EditorShellViewModel CreateViewModel()
     {
         var path = Path.Combine(
