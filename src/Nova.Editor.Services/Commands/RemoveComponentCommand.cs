@@ -96,10 +96,15 @@ public sealed class RemoveComponentCommand : IUndoableCommand
         _removedNativeState.Clear();
         _prunedOverrideOwners.Clear();
         _removedNativeType = NativeComponentType(_componentType);
-        _hadNativeComponent = _removedNativeType is { } nativeType
-            && !_node.Components.Any(component =>
+        // Mesh and the legacy MeshRenderer alias both project onto the native
+        // Mesh component, so the payload and its override records must only be
+        // dropped once no attached component still needs them.
+        var nativeTypeShared = _removedNativeType is { } sharedType
+            && _node.Components.Any(component =>
                 !string.Equals(component, _componentType, StringComparison.Ordinal)
-                && string.Equals(NativeComponentType(component), nativeType, StringComparison.Ordinal))
+                && string.Equals(NativeComponentType(component), sharedType, StringComparison.Ordinal));
+        _hadNativeComponent = _removedNativeType is { } nativeType
+            && !nativeTypeShared
             && _node.NativeComponents.ContainsKey(nativeType);
         _removedNativeComponent = _hadNativeComponent
             ? _node.CloneNativeComponent(_removedNativeType!)
@@ -109,7 +114,7 @@ public sealed class RemoveComponentCommand : IUndoableCommand
         // on the node they describe. Prune the envelope there so a later native
         // projection cannot resurrect records for a component that no longer
         // exists (SceneProjectionSerializer only filters by mapped local id).
-        if (_removedNativeType is { } overrideType)
+        if (!nativeTypeShared && _removedNativeType is { } overrideType)
             PruneNativeOverrides(overrideType);
 
         if (_hadNativeComponent)
