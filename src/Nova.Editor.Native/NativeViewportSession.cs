@@ -110,6 +110,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.42 hosts accept the op-93 Shaded-channel SSAO toggle/strength.</summary>
     public bool SupportsSSAO => AbiVersion >= ((1 << 16) | 42);
 
+    /// <summary>v1.43 hosts expose op-94 per-frame triangle/vertex counters.</summary>
+    public bool SupportsRenderStats => AbiVersion >= ((1 << 16) | 43);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1438,10 +1441,36 @@ public sealed class NativeViewportSession : IDisposable
             return false;
         var native = System.Runtime.InteropServices.MemoryMarshal.Read<
             EditorBridgeApi.RenderFrameMetadataV1>(buffer);
+        ViewportRenderStats? renderStats =
+            TryGetRenderStats(out var stats) ? stats : null;
         metadata = new ViewportFrameMetadata(
             native.FrameId, unchecked((long)native.DocumentRevision),
             native.ProjectionGeneration, native.SceneGeneration,
             native.SurfaceGeneration, native.ViewportId, native.DrawCalls,
+            native.EntityCount, renderStats);
+        return true;
+    }
+
+    /// <summary>
+    /// v1.43 op-94: this frame's draw-call/triangle/vertex counters. Returns
+    /// false when the host predates op 94 or has not published a frame yet.
+    /// </summary>
+    public bool TryGetRenderStats(out ViewportRenderStats stats)
+    {
+        stats = default;
+        if (!IsOpen || _disposed || !SupportsRenderStats) return false;
+        var buffer = new byte[System.Runtime.InteropServices.Marshal.SizeOf<
+            EditorBridgeApi.RenderStatsV1>()];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetRenderStats, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+        var native = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.RenderStatsV1>(buffer);
+        stats = new ViewportRenderStats(
+            native.DrawCalls, native.Triangles, native.Vertices,
             native.EntityCount);
         return true;
     }

@@ -15,12 +15,14 @@ namespace Nova.Editor.Native;
 /// payload; v1.40 extends EngineHost_SetViewportLayout with two-pane
 /// columns/rows ids on the same export; v1.41 makes op 92 report a real
 /// D3D11/WGL shared texture producer; v1.42 adds op 93 for the Shaded-channel
-/// screen-space AO toggle and strength (count 93 -> 94).
+/// screen-space AO toggle and strength (count 93 -> 94). v1.43 adds op 94
+/// GET_RENDER_STATS (RenderStatsV1, 32B) with the per-frame draw-call,
+/// triangle, vertex and entity counters (count 94 -> 95).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 42;
-    public const int OpCount = 94;
+    public const int ExpectedAbiVersion = (1 << 16) | 43;
+    public const int OpCount = 95;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -83,6 +85,7 @@ public static class EditorBridgeApi
     public const int OpGetPresentationSurfaceState = 91;
     public const int OpGetPresentationSharedTexture = 92;
     public const int OpSetViewportSsao = 93;
+    public const int OpGetRenderStats = 94;
 
     // Engine log channel (ABI v1.9; V2 metadata is additive in v1.31).
     public const int EngineLogCategoryBytes = 64;
@@ -316,6 +319,19 @@ public static class EditorBridgeApi
         public ulong SceneGeneration;
         public uint EntityCount;
         public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct RenderStatsV1
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint DrawCalls;
+        public uint Triangles;
+        public uint Vertices;
+        public uint EntityCount;
+        public uint Reserved0;
+        public uint Reserved1;
     }
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]

@@ -558,6 +558,8 @@ public static class TextCatalogFactory
         yield return New("viewport.source.live", "Engine - {0}");
         yield return New("viewport.source.offline", "Offline");
         yield return New("viewport.stats.draw-calls", "DrawCalls -");
+        yield return New("viewport.stats.triangles", "Triangles -");
+        yield return New("viewport.stats.vertices", "Vertices -");
         yield return New("viewport.stats.frame-id", "frame -");
         yield return New("viewport.stats.frame-readout", "frame {0} {1}");
         yield return New("viewport.readback.async", "async");

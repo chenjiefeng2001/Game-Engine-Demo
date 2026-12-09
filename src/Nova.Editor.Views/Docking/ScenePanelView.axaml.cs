@@ -647,10 +647,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
         // v1.26 op 80: real per-frame submission count from the host. The
         // non-destructive read keeps the in-engine HUD's reset untouched.
+        // v1.43 op 94: the same frame carries the triangle/vertex counters.
         int? drawCalls = _lastPresentedFrame?.Metadata is { } metadata
             ? (int)metadata.DrawCalls
             : _source.TryGetDrawCalls(out var drawCallCount) ? drawCallCount : null;
-        _viewModel?.UpdateMetrics(_source.LastFrameSeconds, drawCalls);
+        var renderStats = _lastPresentedFrame?.Metadata?.RenderStats;
+        _viewModel?.UpdateMetrics(_source.LastFrameSeconds, drawCalls, renderStats);
         // Projection polling is shell-global (EditorShellView) so inspector edits
         // still advance while this panel is hidden.
         _viewModel?.RefreshCameraSnapshot();

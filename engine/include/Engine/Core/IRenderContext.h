@@ -80,6 +80,20 @@ namespace Engine {
 		virtual uint32 GetDrawCallCount() const { return 0; }
 
 		/**
+		 * @brief Non-destructive read of the current frame's submitted vertex
+		 *        counter. Like GetDrawCallCount(), it never clears the counter;
+		 *        the in-engine HUD owns the destructive read.
+		 */
+		virtual uint32 GetVertexCount() const { return 0; }
+
+		/**
+		 * @brief Non-destructive read of the current frame's submitted triangle
+		 *        counter. Only indexed TriangleList draws are counted, which is
+		 *        the same number the in-engine performance window reports.
+		 */
+		virtual uint32 GetTriangleCount() const { return 0; }
+
+		/**
 		 * @brief Report submissions that bypass DrawIndexed() (primitive/sprite
 		 *        batches own their VAO/EBO). Keeps the frame draw-call counter a
 		 *        single authoritative number for HUD and tests.

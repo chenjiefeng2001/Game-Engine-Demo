@@ -40,6 +40,8 @@ namespace Engine {
 			return count;
 		}
 		uint32 GetDrawCallCount() const override { return m_DrawCallCount; }
+		uint32 GetVertexCount() const override { return m_VertexCount; }
+		uint32 GetTriangleCount() const override { return m_TriangleCount; }
 
 		uint32 GetAndResetVertexCount() override {
 			uint32 count = m_VertexCount;

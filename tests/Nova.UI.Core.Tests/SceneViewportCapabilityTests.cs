@@ -88,6 +88,13 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(current.SupportsTwoPaneLayout);
         Assert.IsTrue(current.SupportsGpuSharedTexture);
         Assert.IsTrue(current.SupportsSSAO);
+        Assert.IsFalse(current.SupportsRenderStats);
+
+        // v1.43 adds op-94 render stats on top of the SSAO surface.
+        var renderStats = SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats, renderStats);
+        Assert.IsTrue(renderStats.SupportsRenderStats);
+        Assert.IsTrue(renderStats.SupportsSSAO);
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

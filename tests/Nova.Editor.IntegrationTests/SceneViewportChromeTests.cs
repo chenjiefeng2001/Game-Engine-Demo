@@ -512,6 +512,33 @@ public sealed class SceneViewportChromeTests
     }
 
     [TestMethod]
+    public void Telemetry_reports_triangle_and_vertex_counts_from_render_stats()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+
+        scene.UpdateMetrics(1d / 60d, drawCalls: 12,
+            renderStats: new ViewportRenderStats(12, 3456, 2048, 9));
+
+        Assert.AreEqual("12", scene.DrawCallsText);
+        Assert.AreEqual("3456", scene.TrianglesText);
+        Assert.AreEqual("2048", scene.VerticesText);
+    }
+
+    [TestMethod]
+    public void Telemetry_uses_an_em_dash_when_render_stats_are_unavailable()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+
+        scene.UpdateMetrics(1d / 60d, drawCalls: 12);
+
+        Assert.AreEqual("12", scene.DrawCallsText);
+        Assert.AreEqual("—", scene.TrianglesText);
+        Assert.AreEqual("—", scene.VerticesText);
+    }
+
+    [TestMethod]
     public void Delta_banner_clears_when_the_gesture_ends()
     {
         using var fixture = new Fixture();
