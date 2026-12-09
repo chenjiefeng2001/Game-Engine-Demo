@@ -560,6 +560,7 @@ public static class TextCatalogFactory
         yield return New("viewport.stats.draw-calls", "DrawCalls -");
         yield return New("viewport.stats.triangles", "Triangles -");
         yield return New("viewport.stats.vertices", "Vertices -");
+        yield return New("viewport.stats.scene-counts", "Scene objects and selected nodes");
         yield return New("viewport.stats.frame-id", "frame -");
         yield return New("viewport.stats.frame-readout", "frame {0} {1}");
         yield return New("viewport.readback.async", "async");
@@ -678,6 +679,7 @@ public static class TextCatalogFactory
         yield return New("viewport.readout.empty-dip", "0 × 0 DIP");
         yield return New("viewport.readout.empty-pixels", "0 × 0 px @ 1.00");
         yield return New("viewport.readout.separator", "·");
+        yield return New("viewport.readout.counts", "{0} objects · {1} selected");
 
         yield return New("inspector.no-selection", "No selection");
         yield return New("inspector.no-project", "No project");

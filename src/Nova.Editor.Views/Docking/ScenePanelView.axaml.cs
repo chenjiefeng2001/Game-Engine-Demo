@@ -652,7 +652,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             ? (int)metadata.DrawCalls
             : _source.TryGetDrawCalls(out var drawCallCount) ? drawCallCount : null;
         var renderStats = _lastPresentedFrame?.Metadata?.RenderStats;
-        _viewModel?.UpdateMetrics(_source.LastFrameSeconds, drawCalls, renderStats);
+        int? entityCount = _lastPresentedFrame?.Metadata is { } frameMetadata
+            ? (int)frameMetadata.EntityCount
+            : null;
+        _viewModel?.UpdateMetrics(_source.LastFrameSeconds, drawCalls, renderStats, entityCount);
         // Projection polling is shell-global (EditorShellView) so inspector edits
         // still advance while this panel is hidden.
         _viewModel?.RefreshCameraSnapshot();

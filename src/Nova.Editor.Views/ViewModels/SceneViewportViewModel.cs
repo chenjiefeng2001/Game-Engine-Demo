@@ -111,6 +111,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _drawCallsText = "—";
     private string _trianglesText = "—";
     private string _verticesText = "—";
+    private int? _nativeEntityCount;
     private string _deltaText = string.Empty;
     private bool _showPictureInPicture;
     private bool _gameDebugMenuOpen;
@@ -153,6 +154,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 InvalidateVisibility();
                 ApplyVisibilityFilter();
             }
+            Raise(nameof(SelectedText));
+            Raise(nameof(SceneCountsText));
         };
         _onDocumentChanged = (_, _) =>
         {
@@ -173,6 +176,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 InvalidateVisibility();
                 ApplyVisibilityFilter();
             }
+            // No native frame yet (offline) means the object readout is derived
+            // from the document, so structural edits must refresh it.
+            Raise(nameof(ObjectsText));
+            Raise(nameof(SelectedText));
+            Raise(nameof(SceneCountsText));
         };
         _workspace.SceneProjectionChanged += _onSceneProjectionChanged;
         _workspace.Selection.Changed += _onSelectionChanged;
@@ -2257,6 +2265,22 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public string VerticesText => _verticesText;
 
+    /// <summary>
+    /// Scene object count from the presented frame, falling back to the managed
+    /// document when no native frame is available so the readout stays honest.
+    /// </summary>
+    public string ObjectsText =>
+        (_nativeEntityCount ?? CountSceneObjects())
+        .ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Live selection count from the managed selection service.</summary>
+    public string SelectedText =>
+        _workspace.Selection.SelectedIds.Count.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Combined "N objects · M selected" readout for the stats capsule.</summary>
+    public string SceneCountsText =>
+        NovaStrings.Format("viewport.readout.counts", ObjectsText, SelectedText);
+
     public string DeltaText => _deltaText;
 
     public double WidthDip => _widthDip;
@@ -2274,7 +2298,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     public void UpdateMetrics(double frameSeconds, int? drawCalls,
-        ViewportRenderStats? renderStats = null)
+        ViewportRenderStats? renderStats = null, int? entityCount = null)
     {
         if (double.IsFinite(frameSeconds) && frameSeconds > 0d)
         {
@@ -2292,12 +2316,29 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _verticesText = renderStats is { } vertices
             ? vertices.Vertices.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : "—";
+        _nativeEntityCount = entityCount;
 
         Raise(nameof(FpsText));
         Raise(nameof(FrameTimeText));
         Raise(nameof(DrawCallsText));
         Raise(nameof(TrianglesText));
         Raise(nameof(VerticesText));
+        Raise(nameof(ObjectsText));
+        Raise(nameof(SelectedText));
+        Raise(nameof(SceneCountsText));
+    }
+
+    /// <summary>
+    /// Managed node count used when no presented frame carries the native
+    /// entity count (offline viewport). The synthetic document root is not a
+    /// projected entity, so it is excluded just like the serializer does.
+    /// </summary>
+    private int CountSceneObjects()
+    {
+        var count = 0;
+        foreach (var _ in _workspace.Document.Root.Descendants())
+            ++count;
+        return count;
     }
 
     /// <summary>Live transform delta while a gizmo drag is in progress.</summary>
