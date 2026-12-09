@@ -2569,6 +2569,36 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
+    /// Aligns every selected subtree root's world rotation to the active object's
+    /// world rotation while keeping its position and scale. The active object
+    /// stays fixed, mirroring Unity's "Align Rotation to Active" and Unreal's
+    /// rotation snap. Nodes without rotation properties are left untouched so
+    /// the operation never fabricates transform data.
+    /// </summary>
+    public CommandResult AlignSelectionRotationToActive(string label)
+    {
+        if (!TryValidateSelectionTransformEdit(out var rejection))
+            return rejection;
+
+        var roots = SelectedSubtreeRoots();
+        if (roots.Count < 2)
+            return Fail(NovaStrings.Get("viewport.align.requires-two"));
+
+        var active = ActiveSubtreeRoot(roots);
+        if (active is null)
+            return Fail(NovaStrings.Get("viewport.align.requires-active"));
+
+        var targets = SelectionRotationAlignment.Plan(roots, active);
+        if (targets.Count == 0)
+            return Fail(NovaStrings.Get("viewport.align.requires-active"));
+
+        return ApplySelectionTransforms(
+            targets, label,
+            NovaStrings.Get("viewport.align.rotation-unchanged"),
+            RotationKeys, 3);
+    }
+
+    /// <summary>
     /// Resolves the active selection to the supplied subtree root that owns it.
     /// Returns null when nothing usable is selected, so callers can reject the
     /// command instead of silently aligning to an arbitrary object.
@@ -2637,22 +2667,36 @@ public sealed class EditorWorkspace
     /// The plan already contains world-transformed snapshots, so unchanged or
     /// missing position properties are skipped instead of writing stale data.
     /// </summary>
+    private static readonly string[] PositionKeys =
+        ["position.x", "position.y", "position.z"];
+    private static readonly string[] RotationKeys =
+        ["rotation.x", "rotation.y", "rotation.z"];
+
     private CommandResult ApplySelectionTransforms(
         IReadOnlyList<SelectionAlignTarget> targets,
         string label,
         string unchangedMessage)
+        => ApplySelectionTransforms(
+            targets, label, unchangedMessage, PositionKeys, 0);
+
+    private CommandResult ApplySelectionTransforms(
+        IReadOnlyList<SelectionAlignTarget> targets,
+        string label,
+        string unchangedMessage,
+        IReadOnlyList<string> keys,
+        int firstIndex)
     {
-        var keys = new[] { "position.x", "position.y", "position.z" };
         var commands = new List<IUndoableCommand>();
         foreach (var target in targets)
         {
-            for (var index = 0; index < keys.Length; index++)
+            for (var index = 0; index < keys.Count; index++)
             {
-                if (!target.Transform.HasProperty(index))
+                var transformIndex = firstIndex + index;
+                if (!target.Transform.HasProperty(transformIndex))
                     continue;
                 var key = keys[index];
                 var oldValue = target.Node.GetProperty(key);
-                var newValue = target.Transform[index];
+                var newValue = target.Transform[transformIndex];
                 if (Equals(oldValue, newValue))
                     continue;
                 commands.Add(new EditPropertyCommand(

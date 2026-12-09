@@ -75,6 +75,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         (NovaCommandIds.ViewportAlignActiveZMin, NovaStrings.Get("viewport.align-active.z-min")),
         (NovaCommandIds.ViewportAlignActiveZCenter, NovaStrings.Get("viewport.align-active.z-center")),
         (NovaCommandIds.ViewportAlignActiveZMax, NovaStrings.Get("viewport.align-active.z-max")),
+        (NovaCommandIds.ViewportAlignActiveRotation, NovaStrings.Get("viewport.align-active.rotation")),
     ];
     private SceneViewportViewModel? _viewModel;
     private TopLevel? _topLevel;

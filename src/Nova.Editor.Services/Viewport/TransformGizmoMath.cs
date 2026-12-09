@@ -339,6 +339,33 @@ public static class TransformGizmoMath
         return new TransformSnapshot(values, exists);
     }
 
+    /// <summary>
+    /// Builds a transform snapshot whose local Euler rotation produces the
+    /// requested world rotation under the node's current parent. Position and
+    /// scale are preserved, and the existence mask is kept so nodes without
+    /// rotation properties are not silently given new ones.
+    /// </summary>
+    public static TransformSnapshot AlignWorldRotation(
+        SceneNode node, Quaternion worldRotation)
+    {
+        var parent = node.Parent;
+        var parentRotation = parent is null
+            ? Quaternion.Identity
+            : WorldTransform(parent).Rotation;
+        var local = Quaternion.Normalize(
+            Quaternion.Inverse(parentRotation) *
+            Quaternion.Normalize(worldRotation));
+        var euler = EulerFromQuaternion(local);
+        var source = ReadTransform(node);
+        var values = new double[TransformKeys.Length];
+        for (var index = 0; index < values.Length; index++)
+            values[index] = source[index];
+        values[3] = euler.X;
+        values[4] = euler.Y;
+        values[5] = euler.Z;
+        return source.WithValues(values);
+    }
+
     public static bool WritePreview(SceneNode node, TransformSnapshot transform)
     {
         var changed = false;

@@ -1133,6 +1133,17 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
                 null, null, viewportCategory));
         }
 
+        // Rotation alignment reuses the active reference but copies only the
+        // world rotation, keeping each root's position and scale intact.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportAlignActiveRotation,
+            NovaStrings.Get("viewport.align-active.rotation"),
+            () => _workspace.CanEditScene
+                  && _workspace.Selection.SelectedIds.Count >= 2,
+            () => _workspace.AlignSelectionRotationToActive(
+                NovaStrings.Get("viewport.align-active.rotation")),
+            null, null, viewportCategory));
+
         // Distribute matches the second half of the Align/Distribute toolset
         // in Blender/Unity: three or more objects, extremes fixed, intermediate
         // centres or gaps made even.

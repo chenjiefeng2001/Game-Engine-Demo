@@ -227,6 +227,59 @@ public sealed class AlignSelectionTests
     }
 
     [TestMethod]
+    public void AlignRotationToActiveCopiesTheActiveWorldRotationAndUndoRestores()
+    {
+        var workspace = CreateWorkspace();
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+        var enemy = Find(workspace, "entity.enemy");
+        arena.SetProperty("rotation.z", 45d);
+        player.SetProperty("rotation.z", 90d);
+        enemy.SetProperty("rotation.z", 180d);
+        var playerX = (double)player.GetProperty("position.x")!;
+        workspace.Selection.SetSelection(
+            [arena.Id, player.Id, enemy.Id], arena.Id);
+
+        Assert.IsTrue(workspace.AlignSelectionRotationToActive(
+            "Align Rotation to Active").Success);
+
+        // Active keeps its rotation; the other roots adopt its world rotation
+        // while their positions stay put.
+        Assert.AreEqual(45d, (double)arena.GetProperty("rotation.z")!, 1e-4);
+        Assert.AreEqual(45d, (double)player.GetProperty("rotation.z")!, 1e-4);
+        Assert.AreEqual(45d, (double)enemy.GetProperty("rotation.z")!, 1e-4);
+        Assert.AreEqual(playerX, (double)player.GetProperty("position.x")!, 1e-9);
+
+        workspace.History.Undo();
+        Assert.AreEqual(45d, (double)arena.GetProperty("rotation.z")!, 1e-4);
+        Assert.AreEqual(90d, (double)player.GetProperty("rotation.z")!, 1e-4);
+        Assert.AreEqual(180d, (double)enemy.GetProperty("rotation.z")!, 1e-4);
+    }
+
+    [TestMethod]
+    public void AlignRotationToActiveIsRegisteredAndGated()
+    {
+        var workspace = CreateWorkspace();
+        using var shell = new EditorShellViewModel(workspace);
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+
+        workspace.Selection.Select(arena.Id);
+        Assert.IsFalse(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignActiveRotation));
+
+        workspace.Selection.SetSelection([arena.Id, player.Id], arena.Id);
+        Assert.IsTrue(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignActiveRotation));
+        Assert.IsTrue(shell.Workspace.Execute(
+            NovaCommandIds.ViewportAlignActiveRotation).Success);
+
+        var palette = shell.CommandPalette.Entries;
+        Assert.IsTrue(palette.Any(entry =>
+            entry.Id == NovaCommandIds.ViewportAlignActiveRotation));
+    }
+
+    [TestMethod]
     public void SingleSelectionIsRejectedAndShellRegistersAlignCommands()
     {
         var workspace = CreateWorkspace();
