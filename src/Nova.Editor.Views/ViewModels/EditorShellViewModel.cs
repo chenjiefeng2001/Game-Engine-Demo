@@ -310,6 +310,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Assets.MoveHandler = workspace.MoveAsset;
         Assets.MoveGuard = workspace.GetAssetMoveRejection;
         Assets.AssignHandler = AssignAssetFromBrowser;
+        Assets.CanAssignHandler = workspace.CanAssignAsset;
         Assets.RenameHandler = (relative, newName) =>
             workspace.RenameAsset(Assets.Catalog, relative, newName);
         Assets.DeleteHandler = relative =>
@@ -3087,6 +3088,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Assets.MoveHandler = null;
         Assets.MoveGuard = null;
         Assets.AssignHandler = null;
+        Assets.CanAssignHandler = null;
         Assets.RenameHandler = null;
         Assets.DeleteHandler = null;
         Assets.CreateFolderHandler = null;
