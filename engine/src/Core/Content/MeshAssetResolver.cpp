@@ -94,6 +94,11 @@ bool MeshAssetResolver::ReadProjectFile(const std::string& projectRelative,
 }
 
 MeshAssetResolveResult MeshAssetResolver::Resolve(const ResourceGUID& guid) {
+    return ResolveAs(guid, AssetType::Mesh);
+}
+
+MeshAssetResolveResult MeshAssetResolver::ResolveAs(const ResourceGUID& guid,
+                                                    AssetType expected) {
     MeshAssetResolveResult result;
     result.guid = guid;
     if (guid.IsNull()) {
@@ -113,7 +118,7 @@ MeshAssetResolveResult MeshAssetResolver::Resolve(const ResourceGUID& guid) {
         return result;
     }
     result.type = m_Committed.TypeOf(guid);
-    if (result.type != AssetType::Mesh) {
+    if (result.type != expected) {
         result.status = MeshResolveStatus::UnsupportedAssetType;
         result.error = "UNSUPPORTED_ASSET_TYPE: committed type is " +
                        std::string(ToString(result.type));

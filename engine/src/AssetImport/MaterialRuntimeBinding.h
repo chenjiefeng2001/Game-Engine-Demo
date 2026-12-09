@@ -87,4 +87,12 @@ MeshMaterialBindingResult BuildMeshMaterialBinding(
     const std::vector<std::pair<std::string, std::string>>& registryEntries,
     const MaterialAssetIo& io, const MaterialBindingBuildOptions& options = {});
 
+// Builds a one-slot binding straight from a committed Material asset path.
+// Per-entity overrides do not derive their path from a mesh name, so the
+// caller resolves the GUID through the manifest and passes the committed path.
+MeshMaterialBindingResult BuildSingleMaterialBinding(
+    const std::string& materialAssetPath,
+    const std::vector<std::pair<std::string, std::string>>& registryEntries,
+    const MaterialAssetIo& io, const MaterialBindingBuildOptions& options = {});
+
 } // namespace Engine::AssetImport

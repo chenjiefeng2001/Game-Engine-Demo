@@ -1,5 +1,6 @@
 #include "Engine/Core/RHI/MeshRuntimeScene.h"
 
+#include "AssetImport/MaterialRuntimeBinding.h"
 #include "AssetImport/MeshRuntimeLoader.h"
 
 #include "Engine/Core/GameObject/GameObject.h"
@@ -30,13 +31,15 @@ std::string JoinWarnings(const std::vector<std::string>& warnings) {
 void CollectMeshComponents(
     GameObject& object,
     std::unordered_map<std::string, std::vector<MeshComponent*>>& out,
-    std::vector<MeshComponent*>& unbound) {
+    std::vector<MeshComponent*>& unbound,
+    std::vector<MeshComponent*>& all) {
     if (auto* mc = object.GetComponent<MeshComponent>()) {
+        all.push_back(mc);
         if (mc->HasMeshGuid()) out[KeyOf(mc->GetMeshGuid())].push_back(mc);
         else unbound.push_back(mc);
     }
     for (const auto& child : object.GetChildren()) {
-        if (child) CollectMeshComponents(*child, out, unbound);
+        if (child) CollectMeshComponents(*child, out, unbound, all);
     }
 }
 
@@ -62,8 +65,9 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
 
     std::unordered_map<std::string, std::vector<MeshComponent*>> components;
     std::vector<MeshComponent*> unbound;
+    std::vector<MeshComponent*> all;
     for (const auto& object : scene.GetObjects()) {
-        if (object) CollectMeshComponents(*object, components, unbound);
+        if (object) CollectMeshComponents(*object, components, unbound, all);
     }
     for (MeshComponent* mc : unbound) mc->SetRuntimeUnbound();
     for (const auto& [key, list] : components)
@@ -154,7 +158,98 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
         it = referenced.count(it->first) == 0 ? m_Failures.erase(it)
                                                : std::next(it);
     }
+
+    ReconcileMaterialOverrides(all, stats);
     return stats;
+}
+
+void MeshRuntimeScene::ReconcileMaterialOverrides(
+    const std::vector<MeshComponent*>& components, SyncStats& stats) {
+    if (!m_Resolver) return;
+    const int64_t currentRevision = m_Resolver->CurrentCommittedRevision();
+
+    std::set<std::string> referenced;
+    for (MeshComponent* mc : components) {
+        if (!mc) continue;
+        if (!mc->HasMaterialGuid()) {
+            mc->ClearMaterialOverride();
+            continue;
+        }
+        const ResourceGUID guid = mc->GetMaterialGuid();
+        const std::string key = KeyOf(guid);
+        referenced.insert(key);
+
+        const auto existing = m_MaterialEntries.find(key);
+        if (existing != m_MaterialEntries.end() &&
+            existing->second.revision == currentRevision) {
+            mc->SetMaterialOverride(existing->second.binding);
+            continue;
+        }
+
+        const auto failed = m_MaterialFailures.find(key);
+        if (failed != m_MaterialFailures.end() &&
+            failed->second.revision == currentRevision) {
+            mc->SetMaterialOverrideError(failed->second.error);
+            continue;
+        }
+
+        const Content::MeshAssetResolveResult resolved =
+            m_Resolver->ResolveAs(guid, Content::AssetType::Material);
+        if (!resolved.ok) {
+            m_MaterialFailures[key] =
+                Failure{MeshRuntimeStatus::MaterialBindingFailure,
+                        resolved.error, currentRevision};
+            mc->SetMaterialOverrideError(resolved.error);
+            ++stats.materialsFailed;
+            continue;
+        }
+
+        AssetImport::MaterialAssetIo io;
+        io.readBytes = [this](const std::string& path,
+                              std::vector<uint8_t>& out) {
+            return m_Resolver->ReadProjectFile(path, out);
+        };
+        io.toAbsolutePath = [this](const std::string& path) {
+            return m_Resolver->AbsoluteProjectPath(path);
+        };
+        AssetImport::MaterialBindingBuildOptions options;
+        options.textureCache = m_TextureCache;
+        options.factory = m_Factory;
+        AssetImport::MeshMaterialBindingResult built =
+            AssetImport::BuildSingleMaterialBinding(
+                resolved.assetPath, m_Resolver->CommittedEntries(), io,
+                options);
+        if (!built.ok) {
+            m_MaterialFailures[key] =
+                Failure{MeshRuntimeStatus::MaterialBindingFailure,
+                        built.error, currentRevision};
+            mc->SetMaterialOverrideError(built.error);
+            ++stats.materialsFailed;
+            continue;
+        }
+
+        MaterialEntry entry;
+        entry.guid = guid;
+        entry.revision = currentRevision;
+        entry.binding = built.binding;
+        m_MaterialEntries[key] = entry;
+        m_MaterialFailures.erase(key);
+        mc->SetMaterialOverride(entry.binding);
+        ++stats.materialsLoaded;
+    }
+
+    for (auto it = m_MaterialEntries.begin(); it != m_MaterialEntries.end();) {
+        if (referenced.count(it->first) == 0) {
+            it = m_MaterialEntries.erase(it);
+            ++stats.materialsRemoved;
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_MaterialFailures.begin(); it != m_MaterialFailures.end();) {
+        it = referenced.count(it->first) == 0 ? m_MaterialFailures.erase(it)
+                                               : std::next(it);
+    }
 }
 
 void MeshRuntimeScene::Unload() {
@@ -164,6 +259,8 @@ void MeshRuntimeScene::Unload() {
     }
     m_Entries.clear();
     m_Failures.clear();
+    m_MaterialEntries.clear();
+    m_MaterialFailures.clear();
 }
 
 const MeshRuntimeScene::Entry* MeshRuntimeScene::FindForTesting(
