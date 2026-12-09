@@ -59,7 +59,7 @@ public static class SelectionAlignment
 
         var referenceIndex = reference is null
             ? -1
-            : IndexOf(list, reference);
+            : SelectionAlignmentBounds.IndexOf(list, reference);
         if (reference is not null && referenceIndex < 0)
             return Array.Empty<SelectionAlignTarget>();
 
@@ -94,17 +94,6 @@ public static class SelectionAlignment
         return result;
     }
 
-    private static int IndexOf(
-        IReadOnlyList<SceneNode> nodes, SceneNode reference)
-    {
-        for (var index = 0; index < nodes.Count; index++)
-        {
-            if (nodes[index].Id == reference.Id)
-                return index;
-        }
-        return -1;
-    }
-
     private static float Edge(
         SelectionAlignmentBounds boxes, int index, int axis,
         SelectionAlignMode mode) => mode switch
@@ -113,6 +102,40 @@ public static class SelectionAlignment
             SelectionAlignMode.Max => boxes.Max(index, axis),
             _ => (boxes.Min(index, axis) + boxes.Max(index, axis)) * 0.5f,
         };
+}
+
+/// <summary>
+/// Rotation alignment over a multi-selection. Every subtree root receives the
+/// active object's world rotation while its position and scale stay put; the
+/// active object itself is one of the roots and therefore remains unchanged.
+/// This mirrors Unity's "Align Rotation to Active" and Unreal's rotation snap.
+/// </summary>
+public static class SelectionRotationAlignment
+{
+    public static IReadOnlyList<SelectionAlignTarget> Plan(
+        IEnumerable<SceneNode> nodes, SceneNode reference)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        ArgumentNullException.ThrowIfNull(reference);
+        var list = nodes.ToArray();
+        if (list.Length == 0)
+            return Array.Empty<SelectionAlignTarget>();
+
+        var referenceIndex = SelectionAlignmentBounds.IndexOf(list, reference);
+        if (referenceIndex < 0)
+            return Array.Empty<SelectionAlignTarget>();
+
+        var worldRotation = TransformGizmoMath.WorldTransform(reference).Rotation;
+        var result = new SelectionAlignTarget[list.Length];
+        for (var index = 0; index < list.Length; index++)
+        {
+            result[index] = new SelectionAlignTarget(
+                list[index],
+                TransformGizmoMath.AlignWorldRotation(
+                    list[index], worldRotation));
+        }
+        return result;
+    }
 }
 
 /// <summary>
@@ -267,6 +290,17 @@ internal sealed class SelectionAlignmentBounds
 
     public float Min(int index, int axis) => Component(_min[index], axis);
     public float Max(int index, int axis) => Component(_max[index], axis);
+
+    public static int IndexOf(
+        IReadOnlyList<SceneNode> nodes, SceneNode reference)
+    {
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            if (nodes[index].Id == reference.Id)
+                return index;
+        }
+        return -1;
+    }
 
     private static float Component(Vector3 value, int axis) => axis switch
     {
