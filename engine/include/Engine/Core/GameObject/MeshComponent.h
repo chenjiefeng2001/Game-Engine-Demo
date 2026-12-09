@@ -13,6 +13,7 @@
 namespace Engine {
 
     class MeshRuntimeScene;
+    namespace AssetImport { struct MeshMaterialBinding; }
 
     // P6-1B B5-G4: runtime-only load state, never serialized. Asset identity is
     // the persisted GUID; status/error/revision are rebuildable runtime facts.
@@ -51,6 +52,18 @@ namespace Engine {
         void SetMeshGuid(const ResourceGUID& guid) { m_MeshGuid = guid; }
         const ResourceGUID& GetMeshGuid() const { return m_MeshGuid; }
         bool HasMeshGuid() const { return !m_MeshGuid.IsNull(); }
+
+        // Optional per-entity material override. The GUID is persisted with the
+        // scene; the runtime binding is rebuilt from the committed manifest and
+        // never serialized. A null GUID keeps the mesh's imported materials.
+        void SetMaterialGuid(const ResourceGUID& guid) { m_MaterialGuid = guid; }
+        const ResourceGUID& GetMaterialGuid() const { return m_MaterialGuid; }
+        bool HasMaterialGuid() const { return !m_MaterialGuid.IsNull(); }
+        std::shared_ptr<const AssetImport::MeshMaterialBinding>
+        GetMaterialOverride() const { return m_MaterialOverride; }
+        const std::string& GetMaterialOverrideError() const {
+            return m_MaterialOverrideError;
+        }
         static uint64_t FoldGuid(const ResourceGUID& guid) {
             if (guid.IsNull()) return 0;
             uint64_t h = guid.high * 0x9E3779B97F4A7C15ull;
@@ -84,7 +97,7 @@ namespace Engine {
         }
 
         // B6 component-contract properties (Inspector/read-only diagnostics).
-        size_t GetPropertyCount() const override { return 12; }
+        size_t GetPropertyCount() const override { return 14; }
         bool GetPropertyDesc(size_t index, ComponentPropertyDesc* out) const override {
             if (!out) return false;
             switch (index) {
@@ -100,6 +113,8 @@ namespace Engine {
             case 9: *out = {"runtimeWarnings", ComponentValueType::String, false}; return true;
             case 10: *out = {"roughness", ComponentValueType::Float, true}; return true;
             case 11: *out = {"metallic", ComponentValueType::Float, true}; return true;
+            case 12: *out = {"materialGuid", ComponentValueType::String, true}; return true;
+            case 13: *out = {"materialOverrideError", ComponentValueType::String, false}; return true;
             default: return false;
             }
         }
@@ -118,16 +133,24 @@ namespace Engine {
             case 9: out->type = ComponentValueType::String; out->stringValue = m_RuntimeWarnings; return true;
             case 10: out->type = ComponentValueType::Float; out->floatValue = m_Roughness; return true;
             case 11: out->type = ComponentValueType::Float; out->floatValue = m_Metallic; return true;
+            case 12: out->type = ComponentValueType::String; out->stringValue = m_MaterialGuid.ToHex(); return true;
+            case 13: out->type = ComponentValueType::String; out->stringValue = m_MaterialOverrideError; return true;
             default: return false;
             }
         }
         bool SetPropertyValue(size_t index, const ComponentPropertyValue& value) override {
-            if (index == 0 && value.type == ComponentValueType::String) {
-                if (value.stringValue.empty()) { m_MeshGuid = ResourceGUID::Null; return true; }
+            if ((index == 0 || index == 12) &&
+                value.type == ComponentValueType::String) {
+                if (value.stringValue.empty()) {
+                    if (index == 0) m_MeshGuid = ResourceGUID::Null;
+                    else m_MaterialGuid = ResourceGUID::Null;
+                    return true;
+                }
                 if (value.stringValue.size() != 32) return false;
                 const ResourceGUID parsed = ResourceGUID::FromHex(value.stringValue);
                 if (parsed.IsNull()) return false;
-                m_MeshGuid = parsed;
+                if (index == 0) m_MeshGuid = parsed;
+                else m_MaterialGuid = parsed;
                 return true;
             }
             if (index == 8 && value.type == ComponentValueType::Bool) { m_Visible = value.boolValue; return true; }
@@ -150,6 +173,8 @@ namespace Engine {
 
         void Serialize(nlohmann::json& json) const override {
             if (!m_MeshGuid.IsNull()) json["meshGuid"] = m_MeshGuid.ToHex();
+            if (!m_MaterialGuid.IsNull())
+                json["materialGuid"] = m_MaterialGuid.ToHex();
             json["visible"] = m_Visible;
             json["roughness"] = m_Roughness;
             json["metallic"] = m_Metallic;
@@ -157,6 +182,7 @@ namespace Engine {
 
         bool Deserialize(const nlohmann::json& json) override {
             m_MeshGuid = ResourceGUID::Null;
+            m_MaterialGuid = ResourceGUID::Null;
             m_Visible = true; // legacy component data had no visible field
             m_Roughness = 0.5f;
             m_Metallic = 0.0f;
@@ -179,22 +205,25 @@ namespace Engine {
             if (!readFactor("roughness", &m_Roughness) ||
                 !readFactor("metallic", &m_Metallic))
                 return false;
-            if (!json.contains("meshGuid")) {
-                m_Visible = visible;
+            auto readGuid = [&](const char* key, ResourceGUID* out) {
+                if (!json.contains(key)) return true;
+                if (!json[key].is_string()) return false;
+                const std::string hex = json[key].get<std::string>();
+                if (hex.size() != 32) return false;
+                for (const char c : hex) {
+                    const unsigned char u = static_cast<unsigned char>(c);
+                    if (!std::isxdigit(u)) return false;
+                }
+                const ResourceGUID parsed = ResourceGUID::FromHex(hex);
+                if (parsed.IsNull() &&
+                    hex.find_first_not_of('0') != std::string::npos)
+                    return false;
+                *out = parsed;
                 return true;
-            }
-            if (!json["meshGuid"].is_string()) return false;
-            const std::string hex = json["meshGuid"].get<std::string>();
-            if (hex.size() != 32) return false;
-            for (const char c : hex) {
-                const unsigned char u = static_cast<unsigned char>(c);
-                if (!std::isxdigit(u)) return false;
-            }
-            const ResourceGUID parsed = ResourceGUID::FromHex(hex);
-            if (parsed.IsNull() &&
-                hex.find_first_not_of('0') != std::string::npos)
+            };
+            if (!readGuid("meshGuid", &m_MeshGuid) ||
+                !readGuid("materialGuid", &m_MaterialGuid))
                 return false;
-            m_MeshGuid = parsed;
             m_Visible = visible;
             return true;
         }
@@ -225,6 +254,22 @@ namespace Engine {
 
     private:
         friend class MeshRuntimeScene;
+
+        void SetMaterialOverride(
+            std::shared_ptr<const AssetImport::MeshMaterialBinding> binding) {
+            m_MaterialOverride = std::move(binding);
+            m_MaterialOverrideError.clear();
+        }
+
+        void SetMaterialOverrideError(std::string error) {
+            m_MaterialOverride.reset();
+            m_MaterialOverrideError = std::move(error);
+        }
+
+        void ClearMaterialOverride() {
+            m_MaterialOverride.reset();
+            m_MaterialOverrideError.clear();
+        }
 
         std::string MeshName() const {
             if (m_ResolvedAssetPath.empty()) return {};
@@ -274,6 +319,7 @@ namespace Engine {
         }
 
         ResourceGUID m_MeshGuid = ResourceGUID::Null;
+        ResourceGUID m_MaterialGuid = ResourceGUID::Null;
         ResourceGUID m_ResolvedGuid = ResourceGUID::Null;
         MeshRuntimeStatus m_RuntimeStatus = MeshRuntimeStatus::NotRequested;
         std::string m_RuntimeError;
@@ -283,6 +329,8 @@ namespace Engine {
         uint32_t m_MaterialSlotCount = 0;
         std::string m_ResolvedAssetPath;
         std::shared_ptr<Mesh> m_Mesh;
+        std::shared_ptr<const AssetImport::MeshMaterialBinding> m_MaterialOverride;
+        std::string m_MaterialOverrideError;
     };
 
 } // namespace Engine

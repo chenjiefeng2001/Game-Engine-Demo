@@ -57,6 +57,7 @@ TEST(PrefabOverride, FieldAllowlistAndValueValidation) {
     EXPECT_EQ(spec.type, PrefabOverrideValueType::Float);
     EXPECT_TRUE(ResolvePrefabOverrideField("Transform", "rotation.w", &spec));
     EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "meshGuid", &spec));
+    EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "materialGuid", &spec));
     EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "roughness", &spec));
     EXPECT_EQ(spec.type, PrefabOverrideValueType::Float);
     EXPECT_TRUE(ResolvePrefabOverrideField("Mesh", "metallic", &spec));
@@ -93,6 +94,11 @@ TEST(PrefabOverride, FieldAllowlistAndValueValidation) {
         "Mesh", "meshGuid", "not-a-guid", &error));
     EXPECT_TRUE(ValidatePrefabOverrideValue(
         "Mesh", "meshGuid", "", &error));
+    EXPECT_TRUE(ValidatePrefabOverrideValue(
+        "Mesh", "materialGuid", "fedcba9876543210fedcba9876543210", &error));
+    EXPECT_FALSE(ValidatePrefabOverrideValue(
+        "Mesh", "materialGuid", "not-a-guid", &error));
+    EXPECT_TRUE(ValidatePrefabOverrideValue("Mesh", "materialGuid", "", &error));
     EXPECT_TRUE(ValidatePrefabOverrideValue("Mesh", "roughness", 0.4, &error));
     EXPECT_FALSE(ValidatePrefabOverrideValue("Mesh", "roughness", 1.5, &error));
     EXPECT_FALSE(ValidatePrefabOverrideValue("Mesh", "metallic", -0.1, &error));

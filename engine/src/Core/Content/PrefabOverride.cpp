@@ -56,7 +56,7 @@ bool ResolvePrefabOverrideField(const std::string& component,
         return false;
     }
     if (component == "Mesh") {
-        if (field == "meshGuid")
+        if (field == "meshGuid" || field == "materialGuid")
             return resolve(PrefabOverrideValueType::String);
         if (field == "roughness" || field == "metallic")
             return resolve(PrefabOverrideValueType::Float);
@@ -151,7 +151,8 @@ bool ValidatePrefabOverrideValue(const std::string& component,
         if (!value.is_string())
             return Fail(error, where + " must be a string");
         const std::string text = value.get<std::string>();
-        if (component == "Mesh" && field == "meshGuid" &&
+        if (component == "Mesh" &&
+            (field == "meshGuid" || field == "materialGuid") &&
             !IsCanonicalGuidOrEmpty(text))
             return Fail(error, where +
                                   " must be empty or a nonzero 32-hex GUID");
