@@ -297,6 +297,39 @@ public sealed class AssetSafetyTests
     }
 
     [TestMethod]
+    public void Dropping_an_assignable_asset_on_the_scene_root_creates_an_entity()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var root = workspace.Document.Root;
+        var before = root.Children.Count;
+
+        var mesh = workspace.AssignAsset(root.Id, "meshes/box.glb");
+
+        Assert.IsTrue(mesh.Success, mesh.Message);
+        Assert.AreEqual(before + 1, root.Children.Count);
+        var created = root.Children[^1];
+        Assert.IsTrue(created.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        Assert.IsFalse(created.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Sprite));
+        Assert.AreEqual("meshes/box.glb", created.GetProperty("mesh.asset"));
+
+        var script = workspace.AssignAsset(root.Id, "scripts/move.lua");
+
+        Assert.IsTrue(script.Success, script.Message);
+        Assert.AreEqual(before + 2, root.Children.Count);
+        var scripted = root.Children[^1];
+        Assert.IsTrue(scripted.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Script));
+        Assert.AreEqual("scripts/move.lua", scripted.GetProperty("script.asset"));
+
+        workspace.History.Undo();
+        workspace.History.Undo();
+        Assert.AreEqual(before, root.Children.Count);
+    }
+
+    [TestMethod]
     public void Keyboard_assign_keeps_the_legacy_mesh_renderer_contract()
     {
         var workspace = EditorWorkspace.CreateSample(
