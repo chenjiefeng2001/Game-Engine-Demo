@@ -80,6 +80,24 @@ public sealed class SelectionBoundsTests
     }
 
     [TestMethod]
+    public void Rotated_metadata_bounds_use_absolute_axis_contributions()
+    {
+        var node = Node("bounds.rotated", "Rotated", Vector3.Zero);
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("rotation.z", 45d);
+
+        Assert.IsTrue(SelectionBounds.TryComputeNode(node, out var min, out var max));
+        var expected = 0.5f * MathF.Sqrt(2f);
+        Assert.AreEqual(-expected, min.X, 1e-5f,
+            "a 45-degree cube must not lose its X extent");
+        Assert.AreEqual(expected, max.X, 1e-5f);
+        Assert.AreEqual(-expected, min.Y, 1e-5f);
+        Assert.AreEqual(expected, max.Y, 1e-5f);
+        Assert.AreEqual(-0.5f, min.Z, 1e-5f);
+        Assert.AreEqual(0.5f, max.Z, 1e-5f);
+    }
+
+    [TestMethod]
     public void Mesh_vertex_bounds_use_asymmetric_local_extents()
     {
         var node = Node("bounds.obj", "Obj", new Vector3(5f, 0f, 0f));
