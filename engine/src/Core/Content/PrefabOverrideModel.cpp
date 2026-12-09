@@ -59,9 +59,10 @@ bool ReadPrefabOverrideBaseValue(const PrefabModel& source,
         if (item.type == component) { found = &item; break; }
     if (!found)
         return Fail(error, "Prefab override component not found");
-    if (component == "Mesh" && field == "meshGuid") {
-        if (found->data.contains("meshGuid"))
-            *out = found->data["meshGuid"];
+    if (component == "Mesh" &&
+        (field == "meshGuid" || field == "materialGuid")) {
+        if (found->data.contains(field))
+            *out = found->data[field];
         else
             *out = std::string();
         return true;

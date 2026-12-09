@@ -68,12 +68,14 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
     EXPECT_FALSE(mc->HasMeshGuid());
 
     mc->SetMeshGuid(kGuidA);
+    mc->SetMaterialGuid(kGuidB);
     mc->m_Visible = false;
     mc->m_Roughness = 0.25f;
     mc->m_Metallic = 0.75f;
     nlohmann::json data;
     mc->Serialize(data);
     EXPECT_EQ(data["meshGuid"], kGuidA.ToHex());
+    EXPECT_EQ(data["materialGuid"], kGuidB.ToHex());
     EXPECT_EQ(data["visible"], false);
     EXPECT_FLOAT_EQ(data["roughness"].get<float>(), 0.25f);
     EXPECT_FLOAT_EQ(data["metallic"].get<float>(), 0.75f);
@@ -84,6 +86,7 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
     auto* rc = static_cast<MeshComponent*>(restored.get());
     EXPECT_TRUE(rc->Deserialize(data));
     EXPECT_EQ(rc->GetMeshGuid(), kGuidA);
+    EXPECT_EQ(rc->GetMaterialGuid(), kGuidB);
     EXPECT_FALSE(rc->m_Visible);
     EXPECT_FLOAT_EQ(rc->m_Roughness, 0.25f);
     EXPECT_FLOAT_EQ(rc->m_Metallic, 0.75f);
@@ -92,7 +95,7 @@ TEST(MeshComponentContractTest, RegisteredAndRoundTripsGuid) {
 TEST(MeshComponentContractTest, ReflectionPropertiesExposeGuidAndDiagnostics) {
     MeshComponent mc;
     ComponentPropertyValue value;
-    ASSERT_EQ(mc.GetPropertyCount(), 12u);
+    ASSERT_EQ(mc.GetPropertyCount(), 14u);
     ComponentPropertyDesc desc{};
     ASSERT_TRUE(mc.GetPropertyDesc(0, &desc));
     EXPECT_EQ(std::string(desc.name), "meshGuid");
@@ -141,6 +144,23 @@ TEST(MeshComponentContractTest, ReflectionPropertiesExposeGuidAndDiagnostics) {
     ASSERT_TRUE(mc.GetPropertyValue(11, &value));
     EXPECT_EQ(value.floatValue, 0.0f);
 
+    ComponentPropertyDesc material{};
+    ASSERT_TRUE(mc.GetPropertyDesc(12, &material));
+    EXPECT_EQ(std::string(material.name), "materialGuid");
+    EXPECT_EQ(material.type, ComponentValueType::String);
+    EXPECT_TRUE(material.editable);
+    ComponentPropertyValue materialWrite;
+    materialWrite.type = ComponentValueType::String;
+    materialWrite.stringValue = kGuidB.ToHex();
+    EXPECT_TRUE(mc.SetPropertyValue(12, materialWrite));
+    EXPECT_EQ(mc.GetMaterialGuid(), kGuidB);
+    materialWrite.stringValue = "not-a-guid";
+    EXPECT_FALSE(mc.SetPropertyValue(12, materialWrite));
+    EXPECT_EQ(mc.GetMaterialGuid(), kGuidB);
+    materialWrite.stringValue.clear();
+    EXPECT_TRUE(mc.SetPropertyValue(12, materialWrite));
+    EXPECT_FALSE(mc.HasMaterialGuid());
+
     ComponentPropertyValue pbr;
     pbr.type = ComponentValueType::Float;
     pbr.floatValue = 0.8f;
@@ -172,6 +192,15 @@ TEST(MeshComponentContractTest, RejectsMalformedGuidAndAcceptsExplicitNull) {
     mc.SetMeshGuid(kGuidB);
     EXPECT_TRUE(mc.Deserialize({{"meshGuid", "00000000000000000000000000000000"}}));
     EXPECT_TRUE(mc.GetMeshGuid().IsNull());
+
+    EXPECT_FALSE(mc.Deserialize({{"materialGuid", "not-a-guid"}}));
+    EXPECT_TRUE(mc.Deserialize(
+        {{"meshGuid", kGuidA.ToHex()}, {"materialGuid", kGuidB.ToHex()}}));
+    EXPECT_EQ(mc.GetMaterialGuid(), kGuidB);
+    EXPECT_FALSE(mc.Deserialize({{"materialGuid", ""}}));
+    EXPECT_TRUE(mc.Deserialize(
+        {{"materialGuid", "00000000000000000000000000000000"}}));
+    EXPECT_FALSE(mc.HasMaterialGuid());
 }
 
 TEST(MeshComponentContractTest, RejectsInvalidPbrFactors) {

@@ -54,7 +54,7 @@ std::vector<std::string> AllowedFields(const std::string& component) {
                 "rotation.x", "rotation.y", "rotation.z", "rotation.w",
                 "scale.x", "scale.y", "scale.z"};
     }
-    if (component == "Mesh") return {"meshGuid", "roughness", "metallic"};
+    if (component == "Mesh") return {"meshGuid", "materialGuid", "roughness", "metallic"};
     if (component == "Camera")
         return {"enabled", "zoom", "viewport", "bounds", "fov", "near", "far"};
     if (component == "Collider") {
@@ -71,7 +71,8 @@ nlohmann::json ComponentField(const PrefabComponentData* component,
                               const std::string& field) {
     if (!component) return nullptr;
     if (component->data.contains(field)) return component->data[field];
-    if (component->type == "Mesh" && field == "meshGuid") return std::string();
+    if (component->type == "Mesh" &&
+        (field == "meshGuid" || field == "materialGuid")) return std::string();
     return nullptr;
 }
 
@@ -94,7 +95,8 @@ nlohmann::json LocalComponentField(const PrefabLocalComponentSnapshot* component
                                    const std::string& field) {
     if (!component) return nullptr;
     if (component->data.contains(field)) return component->data[field];
-    if (component->type == "Mesh" && field == "meshGuid") return std::string();
+    if (component->type == "Mesh" &&
+        (field == "meshGuid" || field == "materialGuid")) return std::string();
     return nullptr;
 }
 

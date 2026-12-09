@@ -107,8 +107,9 @@ bool IsCanonicalGuid(const Json& value, ResourceGUID* out) {
 }
 
 bool ValidateMesh(const Json& data, const char* context, std::string* error) {
-    if (!CheckKeys(data, {"meshGuid", "visible", "roughness", "metallic"}, {},
-                   context, error))
+    if (!CheckKeys(data, {"meshGuid", "materialGuid", "visible", "roughness",
+                          "metallic"},
+                   {}, context, error))
         return false;
     if (data.contains("visible") && !data["visible"].is_boolean())
         return Fail(error, std::string(context) + ".visible must be boolean");
@@ -121,10 +122,14 @@ bool ValidateMesh(const Json& data, const char* context, std::string* error) {
         return true;
     };
     if (!checkFactor("roughness") || !checkFactor("metallic")) return false;
-    if (!data.contains("meshGuid")) return true;
-    if (!IsCanonicalGuid(data["meshGuid"], nullptr))
+    if (data.contains("meshGuid") &&
+        !IsCanonicalGuid(data["meshGuid"], nullptr))
         return Fail(error, std::string(context) + ".meshGuid must be a nonzero "
                               "canonical 32-hex GUID");
+    if (data.contains("materialGuid") &&
+        !IsCanonicalGuid(data["materialGuid"], nullptr))
+        return Fail(error, std::string(context) + ".materialGuid must be a "
+                              "nonzero canonical 32-hex GUID");
     return true;
 }
 
