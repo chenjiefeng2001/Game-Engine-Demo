@@ -16,4 +16,41 @@
     <ProjectReference Include="..\Nova.UI.Avalonia\Nova.UI.Avalonia.csproj" />
     <ProjectReference Include="..\Nova.UI.Theme\Nova.UI.Theme.csproj" />
   </ItemGroup>
+
+  <!-- The native bridge is built by CMake, not by this SDK project. Stage the
+       matching editor bridge (and its OpenAL dependency) into the app output so
+       a fresh managed build can never keep a stale ABI 1.34 DLL. Environment
+       layouts can override NovaBridgeDir explicitly. -->
+  <PropertyGroup>
+    <NovaRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</NovaRepoRoot>
+    <NovaBridgeDir Condition="'$(NovaBridgeDir)' == '' and Exists('$(NovaRepoRoot)\build\$(Configuration)\bridge\$(Configuration)\EditorBridge.dll')">$(NovaRepoRoot)\build\$(Configuration)\bridge\$(Configuration)</NovaBridgeDir>
+    <NovaBridgeDir Condition="'$(NovaBridgeDir)' == '' and Exists('$(NovaRepoRoot)\build\bridge\$(Configuration)\EditorBridge.dll')">$(NovaRepoRoot)\build\bridge\$(Configuration)</NovaBridgeDir>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(NovaBridgeDir)' != ''">
+    <NovaBridgeArtifact Include="$(NovaBridgeDir)\EditorBridge.dll" />
+    <NovaBridgeArtifact Include="$(NovaBridgeDir)\OpenAL32.dll"
+                        Condition="Exists('$(NovaBridgeDir)\OpenAL32.dll')" />
+  </ItemGroup>
+
+  <Target Name="StageNovaEngineBridge" AfterTargets="Build"
+          Condition="'$(NovaBridgeDir)' != ''">
+    <Copy SourceFiles="@(NovaBridgeArtifact)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="false" />
+    <Warning Condition="!Exists('$(NovaBridgeDir)\OpenAL32.dll')"
+             Text="Nova native bridge staged without OpenAL32.dll; EngineHost will fail to load. Source: $(NovaBridgeDir)" />
+  </Target>
+
+  <Target Name="StageNovaEngineBridgeForPublish" AfterTargets="Publish"
+          Condition="'$(NovaBridgeDir)' != ''">
+    <Copy SourceFiles="@(NovaBridgeArtifact)"
+          DestinationFolder="$(PublishDir)"
+          SkipUnchangedFiles="false" />
+  </Target>
+
+  <Target Name="WarnMissingNovaEngineBridge" AfterTargets="Build"
+          Condition="'$(NovaBridgeDir)' == ''">
+    <Warning Text="Nova native bridge not staged: build the native bridge first (expected $(NovaRepoRoot)\build\$(Configuration)\bridge\$(Configuration)\EditorBridge.dll)." />
+  </Target>
 </Project>

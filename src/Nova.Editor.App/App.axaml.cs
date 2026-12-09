@@ -116,37 +116,60 @@ public partial class App : Application
                 "1",
                 StringComparison.Ordinal))
         {
+            workspace.Log.Info(
+                "viewport: disabled by NOVA_VIEWPORT_OFFLINE=1; using offline placeholder");
             return;
         }
 
         if (root is null)
+        {
+            workspace.Log.Warning(
+                "viewport: project root unavailable; using offline placeholder");
             return;
+        }
 
-        const string manifest = "assets/gp01/manifest.json";
-        const string scene = "assets/gp01/Main.scene";
+        var manifest = "assets/gp01/manifest.json";
+        var scene = "assets/gp01/Main.scene";
         try
         {
             var store = new ManagedSceneStore(root, scene);
             var (nativeManifest, nativeScene) = store.ResolveNativeInputs();
             if (!File.Exists(nativeManifest) || !File.Exists(nativeScene))
+            {
+                workspace.Log.Warning(
+                    $"viewport: native content missing (manifest={nativeManifest}, " +
+                    $"scene={nativeScene}); using offline placeholder");
                 return;
+            }
+
+            // The native contract takes project-relative paths. ResolveNativeInputs
+            // returns absolute paths (legacy or .engine-content revisions), so
+            // normalize before handing them to the engine host.
+            manifest = ToProjectRelative(root, nativeManifest);
+            scene = ToProjectRelative(root, nativeScene);
         }
         catch (Exception ex)
         {
-            workspace.Log.Warning($"viewport: native content revision unavailable ({ex.Message})");
+            workspace.Log.Warning(
+                $"viewport: native content revision unavailable ({ex.Message}); " +
+                "using offline placeholder");
             return;
         }
 
         var source = NativeViewportFrameSource.TryCreate(root, manifest, scene, out var error);
         if (source is null)
         {
-            workspace.Log.Info($"viewport: engine host unavailable ({error}); using offline placeholder");
+            workspace.Log.Warning(
+                $"viewport: engine host unavailable ({error}); using offline placeholder");
             return;
         }
 
         workspace.ViewportFrameSource = source;
         workspace.Log.Info($"viewport: engine-host frames attached ({scene})");
     }
+
+    private static string ToProjectRelative(string root, string path)
+        => Path.GetRelativePath(root, path).Replace('\\', '/');
 
     /// <summary>
     /// Explicit project root for a launched session. The production default is
