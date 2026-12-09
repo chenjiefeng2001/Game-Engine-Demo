@@ -2512,6 +2512,27 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
+    /// Number of independent subtree roots in the current selection. Nested
+    /// children collapse into their selected ancestor, so this is the count the
+    /// align/distribute gates must use instead of raw selected-id count.
+    /// </summary>
+    public int SelectedSubtreeRootCount => SelectedSubtreeRoots().Count;
+
+    /// <summary>
+    /// True when the selection has at least two subtree roots and the active
+    /// node resolves to one of them. Align-to-active commands use this so menus
+    /// and the palette never advertise an operation that must reject.
+    /// </summary>
+    public bool CanAlignToActive
+    {
+        get
+        {
+            var roots = SelectedSubtreeRoots();
+            return roots.Count >= 2 && ActiveSubtreeRoot(roots) is not null;
+        }
+    }
+
+    /// <summary>
     /// Aligns the selected subtree roots along one world axis using their world
     /// AABB edges/centres (falling back to pivots when bounds are unavailable).
     /// Only position properties that actually differ are committed, and every
@@ -2685,16 +2706,16 @@ public sealed class EditorWorkspace
         return true;
     }
 
-    /// <summary>
-    /// Applies a planned set of world translations as one composite undo entry.
-    /// The plan already contains world-transformed snapshots, so unchanged or
-    /// missing position properties are skipped instead of writing stale data.
-    /// </summary>
     private static readonly string[] PositionKeys =
         ["position.x", "position.y", "position.z"];
     private static readonly string[] RotationKeys =
         ["rotation.x", "rotation.y", "rotation.z"];
 
+    /// <summary>
+    /// Applies a planned set of world translations as one composite undo entry.
+    /// The plan already contains world-transformed snapshots, so unchanged or
+    /// missing position properties are skipped instead of writing stale data.
+    /// </summary>
     private CommandResult ApplySelectionTransforms(
         IReadOnlyList<SelectionAlignTarget> targets,
         string label,

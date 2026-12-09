@@ -1092,7 +1092,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             router.Register(new CommandDescriptor(
                 align.Id, align.Label,
                 () => _workspace.CanEditScene
-                      && _workspace.Selection.SelectedIds.Count >= 2,
+                      && _workspace.SelectedSubtreeRootCount >= 2,
                 () => _workspace.AlignSelection(align.Axis, align.Mode, align.Label),
                 null, null, viewportCategory));
         }
@@ -1126,8 +1126,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         {
             router.Register(new CommandDescriptor(
                 align.Id, align.Label,
-                () => _workspace.CanEditScene
-                      && _workspace.Selection.SelectedIds.Count >= 2,
+                () => _workspace.CanEditScene && _workspace.CanAlignToActive,
                 () => _workspace.AlignSelectionToActive(
                     align.Axis, align.Mode, align.Label),
                 null, null, viewportCategory));
@@ -1138,8 +1137,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         router.Register(new CommandDescriptor(
             NovaCommandIds.ViewportAlignActiveRotation,
             NovaStrings.Get("viewport.align-active.rotation"),
-            () => _workspace.CanEditScene
-                  && _workspace.Selection.SelectedIds.Count >= 2,
+            () => _workspace.CanEditScene && _workspace.CanAlignToActive,
             () => _workspace.AlignSelectionRotationToActive(
                 NovaStrings.Get("viewport.align-active.rotation")),
             null, null, viewportCategory));
@@ -1150,7 +1148,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             NovaCommandIds.ViewportAlignToCursor,
             NovaStrings.Get("viewport.align.cursor"),
             () => _workspace.CanEditScene
-                  && _workspace.Selection.SelectedIds.Count >= 1,
+                  && _workspace.SelectedSubtreeRootCount >= 1,
             () => _workspace.AlignSelectionToCursor(
                 Scene.CursorPosition,
                 NovaStrings.Get("viewport.align.cursor")),
@@ -1180,7 +1178,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             router.Register(new CommandDescriptor(
                 distribute.Id, distribute.Label,
                 () => _workspace.CanEditScene
-                      && _workspace.Selection.SelectedIds.Count >= 3,
+                      && _workspace.SelectedSubtreeRootCount >= 3,
                 () => _workspace.DistributeSelection(
                     distribute.Axis, distribute.Mode, distribute.Label),
                 null, null, viewportCategory));
