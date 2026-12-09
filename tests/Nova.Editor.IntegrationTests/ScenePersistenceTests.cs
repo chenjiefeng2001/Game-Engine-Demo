@@ -241,6 +241,52 @@ public sealed class ScenePersistenceTests
     }
 
     [TestMethod]
+    public void Collider_enabled_override_roundtrips_through_import_and_projection()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nova-collider-enabled-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "assets", "gp01"));
+        var scene = Path.Combine(root, "assets", "gp01", "Main.scene");
+        var manifest = Path.Combine(root, "assets", "gp01", "manifest.json");
+        const string prefabGuid = "d2000000000000000000000000000002";
+        File.WriteAllText(manifest, "{\"version\":1,\"assets\":[]}");
+        File.WriteAllText(scene,
+            "{\"format\":\"engine.scene\",\"version\":2,\"entities\":[" +
+            "{\"id\":11,\"name\":\"Hero\",\"position\":[0,0,0],\"components\":[" +
+            "{\"type\":\"Collider\",\"data\":{\"enabled\":true,\"shape\":\"Box\"," +
+            "\"radius\":0.5,\"halfX\":0.5,\"halfY\":0.5,\"isSensor\":false," +
+            "\"category\":1,\"mask\":65535}}]," +
+            "\"prefabInstance\":{\"guid\":\"" + prefabGuid + "\",\"sourceRevision\":1," +
+            "\"sourceDigest\":\"0123456789abcdef\",\"sourcePath\":\"prefabs/hero.prefab\"," +
+            "\"localToScene\":{\"1\":11},\"syncState\":\"overrides\"," +
+            "\"overrides\":[{\"localId\":1,\"component\":\"Collider\"," +
+            "\"field\":\"enabled\",\"value\":false}]}}]}");
+
+        var document = NativeSceneDocumentLoader.Load(scene, manifest);
+        var hero = document.Find(new UiId("native.000000000000000b"))!;
+
+        // The source value stays the base value; the override is tracked separately.
+        Assert.AreEqual(true, hero.GetProperty("collider.enabled"));
+        Assert.AreEqual(false, hero.PrefabOverrides["property:collider.enabled"]);
+
+        var managed = EditorSceneSerializer.Deserialize(
+            EditorSceneSerializer.Serialize(document));
+        Assert.AreEqual(false,
+            managed.Find(hero.Id)!.PrefabOverrides["property:collider.enabled"]);
+
+        var json = SceneProjectionSerializer.SerializeFull(
+            managed, new SceneProjectionIdentity(), managed.Revision, 1);
+        using var parsed = JsonDocument.Parse(json);
+        var metadata = parsed.RootElement.GetProperty("entities")
+            .EnumerateArray()
+            .Single(item => item.GetProperty("id").GetUInt64() == 11)
+            .GetProperty("prefabInstance");
+        var record = metadata.GetProperty("overrides").EnumerateArray().Single();
+        Assert.AreEqual("Collider", record.GetProperty("component").GetString());
+        Assert.AreEqual("enabled", record.GetProperty("field").GetString());
+        Assert.IsFalse(record.GetProperty("value").GetBoolean());
+    }
+
+    [TestMethod]
     public void Managed_override_keys_map_only_to_native_allowlisted_fields()
     {
         Assert.IsTrue(PrefabOverrideMapping.TryMapManagedOverride(
@@ -265,6 +311,20 @@ public sealed class ScenePersistenceTests
         Assert.AreEqual("fov", cameraFov.Field);
         Assert.AreEqual(55d, cameraFovValue);
 
+        // Collider.enabled is a real schema row and a native allowlist field.
+        Assert.IsTrue(PrefabOverrideMapping.TryMapManagedOverride(
+            "property:collider.enabled", false,
+            out var colliderEnabled, out var colliderEnabledValue));
+        Assert.AreEqual("Collider", colliderEnabled.Component);
+        Assert.AreEqual("enabled", colliderEnabled.Field);
+        Assert.AreEqual(false, colliderEnabledValue);
+        Assert.IsTrue(PrefabOverrideMapping.TryMapNativeField(
+            "Collider", "enabled", out var nativeColliderEnabled,
+            out var nativeColliderEnabledKind));
+        Assert.AreEqual("collider.enabled", nativeColliderEnabled);
+        Assert.AreEqual(PrefabOverrideMapping.ValueKind.Bool,
+            nativeColliderEnabledKind);
+
         // Component add/remove overrides have no native record equivalent.
         Assert.IsFalse(PrefabOverrideMapping.TryMapManagedOverride(
             "component:Mesh", true, out _, out _));
@@ -284,6 +344,58 @@ public sealed class ScenePersistenceTests
             "property:collider.category", 70000d, out _, out _));
         Assert.IsFalse(PrefabOverrideMapping.TryMapManagedOverride(
             "property:collider.radius", double.NaN, out _, out _));
+    }
+
+    [TestMethod]
+    public void Native_allowlisted_component_fields_all_have_managed_rows()
+    {
+        // Mirrors Engine::Content::AllowedFields for the component types that
+        // carry authoring rows. Mesh.meshGuid and Mesh.visible stay excluded:
+        // the first needs the asset registry, the second is not native-allowlisted.
+        var fields = new (string Component, string Field)[]
+        {
+            ("Mesh", "roughness"),
+            ("Mesh", "metallic"),
+            ("Camera", "enabled"),
+            ("Camera", "zoom"),
+            ("Camera", "viewport"),
+            ("Camera", "bounds"),
+            ("Camera", "fov"),
+            ("Camera", "near"),
+            ("Camera", "far"),
+            ("Collider", "enabled"),
+            ("Collider", "shape"),
+            ("Collider", "radius"),
+            ("Collider", "halfX"),
+            ("Collider", "halfY"),
+            ("Collider", "isSensor"),
+            ("Collider", "category"),
+            ("Collider", "mask"),
+            ("RigidBody", "motionType"),
+            ("RigidBody", "linearDamping"),
+            ("RigidBody", "angularDamping"),
+        };
+
+        foreach (var (component, field) in fields)
+        {
+            Assert.IsTrue(PrefabOverrideMapping.TryMapNativeField(
+                component, field, out var sceneKey, out var kind), $"{component}.{field}");
+            Assert.AreEqual(component.ToLowerInvariant() + "." + field, sceneKey);
+            Assert.IsTrue(SceneNodeSchema.DefinitionsFor(component)
+                .Any(property => property.Key == sceneKey), sceneKey);
+
+            object value = kind switch
+            {
+                PrefabOverrideMapping.ValueKind.Bool => true,
+                PrefabOverrideMapping.ValueKind.Integer => 1,
+                PrefabOverrideMapping.ValueKind.String => "probe",
+                _ => 1d,
+            };
+            Assert.IsTrue(PrefabOverrideMapping.TryMapManagedOverride(
+                "property:" + sceneKey, value, out var mapped, out _), sceneKey);
+            Assert.AreEqual(component, mapped.Component);
+            Assert.AreEqual(field, mapped.Field);
+        }
     }
 
     [TestMethod]
