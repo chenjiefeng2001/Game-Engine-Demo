@@ -139,6 +139,42 @@ public static class SelectionRotationAlignment
 }
 
 /// <summary>
+/// Group translation to the viewport 3D cursor. The whole selection moves by a
+/// single world delta so its combined AABB centre lands on the cursor on all
+/// three axes, while relative layout is preserved. This mirrors Blender's
+/// "Snap Selection to Cursor" and falls back to pivots when bounds are
+/// unavailable instead of fabricating an extent.
+/// </summary>
+public static class SelectionCursorAlignment
+{
+    public static IReadOnlyList<SelectionAlignTarget> Plan(
+        IEnumerable<SceneNode> nodes, Vector3 cursor,
+        IMeshBoundsProvider? meshBounds = null)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        var list = nodes.ToArray();
+        if (list.Length == 0)
+            return Array.Empty<SelectionAlignTarget>();
+
+        var boxes = SelectionAlignmentBounds.Compute(list, meshBounds);
+        var centre = new Vector3(
+            (boxes.SelectionMin(0) + boxes.SelectionMax(0)) * 0.5f,
+            (boxes.SelectionMin(1) + boxes.SelectionMax(1)) * 0.5f,
+            (boxes.SelectionMin(2) + boxes.SelectionMax(2)) * 0.5f);
+        var delta = cursor - centre;
+
+        var result = new SelectionAlignTarget[list.Length];
+        for (var index = 0; index < list.Length; index++)
+        {
+            result[index] = new SelectionAlignTarget(
+                list[index],
+                TransformGizmoMath.TranslateWorld(list[index], delta));
+        }
+        return result;
+    }
+}
+
+/// <summary>
 /// World-space distribution over three or more subtree roots. The first and
 /// last object on the axis stay fixed; intermediate objects move so centres
 /// are evenly spaced (<see cref="SelectionDistributeMode.Centers"/>) or the

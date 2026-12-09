@@ -2922,6 +2922,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 }
                 menu.Items.Add(alignActive);
             }
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.context.align-cursor"),
+                NovaIconKind.Snap,
+                () => shell.Workspace.Execute(NovaCommandIds.ViewportAlignToCursor),
+                shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportAlignToCursor)));
             if (shell.Workspace.Selection.SelectedIds.Count >= 3)
             {
                 var distribute = new MenuItem

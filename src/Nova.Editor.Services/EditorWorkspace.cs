@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Nova.Editor.Services.Commands;
 using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Hierarchy;
@@ -2596,6 +2597,28 @@ public sealed class EditorWorkspace
             targets, label,
             NovaStrings.Get("viewport.align.rotation-unchanged"),
             RotationKeys, 3);
+    }
+
+    /// <summary>
+    /// Moves the whole selection so its combined world AABB centre lands on the
+    /// viewport 3D cursor, preserving relative layout as one undo entry. Bounds
+    /// come from real meshes when available and fall back to component metadata
+    /// or pivots, matching the rest of the align toolset.
+    /// </summary>
+    public CommandResult AlignSelectionToCursor(Vector3 cursor, string label)
+    {
+        if (!TryValidateSelectionTransformEdit(out var rejection))
+            return rejection;
+
+        var roots = SelectedSubtreeRoots();
+        if (roots.Count == 0)
+            return Fail(NovaStrings.Get("viewport.align.cursor.requires-selection"));
+
+        return ApplySelectionTransforms(
+            SelectionCursorAlignment.Plan(
+                roots, cursor, SelectionMeshBoundsProvider),
+            label,
+            NovaStrings.Get("viewport.align.cursor.unchanged"));
     }
 
     /// <summary>

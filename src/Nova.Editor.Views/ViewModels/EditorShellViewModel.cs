@@ -1144,6 +1144,18 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
                 NovaStrings.Get("viewport.align-active.rotation")),
             null, null, viewportCategory));
 
+        // Snap the whole selection to the editable 3D cursor. This is a group
+        // translation, so relative layout is preserved and one undo restores it.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportAlignToCursor,
+            NovaStrings.Get("viewport.align.cursor"),
+            () => _workspace.CanEditScene
+                  && _workspace.Selection.SelectedIds.Count >= 1,
+            () => _workspace.AlignSelectionToCursor(
+                Scene.CursorPosition,
+                NovaStrings.Get("viewport.align.cursor")),
+            null, null, viewportCategory));
+
         // Distribute matches the second half of the Align/Distribute toolset
         // in Blender/Unity: three or more objects, extremes fixed, intermediate
         // centres or gaps made even.
