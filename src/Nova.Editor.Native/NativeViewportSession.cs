@@ -230,7 +230,7 @@ public sealed class NativeViewportSession : IDisposable
 
         if (!NativeBridgeLocator.TryLoad(out var dllPath))
         {
-            error = "EditorBridge.dll not found";
+            error = NativeBridgeLocator.LastError ?? "EditorBridge.dll not found";
             return null;
         }
 
@@ -245,7 +245,9 @@ public sealed class NativeViewportSession : IDisposable
             var abi = EditorBridgeApi.EngineHost_GetApiVersion();
             if (abi != EditorBridgeApi.ExpectedAbiVersion)
             {
-                error = $"ABI mismatch: expected 0x{EditorBridgeApi.ExpectedAbiVersion:X8}, got 0x{abi:X8}";
+                error =
+                    $"ABI mismatch: expected 0x{EditorBridgeApi.ExpectedAbiVersion:X8}, " +
+                    $"got 0x{abi:X8} from {dllPath}";
                 return null;
             }
 
@@ -253,7 +255,9 @@ public sealed class NativeViewportSession : IDisposable
             var host = EditorBridgeApi.EngineHost_Create(ref result);
             if (host == IntPtr.Zero)
             {
-                error = $"EngineHost_Create failed (status={result.Status}) [{dllPath}]";
+                error =
+                    $"EngineHost_Create failed (status={result.Status}, " +
+                    $"stage={result.Stage}, error={result.ErrorCode}) [{dllPath}]";
                 return null;
             }
 
@@ -268,7 +272,7 @@ public sealed class NativeViewportSession : IDisposable
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            error = ex.Message;
+            error = $"{ex.Message} [{dllPath}]";
             return null;
         }
     }
@@ -280,7 +284,10 @@ public sealed class NativeViewportSession : IDisposable
             _host, projectRoot, manifest, scene, ref result);
         if (code < 0 || result.Status != EditorBridgeApi.StatusSuccess)
         {
-            error = $"open project failed (code={code}, status={result.Status})";
+            error =
+                $"open project failed (code={code}, status={result.Status}, " +
+                $"stage={result.Stage}, error={result.ErrorCode}) " +
+                $"[manifest={manifest}, scene={scene}, diagnostic={ReadDiagnostic()}]";
             return false;
         }
 
