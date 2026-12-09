@@ -57,7 +57,17 @@ public static class SelectionBounds
             MathF.Abs(half.X * world.Scale.X),
             MathF.Abs(half.Y * world.Scale.Y),
             MathF.Abs(half.Z * world.Scale.Z));
-        var rotated = Vector3.Abs(Vector3.Transform(scaled, world.Rotation));
+        // Sum the absolute contribution of each local axis. Transforming the
+        // extent vector as a whole and taking Abs() under-estimates rotated
+        // boxes (a cube rotated 45 degrees even collapses to zero on one axis),
+        // which would make min/max alignment snap to the wrong edge.
+        var rotated =
+            Vector3.Abs(Vector3.Transform(Vector3.UnitX, world.Rotation))
+                * scaled.X +
+            Vector3.Abs(Vector3.Transform(Vector3.UnitY, world.Rotation))
+                * scaled.Y +
+            Vector3.Abs(Vector3.Transform(Vector3.UnitZ, world.Rotation))
+                * scaled.Z;
         min = world.Position - rotated;
         max = world.Position + rotated;
         return

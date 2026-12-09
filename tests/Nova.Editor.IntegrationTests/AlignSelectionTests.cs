@@ -110,6 +110,35 @@ public sealed class AlignSelectionTests
     }
 
     [TestMethod]
+    public void AlignUsesRotatedWorldBoundsAndNotUnderEstimatedMetadata()
+    {
+        var workspace = CreateWorkspace();
+        var arena = Find(workspace, "entity.arena");
+        var player = Find(workspace, "entity.player");
+        Assert.IsTrue(workspace.TryAddComponent(
+            arena.Id, SceneComponentTypes.Collider).Success);
+        arena.SetProperty("collider.halfX", 2d);
+        arena.SetProperty("collider.halfY", 1d);
+        arena.SetProperty("rotation.z", 45d);
+        arena.SetProperty("position.x", 0d);
+        player.SetProperty("position.x", 10d);
+
+        workspace.Selection.SetSelection([arena.Id, player.Id], arena.Id);
+        Assert.IsTrue(workspace.AlignSelection(
+            SelectionAlignAxis.X, SelectionAlignMode.Max, "Max X").Success);
+
+        // A box rotated 45 degrees spans |cos45|*2 + |sin45|*1 on X (~2.121),
+        // so its right edge must still meet the (0.5) unit footprint of the
+        // other root at x=10.5. Rotating the extent vector as a whole would
+        // under-estimate this to 0.707 and move arena too far right.
+        var extent = 2f * MathF.Cos(MathF.PI / 4f)
+                     + 1f * MathF.Sin(MathF.PI / 4f);
+        Assert.AreEqual(10.5f - extent, WorldX(arena), 1e-3f);
+        Assert.AreEqual(10.5f, WorldX(arena) + extent, 1e-3f);
+        Assert.AreEqual(10f, WorldX(player), 1e-3f);
+    }
+
+    [TestMethod]
     public void NestedSelectionAlignsTheParentOnceAndLeavesChildLocalPose()
     {
         var workspace = CreateWorkspace();
