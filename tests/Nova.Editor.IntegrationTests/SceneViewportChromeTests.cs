@@ -518,11 +518,44 @@ public sealed class SceneViewportChromeTests
         var scene = fixture.ViewModel.Scene;
 
         scene.UpdateMetrics(1d / 60d, drawCalls: 12,
-            renderStats: new ViewportRenderStats(12, 3456, 2048, 9));
+            renderStats: new ViewportRenderStats(12, 3456, 2048, 9),
+            entityCount: 9);
 
         Assert.AreEqual("12", scene.DrawCallsText);
         Assert.AreEqual("3456", scene.TrianglesText);
         Assert.AreEqual("2048", scene.VerticesText);
+        Assert.AreEqual("9", scene.ObjectsText);
+    }
+
+    [TestMethod]
+    public void Telemetry_reports_scene_object_and_live_selection_counts()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        var workspace = fixture.ViewModel.Workspace;
+        var nodes = workspace.Document.Root.Children.ToArray();
+        Assert.IsTrue(nodes.Length >= 2, "sample scene needs two nodes");
+        workspace.Selection.SetSelection(new[] { nodes[0].Id, nodes[1].Id });
+
+        scene.UpdateMetrics(1d / 60d, drawCalls: 12, entityCount: 9);
+
+        Assert.AreEqual("9", scene.ObjectsText);
+        Assert.AreEqual("2", scene.SelectedText);
+        Assert.AreEqual("9 objects · 2 selected", scene.SceneCountsText);
+    }
+
+    [TestMethod]
+    public void Telemetry_falls_back_to_the_managed_object_count_when_offline()
+    {
+        using var fixture = new Fixture();
+        var scene = fixture.ViewModel.Scene;
+        var expected = fixture.ViewModel.Workspace.Document.Root
+            .Descendants().Count();
+
+        scene.UpdateMetrics(1d / 60d, drawCalls: null, entityCount: null);
+
+        Assert.AreEqual(expected.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            scene.ObjectsText);
     }
 
     [TestMethod]

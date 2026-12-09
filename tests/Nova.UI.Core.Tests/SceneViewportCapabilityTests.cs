@@ -168,6 +168,7 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsFalse(wide.IsOverflowed(SceneViewportOverlayAction.Camera));
         Assert.IsFalse(wide.IsOverflowed(SceneViewportOverlayAction.Snap));
         Assert.IsTrue(wide.ShowSnapPreset);
+        Assert.IsTrue(wide.ShowSceneCounts);
 
         var narrow = SceneViewportOverlayLayout.Compute(520d, SceneViewportCapabilities.EngineHost);
         Assert.IsTrue(narrow.Compact);
@@ -179,6 +180,7 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(tight.IsOverflowed(SceneViewportOverlayAction.Snap));
         Assert.IsFalse(tight.ShowSnapPreset);
         Assert.IsFalse(tight.ShowDrawCalls, "a tight capsule still hides the stats row");
+        Assert.IsFalse(tight.ShowSceneCounts, "a tight capsule hides the scene counts too");
     }
 
     [TestMethod]

@@ -125,6 +125,7 @@ public readonly record struct SceneViewportOverlayLayout(
     bool ShowStats,
     bool ShowDrawCalls,
     bool ShowRenderStats,
+    bool ShowSceneCounts,
     bool ShowSnapPreset)
 {
     /// <summary>Below this width the right capsule folds into one overflow button.</summary>
@@ -171,6 +172,10 @@ public readonly record struct SceneViewportOverlayLayout(
             // Never pretend a number exists when the ABI does not export it.
             ShowDrawCalls: capabilities.SupportsDrawCallStats && !tight,
             ShowRenderStats: capabilities.SupportsRenderStats && !tight,
+            // Object/selection counts come from the managed document and the
+            // presented frame metadata, so they remain meaningful offline and
+            // only drop out when the capsule is too narrow for the full row.
+            ShowSceneCounts: !tight,
             ShowSnapPreset: !tight);
     }
 
