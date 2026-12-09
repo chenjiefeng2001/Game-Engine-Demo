@@ -317,6 +317,13 @@ namespace AssetImport { struct MeshMaterialBinding; }
                                     class Shader& shader,
                                     uint32_t spanMaterialIndex = 0xFFFFFFFFu);
 
+        /// Binds an explicit material override for one entity. Used before the
+        /// span loop so the per-entity Material asset wins over the mesh's
+        /// imported per-slot materials.
+        void ApplyMaterialBinding(
+            const AssetImport::MeshMaterialBinding& binding, class Shader& shader,
+            uint32_t spanMaterialIndex = 0xFFFFFFFFu);
+
         std::shared_ptr<const MeshGpuResource> GetOrCreateGpuMesh(
             const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity = 0);
         MeshGpuCache m_GpuMeshCache;

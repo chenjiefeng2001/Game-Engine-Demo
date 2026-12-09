@@ -2,6 +2,7 @@
 #include "TestSupport.h"
 #include "../test_content/StubGraphicsFactory.h"
 
+#include "AssetImport/MaterialRuntimeBinding.h"
 #include "AssetImport/MeshRuntimeLoader.h"
 #include "Engine/Core/Content/ContentAsset.h"
 #include "Engine/Core/Content/MeshAssetResolver.h"
@@ -337,6 +338,56 @@ TEST(MeshRuntimeSceneGLTest, ReadyLoadsCpuGpuAndMaterialBinding) {
     EXPECT_EQ(fx.renderer->GpuMeshCountForTesting(), 1u);
     EXPECT_EQ(fx.renderer->GetMeshMaterialBindingForTesting(entry->key),
               entry->binding);
+}
+
+TEST(MeshRuntimeSceneGLTest, PerEntityMaterialOverrideResolvesAndClears) {
+    Project project;
+    project.BuildFull();
+    const std::string overridePath = "assets/tri.override.material.json";
+    project.Write(overridePath, MaterialJson(""));
+    project.registry = ContentRegistry();
+    project.meshGuid = project.registry.Import(kMeshPath, AssetType::Mesh);
+    project.matGuid = project.registry.Import(kMatPath, AssetType::Material);
+    project.texGuid = project.registry.Import(kTexPath, AssetType::Texture);
+    const ResourceGUID overrideGuid =
+        project.registry.Import(overridePath, AssetType::Material);
+    ASSERT_TRUE(project.Publish());
+
+    RuntimeFixture fx;
+    ASSERT_TRUE(fx.Setup(project)) << fx.gl.FailStep();
+    Scene scene;
+    auto* mc = AddMesh(scene, "A", project.meshGuid);
+    mc->SetMaterialGuid(overrideGuid);
+
+    MeshRuntimeScene::SyncStats stats = fx.runtime.Sync(scene);
+    EXPECT_EQ(stats.loaded, 1u);
+    EXPECT_EQ(stats.materialsLoaded, 1u);
+    EXPECT_EQ(fx.runtime.TrackedMaterialCount(), 1u);
+    ASSERT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready);
+    EXPECT_TRUE(mc->GetMaterialOverrideError().empty());
+    ASSERT_NE(mc->GetMaterialOverride(), nullptr);
+    EXPECT_EQ(mc->GetMaterialOverride()->slotCount, 1u);
+    EXPECT_EQ(mc->GetMaterialOverride()->slots[0].materialAssetPath,
+              overridePath);
+
+    // Clearing the GUID drops the tracked material but keeps the mesh ready.
+    mc->SetMaterialGuid(ResourceGUID::Null);
+    stats = fx.runtime.Sync(scene);
+    EXPECT_EQ(stats.materialsRemoved, 1u);
+    EXPECT_EQ(fx.runtime.TrackedMaterialCount(), 0u);
+    EXPECT_EQ(mc->GetMaterialOverride(), nullptr);
+    EXPECT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready);
+
+    // A missing material reports a binding error without invalidating the mesh.
+    const ResourceGUID future =
+        ResourceGUID::FromHex("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    mc->SetMaterialGuid(future);
+    stats = fx.runtime.Sync(scene);
+    EXPECT_EQ(stats.materialsFailed, 1u);
+    EXPECT_FALSE(mc->GetMaterialOverrideError().empty());
+    EXPECT_EQ(mc->GetMaterialOverride(), nullptr);
+    EXPECT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready);
+    EXPECT_TRUE(mc->HasMesh());
 }
 
 TEST(MeshRuntimeSceneGLTest, MultiEntitySharesResourcesAndRemovalIsSafe) {

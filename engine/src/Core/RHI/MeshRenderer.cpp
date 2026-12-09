@@ -117,10 +117,15 @@ namespace Engine {
         const MeshGpuResource& resource, class Shader& shader,
         uint32_t spanMaterialIndex) {
         const auto it = m_MeshMaterialBindings.find(resource.Key());
-        if (it == m_MeshMaterialBindings.end() || !it->second ||
-            !it->second->firstMaterialAvailable || it->second->slots.empty())
-            return;
-        const auto& slots = it->second->slots;
+        if (it == m_MeshMaterialBindings.end() || !it->second) return;
+        ApplyMaterialBinding(*it->second, shader, spanMaterialIndex);
+    }
+
+    void MeshRenderer::ApplyMaterialBinding(
+        const AssetImport::MeshMaterialBinding& binding, class Shader& shader,
+        uint32_t spanMaterialIndex) {
+        if (!binding.firstMaterialAvailable || binding.slots.empty()) return;
+        const auto& slots = binding.slots;
         size_t slotIndex = 0;
         if (spanMaterialIndex < slots.size() &&
             slots[spanMaterialIndex].available)
@@ -541,14 +546,23 @@ namespace Engine {
             m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
             m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
 
+            // Per-entity Material override wins over the mesh-derived slots in
+            // the depth-prepass color pass exactly as it does in Render().
+            const auto& materialOverride = meshComp->GetMaterialOverride();
             if (gpu->Spans().empty()) {
-                ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
+                else
+                    ApplyMeshMaterialBinding(*gpu, *m_Shader);
                 gpu->GetVertexArray()->Bind();
                 m_Context.DrawIndexed(gpu->GetVertexArray());
             } else {
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
                 for (const MeshGpuSpan& span : gpu->Spans()) {
-                    ApplyMeshMaterialBinding(*gpu, *m_Shader,
-                                             span.materialIndex);
+                    if (!materialOverride)
+                        ApplyMeshMaterialBinding(*gpu, *m_Shader,
+                                                 span.materialIndex);
                     m_Context.DrawIndexedRange(gpu->GetVertexArray(),
                                                span.firstIndex,
                                                span.indexCount);
@@ -815,14 +829,24 @@ namespace Engine {
             }
 
             // ── 绘制 ──
+            // A per-entity Material override owns the PBR/texture uniforms for
+            // every span of this mesh; otherwise the mesh-derived per-slot
+            // binding applies as before.
+            const auto& materialOverride = meshComp->GetMaterialOverride();
             if (gpu->Spans().empty()) {
-                ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
+                else
+                    ApplyMeshMaterialBinding(*gpu, *m_Shader);
                 gpu->GetVertexArray()->Bind();
                 m_Context.DrawIndexed(gpu->GetVertexArray());
             } else {
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
                 for (const MeshGpuSpan& span : gpu->Spans()) {
-                    ApplyMeshMaterialBinding(*gpu, *m_Shader,
-                                             span.materialIndex);
+                    if (!materialOverride)
+                        ApplyMeshMaterialBinding(*gpu, *m_Shader,
+                                                 span.materialIndex);
                     m_Context.DrawIndexedRange(gpu->GetVertexArray(),
                                                span.firstIndex,
                                                span.indexCount);

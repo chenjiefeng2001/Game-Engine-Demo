@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Engine {
 
@@ -41,12 +42,21 @@ public:
         int64_t revision = -1;
     };
 
+    struct MaterialEntry {
+        ResourceGUID guid = ResourceGUID::Null;
+        int64_t revision = -1;
+        std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;
+    };
+
     struct SyncStats {
         uint32_t loaded = 0;
         uint32_t reused = 0;
         uint32_t failed = 0;
         uint32_t removed = 0;
         uint32_t components = 0;
+        uint32_t materialsLoaded = 0;
+        uint32_t materialsFailed = 0;
+        uint32_t materialsRemoved = 0;
     };
 
     MeshRuntimeScene() = default;
@@ -65,14 +75,20 @@ public:
     const Entry* FindForTesting(const ResourceGUID& guid) const;
     const Failure* FindFailureForTesting(const ResourceGUID& guid) const;
     size_t TrackedCount() const { return m_Entries.size(); }
+    size_t TrackedMaterialCount() const { return m_MaterialEntries.size(); }
 
 private:
+    void ReconcileMaterialOverrides(const std::vector<MeshComponent*>& components,
+                                    SyncStats& stats);
+
     Content::MeshAssetResolver* m_Resolver = nullptr;
     MeshRenderer* m_Renderer = nullptr;
     TextureGpuCache* m_TextureCache = nullptr;
     IGraphicsFactory* m_Factory = nullptr;
     std::unordered_map<std::string, Entry> m_Entries;
     std::unordered_map<std::string, Failure> m_Failures;
+    std::unordered_map<std::string, MaterialEntry> m_MaterialEntries;
+    std::unordered_map<std::string, Failure> m_MaterialFailures;
 };
 
 } // namespace Engine

@@ -49,6 +49,12 @@ public:
     // Refreshes the committed manifest when the current revision changes.
     MeshAssetResolveResult Resolve(const ResourceGUID& guid);
 
+    // Resolves a GUID that must have the expected committed asset type. The
+    // mesh path uses AssetType::Mesh; per-entity material overrides use
+    // AssetType::Material through the same validated manifest snapshot.
+    MeshAssetResolveResult ResolveAs(const ResourceGUID& guid,
+                                     AssetType expected);
+
     // Safe project-relative reads for Material/Texture side inputs.
     bool ReadProjectFile(const std::string& projectRelative,
                          std::vector<uint8_t>& out) const;

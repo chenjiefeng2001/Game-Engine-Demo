@@ -36,14 +36,16 @@ uint64_t HashString(uint64_t h, const std::string& s) {
     return TextureGpuCache::HashBytes(s.data(), s.size());
 }
 
-} // namespace
-
-MeshMaterialBindingResult BuildMeshMaterialBinding(
-    const std::string& meshAssetPath,
+// Shared slot binding path for both the mesh-derived material list and a
+// single entity material override. `materialNames` is empty for the override
+// case, which skips the mesh-name cross-check but keeps every validation and
+// texture rule identical.
+MeshMaterialBindingResult BuildFromSlotPaths(
+    const std::vector<std::string>& slotPaths,
     const std::vector<std::string>& materialNames,
     const std::vector<std::pair<std::string, std::string>>& registryEntries,
     const MaterialAssetIo& io, const MaterialBindingBuildOptions& options) {
-    if (materialNames.empty()) {
+    if (slotPaths.empty()) {
         auto empty = std::make_shared<MeshMaterialBinding>();
         empty->slotCount = 0;
         MeshMaterialBindingResult r;
@@ -51,19 +53,9 @@ MeshMaterialBindingResult BuildMeshMaterialBinding(
         r.binding = empty;
         return r;
     }
-    if (!io.readBytes)
-        return Fail(kCodeMaterialBindingInvalid, "no AssetIo",
-                    MaterialBindingFailureStage::InvalidInput);
-
-    const MaterialSlotResolution resolved = ResolveMaterialAssetPaths(
-        meshAssetPath, static_cast<uint32_t>(materialNames.size()),
-        registryEntries);
-    if (!resolved.ok)
-        return Fail(kCodeMaterialBindingInvalid, resolved.error,
-                    MaterialBindingFailureStage::MaterialAsset);
 
     auto binding = std::make_shared<MeshMaterialBinding>();
-    binding->slotCount = static_cast<uint32_t>(materialNames.size());
+    binding->slotCount = static_cast<uint32_t>(slotPaths.size());
     binding->slots.resize(binding->slotCount);
     if (binding->slotCount > 1) {
         binding->warnings.push_back(
@@ -148,7 +140,7 @@ MeshMaterialBindingResult BuildMeshMaterialBinding(
     for (uint32_t slot = 0; slot < binding->slotCount; ++slot) {
         MaterialBindingEntry& entry = binding->slots[slot];
         entry.slot = slot;
-        entry.materialAssetPath = resolved.slotPaths[slot];
+        entry.materialAssetPath = slotPaths[slot];
         std::vector<uint8_t> materialBytes;
         if (!io.readBytes(entry.materialAssetPath, materialBytes)) {
             if (slot == 0)
@@ -170,7 +162,11 @@ MeshMaterialBindingResult BuildMeshMaterialBinding(
                                         " material invalid: " + mr.error);
             continue;
         }
-        if (mr.material.slot != slot) {
+        // The committed path is authoritative for a per-entity override: a
+        // material imported for another mesh can legitimately carry a nonzero
+        // slot index or a different authored name.
+        if (slot < materialNames.size() &&
+            mr.material.slot != slot) {
             if (slot == 0)
                 return Fail(kCodeMaterialBindingInvalid,
                             "material slot field mismatch at slot 0");
@@ -224,6 +220,50 @@ MeshMaterialBindingResult BuildMeshMaterialBinding(
     result.ok = true;
     result.binding = binding;
     return result;
+}
+
+} // namespace
+
+MeshMaterialBindingResult BuildMeshMaterialBinding(
+    const std::string& meshAssetPath,
+    const std::vector<std::string>& materialNames,
+    const std::vector<std::pair<std::string, std::string>>& registryEntries,
+    const MaterialAssetIo& io, const MaterialBindingBuildOptions& options) {
+    if (materialNames.empty()) {
+        auto empty = std::make_shared<MeshMaterialBinding>();
+        empty->slotCount = 0;
+        MeshMaterialBindingResult r;
+        r.ok = true;
+        r.binding = empty;
+        return r;
+    }
+    if (!io.readBytes)
+        return Fail(kCodeMaterialBindingInvalid, "no AssetIo",
+                    MaterialBindingFailureStage::InvalidInput);
+
+    const MaterialSlotResolution resolved = ResolveMaterialAssetPaths(
+        meshAssetPath, static_cast<uint32_t>(materialNames.size()),
+        registryEntries);
+    if (!resolved.ok)
+        return Fail(kCodeMaterialBindingInvalid, resolved.error,
+                    MaterialBindingFailureStage::MaterialAsset);
+
+    return BuildFromSlotPaths(resolved.slotPaths, materialNames,
+                              registryEntries, io, options);
+}
+
+MeshMaterialBindingResult BuildSingleMaterialBinding(
+    const std::string& materialAssetPath,
+    const std::vector<std::pair<std::string, std::string>>& registryEntries,
+    const MaterialAssetIo& io, const MaterialBindingBuildOptions& options) {
+    if (materialAssetPath.empty())
+        return Fail(kCodeMaterialBindingInvalid, "empty material asset path",
+                    MaterialBindingFailureStage::InvalidInput);
+    if (!io.readBytes)
+        return Fail(kCodeMaterialBindingInvalid, "no AssetIo",
+                    MaterialBindingFailureStage::InvalidInput);
+    return BuildFromSlotPaths({materialAssetPath}, {}, registryEntries, io,
+                              options);
 }
 
 } // namespace Engine::AssetImport
