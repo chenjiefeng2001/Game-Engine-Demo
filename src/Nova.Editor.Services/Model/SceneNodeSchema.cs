@@ -46,6 +46,7 @@ public static class SceneNodeSchema
             ["sprite.layer"] = "native.spriteLayerManaged",
             ["script.asset"] = "native.scriptAssetManaged",
             ["mesh.asset"] = "native.meshAssetManaged",
+            ["mesh.material"] = "native.meshMaterialManaged",
             ["meshRenderer.mesh"] = "native.meshRendererAssetManaged",
         };
 
@@ -137,6 +138,8 @@ public static class SceneNodeSchema
     [
         new("mesh.asset", NovaStrings.Get("inspector.prop.mesh-asset"), PropertyEditorKind.Asset,
             "meshes/placeholder.obj"),
+        new("mesh.material", NovaStrings.Get("inspector.prop.mesh-material"), PropertyEditorKind.Asset,
+            ""),
         new("mesh.visible", NovaStrings.Get("inspector.prop.visible"), PropertyEditorKind.Boolean, true),
         new("mesh.roughness", NovaStrings.Get("inspector.prop.roughness"), PropertyEditorKind.Slider,
             0.5d, 0, 1, 0.01, "0.##"),

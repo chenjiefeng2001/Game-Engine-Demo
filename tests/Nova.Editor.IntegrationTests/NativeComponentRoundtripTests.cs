@@ -16,6 +16,38 @@ public sealed class NativeComponentRoundtripTests
     private const string MissingMeshGuid = "33333333333333333333333333333333";
 
     [TestMethod]
+    public void Native_material_guid_resolves_to_the_managed_material_row()
+    {
+        const string materialGuid = "44444444444444444444444444444444";
+        using var fixture = new NativeSceneFixture(
+            "[{\"id\":9,\"name\":\"Coated\",\"components\":[" +
+            "{\"type\":\"Mesh\",\"data\":{\"meshGuid\":\"" + MissingMeshGuid +
+            "\",\"materialGuid\":\"" + materialGuid + "\"}}]}]",
+            "{\"version\":1,\"assets\":[" +
+            "{\"guid\":\"" + materialGuid + "\",\"path\":\"materials/skin.mat\",\"type\":3}]}");
+
+        var document = fixture.Load();
+        var node = document.Find(new UiId("native.0000000000000009"))!;
+        Assert.AreEqual("materials/skin.mat", node.GetProperty("mesh.material"));
+
+        var workspace = EditorWorkspace.CreateFromDocument(
+            document,
+            layoutPath: Path.Combine(Path.GetTempPath(), $"nova-material-row-{Guid.NewGuid():N}.json"));
+        var projected = Project(workspace.Document, node.Id);
+        var mesh = Component(projected, SceneComponentTypes.Mesh);
+        Assert.AreEqual("assets/materials/skin.mat",
+            mesh.GetProperty("materialPath").GetString());
+
+        Assert.IsTrue(workspace.TryEditProperty(node.Id, "mesh.material", string.Empty).Success);
+        Assert.AreEqual(true, node.GetProperty("native.meshMaterialManaged"));
+        projected = Project(workspace.Document, node.Id);
+        Assert.IsFalse(Component(projected, SceneComponentTypes.Mesh)
+            .TryGetProperty("materialGuid", out _));
+        Assert.IsFalse(Component(projected, SceneComponentTypes.Mesh)
+            .TryGetProperty("materialPath", out _));
+    }
+
+    [TestMethod]
     public void Managed_roundtrip_and_clone_preserve_native_payloads_and_read_only_views()
     {
         var root = SceneNodeSchema.CreateNode(new UiId("scene.root"), "Scene", "Scene");
@@ -562,7 +594,9 @@ public sealed class NativeComponentRoundtripTests
     {
         private readonly string _root;
 
-        public NativeSceneFixture(string entities)
+        public NativeSceneFixture(
+            string entities,
+            string manifest = "{\"version\":1,\"assets\":[]}")
         {
             _root = Path.Combine(Path.GetTempPath(), "nova-native-roundtrip-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_root);
@@ -570,7 +604,7 @@ public sealed class NativeComponentRoundtripTests
             ManifestPath = Path.Combine(_root, "manifest.json");
             File.WriteAllText(ScenePath,
                 "{\"format\":\"engine.scene\",\"version\":2,\"entities\":" + entities + "}");
-            File.WriteAllText(ManifestPath, "{\"version\":1,\"assets\":[]}");
+            File.WriteAllText(ManifestPath, manifest);
         }
 
         public string ScenePath { get; }

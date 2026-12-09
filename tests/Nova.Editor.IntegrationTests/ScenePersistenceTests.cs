@@ -335,6 +335,14 @@ public sealed class ScenePersistenceTests
         Assert.IsFalse(PrefabOverrideMapping.TryMapManagedOverride(
             "property:rigidbody.mass", 2d, out _, out _));
 
+        // GUID-valued native fields need the asset registry to become managed
+        // paths, so both mesh identity and the per-entity material override
+        // stay verbatim in the envelope instead of being guessed.
+        Assert.IsFalse(PrefabOverrideMapping.TryMapNativeField(
+            "Mesh", "meshGuid", out _, out _));
+        Assert.IsFalse(PrefabOverrideMapping.TryMapNativeField(
+            "Mesh", "materialGuid", out _, out _));
+
         // Rotation.w has no managed inspector row.
         Assert.IsFalse(PrefabOverrideMapping.TryMapNativeField(
             "Transform", "rotation.w", out _, out _));
@@ -350,8 +358,9 @@ public sealed class ScenePersistenceTests
     public void Native_allowlisted_component_fields_all_have_managed_rows()
     {
         // Mirrors Engine::Content::AllowedFields for the component types that
-        // carry authoring rows. Mesh.meshGuid and Mesh.visible stay excluded:
-        // the first needs the asset registry, the second is not native-allowlisted.
+        // carry authoring rows. GUID-valued fields (Mesh.meshGuid,
+        // Mesh.materialGuid) need the asset registry and stay excluded;
+        // Mesh.visible is not native-allowlisted.
         var fields = new (string Component, string Field)[]
         {
             ("Mesh", "roughness"),

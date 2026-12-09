@@ -96,6 +96,7 @@ public sealed class SceneProjectionTests
         player.SetProperty("mesh.visible", false);
         player.SetProperty("mesh.roughness", 0.25d);
         player.SetProperty("mesh.metallic", 0.75d);
+        player.SetProperty("mesh.material", "materials/skin.mat");
 
         player.AttachComponent(SceneComponentTypes.Collider);
         SceneNodeSchema.ApplyDefaults(player, SceneComponentTypes.Collider);
@@ -124,6 +125,8 @@ public sealed class SceneProjectionTests
         Assert.IsFalse(meshData.GetProperty("visible").GetBoolean());
         Assert.AreEqual(0.25d, meshData.GetProperty("roughness").GetDouble());
         Assert.AreEqual(0.75d, meshData.GetProperty("metallic").GetDouble());
+        Assert.AreEqual("assets/materials/skin.mat",
+            meshData.GetProperty("materialPath").GetString());
 
         var collider = components.Single(component =>
             component.GetProperty("type").GetString() == SceneComponentTypes.Collider);

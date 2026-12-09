@@ -165,6 +165,8 @@ public static class ComponentRegistry
             [
                 new("mesh.asset", NovaStrings.Get("inspector.prop.mesh-asset"),
                     ComponentFieldKind.AssetReference, true),
+                new("mesh.material", NovaStrings.Get("inspector.prop.mesh-material"),
+                    ComponentFieldKind.AssetReference, true),
                 new("mesh.visible", NovaStrings.Get("inspector.prop.visible"), ComponentFieldKind.Boolean, true),
                 new("mesh.roughness", NovaStrings.Get("inspector.prop.roughness"), ComponentFieldKind.Float, true),
                 new("mesh.metallic", NovaStrings.Get("inspector.prop.metallic"), ComponentFieldKind.Float, true),

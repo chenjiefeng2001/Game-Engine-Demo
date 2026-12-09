@@ -2929,6 +2929,12 @@ public sealed class EditorWorkspace
                 componentType = SceneComponentTypes.Script;
                 key = "script.asset";
                 return true;
+            case AssetKind.Material:
+                // Material binds to the entity's Mesh contract; it does not
+                // create a standalone entity and cannot replace mesh.asset.
+                componentType = SceneComponentTypes.Mesh;
+                key = "mesh.material";
+                return true;
             default:
                 componentType = string.Empty;
                 key = string.Empty;
@@ -2955,14 +2961,8 @@ public sealed class EditorWorkspace
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
         if (!TryRouteAssetKind(kind, out var componentType, out var key))
         {
-            // Material assets have no per-entity binding in the native scene
-            // contract: the importer derives material slots from the mesh, and
-            // the projection carries no material reference. Assigning one used
-            // to write the dead legacy meshRenderer.material key.
-            return kind == AssetKind.Material
-                ? Fail(NovaStrings.Get("assets.assign.material-unsupported"))
-                : Fail(NovaStrings.Format(
-                    "assets.assign.unsupported", kind.ToString()));
+            return Fail(NovaStrings.Format(
+                "assets.assign.unsupported", kind.ToString()));
         }
 
         // Dropping an asset on the scene root means "add this to the scene",
@@ -2974,6 +2974,8 @@ public sealed class EditorWorkspace
 
         if (string.Equals(componentType, SceneComponentTypes.Sprite, StringComparison.Ordinal))
             return AssignSpriteAsset(nodeId, relativePath);
+        if (string.Equals(key, "mesh.material", StringComparison.Ordinal))
+            return AssignMaterialAsset(nodeId, relativePath);
         if (string.Equals(componentType, SceneComponentTypes.Mesh, StringComparison.Ordinal))
             return AssignMeshAsset(nodeId, relativePath);
         return AssignComponentAsset(nodeId, componentType, key, relativePath);
@@ -2997,10 +2999,15 @@ public sealed class EditorWorkspace
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
         if (!TryRouteAssetKind(kind, out var componentType, out var key))
         {
-            return kind == AssetKind.Material
-                ? Fail(NovaStrings.Get("assets.assign.material-unsupported"))
-                : Fail(NovaStrings.Format(
-                    "assets.assign.unsupported", kind.ToString()));
+            return Fail(NovaStrings.Format(
+                "assets.assign.unsupported", kind.ToString()));
+        }
+
+        if (string.Equals(key, "mesh.material", StringComparison.Ordinal))
+        {
+            // A Material override needs an existing Mesh contract to bind to;
+            // fabricating a Mesh here would invent a placeholder mesh path.
+            return Fail(NovaStrings.Get("assets.assign.material-requires-mesh"));
         }
 
         if (!AssetReferenceValidator.TryValidate(
@@ -3206,6 +3213,41 @@ public sealed class EditorWorkspace
         PublishSelection();
         Log.Info($"{node.Name}.{key} = {normalized}");
         return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Assigns a Material asset as a per-entity override on an existing Mesh
+    /// contract. The runtime resolves the committed material and binds it to
+    /// every span of the entity's mesh; the mesh's imported slots remain the
+    /// fallback when the override is cleared.
+    /// </summary>
+    public CommandResult AssignMaterialAsset(UiId nodeId, string relativePath)
+    {
+        if (!IsOpen)
+            return Fail("Assign material rejected: no project is open.");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+            return Fail($"assign material: node '{nodeId}' no longer exists");
+        if (ReferenceEquals(node, Document.Root))
+            return Fail(NovaStrings.Get("assets.assign.material-requires-mesh"));
+
+        // Only the canonical Mesh contract owns the material row; the legacy
+        // MeshRenderer alias has no native material projection. Fabricating or
+        // implicitly upgrading a Mesh here would invent authoring state.
+        if (!node.HasComponent(SceneComponentTypes.Mesh))
+            return Fail(NovaStrings.Get("assets.assign.material-requires-mesh"));
+
+        var key = "mesh.material";
+        if (!AssetReferenceValidator.TryValidate(
+                key, relativePath, AssetCatalog, out var normalized, out var error))
+        {
+            return Fail(error ?? $"assign material: invalid path for '{key}'");
+        }
+
+        return TryEditProperty(nodeId, key, normalized, Document, node);
     }
 
     /// <summary>
