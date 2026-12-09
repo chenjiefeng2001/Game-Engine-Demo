@@ -29,8 +29,24 @@ public sealed class RemoveComponentCommand : IUndoableCommand
         "native.spriteLayer",
         "native.spriteVisibilityManaged",
         "native.spriteLayerManaged",
+        "native.spriteAssetManaged",
     ];
-    private readonly Dictionary<string, object?> _removedSpriteNativeState = new(StringComparer.Ordinal);
+
+    // Script is entity-level native state, not a native component payload, so
+    // detaching the card must clear the unresolved native GUID too. Otherwise
+    // the projection keeps the script bound after the user removed it.
+    private static readonly string[] ScriptNativeStateKeys =
+    [
+        "native.scriptGuid",
+        "native.scriptAssetManaged",
+    ];
+
+    // Mesh/MeshRenderer own separate managed-ownership flags even though both
+    // project onto the native Mesh component.
+    private static readonly string[] MeshNativeStateKeys = ["native.meshAssetManaged"];
+    private static readonly string[] MeshRendererNativeStateKeys = ["native.meshRendererAssetManaged"];
+
+    private readonly Dictionary<string, object?> _removedNativeState = new(StringComparer.Ordinal);
     private readonly List<NativeOverrideOwner> _prunedOverrideOwners = new();
     private bool _hadNativeComponent;
     private string? _removedNativeType;
@@ -77,7 +93,7 @@ public sealed class RemoveComponentCommand : IUndoableCommand
                 pair.component, _componentType, StringComparison.Ordinal)).index;
         _removedValues.Clear();
         _removedPropertyOverrides.Clear();
-        _removedSpriteNativeState.Clear();
+        _removedNativeState.Clear();
         _prunedOverrideOwners.Clear();
         _removedNativeType = NativeComponentType(_componentType);
         _hadNativeComponent = _removedNativeType is { } nativeType
@@ -98,15 +114,12 @@ public sealed class RemoveComponentCommand : IUndoableCommand
 
         if (_hadNativeComponent)
             _node.RemoveNativeComponent(_removedNativeType!);
-        if (string.Equals(_componentType, SceneComponentTypes.Sprite, StringComparison.Ordinal))
+        foreach (var key in NativeStateKeys(_componentType))
         {
-            foreach (var key in SpriteNativeStateKeys)
-            {
-                if (!_node.HasProperty(key))
-                    continue;
-                _removedSpriteNativeState[key] = _node.GetProperty(key);
-                _node.RemoveProperty(key);
-            }
+            if (!_node.HasProperty(key))
+                continue;
+            _removedNativeState[key] = _node.GetProperty(key);
+            _node.RemoveProperty(key);
         }
 
         foreach (var definition in _definitions)
@@ -139,7 +152,7 @@ public sealed class RemoveComponentCommand : IUndoableCommand
         {
             _node.SetNativeComponent(nativeType, nativeComponent);
         }
-        foreach (var (key, value) in _removedSpriteNativeState)
+        foreach (var (key, value) in _removedNativeState)
             _node.SetProperty(key, value);
         foreach (var (key, value) in _removedValues)
             _node.SetProperty(key, value);
@@ -197,6 +210,21 @@ public sealed class RemoveComponentCommand : IUndoableCommand
             owner.NativePrefab = envelope.WithOverrides(remaining);
         }
     }
+
+    /// <summary>
+    /// Native-owned bookkeeping rows that the inspector never shows but the
+    /// projection reads. They are entity-level properties (not part of the
+    /// component's schema rows), so detaching the card must capture and clear
+    /// them explicitly or the removed component keeps its native binding.
+    /// </summary>
+    private static string[] NativeStateKeys(string componentType) => componentType switch
+    {
+        SceneComponentTypes.Sprite => SpriteNativeStateKeys,
+        SceneComponentTypes.Script => ScriptNativeStateKeys,
+        SceneComponentTypes.Mesh => MeshNativeStateKeys,
+        SceneComponentTypes.MeshRenderer => MeshRendererNativeStateKeys,
+        _ => [],
+    };
 
     private static string? NativeComponentType(string componentType)
         => string.Equals(componentType, SceneComponentTypes.MeshRenderer, StringComparison.Ordinal)

@@ -250,6 +250,62 @@ public sealed class NativeComponentRoundtripTests
     }
 
     [TestMethod]
+    public void Removing_imported_script_and_mesh_drops_native_bindings_and_undo_restores_them()
+    {
+        using var fixture = new NativeSceneFixture(
+            "[{\"id\":7,\"name\":\"Scripted\",\"script\":\"" + MissingScriptGuid + "\",\"components\":[" +
+            "{\"type\":\"Mesh\",\"data\":{\"meshGuid\":\"" + MissingMeshGuid + "\",\"visible\":true}}]}]");
+        var document = fixture.Load();
+        var node = document.Find(new UiId("native.0000000000000007"))!;
+        Assert.IsTrue(node.HasComponent(SceneComponentTypes.Script));
+        Assert.AreEqual(string.Empty, node.GetProperty("script.asset"));
+        Assert.AreEqual(MissingScriptGuid, node.GetProperty("native.scriptGuid"));
+
+        var workspace = EditorWorkspace.CreateFromDocument(
+            document,
+            layoutPath: Path.Combine(Path.GetTempPath(), $"nova-native-binding-{Guid.NewGuid():N}.json"));
+        // Adopting the mesh asset creates the managed-ownership flag.
+        Assert.IsTrue(workspace.TryEditProperty(node.Id, "mesh.asset", "meshes/box.glb").Success);
+        Assert.AreEqual(true, node.GetProperty("native.meshAssetManaged"));
+        var projected = Project(workspace.Document, node.Id);
+        Assert.AreEqual(MissingScriptGuid, projected.GetProperty("script").GetString());
+        Assert.AreEqual("assets/meshes/box.glb", Component(projected, SceneComponentTypes.Mesh)
+            .GetProperty("meshPath").GetString());
+
+        Assert.IsTrue(workspace.TryRemoveComponent(node.Id, SceneComponentTypes.Script).Success);
+        Assert.IsFalse(node.HasProperty("native.scriptGuid"));
+        Assert.IsFalse(node.HasProperty("native.scriptAssetManaged"));
+        Assert.IsTrue(workspace.TryRemoveComponent(node.Id, SceneComponentTypes.Mesh).Success);
+        Assert.IsFalse(node.HasProperty("native.meshAssetManaged"));
+        Assert.IsFalse(node.NativeComponents.ContainsKey(SceneComponentTypes.Mesh));
+
+        projected = Project(workspace.Document, node.Id);
+        Assert.IsFalse(projected.TryGetProperty("script", out _));
+        Assert.IsFalse(projected.TryGetProperty("scriptPath", out _));
+        Assert.AreEqual(0, projected.GetProperty("components").GetArrayLength());
+
+        // The removal must survive persistence: a stale entity-level script GUID
+        // would otherwise resurrect the binding on the next load.
+        var persisted = EditorSceneSerializer.Deserialize(
+            EditorSceneSerializer.Serialize(workspace.Document));
+        projected = Project(persisted, node.Id);
+        Assert.IsFalse(projected.TryGetProperty("script", out _));
+        Assert.AreEqual(0, projected.GetProperty("components").GetArrayLength());
+
+        workspace.History.Undo();
+        workspace.History.Undo();
+        Assert.AreEqual(MissingMeshGuid,
+            node.NativeComponents[SceneComponentTypes.Mesh].GetProperty("meshGuid").GetString());
+        Assert.AreEqual("meshes/box.glb", node.GetProperty("mesh.asset"));
+        Assert.AreEqual(true, node.GetProperty("native.meshAssetManaged"));
+        Assert.AreEqual(MissingScriptGuid, node.GetProperty("native.scriptGuid"));
+        projected = Project(workspace.Document, node.Id);
+        Assert.AreEqual(MissingScriptGuid, projected.GetProperty("script").GetString());
+        Assert.AreEqual("assets/meshes/box.glb", Component(projected, SceneComponentTypes.Mesh)
+            .GetProperty("meshPath").GetString());
+    }
+
+    [TestMethod]
     public void Missing_asset_guids_keep_empty_managed_paths_and_raw_native_guids()
     {
         using var fixture = new NativeSceneFixture(
