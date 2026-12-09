@@ -264,6 +264,8 @@ public sealed class AlignSelectionTests
         using var shell = new EditorShellViewModel(workspace);
         var arena = Find(workspace, "entity.arena");
         var player = Find(workspace, "entity.player");
+        arena.SetProperty("rotation.z", 30d);
+        player.SetProperty("rotation.z", 60d);
 
         workspace.Selection.Select(arena.Id);
         Assert.IsFalse(workspace.Router.CanExecute(
@@ -274,6 +276,8 @@ public sealed class AlignSelectionTests
             NovaCommandIds.ViewportAlignActiveRotation));
         Assert.IsTrue(shell.Workspace.Execute(
             NovaCommandIds.ViewportAlignActiveRotation).Success);
+        // The routed command really applied the transform, not just returned Ok.
+        Assert.AreEqual(30d, (double)player.GetProperty("rotation.z")!, 1e-4);
 
         var palette = shell.CommandPalette.Entries;
         Assert.IsTrue(palette.Any(entry =>
@@ -333,6 +337,9 @@ public sealed class AlignSelectionTests
         var workspace = CreateWorkspace();
         using var shell = new EditorShellViewModel(workspace);
         var arena = Find(workspace, "entity.arena");
+        arena.SetProperty("position.x", 0d);
+        arena.SetProperty("position.y", 0d);
+        arena.SetProperty("position.z", 0d);
 
         workspace.Selection.Clear();
         Assert.IsFalse(workspace.Router.CanExecute(
@@ -349,9 +356,50 @@ public sealed class AlignSelectionTests
         Assert.IsTrue(shell.Workspace.Execute(
             NovaCommandIds.ViewportAlignToCursor).Success);
 
+        // The routed command used the live viewport cursor, not a stale value.
+        Assert.IsTrue(SelectionBounds.TryCompute(
+            [arena], out var min, out var max));
+        var centre = (min + max) * 0.5f;
+        Assert.AreEqual(5f, centre.X, 1e-4f);
+        Assert.AreEqual(2f, centre.Y, 1e-4f);
+        Assert.AreEqual(-1f, centre.Z, 1e-4f);
+
         var palette = shell.CommandPalette.Entries;
         Assert.IsTrue(palette.Any(entry =>
             entry.Id == NovaCommandIds.ViewportAlignToCursor));
+    }
+
+    [TestMethod]
+    public void AlignGatesUseSubtreeRootCountInsteadOfRawSelectionCount()
+    {
+        var workspace = CreateWorkspace();
+        using var shell = new EditorShellViewModel(workspace);
+        var arena = Find(workspace, "entity.arena");
+        var child = SceneNodeSchema.CreateNode(
+            new UiId("entity." + Guid.NewGuid().ToString("N")), "Child", "Entity");
+        workspace.Document.AddNode(arena, child);
+
+        // Parent + child are two selected ids but only one movable root.
+        workspace.Selection.SetSelection([arena.Id, child.Id], arena.Id);
+        Assert.AreEqual(1, workspace.SelectedSubtreeRootCount);
+        Assert.IsFalse(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignXMin));
+        Assert.IsFalse(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignActiveRotation));
+        Assert.IsFalse(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportDistributeXCenters));
+        Assert.IsTrue(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignToCursor));
+
+        // Adding an independent root makes the two-root operations available.
+        var player = Find(workspace, "entity.player");
+        workspace.Selection.SetSelection(
+            [arena.Id, child.Id, player.Id], arena.Id);
+        Assert.AreEqual(2, workspace.SelectedSubtreeRootCount);
+        Assert.IsTrue(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignXMin));
+        Assert.IsTrue(workspace.Router.CanExecute(
+            NovaCommandIds.ViewportAlignActiveRotation));
     }
 
     [TestMethod]

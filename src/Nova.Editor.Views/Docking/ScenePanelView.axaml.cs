@@ -2882,7 +2882,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     () => shell.Scene.AlignViewToSelectedCamera(),
                     shell.Scene.Capabilities.SupportsCameraState));
             }
-            if (shell.Workspace.Selection.SelectedIds.Count >= 2)
+            if (shell.Workspace.SelectedSubtreeRootCount >= 2)
             {
                 var align = new MenuItem
                 {
@@ -2927,7 +2927,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 NovaIconKind.Snap,
                 () => shell.Workspace.Execute(NovaCommandIds.ViewportAlignToCursor),
                 shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportAlignToCursor)));
-            if (shell.Workspace.Selection.SelectedIds.Count >= 3)
+            if (shell.Workspace.SelectedSubtreeRootCount >= 3)
             {
                 var distribute = new MenuItem
                 {
