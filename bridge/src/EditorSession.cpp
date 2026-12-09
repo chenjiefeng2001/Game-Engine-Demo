@@ -1024,6 +1024,14 @@ bool EditorSession::ApplySceneProjection(const std::string& projectionJson,
                     else data.erase("meshGuid");
                     data.erase("meshPath");
                 }
+                if (component.value("type", std::string()) == "Mesh" &&
+                    data.contains("materialPath") && data["materialPath"].is_string()) {
+                    const auto guid =
+                        findGuidByPath(data["materialPath"].get<std::string>());
+                    if (!guid.IsNull()) data["materialGuid"] = guid.ToHex();
+                    else data.erase("materialGuid");
+                    data.erase("materialPath");
+                }
             }
         }
     }

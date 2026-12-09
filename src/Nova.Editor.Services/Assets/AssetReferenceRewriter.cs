@@ -21,6 +21,7 @@ public static class AssetReferenceRewriter
         "sprite.asset",
         "script.asset",
         "mesh.asset",
+        "mesh.material",
         "meshRenderer.mesh",
         "meshRenderer.material",
     ];

@@ -243,6 +243,16 @@ public static class NativeSceneDocumentLoader
                             CopyBool(data, node, "visible", "mesh.visible");
                             CopyNumber(data, node, "roughness", "mesh.roughness");
                             CopyNumber(data, node, "metallic", "mesh.metallic");
+                            if (data.TryGetProperty("materialGuid", out var materialGuid) &&
+                                materialGuid.ValueKind == JsonValueKind.String &&
+                                pathsByGuid.TryGetValue(materialGuid.GetString()!, out var materialPath))
+                            {
+                                node.SetProperty("mesh.material", materialPath);
+                            }
+                            else
+                            {
+                                node.SetProperty("mesh.material", string.Empty);
+                            }
                             break;
                         case SceneComponentTypes.Collider:
                             node.AttachComponent(type);

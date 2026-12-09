@@ -233,6 +233,23 @@ public static class SceneProjectionSerializer
                         "visible", true);
                     MergeNumber(node, meshData, "mesh.roughness", "roughness", 0.5d);
                     MergeNumber(node, meshData, "mesh.metallic", "metallic", 0.0d);
+                    // Per-entity Material override. The bridge resolves
+                    // materialPath to the registry GUID and the native runtime
+                    // reconciles it into a single-slot binding. The legacy
+                    // MeshRenderer alias still shares this canonical key.
+                    var materialText = Text(node, "mesh.material");
+                    var materialPath = NativeAssetPath(materialText);
+                    if (string.IsNullOrWhiteSpace(materialText) ||
+                        string.IsNullOrWhiteSpace(materialPath))
+                    {
+                        meshData.Remove("materialPath");
+                        if (node.GetProperty("native.meshMaterialManaged") is true)
+                            meshData.Remove("materialGuid");
+                    }
+                    else
+                    {
+                        meshData["materialPath"] = materialPath;
+                    }
                     if (hidden) meshData["visible"] = false;
                     projectedComponents.Add(SceneComponentTypes.Mesh);
                     components.Add(new { type = SceneComponentTypes.Mesh, data = meshData });

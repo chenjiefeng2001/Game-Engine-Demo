@@ -212,7 +212,7 @@ public static class TextCatalogFactory
         yield return New("assets.assign.unknown-error", "unknown error");
         yield return New("assets.assign.no-selection", "Select an entity in the Hierarchy first");
         yield return New("assets.assign.unsupported", "{0} assets cannot be assigned to the current entity");
-        yield return New("assets.assign.material-unsupported", "Material assets cannot be assigned to an entity; edit the mesh's roughness/metallic factors instead");
+        yield return New("assets.assign.material-requires-mesh", "Add a Mesh component to this entity before assigning a Material");
         yield return New("assets.operation.no-project", "No project is open");
         yield return New("assets.operation.scene-busy", "The scene is busy; try again");
         yield return New("assets.operation.root-unavailable", "The asset root is unavailable");
@@ -794,6 +794,7 @@ public static class TextCatalogFactory
         yield return New("inspector.prop.radius", "Radius");
         yield return New("inspector.prop.script", "Script");
         yield return New("inspector.prop.mesh-asset", "Mesh asset");
+        yield return New("inspector.prop.mesh-material", "Material override");
         yield return New("inspector.prop.mesh", "Mesh");
         yield return New("inspector.prop.roughness", "Roughness");
         yield return New("inspector.prop.metallic", "Metallic");

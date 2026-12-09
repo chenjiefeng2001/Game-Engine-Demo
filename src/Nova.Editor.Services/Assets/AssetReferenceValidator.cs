@@ -40,6 +40,7 @@ public static class AssetReferenceValidator
                 expectedKind = AssetKind.Mesh;
                 allowEmpty = true;
                 return true;
+            case "mesh.material":
             case "meshRenderer.material":
                 expectedKind = AssetKind.Material;
                 allowEmpty = true;

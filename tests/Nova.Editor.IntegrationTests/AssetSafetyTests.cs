@@ -171,6 +171,35 @@ public sealed class AssetSafetyTests
     }
 
     [TestMethod]
+    public void Keyboard_assign_of_a_material_requires_and_binds_a_mesh()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        workspace.Selection.Select(player.Id);
+
+        var before = workspace.History.UndoCount;
+        var missingMesh = workspace.AssignAssetToSelection("materials/skin.mat");
+        Assert.IsFalse(missingMesh.Success);
+        Assert.AreEqual(before, workspace.History.UndoCount);
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+
+        var mesh = workspace.AssignAssetToSelection("meshes/box.obj");
+        Assert.IsTrue(mesh.Success, mesh.Message);
+        var afterMesh = workspace.History.UndoCount;
+
+        var result = workspace.AssignAssetToSelection("materials/skin.mat");
+        Assert.IsTrue(result.Success, result.Message);
+        Assert.AreEqual("materials/skin.mat", player.GetProperty("mesh.material"));
+        Assert.AreEqual(afterMesh + 1, workspace.History.UndoCount);
+
+        workspace.History.Undo();
+        Assert.AreEqual(string.Empty, player.GetProperty("mesh.material"));
+        Assert.AreEqual("meshes/box.obj", player.GetProperty("mesh.asset"));
+    }
+
+    [TestMethod]
     public void Asset_drop_routes_mesh_and_script_to_their_component_contracts()
     {
         var workspace = EditorWorkspace.CreateSample(
@@ -254,7 +283,7 @@ public sealed class AssetSafetyTests
         browser.AssignHandler = _ => CommandResult.Ok();
         browser.CanAssignHandler = workspace.CanAssignAsset;
 
-        foreach (var name in new[] { "hero.png", "box.obj", "move.lua" })
+        foreach (var name in new[] { "hero.png", "box.obj", "move.lua", "skin.mat" })
         {
             browser.SelectCard(browser.Cards.Single(card => card.Name == name));
             Assert.IsTrue(
@@ -262,7 +291,7 @@ public sealed class AssetSafetyTests
                 $"Assign should be enabled for {name}");
         }
 
-        foreach (var name in new[] { "skin.mat", "arena.scene" })
+        foreach (var name in new[] { "arena.scene" })
         {
             browser.SelectCard(browser.Cards.Single(card => card.Name == name));
             Assert.IsFalse(
@@ -281,7 +310,7 @@ public sealed class AssetSafetyTests
             ("sprites/hero.png", AssetKind.Image, true),
             ("meshes/box.obj", AssetKind.Mesh, true),
             ("scripts/move.lua", AssetKind.Script, true),
-            ("materials/skin.mat", AssetKind.Material, false),
+            ("materials/skin.mat", AssetKind.Material, true),
             ("scenes/arena.scene", AssetKind.Scene, false),
             ("prefabs/hero.prefab", AssetKind.Prefab, false),
             ("audio/hit.wav", AssetKind.Audio, false),
