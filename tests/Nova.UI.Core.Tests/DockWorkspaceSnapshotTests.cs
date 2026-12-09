@@ -676,6 +676,31 @@ public sealed class DockWorkspaceSnapshotTests
             parsed.UnresolvedPanels!.ToArray());
     }
 
+    // Measurements is an on-demand panel: once opened it must persist as a
+    // supported identity (not an unresolved future panel) and round-trip.
+    [TestMethod]
+    public void Measurements_panel_round_trips_as_a_supported_identity()
+    {
+        var added = DockTree.CreateDefault().AddPanel(
+            DockPanelIds.Measurements,
+            new DockTarget.Center(new DockNodeId("dock.tabs.bottom")));
+        Assert.IsTrue(added.Success, added.Diagnostic);
+        var workspace = DockWorkspace.Create(added.Tree!);
+
+        var layout = LayoutWithDock(workspace);
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        StringAssert.Contains(json, "editor.measurements");
+
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback, parsed.Reason);
+        Assert.IsNull(parsed.UnresolvedPanels,
+            "Measurements is a supported identity, not a future panel");
+        Assert.AreEqual(workspace.Digest, parsed.DockWorkspace!.Digest);
+        Assert.IsTrue(parsed.DockWorkspace.EnumeratePanels()
+            .Contains(DockPanelIds.Measurements));
+    }
+
     private static DockWorkspace CreateComplexWorkspace()
     {
         var workspace = RequireSuccess(

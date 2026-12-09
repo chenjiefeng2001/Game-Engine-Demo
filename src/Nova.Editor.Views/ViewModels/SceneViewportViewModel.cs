@@ -2734,6 +2734,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool HasCompletedMeasurements => CompletedMeasurements.Count > 0;
 
     /// <summary>
+    /// Inverse of <see cref="HasCompletedMeasurements"/> for the empty-state
+    /// placeholder. Kept as a property because the panel uses compiled
+    /// bindings and does not carry a converter for simple inversions.
+    /// </summary>
+    public bool HasNoCompletedMeasurements => !HasCompletedMeasurements;
+
+    /// <summary>
     /// Completed ruler annotations. Distance segments store two points; angle
     /// segments also store the shared vertex (layout schema v10). They remain
     /// drawn independently of <see cref="MeasureActive"/>.
@@ -2931,6 +2938,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(MeasureVisible));
         Raise(nameof(CompletedMeasurements));
         Raise(nameof(HasCompletedMeasurements));
+        Raise(nameof(HasNoCompletedMeasurements));
         Raise(nameof(HasMeasureAnnotations));
     }
 

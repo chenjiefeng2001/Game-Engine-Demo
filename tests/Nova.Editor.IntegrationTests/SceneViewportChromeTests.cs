@@ -526,6 +526,33 @@ public sealed class SceneViewportChromeTests
         Assert.AreEqual(string.Empty, scene.DeltaText);
     }
 
+    [TestMethod]
+    public void Measurements_panel_reflects_the_shared_session_state()
+    {
+        using var fixture = new Fixture();
+        using var view = new MeasurementsPanelView(fixture.ViewModel);
+        var scene = fixture.ViewModel.Scene;
+
+        Assert.AreSame(scene, view.DataContext);
+        Assert.AreEqual(NovaStrings.Get("panel.measurements.title"), view.Title);
+
+        var empty = Require<TextBlock>(view.FindControl<TextBlock>("EmptyStateText"));
+        var list = Require<ScrollViewer>(view.FindControl<ScrollViewer>("AnnotationsScroll"));
+        var clear = Require<Button>(view.FindControl<Button>("ClearMeasurementsButton"));
+
+        Assert.IsTrue(empty.IsVisible, "the empty state shows before any pick");
+        Assert.IsFalse(list.IsVisible);
+        Assert.IsFalse(clear.IsEnabled);
+
+        scene.ToggleMeasure();
+        scene.AddMeasurePoint(Vector3.Zero);
+        scene.AddMeasurePoint(Vector3.UnitX);
+
+        Assert.IsFalse(empty.IsVisible);
+        Assert.IsTrue(list.IsVisible);
+        Assert.IsTrue(clear.IsEnabled);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public Fixture()

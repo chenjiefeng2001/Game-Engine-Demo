@@ -11,4 +11,10 @@ public static class DockPanelIds
     public static readonly PanelInstanceId Inspector = new("editor.inspector");
     public static readonly PanelInstanceId Console = new("editor.console");
     public static readonly PanelInstanceId Assets = new("editor.assets");
+
+    /// <summary>
+    /// Opened on demand rather than seeded into the default tree, so existing
+    /// layouts keep their five-panel baseline until the user asks for it.
+    /// </summary>
+    public static readonly PanelInstanceId Measurements = new("editor.measurements");
 }

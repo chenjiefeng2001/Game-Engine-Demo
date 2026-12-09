@@ -196,6 +196,58 @@ public sealed class EditorDockWorkspace
         return ToOperation(_coordinator.ShowPanel(panel));
     }
 
+    /// <summary>
+    /// Opens an on-demand panel that is not seeded into the default tree. An
+    /// already open panel is activated (or unhidden), and a missing one is
+    /// inserted as a tab in the Inspector group so it remains dockable.
+    /// </summary>
+    public DockOperationResult OpenPanel(PanelInstanceId panel)
+    {
+        ThrowIfDisposed();
+        ThrowIfRetrying();
+
+        if (panel.IsEmpty)
+        {
+            return DockOperationResult.Fail(
+                DockError.InvalidSource, "PanelInstanceId is empty.");
+        }
+
+        if (Workspace.TryLocatePanel(panel, out var location))
+        {
+            if (Workspace.FindGroup(location.GroupId) is { } group
+                && group.IsHidden(panel))
+                return ToOperation(_coordinator.ShowPanel(panel));
+
+            return DockOperationResult.Ok(
+                Workspace.MainRoot, $"Panel '{panel}' is already open.");
+        }
+
+        if (!Workspace.MainRoot.TryFindPanel(
+                DockPanelIds.Inspector, out var hostGroup, out _)
+            && !Workspace.MainRoot.TryFindPanel(
+                DockPanelIds.Scene, out hostGroup, out _))
+        {
+            return DockOperationResult.Fail(
+                DockError.TargetGone,
+                "No main-root tab group is available to host the panel.");
+        }
+
+        var insertion = Workspace.MainRoot.AddPanel(
+            panel, new DockTarget.Center(hostGroup!.Id));
+        if (!insertion.Success || insertion.Tree is null)
+            return insertion;
+
+        var replaced = _coordinator.ReplaceMainRoot(insertion.Tree);
+        if (!replaced.ModelCommitted)
+        {
+            return DockOperationResult.Fail(
+                DockError.InvalidModel, replaced.Diagnostic);
+        }
+
+        return DockOperationResult.Ok(
+            insertion.Tree, $"Opened panel '{panel}'.");
+    }
+
     public DockOperationResult ResizeSplit(
         DockNodeId splitId,
         double firstWeight,
