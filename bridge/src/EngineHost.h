@@ -773,6 +773,13 @@ private:
     // ever-growing total.
     uint32_t m_FrameDrawCallBaseline = 0;
     std::atomic<uint32_t> m_LastFrameDrawCalls{0};
+    // v1.43: same baseline-delta pattern for the submitted triangle/vertex
+    // counters. Only indexed TriangleList draws contribute, matching the
+    // in-engine performance window.
+    uint32_t m_FrameVertexBaseline = 0;
+    uint32_t m_FrameTriangleBaseline = 0;
+    std::atomic<uint32_t> m_LastFrameVertices{0};
+    std::atomic<uint32_t> m_LastFrameTriangles{0};
     // EC-ALIGN: exact revision/generation of the last published frame.
     uint64_t m_FrameDocumentRevision = 0;
     uint64_t m_FrameProjectionGeneration = 0;

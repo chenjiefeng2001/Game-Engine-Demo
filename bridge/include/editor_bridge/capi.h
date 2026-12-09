@@ -618,7 +618,12 @@ typedef int32_t EngineHostStage;
 /// (0/1), floatArg[0] = strength in [0,1] for the depth-based screen-space
 /// occlusion pass applied to the Shaded channel. Out-of-range values are
 /// rejected, never clamped. No existing op, export or struct changed.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 42)
+/// v1.42 -> v1.43: additive Fetch-only op 94 GET_RENDER_STATS returning
+/// RenderStatsV1 (32B), the per-frame draw-call/triangle/vertex/entity
+/// counters. The counters are read non-destructively (baseline delta on the
+/// runtime thread), so the in-engine HUD keeps owning its destructive reset.
+/// RenderFrameMetadataV1 stays frozen; existing ops 0..93 are unchanged.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 43)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -902,7 +907,12 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// and composites before overlays, so outlines/gizmos are never dimmed.
     /// Off by default; a missing floatArg means full strength.
     ENGINE_HOST_OP_SET_VIEWPORT_SSAO = 93,
-    ENGINE_HOST_OP_COUNT = 94
+    /// v1.43 additive Fetch-only: RenderStatsV1 (32 bytes). Reports this
+    /// frame's draw calls plus the submitted triangle/vertex counts observed on
+    /// the runtime thread. Non-destructive: the in-engine HUD still owns the
+    /// destructive reset, so both readers coexist.
+    ENGINE_HOST_OP_GET_RENDER_STATS = 94,
+    ENGINE_HOST_OP_COUNT = 95
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1152,6 +1162,19 @@ typedef struct RenderFrameMetadataV1 {
     uint32_t reserved;
 } RenderFrameMetadataV1;
 
+/// v1.43 per-frame submission counters. Indexed TriangleList draws only, which
+/// matches the in-engine performance window; sprite/primitive batches keep
+/// their draw call but do not contribute vertices/triangles here.
+typedef struct RenderStatsV1 {
+    uint32_t struct_size;          ///< sizeof == 32
+    uint32_t version;              ///< 1
+    uint32_t draw_calls;
+    uint32_t triangles;
+    uint32_t vertices;
+    uint32_t entity_count;
+    uint32_t reserved[2];
+} RenderStatsV1;
+
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40
     uint32_t version;              ///< 1
@@ -1236,6 +1259,16 @@ static_assert(offsetof(RenderFrameMetadataV1, document_revision) == 16,
               "RenderFrameMetadataV1 frozen offset");
 static_assert(offsetof(RenderFrameMetadataV1, draw_calls) == 52,
               "RenderFrameMetadataV1 frozen offset");
+static_assert(sizeof(RenderStatsV1) == 32,
+              "RenderStatsV1 must remain 32B");
+static_assert(offsetof(RenderStatsV1, draw_calls) == 8,
+              "RenderStatsV1 frozen offset");
+static_assert(offsetof(RenderStatsV1, triangles) == 12,
+              "RenderStatsV1 frozen offset");
+static_assert(offsetof(RenderStatsV1, vertices) == 16,
+              "RenderStatsV1 frozen offset");
+static_assert(offsetof(RenderStatsV1, entity_count) == 20,
+              "RenderStatsV1 frozen offset");
 static_assert(sizeof(SceneProjectionStateV1) == 40,
               "SceneProjectionStateV1 must remain 40B");
 static_assert(offsetof(SceneProjectionStateV1, applied_revision) == 8,

@@ -109,6 +109,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _fpsText = "—";
     private string _frameTimeText = "—";
     private string _drawCallsText = "—";
+    private string _trianglesText = "—";
+    private string _verticesText = "—";
     private string _deltaText = string.Empty;
     private bool _showPictureInPicture;
     private bool _gameDebugMenuOpen;
@@ -1691,6 +1693,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public bool SupportsDrawCalls => Capabilities.SupportsDrawCallStats;
 
+    /// <summary>v1.43: op-94 triangle/vertex counters are available.</summary>
+    public bool SupportsRenderStats => Capabilities.SupportsRenderStats;
+
     public bool SupportsCameraState => Capabilities.SupportsCameraState;
 
     public bool SupportsGizmoState => Capabilities.SupportsGizmoState;
@@ -2248,6 +2253,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public string DrawCallsText => _drawCallsText;
 
+    public string TrianglesText => _trianglesText;
+
+    public string VerticesText => _verticesText;
+
     public string DeltaText => _deltaText;
 
     public double WidthDip => _widthDip;
@@ -2264,7 +2273,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void UpdateMetrics(double frameSeconds, int? drawCalls)
+    public void UpdateMetrics(double frameSeconds, int? drawCalls,
+        ViewportRenderStats? renderStats = null)
     {
         if (double.IsFinite(frameSeconds) && frameSeconds > 0d)
         {
@@ -2276,10 +2286,18 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _drawCallsText = drawCalls is { } value
             ? value.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : "—";
+        _trianglesText = renderStats is { } triangles
+            ? triangles.Triangles.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "—";
+        _verticesText = renderStats is { } vertices
+            ? vertices.Vertices.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "—";
 
         Raise(nameof(FpsText));
         Raise(nameof(FrameTimeText));
         Raise(nameof(DrawCallsText));
+        Raise(nameof(TrianglesText));
+        Raise(nameof(VerticesText));
     }
 
     /// <summary>Live transform delta while a gizmo drag is in progress.</summary>

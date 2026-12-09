@@ -124,6 +124,7 @@ public readonly record struct SceneViewportOverlayLayout(
     IReadOnlyList<SceneViewportOverlayAction> Overflow,
     bool ShowStats,
     bool ShowDrawCalls,
+    bool ShowRenderStats,
     bool ShowSnapPreset)
 {
     /// <summary>Below this width the right capsule folds into one overflow button.</summary>
@@ -169,6 +170,7 @@ public readonly record struct SceneViewportOverlayLayout(
             ShowStats: true,
             // Never pretend a number exists when the ABI does not export it.
             ShowDrawCalls: capabilities.SupportsDrawCallStats && !tight,
+            ShowRenderStats: capabilities.SupportsRenderStats && !tight,
             ShowSnapPreset: !tight);
     }
 

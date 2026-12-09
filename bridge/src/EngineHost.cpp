@@ -1722,6 +1722,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
         Engine::Log::SetContextId(m_ViewportRuntime.SceneGeneration());
         m_ReadbackVerified = false;
         m_LastFrameDrawCalls.store(0);
+        m_LastFrameVertices.store(0);
+        m_LastFrameTriangles.store(0);
         m_FrameEntityCount = 0;
         if (!m_Application->PumpOneFrame(effectiveDt)) {
             RequestEmergencyStop();
@@ -1913,6 +1915,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // not an ever-growing total. The destructive reset stays owned by
             // the in-engine HUD.
             m_FrameDrawCallBaseline = m_RenderContext->GetDrawCallCount();
+            m_FrameVertexBaseline = m_RenderContext->GetVertexCount();
+            m_FrameTriangleBaseline = m_RenderContext->GetTriangleCount();
 
             // P8-G9: gradient + infinite grid backdrop is drawn per pane below.
             // Single layout draws it into the full frame; quad layout draws one
@@ -2270,6 +2274,16 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 drawCallsNow >= m_FrameDrawCallBaseline
                     ? drawCallsNow - m_FrameDrawCallBaseline
                     : drawCallsNow);
+            const uint32_t verticesNow = m_RenderContext->GetVertexCount();
+            const uint32_t trianglesNow = m_RenderContext->GetTriangleCount();
+            m_LastFrameVertices.store(
+                verticesNow >= m_FrameVertexBaseline
+                    ? verticesNow - m_FrameVertexBaseline
+                    : verticesNow);
+            m_LastFrameTriangles.store(
+                trianglesNow >= m_FrameTriangleBaseline
+                    ? trianglesNow - m_FrameTriangleBaseline
+                    : trianglesNow);
             m_FrameDocumentRevision = m_Session
                 ? m_Session->ProjectionRevision() : 0;
             m_FrameProjectionGeneration = m_Session
@@ -3371,6 +3385,7 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            op == ENGINE_HOST_OP_GET_DRAW_CALLS ||
            op == ENGINE_HOST_OP_GET_FLY_SPEED ||
            op == ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA ||
+           op == ENGINE_HOST_OP_GET_RENDER_STATS ||
            op == ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE ||
            op == ENGINE_HOST_OP_GET_GAME_VIEW_FRAME ||
            op == ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA ||
@@ -3447,6 +3462,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(int32_t));
     case ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA:
         return static_cast<int32_t>(sizeof(RenderFrameMetadataV1));
+    case ENGINE_HOST_OP_GET_RENDER_STATS:
+        return static_cast<int32_t>(sizeof(RenderStatsV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -3978,6 +3995,19 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         metadata.entity_count = m_FrameEntityCount;
         std::memcpy(outBuffer, &metadata, sizeof(metadata));
         return static_cast<int32_t>(sizeof(metadata));
+    }
+    case ENGINE_HOST_OP_GET_RENDER_STATS: {
+        if (capacity < static_cast<int32_t>(sizeof(RenderStatsV1)))
+            return fail("get render stats: output buffer too small");
+        RenderStatsV1 stats{};
+        stats.struct_size = sizeof(stats);
+        stats.version = 1;
+        stats.draw_calls = m_LastFrameDrawCalls.load();
+        stats.triangles = m_LastFrameTriangles.load();
+        stats.vertices = m_LastFrameVertices.load();
+        stats.entity_count = m_FrameEntityCount;
+        std::memcpy(outBuffer, &stats, sizeof(stats));
+        return static_cast<int32_t>(sizeof(stats));
     }
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
         if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))

@@ -123,6 +123,11 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 				static_cast<uintptr_t>(firstIndex) * sizeof(uint32));
 			m_GL.DrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, offset);
 			++m_DrawCallCount;
+
+			// A sub-range draw is still a real submission: fold it into the
+			// same triangle/vertex counters the HUD and stats readback use.
+			m_TriangleCount += indexCount / 3;
+			m_VertexCount += indexCount;
 		}
 	}
 

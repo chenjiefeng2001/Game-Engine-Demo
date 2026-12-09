@@ -71,6 +71,11 @@ public interface ISceneViewportCapabilities
     /// and carries its strength. Older hosts reject the op outright.
     /// </summary>
     bool SupportsSSAO { get; }
+    /// <summary>
+    /// v1.43: op 94 reports the per-frame draw-call/triangle/vertex counters.
+    /// Older hosts have no such op, so the stats capsule must stay hidden.
+    /// </summary>
+    bool SupportsRenderStats { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -100,7 +105,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsOverlayLineWidth = false,
     bool SupportsTwoPaneLayout = false,
     bool SupportsGpuSharedTexture = false,
-    bool SupportsSSAO = false) : ISceneViewportCapabilities
+    bool SupportsSSAO = false,
+    bool SupportsRenderStats = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -248,12 +254,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostSharedTexture with { SupportsSSAO = true };
 
     /// <summary>
+    /// v1.43 profile: the SSAO surface plus op 94 GET_RENDER_STATS. Kept
+    /// separate so a v1.42 host keeps the triangle/vertex readout hidden
+    /// instead of probing an op its op count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostRenderStats { get; } =
+        EngineHostSSAO with { SupportsRenderStats = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 42) && opCount >= 94
+        => abiVersion >= ((1 << 16) | 43) && opCount >= 95
+               ? EngineHostRenderStats
+         : abiVersion >= ((1 << 16) | 42) && opCount >= 94
                ? EngineHostSSAO
          : abiVersion >= ((1 << 16) | 41) && opCount >= 93
                ? EngineHostSharedTexture

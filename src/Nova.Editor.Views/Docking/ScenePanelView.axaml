@@ -1086,7 +1086,7 @@
 
             <!-- Bottom-left: telemetry + live delta -->
             <Border Grid.Row="2" Grid.Column="0" Classes="nova-capsule" IsHitTestVisible="True">
-              <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
+              <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                              ColumnSpacing="{DynamicResource Nova.Number.spacing.sm}">
                 <TextBlock Grid.Column="0" x:Name="ViewportFpsText" Text="{Binding FpsText}" Classes="nova-stat" />
                 <TextBlock Grid.Column="1" x:Name="ViewportFrameTimeText" Text="{Binding FrameTimeText}" Classes="nova-stat" />
@@ -1095,10 +1095,20 @@
                            Classes="nova-stat"
                            ToolTip.Tip="{loc:Text viewport.stats.draw-calls}"
                            IsVisible="{Binding Layout.ShowDrawCalls}" />
-                <TextBlock Grid.Column="3" x:Name="ViewportDeltaText" Text="{Binding DeltaText}" Classes="nova-stat"
+                <TextBlock Grid.Column="3" x:Name="ViewportTriangleText"
+                           Text="{Binding TrianglesText}"
+                           Classes="nova-stat"
+                           ToolTip.Tip="{loc:Text viewport.stats.triangles}"
+                           IsVisible="{Binding Layout.ShowRenderStats}" />
+                <TextBlock Grid.Column="4" x:Name="ViewportVertexText"
+                           Text="{Binding VerticesText}"
+                           Classes="nova-stat"
+                           ToolTip.Tip="{loc:Text viewport.stats.vertices}"
+                           IsVisible="{Binding Layout.ShowRenderStats}" />
+                <TextBlock Grid.Column="5" x:Name="ViewportDeltaText" Text="{Binding DeltaText}" Classes="nova-stat"
                            AutomationProperties.AutomationId="ViewportDeltaText"
                            IsVisible="{Binding HasDelta}" />
-                <TextBlock Grid.Column="4" x:Name="ViewportFrameIdText"
+                <TextBlock Grid.Column="6" x:Name="ViewportFrameIdText"
                            Text="{loc:Text viewport.stats.frame-id}"
                            Classes="nova-stat"
                            AutomationProperties.AutomationId="ViewportFrameIdText" />
