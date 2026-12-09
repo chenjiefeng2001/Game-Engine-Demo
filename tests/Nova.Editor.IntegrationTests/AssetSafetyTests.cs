@@ -3,6 +3,7 @@ using Nova.Editor.Services;
 using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.ViewModels;
+using Nova.UI;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -237,6 +238,62 @@ public sealed class AssetSafetyTests
         Assert.IsFalse(result.Success);
         Assert.AreEqual(before, workspace.History.UndoCount);
         Assert.AreEqual(roots, workspace.Document.Roots.Count);
+    }
+
+    [TestMethod]
+    public void Assign_action_is_disabled_for_asset_kinds_without_an_entity_binding()
+    {
+        File.WriteAllText(Path.Combine(_root, "hero.png"), "x");
+        File.WriteAllText(Path.Combine(_root, "box.obj"), "o");
+        File.WriteAllText(Path.Combine(_root, "move.lua"), "l");
+        File.WriteAllText(Path.Combine(_root, "skin.mat"), "m");
+        File.WriteAllText(Path.Combine(_root, "arena.scene"), "{}");
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var browser = new AssetBrowserViewModel(_root);
+        browser.AssignHandler = _ => CommandResult.Ok();
+        browser.CanAssignHandler = workspace.CanAssignAsset;
+
+        foreach (var name in new[] { "hero.png", "box.obj", "move.lua" })
+        {
+            browser.SelectCard(browser.Cards.Single(card => card.Name == name));
+            Assert.IsTrue(
+                browser.AssignSelectedCommand.CanExecute(null),
+                $"Assign should be enabled for {name}");
+        }
+
+        foreach (var name in new[] { "skin.mat", "arena.scene" })
+        {
+            browser.SelectCard(browser.Cards.Single(card => card.Name == name));
+            Assert.IsFalse(
+                browser.AssignSelectedCommand.CanExecute(null),
+                $"Assign should be disabled for {name}");
+        }
+    }
+
+    [TestMethod]
+    public void Asset_binding_capability_matches_the_assign_routing_for_every_kind()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var cases = new (string Path, AssetKind Kind, bool Expected)[]
+        {
+            ("sprites/hero.png", AssetKind.Image, true),
+            ("meshes/box.obj", AssetKind.Mesh, true),
+            ("scripts/move.lua", AssetKind.Script, true),
+            ("materials/skin.mat", AssetKind.Material, false),
+            ("scenes/arena.scene", AssetKind.Scene, false),
+            ("prefabs/hero.prefab", AssetKind.Prefab, false),
+            ("audio/hit.wav", AssetKind.Audio, false),
+            ("shaders/glow.glsl", AssetKind.Shader, false),
+            ("notes/readme.txt", AssetKind.Unknown, false),
+        };
+
+        foreach (var (path, kind, expected) in cases)
+        {
+            Assert.AreEqual(kind, AssetCatalog.Classify(path), path);
+            Assert.AreEqual(expected, workspace.CanAssignAsset(path), path);
+        }
     }
 
     [TestMethod]

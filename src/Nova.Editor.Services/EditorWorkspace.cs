@@ -2893,6 +2893,50 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>
+    /// True when an asset kind has an entity binding in the native scene
+    /// contract. The asset browser and the hierarchy drag cursor use this so
+    /// they never offer an assignment that <see cref="AssignAsset"/> would only
+    /// reject after the click.
+    /// </summary>
+    public bool CanAssignAsset(string relativePath)
+    {
+        var record = AssetCatalog?.FindByRelativePath(relativePath);
+        var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
+        return TryRouteAssetKind(kind, out _, out _);
+    }
+
+    /// <summary>
+    /// Single source of truth for "this asset kind maps to an entity
+    /// component". Both the capability query and the assign/add paths use it so
+    /// the UI gate cannot drift from the transaction routing.
+    /// </summary>
+    private static bool TryRouteAssetKind(
+        AssetKind kind,
+        out string componentType,
+        out string key)
+    {
+        switch (kind)
+        {
+            case AssetKind.Image:
+                componentType = SceneComponentTypes.Sprite;
+                key = "sprite.asset";
+                return true;
+            case AssetKind.Mesh:
+                componentType = SceneComponentTypes.Mesh;
+                key = "mesh.asset";
+                return true;
+            case AssetKind.Script:
+                componentType = SceneComponentTypes.Script;
+                key = "script.asset";
+                return true;
+            default:
+                componentType = string.Empty;
+                key = string.Empty;
+                return false;
+        }
+    }
+
+    /// <summary>
     /// Applies an asset drop to one explicit node, choosing the component
     /// contract and property from the asset kind. The hierarchy drop and the
     /// keyboard assign path share this routing so a mesh can never land in the
@@ -2909,27 +2953,25 @@ public sealed class EditorWorkspace
 
         var record = AssetCatalog?.FindByRelativePath(relativePath);
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
-        switch (kind)
+        if (!TryRouteAssetKind(kind, out var componentType, out var key))
         {
-            case AssetKind.Image:
-                return AssignSpriteAsset(nodeId, relativePath);
-            case AssetKind.Mesh:
-                return AssignMeshAsset(nodeId, relativePath);
-            case AssetKind.Script:
-                if (ReferenceEquals(node, Document.Root))
-                    return Fail("assign script: the scene root cannot own a script");
-                return AssignComponentAsset(
-                    nodeId, SceneComponentTypes.Script, "script.asset", relativePath);
             // Material assets have no per-entity binding in the native scene
             // contract: the importer derives material slots from the mesh, and
             // the projection carries no material reference. Assigning one used
             // to write the dead legacy meshRenderer.material key.
-            case AssetKind.Material:
-                return Fail(NovaStrings.Get("assets.assign.material-unsupported"));
-            default:
-                return Fail(NovaStrings.Format(
+            return kind == AssetKind.Material
+                ? Fail(NovaStrings.Get("assets.assign.material-unsupported"))
+                : Fail(NovaStrings.Format(
                     "assets.assign.unsupported", kind.ToString()));
         }
+
+        if (string.Equals(componentType, SceneComponentTypes.Sprite, StringComparison.Ordinal))
+            return AssignSpriteAsset(nodeId, relativePath);
+        if (string.Equals(componentType, SceneComponentTypes.Mesh, StringComparison.Ordinal))
+            return AssignMeshAsset(nodeId, relativePath);
+        if (ReferenceEquals(node, Document.Root))
+            return Fail("assign script: the scene root cannot own a script");
+        return AssignComponentAsset(nodeId, componentType, key, relativePath);
     }
 
     /// <summary>
@@ -2947,26 +2989,11 @@ public sealed class EditorWorkspace
 
         var record = AssetCatalog?.FindByRelativePath(relativePath);
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
-        string? componentType;
-        string? key;
-        switch (kind)
+        if (!TryRouteAssetKind(kind, out var componentType, out var key))
         {
-            case AssetKind.Image:
-                componentType = SceneComponentTypes.Sprite;
-                key = "sprite.asset";
-                break;
-            case AssetKind.Script:
-                componentType = SceneComponentTypes.Script;
-                key = "script.asset";
-                break;
-            case AssetKind.Mesh:
-                componentType = SceneComponentTypes.Mesh;
-                key = "mesh.asset";
-                break;
-            case AssetKind.Material:
-                return Fail(NovaStrings.Get("assets.assign.material-unsupported"));
-            default:
-                return Fail(NovaStrings.Format(
+            return kind == AssetKind.Material
+                ? Fail(NovaStrings.Get("assets.assign.material-unsupported"))
+                : Fail(NovaStrings.Format(
                     "assets.assign.unsupported", kind.ToString()));
         }
 

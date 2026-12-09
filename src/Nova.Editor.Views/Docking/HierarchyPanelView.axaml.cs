@@ -394,8 +394,19 @@ public partial class HierarchyPanelView : UserControl, IDockPanelView
 
         if (e.Data.Contains(AssetDragFormat))
         {
+            var relative = ReadAssetPath(e);
             var target = FindRow(e.Source);
             ClearDropHints();
+            if (relative is null
+                || ViewModel is not { } shell
+                || !shell.Workspace.CanAssignAsset(relative))
+            {
+                StopHoverExpand();
+                e.DragEffects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
             if (target is not null)
             {
                 SetDropHint(target, HierarchyDropZone.Inside);

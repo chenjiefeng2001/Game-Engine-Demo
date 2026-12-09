@@ -58,6 +58,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
     private bool _suppressCatalogChanged;
     private readonly ObservableCollection<AssetCardViewModel> _selectedCards = new();
     private Func<string, CommandResult>? _assignHandler;
+    private Func<string, bool>? _canAssignHandler;
     private AssetSortMode _sortMode = AssetSortMode.Name;
     private string? _pendingFolderPath;
     private AssetSortOption? _selectedSortOption;
@@ -91,7 +92,9 @@ public sealed class AssetBrowserViewModel : ObservableObject
             () => HasRoot && !IsScanning);
         AssignSelectedCommand = new RelayCommand(
             () => AssignSelected(),
-            () => _assignHandler is not null && _selectedCard is { IsFolder: false });
+            () => _assignHandler is not null
+                  && _selectedCard is { IsFolder: false } card
+                  && (_canAssignHandler?.Invoke(card.RelativePath) ?? true));
         CopySelectedPathCommand = new RelayCommand(
             () =>
             {
@@ -195,6 +198,22 @@ public sealed class AssetBrowserViewModel : ObservableObject
         set
         {
             _assignHandler = value;
+            AssignSelectedCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>
+    /// Optional capability query for the Assign action. When present it must
+    /// agree with the assignment transaction: an unsupported asset kind (for
+    /// example a material with no per-entity native binding) disables Assign
+    /// instead of letting the click fail.
+    /// </summary>
+    public Func<string, bool>? CanAssignHandler
+    {
+        get => _canAssignHandler;
+        set
+        {
+            _canAssignHandler = value;
             AssignSelectedCommand.RaiseCanExecuteChanged();
         }
     }
@@ -585,6 +604,8 @@ public sealed class AssetBrowserViewModel : ObservableObject
     private void AssignSelected()
     {
         if (_selectedCard is not { IsFolder: false } card || AssignHandler is null)
+            return;
+        if (_canAssignHandler?.Invoke(card.RelativePath) == false)
             return;
 
         var result = AssignHandler(card.RelativePath);
