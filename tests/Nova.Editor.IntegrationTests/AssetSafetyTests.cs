@@ -170,6 +170,76 @@ public sealed class AssetSafetyTests
     }
 
     [TestMethod]
+    public void Asset_drop_routes_mesh_and_script_to_their_component_contracts()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var player = workspace.Document.Find(new Nova.UI.UiId("entity.player"))!;
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Script));
+
+        var before = workspace.History.UndoCount;
+        var script = workspace.AssignAsset(player.Id, "scripts/hello.lua");
+
+        Assert.IsTrue(script.Success, script.Message);
+        Assert.IsTrue(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Script));
+        Assert.AreEqual("scripts/hello.lua", player.GetProperty("script.asset"));
+        Assert.AreEqual(before + 1, workspace.History.UndoCount);
+
+        var mesh = workspace.AssignAsset(player.Id, "meshes/box.glb");
+
+        Assert.IsTrue(mesh.Success, mesh.Message);
+        Assert.IsTrue(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        Assert.AreEqual("meshes/box.glb", player.GetProperty("mesh.asset"));
+
+        workspace.History.Undo();
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        workspace.History.Undo();
+        Assert.IsFalse(player.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Script));
+        Assert.IsNull(player.GetProperty("script.asset"));
+    }
+
+    [TestMethod]
+    public void Creating_an_entity_from_a_mesh_drop_uses_only_the_mesh_contract()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+
+        var result = workspace.AddEntityFromAsset("meshes/box.glb");
+
+        Assert.IsTrue(result.Success, result.Message);
+        var created = workspace.Document.Find(workspace.Selection.SelectedId!.Value)!;
+        Assert.IsTrue(created.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Mesh));
+        Assert.IsFalse(created.HasComponent(
+            Nova.Editor.Services.Model.SceneComponentTypes.Sprite));
+        Assert.IsFalse(created.HasProperty("sprite.asset"));
+        Assert.AreEqual("meshes/box.glb", created.GetProperty("mesh.asset"));
+
+        workspace.History.Undo();
+        Assert.IsNull(workspace.Document.Find(created.Id));
+    }
+
+    [TestMethod]
+    public void New_entity_from_asset_still_rejects_material_drops()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+        var before = workspace.History.UndoCount;
+        var roots = workspace.Document.Roots.Count;
+
+        var result = workspace.AddEntityFromAsset("materials/hero.mat");
+
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual(before, workspace.History.UndoCount);
+        Assert.AreEqual(roots, workspace.Document.Roots.Count);
+    }
+
+    [TestMethod]
     public void Keyboard_assign_keeps_the_legacy_mesh_renderer_contract()
     {
         var workspace = EditorWorkspace.CreateSample(
