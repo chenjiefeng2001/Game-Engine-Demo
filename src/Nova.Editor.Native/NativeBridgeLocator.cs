@@ -7,21 +7,33 @@ namespace Nova.Editor.Native;
 /// Resolves <c>EditorBridge.dll</c> without relying on the process CWD. Missing
 /// DLLs are a normal, non-fatal state: the Nova shell then keeps the offline
 /// placeholder instead of failing to start.
+///
+/// <para>
+/// The first successful candidate is cached and reused by the DLL-import
+/// resolver. Re-scanning on every P/Invoke used to let a stale same-named DLL
+/// win after a fallback load had already pulled in its dependencies, so the
+/// validated path and the actual bound module could differ.
+/// </para>
 /// </summary>
 public static class NativeBridgeLocator
 {
     private const string LibraryName = "EditorBridge";
     private static readonly object Gate = new();
     private static bool _resolverInstalled;
+    private static IntPtr _handle;
     private static string? _resolvedPath;
+    private static string? _lastError;
 
     public static string? ResolvedPath => _resolvedPath;
+
+    /// <summary>Detailed candidate failure report from the last failed scan.</summary>
+    public static string? LastError => _lastError;
 
     public static bool TryLoad(out string? path)
     {
         lock (Gate)
         {
-            if (_resolvedPath is not null)
+            if (_handle != IntPtr.Zero)
             {
                 path = _resolvedPath;
                 return true;
@@ -36,38 +48,102 @@ public static class NativeBridgeLocator
             }
 
             path = null;
+            _lastError = null;
+            var failures = new List<string>();
             foreach (var candidate in Candidates())
             {
                 if (!File.Exists(candidate))
-                    continue;
-
-                if (NativeLibrary.TryLoad(candidate, out _))
                 {
+                    failures.Add($"{candidate}: missing");
+                    continue;
+                }
+
+                if (TryLoadCandidate(candidate, failures, out var handle))
+                {
+                    _handle = handle;
                     _resolvedPath = candidate;
                     path = candidate;
                     return true;
                 }
             }
 
+            _lastError = DescribeFailures(failures);
             return false;
         }
     }
 
-    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    private static IntPtr Resolve(
+        string name,
+        Assembly assembly,
+        DllImportSearchPath? searchPath)
     {
         if (!string.Equals(name, LibraryName, StringComparison.Ordinal))
             return IntPtr.Zero;
 
-        foreach (var candidate in Candidates())
+        lock (Gate)
         {
-            if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+            // The resolver must return exactly the module TryLoad validated.
+            // Re-scanning candidates here is what allowed a stale app-local DLL
+            // to shadow the fallback 1.42 bridge once OpenAL32 was resident.
+            if (_handle != IntPtr.Zero)
+                return _handle;
+
+            var failures = new List<string>();
+            foreach (var candidate in Candidates())
             {
-                _resolvedPath ??= candidate;
-                return handle;
+                if (!File.Exists(candidate))
+                    continue;
+
+                if (TryLoadCandidate(candidate, failures, out var handle))
+                {
+                    _handle = handle;
+                    _resolvedPath = candidate;
+                    _lastError = null;
+                    return handle;
+                }
             }
+
+            _lastError = DescribeFailures(failures);
+            return IntPtr.Zero;
+        }
+    }
+
+    private static bool TryLoadCandidate(
+        string candidate,
+        List<string> failures,
+        out IntPtr handle)
+    {
+        handle = IntPtr.Zero;
+        try
+        {
+            Marshal.SetLastSystemError(0);
+            if (NativeLibrary.TryLoad(candidate, out handle))
+                return true;
+
+            var error = Marshal.GetLastWin32Error();
+            failures.Add(error == 0
+                ? $"{candidate}: load failed"
+                : $"{candidate}: load failed (Win32 {error})");
+        }
+        catch (Exception ex) when (ex is DllNotFoundException
+            or BadImageFormatException
+            or ArgumentException)
+        {
+            failures.Add(
+                $"{candidate}: load failed ({ex.GetType().Name}: {ex.Message})");
         }
 
-        return IntPtr.Zero;
+        return false;
+    }
+
+    private static string DescribeFailures(List<string> failures)
+    {
+        if (failures.Count == 0)
+            return "EditorBridge.dll not found (no candidates)";
+
+        return "EditorBridge.dll not found. Tried:" +
+            Environment.NewLine + "  " +
+            string.Join(Environment.NewLine + "  ", failures);
     }
 
     private static IEnumerable<string> Candidates()
