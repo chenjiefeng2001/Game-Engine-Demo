@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Nova.Editor.Native;
 using Nova.UI.Core.Viewport;
 
@@ -176,5 +179,76 @@ public sealed class NativeTransportReconciliationTests
             NativeViewportSession.ResolveReconciledState(TransportState.Stopped, TransportState.Playing));
         Assert.AreEqual(TransportState.Playing,
             NativeViewportSession.ResolveReconciledState(TransportState.Stopping, TransportState.Playing));
+    }
+
+    [TestMethod]
+    public void Managed_abi_matches_the_native_header()
+    {
+        var root = FindRepositoryRoot();
+        var header = File.ReadAllText(
+            Path.Combine(root, "bridge", "include", "editor_bridge", "capi.h"));
+        var match = Regex.Match(
+            header,
+            @"#define\s+ENGINE_HOST_ABI_VERSION\s+\(\(1\s*<<\s*16\)\s*\|\s*(\d+)\)");
+        Assert.IsTrue(match.Success,
+            "ENGINE_HOST_ABI_VERSION not found in bridge/include/editor_bridge/capi.h");
+
+        var expected = (1 << 16) |
+            int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        Assert.AreEqual(EditorBridgeApi.ExpectedAbiVersion, expected,
+            "managed and native ABI constants drifted");
+    }
+
+    [TestMethod]
+    public void App_output_contains_a_staged_bridge_matching_the_managed_abi()
+    {
+        var root = FindRepositoryRoot();
+#if DEBUG
+        const string configuration = "Debug";
+#else
+        const string configuration = "Release";
+#endif
+        var sourceBridge = Path.Combine(
+            root, "build", configuration, "bridge", configuration, "EditorBridge.dll");
+        if (!File.Exists(sourceBridge))
+        {
+            Assert.Inconclusive(
+                $"native {configuration} bridge is not built at {sourceBridge}");
+        }
+
+        var appDirectory = Path.Combine(
+            root, "src", "Nova.Editor.App", "bin", configuration, "net9.0");
+        var stagedBridge = Path.Combine(appDirectory, "EditorBridge.dll");
+        var stagedOpenAl = Path.Combine(appDirectory, "OpenAL32.dll");
+        Assert.IsTrue(File.Exists(stagedBridge),
+            $"EditorBridge.dll was not staged into {appDirectory}");
+        Assert.IsTrue(File.Exists(stagedOpenAl),
+            $"OpenAL32.dll was not staged into {appDirectory}");
+
+        // Hash equality proves the staged copy is the native build output.
+        // Loading the bridge inside testhost is avoided: it initializes the
+        // engine runtime and destabilises the managed test process.
+        Assert.AreEqual(
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sourceBridge))),
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(stagedBridge))),
+            $"staged EditorBridge.dll does not match {sourceBridge}");
+        var sourceOpenAl = Path.Combine(Path.GetDirectoryName(sourceBridge)!, "OpenAL32.dll");
+        Assert.AreEqual(
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sourceOpenAl))),
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(stagedOpenAl))),
+            $"staged OpenAL32.dll does not match {sourceOpenAl}");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Nova.sln")))
+                return directory.FullName;
+            directory = directory.Parent;
+        }
+
+        throw new InvalidOperationException("Nova.sln not found above the test output");
     }
 }
