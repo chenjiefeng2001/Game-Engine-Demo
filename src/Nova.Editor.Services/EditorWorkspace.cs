@@ -2965,12 +2965,17 @@ public sealed class EditorWorkspace
                     "assets.assign.unsupported", kind.ToString()));
         }
 
+        // Dropping an asset on the scene root means "add this to the scene",
+        // the same outcome as dropping on empty hierarchy space. Creating the
+        // entity here keeps root-row drops consistent for every assignable
+        // kind instead of failing only for mesh and script.
+        if (ReferenceEquals(node, Document.Root))
+            return AddEntityFromAsset(relativePath, node.Id);
+
         if (string.Equals(componentType, SceneComponentTypes.Sprite, StringComparison.Ordinal))
             return AssignSpriteAsset(nodeId, relativePath);
         if (string.Equals(componentType, SceneComponentTypes.Mesh, StringComparison.Ordinal))
             return AssignMeshAsset(nodeId, relativePath);
-        if (ReferenceEquals(node, Document.Root))
-            return Fail("assign script: the scene root cannot own a script");
         return AssignComponentAsset(nodeId, componentType, key, relativePath);
     }
 
@@ -2978,9 +2983,10 @@ public sealed class EditorWorkspace
     /// Creates one entity from a dropped asset, using the contract that matches
     /// the asset kind. Image drops keep the Sprite default; script and mesh
     /// drops replace it so the new entity never carries an unrequested, empty
-    /// sprite card.
+    /// sprite card. Without an explicit parent the new entity is added under
+    /// the current selection, matching the keyboard Add Entity path.
     /// </summary>
-    public CommandResult AddEntityFromAsset(string relativePath)
+    public CommandResult AddEntityFromAsset(string relativePath, UiId? parentId = null)
     {
         if (!IsOpen)
             return Fail("Add entity rejected: no project is open.");
@@ -3003,8 +3009,18 @@ public sealed class EditorWorkspace
             return Fail(error ?? $"add entity: invalid path for '{key}'");
         }
 
-        var selected = Selection.SelectedId is { } id ? Document.Find(id) : null;
-        var parent = selected ?? Document.Root;
+        SceneNode parent;
+        if (parentId is { } explicitParentId)
+        {
+            if (Document.Find(explicitParentId) is not { } explicitParent)
+                return Fail($"add entity: parent '{explicitParentId}' no longer exists");
+            parent = explicitParent;
+        }
+        else
+        {
+            var selected = Selection.SelectedId is { } id ? Document.Find(id) : null;
+            parent = selected ?? Document.Root;
+        }
         var name = $"Entity {_newNodeCounter++:D2}";
         var node = SceneNodeSchema.CreateNode(
             new UiId($"entity.{Guid.NewGuid():N}"),
