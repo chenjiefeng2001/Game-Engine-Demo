@@ -306,6 +306,43 @@ public static class TransformGizmoMath
         return local.WithValues(values);
     }
 
+    /// <summary>
+    /// Scales the two local axes perpendicular to
+    /// <paramref name="excludedAxis"/> (Shift+axis scale lock) while leaving
+    /// the excluded axis untouched. The pivot offset is scaled along the two
+    /// world-space axes so a scaled group still expands around the shared
+    /// pivot.
+    /// </summary>
+    public static TransformSnapshot ScalePlaneAroundPivot(SceneNode node,
+        Vector3 pivot, int excludedAxis, Vector3 worldAxisA, Vector3 worldAxisB,
+        float factor)
+    {
+        var parent = node.Parent is null
+            ? GizmoWorldTransform.Identity : WorldTransform(node.Parent);
+        var world = WorldTransform(node);
+        var local = ReadTransform(node);
+        var values = local.Values.ToArray();
+        factor = Math.Max(MinimumScaleFactor, factor);
+        for (var axis = 0; axis < 3; axis++)
+        {
+            if (axis == excludedAxis) continue;
+            values[6 + axis] = Math.Max(MinimumScaleFactor,
+                values[6 + axis] * factor);
+        }
+
+        var first = NormalizeOr(worldAxisA, Vector3.UnitX);
+        var second = NormalizeOr(worldAxisB, Vector3.UnitY);
+        var offset = world.Position - pivot;
+        var newPosition = pivot + offset +
+            first * (Vector3.Dot(offset, first) * (factor - 1f)) +
+            second * (Vector3.Dot(offset, second) * (factor - 1f));
+        var newLocalPosition = ParentInversePoint(parent, newPosition);
+        values[0] = newLocalPosition.X;
+        values[1] = newLocalPosition.Y;
+        values[2] = newLocalPosition.Z;
+        return local.WithValues(values);
+    }
+
     private static TransformSnapshot InverseCompose(GizmoWorldTransform parent,
         GizmoWorldTransform world, TransformSnapshot source)
     {

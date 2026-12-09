@@ -52,6 +52,39 @@ public static class TransformDragPolicy
     }
 
     /// <summary>
+    /// Removes the component along <paramref name="planeNormal"/>, keeping a
+    /// snapped delta inside the active constraint plane.
+    /// </summary>
+    public static Vector3 ProjectOntoPlane(Vector3 delta, Vector3 planeNormal)
+    {
+        if (planeNormal.LengthSquared() < 1e-8f)
+            return delta;
+        var normal = Vector3.Normalize(planeNormal);
+        return delta - normal * Vector3.Dot(delta, normal);
+    }
+
+    /// <summary>The two axes that survive when <paramref name="axis"/> is excluded.</summary>
+    public static (int First, int Second) PlaneAxesExcluding(int axis)
+        => axis switch
+        {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+
+    /// <summary>
+    /// Toggles the live axis/plane constraint. Repeating the same combination
+    /// clears it; a different axis or mode replaces the previous constraint.
+    /// </summary>
+    public static (int Axis, bool Plane) ToggleConstraint(
+        int currentAxis, bool currentPlane, int axis, bool plane)
+    {
+        if (currentAxis == axis && currentPlane == plane)
+            return (-1, false);
+        return (axis, plane);
+    }
+
+    /// <summary>
     /// Parses the typed transform value. A comma decimal separator is accepted
     /// because the editor runs on locales where the numpad emits one.
     /// </summary>

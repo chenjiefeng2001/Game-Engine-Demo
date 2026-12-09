@@ -132,6 +132,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private Point _gizmoLastPointer;
     private KeyModifiers _gizmoModifiers;
     private int _gizmoConstraintAxis = -1;
+    private bool _gizmoConstraintPlane;
     private string _gizmoNumeric = string.Empty;
     private Vector3 _gizmoPivot;
     private SceneNode? _gizmoPrimary;
@@ -1549,6 +1550,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _gizmoLastPointer = position;
         _gizmoModifiers = modifiers;
         _gizmoConstraintAxis = -1;
+        _gizmoConstraintPlane = false;
         _gizmoNumeric = string.Empty;
         _gizmoTargets.Clear();
         foreach (var node in nodes)
@@ -1770,6 +1772,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             var scaleAxis = TransformDragPolicy.ResolveAxis(
                 axis, _gizmoConstraintAxis);
+            var planeLocked = _gizmoConstraintAxis >= 0 && _gizmoConstraintPlane;
             var uniform = center && _gizmoConstraintAxis < 0;
             var factor = hasNumeric
                 ? numericValue
@@ -1780,27 +1783,129 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 factor = Math.Max(TransformGizmoMath.MinimumScaleFactor,
                     MathF.Round(factor / snapStep) * snapStep);
             factor = Math.Max(TransformGizmoMath.MinimumScaleFactor, factor);
+            var planeFirstAxis = -1;
+            var planeSecondAxis = -1;
+            if (planeLocked)
+                (planeFirstAxis, planeSecondAxis) =
+                    TransformDragPolicy.PlaneAxesExcluding(_gizmoConstraintAxis);
             foreach (var (node, nodeStart) in _gizmoTargets)
             {
                 changed |= TransformGizmoMath.WritePreview(node, nodeStart);
                 var nodePivot = individual
                     ? TransformGizmoMath.WorldTransform(node).Position
                     : _gizmoPivot;
-                changed |= TransformGizmoMath.WritePreview(node,
-                    TransformGizmoMath.ScaleAroundPivot(node, nodePivot,
-                        scaleAxis, axes.WorldAxis(scaleAxis), factor, uniform));
+                if (planeLocked)
+                {
+                    changed |= TransformGizmoMath.WritePreview(node,
+                        TransformGizmoMath.ScalePlaneAroundPivot(node,
+                            nodePivot, _gizmoConstraintAxis,
+                            axes.WorldAxis(planeFirstAxis),
+                            axes.WorldAxis(planeSecondAxis), factor));
+                }
+                else
+                {
+                    changed |= TransformGizmoMath.WritePreview(node,
+                        TransformGizmoMath.ScaleAroundPivot(node, nodePivot,
+                            scaleAxis, axes.WorldAxis(scaleAxis), factor,
+                            uniform));
+                }
             }
-            _viewModel.SetDelta(uniform
-                ? $"All ×{factor:0.###}"
-                : $"{AxisName(scaleAxis)} ×{factor:0.###}");
+            if (planeLocked)
+            {
+                _viewModel.SetDelta(
+                    $"{AxisName(planeFirstAxis)}{AxisName(planeSecondAxis)} " +
+                    $"×{factor:0.###}");
+            }
+            else
+            {
+                _viewModel.SetDelta(uniform
+                    ? $"All ×{factor:0.###}"
+                    : $"{AxisName(scaleAxis)} ×{factor:0.###}");
+            }
         }
         else
         {
             var plane = _gizmoHit.Plane;
             var constraint = _gizmoConstraintAxis;
+            var planeLocked = constraint >= 0 && _gizmoConstraintPlane;
             var constrainedValue = 0f;
+            var planeFirstAxis = -1;
+            var planeSecondAxis = -1;
             Vector3 worldDelta;
-            if (constraint >= 0)
+            if (planeLocked)
+            {
+                (planeFirstAxis, planeSecondAxis) =
+                    TransformDragPolicy.PlaneAxesExcluding(constraint);
+                var firstScreen = axes.End(planeFirstAxis) - axes.Origin;
+                var secondScreen = axes.End(planeSecondAxis) - axes.Origin;
+                if (firstScreen.Length() < 1e-4f ||
+                    secondScreen.Length() < 1e-4f)
+                {
+                    CancelGizmoDrag();
+                    return;
+                }
+
+                var firstUnits = TransformGizmoMath.TranslateUnits(
+                    delta, Vector2.Normalize(firstScreen));
+                var secondUnits = TransformGizmoMath.TranslateUnits(
+                    delta, Vector2.Normalize(secondScreen));
+                if (hasNumeric)
+                {
+                    // A typed distance follows the current in-plane drag
+                    // direction, so Shift+X then 2.5 still moves 2.5 units.
+                    var magnitude = new Vector2(firstUnits, secondUnits).Length();
+                    if (magnitude > 1e-6f)
+                    {
+                        var ratio = numericValue / magnitude;
+                        firstUnits *= ratio;
+                        secondUnits *= ratio;
+                    }
+                    else
+                    {
+                        firstUnits = numericValue;
+                        secondUnits = 0f;
+                    }
+                }
+                else
+                {
+                    firstUnits *= precision;
+                    secondUnits *= precision;
+                    if (snap && snapStep > 0f &&
+                        _viewModel.SnapMode is SceneViewportSnapMode.Absolute
+                            or SceneViewportSnapMode.Incremental)
+                    {
+                        var absolute = _viewModel.SnapMode ==
+                            SceneViewportSnapMode.Absolute;
+                        firstUnits = TransformGizmoMath.SnapAxisUnits(
+                            _gizmoPivot, axes.WorldAxis(planeFirstAxis),
+                            firstUnits, snapStep, absolute);
+                        secondUnits = TransformGizmoMath.SnapAxisUnits(
+                            _gizmoPivot, axes.WorldAxis(planeSecondAxis),
+                            secondUnits, snapStep, absolute);
+                    }
+                }
+
+                worldDelta =
+                    axes.WorldAxis(planeFirstAxis) * firstUnits +
+                    axes.WorldAxis(planeSecondAxis) * secondUnits;
+                // Gimbal/normal bases are not guaranteed orthogonal; remove
+                // any residue along the excluded axis so the lock is exact.
+                worldDelta = TransformDragPolicy.ProjectOntoPlane(
+                    worldDelta, axes.WorldAxis(constraint));
+                if (!hasNumeric && snap && _snapDetail is { Valid: true } &&
+                    _viewModel.SnapMode is SceneViewportSnapMode.Surface
+                        or SceneViewportSnapMode.Vertex
+                        or SceneViewportSnapMode.Edge
+                        or SceneViewportSnapMode.Face)
+                {
+                    // Detail snaps target a 3D point; keep the result inside
+                    // the locked plane instead of silently leaving it.
+                    worldDelta = TransformDragPolicy.ProjectOntoPlane(
+                        ApplyGizmoSnapDetail(worldDelta, _gizmoPivot),
+                        axes.WorldAxis(constraint));
+                }
+            }
+            else if (constraint >= 0)
             {
                 var axisScreen = axes.End(constraint) - axes.Origin;
                 var units = hasNumeric
@@ -1881,48 +1986,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             if (!hasNumeric && constraint < 0)
             {
                 worldDelta *= precision;
-                var target = _gizmoPivot + worldDelta;
-                if (snap && _snapDetail is { Valid: true } snapDetail)
+                if (snap && _snapDetail is { Valid: true } &&
+                    _viewModel.SnapMode is SceneViewportSnapMode.Surface
+                        or SceneViewportSnapMode.Vertex
+                        or SceneViewportSnapMode.Edge
+                        or SceneViewportSnapMode.Face)
                 {
-                    switch (_viewModel.SnapMode)
-                    {
-                        case SceneViewportSnapMode.Surface:
-                            worldDelta = TransformGizmoMath.SnapWorldDeltaToPlane(
-                                _gizmoPivot, worldDelta,
-                                new Vector3(snapDetail.HitX, snapDetail.HitY,
-                                    snapDetail.HitZ),
-                                new Vector3(snapDetail.NormalX,
-                                    snapDetail.NormalY, snapDetail.NormalZ));
-                            break;
-                        case SceneViewportSnapMode.Vertex:
-                            worldDelta = TransformGizmoMath.SnapWorldDeltaToPoint(
-                                _gizmoPivot,
-                                new Vector3(snapDetail.VertexX,
-                                    snapDetail.VertexY, snapDetail.VertexZ));
-                            break;
-                        case SceneViewportSnapMode.Edge:
-                            worldDelta = TransformGizmoMath.SnapWorldDeltaToEdge(
-                                _gizmoPivot, target,
-                                new Vector3(snapDetail.EdgeAX,
-                                    snapDetail.EdgeAY, snapDetail.EdgeAZ),
-                                new Vector3(snapDetail.EdgeBX,
-                                    snapDetail.EdgeBY, snapDetail.EdgeBZ));
-                            break;
-                        case SceneViewportSnapMode.Face:
-                            worldDelta = TransformGizmoMath.SnapWorldDeltaToPoint(
-                                _gizmoPivot,
-                                new Vector3(snapDetail.FaceX,
-                                    snapDetail.FaceY, snapDetail.FaceZ));
-                            break;
-                        default:
-                            worldDelta =
-                                _viewModel.SnapMode == SceneViewportSnapMode.Incremental
-                                    ? TransformGizmoMath.SnapWorldDeltaIncremental(
-                                        worldDelta, snapStep)
-                                    : TransformGizmoMath.SnapWorldDelta(
-                                        _gizmoPivot, worldDelta, snapStep);
-                            break;
-                    }
+                    worldDelta = ApplyGizmoSnapDetail(worldDelta, _gizmoPivot);
                 }
                 else if (snap)
                 {
@@ -1941,7 +2011,22 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     TransformGizmoMath.TranslateWorld(node, worldDelta));
             }
             string deltaText;
-            if (constraint >= 0 || hasNumeric)
+            if (planeLocked)
+            {
+                var firstAxisWorld = axes.WorldAxis(planeFirstAxis);
+                var secondAxisWorld = axes.WorldAxis(planeSecondAxis);
+                var firstValue = firstAxisWorld.LengthSquared() > 1e-8f
+                    ? Vector3.Dot(worldDelta, Vector3.Normalize(firstAxisWorld))
+                    : 0f;
+                var secondValue = secondAxisWorld.LengthSquared() > 1e-8f
+                    ? Vector3.Dot(worldDelta, Vector3.Normalize(secondAxisWorld))
+                    : 0f;
+                deltaText = $"{AxisName(planeFirstAxis)} " +
+                            $"{firstValue:+0.###;-0.###}  " +
+                            $"{AxisName(planeSecondAxis)} " +
+                            $"{secondValue:+0.###;-0.###}";
+            }
+            else if (constraint >= 0 || hasNumeric)
             {
                 var displayAxis = TransformDragPolicy.ResolveAxis(axis, constraint);
                 deltaText = $"{AxisName(displayAxis)} " +
@@ -1971,6 +2056,33 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
         if (changed)
             shell.Workspace.Document.MarkChanged();
+    }
+
+    private Vector3 ApplyGizmoSnapDetail(Vector3 worldDelta, Vector3 pivot)
+    {
+        if (_viewModel is null || _snapDetail is not { Valid: true } detail)
+            return worldDelta;
+        var target = pivot + worldDelta;
+        return _viewModel.SnapMode switch
+        {
+            SceneViewportSnapMode.Surface =>
+                TransformGizmoMath.SnapWorldDeltaToPlane(pivot, worldDelta,
+                    new Vector3(detail.HitX, detail.HitY, detail.HitZ),
+                    new Vector3(detail.NormalX, detail.NormalY,
+                        detail.NormalZ)),
+            SceneViewportSnapMode.Vertex =>
+                TransformGizmoMath.SnapWorldDeltaToPoint(pivot,
+                    new Vector3(detail.VertexX, detail.VertexY,
+                        detail.VertexZ)),
+            SceneViewportSnapMode.Edge =>
+                TransformGizmoMath.SnapWorldDeltaToEdge(pivot, target,
+                    new Vector3(detail.EdgeAX, detail.EdgeAY, detail.EdgeAZ),
+                    new Vector3(detail.EdgeBX, detail.EdgeBY, detail.EdgeBZ)),
+            SceneViewportSnapMode.Face =>
+                TransformGizmoMath.SnapWorldDeltaToPoint(pivot,
+                    new Vector3(detail.FaceX, detail.FaceY, detail.FaceZ)),
+            _ => worldDelta,
+        };
     }
 
     private void CommitGizmoDrag()
@@ -2048,6 +2160,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _gizmoPrimary = null;
         _gizmoTargets.Clear();
         _gizmoConstraintAxis = -1;
+        _gizmoConstraintPlane = false;
         _gizmoNumeric = string.Empty;
         _gizmoModifiers = KeyModifiers.None;
     }
@@ -3164,9 +3277,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     {
         switch (e.Key)
         {
-            case Key.X: return ToggleGizmoConstraint(0);
-            case Key.Y: return ToggleGizmoConstraint(1);
-            case Key.Z: return ToggleGizmoConstraint(2);
+            case Key.X: return ToggleGizmoConstraint(0, e.KeyModifiers);
+            case Key.Y: return ToggleGizmoConstraint(1, e.KeyModifiers);
+            case Key.Z: return ToggleGizmoConstraint(2, e.KeyModifiers);
             case Key.Enter:
                 CommitGizmoDrag();
                 return true;
@@ -3215,9 +3328,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         return true;
     }
 
-    private bool ToggleGizmoConstraint(int axis)
+    private bool ToggleGizmoConstraint(int axis, KeyModifiers modifiers)
     {
-        _gizmoConstraintAxis = _gizmoConstraintAxis == axis ? -1 : axis;
+        // Shift excludes the named axis (move/scale in the other plane);
+        // rotation has no meaningful two-axis form, so it stays axis-only.
+        var plane = (modifiers & KeyModifiers.Shift) != 0 &&
+                    _viewModel?.Tool != SceneViewportTool.Rotate;
+        (_gizmoConstraintAxis, _gizmoConstraintPlane) =
+            TransformDragPolicy.ToggleConstraint(
+                _gizmoConstraintAxis, _gizmoConstraintPlane, axis, plane);
         RefreshGizmoPreview();
         return true;
     }
