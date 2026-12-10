@@ -453,7 +453,7 @@
                       <Flyout Placement="BottomEdgeAlignedRight"
                               Opened="OnViewOptionsFlyoutOpened">
                         <ScrollViewer MaxHeight="760">
-                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                        <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                        RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                        Width="220">
                           <TextBlock Grid.Row="0" Text="{loc:Text viewport.section.display}" Classes="nova-section-title" />
@@ -799,6 +799,16 @@
                                   Value="{Binding SsaoStrength, Mode=TwoWay}"
                                   IsEnabled="{Binding SupportsSSAO}"
                                   AutomationProperties.Name="{loc:Text viewport.ssao.strength}" />
+                          <CheckBox Grid.Row="54"
+                                    Content="{loc:Text viewport.lighting.ibl.toggle}"
+                                    IsChecked="{Binding IblEnabled, Mode=TwoWay}"
+                                    IsVisible="{Binding SupportsIBL}"
+                                    ToolTip.Tip="{Binding IblSourcePath}" />
+                          <TextBlock Grid.Row="55"
+                                     Text="{Binding IblStatus}"
+                                     Classes="nova-muted"
+                                     IsVisible="{Binding HasIblStatus}"
+                                     ToolTip.Tip="{Binding IblSourcePath}" />
                         </nova:NovaGrid>
                         </ScrollViewer>
                       </Flyout>

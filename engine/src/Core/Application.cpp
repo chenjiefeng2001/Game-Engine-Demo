@@ -178,6 +178,7 @@ void Application::Shutdown() {
   if (m_ProductionIBLBaker) {
     m_ProductionIBLBaker.reset();
     m_ProductionIBLBaked = false;
+    m_ProductionIBLSourcePath.clear();
   }
   if (m_ProductionDebugDraw) {
     m_ProductionDebugDraw->Shutdown();
@@ -1074,6 +1075,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_ProductionIBLBaker = std::make_shared<Rendering::IBLBaker>();
   const std::string environmentPath =
       "assets/environment/studio_small_09_1k.hdr";
+  m_ProductionIBLSourcePath = environmentPath;
   if (m_ProductionIBLBaker->Initialize(m_Factory, environmentPath) &&
       m_ProductionIBLBaker->ComputeAll()) {
     m_ProductionIBLBaked = true;

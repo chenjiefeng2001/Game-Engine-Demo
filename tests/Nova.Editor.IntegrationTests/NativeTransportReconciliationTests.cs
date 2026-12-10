@@ -19,8 +19,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 43, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(95, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 44, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(97, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
@@ -29,6 +29,27 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreEqual(92, EditorBridgeApi.OpGetPresentationSharedTexture);
         Assert.AreEqual(93, EditorBridgeApi.OpSetViewportSsao);
         Assert.AreEqual(94, EditorBridgeApi.OpGetRenderStats);
+        Assert.AreEqual(95, EditorBridgeApi.OpGetEnvironmentState);
+        Assert.AreEqual(96, EditorBridgeApi.OpSetEnvironmentEnabled);
+    }
+
+    [TestMethod]
+    public void V144_environment_state_mirror_matches_the_native_struct()
+    {
+        Assert.AreEqual(24, Marshal.SizeOf<EditorBridgeApi.EnvironmentStateV1Header>());
+        Assert.AreEqual(8, Marshal.OffsetOf<EditorBridgeApi.EnvironmentStateV1Header>(
+            nameof(EditorBridgeApi.EnvironmentStateV1Header.Active)).ToInt32());
+        Assert.AreEqual(12, Marshal.OffsetOf<EditorBridgeApi.EnvironmentStateV1Header>(
+            nameof(EditorBridgeApi.EnvironmentStateV1Header.Enabled)).ToInt32());
+        Assert.AreEqual(16, Marshal.OffsetOf<EditorBridgeApi.EnvironmentStateV1Header>(
+            nameof(EditorBridgeApi.EnvironmentStateV1Header.Baked)).ToInt32());
+
+        Assert.IsFalse(SceneViewportCapabilities.EngineHostRenderStats.SupportsIBL);
+        Assert.IsTrue(SceneViewportCapabilities.EngineHostEnvironment.SupportsIBL);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironment,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 44, 97));
+        Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95));
     }
 
     [TestMethod]
@@ -48,8 +69,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 43, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(95, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 44, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(97, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);

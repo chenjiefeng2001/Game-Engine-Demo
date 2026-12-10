@@ -3386,6 +3386,7 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            op == ENGINE_HOST_OP_GET_FLY_SPEED ||
            op == ENGINE_HOST_OP_GET_RENDER_FRAME_METADATA ||
            op == ENGINE_HOST_OP_GET_RENDER_STATS ||
+           op == ENGINE_HOST_OP_GET_ENVIRONMENT_STATE ||
            op == ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE ||
            op == ENGINE_HOST_OP_GET_GAME_VIEW_FRAME ||
            op == ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA ||
@@ -3464,6 +3465,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(RenderFrameMetadataV1));
     case ENGINE_HOST_OP_GET_RENDER_STATS:
         return static_cast<int32_t>(sizeof(RenderStatsV1));
+    case ENGINE_HOST_OP_GET_ENVIRONMENT_STATE:
+        return static_cast<int32_t>(sizeof(EnvironmentStateV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -3879,6 +3882,16 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         m_Application->SetProductionSSAO(arg0 != 0, strength);
         return 0;
     }
+    case ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED: {
+        if (!m_Application)
+            return fail("set environment enabled: runtime unavailable");
+        if (arg0 != 0 && arg0 != 1)
+            return fail("set environment enabled: flag must be 0 or 1");
+        // Enabling never manufactures a bake; a host without a valid IBL keeps
+        // its ambient fallback and reports active=0 from GET_ENVIRONMENT_STATE.
+        m_Application->SetProductionIBLEnabled(arg0 != 0);
+        return 0;
+    }
 
     default:
         if (result) {
@@ -4008,6 +4021,25 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         stats.entity_count = m_FrameEntityCount;
         std::memcpy(outBuffer, &stats, sizeof(stats));
         return static_cast<int32_t>(sizeof(stats));
+    }
+    case ENGINE_HOST_OP_GET_ENVIRONMENT_STATE: {
+        if (capacity < static_cast<int32_t>(sizeof(EnvironmentStateV1)))
+            return fail("get environment state: output buffer too small");
+        EnvironmentStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        if (m_Application) {
+            state.active = m_Application->ProductionIBLActive() ? 1u : 0u;
+            state.enabled = m_Application->ProductionIBLEnabled() ? 1u : 0u;
+            state.baked = m_Application->ProductionIBLBaked() ? 1u : 0u;
+            const std::string& path = m_Application->ProductionIBLSourcePath();
+            const size_t copy = std::min(
+                path.size(), sizeof(state.source_path) - 1);
+            if (copy > 0)
+                std::memcpy(state.source_path, path.data(), copy);
+        }
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
     }
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
         if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))

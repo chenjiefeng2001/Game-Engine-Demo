@@ -232,6 +232,22 @@ public interface IViewportFrameSource
     /// </summary>
     bool SetSSAO(bool enabled, float strength) => false;
 
+    /// <summary>
+    /// v1.44 (op 96): toggles the baked IBL the production renderer samples.
+    /// Offline/fake sources stay inert; enabling never fabricates a bake.
+    /// </summary>
+    bool SetEnvironmentEnabled(bool enabled) => false;
+
+    /// <summary>
+    /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
+    /// Default false keeps fake sources from claiming lighting state.
+    /// </summary>
+    bool TryGetEnvironmentState(out ViewportEnvironmentState state)
+    {
+        state = default;
+        return false;
+    }
+
     bool TryGetViewMode(out int viewMode)
     {
         viewMode = 0;

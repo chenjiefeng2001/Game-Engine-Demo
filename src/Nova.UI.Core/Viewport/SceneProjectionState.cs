@@ -7,6 +7,19 @@ public readonly record struct ViewportRenderStats(
     uint Vertices,
     uint EntityCount);
 
+/// <summary>
+/// v1.44 real production IBL state. <paramref name="Active"/> means the renderer
+/// is sampling a baked irradiance/prefilter/BRDF set; <paramref name="Baked"/>
+/// records whether a bake ever succeeded; <paramref name="Enabled"/> is the
+/// authored toggle. <paramref name="SourcePath"/> is the Radiance .hdr the
+/// native baker attempted, or empty before the production path initializes.
+/// </summary>
+public readonly record struct ViewportEnvironmentState(
+    bool Active,
+    bool Enabled,
+    bool Baked,
+    string SourcePath);
+
 /// <summary>Exact scene revision and generations used to produce a frame.</summary>
 public readonly record struct ViewportFrameMetadata(
     ulong FrameId,

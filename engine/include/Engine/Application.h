@@ -281,6 +281,12 @@ public:
   // single-ambient fallback and ProductionIBLActive() stays false.
   bool ProductionIBLActive() const;
   bool ProductionIBLEnabled() const { return m_ProductionIBLEnabled; }
+  bool ProductionIBLBaked() const { return m_ProductionIBLBaked; }
+  /// The Radiance HDR the baker attempted to load, even when baking failed.
+  /// Empty until the production 3D path has initialized.
+  const std::string& ProductionIBLSourcePath() const {
+    return m_ProductionIBLSourcePath;
+  }
   void SetProductionIBLEnabled(bool enabled);
 
   // P4-E Gate B: RenderGraph production path opt-in flag.
@@ -614,6 +620,7 @@ private:
   bool m_ProductionIBLEnabled = true;
   std::shared_ptr<Rendering::IBLBaker> m_ProductionIBLBaker;
   bool m_ProductionIBLBaked = false;
+  std::string m_ProductionIBLSourcePath;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,

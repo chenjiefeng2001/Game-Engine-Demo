@@ -54,8 +54,8 @@ protected:
 };
 
 TEST(RuntimeObservationAbi, AppendedOpsKeepTheFrozenTail) {
-    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 43));
-    EXPECT_EQ(ENGINE_HOST_OP_COUNT, 95);
+    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 44));
+    EXPECT_EQ(ENGINE_HOST_OP_COUNT, 97);
     EXPECT_EQ(ENGINE_HOST_OP_GET_GAME_VIEW_FRAME, 87);
     EXPECT_EQ(ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA, 88);
     EXPECT_EQ(ENGINE_HOST_OP_GET_TRANSPORT_STATE, 89);
@@ -72,6 +72,18 @@ TEST(RuntimeObservationAbi, RenderStatsLayoutIsFrozen) {
     EXPECT_EQ(offsetof(RenderStatsV1, triangles), 12u);
     EXPECT_EQ(offsetof(RenderStatsV1, vertices), 16u);
     EXPECT_EQ(offsetof(RenderStatsV1, entity_count), 20u);
+}
+
+TEST(RuntimeObservationAbi, EnvironmentStateLayoutIsFrozen) {
+    // v1.44 additive surface: both new ops sit after the v1.43 render stats and
+    // the state struct is a fixed 160B packet with the source path at offset 24.
+    EXPECT_EQ(ENGINE_HOST_OP_GET_ENVIRONMENT_STATE, 95);
+    EXPECT_EQ(ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED, 96);
+    EXPECT_EQ(sizeof(EnvironmentStateV1), 160u);
+    EXPECT_EQ(offsetof(EnvironmentStateV1, active), 8u);
+    EXPECT_EQ(offsetof(EnvironmentStateV1, enabled), 12u);
+    EXPECT_EQ(offsetof(EnvironmentStateV1, baked), 16u);
+    EXPECT_EQ(offsetof(EnvironmentStateV1, source_path), 24u);
 }
 
 TEST_F(RuntimeObservationTest, RenderStatsIsFetchOnlyAndReportsLastFrame) {
@@ -96,6 +108,54 @@ TEST_F(RuntimeObservationTest, RenderStatsIsFetchOnlyAndReportsLastFrame) {
     EXPECT_EQ(stats.draw_calls, 0u);
     EXPECT_EQ(stats.triangles, 0u);
     EXPECT_EQ(stats.vertices, 0u);
+}
+
+TEST_F(RuntimeObservationTest, EnvironmentStateIsFetchOnlyAndReportsTheRealBake) {
+    // Dispatch must reject the fetch-only state read, exactly like op 94.
+    auto bad = RuntimeResult{};
+    EXPECT_LT(EngineHost_Dispatch(host, ENGINE_HOST_OP_GET_ENVIRONMENT_STATE, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &bad),
+              0);
+
+    std::array<uint8_t, sizeof(EnvironmentStateV1)> buffer{};
+    auto fetch = [&]() {
+        std::fill(buffer.begin(), buffer.end(), 0);
+        EXPECT_EQ(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENVIRONMENT_STATE, 0,
+                                   nullptr, nullptr, nullptr, buffer.data(),
+                                   static_cast<int32_t>(buffer.size()), &result),
+                  static_cast<int32_t>(buffer.size()));
+        EnvironmentStateV1 state{};
+        std::memcpy(&state, buffer.data(), sizeof(state));
+        return state;
+    };
+
+    auto state = fetch();
+    EXPECT_EQ(state.struct_size, 160u);
+    EXPECT_EQ(state.version, 1u);
+    // The headless fixture never initializes the production GL path, so both
+    // active and baked stay honest zeroes while the authored toggle starts on.
+    EXPECT_EQ(state.active, 0u);
+    EXPECT_EQ(state.baked, 0u);
+    EXPECT_EQ(state.enabled, 1u);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED, 0, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    state = fetch();
+    EXPECT_EQ(state.enabled, 0u);
+    EXPECT_EQ(state.active, 0u);
+
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED, 1, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              0);
+    state = fetch();
+    EXPECT_EQ(state.enabled, 1u);
+    // Enabling never fabricates a bake.
+    EXPECT_EQ(state.active, 0u);
+
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED, 2, 0,
+                                  nullptr, nullptr, nullptr, nullptr, &result),
+              -1);
 }
 
 TEST_F(RuntimeObservationTest, TransportStateIsAuthoritativeAndReadOnly) {

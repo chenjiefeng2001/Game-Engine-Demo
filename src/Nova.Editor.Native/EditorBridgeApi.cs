@@ -17,12 +17,15 @@ namespace Nova.Editor.Native;
 /// D3D11/WGL shared texture producer; v1.42 adds op 93 for the Shaded-channel
 /// screen-space AO toggle and strength (count 93 -> 94). v1.43 adds op 94
 /// GET_RENDER_STATS (RenderStatsV1, 32B) with the per-frame draw-call,
-/// triangle, vertex and entity counters (count 94 -> 95).
+/// triangle, vertex and entity counters (count 94 -> 95). v1.44 adds op 95
+/// GET_ENVIRONMENT_STATE (EnvironmentStateV1, 160B) and op 96
+/// SET_ENVIRONMENT_ENABLED for the real baked IBL state and toggle
+/// (count 95 -> 97).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 43;
-    public const int OpCount = 95;
+    public const int ExpectedAbiVersion = (1 << 16) | 44;
+    public const int OpCount = 97;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -86,6 +89,8 @@ public static class EditorBridgeApi
     public const int OpGetPresentationSharedTexture = 92;
     public const int OpSetViewportSsao = 93;
     public const int OpGetRenderStats = 94;
+    public const int OpGetEnvironmentState = 95;
+    public const int OpSetEnvironmentEnabled = 96;
 
     // Engine log channel (ABI v1.9; V2 metadata is additive in v1.31).
     public const int EngineLogCategoryBytes = 64;
@@ -332,6 +337,17 @@ public static class EditorBridgeApi
         public uint EntityCount;
         public uint Reserved0;
         public uint Reserved1;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct EnvironmentStateV1Header
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Active;
+        public uint Enabled;
+        public uint Baked;
+        public uint Reserved;
     }
 
     [DllImport("EditorBridge", CallingConvention = CallingConvention.Cdecl)]

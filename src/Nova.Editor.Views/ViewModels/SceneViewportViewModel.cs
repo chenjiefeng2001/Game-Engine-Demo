@@ -105,6 +105,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _renderMode = "Shaded";
     private bool _ssaoEnabled;
     private float _ssaoStrength = 1f;
+    private bool _iblEnabled = true;
+    private string _iblStatus = string.Empty;
+    private string _iblSourcePath = string.Empty;
     private double _widthDip;
     private string _fpsText = "—";
     private string _frameTimeText = "—";
@@ -1774,6 +1777,65 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>v1.44: op 95/96 expose and toggle the real baked IBL.</summary>
+    public bool SupportsIBL => Capabilities.SupportsIBL;
+
+    /// <summary>
+    /// Authored IBL toggle. The native host is authoritative and global, so the
+    /// setter pushes the flag and then re-reads the real state instead of
+    /// echoing the requested value.
+    /// </summary>
+    public bool IblEnabled
+    {
+        get => _iblEnabled;
+        set
+        {
+            var previous = _iblEnabled;
+            if (!Set(ref _iblEnabled, value))
+                return;
+            // The native host is authoritative. If it rejects the toggle, revert
+            // instead of leaving the checkbox ahead of the real renderer state.
+            if (Capabilities.SupportsIBL && !ApplyIBL())
+                Set(ref _iblEnabled, previous, nameof(IblEnabled));
+        }
+    }
+
+    /// <summary>
+    /// Honest status line: Active when the renderer samples baked IBL, Off when
+    /// the toggle is disabled, Unavailable when no bake exists or the GPU path
+    /// is missing.
+    /// </summary>
+    public string IblStatus => _iblStatus;
+
+    /// <summary>The Radiance .hdr the native baker attempted, when reported.</summary>
+    public string IblSourcePath => _iblSourcePath;
+
+    public bool HasIblStatus => !string.IsNullOrEmpty(_iblStatus);
+
+    /// <summary>
+    /// Adopts the native IBL state. Native is authoritative because the bake is
+    /// global to the engine host; UI state must not overwrite it on attach.
+    /// </summary>
+    public void RefreshEnvironmentState()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsIBL)
+            return;
+        if (!source.TryGetEnvironmentState(out var state))
+            return;
+
+        Set(ref _iblEnabled, state.Enabled, nameof(IblEnabled));
+        var status = state.Active
+            ? NovaStrings.Get("viewport.lighting.ibl.active")
+            : state.Enabled
+                ? NovaStrings.Get("viewport.lighting.ibl.unavailable")
+                : NovaStrings.Get("viewport.lighting.ibl.disabled");
+        if (Set(ref _iblStatus, status, nameof(IblStatus)))
+            Raise(nameof(HasIblStatus));
+        Set(ref _iblSourcePath, state.SourcePath ?? string.Empty,
+            nameof(IblSourcePath));
+    }
+
     public string ProjectionLabel => Orthographic
         ? NovaStrings.Get("viewport.projection.ortho")
         : NovaStrings.Get("viewport.projection.perspective");
@@ -2077,6 +2139,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             source.SetViewMode(SceneViewportRenderMode.ToViewMode(_renderMode));
         // v1.42: seed the host AO state so a saved workspace survives restart.
         ApplySSAO();
+        // v1.44: adopt the engine-global IBL state instead of forcing the UI
+        // default over a bake another viewport already configured.
+        RefreshEnvironmentState();
         // Fly speed is a native camera parameter: adopt the host value when it
         // can be read; otherwise seed the host with the UI default so the panel
         // and the camera cannot disagree.
@@ -3902,6 +3967,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (source is null || !source.Capabilities.SupportsSSAO)
             return;
         source.SetSSAO(_ssaoEnabled, _ssaoStrength);
+    }
+
+    private bool ApplyIBL()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsIBL)
+            return false;
+        if (!source.SetEnvironmentEnabled(_iblEnabled))
+            return false;
+        RefreshEnvironmentState();
+        return true;
     }
 
     private ViewportOverlayStyle BuildOverlayStyle()

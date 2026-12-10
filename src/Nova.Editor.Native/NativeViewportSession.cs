@@ -113,6 +113,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.43 hosts expose op-94 per-frame triangle/vertex counters.</summary>
     public bool SupportsRenderStats => AbiVersion >= ((1 << 16) | 43);
 
+    /// <summary>v1.44 hosts expose op-95/96 environment (IBL) state + toggle.</summary>
+    public bool SupportsEnvironment => AbiVersion >= ((1 << 16) | 44);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1472,6 +1475,59 @@ public sealed class NativeViewportSession : IDisposable
         stats = new ViewportRenderStats(
             native.DrawCalls, native.Triangles, native.Vertices,
             native.EntityCount);
+        return true;
+    }
+
+    /// <summary>
+    /// v1.44 op-96: toggles the baked IBL on the production renderer. Enabling
+    /// never manufactures a bake, so a host without a valid environment keeps
+    /// its ambient fallback and reports Active=false from op 95.
+    /// </summary>
+    public bool SetEnvironmentEnabled(bool enabled)
+    {
+        if (!IsOpen || _disposed || !SupportsEnvironment)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetEnvironmentEnabled, enabled ? 1 : 0, 0,
+            null, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.44 op-95: the real production IBL flags plus the Radiance .hdr the
+    /// native baker attempted. Returns false when the host predates op 95.
+    /// </summary>
+    public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
+    {
+        state = default;
+        if (!IsOpen || _disposed || !SupportsEnvironment)
+            return false;
+
+        const int structSize = 160;
+        const int pathOffset = 24;
+        const int pathCapacity = 128;
+        var buffer = new byte[structSize];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetEnvironmentState, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = MemoryMarshal.Read<EditorBridgeApi.EnvironmentStateV1Header>(
+            buffer);
+        if (header.StructSize != structSize || header.Version != 1)
+            return false;
+
+        var length = 0;
+        while (length < pathCapacity && buffer[pathOffset + length] != 0)
+            length++;
+        var path = length > 0
+            ? Encoding.UTF8.GetString(buffer, pathOffset, length)
+            : string.Empty;
+        state = new ViewportEnvironmentState(
+            header.Active != 0, header.Enabled != 0, header.Baked != 0, path);
         return true;
     }
 

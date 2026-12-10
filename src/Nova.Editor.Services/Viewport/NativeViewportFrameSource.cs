@@ -319,6 +319,19 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetSSAO(bool enabled, float strength)
         => !_disposed && _session.SetSSAO(enabled, strength);
 
+    public bool SetEnvironmentEnabled(bool enabled)
+        => !_disposed && _session.SetEnvironmentEnabled(enabled);
+
+    public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
+    {
+        if (_disposed)
+        {
+            state = default;
+            return false;
+        }
+        return _session.TryGetEnvironmentState(out state);
+    }
+
     public bool TryGetViewMode(out int viewMode)
     {
         if (_disposed)
