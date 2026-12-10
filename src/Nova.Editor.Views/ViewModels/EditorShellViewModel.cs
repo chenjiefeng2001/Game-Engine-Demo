@@ -1155,6 +1155,24 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
                 NovaStrings.Get("viewport.align.cursor")),
             null, null, viewportCategory));
 
+        // The inverse cursor workflow: move the authoring cursor to the
+        // selection's AABB center. It does not touch the scene or history.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCursorToSelected,
+            NovaStrings.Get("viewport.cursor.to-selected"),
+            () => _workspace.SelectedSubtreeRootCount >= 1,
+            () => Scene.SnapCursorToSelection(),
+            null, null, viewportCategory));
+
+        // Completes the cursor workflow with the Blender snap-pie entry. The
+        // cursor is authoring state, so resetting it has no undo entry.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCursorToWorldOrigin,
+            NovaStrings.Get("viewport.cursor.to-origin"),
+            () => true,
+            () => Scene.ResetCursor(),
+            null, null, viewportCategory));
+
         // Distribute matches the second half of the Align/Distribute toolset
         // in Blender/Unity: three or more objects, extremes fixed, intermediate
         // centres or gaps made even.

@@ -3170,6 +3170,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 NovaIconKind.Snap,
                 () => shell.Workspace.Execute(NovaCommandIds.ViewportAlignToCursor),
                 shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportAlignToCursor)));
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-selected"),
+                NovaIconKind.Select,
+                () => shell.Scene.SnapCursorToSelection(),
+                shell.Workspace.SelectedSubtreeRootCount >= 1));
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-origin"),
+                NovaIconKind.World,
+                () => shell.Scene.ResetCursor()));
             if (shell.Workspace.SelectedSubtreeRootCount >= 3)
             {
                 var distribute = new MenuItem
@@ -3241,6 +3250,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 () => shell.Scene.SetCursorAt(
                     point.X, point.Y, ViewportGrid.RenderScaling),
                 shell.Scene.Capabilities.SupportsPick));
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-origin"),
+                NovaIconKind.World,
+                () => shell.Scene.ResetCursor()));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.paste"),
                 NovaIconKind.File, () => shell.PasteNodeCommand.Execute(null),
                 shell.CanPasteNode));
