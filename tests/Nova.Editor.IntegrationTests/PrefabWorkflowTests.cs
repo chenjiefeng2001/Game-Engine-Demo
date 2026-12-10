@@ -1,4 +1,5 @@
 using Nova.Editor.Services;
+using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Prefabs;
 using Nova.Editor.Views.ViewModels;
@@ -13,26 +14,34 @@ namespace Nova.Editor.IntegrationTests;
 [TestClass]
 public sealed class PrefabWorkflowTests
 {
+    private string _assetRoot = null!;
     private string _prefabRoot = null!;
 
     [TestInitialize]
     public void Setup()
     {
-        _prefabRoot = Path.Combine(
-            Path.GetTempPath(), "nova-prefabs", Guid.NewGuid().ToString("N"));
+        _assetRoot = Path.Combine(
+            Path.GetTempPath(), "nova-assets", Guid.NewGuid().ToString("N"));
+        _prefabRoot = Path.Combine(_assetRoot, "prefabs");
         Directory.CreateDirectory(_prefabRoot);
     }
 
     [TestCleanup]
     public void Cleanup()
     {
-        try { Directory.Delete(_prefabRoot, recursive: true); } catch { /* best effort */ }
+        try { Directory.Delete(_assetRoot, recursive: true); } catch { /* best effort */ }
     }
 
     private EditorWorkspace CreateWorkspace()
-        => EditorWorkspace.CreateSample(
+    {
+        var workspace = EditorWorkspace.CreateSample(
             Path.Combine(Path.GetTempPath(), $"nova-prefab-layout-{Guid.NewGuid():N}.json"),
             prefabRoot: _prefabRoot);
+        var catalog = new AssetCatalog(_assetRoot);
+        workspace.AssetCatalog = catalog;
+        catalog.Rebuild();
+        return workspace;
+    }
 
     [TestMethod]
     public void Create_prefab_writes_a_source_and_links_the_selected_subtree()
@@ -52,6 +61,76 @@ public sealed class PrefabWorkflowTests
         Assert.AreEqual(player.Name, asset.Template.Name);
         Assert.AreEqual(player.Components.Count, asset.Template.Components.Count);
         Assert.AreEqual(1, workspace.Prefabs.Prefabs.Count);
+    }
+
+    [TestMethod]
+    public void Prefab_asset_path_instantiates_at_the_requested_surface_point()
+    {
+        var workspace = CreateWorkspace();
+        var player = workspace.Document.Find(new UiId("entity.player"))!;
+        Assert.IsTrue(workspace.CreatePrefab(player.Id, "Player").Success);
+        workspace.AssetCatalog!.Rebuild();
+
+        const string relative = "prefabs/Player.prefab";
+        Assert.IsTrue(workspace.CanInstantiatePrefabAsset(relative));
+        Assert.IsTrue(workspace.CanPlaceAsset(relative));
+        var before = workspace.Document.Root.Children.Count;
+
+        var result = workspace.InstantiatePrefabFromAsset(
+            relative,
+            parentId: workspace.Document.Root.Id,
+            position: new System.Numerics.Vector3(2f, 3f, 4f),
+            rotation: new System.Numerics.Vector3(0f, 90f, 0f));
+
+        Assert.IsTrue(result.Success, result.Message);
+        Assert.AreEqual(before + 1, workspace.Document.Root.Children.Count);
+        var instance = workspace.Document.Find(workspace.Selection.SelectedId!.Value)!;
+        Assert.IsTrue(instance.IsPrefabRoot);
+        Assert.AreEqual(2d, Convert.ToDouble(instance.GetProperty("position.x")));
+        Assert.AreEqual(3d, Convert.ToDouble(instance.GetProperty("position.y")));
+        Assert.AreEqual(4d, Convert.ToDouble(instance.GetProperty("position.z")));
+        Assert.AreEqual(90d, Convert.ToDouble(instance.GetProperty("rotation.y")));
+
+        workspace.History.Undo();
+        Assert.IsNull(workspace.Document.Find(instance.Id));
+    }
+
+    [TestMethod]
+    public void Viewport_place_asset_routes_a_prefab_to_the_prefab_catalog()
+    {
+        var workspace = CreateWorkspace();
+        var player = workspace.Document.Find(new UiId("entity.player"))!;
+        Assert.IsTrue(workspace.CreatePrefab(player.Id, "Player").Success);
+        workspace.AssetCatalog!.Rebuild();
+        using var scene = new SceneViewportViewModel(workspace);
+        scene.CursorX = 5d;
+        scene.CursorY = 6d;
+        scene.CursorZ = 7d;
+        var before = workspace.Document.Root.Children.Count;
+
+        Assert.IsTrue(scene.PlaceAssetAt("prefabs/Player.prefab", 1d, 2d, 1d));
+
+        Assert.AreEqual(before + 1, workspace.Document.Root.Children.Count);
+        var instance = workspace.Document.Find(workspace.Selection.SelectedId!.Value)!;
+        Assert.IsTrue(instance.IsPrefabRoot);
+        Assert.AreEqual(5d, Convert.ToDouble(instance.GetProperty("position.x")));
+        Assert.AreEqual(6d, Convert.ToDouble(instance.GetProperty("position.y")));
+        Assert.AreEqual(7d, Convert.ToDouble(instance.GetProperty("position.z")));
+    }
+
+    [TestMethod]
+    public void Prefab_asset_path_rejects_a_path_that_does_not_name_a_loaded_source()
+    {
+        var workspace = CreateWorkspace();
+        var before = workspace.History.UndoCount;
+        var roots = workspace.Document.Root.Children.Count;
+
+        var result = workspace.InstantiatePrefabFromAsset(
+            "prefabs/Missing.prefab");
+
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual(before, workspace.History.UndoCount);
+        Assert.AreEqual(roots, workspace.Document.Root.Children.Count);
     }
 
     [TestMethod]

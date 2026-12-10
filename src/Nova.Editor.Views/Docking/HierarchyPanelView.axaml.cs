@@ -399,7 +399,8 @@ public partial class HierarchyPanelView : UserControl, IDockPanelView
             ClearDropHints();
             if (relative is null
                 || ViewModel is not { } shell
-                || !shell.Workspace.CanAssignAsset(relative))
+                || (!shell.Workspace.CanAssignAsset(relative)
+                    && !shell.Workspace.CanInstantiatePrefabAsset(relative)))
             {
                 StopHoverExpand();
                 e.DragEffects = DragDropEffects.None;
@@ -457,9 +458,12 @@ public partial class HierarchyPanelView : UserControl, IDockPanelView
             if (relative is null || ViewModel is null)
                 return;
 
-            var result = row is null
-                ? ViewModel.Workspace.AddEntityFromAsset(relative)
-                : ViewModel.Workspace.AssignAsset(new Nova.UI.UiId(row.Id), relative);
+            var result = ViewModel.Workspace.CanInstantiatePrefabAsset(relative)
+                ? ViewModel.Workspace.InstantiatePrefabFromAsset(
+                    relative, row is null ? null : new Nova.UI.UiId(row.Id))
+                : row is null
+                    ? ViewModel.Workspace.AddEntityFromAsset(relative)
+                    : ViewModel.Workspace.AssignAsset(new Nova.UI.UiId(row.Id), relative);
             if (!result.Success)
                 ViewModel.Workspace.Log.Warning(result.Message ?? "asset drop failed");
             e.DragEffects = DragDropEffects.Copy;

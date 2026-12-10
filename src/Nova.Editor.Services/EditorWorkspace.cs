@@ -1733,7 +1733,8 @@ public sealed class EditorWorkspace
     }
 
     /// <summary>Instantiates a prefab as a new subtree through the undo stack.</summary>
-    public CommandResult InstantiatePrefab(Guid prefabId, UiId? parentId = null)
+    public CommandResult InstantiatePrefab(Guid prefabId, UiId? parentId = null,
+        Vector3? position = null, Vector3? rotation = null)
     {
         if (!IsOpen)
             return Fail("instantiate prefab rejected: no project is open");
@@ -1763,12 +1764,41 @@ public sealed class EditorWorkspace
             return Fail($"instantiate prefab: {ex.Message}");
         }
 
+        if (position is { } placement)
+        {
+            instance.SetProperty("position.x", (double)placement.X);
+            instance.SetProperty("position.y", (double)placement.Y);
+            instance.SetProperty("position.z", (double)placement.Z);
+        }
+        if (rotation is { } orientation)
+        {
+            instance.SetProperty("rotation.x", (double)orientation.X);
+            instance.SetProperty("rotation.y", (double)orientation.Y);
+            instance.SetProperty("rotation.z", (double)orientation.Z);
+        }
+
         History.Execute(new AddNodeCommand(Document, parent, instance));
         Selection.Select(instance.Id);
         RaiseStructureChanged();
         PublishSelection();
         Log.Info($"Instantiated prefab '{asset.Name}' under {parent.Name}");
         return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Instantiates the prefab named by an Asset Browser path. The path is
+    /// resolved through the same full-file identity the prefab catalog used, so
+    /// a stale or unrelated asset with a .prefab extension cannot be presented
+    /// as this prefab source.
+    /// </summary>
+    public CommandResult InstantiatePrefabFromAsset(string relativePath,
+        UiId? parentId = null, Vector3? position = null,
+        Vector3? rotation = null)
+    {
+        var asset = FindPrefabForAsset(relativePath);
+        if (asset is null)
+            return Fail($"instantiate prefab: '{relativePath}' is not a loaded prefab source");
+        return InstantiatePrefab(asset.Id, parentId, position, rotation);
     }
 
     public CommandResult ApplyPrefabOverrides(UiId nodeId)
@@ -2945,6 +2975,64 @@ public sealed class EditorWorkspace
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
         return TryRouteAssetKind(kind, out _, out var key)
             && !string.Equals(key, "mesh.material", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Resolves an Asset Browser path to the loaded prefab source it names.
+    /// Prefabs live in <see cref="Prefabs"/>, keyed by full source path, so the
+    /// drop path and the prefab catalog must agree on the file identity rather
+    /// than trusting the asset kind alone.
+    /// </summary>
+    public PrefabAsset? FindPrefabForAsset(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || AssetCatalog is not { } catalog)
+            return null;
+
+        var record = catalog.FindByRelativePath(relativePath);
+        var fullPath = record?.FullPath
+            ?? Path.Combine(catalog.RootPath, relativePath.Replace('\\', '/').TrimStart('/'));
+        string target;
+        try
+        {
+            target = Path.GetFullPath(fullPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                                       or PathTooLongException)
+        {
+            return null;
+        }
+
+        return Prefabs.Prefabs.FirstOrDefault(prefab =>
+            !string.IsNullOrEmpty(prefab.FullPath)
+            && string.Equals(
+                SafeFullPath(prefab.FullPath), target,
+                StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>True when an asset drop would instantiate a prefab subtree.</summary>
+    public bool CanInstantiatePrefabAsset(string relativePath)
+        => FindPrefabForAsset(relativePath) is { MissingSource: false };
+
+    /// <summary>
+    /// True when a dropped asset can land in the scene as a new root entity:
+    /// component-bearing assets create one entity, prefab assets instantiate
+    /// their subtree, and material overrides remain assign-only.
+    /// </summary>
+    public bool CanPlaceAsset(string relativePath)
+        => CanInstantiatePrefabAsset(relativePath)
+           || CanCreateEntityFromAsset(relativePath);
+
+    private static string SafeFullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                                       or PathTooLongException)
+        {
+            return path;
+        }
     }
 
     /// <summary>
