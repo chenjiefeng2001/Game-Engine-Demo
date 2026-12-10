@@ -1540,6 +1540,58 @@ void Application::RenderProductionOverlays(
       }
     }
   }
+  if ((m_ProductionOverlayMask & 4096u) != 0) {
+    // Vertex weights (bit 12): sample each visible SkinnedMesh's real
+    // per-vertex bone weights and draw the maximum influence as a colored
+    // cross (blue = unweighted, red = fully bound to one bone). A stride keeps
+    // the whole mesh covered instead of clipping to the first N vertices on a
+    // dense character. Vertices whose weights are all zero are skipped rather
+    // than painted as unweighted.
+    const int maxVertices = 4000;
+    int budget = maxVertices * 3;
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (budget < 3) break;
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *skin = obj->GetComponent<SkinningComponent>();
+      if (!skin || !skin->IsVisible() || !skin->HasSkinnedMesh()) continue;
+      const auto mesh = skin->GetSkinnedMesh();
+      if (!mesh) continue;
+      const auto &vertices = mesh->GetVertices();
+      if (vertices.empty()) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const size_t stride =
+          std::max<size_t>(1, (vertices.size() + maxVertices - 1) / maxVertices);
+      for (size_t index = 0; index < vertices.size(); index += stride) {
+        if (budget < 3) break;
+        const auto &vertex = vertices[index];
+        const float weight =
+            std::max({vertex.boneWeights[0], vertex.boneWeights[1],
+                      vertex.boneWeights[2], vertex.boneWeights[3]});
+        if (!(weight > 0.0f)) continue;
+        const float localX = vertex.position.x;
+        const float localY = vertex.position.y;
+        const float localZ = vertex.position.z;
+        const Engine::Vec3 point{
+            world.data[0] * localX + world.data[4] * localY +
+                world.data[8] * localZ + world.data[12],
+            world.data[1] * localX + world.data[5] * localY +
+                world.data[9] * localZ + world.data[13],
+            world.data[2] * localX + world.data[6] * localY +
+                world.data[10] * localZ + world.data[14]};
+        const float t = std::min(weight, 1.0f);
+        const Engine::Vec4 color = StyleOverlayColor(
+            {0.20f + 0.80f * t, 0.55f - 0.25f * t, 1.0f - 0.75f * t, 0.95f});
+        const float size = 0.02f;
+        draw.Line(Engine::Vec3{point.x - size, point.y, point.z},
+                  Engine::Vec3{point.x + size, point.y, point.z}, color);
+        draw.Line(Engine::Vec3{point.x, point.y - size, point.z},
+                  Engine::Vec3{point.x, point.y + size, point.z}, color);
+        draw.Line(Engine::Vec3{point.x, point.y, point.z - size},
+                  Engine::Vec3{point.x, point.y, point.z + size}, color);
+        budget -= 3;
+      }
+    }
+  }
   if ((m_ProductionOverlayMask & 128u) != 0) {
     // Parent/child relationship lines: one segment from each entity's world
     // origin to its parent's world origin. Muted so it reads as hierarchy

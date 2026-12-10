@@ -631,7 +631,10 @@ typedef int32_t EngineHostStage;
 /// v1.44 -> v1.45: additive overlay bit 11 (2048) on the existing op-77 mask
 /// draws the real skeleton pose from each SkinningComponent. No new op and no
 /// struct change; op count stays 97.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 45)
+/// v1.45 -> v1.46: additive overlay bit 12 (4096) draws the real per-vertex
+/// bone weights of each SkinnedMesh (max influence, blue->red). Same op-77
+/// mask, no new op, op count stays 97.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 46)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).

@@ -58,7 +58,7 @@ public sealed record ViewportWorkspaceState
     public int? GridPlane { get; init; }
 
     /// <summary>
-    /// Native debug-overlay bit mask (bits 0..11). Null keeps the default set
+    /// Native debug-overlay bit mask (bits 0..12). Null keeps the default set
     /// of origin axes, camera frustums and light icons.
     /// </summary>
     public int? OverlayMask { get; init; }

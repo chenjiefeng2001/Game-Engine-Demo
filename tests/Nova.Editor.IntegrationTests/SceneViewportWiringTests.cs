@@ -1955,6 +1955,28 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Weight_overlay_is_gated_by_the_v146_capability()
+    {
+        using var legacy = new Fixture(skeletonOverlays: true);
+        Assert.IsFalse(legacy.Scene.SupportsWeightOverlays,
+            "a pre-v1.46 host ignores overlay bit 12");
+
+        using var modern = new Fixture(
+            skeletonOverlays: true, weightOverlays: true);
+        Assert.IsTrue(modern.Scene.SupportsWeightOverlays);
+        Assert.IsFalse(modern.Scene.ShowWeightOverlay);
+
+        modern.Scene.ShowWeightOverlay = true;
+        Assert.AreEqual(4096, modern.Scene.OverlayMask & 4096);
+        Assert.AreEqual(4096, modern.Source.LastOverlayMask & 4096,
+            "the weight bit must reach the native overlay mask");
+
+        modern.Scene.ShowWeightOverlay = false;
+        Assert.AreEqual(0, modern.Scene.OverlayMask & 4096);
+        Assert.AreEqual(0, modern.Source.LastOverlayMask & 4096);
+    }
+
+    [TestMethod]
     public void Overlay_style_reaches_the_source_when_the_host_supports_it()
     {
         using var fixture = new Fixture(
@@ -2300,7 +2322,8 @@ public sealed class SceneViewportWiringTests
             bool overlayLineWidth = false,
             bool ssao = false,
             bool ibl = false,
-            bool skeletonOverlays = false)
+            bool skeletonOverlays = false,
+            bool weightOverlays = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2316,6 +2339,7 @@ public sealed class SceneViewportWiringTests
                 SupportsSSAO = ssao,
                 SupportsIBL = ibl,
                 SupportsSkeletonOverlays = skeletonOverlays,
+                SupportsWeightOverlays = weightOverlays,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;

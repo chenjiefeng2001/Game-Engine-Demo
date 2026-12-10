@@ -119,6 +119,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.45 hosts honor overlay mask bit 11 for the skeleton pose.</summary>
     public bool SupportsSkeletonOverlays => AbiVersion >= ((1 << 16) | 45);
 
+    /// <summary>v1.46 hosts honor overlay mask bit 12 for vertex weights.</summary>
+    public bool SupportsWeightOverlays => AbiVersion >= ((1 << 16) | 46);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }

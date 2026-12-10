@@ -1467,6 +1467,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         set => OverlayMask = value ? _overlayMask | 2048 : _overlayMask & ~2048;
     }
 
+    /// <summary>
+    /// v1.46: real per-vertex bone weights (bit 12). Native samples each
+    /// visible SkinnedMesh and colours the maximum influence blue (0) to red
+    /// (1); hosts older than v1.46 ignore the bit, so it is capability-gated.
+    /// </summary>
+    public bool SupportsWeightOverlays => Capabilities.SupportsWeightOverlays;
+
+    public bool ShowWeightOverlay
+    {
+        get => (_overlayMask & 4096) != 0;
+        set => OverlayMask = value ? _overlayMask | 4096 : _overlayMask & ~4096;
+    }
+
     public float FieldOfView
     {
         get => _fieldOfView;
