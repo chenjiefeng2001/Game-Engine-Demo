@@ -1188,6 +1188,9 @@ public sealed class EditorWorkspace
             && left.SsaoEnabled == right.SsaoEnabled
             && left.SsaoStrength == right.SsaoStrength
             && left.ShowNavigationHints == right.ShowNavigationHints
+            && left.CursorX == right.CursorX
+            && left.CursorY == right.CursorY
+            && left.CursorZ == right.CursorZ
             && left.SnapEnabled == right.SnapEnabled
             && left.SnapMode == right.SnapMode
             && left.SnapStep == right.SnapStep

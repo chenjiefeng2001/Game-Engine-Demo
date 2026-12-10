@@ -253,6 +253,29 @@ public static class LayoutValidator
         var showNavigationHints = candidate.ShowNavigationHints == true
             ? (bool?)null
             : candidate.ShowNavigationHints;
+        // The cursor is omitted at the origin so an untouched layout keeps no
+        // redundant block; non-finite coordinates fall back to the origin.
+        float? cursorX = null;
+        if (candidate.CursorX is { } x)
+        {
+            var normalizedX = FiniteFloat(
+                x, 0f, -MaxViewportCoordinate, MaxViewportCoordinate);
+            cursorX = normalizedX == 0f ? null : normalizedX;
+        }
+        float? cursorY = null;
+        if (candidate.CursorY is { } y)
+        {
+            var normalizedY = FiniteFloat(
+                y, 0f, -MaxViewportCoordinate, MaxViewportCoordinate);
+            cursorY = normalizedY == 0f ? null : normalizedY;
+        }
+        float? cursorZ = null;
+        if (candidate.CursorZ is { } z)
+        {
+            var normalizedZ = FiniteFloat(
+                z, 0f, -MaxViewportCoordinate, MaxViewportCoordinate);
+            cursorZ = normalizedZ == 0f ? null : normalizedZ;
+        }
         var snapEnabled = candidate.SnapEnabled == true ? true : (bool?)null;
         int? snapMode = null;
         if (candidate.SnapMode is { } mode)
@@ -357,6 +380,7 @@ public static class LayoutValidator
             && ssaoEnabled is null
             && ssaoStrength is null
             && showNavigationHints is null
+            && cursorX is null && cursorY is null && cursorZ is null
             && snapEnabled is null
             && snapMode is null
             && snapStep is null
@@ -394,6 +418,9 @@ public static class LayoutValidator
             SsaoEnabled = ssaoEnabled,
             SsaoStrength = ssaoStrength,
             ShowNavigationHints = showNavigationHints,
+            CursorX = cursorX,
+            CursorY = cursorY,
+            CursorZ = cursorZ,
             SnapEnabled = snapEnabled,
             SnapMode = snapMode,
             SnapStep = snapStep,

@@ -660,6 +660,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(CursorZ));
         Raise(nameof(CursorPosition));
         PushGizmoState();
+        PersistWorkspaceViewportState();
     }
 
     /// <summary>
@@ -694,6 +695,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(CursorZ));
         Raise(nameof(CursorPosition));
         PushGizmoState();
+        PersistWorkspaceViewportState();
         SetDelta(NovaStrings.Get("viewport.cursor.to-selected.done"));
         return true;
     }
@@ -963,6 +965,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(CursorPosition));
         if (PivotMode == SceneViewportPivotMode.Cursor)
             PushGizmoState();
+        PersistWorkspaceViewportState();
     }
 
     public bool IsSelectTool => Tool == SceneViewportTool.Select;
@@ -3326,6 +3329,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             SsaoStrength = state?.SsaoStrength ?? 1f;
             SsaoEnabled = state?.SsaoEnabled ?? false;
             ShowNavigationHints = state?.ShowNavigationHints ?? true;
+            CursorX = state?.CursorX ?? 0d;
+            CursorY = state?.CursorY ?? 0d;
+            CursorZ = state?.CursorZ ?? 0d;
             SnapEnabled = state?.SnapEnabled ?? false;
             SnapMode = (SceneViewportSnapMode)Math.Clamp(
                 state?.SnapMode ?? 0, 0,
@@ -3428,6 +3434,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && left.SsaoEnabled == right.SsaoEnabled
             && left.SsaoStrength == right.SsaoStrength
             && left.ShowNavigationHints == right.ShowNavigationHints
+            && left.CursorX == right.CursorX
+            && left.CursorY == right.CursorY
+            && left.CursorZ == right.CursorZ
             && left.SnapEnabled == right.SnapEnabled
             && left.SnapMode == right.SnapMode
             && left.SnapStep == right.SnapStep
@@ -3518,6 +3527,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var ssaoEnabled = _ssaoEnabled ? true : (bool?)null;
         var ssaoStrength = _ssaoStrength == 1f ? (float?)null : _ssaoStrength;
         var navigationHints = _showNavigationHints ? (bool?)null : false;
+        var cursorX = _cursorX == 0d ? (float?)null : (float)_cursorX;
+        var cursorY = _cursorY == 0d ? (float?)null : (float)_cursorY;
+        var cursorZ = _cursorZ == 0d ? (float?)null : (float)_cursorZ;
         var snapEnabled = _snapEnabled ? true : (bool?)null;
         var snapMode = _snapMode == SceneViewportSnapMode.Absolute
             ? (int?)null
@@ -3547,6 +3559,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             && renderMode is null
             && ssaoEnabled is null && ssaoStrength is null
             && navigationHints is null
+            && cursorX is null && cursorY is null && cursorZ is null
             && snapEnabled is null && snapMode is null && snapStep is null
             && rotationSnap is null && scaleSnap is null
             && layoutMode is null
@@ -3577,6 +3590,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             SsaoEnabled = ssaoEnabled,
             SsaoStrength = ssaoStrength,
             ShowNavigationHints = navigationHints,
+            CursorX = cursorX,
+            CursorY = cursorY,
+            CursorZ = cursorZ,
             SnapEnabled = snapEnabled,
             SnapMode = snapMode,
             SnapStep = snapStep,

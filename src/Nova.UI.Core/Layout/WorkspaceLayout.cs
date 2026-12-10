@@ -7,6 +7,7 @@ namespace Nova.UI.Core.Layout;
 /// viewport display preferences (grid, overlays, render mode, navigation
 /// hints) and the quad presentation layout; schema v8 stores the full list of
 /// completed ruler segments (v7's single Start/End pair migrates into it);
+/// schema v10 also persists the authoring 3D cursor as optional fields;
 /// v1 shell fields and the v2 dock snapshot remain readable.
 /// </summary>
 public sealed record WorkspaceLayout
