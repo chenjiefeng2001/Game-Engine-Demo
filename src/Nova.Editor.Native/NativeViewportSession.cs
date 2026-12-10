@@ -116,6 +116,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.44 hosts expose op-95/96 environment (IBL) state + toggle.</summary>
     public bool SupportsEnvironment => AbiVersion >= ((1 << 16) | 44);
 
+    /// <summary>v1.45 hosts honor overlay mask bit 11 for the skeleton pose.</summary>
+    public bool SupportsSkeletonOverlays => AbiVersion >= ((1 << 16) | 45);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }

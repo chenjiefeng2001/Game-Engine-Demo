@@ -411,6 +411,14 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                   nullptr, &result),
               0);
     EXPECT_EQ(engineHost->ProductionOverlayMaskForTesting(), 1u | 128u);
+    // v1.45 adds bit 11 (real skeleton pose) on the same mask. The bridge must
+    // forward it untouched; a scene without SkinningComponents simply draws no
+    // bones, but the bit itself is never stripped.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  1 | 2048, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &result),
+              0);
+    EXPECT_EQ(engineHost->ProductionOverlayMaskForTesting(), 1u | 2048u);
     ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
                                   1 | 8 | 16, 0, nullptr, nullptr, nullptr,
                                   nullptr, &result),

@@ -600,6 +600,10 @@
                                       IsChecked="{Binding ShowUvSeamOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding SupportsMeshAttributeOverlays}" />
                             <CheckBox
+                                      Content="{loc:Text viewport.overlay.bones}"
+                                      IsChecked="{Binding ShowSkeletonOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding SupportsSkeletonOverlays}" />
+                            <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{Binding MeasureHint}" />

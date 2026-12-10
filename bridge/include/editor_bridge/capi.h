@@ -628,7 +628,10 @@ typedef int32_t EngineHostStage;
 /// the Radiance HDR source the baker attempted, plus op 96
 /// SET_ENVIRONMENT_ENABLED (arg0 = 0/1) to toggle the same baked IBL the
 /// renderer samples. Existing ops 0..94 and all structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 44)
+/// v1.44 -> v1.45: additive overlay bit 11 (2048) on the existing op-77 mask
+/// draws the real skeleton pose from each SkinningComponent. No new op and no
+/// struct change; op count stays 97.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 45)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).

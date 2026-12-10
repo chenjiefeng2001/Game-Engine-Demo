@@ -43,6 +43,7 @@
 #include "Engine/Rendering/TransientHeap.h"
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/GameObject/SpriteComponent.h"
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/CameraComponent.h"
@@ -1482,6 +1483,60 @@ void Application::RenderProductionOverlays(
                          world.data[2] * b.x + world.data[6] * b.y +
                              world.data[10] * b.z + world.data[14]},
             color, 0.0f, false);
+      }
+    }
+  }
+  if ((m_ProductionOverlayMask & 2048u) != 0) {
+    // Skeleton bones (bit 11): joint positions come from each SkinningComponent's
+    // real current pose. Every bone is transformed from model space into world
+    // space by its owning entity, so the overlay follows animation and hierarchy
+    // instead of approximating a bind pose. A host without SkinningComponent
+    // draws nothing - the mask bit never invents bones.
+    const Engine::Vec4 boneColor =
+        StyleOverlayColor({1.0f, 0.62f, 0.15f, 0.95f});
+    const Engine::Vec4 jointColor =
+        StyleOverlayColor({1.0f, 0.90f, 0.45f, 0.95f});
+    int budget = 4000;
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (budget <= 0) break;
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *skin = obj->GetComponent<SkinningComponent>();
+      if (!skin || !skin->IsVisible() || !skin->HasSkeleton()) continue;
+      const auto skeleton = skin->GetSkeleton();
+      if (!skeleton) continue;
+      const auto &bones = skeleton->GetBones();
+      if (bones.empty()) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      std::vector<Engine::Vec3> joints;
+      joints.reserve(bones.size());
+      for (const auto &bone : bones) {
+        const Engine::Mat4 &pose = bone.currentPoseMatrix;
+        joints.push_back(Engine::Vec3{
+            world.data[0] * pose.data[12] + world.data[4] * pose.data[13] +
+                world.data[8] * pose.data[14] + world.data[12],
+            world.data[1] * pose.data[12] + world.data[5] * pose.data[13] +
+                world.data[9] * pose.data[14] + world.data[13],
+            world.data[2] * pose.data[12] + world.data[6] * pose.data[13] +
+                world.data[10] * pose.data[14] + world.data[14]});
+      }
+      for (size_t index = 0; index < bones.size(); ++index) {
+        if (budget <= 0) break;
+        const int32 parent = bones[index].parentIndex;
+        if (parent >= 0 && static_cast<size_t>(parent) < joints.size()) {
+          draw.Line(joints[static_cast<size_t>(parent)], joints[index],
+                    boneColor);
+          --budget;
+        }
+        if (budget < 3) break;
+        const Engine::Vec3 &point = joints[index];
+        const float joint = 0.04f;
+        draw.Line(Engine::Vec3{point.x - joint, point.y, point.z},
+                  Engine::Vec3{point.x + joint, point.y, point.z}, jointColor);
+        draw.Line(Engine::Vec3{point.x, point.y - joint, point.z},
+                  Engine::Vec3{point.x, point.y + joint, point.z}, jointColor);
+        draw.Line(Engine::Vec3{point.x, point.y, point.z - joint},
+                  Engine::Vec3{point.x, point.y, point.z + joint}, jointColor);
+        budget -= 3;
       }
     }
   }
