@@ -27,6 +27,8 @@ public sealed class ViewportEnumLabelConverter : IValueConverter
                 SceneViewportViewModel.PivotModeDisplayName(pivot),
             SceneViewportMeasureMode measure =>
                 SceneViewportViewModel.MeasureModeDisplayName(measure),
+            SceneViewportFalloff falloff =>
+                SceneViewportViewModel.ProportionalFalloffDisplayName(falloff),
             ViewportMeasureSegment segment when parameter is string key
                 && key == "measure-annotation" =>
                 MeasureAnnotationLabel(segment),

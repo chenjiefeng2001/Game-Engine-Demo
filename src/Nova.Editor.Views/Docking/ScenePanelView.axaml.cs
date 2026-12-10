@@ -137,6 +137,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private Vector3 _gizmoPivot;
     private SceneNode? _gizmoPrimary;
     private readonly List<(SceneNode Node, TransformSnapshot Start)> _gizmoTargets = [];
+    private readonly Dictionary<SceneNode, float> _gizmoWeights =
+        new(ReferenceEqualityComparer.Instance);
     private readonly float[] _viewProjection = new float[16];
     private readonly float[] _dropPreviewProjection = new float[16];
     private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureLines = [];
@@ -1606,8 +1608,37 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _gizmoConstraintPlane = false;
         _gizmoNumeric = string.Empty;
         _gizmoTargets.Clear();
+        _gizmoWeights.Clear();
         foreach (var node in nodes)
+        {
             _gizmoTargets.Add((node, TransformGizmoMath.ReadTransform(node)));
+            _gizmoWeights[node] = 1f;
+        }
+
+        // Proportional editing only drives translation: the falloff weights a
+        // whole world-space delta. Unrelated nodes inside the radius join the
+        // same drag and the same single undo entry, mirroring Blender's
+        // object-mode falloff. Related nodes are excluded by the policy so a
+        // parent/child pair is never transformed twice.
+        if (_viewModel.Tool == SceneViewportTool.Move &&
+            _viewModel.ProportionalEditing)
+        {
+            var neighbors = ProportionalEditingPolicy.CollectNeighbors(
+                document.Root, nodes, pivot, _viewModel.ProportionalRadius,
+                _viewModel.ProportionalFalloff);
+            foreach (var neighbor in neighbors)
+            {
+                _gizmoTargets.Add((neighbor.Node,
+                    TransformGizmoMath.ReadTransform(neighbor.Node)));
+                _gizmoWeights[neighbor.Node] = neighbor.Weight;
+            }
+            ShowProportionalFalloffRing(pivot);
+        }
+        else
+        {
+            HideProportionalFalloffRing();
+        }
+
         _viewModel.SetDelta(string.Empty);
         return true;
     }
@@ -2172,8 +2203,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             foreach (var (node, nodeStart) in _gizmoTargets)
             {
                 changed |= TransformGizmoMath.WritePreview(node, nodeStart);
+                var weight = _gizmoWeights.TryGetValue(node, out var value)
+                    ? value
+                    : 1f;
                 changed |= TransformGizmoMath.WritePreview(node,
-                    TransformGizmoMath.TranslateWorld(node, worldDelta));
+                    TransformGizmoMath.TranslateWorld(node, worldDelta * weight));
             }
             string deltaText;
             if (planeLocked)
@@ -2324,11 +2358,58 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _gizmoDragging = false;
         _gizmoPrimary = null;
         _gizmoTargets.Clear();
+        _gizmoWeights.Clear();
         _gizmoConstraintAxis = -1;
         _gizmoConstraintPlane = false;
         _gizmoNumeric = string.Empty;
         _gizmoModifiers = KeyModifiers.None;
+        HideProportionalFalloffRing();
     }
+
+    /// <summary>
+    /// Draws the falloff radius as a view-facing world circle around the pivot.
+    /// The ring is feedback for the authored radius; it does not imply a
+    /// different transform than the one the drag actually applies.
+    /// </summary>
+    private void ShowProportionalFalloffRing(Vector3 pivot)
+    {
+        if (_viewModel is null ||
+            !TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight) ||
+            !TransformGizmoMath.TryProjectWorld(
+                _viewProjection, pivot,
+                (float)paneWidth, (float)paneHeight, out var center) ||
+            !TransformGizmoMath.TryGetCameraPlane(
+                _viewProjection, pivot,
+                (float)paneWidth, (float)paneHeight,
+                out var right, out _, out _, out _) ||
+            !TransformGizmoMath.TryProjectWorld(
+                _viewProjection, pivot + right * _viewModel.ProportionalRadius,
+                (float)paneWidth, (float)paneHeight, out var edge))
+        {
+            HideProportionalFalloffRing();
+            return;
+        }
+
+        var radius = System.Numerics.Vector2.Distance(center, edge);
+        if (!float.IsFinite(radius) || radius < 1f)
+        {
+            HideProportionalFalloffRing();
+            return;
+        }
+
+        ProportionalFalloffRing.Width = radius * 2d;
+        ProportionalFalloffRing.Height = radius * 2d;
+        Canvas.SetLeft(ProportionalFalloffRing,
+            center.X + paneX - radius);
+        Canvas.SetTop(ProportionalFalloffRing,
+            center.Y + paneY - radius);
+        ProportionalFalloffOverlay.IsVisible = true;
+    }
+
+    private void HideProportionalFalloffRing()
+        => ProportionalFalloffOverlay.IsVisible = false;
 
     private static string AxisName(int axis) => axis switch
     {
@@ -3495,6 +3576,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             case Key.Divide: _viewModel.ToggleLocalView(); break;
             case Key.M when e.KeyModifiers == KeyModifiers.None:
                 _viewModel.ToggleMeasure();
+                break;
+            case Key.O when e.KeyModifiers == KeyModifiers.None:
+                _viewModel.ToggleProportionalEditing();
                 break;
             case Key.Z when e.KeyModifiers == KeyModifiers.Shift:
                 _viewModel.CycleShading();

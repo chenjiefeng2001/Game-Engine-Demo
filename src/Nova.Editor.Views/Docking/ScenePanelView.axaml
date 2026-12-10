@@ -176,6 +176,21 @@
                      StrokeThickness="1" />
           </Canvas>
 
+          <!-- Proportional-editing falloff radius. Drawn only while a Move drag
+               is active with proportional editing on; the radius is a world
+               distance projected through the active pane camera. -->
+          <Canvas x:Name="ProportionalFalloffOverlay"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch"
+                  IsHitTestVisible="False"
+                  IsVisible="False">
+            <Ellipse x:Name="ProportionalFalloffRing"
+                     Stroke="{DynamicResource Nova.Brush.color.accent}"
+                     StrokeThickness="1"
+                     StrokeDashArray="3,3"
+                     Fill="Transparent" />
+          </Canvas>
+
           <!-- Asset-drop placement preview: a ring projected at the world
                point the drop would use (surface hit + snap, or the 3D-cursor
                fallback). It reads the same placement path as the real drop. -->
@@ -387,7 +402,7 @@
                   </nova:NovaGrid>
                   <Button.Flyout>
                     <Flyout Placement="BottomEdgeAlignedLeft">
-                      <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                      <nova:NovaGrid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                      RowSpacing="{DynamicResource Nova.Number.spacing.xs}"
                                      Width="200">
                         <CheckBox Grid.Row="0" Content="{loc:Text viewport.snap.enable}"
@@ -412,6 +427,25 @@
                         <TextBlock Grid.Row="7" Text="{loc:Text viewport.snap.scale}" Classes="nova-muted" />
                         <Slider Grid.Row="8" Minimum="0.01" Maximum="2" TickFrequency="0.05"
                                 Value="{Binding ScaleSnapStep}" />
+                        <CheckBox Grid.Row="9"
+                                  Content="{loc:Text viewport.proportional.enable}"
+                                  IsChecked="{Binding ProportionalEditing}"
+                                  AutomationProperties.Name="{loc:Text viewport.proportional.enable}" />
+                        <TextBlock Grid.Row="10" Text="{loc:Text viewport.proportional.radius}" Classes="nova-muted" />
+                        <Slider Grid.Row="11" Minimum="0.1" Maximum="20" TickFrequency="0.5"
+                                Value="{Binding ProportionalRadius}"
+                                AutomationProperties.Name="{loc:Text viewport.proportional.radius}" />
+                        <TextBlock Grid.Row="12" Text="{loc:Text viewport.proportional.falloff}" Classes="nova-muted" />
+                        <ComboBox Grid.Row="13"
+                                  ItemsSource="{Binding ProportionalFalloffs}"
+                                  SelectedItem="{Binding ProportionalFalloff, Mode=TwoWay}"
+                                  AutomationProperties.Name="{loc:Text viewport.proportional.falloff}">
+                          <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                              <TextBlock Text="{Binding Converter={StaticResource ViewportEnumLabel}}" />
+                            </DataTemplate>
+                          </ComboBox.ItemTemplate>
+                        </ComboBox>
                       </nova:NovaGrid>
                     </Flyout>
                   </Button.Flyout>
