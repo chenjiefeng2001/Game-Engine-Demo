@@ -2438,9 +2438,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return false;
 
         var placement = ResolvePlacement(x, y, renderScale);
-        var result = _workspace.AddEntityFromAsset(
-            relativePath, parentId: _workspace.Document.Root.Id,
-            position: placement.Position, rotation: placement.Rotation);
+        // A prefab asset is a subtree, not a component contract: instantiate it
+        // through the prefab catalog and seed the instance transform. Everything
+        // else keeps the entity-from-component route.
+        var result = _workspace.CanInstantiatePrefabAsset(relativePath)
+            ? _workspace.InstantiatePrefabFromAsset(
+                relativePath, parentId: _workspace.Document.Root.Id,
+                position: placement.Position, rotation: placement.Rotation)
+            : _workspace.AddEntityFromAsset(
+                relativePath, parentId: _workspace.Document.Root.Id,
+                position: placement.Position, rotation: placement.Rotation);
         return CompletePlacement(result, placement.UsedSurface);
     }
 

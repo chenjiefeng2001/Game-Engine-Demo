@@ -1669,7 +1669,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         var relative = ReadAssetPath(e);
         var accepted = relative is not null
             && shell.Workspace.CanEditScene
-            && shell.Workspace.CanCreateEntityFromAsset(relative);
+            && shell.Workspace.CanPlaceAsset(relative);
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }

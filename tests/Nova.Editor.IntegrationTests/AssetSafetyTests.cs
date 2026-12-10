@@ -263,6 +263,8 @@ public sealed class AssetSafetyTests
         Assert.IsTrue(workspace.CanCreateEntityFromAsset("sprites/hero.png"));
         Assert.IsTrue(workspace.CanCreateEntityFromAsset("meshes/box.glb"));
         Assert.IsFalse(workspace.CanCreateEntityFromAsset("materials/hero.mat"));
+        Assert.IsTrue(workspace.CanPlaceAsset("meshes/box.glb"));
+        Assert.IsFalse(workspace.CanPlaceAsset("materials/hero.mat"));
     }
 
     [TestMethod]
