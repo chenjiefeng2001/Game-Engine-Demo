@@ -578,6 +578,10 @@ public static class TextCatalogFactory
         yield return New("viewport.context.create-child", "Create Empty Child");
         yield return New("viewport.context.delete", "Delete");
         yield return New("viewport.context.create-entity", "Create Entity");
+        yield return New("viewport.context.create-entity-here", "Create Entity Here");
+        yield return New("viewport.context.create-entity-cursor", "Create Entity at 3D Cursor");
+        yield return New("viewport.place.cursor-fallback",
+            "No surface under the cursor - placed at the 3D cursor");
         yield return New("viewport.context.frame-all", "Frame All");
         yield return New("viewport.context.camera-view", "Align View to Camera");
         yield return New("viewport.context.align", "Align");

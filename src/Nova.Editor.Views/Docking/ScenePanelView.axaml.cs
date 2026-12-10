@@ -3097,6 +3097,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
         else
         {
+            // Placement mirrors Blender/Unity: the empty-space menu offers a
+            // create action that lands on the surface under the pointer, with
+            // the 3D cursor as an honest fallback when no host can ray-cast.
+            var placementLabel = shell.Scene.Capabilities.SupportsPick
+                ? NovaStrings.Get("viewport.context.create-entity-here")
+                : NovaStrings.Get("viewport.context.create-entity-cursor");
+            menu.Items.Add(ContextItem(placementLabel,
+                NovaIconKind.Plus,
+                () => shell.Scene.PlaceEntityAt(
+                    point.X, point.Y, ViewportGrid.RenderScaling),
+                shell.Workspace.CanEditScene));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.create-entity"),
                 NovaIconKind.Plus, CreateRootEntity, shell.Workspace.CanEditScene));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.paste"),

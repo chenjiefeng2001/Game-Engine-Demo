@@ -4,6 +4,7 @@ using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
 using Nova.UI;
 using Nova.UI.Core.Layout;
+using Nova.UI.Core.Localization;
 using Nova.UI.Core.Viewport;
 using System.Numerics;
 using System.Text.Json;
@@ -721,6 +722,46 @@ public sealed class SceneViewportWiringTests
             "the single selection still focuses its own origin");
         Assert.IsTrue(snapshot.Distance > 40f,
             "the distance must follow the 100-unit bounds, not the fixed 8");
+    }
+
+    [TestMethod]
+    public void Empty_space_create_places_the_entity_at_the_surface_hit()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2f, 3f, 4f, 0f, 1f, 0f, 0f, Valid: true);
+        var before = fixture.Workspace.Document.Root.Children.Count;
+
+        Assert.IsTrue(fixture.Scene.PlaceEntityAt(10d, 20d, renderScale: 1d));
+
+        Assert.AreEqual(before + 1,
+            fixture.Workspace.Document.Root.Children.Count);
+        var created = fixture.Workspace.Document.Find(
+            fixture.Workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual(2d, Convert.ToDouble(created.GetProperty("position.x")));
+        Assert.AreEqual(3d, Convert.ToDouble(created.GetProperty("position.y")));
+        Assert.AreEqual(4d, Convert.ToDouble(created.GetProperty("position.z")));
+    }
+
+    [TestMethod]
+    public void Empty_space_create_falls_back_to_the_3d_cursor_without_a_hit()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = null;
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+
+        Assert.IsTrue(fixture.Scene.PlaceEntityAt(1d, 2d, renderScale: 1d));
+
+        var created = fixture.Workspace.Document.Find(
+            fixture.Workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual(5d, Convert.ToDouble(created.GetProperty("position.x")));
+        Assert.AreEqual(6d, Convert.ToDouble(created.GetProperty("position.y")));
+        Assert.AreEqual(7d, Convert.ToDouble(created.GetProperty("position.z")));
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.place.cursor-fallback"),
+            fixture.Scene.DeltaText);
     }
 
     [TestMethod]
@@ -2074,6 +2115,15 @@ public sealed class SceneViewportWiringTests
             splitX = LastSplitX;
             splitY = LastSplitY;
             return true;
+        }
+
+        public ViewportPickDetail? PickDetail { get; set; }
+
+        public bool TryGetViewportPickDetail(
+            float x, float y, out ViewportPickDetail detail)
+        {
+            detail = PickDetail ?? default;
+            return PickDetail is { Valid: true };
         }
 
         public bool SetViewMode(int viewMode)
