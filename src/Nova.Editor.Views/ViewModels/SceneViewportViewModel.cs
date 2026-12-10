@@ -2450,6 +2450,21 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Resolves the world transform a drop would use at a viewport point,
+    /// including the active snap mode and the 3D-cursor fallback. The drag
+    /// preview projects this same point so it cannot promise a different
+    /// landing spot than the real drop.
+    /// </summary>
+    public bool TryResolvePreviewPlacement(double x, double y,
+        double renderScale, out Vector3 position, out Vector3 rotation)
+    {
+        var placement = ResolvePlacement(x, y, renderScale);
+        position = placement.Position;
+        rotation = placement.Rotation;
+        return placement.UsedSurface;
+    }
+
+    /// <summary>
     /// Creates a root entity at the surface under a viewport point. Backends
     /// without a CPU ray hit fall back to the authored 3D cursor so the action
     /// never invents a depth or silently fails.

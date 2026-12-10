@@ -138,6 +138,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private SceneNode? _gizmoPrimary;
     private readonly List<(SceneNode Node, TransformSnapshot Start)> _gizmoTargets = [];
     private readonly float[] _viewProjection = new float[16];
+    private readonly float[] _dropPreviewProjection = new float[16];
     private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureLines = [];
     private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureSecondLines = [];
     private readonly List<Border> _completedMeasureLabels = [];
@@ -1346,6 +1347,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private bool TryGetActivePane(
         out double originX, out double originY,
         out double width, out double height)
+        => TryGetPaneRect(_viewModel?.ActiveViewportSlot ?? 1,
+            out originX, out originY, out width, out height);
+
+    private bool TryGetPaneRect(int slot,
+        out double originX, out double originY,
+        out double width, out double height)
     {
         originX = 0d;
         originY = 0d;
@@ -1353,7 +1360,6 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         height = Math.Max(1d, ViewportCanvas.Bounds.Height);
         if (!IsPaneActive)
             return true;
-        var slot = _viewModel?.ActiveViewportSlot ?? 1;
         var scale = ViewportGrid.RenderScaling;
         var layout = _viewModel?.ViewportLayoutMode
             ?? ViewportPaneLayout.LayoutQuad;
@@ -1370,6 +1376,22 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 out originX, out originY, out width, out height);
         }
         return width > 0d && height > 0d;
+    }
+
+    /// <summary>
+    /// Projection for an explicit pane, used by drag previews that may run over
+    /// a non-active pane. Single-pane layouts keep the live editor matrix.
+    /// </summary>
+    private bool TryGetPaneViewProjection(int slot, float[] destination)
+    {
+        if (_source is null)
+            return false;
+        var multiPane = _viewModel is { IsMultiPane: true, SupportsViewportLayout: true };
+        if (!IsPaneActive || !multiPane)
+            return TryGetActiveViewProjection(destination);
+        return slot == _viewModel.ActiveViewportSlot
+            ? TryGetActiveViewProjection(destination)
+            : _source.TryGetViewportViewProjection(slot, destination);
     }
 
     /// <summary>
@@ -1686,7 +1708,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             && shell.Workspace.CanEditScene
             && shell.Workspace.CanPlaceAsset(relative);
         if (accepted)
-            ShowDropPreview(e.GetPosition(ViewportCanvas));
+            UpdateDropPreview(e.GetPosition(ViewportCanvas));
         else
             HideDropPreview();
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
@@ -1719,12 +1741,47 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         e.Handled = true;
     }
 
-    private void ShowDropPreview(Point point)
+    /// <summary>
+    /// Projects the world point the drop would actually use (surface hit +
+    /// snap, or the 3D-cursor fallback) through the pane under the pointer.
+    /// Keeping the preview on the real placement point avoids showing a ring
+    /// under the cursor while the entity lands somewhere else.
+    /// </summary>
+    private void UpdateDropPreview(Point point)
     {
-        Canvas.SetLeft(DropPreviewRing, point.X - 11d);
-        Canvas.SetTop(DropPreviewRing, point.Y - 11d);
-        Canvas.SetLeft(DropPreviewDot, point.X - 3d);
-        Canvas.SetTop(DropPreviewDot, point.Y - 3d);
+        if (ViewModel is not { } shell)
+        {
+            HideDropPreview();
+            return;
+        }
+
+        // A no-hit result still carries the honest 3D-cursor fallback, so the
+        // preview and the drop always agree on the landing point.
+        shell.Scene.TryResolvePreviewPlacement(
+            point.X, point.Y, ViewportGrid.RenderScaling,
+            out var world, out _);
+
+        var slot = shell.Scene.IsMultiPane && shell.Scene.SupportsViewportLayout
+            ? PaneIndex(point, ViewportCanvas.Bounds.Width,
+                ViewportCanvas.Bounds.Height)
+            : shell.Scene.ActiveViewportSlot;
+        if (!TryGetPaneViewProjection(slot, _dropPreviewProjection)
+            || !TryGetPaneRect(slot, out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight)
+            || !TransformGizmoMath.TryProjectWorld(
+                _dropPreviewProjection, world,
+                (float)paneWidth, (float)paneHeight, out var local))
+        {
+            HideDropPreview();
+            return;
+        }
+
+        var x = local.X + paneX;
+        var y = local.Y + paneY;
+        Canvas.SetLeft(DropPreviewRing, x - 11d);
+        Canvas.SetTop(DropPreviewRing, y - 11d);
+        Canvas.SetLeft(DropPreviewDot, x - 3d);
+        Canvas.SetTop(DropPreviewDot, y - 3d);
         DropPreviewOverlay.IsVisible = true;
     }
 

@@ -176,10 +176,9 @@
                      StrokeThickness="1" />
           </Canvas>
 
-          <!-- Asset-drop placement preview: a pointer-anchored ring while a
-               supported asset is dragged over the canvas. It is presentation
-               only; the real world point still comes from the native ray-cast
-               on drop. -->
+          <!-- Asset-drop placement preview: a ring projected at the world
+               point the drop would use (surface hit + snap, or the 3D-cursor
+               fallback). It reads the same placement path as the real drop. -->
           <Canvas x:Name="DropPreviewOverlay"
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Stretch"
