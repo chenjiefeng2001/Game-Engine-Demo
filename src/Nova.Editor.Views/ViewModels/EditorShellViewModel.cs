@@ -1164,6 +1164,15 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => Scene.SnapCursorToSelection(),
             null, null, viewportCategory));
 
+        // Blender's "Cursor to Active": use the primary entity's pivot instead
+        // of the selection bounds center so offset-pivot meshes align exactly.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCursorToActive,
+            NovaStrings.Get("viewport.cursor.to-active"),
+            () => _workspace.SelectedSubtreeRootCount >= 1,
+            () => Scene.SnapCursorToActive(),
+            null, null, viewportCategory));
+
         // Completes the cursor workflow with the Blender snap-pie entry. The
         // cursor is authoring state, so resetting it has no undo entry.
         router.Register(new CommandDescriptor(

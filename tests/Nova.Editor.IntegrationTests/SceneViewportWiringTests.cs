@@ -989,6 +989,63 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Cursor_to_active_uses_the_primary_entity_origin()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(new UiId("entity.player"))!;
+        var enemy = fixture.Workspace.Document.Find(new UiId("entity.enemy"))!;
+        fixture.Workspace.Selection.SetSelection(
+            new[] { player.Id, enemy.Id }, enemy.Id);
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Scene.SnapCursorToActive());
+
+        Assert.AreEqual(-3d, fixture.Scene.CursorX, 1e-6);
+        Assert.AreEqual(1d, fixture.Scene.CursorY, 1e-6);
+        Assert.AreEqual(0d, fixture.Scene.CursorZ, 1e-6);
+        Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-active.done"),
+            fixture.Scene.DeltaText);
+
+        // The bounds-center command still targets the group center, so the two
+        // cursor placements are genuinely different on a multi-selection.
+        Assert.IsTrue(fixture.Scene.SnapCursorToSelection());
+        Assert.AreNotEqual(-3d, fixture.Scene.CursorX);
+    }
+
+    [TestMethod]
+    public void Cursor_to_active_requires_a_selection()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Clear();
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+
+        Assert.IsFalse(fixture.Scene.SnapCursorToActive());
+        Assert.AreEqual(5d, fixture.Scene.CursorX);
+        Assert.AreEqual(6d, fixture.Scene.CursorY);
+        Assert.AreEqual(7d, fixture.Scene.CursorZ);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-active.requires-selection"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Cursor_to_active_command_is_gated_by_selection()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Select(new UiId("entity.player"));
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToActive).Success);
+
+        fixture.Workspace.Selection.Clear();
+        Assert.IsFalse(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToActive).Success);
+    }
+
+    [TestMethod]
     public void Cursor_to_world_origin_command_resets_the_authored_cursor()
     {
         using var fixture = new Fixture();
