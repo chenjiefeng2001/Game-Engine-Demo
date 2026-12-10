@@ -430,6 +430,39 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                   nullptr, &result),
               0);
 
+    // v1.47 op 97/98: a scene without any SkinningComponent reports an honest
+    // empty bone list, and the filter name travels to the application. The name
+    // is never validated by the bridge, so a stale picker entry cannot fail the
+    // dispatch; the renderer simply draws nothing for meshes that lack it.
+    {
+        std::vector<uint8_t> bones(65536, 0);
+        const int32_t boneBytes = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_SKINNING_BONES, 0, nullptr, nullptr,
+            nullptr, bones.data(), static_cast<int32_t>(bones.size()),
+            &result);
+        EXPECT_EQ(boneBytes, 0);
+        EXPECT_EQ(result.status, ENGINE_HOST_STATUS_SUCCESS);
+        EXPECT_EQ(engineHost->ProductionWeightBoneNameForTesting(),
+                  std::string());
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_WEIGHT_BONE, 0,
+                                      0, "Hips", nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        EXPECT_EQ(engineHost->ProductionWeightBoneNameForTesting(),
+                  std::string("Hips"));
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_WEIGHT_BONE, 0,
+                                      0, "", nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        EXPECT_EQ(engineHost->ProductionWeightBoneNameForTesting(),
+                  std::string());
+        // op 97 is fetch-only: Dispatch must refuse it.
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_GET_SKINNING_BONES,
+                                      0, 0, nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  -1);
+    }
+
     // v1.37 style payload: opacity/tint/marker scale clamp and travel through
     // the same op-77 call. The null-floatArg call above must stay neutral.
     EXPECT_FLOAT_EQ(engineHost->ProductionOverlayOpacityForTesting(), 1.0f);

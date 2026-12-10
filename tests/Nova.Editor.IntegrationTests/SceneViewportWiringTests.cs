@@ -1977,6 +1977,51 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Weight_bone_filter_is_gated_by_the_v147_capability()
+    {
+        // v1.46 host: the weights toggle still works, but there is no picker and
+        // no op-98 traffic.
+        using var legacy = new Fixture(
+            skeletonOverlays: true, weightOverlays: true);
+        Assert.IsFalse(legacy.Scene.SupportsWeightBoneFilter);
+        Assert.AreEqual(0, legacy.Scene.WeightBoneChoices.Count);
+        legacy.Scene.ShowWeightOverlay = true;
+        legacy.Scene.SelectedWeightBone = "Hips";
+        Assert.AreEqual(0, legacy.Source.WeightBoneCalls,
+            "a v1.46 host must never receive op 98");
+
+        using var modern = new Fixture(
+            skeletonOverlays: true, weightOverlays: true,
+            weightBoneFilter: true);
+        modern.Source.SkinningBones = ["Hips", "Spine"];
+        Assert.IsTrue(modern.Scene.SupportsWeightBoneFilter);
+        modern.Scene.ShowWeightOverlay = true;
+        modern.Scene.RefreshWeightBoneChoices();
+        CollectionAssert.AreEqual(
+            new[] { modern.Scene.WeightBoneChoices[0], "Hips", "Spine" },
+            modern.Scene.WeightBoneChoices.ToArray());
+
+        var baseline = modern.Source.WeightBoneCalls;
+        modern.Scene.SelectedWeightBone = "Spine";
+        Assert.AreEqual("Spine", modern.Source.LastWeightBone,
+            "the chosen bone reaches op 98");
+        Assert.AreEqual(baseline + 1, modern.Source.WeightBoneCalls);
+
+        modern.Scene.SelectedWeightBone =
+            modern.Scene.WeightBoneChoices[0];
+        Assert.IsNull(modern.Source.LastWeightBone,
+            "the first entry restores the max-influence view");
+        Assert.AreEqual(baseline + 2, modern.Source.WeightBoneCalls);
+
+        // A scene swap that no longer owns the selected bone must fall back
+        // rather than keep filtering by a missing name.
+        modern.Scene.SelectedWeightBone = "Hips";
+        modern.Source.SkinningBones = ["Spine"];
+        modern.Scene.RefreshWeightBoneChoices();
+        Assert.IsNull(modern.Source.LastWeightBone);
+    }
+
+    [TestMethod]
     public void Overlay_style_reaches_the_source_when_the_host_supports_it()
     {
         using var fixture = new Fixture(
@@ -2323,7 +2368,8 @@ public sealed class SceneViewportWiringTests
             bool ssao = false,
             bool ibl = false,
             bool skeletonOverlays = false,
-            bool weightOverlays = false)
+            bool weightOverlays = false,
+            bool weightBoneFilter = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2340,6 +2386,7 @@ public sealed class SceneViewportWiringTests
                 SupportsIBL = ibl,
                 SupportsSkeletonOverlays = skeletonOverlays,
                 SupportsWeightOverlays = weightOverlays,
+                SupportsWeightBoneFilter = weightBoneFilter,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -2399,6 +2446,22 @@ public sealed class SceneViewportWiringTests
         public int LastOverlayMask { get; private set; }
         public int OverlayStyleCalls { get; private set; }
         public ViewportOverlayStyle LastOverlayStyle { get; private set; }
+        public int WeightBoneCalls { get; private set; }
+        public string? LastWeightBone { get; private set; }
+        public string[] SkinningBones { get; set; } = Array.Empty<string>();
+
+        public bool SetWeightBone(string? boneName)
+        {
+            WeightBoneCalls++;
+            LastWeightBone = boneName;
+            return true;
+        }
+
+        public bool TryGetSkinningBones(out string[] bones)
+        {
+            bones = SkinningBones;
+            return true;
+        }
         public int SetCameraCalls { get; private set; }
         public ViewportCameraState Camera { get; set; }
 

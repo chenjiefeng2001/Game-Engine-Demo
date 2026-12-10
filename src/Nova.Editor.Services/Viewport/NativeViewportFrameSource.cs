@@ -332,6 +332,19 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         return _session.TryGetEnvironmentState(out state);
     }
 
+    public bool SetWeightBone(string? boneName)
+        => !_disposed && _session.SetWeightBone(boneName);
+
+    public bool TryGetSkinningBones(out string[] bones)
+    {
+        if (_disposed)
+        {
+            bones = System.Array.Empty<string>();
+            return false;
+        }
+        return _session.TryGetSkinningBones(out bones);
+    }
+
     public bool TryGetViewMode(out int viewMode)
     {
         if (_disposed)

@@ -633,8 +633,14 @@ typedef int32_t EngineHostStage;
 /// struct change; op count stays 97.
 /// v1.45 -> v1.46: additive overlay bit 12 (4096) draws the real per-vertex
 /// bone weights of each SkinnedMesh (max influence, blue->red). Same op-77
-/// mask, no new op, op count stays 97.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 46)
+/// mask, no new op, op count stayed 97.
+/// v1.46 -> v1.47: additive Fetch-only op 97 GET_SKINNING_BONES returns the
+/// sorted, newline-separated, unique bone names of every visible
+/// SkinningComponent (UTF-8, no trailing newline; 0 when the scene has none),
+/// and Dispatch op 98 SET_WEIGHT_BONE takes the chosen name in strArg (null or
+/// empty = the v1.46 max-influence view) and filters overlay bit 12 to that
+/// bone. Existing ops 0..96 and all structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 47)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -932,7 +938,16 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// the production renderer; enabling never fabricates a bake, so a host
     /// without a valid IBL keeps the ambient fallback and reports active=0.
     ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED = 96,
-    ENGINE_HOST_OP_COUNT = 97
+    /// v1.47 additive Fetch-only: the sorted, newline-separated, unique bone
+    /// names of every visible SkinningComponent (UTF-8, no trailing newline).
+    /// Returns 0 bytes when the scene has no skinned bone, so the picker can
+    /// stay empty instead of inventing entries.
+    ENGINE_HOST_OP_GET_SKINNING_BONES = 97,
+    /// v1.47 additive Dispatch: strArg = bone name. Filters overlay bit 12 to
+    /// that bone's influence; null/empty restores the v1.46 max-influence view.
+    /// A name the visible skeletons do not own draws nothing for that mesh.
+    ENGINE_HOST_OP_SET_WEIGHT_BONE = 98,
+    ENGINE_HOST_OP_COUNT = 99
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

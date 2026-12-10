@@ -116,6 +116,19 @@ public sealed class SceneViewportCapabilityTests
         Assert.AreSame(SceneViewportCapabilities.EngineHostWeights, weights);
         Assert.IsTrue(weights.SupportsWeightOverlays);
         Assert.IsTrue(weights.SupportsSkeletonOverlays);
+        Assert.IsFalse(weights.SupportsWeightBoneFilter);
+
+        // v1.47 adds op 97/98 for the per-bone weight filter.
+        var weightBone =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 47, 99);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostWeightBone,
+            weightBone);
+        Assert.IsTrue(weightBone.SupportsWeightBoneFilter);
+        Assert.IsTrue(weightBone.SupportsWeightOverlays);
+        // An op-count gap falls back to the v1.46 surface rather than
+        // advertising ops the host does not contain.
+        Assert.AreSame(SceneViewportCapabilities.EngineHostWeights,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 47, 98));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

@@ -19,8 +19,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 46, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(97, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 47, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(99, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
@@ -31,6 +31,8 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreEqual(94, EditorBridgeApi.OpGetRenderStats);
         Assert.AreEqual(95, EditorBridgeApi.OpGetEnvironmentState);
         Assert.AreEqual(96, EditorBridgeApi.OpSetEnvironmentEnabled);
+        Assert.AreEqual(97, EditorBridgeApi.OpGetSkinningBones);
+        Assert.AreEqual(98, EditorBridgeApi.OpSetWeightBone);
     }
 
     [TestMethod]
@@ -62,6 +64,16 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsTrue(weights.SupportsWeightOverlays);
         Assert.IsTrue(weights.SupportsSkeletonOverlays);
         Assert.IsTrue(weights.SupportsIBL);
+        Assert.IsFalse(weights.SupportsWeightBoneFilter);
+        // v1.47 adds op 97/98 for the per-bone weight filter.
+        var weightBone =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 47, 99);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostWeightBone,
+            weightBone);
+        Assert.IsTrue(weightBone.SupportsWeightBoneFilter);
+        Assert.IsTrue(weightBone.SupportsWeightOverlays);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostWeights,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 47, 98));
         Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats,
             SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95));
     }
@@ -83,8 +95,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 46, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(97, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 47, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(99, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);

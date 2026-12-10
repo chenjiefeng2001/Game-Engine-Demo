@@ -607,6 +607,15 @@
                                       Content="{loc:Text viewport.overlay.weights}"
                                       IsChecked="{Binding ShowWeightOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding SupportsWeightOverlays}" />
+                            <!-- v1.47: per-bone filter for overlay bit 12. -->
+                            <TextBlock Text="{loc:Text viewport.weights.bone}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding SupportsWeightBoneFilter}" />
+                            <ComboBox ItemsSource="{Binding WeightBoneChoices}"
+                                      SelectedItem="{Binding SelectedWeightBone, Mode=TwoWay}"
+                                      IsVisible="{Binding SupportsWeightBoneFilter}"
+                                      IsEnabled="{Binding SupportsWeightBoneFilter}"
+                                      AutomationProperties.Name="{loc:Text viewport.weights.bone}" />
                             <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
