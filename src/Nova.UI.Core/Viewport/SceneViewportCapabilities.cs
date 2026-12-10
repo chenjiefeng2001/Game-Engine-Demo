@@ -76,6 +76,13 @@ public interface ISceneViewportCapabilities
     /// Older hosts have no such op, so the stats capsule must stay hidden.
     /// </summary>
     bool SupportsRenderStats { get; }
+    /// <summary>
+    /// v1.44: op 95 reports the real baked-IBL state (active/enabled/baked and
+    /// the Radiance HDR source) and op 96 toggles it. Older hosts have neither,
+    /// so the lighting controls stay hidden instead of pretending to change
+    /// the ambient fallback.
+    /// </summary>
+    bool SupportsIBL { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -106,7 +113,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsTwoPaneLayout = false,
     bool SupportsGpuSharedTexture = false,
     bool SupportsSSAO = false,
-    bool SupportsRenderStats = false) : ISceneViewportCapabilities
+    bool SupportsRenderStats = false,
+    bool SupportsIBL = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -262,12 +270,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostSSAO with { SupportsRenderStats = true };
 
     /// <summary>
+    /// v1.44 profile: the render-stats surface plus op 95/96 environment state
+    /// and the IBL toggle. Kept separate so a v1.43 host keeps the lighting
+    /// controls hidden instead of probing ops its op count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostEnvironment { get; } =
+        EngineHostRenderStats with { SupportsIBL = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 43) && opCount >= 95
+        => abiVersion >= ((1 << 16) | 44) && opCount >= 97
+               ? EngineHostEnvironment
+         : abiVersion >= ((1 << 16) | 43) && opCount >= 95
                ? EngineHostRenderStats
          : abiVersion >= ((1 << 16) | 42) && opCount >= 94
                ? EngineHostSSAO

@@ -95,6 +95,13 @@ public sealed class SceneViewportCapabilityTests
         Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats, renderStats);
         Assert.IsTrue(renderStats.SupportsRenderStats);
         Assert.IsTrue(renderStats.SupportsSSAO);
+        Assert.IsFalse(renderStats.SupportsIBL);
+
+        // v1.44 adds op 95/96 for the real baked-IBL state and toggle.
+        var environment = SceneViewportCapabilities.FromAbi((1 << 16) | 44, 97);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironment, environment);
+        Assert.IsTrue(environment.SupportsIBL);
+        Assert.IsTrue(environment.SupportsRenderStats);
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

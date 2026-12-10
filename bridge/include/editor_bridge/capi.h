@@ -623,7 +623,12 @@ typedef int32_t EngineHostStage;
 /// counters. The counters are read non-destructively (baseline delta on the
 /// runtime thread), so the in-engine HUD keeps owning its destructive reset.
 /// RenderFrameMetadataV1 stays frozen; existing ops 0..93 are unchanged.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 43)
+/// v1.43 -> v1.44: additive op 95 GET_ENVIRONMENT_STATE returning
+/// EnvironmentStateV1 (160B) with the real IBL enabled/active/baked flags and
+/// the Radiance HDR source the baker attempted, plus op 96
+/// SET_ENVIRONMENT_ENABLED (arg0 = 0/1) to toggle the same baked IBL the
+/// renderer samples. Existing ops 0..94 and all structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 44)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -912,7 +917,16 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// the runtime thread. Non-destructive: the in-engine HUD still owns the
     /// destructive reset, so both readers coexist.
     ENGINE_HOST_OP_GET_RENDER_STATS = 94,
-    ENGINE_HOST_OP_COUNT = 95
+    /// v1.44 additive Fetch-only: EnvironmentStateV1 (160 bytes). Reports the
+    /// real IBL bake state (active/enabled/baked) and the Radiance HDR source
+    /// the baker attempted. `active == 0` is an honest answer: the renderer is
+    /// using its single-ambient fallback.
+    ENGINE_HOST_OP_GET_ENVIRONMENT_STATE = 95,
+    /// v1.44 additive Dispatch: arg0 = enabled (0/1). Toggles the baked IBL on
+    /// the production renderer; enabling never fabricates a bake, so a host
+    /// without a valid IBL keeps the ambient fallback and reports active=0.
+    ENGINE_HOST_OP_SET_ENVIRONMENT_ENABLED = 96,
+    ENGINE_HOST_OP_COUNT = 97
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1175,6 +1189,23 @@ typedef struct RenderStatsV1 {
     uint32_t reserved[2];
 } RenderStatsV1;
 
+/// v1.44 additive: real production IBL state. `active` means the renderer is
+/// currently sampling a baked irradiance/prefilter/BRDF set; `enabled` is the
+/// authored toggle; `baked` records whether a bake ever succeeded. `source_path`
+/// is the Radiance .hdr the baker attempted (NUL-terminated, empty before the
+/// production 3D path initializes). None of the values is synthesized: a host
+/// without GL/IBL reports active=0, baked=0 and keeps the ambient fallback.
+typedef struct EnvironmentStateV1 {
+    uint32_t struct_size;          ///< sizeof == 160
+    uint32_t version;              ///< 1
+    uint32_t active;               ///< 1 when the renderer samples baked IBL
+    uint32_t enabled;              ///< authored toggle
+    uint32_t baked;                ///< 1 when a bake succeeded
+    uint32_t reserved;             ///< 0
+    char     source_path[128];     ///< attempted Radiance .hdr path
+    uint32_t reserved2[2];         ///< 0
+} EnvironmentStateV1;
+
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40
     uint32_t version;              ///< 1
@@ -1269,6 +1300,10 @@ static_assert(offsetof(RenderStatsV1, vertices) == 16,
               "RenderStatsV1 frozen offset");
 static_assert(offsetof(RenderStatsV1, entity_count) == 20,
               "RenderStatsV1 frozen offset");
+static_assert(sizeof(EnvironmentStateV1) == 160,
+              "EnvironmentStateV1 must be 160B");
+static_assert(offsetof(EnvironmentStateV1, source_path) == 24,
+              "EnvironmentStateV1 frozen offset");
 static_assert(sizeof(SceneProjectionStateV1) == 40,
               "SceneProjectionStateV1 must remain 40B");
 static_assert(offsetof(SceneProjectionStateV1, applied_revision) == 8,

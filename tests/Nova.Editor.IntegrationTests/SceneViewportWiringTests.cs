@@ -1904,6 +1904,36 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Ibl_toggle_is_gated_and_adopts_the_native_state()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsIBL);
+        legacy.Scene.IblEnabled = false;
+        Assert.AreEqual(0, legacy.Source.EnvironmentSetCalls,
+            "a pre-v1.44 host must never receive op 96");
+
+        using var modern = new Fixture(ibl: true);
+        Assert.IsTrue(modern.Scene.SupportsIBL);
+
+        // Native is authoritative: adopting an active bake must not be
+        // overwritten by the view model's default toggle state.
+        modern.Source.EnvironmentState = new ViewportEnvironmentState(
+            true, true, true, "assets/environment/studio.hdr");
+        modern.Scene.RefreshEnvironmentState();
+        Assert.IsTrue(modern.Scene.IblEnabled);
+        Assert.AreEqual(NovaStrings.Get("viewport.lighting.ibl.active"),
+            modern.Scene.IblStatus);
+        Assert.AreEqual("assets/environment/studio.hdr",
+            modern.Scene.IblSourcePath);
+
+        modern.Scene.IblEnabled = false;
+        Assert.AreEqual(1, modern.Source.EnvironmentSetCalls);
+        Assert.IsFalse(modern.Source.LastEnvironmentEnabled);
+        Assert.AreEqual(NovaStrings.Get("viewport.lighting.ibl.disabled"),
+            modern.Scene.IblStatus);
+    }
+
+    [TestMethod]
     public void Overlay_style_reaches_the_source_when_the_host_supports_it()
     {
         using var fixture = new Fixture(
@@ -2247,7 +2277,8 @@ public sealed class SceneViewportWiringTests
         public Fixture(bool gizmo = true, bool quadLayout = false,
             bool overlayStyle = false,
             bool overlayLineWidth = false,
-            bool ssao = false)
+            bool ssao = false,
+            bool ibl = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2261,6 +2292,7 @@ public sealed class SceneViewportWiringTests
                 SupportsOverlayStyle = overlayStyle,
                 SupportsOverlayLineWidth = overlayLineWidth,
                 SupportsSSAO = ssao,
+                SupportsIBL = ibl,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -2533,6 +2565,30 @@ public sealed class SceneViewportWiringTests
             SsaoCalls++;
             LastSsaoEnabled = enabled;
             LastSsaoStrength = strength;
+            return true;
+        }
+
+        public ViewportEnvironmentState EnvironmentState { get; set; } =
+            new(false, true, false, string.Empty);
+
+        public int EnvironmentSetCalls { get; private set; }
+        public bool LastEnvironmentEnabled { get; private set; }
+
+        public bool SetEnvironmentEnabled(bool enabled)
+        {
+            EnvironmentSetCalls++;
+            LastEnvironmentEnabled = enabled;
+            EnvironmentState = EnvironmentState with
+            {
+                Enabled = enabled,
+                Active = enabled && EnvironmentState.Baked,
+            };
+            return true;
+        }
+
+        public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
+        {
+            state = EnvironmentState;
             return true;
         }
 
