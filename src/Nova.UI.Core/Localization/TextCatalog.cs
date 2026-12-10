@@ -532,6 +532,9 @@ public static class TextCatalogFactory
         yield return New("viewport.overlay.uv-seams", "Show UV seams");
         yield return New("viewport.overlay.bones", "Skeleton bones");
         yield return New("viewport.overlay.weights", "Vertex weights");
+        yield return New("viewport.weights.bone", "Weight bone");
+        yield return New("viewport.weights.all-bones", "All bones (max influence)");
+        yield return New("viewport.weights.selected", "Weights: {0}");
         yield return New("viewport.overlay.relationships", "Relationship lines");
         yield return New("viewport.overlay.opacity", "Overlay opacity");
         yield return New("viewport.ssao.toggle", "Screen-space AO");

@@ -21,13 +21,14 @@ namespace Nova.Editor.Native;
 /// GET_ENVIRONMENT_STATE (EnvironmentStateV1, 160B) and op 96
 /// SET_ENVIRONMENT_ENABLED for the real baked IBL state and toggle
 /// (count 95 -> 97). v1.45 adds overlay mask bit 11 for the real skeleton pose
-/// and v1.46 adds bit 12 for the real per-vertex bone weights; no new op,
-/// count stays 97.
+/// and v1.46 adds bit 12 for the real per-vertex bone weights; v1.47 adds op 97
+/// GET_SKINNING_BONES and op 98 SET_WEIGHT_BONE for per-bone filtering
+/// (count 97 -> 99).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 46;
-    public const int OpCount = 97;
+    public const int ExpectedAbiVersion = (1 << 16) | 47;
+    public const int OpCount = 99;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -93,6 +94,11 @@ public static class EditorBridgeApi
     public const int OpGetRenderStats = 94;
     public const int OpGetEnvironmentState = 95;
     public const int OpSetEnvironmentEnabled = 96;
+    public const int OpGetSkinningBones = 97;
+    public const int OpSetWeightBone = 98;
+
+    /// <summary>v1.47: op 97 returns at most 64 KiB of joined bone names.</summary>
+    public const int SkinningBonesBufferBytes = 65536;
 
     // Engine log channel (ABI v1.9; V2 metadata is additive in v1.31).
     public const int EngineLogCategoryBytes = 64;

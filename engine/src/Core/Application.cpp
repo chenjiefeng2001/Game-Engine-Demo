@@ -1259,6 +1259,24 @@ Engine::Vec4 Application::StyleOverlayColor(const Vec4 &color) const {
               std::clamp(color.w * m_ProductionOverlayOpacity, 0.0f, 1.0f)};
 }
 
+std::vector<std::string> Application::CollectSkinningBoneNames(
+    const Scene &scene) const {
+  std::vector<std::string> names;
+  for (GameObject *obj : scene.GetAllEntities()) {
+    if (!obj || !obj->IsActiveInHierarchy()) continue;
+    auto *skin = obj->GetComponent<SkinningComponent>();
+    if (!skin || !skin->IsVisible() || !skin->HasSkeleton()) continue;
+    const auto skeleton = skin->GetSkeleton();
+    if (!skeleton) continue;
+    for (const auto &bone : skeleton->GetBones()) {
+      if (!bone.name.empty()) names.push_back(bone.name);
+    }
+  }
+  std::sort(names.begin(), names.end());
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  return names;
+}
+
 void Application::RenderProductionOverlays(
     Engine::Rendering::DebugDraw::DebugDraw &draw,
     const std::vector<GameObject *> &meshObjects, const Scene &scene) {
@@ -1559,14 +1577,51 @@ void Application::RenderProductionOverlays(
       const auto &vertices = mesh->GetVertices();
       if (vertices.empty()) continue;
       const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      // v1.47: when a bone name is selected, keep only that bone's influence.
+      // The skinned mesh may remap its slots through boneMapping; a slot that
+      // resolves outside the skeleton is ignored rather than clamped.
+      const bool filterBone = !m_ProductionWeightBoneName.empty();
+      std::vector<uint8_t> slotMatches;
+      if (filterBone) {
+        const auto skeleton = skin->GetSkeleton();
+        if (!skeleton) continue;
+        const auto &bones = skeleton->GetBones();
+        const auto &mapping = mesh->GetBoneMapping();
+        const size_t slots = mapping.empty() ? bones.size() : mapping.size();
+        slotMatches.assign(slots, 0);
+        bool any = false;
+        for (size_t slot = 0; slot < slots; ++slot) {
+          const size_t boneIndex = mapping.empty()
+                                       ? slot
+                                       : static_cast<size_t>(mapping[slot]);
+          if (boneIndex >= bones.size()) continue;
+          if (bones[boneIndex].name == m_ProductionWeightBoneName) {
+            slotMatches[slot] = 1;
+            any = true;
+          }
+        }
+        // A selected bone this skeleton does not own draws nothing; falling
+        // back to max influence here would misreport the active filter.
+        if (!any) continue;
+      }
       const size_t stride =
           std::max<size_t>(1, (vertices.size() + maxVertices - 1) / maxVertices);
       for (size_t index = 0; index < vertices.size(); index += stride) {
         if (budget < 3) break;
         const auto &vertex = vertices[index];
-        const float weight =
-            std::max({vertex.boneWeights[0], vertex.boneWeights[1],
-                      vertex.boneWeights[2], vertex.boneWeights[3]});
+        float weight;
+        if (filterBone) {
+          weight = 0.0f;
+          for (int influence = 0; influence < 4; ++influence) {
+            const auto slot = vertex.boneIndices[influence];
+            if (slot < slotMatches.size() && slotMatches[slot] != 0)
+              weight += vertex.boneWeights[influence];
+          }
+          weight = std::min(weight, 1.0f);
+        } else {
+          weight = std::max({vertex.boneWeights[0], vertex.boneWeights[1],
+                             vertex.boneWeights[2], vertex.boneWeights[3]});
+        }
         if (!(weight > 0.0f)) continue;
         const float localX = vertex.position.x;
         const float localY = vertex.position.y;

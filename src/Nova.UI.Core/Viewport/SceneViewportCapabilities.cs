@@ -87,6 +87,12 @@ public interface ISceneViewportCapabilities
     /// </summary>
     bool SupportsWeightOverlays { get; }
     /// <summary>
+    /// v1.47: op 97 lists the visible skeletons' bone names and op 98 filters
+    /// overlay bit 12 to one of them. Older hosts have neither, so the bone
+    /// picker stays hidden and the overlay keeps its max-influence view.
+    /// </summary>
+    bool SupportsWeightBoneFilter { get; }
+    /// <summary>
     /// v1.44: op 95 reports the real baked-IBL state (active/enabled/baked and
     /// the Radiance HDR source) and op 96 toggles it. Older hosts have neither,
     /// so the lighting controls stay hidden instead of pretending to change
@@ -126,7 +132,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsRenderStats = false,
     bool SupportsSkeletonOverlays = false,
     bool SupportsIBL = false,
-    bool SupportsWeightOverlays = false) : ISceneViewportCapabilities
+    bool SupportsWeightOverlays = false,
+    bool SupportsWeightBoneFilter = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -306,12 +313,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostSkeleton with { SupportsWeightOverlays = true };
 
     /// <summary>
+    /// v1.47 profile: the weights surface plus op 97/98 for a per-bone filter.
+    /// Kept separate so a v1.46 host keeps the bone picker hidden instead of
+    /// dispatching ops its op count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostWeightBone { get; } =
+        EngineHostWeights with { SupportsWeightBoneFilter = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 46) && opCount >= 97
+        => abiVersion >= ((1 << 16) | 47) && opCount >= 99
+               ? EngineHostWeightBone
+         : abiVersion >= ((1 << 16) | 46) && opCount >= 97
                ? EngineHostWeights
          : abiVersion >= ((1 << 16) | 45) && opCount >= 97
                ? EngineHostSkeleton

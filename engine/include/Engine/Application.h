@@ -234,11 +234,26 @@ public:
   // VP6: production editor overlays.
   // bit0 origin, bit1 mesh bounds, bit2 colliders, bit3 camera frustums,
   // bit4 light proxies, bit5 hides the selection outline, bit6 vertex normals,
-  // bit7 parent/child relationship lines, bit8 empty-object markers. The mask
-  // travels through the existing op-77 payload; no ABI structure or op-count
-  // change.
+  // bit7 parent/child relationship lines, bit8 empty-object markers, bit9
+  // tangents, bit10 UV seams, bit11 skeleton bones, bit12 vertex weights. The
+  // mask travels through the existing op-77 payload; no ABI structure or
+  // op-count change.
   void SetProductionOverlays(uint32_t mask) { m_ProductionOverlayMask = mask; }
   uint32_t ProductionOverlayMask() const { return m_ProductionOverlayMask; }
+
+  // v1.47: filter the weight overlay (bit 12) to a single bone by name. Empty
+  // means "max influence" (the v1.46 behaviour). The renderer only reads this
+  // when the weight bit is set, so selecting a bone never changes other
+  // overlays.
+  void SetProductionWeightBoneName(std::string name) {
+    m_ProductionWeightBoneName = std::move(name);
+  }
+  const std::string& ProductionWeightBoneName() const {
+    return m_ProductionWeightBoneName;
+  }
+  // Unique, sorted bone names from every visible SkinningComponent in the
+  // scene. Used by the bridge to populate the weight-bone picker.
+  std::vector<std::string> CollectSkinningBoneNames(const Scene &scene) const;
   // v1.37: presentation style for the debug overlays. Opacity and tint
   // multiply every overlay color; markerScale only grows/shrinks the
   // screen-constant icon crosses (empty markers, camera body, light cross).
@@ -613,6 +628,7 @@ private:
   float m_ProductionOverlayTintB = 1.0f;
   float m_ProductionOverlayMarkerScale = 1.0f;
   float m_ProductionOverlayLineWidth = 1.0f;
+  std::string m_ProductionWeightBoneName;
   Vec4 StyleOverlayColor(const Vec4 &color) const;
   ViewMode m_ProductionViewMode = ViewMode::Normal;
   bool m_ProductionSSAOEnabled = false;

@@ -122,6 +122,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.46 hosts honor overlay mask bit 12 for vertex weights.</summary>
     public bool SupportsWeightOverlays => AbiVersion >= ((1 << 16) | 46);
 
+    /// <summary>v1.47 hosts expose op-97 bone names and op-98 bone filtering.</summary>
+    public bool SupportsWeightBoneFilter => AbiVersion >= ((1 << 16) | 47);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1534,6 +1537,50 @@ public sealed class NativeViewportSession : IDisposable
             : string.Empty;
         state = new ViewportEnvironmentState(
             header.Active != 0, header.Enabled != 0, header.Baked != 0, path);
+        return true;
+    }
+
+    /// <summary>
+    /// v1.47 op-98: filters the weight overlay to one bone by name. Null or
+    /// empty restores the v1.46 max-influence view. The renderer decides
+    /// whether the visible skeletons own the name, so this never fails on an
+    /// unknown bone; it just draws nothing for meshes that lack it.
+    /// </summary>
+    public bool SetWeightBone(string? boneName)
+    {
+        if (!IsOpen || _disposed || !SupportsWeightBoneFilter)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetWeightBone, 0, 0,
+            string.IsNullOrEmpty(boneName) ? string.Empty : boneName,
+            null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.47 op-97: the sorted, unique bone names of every visible
+    /// SkinningComponent. Returns false when the host predates op 97; an empty
+    /// array is a valid "scene has no skinning" answer.
+    /// </summary>
+    public bool TryGetSkinningBones(out string[] bones)
+    {
+        bones = Array.Empty<string>();
+        if (!IsOpen || _disposed || !SupportsWeightBoneFilter)
+            return false;
+
+        var buffer = new byte[EditorBridgeApi.SkinningBonesBufferBytes];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetSkinningBones, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < 0 || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+        if (code == 0)
+            return true;
+
+        var joined = Encoding.UTF8.GetString(buffer, 0, Math.Min(code, buffer.Length));
+        bones = joined.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         return true;
     }
 

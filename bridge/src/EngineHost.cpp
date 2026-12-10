@@ -680,6 +680,11 @@ uint32_t EngineHost::ProductionOverlayMaskForTesting() const {
     return m_Application ? m_Application->ProductionOverlayMask() : 0u;
 }
 
+std::string EngineHost::ProductionWeightBoneNameForTesting() const {
+    return m_Application ? m_Application->ProductionWeightBoneName()
+                         : std::string();
+}
+
 float EngineHost::ProductionOverlayOpacityForTesting() const {
     return m_Application ? m_Application->ProductionOverlayOpacity() : 1.0f;
 }
@@ -3392,7 +3397,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            op == ENGINE_HOST_OP_GET_RUNTIME_GAME_CAMERA ||
            op == ENGINE_HOST_OP_GET_TRANSPORT_STATE ||
            op == ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE ||
-           op == ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE;
+           op == ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE ||
+           // v1.47: the bone-name read is a pure scene query.
+           op == ENGINE_HOST_OP_GET_SKINNING_BONES;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3438,6 +3445,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
     case ENGINE_HOST_OP_GET_ASSET_DEPENDENCIES:
     case ENGINE_HOST_OP_GET_PREFAB_RECONCILIATION_STATUS:
     case ENGINE_HOST_OP_PREVIEW_PREFAB_RECONCILIATION:
+    // v1.47: the joined bone-name list stays bounded by the same 64 KiB cap.
+    case ENGINE_HOST_OP_GET_SKINNING_BONES:
         return 65536;
     case ENGINE_HOST_OP_GET_ENTITY_POSITION:
         return static_cast<int32_t>(sizeof(float) * 3);
@@ -3892,6 +3901,16 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         m_Application->SetProductionIBLEnabled(arg0 != 0);
         return 0;
     }
+    case ENGINE_HOST_OP_SET_WEIGHT_BONE: {
+        if (!m_Application)
+            return fail("set weight bone: runtime unavailable");
+        // The empty name is the documented "max influence" mode. The renderer
+        // decides per-skeleton whether the name exists; the bridge must not
+        // reject an unknown name because the scene can legitimately not own it
+        // yet (e.g. the picker kept a stale name after a scene swap).
+        m_Application->SetProductionWeightBoneName(strArg ? strArg : "");
+        return 0;
+    }
 
     default:
         if (result) {
@@ -4057,6 +4076,24 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
             : 0;
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_SKINNING_BONES: {
+        // v1.47: the picker's source of truth. Names come from the same
+        // SkinningComponent data the weight overlay samples, so an entry can
+        // never select a bone the renderer has no weights for. No scene or no
+        // skinning yields an empty (length 0) answer, not a placeholder.
+        std::string joined;
+        if (m_Application) {
+            if (Engine::Scene* scene = PresentationScene()) {
+                const auto names =
+                    m_Application->CollectSkinningBoneNames(*scene);
+                for (size_t index = 0; index < names.size(); ++index) {
+                    if (index != 0) joined.push_back('\n');
+                    joined += names[index];
+                }
+            }
+        }
+        return copyString(joined);
     }
     case ENGINE_HOST_OP_GET_GAME_VIEW_FRAME:
         if (arg0 == 1)

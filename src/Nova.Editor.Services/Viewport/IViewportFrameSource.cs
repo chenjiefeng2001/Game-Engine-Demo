@@ -248,6 +248,22 @@ public interface IViewportFrameSource
         return false;
     }
 
+    /// <summary>
+    /// v1.47 (op 98): filters the weight overlay to one bone by name. Null or
+    /// empty restores the max-influence view. Fake sources stay inert.
+    /// </summary>
+    bool SetWeightBone(string? boneName) => false;
+
+    /// <summary>
+    /// v1.47 (op 97): the visible skeletons' sorted, unique bone names. False
+    /// means the host predates the op; an empty array is a valid "no skinning".
+    /// </summary>
+    bool TryGetSkinningBones(out string[] bones)
+    {
+        bones = System.Array.Empty<string>();
+        return false;
+    }
+
     bool TryGetViewMode(out int viewMode)
     {
         viewMode = 0;

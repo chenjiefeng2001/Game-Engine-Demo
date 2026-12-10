@@ -82,6 +82,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// <summary>Matches the layout validator so live and saved lists agree.</summary>
     public const int MaxCompletedMeasurements = 64;
     private int _overlayMask = DefaultOverlayMask;
+    private string? _selectedWeightBone;
+    private readonly ObservableCollection<string> _weightBoneChoices = [];
     private float _overlayOpacity = ViewportOverlayStyle.DefaultOpacity;
     private string _overlayTint = ViewportOverlayStyle.DefaultTintName;
     private float _overlayMarkerScale =
@@ -144,6 +146,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             // no isolation set. Re-apply the tag/local filter so a live host
             // never shows entities the user explicitly filtered out.
             ApplyVisibilityFilter();
+            // v1.47: the bone list and the active filter belong to the new
+            // scene, so rebuild the picker and re-send the selection.
+            RefreshWeightBoneChoices();
+            PushWeightBone();
         };
         _onSelectionChanged = (_, _) =>
         {
@@ -1477,7 +1483,86 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool ShowWeightOverlay
     {
         get => (_overlayMask & 4096) != 0;
-        set => OverlayMask = value ? _overlayMask | 4096 : _overlayMask & ~4096;
+        set
+        {
+            if (value && SupportsWeightBoneFilter)
+                RefreshWeightBoneChoices();
+            OverlayMask = value ? _overlayMask | 4096 : _overlayMask & ~4096;
+        }
+    }
+
+    /// <summary>
+    /// v1.47: op 97 lists the visible skeletons' bone names. The picker only
+    /// appears when the host exposes the filter, so a v1.46 host keeps the
+    /// v1.46 max-influence overlay without a dead dropdown.
+    /// </summary>
+    public bool SupportsWeightBoneFilter => Capabilities.SupportsWeightBoneFilter;
+
+    public IReadOnlyList<string> WeightBoneChoices => _weightBoneChoices;
+
+    /// <summary>
+    /// The bone the weight overlay is filtered to. The first entry is the
+    /// localized "All bones (max influence)" label, which maps to the native
+    /// empty name; every other entry is a real bone from op 97.
+    /// </summary>
+    public string SelectedWeightBone
+    {
+        get => _selectedWeightBone ?? WeightBoneAllLabel;
+        set
+        {
+            var name = string.Equals(value, WeightBoneAllLabel,
+                StringComparison.Ordinal)
+                ? null
+                : value;
+            if (string.Equals(_selectedWeightBone, name, StringComparison.Ordinal))
+                return;
+            _selectedWeightBone = name;
+            PushWeightBone();
+            Raise(nameof(SelectedWeightBone));
+            SetDelta(name is null
+                ? NovaStrings.Get("viewport.weights.all-bones")
+                : NovaStrings.Format("viewport.weights.selected", name));
+        }
+    }
+
+    private static string WeightBoneAllLabel =>
+        NovaStrings.Get("viewport.weights.all-bones");
+
+    /// <summary>
+    /// Rebuilds the bone picker from the live host. Called when the scene
+    /// projection changes and whenever the weights overlay turns on, so the
+    /// list never advertises a bone the current skeletons do not own.
+    /// </summary>
+    public void RefreshWeightBoneChoices()
+    {
+        _weightBoneChoices.Clear();
+        if (!SupportsWeightBoneFilter)
+            return;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.TryGetSkinningBones(out var bones))
+            return;
+
+        _weightBoneChoices.Add(WeightBoneAllLabel);
+        foreach (var bone in bones)
+            _weightBoneChoices.Add(bone);
+
+        // A selection the new scene no longer contains falls back to the
+        // honest max-influence view instead of filtering by a missing bone.
+        if (_selectedWeightBone is not null &&
+            !bones.Contains(_selectedWeightBone, StringComparer.Ordinal))
+        {
+            _selectedWeightBone = null;
+            PushWeightBone();
+            Raise(nameof(SelectedWeightBone));
+        }
+    }
+
+    private void PushWeightBone()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsWeightBoneFilter)
+            return;
+        source.SetWeightBone(_selectedWeightBone);
     }
 
     public float FieldOfView
@@ -2160,6 +2245,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 _gridVisible, _gridCellSize, _gridOpacity, (int)_gridPlane);
         if (source.Capabilities.SupportsOverlays)
             ApplyOverlayStyle();
+        // v1.47: rebuild the bone picker from this host and re-send the saved
+        // filter so a restored workspace keeps the same weights view.
+        RefreshWeightBoneChoices();
+        PushWeightBone();
         PushGizmoState();
         if (source.Capabilities.SupportsRenderModes)
             source.SetViewMode(SceneViewportRenderMode.ToViewMode(_renderMode));
