@@ -77,6 +77,11 @@ public interface ISceneViewportCapabilities
     /// </summary>
     bool SupportsRenderStats { get; }
     /// <summary>
+    /// v1.45: op-77 mask bit 11 draws the real skeleton pose from each
+    /// SkinningComponent. Older hosts ignore the bit, so the UI must hide it.
+    /// </summary>
+    bool SupportsSkeletonOverlays { get; }
+    /// <summary>
     /// v1.44: op 95 reports the real baked-IBL state (active/enabled/baked and
     /// the Radiance HDR source) and op 96 toggles it. Older hosts have neither,
     /// so the lighting controls stay hidden instead of pretending to change
@@ -114,6 +119,7 @@ public sealed record SceneViewportCapabilities(
     bool SupportsGpuSharedTexture = false,
     bool SupportsSSAO = false,
     bool SupportsRenderStats = false,
+    bool SupportsSkeletonOverlays = false,
     bool SupportsIBL = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
@@ -278,12 +284,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostRenderStats with { SupportsIBL = true };
 
     /// <summary>
+    /// v1.45 profile: the environment surface plus op-77 mask bit 11 for the
+    /// real skeleton pose. Kept separate so a v1.44 host keeps the bone overlay
+    /// hidden instead of sending a bit it silently ignores.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostSkeleton { get; } =
+        EngineHostEnvironment with { SupportsSkeletonOverlays = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 44) && opCount >= 97
+        => abiVersion >= ((1 << 16) | 45) && opCount >= 97
+               ? EngineHostSkeleton
+         : abiVersion >= ((1 << 16) | 44) && opCount >= 97
                ? EngineHostEnvironment
          : abiVersion >= ((1 << 16) | 43) && opCount >= 95
                ? EngineHostRenderStats

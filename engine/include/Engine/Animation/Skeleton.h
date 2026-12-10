@@ -86,6 +86,9 @@ namespace Engine {
         /** 获取骨骼数量 */
         size_t GetBoneCount() const noexcept { return m_Bones.size(); }
 
+        /** 只读骨骼数组；供渲染/编辑器覆盖层读取当前姿势。 */
+        const std::vector<Bone>& GetBones() const noexcept { return m_Bones; }
+
         /** 检查是否有骨骼 */
         bool IsValid() const noexcept { return !m_Bones.empty(); }
 

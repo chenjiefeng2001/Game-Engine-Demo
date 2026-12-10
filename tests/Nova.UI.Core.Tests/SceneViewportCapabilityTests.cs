@@ -102,6 +102,13 @@ public sealed class SceneViewportCapabilityTests
         Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironment, environment);
         Assert.IsTrue(environment.SupportsIBL);
         Assert.IsTrue(environment.SupportsRenderStats);
+        Assert.IsFalse(environment.SupportsSkeletonOverlays);
+
+        // v1.45 adds overlay bit 11 for the real skeleton pose.
+        var skeleton = SceneViewportCapabilities.FromAbi((1 << 16) | 45, 97);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostSkeleton, skeleton);
+        Assert.IsTrue(skeleton.SupportsSkeletonOverlays);
+        Assert.IsTrue(skeleton.SupportsIBL);
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

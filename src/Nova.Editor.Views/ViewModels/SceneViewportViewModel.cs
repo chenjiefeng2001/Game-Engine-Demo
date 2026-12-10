@@ -1454,6 +1454,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         set => OverlayMask = value ? _overlayMask | 1024 : _overlayMask & ~1024;
     }
 
+    /// <summary>
+    /// v1.45: real skeleton pose (bit 11). Native draws each visible
+    /// SkinningComponent's bones from the current pose; hosts older than v1.45
+    /// ignore the bit, so the option is gated by the capability.
+    /// </summary>
+    public bool SupportsSkeletonOverlays => Capabilities.SupportsSkeletonOverlays;
+
+    public bool ShowSkeletonOverlay
+    {
+        get => (_overlayMask & 2048) != 0;
+        set => OverlayMask = value ? _overlayMask | 2048 : _overlayMask & ~2048;
+    }
+
     public float FieldOfView
     {
         get => _fieldOfView;
