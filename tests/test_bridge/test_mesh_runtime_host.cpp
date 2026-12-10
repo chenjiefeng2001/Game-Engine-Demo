@@ -419,6 +419,12 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                   nullptr, &result),
               0);
     EXPECT_EQ(engineHost->ProductionOverlayMaskForTesting(), 1u | 2048u);
+    // v1.46 adds bit 12 (per-vertex bone weights) on the same mask.
+    ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
+                                  1 | 4096, 0, nullptr, nullptr, nullptr,
+                                  nullptr, &result),
+              0);
+    EXPECT_EQ(engineHost->ProductionOverlayMaskForTesting(), 1u | 4096u);
     ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEWPORT_OVERLAYS,
                                   1 | 8 | 16, 0, nullptr, nullptr, nullptr,
                                   nullptr, &result),

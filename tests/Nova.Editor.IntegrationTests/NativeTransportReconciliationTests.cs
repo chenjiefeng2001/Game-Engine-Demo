@@ -19,7 +19,7 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 45, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual((1 << 16) | 46, EditorBridgeApi.ExpectedAbiVersion);
         Assert.AreEqual(97, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
@@ -55,6 +55,13 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreSame(SceneViewportCapabilities.EngineHostSkeleton, skeleton);
         Assert.IsTrue(skeleton.SupportsSkeletonOverlays);
         Assert.IsTrue(skeleton.SupportsIBL);
+        Assert.IsFalse(skeleton.SupportsWeightOverlays);
+        // v1.46 adds the weight-overlay bit on the same op-77 mask.
+        var weights = SceneViewportCapabilities.FromAbi((1 << 16) | 46, 97);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostWeights, weights);
+        Assert.IsTrue(weights.SupportsWeightOverlays);
+        Assert.IsTrue(weights.SupportsSkeletonOverlays);
+        Assert.IsTrue(weights.SupportsIBL);
         Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats,
             SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95));
     }
@@ -76,7 +83,7 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 45, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual((1 << 16) | 46, EditorBridgeApi.ExpectedAbiVersion);
         Assert.AreEqual(97, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);

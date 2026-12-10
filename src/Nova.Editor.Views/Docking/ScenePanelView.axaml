@@ -604,6 +604,10 @@
                                       IsChecked="{Binding ShowSkeletonOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding SupportsSkeletonOverlays}" />
                             <CheckBox
+                                      Content="{loc:Text viewport.overlay.weights}"
+                                      IsChecked="{Binding ShowWeightOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding SupportsWeightOverlays}" />
+                            <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{Binding MeasureHint}" />

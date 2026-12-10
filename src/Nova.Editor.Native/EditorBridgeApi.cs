@@ -20,12 +20,13 @@ namespace Nova.Editor.Native;
 /// triangle, vertex and entity counters (count 94 -> 95). v1.44 adds op 95
 /// GET_ENVIRONMENT_STATE (EnvironmentStateV1, 160B) and op 96
 /// SET_ENVIRONMENT_ENABLED for the real baked IBL state and toggle
-/// (count 95 -> 97). v1.45 adds overlay mask bit 11 for the real skeleton pose;
-/// no new op, count stays 97.
+/// (count 95 -> 97). v1.45 adds overlay mask bit 11 for the real skeleton pose
+/// and v1.46 adds bit 12 for the real per-vertex bone weights; no new op,
+/// count stays 97.
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 45;
+    public const int ExpectedAbiVersion = (1 << 16) | 46;
     public const int OpCount = 97;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>

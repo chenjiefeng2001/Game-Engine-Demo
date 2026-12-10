@@ -82,6 +82,11 @@ public interface ISceneViewportCapabilities
     /// </summary>
     bool SupportsSkeletonOverlays { get; }
     /// <summary>
+    /// v1.46: op-77 mask bit 12 draws the real per-vertex bone weights of each
+    /// SkinnedMesh. Older hosts ignore the bit, so the UI must hide it.
+    /// </summary>
+    bool SupportsWeightOverlays { get; }
+    /// <summary>
     /// v1.44: op 95 reports the real baked-IBL state (active/enabled/baked and
     /// the Radiance HDR source) and op 96 toggles it. Older hosts have neither,
     /// so the lighting controls stay hidden instead of pretending to change
@@ -120,7 +125,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsSSAO = false,
     bool SupportsRenderStats = false,
     bool SupportsSkeletonOverlays = false,
-    bool SupportsIBL = false) : ISceneViewportCapabilities
+    bool SupportsIBL = false,
+    bool SupportsWeightOverlays = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -292,12 +298,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostEnvironment with { SupportsSkeletonOverlays = true };
 
     /// <summary>
+    /// v1.46 profile: the skeleton surface plus op-77 mask bit 12 for the real
+    /// per-vertex bone weights. Kept separate so a v1.45 host keeps the weight
+    /// overlay hidden instead of sending a bit it silently ignores.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostWeights { get; } =
+        EngineHostSkeleton with { SupportsWeightOverlays = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 45) && opCount >= 97
+        => abiVersion >= ((1 << 16) | 46) && opCount >= 97
+               ? EngineHostWeights
+         : abiVersion >= ((1 << 16) | 45) && opCount >= 97
                ? EngineHostSkeleton
          : abiVersion >= ((1 << 16) | 44) && opCount >= 97
                ? EngineHostEnvironment
