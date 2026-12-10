@@ -825,6 +825,46 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Preview_placement_matches_the_snapped_drop_point()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2.2f, 3.2f, 4.2f, 0f, 1f, 0f, 0f, Valid: true);
+        fixture.Source.SnapDetail = new ViewportSnapDetail(
+            0, 0, 2.2f, 3.2f, 4.2f, 0f, 1f, 0f,
+            7f, 8f, 9f,
+            1f, 0f, 0f, 2f, 0f, 0f,
+            0.5f, 0.5f, 0.5f,
+            1f, 0, Valid: true);
+        fixture.Scene.SnapEnabled = true;
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Vertex;
+
+        Assert.IsTrue(fixture.Scene.TryResolvePreviewPlacement(
+            10d, 20d, renderScale: 1d, out var position, out _));
+
+        Assert.AreEqual(7f, position.X, 1e-4f);
+        Assert.AreEqual(8f, position.Y, 1e-4f);
+        Assert.AreEqual(9f, position.Z, 1e-4f);
+    }
+
+    [TestMethod]
+    public void Preview_placement_reports_the_3d_cursor_fallback()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = null;
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+
+        Assert.IsFalse(fixture.Scene.TryResolvePreviewPlacement(
+            10d, 20d, renderScale: 1d, out var position, out _));
+
+        Assert.AreEqual(5f, position.X, 1e-4f);
+        Assert.AreEqual(6f, position.Y, 1e-4f);
+        Assert.AreEqual(7f, position.Z, 1e-4f);
+    }
+
+    [TestMethod]
     public void Set_cursor_at_a_surface_hit_moves_the_authored_cursor_without_undo()
     {
         using var fixture = new Fixture();
