@@ -453,6 +453,9 @@ public static class TextCatalogFactory
         yield return New("viewport.pivot.cursor", "3D Cursor");
         yield return New("viewport.cursor.title", "3D cursor");
         yield return New("viewport.cursor.reset", "Reset cursor to origin");
+        yield return New("viewport.cursor.no-hit", "3D cursor needs a surface hit");
+        yield return New("viewport.cursor.set",
+            "3D cursor set to X {0:0.###}  Y {1:0.###}  Z {2:0.###}");
         yield return New("viewport.cycle.pending", "Cycling selection...");
         yield return New("viewport.cycle.result", "Cycled selection ({0} candidates)");
         yield return New("viewport.local-view.toggle", "Local view (isolate selection)");
@@ -580,6 +583,7 @@ public static class TextCatalogFactory
         yield return New("viewport.context.create-entity", "Create Entity");
         yield return New("viewport.context.create-entity-here", "Create Entity Here");
         yield return New("viewport.context.create-entity-cursor", "Create Entity at 3D Cursor");
+        yield return New("viewport.context.set-cursor", "Set 3D Cursor Here");
         yield return New("viewport.place.cursor-fallback",
             "No surface under the cursor - placed at the 3D cursor");
         yield return New("viewport.context.frame-all", "Frame All");

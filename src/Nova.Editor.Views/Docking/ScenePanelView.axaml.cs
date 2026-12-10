@@ -183,6 +183,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         // matching the hierarchy drop target and Unity/Unreal placement.
         DragDrop.SetAllowDrop(ViewportCanvas, true);
         ViewportCanvas.AddHandler(DragDrop.DragOverEvent, OnViewportDragOver);
+        ViewportCanvas.AddHandler(DragDrop.DragLeaveEvent, OnViewportDragLeave);
         ViewportCanvas.AddHandler(DragDrop.DropEvent, OnViewportDrop);
 
         PropertyChanged += OnViewPropertyChanged;
@@ -242,6 +243,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         ViewportCanvas.KeyUp -= OnCanvasKeyUp;
         ViewportCanvas.PropertyChanged -= OnCanvasPropertyChanged;
         ViewportCanvas.RemoveHandler(DragDrop.DragOverEvent, OnViewportDragOver);
+        ViewportCanvas.RemoveHandler(DragDrop.DragLeaveEvent, OnViewportDragLeave);
         ViewportCanvas.RemoveHandler(DragDrop.DropEvent, OnViewportDrop);
         PropertyChanged -= OnViewPropertyChanged;
 
@@ -317,6 +319,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             or nameof(SceneViewportViewModel.CameraViewAspect))
         {
             UpdatePassepartout();
+            return;
+        }
+
+        if (e.PropertyName is nameof(SceneViewportViewModel.CursorX)
+            or nameof(SceneViewportViewModel.CursorY)
+            or nameof(SceneViewportViewModel.CursorZ)
+            or nameof(SceneViewportViewModel.PivotMode))
+        {
+            UpdateCursorOverlay();
             return;
         }
 
@@ -1043,6 +1054,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             snapshot.FrameId,
             NovaStrings.Get("viewport.readback.shared"));
         UpdateMeasureOverlay();
+        UpdateCursorOverlay();
     }
 
     private void Present(ViewportFrame frame, bool async)
@@ -1061,6 +1073,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         ViewportFrameIdText.Text = NovaStrings.Format(
             "viewport.stats.frame-readout", frame.FrameId, modeText);
         UpdateMeasureOverlay();
+        UpdateCursorOverlay();
     }
 
     /// <summary>
@@ -1113,6 +1126,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         UpdateFrameSize();
         UpdatePassepartout();
         UpdateMeasureOverlay();
+        UpdateCursorOverlay();
     }
 
     private void OnCanvasPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -1138,6 +1152,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             UpdateFrameSize(force: true);
             UpdatePassepartout();
             UpdateMeasureOverlay();
+            UpdateCursorOverlay();
         }, DispatcherPriority.Render);
     }
 
@@ -1670,12 +1685,20 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         var accepted = relative is not null
             && shell.Workspace.CanEditScene
             && shell.Workspace.CanPlaceAsset(relative);
+        if (accepted)
+            ShowDropPreview(e.GetPosition(ViewportCanvas));
+        else
+            HideDropPreview();
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
+    private void OnViewportDragLeave(object? sender, RoutedEventArgs e)
+        => HideDropPreview();
+
     private void OnViewportDrop(object? sender, DragEventArgs e)
     {
+        HideDropPreview();
         if (ViewModel is not { } shell
             || !e.Data.Contains(AssetBrowserViewModel.DragFormat))
         {
@@ -1695,6 +1718,18 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         e.DragEffects = DragDropEffects.Copy;
         e.Handled = true;
     }
+
+    private void ShowDropPreview(Point point)
+    {
+        Canvas.SetLeft(DropPreviewRing, point.X - 11d);
+        Canvas.SetTop(DropPreviewRing, point.Y - 11d);
+        Canvas.SetLeft(DropPreviewDot, point.X - 3d);
+        Canvas.SetTop(DropPreviewDot, point.Y - 3d);
+        DropPreviewOverlay.IsVisible = true;
+    }
+
+    private void HideDropPreview()
+        => DropPreviewOverlay.IsVisible = false;
 
     private static string? ReadAssetPath(DragEventArgs e)
     {
@@ -2351,6 +2386,38 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         Canvas.SetTop(band, geometry.Y);
         band.Width = Math.Max(0d, geometry.Width);
         band.Height = Math.Max(0d, geometry.Height);
+    }
+
+    /// <summary>
+    /// Draws the managed 3D cursor marker in pivot modes where the native host
+    /// does not already render the pivot gizmo at the cursor. The marker reads
+    /// the authored cursor position; it never invents a second cursor state.
+    /// </summary>
+    private void UpdateCursorOverlay()
+    {
+        if (_disposed || _viewModel is null
+            || (_viewModel.PivotMode == SceneViewportPivotMode.Cursor
+                && _viewModel.SupportsGizmoState)
+            || !TryGetActiveViewProjection(_viewProjection)
+            || !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight)
+            || !TransformGizmoMath.TryProjectWorld(
+                _viewProjection, _viewModel.CursorPosition,
+                (float)paneWidth, (float)paneHeight, out var local))
+        {
+            SceneCursorOverlay.IsVisible = false;
+            return;
+        }
+
+        var x = local.X + paneX;
+        var y = local.Y + paneY;
+        Canvas.SetLeft(SceneCursorLineH, x - 7d);
+        Canvas.SetTop(SceneCursorLineH, y);
+        Canvas.SetLeft(SceneCursorLineV, x);
+        Canvas.SetTop(SceneCursorLineV, y - 7d);
+        Canvas.SetLeft(SceneCursorRing, x - 3.5d);
+        Canvas.SetTop(SceneCursorRing, y - 3.5d);
+        SceneCursorOverlay.IsVisible = true;
     }
 
     /// <summary>
@@ -3168,6 +3235,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 shell.Workspace.CanEditScene));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.create-entity"),
                 NovaIconKind.Plus, CreateRootEntity, shell.Workspace.CanEditScene));
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.context.set-cursor"),
+                NovaIconKind.Snap,
+                () => shell.Scene.SetCursorAt(
+                    point.X, point.Y, ViewportGrid.RenderScaling),
+                shell.Scene.Capabilities.SupportsPick));
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.paste"),
                 NovaIconKind.File, () => shell.PasteNodeCommand.Execute(null),
                 shell.CanPasteNode));

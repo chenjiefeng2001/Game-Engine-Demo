@@ -42,12 +42,17 @@ public sealed class PrefabCatalog
             return;
 
         foreach (var fullPath in Directory
-                     .EnumerateFiles(RootPath, "*" + Extension, SearchOption.TopDirectoryOnly)
+                     .EnumerateFiles(RootPath, "*" + Extension,
+                         new EnumerationOptions
+                         {
+                             RecurseSubdirectories = true,
+                             IgnoreInaccessible = true,
+                         })
                      .Order(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                var asset = Load(fullPath);
+                var asset = Load(fullPath, RootPath);
                 if (_prefabs.All(existing => existing.Id != asset.Id))
                     _prefabs.Add(asset);
             }
@@ -360,7 +365,7 @@ public sealed class PrefabCatalog
         => Traverse(templateRoot).FirstOrDefault(node =>
             string.Equals(node.PrefabLocalId, localId, StringComparison.Ordinal));
 
-    private static PrefabAsset Load(string fullPath)
+    private static PrefabAsset Load(string fullPath, string rootPath)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(fullPath));
         var root = document.RootElement;
@@ -388,10 +393,14 @@ public sealed class PrefabCatalog
         if (string.IsNullOrWhiteSpace(template.PrefabLocalId))
             AssignLocalIds(template, "root");
 
+        // Nested sources keep their path relative to the prefab root so a
+        // subfolder cannot collapse onto a same-named root-level prefab.
+        var relativePath = Path.GetRelativePath(rootPath, fullPath)
+            .Replace('\\', '/');
         var asset = new PrefabAsset(
             id,
             nameElement.GetString()!,
-            Path.GetFileName(fullPath),
+            relativePath,
             template)
         {
             FullPath = fullPath,

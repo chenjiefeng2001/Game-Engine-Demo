@@ -153,6 +153,48 @@
             </Border>
           </Canvas>
 
+          <!-- 3D cursor marker. The native host draws the pivot gizmo at the
+               cursor in Cursor pivot mode; this managed marker keeps the cursor
+               visible in every other pivot mode without inventing a second
+               cursor position. -->
+          <Canvas x:Name="SceneCursorOverlay"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch"
+                  IsHitTestVisible="False"
+                  IsVisible="False">
+            <Line x:Name="SceneCursorLineH"
+                  StartPoint="0,0" EndPoint="14,0"
+                  Stroke="{DynamicResource Nova.Brush.color.accent}"
+                  StrokeThickness="1" />
+            <Line x:Name="SceneCursorLineV"
+                  StartPoint="0,0" EndPoint="0,14"
+                  Stroke="{DynamicResource Nova.Brush.color.accent}"
+                  StrokeThickness="1" />
+            <Ellipse x:Name="SceneCursorRing"
+                     Width="7" Height="7"
+                     Stroke="{DynamicResource Nova.Brush.color.accent}"
+                     StrokeThickness="1" />
+          </Canvas>
+
+          <!-- Asset-drop placement preview: a pointer-anchored ring while a
+               supported asset is dragged over the canvas. It is presentation
+               only; the real world point still comes from the native ray-cast
+               on drop. -->
+          <Canvas x:Name="DropPreviewOverlay"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch"
+                  IsHitTestVisible="False"
+                  IsVisible="False">
+            <Ellipse x:Name="DropPreviewRing"
+                     Width="22" Height="22"
+                     Stroke="{DynamicResource Nova.Brush.color.accent}"
+                     StrokeThickness="1.5"
+                     Fill="Transparent" />
+            <Ellipse x:Name="DropPreviewDot"
+                     Width="6" Height="6"
+                     Fill="{DynamicResource Nova.Brush.color.accent}" />
+          </Canvas>
+
           <Border x:Name="MarqueeOverlay"
                   IsHitTestVisible="False"
                   IsVisible="False"

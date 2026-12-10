@@ -772,6 +772,38 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Empty_space_create_honors_the_active_snap_mode()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2.2f, 3.2f, 4.2f, 0f, 1f, 0f, 0f, Valid: true);
+        fixture.Source.SnapDetail = new ViewportSnapDetail(
+            0, 0, 2.2f, 3.2f, 4.2f, 0f, 1f, 0f,
+            7f, 8f, 9f,
+            1f, 0f, 0f, 2f, 0f, 0f,
+            0.5f, 0.5f, 0.5f,
+            1f, 0, Valid: true);
+        fixture.Scene.SnapEnabled = true;
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Absolute;
+        fixture.Scene.SnapStep = 0.5f;
+
+        Assert.IsTrue(fixture.Scene.PlaceEntityAt(10d, 20d, renderScale: 1d));
+        var absolute = fixture.Workspace.Document.Find(
+            fixture.Workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual(2d, Convert.ToDouble(absolute.GetProperty("position.x")));
+        Assert.AreEqual(3d, Convert.ToDouble(absolute.GetProperty("position.y")));
+        Assert.AreEqual(4d, Convert.ToDouble(absolute.GetProperty("position.z")));
+
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Vertex;
+        Assert.IsTrue(fixture.Scene.PlaceEntityAt(10d, 20d, renderScale: 1d));
+        var vertex = fixture.Workspace.Document.Find(
+            fixture.Workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual(7d, Convert.ToDouble(vertex.GetProperty("position.x")));
+        Assert.AreEqual(8d, Convert.ToDouble(vertex.GetProperty("position.y")));
+        Assert.AreEqual(9d, Convert.ToDouble(vertex.GetProperty("position.z")));
+    }
+
+    [TestMethod]
     public void Empty_space_create_falls_back_to_the_3d_cursor_without_a_hit()
     {
         using var fixture = new Fixture();
@@ -790,6 +822,68 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(
             NovaStrings.Get("viewport.place.cursor-fallback"),
             fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Set_cursor_at_a_surface_hit_moves_the_authored_cursor_without_undo()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2f, 3f, 4f, 0f, 1f, 0f, 0f, Valid: true);
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Scene.SetCursorAt(10d, 20d, renderScale: 1d));
+
+        Assert.AreEqual(2d, fixture.Scene.CursorX);
+        Assert.AreEqual(3d, fixture.Scene.CursorY);
+        Assert.AreEqual(4d, fixture.Scene.CursorZ);
+        Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+        Assert.AreEqual(
+            NovaStrings.Format("viewport.cursor.set", 2d, 3d, 4d),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Set_cursor_reports_a_no_hit_instead_of_inventing_depth()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = null;
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+
+        Assert.IsFalse(fixture.Scene.SetCursorAt(1d, 2d, renderScale: 1d));
+        Assert.AreEqual(5d, fixture.Scene.CursorX);
+        Assert.AreEqual(6d, fixture.Scene.CursorY);
+        Assert.AreEqual(7d, fixture.Scene.CursorZ);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.no-hit"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Asset_drop_honors_the_active_snap_mode()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2.2f, 3.2f, 4.2f, 0f, 1f, 0f, 0f, Valid: true);
+        fixture.Source.SnapDetail = new ViewportSnapDetail(
+            0, 0, 2.2f, 3.2f, 4.2f, 0f, 1f, 0f,
+            7f, 8f, 9f,
+            1f, 0f, 0f, 2f, 0f, 0f,
+            0.5f, 0.5f, 0.5f,
+            1f, 0, Valid: true);
+        fixture.Scene.SnapEnabled = true;
+        fixture.Scene.SnapMode = SceneViewportSnapMode.Vertex;
+
+        Assert.IsTrue(fixture.Scene.PlaceAssetAt(
+            "meshes/box.glb", 10d, 20d, renderScale: 1d));
+
+        var created = fixture.Workspace.Document.Find(
+            fixture.Workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual(7d, Convert.ToDouble(created.GetProperty("position.x")));
+        Assert.AreEqual(8d, Convert.ToDouble(created.GetProperty("position.y")));
+        Assert.AreEqual(9d, Convert.ToDouble(created.GetProperty("position.z")));
     }
 
     [TestMethod]
@@ -2152,6 +2246,15 @@ public sealed class SceneViewportWiringTests
         {
             detail = PickDetail ?? default;
             return PickDetail is { Valid: true };
+        }
+
+        public ViewportSnapDetail? SnapDetail { get; set; }
+
+        public bool TryGetViewportSnapDetail(
+            float x, float y, out ViewportSnapDetail detail)
+        {
+            detail = SnapDetail ?? default;
+            return SnapDetail is { Valid: true };
         }
 
         public bool SetViewMode(int viewMode)
