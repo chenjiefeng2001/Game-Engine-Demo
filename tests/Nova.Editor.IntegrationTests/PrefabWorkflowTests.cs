@@ -64,6 +64,27 @@ public sealed class PrefabWorkflowTests
     }
 
     [TestMethod]
+    public void Nested_prefab_sources_keep_their_relative_path_and_place()
+    {
+        var workspace = CreateWorkspace();
+        var player = workspace.Document.Find(new UiId("entity.player"))!;
+        Assert.IsTrue(workspace.CreatePrefab(player.Id, "Player").Success);
+        var asset = workspace.Prefabs.Prefabs.Single();
+        var nestedDir = Path.Combine(_prefabRoot, "characters");
+        Directory.CreateDirectory(nestedDir);
+        var nested = Path.Combine(nestedDir, "Player.prefab");
+        File.Move(asset.FullPath, nested);
+        workspace.Prefabs.Rebuild();
+        workspace.AssetCatalog!.Rebuild();
+
+        var reloaded = workspace.Prefabs.Find(asset.Id)!;
+        Assert.AreEqual("characters/Player.prefab", reloaded.RelativePath);
+        Assert.AreEqual(nested, reloaded.FullPath);
+        Assert.IsTrue(workspace.CanInstantiatePrefabAsset(
+            "prefabs/characters/Player.prefab"));
+    }
+
+    [TestMethod]
     public void Prefab_asset_path_instantiates_at_the_requested_surface_point()
     {
         var workspace = CreateWorkspace();

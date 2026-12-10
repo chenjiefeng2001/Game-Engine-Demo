@@ -2462,19 +2462,53 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// </summary>
     private Placement ResolvePlacement(double x, double y, double renderScale)
     {
-        if (_workspace.ViewportFrameSource is { } source &&
-            source.TryGetViewportPickDetail(
-                (float)(x * renderScale), (float)(y * renderScale),
-                out var detail) && detail.Valid)
+        var pixelX = (float)(x * renderScale);
+        var pixelY = (float)(y * renderScale);
+        if (_workspace.ViewportFrameSource is { } source
+            && TryResolveSurfacePoint(source, pixelX, pixelY,
+                out var position, out var normal))
         {
             return new Placement(
-                new Vector3(detail.HitX, detail.HitY, detail.HitZ),
-                TransformGizmoMath.AlignmentEuler(
-                    new Vector3(detail.NormalX, detail.NormalY, detail.NormalZ)),
+                position, TransformGizmoMath.AlignmentEuler(normal),
                 UsedSurface: true);
         }
 
         return new Placement(CursorPosition, Vector3.Zero, UsedSurface: false);
+    }
+
+    /// <summary>
+    /// Resolves a framebuffer pixel to the surface point and normal, honoring
+    /// the same snap targets as the ruler/gizmo. Returns false when the backend
+    /// cannot pick or the ray hits no geometry.
+    /// </summary>
+    private bool TryResolveSurfacePoint(IViewportFrameSource source,
+        float pixelX, float pixelY, out Vector3 position, out Vector3 normal)
+    {
+        position = default;
+        normal = default;
+        if (!source.TryGetViewportPickDetail(pixelX, pixelY, out var detail)
+            || !detail.Valid)
+        {
+            return false;
+        }
+
+        position = new Vector3(detail.HitX, detail.HitY, detail.HitZ);
+        normal = new Vector3(detail.NormalX, detail.NormalY, detail.NormalZ);
+        // Vertex/edge/face targets and the absolute grid move the placed point;
+        // surface and incremental modes leave the real hit point unchanged.
+        if (SnapEnabled
+            && source.TryGetViewportSnapDetail(pixelX, pixelY, out var snap)
+            && snap.Valid)
+        {
+            position = TransformGizmoMath.SnapPickPoint(
+                position,
+                new Vector3(snap.VertexX, snap.VertexY, snap.VertexZ),
+                new Vector3(snap.FaceX, snap.FaceY, snap.FaceZ),
+                new Vector3(snap.EdgeAX, snap.EdgeAY, snap.EdgeAZ),
+                new Vector3(snap.EdgeBX, snap.EdgeBY, snap.EdgeBZ),
+                SnapMode, SnapStep);
+        }
+        return true;
     }
 
     private bool CompletePlacement(CommandResult result, bool usedSurface)
@@ -2493,6 +2527,35 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             SetDelta(NovaStrings.Get("viewport.place.cursor-fallback"));
         }
+        return true;
+    }
+
+    /// <summary>
+    /// Moves the scene 3D cursor to the surface under a viewport point. The
+    /// cursor is authoring state, not a scene edit, so this is intentionally not
+    /// part of the undo stack; a no-hit reports instead of inventing depth.
+    /// </summary>
+    public bool SetCursorAt(double x, double y, double renderScale)
+    {
+        if (_workspace.ViewportFrameSource is not { } source
+            || !source.Capabilities.SupportsPick)
+        {
+            return false;
+        }
+
+        if (!TryResolveSurfacePoint(source,
+                (float)(x * renderScale), (float)(y * renderScale),
+                out var position, out _))
+        {
+            SetDelta(NovaStrings.Get("viewport.cursor.no-hit"));
+            return false;
+        }
+
+        CursorX = position.X;
+        CursorY = position.Y;
+        CursorZ = position.Z;
+        SetDelta(NovaStrings.Format(
+            "viewport.cursor.set", position.X, position.Y, position.Z));
         return true;
     }
 
