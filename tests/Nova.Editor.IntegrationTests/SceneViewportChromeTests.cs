@@ -1,8 +1,10 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Nova.Editor.Services;
 using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
+using Nova.Editor.Views.Viewport;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Viewport;
@@ -611,6 +613,27 @@ public sealed class SceneViewportChromeTests
         Assert.IsFalse(empty.IsVisible);
         Assert.IsTrue(list.IsVisible);
         Assert.IsTrue(clear.IsEnabled);
+    }
+
+    [TestMethod]
+    public void Extension_tool_strip_appears_only_after_registration()
+    {
+        using var fixture = new Fixture();
+        using var view = new ScenePanelView(fixture.ViewModel);
+        var scene = fixture.ViewModel.Scene;
+
+        var strip = Require<ItemsControl>(
+            view.FindControl<ItemsControl>("ExtensionToolStrip"));
+        Assert.IsFalse(strip.IsVisible,
+            "the strip must not reserve toolbar space when no tool is added");
+
+        Assert.IsTrue(scene.RegisterTool(new ViewportToolDescriptor(
+            "acme.ping", "Ping", "Ping the selection",
+            Key.F5, KeyModifiers.None, activate: _ => { })));
+
+        Assert.IsTrue(scene.HasExtensionTools);
+        Assert.IsTrue(strip.IsVisible);
+        Assert.AreEqual(1, strip.ItemCount);
     }
 
     private sealed class Fixture : IDisposable

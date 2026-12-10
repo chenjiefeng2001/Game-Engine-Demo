@@ -12,6 +12,7 @@ using Nova.Editor.Services.Commands;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.ViewModels;
+using Nova.Editor.Views.Viewport;
 using Nova.UI;
 using Nova.UI.Avalonia;
 using Nova.UI.Avalonia.Docking;
@@ -3515,12 +3516,16 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        // Tool shortcuts live on the registry so extension tools bind the same
+        // way as the built-ins. The default registry carries Q/W/E/R.
+        if (_viewModel.TryActivateToolByShortcut(e.Key, e.KeyModifiers))
+        {
+            e.Handled = true;
+            return;
+        }
+
         switch (e.Key)
         {
-            case Key.Q: _viewModel.SetTool(SceneViewportTool.Select); break;
-            case Key.W: _viewModel.SetTool(SceneViewportTool.Move); break;
-            case Key.E: _viewModel.SetTool(SceneViewportTool.Rotate); break;
-            case Key.R: _viewModel.SetTool(SceneViewportTool.Scale); break;
             case Key.A when e.KeyModifiers == KeyModifiers.None:
                 ViewModel?.Hierarchy.SelectAll();
                 break;
@@ -3712,16 +3717,27 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     // ── Chrome handlers ──────────────────────────────────────────────────
 
     private void OnSelectToolClick(object? sender, RoutedEventArgs e)
-        => _viewModel?.SetTool(SceneViewportTool.Select);
+        => _viewModel?.ActivateTool("viewport.tool.select");
 
     private void OnMoveToolClick(object? sender, RoutedEventArgs e)
-        => _viewModel?.SetTool(SceneViewportTool.Move);
+        => _viewModel?.ActivateTool("viewport.tool.move");
 
     private void OnRotateToolClick(object? sender, RoutedEventArgs e)
-        => _viewModel?.SetTool(SceneViewportTool.Rotate);
+        => _viewModel?.ActivateTool("viewport.tool.rotate");
 
     private void OnScaleToolClick(object? sender, RoutedEventArgs e)
-        => _viewModel?.SetTool(SceneViewportTool.Scale);
+        => _viewModel?.ActivateTool("viewport.tool.scale");
+
+    /// <summary>
+    /// Activates an extension tool rendered from the registry strip. The
+    /// descriptor travels as the button's data context; the registry resolves
+    /// the id again so a stale tile cannot run a tool that was unregistered.
+    /// </summary>
+    private void OnExtensionToolClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ViewportToolDescriptor tool })
+            _viewModel?.ActivateTool(tool.Id);
+    }
 
     private void OnSpaceClick(object? sender, RoutedEventArgs e)
         => _viewModel?.CycleSpace();
