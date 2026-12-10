@@ -862,6 +862,78 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Cursor_to_selected_moves_the_cursor_to_the_selection_center()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(new UiId("entity.player"))!;
+        player.SetProperty("position.x", 1.5d);
+        player.SetProperty("position.y", 2.5d);
+        player.SetProperty("position.z", 3.5d);
+        fixture.Workspace.Selection.Select(player.Id);
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Scene.SnapCursorToSelection());
+
+        Assert.AreEqual(1.5d, fixture.Scene.CursorX, 1e-6);
+        Assert.AreEqual(2.5d, fixture.Scene.CursorY, 1e-6);
+        Assert.AreEqual(3.5d, fixture.Scene.CursorZ, 1e-6);
+        Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-selected.done"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Cursor_to_selected_requires_a_selection()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Clear();
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+
+        Assert.IsFalse(fixture.Scene.SnapCursorToSelection());
+        Assert.AreEqual(5d, fixture.Scene.CursorX);
+        Assert.AreEqual(6d, fixture.Scene.CursorY);
+        Assert.AreEqual(7d, fixture.Scene.CursorZ);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-selected.requires-selection"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Cursor_to_selected_command_is_gated_by_selection()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Select(
+            new UiId("entity.player"));
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToSelected).Success);
+
+        fixture.Workspace.Selection.Clear();
+        Assert.IsFalse(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToSelected).Success);
+    }
+
+    [TestMethod]
+    public void Cursor_to_world_origin_command_resets_the_authored_cursor()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToWorldOrigin).Success);
+
+        Assert.AreEqual(0d, fixture.Scene.CursorX);
+        Assert.AreEqual(0d, fixture.Scene.CursorY);
+        Assert.AreEqual(0d, fixture.Scene.CursorZ);
+        Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+    }
+
+    [TestMethod]
     public void Asset_drop_honors_the_active_snap_mode()
     {
         using var fixture = new Fixture();

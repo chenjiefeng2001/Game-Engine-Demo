@@ -456,6 +456,12 @@ public static class TextCatalogFactory
         yield return New("viewport.cursor.no-hit", "3D cursor needs a surface hit");
         yield return New("viewport.cursor.set",
             "3D cursor set to X {0:0.###}  Y {1:0.###}  Z {2:0.###}");
+        yield return New("viewport.cursor.to-selected", "Cursor to Selected");
+        yield return New("viewport.cursor.to-selected.requires-selection",
+            "Select an entity to move the 3D cursor to it");
+        yield return New("viewport.cursor.to-selected.done",
+            "3D cursor moved to the selection center");
+        yield return New("viewport.cursor.to-origin", "Cursor to World Origin");
         yield return New("viewport.cycle.pending", "Cycling selection...");
         yield return New("viewport.cycle.result", "Cycled selection ({0} candidates)");
         yield return New("viewport.local-view.toggle", "Local view (isolate selection)");

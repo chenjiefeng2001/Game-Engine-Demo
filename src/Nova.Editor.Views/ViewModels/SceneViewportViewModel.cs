@@ -663,6 +663,42 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Moves the authored 3D cursor to the selection's world AABB center. This
+    /// is the inverse of "Selection to 3D Cursor": authoring state, not a scene
+    /// edit, so it never enters the undo stack. Without a selection the cursor
+    /// stays put and the status bar reports why.
+    /// </summary>
+    public bool SnapCursorToSelection()
+    {
+        var nodes = _workspace.Selection.SelectedIds
+            .Select(_workspace.Document.Find)
+            .Where(node => node is not null &&
+                !ReferenceEquals(node, _workspace.Document.Root))
+            .Select(node => node!)
+            .ToArray();
+        if (nodes.Length == 0)
+        {
+            SetDelta(NovaStrings.Get(
+                "viewport.cursor.to-selected.requires-selection"));
+            return false;
+        }
+
+        var center = TryComputeSelectionBounds(nodes, out var min, out var max)
+            ? SelectionBounds.Center(min, max)
+            : TransformGizmoMath.Pivot(nodes);
+        _cursorX = center.X;
+        _cursorY = center.Y;
+        _cursorZ = center.Z;
+        Raise(nameof(CursorX));
+        Raise(nameof(CursorY));
+        Raise(nameof(CursorZ));
+        Raise(nameof(CursorPosition));
+        PushGizmoState();
+        SetDelta(NovaStrings.Get("viewport.cursor.to-selected.done"));
+        return true;
+    }
+
+    /// <summary>
     /// Transient Local View: only the selected subtrees render. Implemented as
     /// a projection-only visibility override, so the document, undo history and
     /// saved scene are untouched. Exiting restores every entity.
