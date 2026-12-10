@@ -71,6 +71,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private SceneViewportSnapMode _snapMode = SceneViewportSnapMode.Absolute;
     private float _rotationSnapDegrees = 15f;
     private float _scaleSnapStep = 0.1f;
+    private bool _proportionalEditing;
+    private float _proportionalRadius = 1f;
+    private SceneViewportFalloff _proportionalFalloff =
+        SceneViewportFalloff.Smooth;
     private bool _gridVisible = true;
     private float _gridCellSize = 1f;
     private float _gridOpacity = 0.5f;
@@ -1144,6 +1148,89 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     public string SnapLabel => NovaStrings.Format("viewport.snap.step", SnapStep);
+
+    /// <summary>
+    /// Object-mode proportional editing. Session state, like the hierarchy tag
+    /// filter: the toggle is not part of the saved layout, but the radius and
+    /// curve apply to the next Move drag immediately.
+    /// </summary>
+    public bool ProportionalEditing
+    {
+        get => _proportionalEditing;
+        set
+        {
+            if (!Set(ref _proportionalEditing, value))
+                return;
+            Raise(nameof(ProportionalLabel));
+        }
+    }
+
+    public float ProportionalRadius
+    {
+        get => _proportionalRadius;
+        set
+        {
+            if (!float.IsFinite(value))
+                return;
+            var clamped = Math.Clamp(value,
+                ProportionalEditingPolicy.MinimumRadius,
+                ProportionalEditingPolicy.MaximumRadius);
+            if (!Set(ref _proportionalRadius, clamped))
+                return;
+            Raise(nameof(ProportionalLabel));
+        }
+    }
+
+    public SceneViewportFalloff ProportionalFalloff
+    {
+        get => _proportionalFalloff;
+        set
+        {
+            if (!Set(ref _proportionalFalloff, value))
+                return;
+            Raise(nameof(ProportionalFalloffLabel));
+        }
+    }
+
+    public IReadOnlyList<SceneViewportFalloff> ProportionalFalloffs { get; } =
+    [
+        SceneViewportFalloff.Constant,
+        SceneViewportFalloff.Linear,
+        SceneViewportFalloff.Smooth,
+        SceneViewportFalloff.Sharp,
+        SceneViewportFalloff.Sphere,
+        SceneViewportFalloff.Root,
+    ];
+
+    public string ProportionalLabel =>
+        NovaStrings.Format("viewport.proportional.label", ProportionalRadius);
+
+    public string ProportionalFalloffLabel =>
+        ProportionalFalloffDisplayName(ProportionalFalloff);
+
+    /// <summary>
+    /// Localized display name for a falloff curve. Shared by the curve dropdown
+    /// and the tool option label so neither exposes raw enum identifiers.
+    /// </summary>
+    public static string ProportionalFalloffDisplayName(
+        SceneViewportFalloff falloff)
+        => falloff switch
+        {
+            SceneViewportFalloff.Constant =>
+                NovaStrings.Get("viewport.falloff.constant"),
+            SceneViewportFalloff.Linear =>
+                NovaStrings.Get("viewport.falloff.linear"),
+            SceneViewportFalloff.Sharp =>
+                NovaStrings.Get("viewport.falloff.sharp"),
+            SceneViewportFalloff.Sphere =>
+                NovaStrings.Get("viewport.falloff.sphere"),
+            SceneViewportFalloff.Root =>
+                NovaStrings.Get("viewport.falloff.root"),
+            _ => NovaStrings.Get("viewport.falloff.smooth"),
+        };
+
+    public void ToggleProportionalEditing()
+        => ProportionalEditing = !ProportionalEditing;
 
     public string MoveToolTip => ToolTipFor("viewport.tool.move.tip");
 

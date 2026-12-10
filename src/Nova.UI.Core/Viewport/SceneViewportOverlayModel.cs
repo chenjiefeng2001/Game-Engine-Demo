@@ -101,6 +101,31 @@ public enum SceneViewportSnapMode
     Face,
 }
 
+/// <summary>
+/// Falloff curve used by proportional editing: the weight a neighbor keeps is
+/// a function of its distance from the transform pivot.
+/// </summary>
+public enum SceneViewportFalloff
+{
+    /// <summary>Every neighbor keeps full weight until the radius boundary.</summary>
+    Constant,
+
+    /// <summary>Weight falls off linearly.</summary>
+    Linear,
+
+    /// <summary>Smooth step (3t^2 - 2t^3) falloff; Blender's default curve.</summary>
+    Smooth,
+
+    /// <summary>Quadratic falloff, tighter than linear near the pivot.</summary>
+    Sharp,
+
+    /// <summary>Spherical cross-section: sqrt(1 - t^2).</summary>
+    Sphere,
+
+    /// <summary>Square-root falloff: sqrt(1 - t).</summary>
+    Root,
+}
+
 /// <summary>Secondary actions that can move into the overflow menu.</summary>
 public enum SceneViewportOverlayAction
 {

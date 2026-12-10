@@ -501,6 +501,16 @@ public static class TextCatalogFactory
         yield return New("viewport.snap.mode.face", "Face center");
         yield return New("viewport.snap.step", "Snap {0}");
         yield return New("viewport.snap.tip", "Snap settings");
+        yield return New("viewport.proportional.enable", "Proportional editing (O)");
+        yield return New("viewport.proportional.radius", "Falloff radius");
+        yield return New("viewport.proportional.falloff", "Falloff curve");
+        yield return New("viewport.proportional.label", "Prop {0:0.##}");
+        yield return New("viewport.falloff.constant", "Constant");
+        yield return New("viewport.falloff.linear", "Linear");
+        yield return New("viewport.falloff.smooth", "Smooth");
+        yield return New("viewport.falloff.sharp", "Sharp");
+        yield return New("viewport.falloff.sphere", "Sphere");
+        yield return New("viewport.falloff.root", "Root");
         yield return New("viewport.view.options", "View");
         yield return New("viewport.view.options.tip", "View options");
         yield return New("viewport.view.modes", "Render modes (unavailable)");
