@@ -473,6 +473,9 @@ public sealed class LayoutSerializerTests
                 ActiveViewportSlot = 1,
                 QuadSplitX = 0.5f,
                 QuadSplitY = 0.5f,
+                CursorX = 0f,
+                CursorY = 0f,
+                CursorZ = 0f,
             },
         });
 
@@ -507,6 +510,61 @@ public sealed class LayoutSerializerTests
             1e-4f);
         Assert.AreEqual(0.5f, parsed.Layout.Viewport.ScaleSnapStep!.Value,
             1e-4f);
+    }
+
+    [TestMethod]
+    public void Cursor_round_trips_and_omits_the_origin()
+    {
+        var layout = WorkspaceLayout.Default with
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                CursorX = 1.5f,
+                CursorY = -2.25f,
+                CursorZ = 3.75f,
+            },
+        };
+
+        var json = WorkspaceLayoutSerializer.Serialize(layout);
+        var parsed = WorkspaceLayoutSerializer.Deserialize(json);
+
+        Assert.IsFalse(parsed.UsedFallback);
+        Assert.IsNotNull(parsed.Layout.Viewport);
+        Assert.AreEqual(1.5f, parsed.Layout.Viewport!.CursorX!.Value, 1e-4f);
+        Assert.AreEqual(-2.25f, parsed.Layout.Viewport.CursorY!.Value, 1e-4f);
+        Assert.AreEqual(3.75f, parsed.Layout.Viewport.CursorZ!.Value, 1e-4f);
+
+        var origin = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                CursorX = 0f,
+                CursorY = 0f,
+                CursorZ = 0f,
+            },
+        });
+        Assert.IsNull(origin.Viewport,
+            "an origin cursor must not create a redundant viewport block");
+    }
+
+    [TestMethod]
+    public void Cursor_coordinates_normalize_finite_and_in_range()
+    {
+        var normalized = LayoutValidator.Normalize(new WorkspaceLayout
+        {
+            Viewport = new ViewportWorkspaceState
+            {
+                CursorX = float.NaN,
+                CursorY = 2_000_000f,
+                CursorZ = -3f,
+            },
+        });
+
+        Assert.IsNotNull(normalized.Viewport);
+        Assert.IsNull(normalized.Viewport!.CursorX,
+            "non-finite coordinates fall back to the omitted origin");
+        Assert.AreEqual(1_000_000f, normalized.Viewport.CursorY!.Value, 1e-4f);
+        Assert.AreEqual(-3f, normalized.Viewport.CursorZ!.Value, 1e-4f);
     }
 
     [TestMethod]

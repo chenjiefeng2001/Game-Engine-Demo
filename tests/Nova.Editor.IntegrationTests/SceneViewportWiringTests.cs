@@ -862,6 +862,39 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Cursor_round_trips_through_the_workspace_viewport_state()
+    {
+        using var fixture = new Fixture();
+        var state = new ViewportWorkspaceState
+        {
+            CursorX = 1.5f,
+            CursorY = 2.5f,
+            CursorZ = 3.5f,
+        };
+
+        fixture.Scene.ApplyWorkspaceViewportState(state);
+        Assert.AreEqual(1.5d, fixture.Scene.CursorX, 1e-6);
+        Assert.AreEqual(2.5d, fixture.Scene.CursorY, 1e-6);
+        Assert.AreEqual(3.5d, fixture.Scene.CursorZ, 1e-6);
+
+        fixture.Scene.CursorX = 4.5d;
+        fixture.Scene.CursorY = 5.5d;
+        fixture.Scene.CursorZ = 6.5d;
+        fixture.Scene.PersistViewportState();
+
+        var persisted = fixture.Workspace.Layout.Viewport;
+        Assert.IsNotNull(persisted);
+        Assert.AreEqual(4.5f, persisted!.CursorX!.Value, 1e-4f);
+        Assert.AreEqual(5.5f, persisted.CursorY!.Value, 1e-4f);
+        Assert.AreEqual(6.5f, persisted.CursorZ!.Value, 1e-4f);
+
+        var captured = fixture.Scene.CaptureWorkspaceViewportState();
+        Assert.AreEqual(4.5f, captured!.CursorX!.Value, 1e-4f);
+        Assert.AreEqual(5.5f, captured.CursorY!.Value, 1e-4f);
+        Assert.AreEqual(6.5f, captured.CursorZ!.Value, 1e-4f);
+    }
+
+    [TestMethod]
     public void Cursor_to_selected_moves_the_cursor_to_the_selection_center()
     {
         using var fixture = new Fixture();

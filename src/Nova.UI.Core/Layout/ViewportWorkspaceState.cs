@@ -7,8 +7,9 @@ namespace Nova.UI.Core.Layout;
 /// Persisted viewport authoring state (layout schema v7, ruler list schema v8):
 /// named camera bookmarks, completed ruler segments, the orbit-style
 /// preference, the display preferences (grid, overlays, render mode,
-/// navigation hints) and the quad presentation layout survive a restart. Tool
-/// mode, selection and live game-view state stay session-only on purpose. Kept
+/// navigation hints), the authoring 3D cursor and the quad presentation layout
+/// survive a restart. Tool mode, selection and live game-view state stay
+/// session-only on purpose. Kept
 /// in UI.Core so the layout serializer never depends on the Views assembly.
 /// </summary>
 public sealed record ViewportWorkspaceState
@@ -104,6 +105,18 @@ public sealed record ViewportWorkspaceState
     /// explicit opt-out.
     /// </summary>
     public bool? ShowNavigationHints { get; init; }
+
+    /// <summary>
+    /// 3D cursor X. Null keeps the origin (0). The cursor is authoring state, so
+    /// it survives a restart together with the other viewport preferences.
+    /// </summary>
+    public float? CursorX { get; init; }
+
+    /// <summary>3D cursor Y. Null keeps the origin (0).</summary>
+    public float? CursorY { get; init; }
+
+    /// <summary>3D cursor Z. Null keeps the origin (0).</summary>
+    public float? CursorZ { get; init; }
 
     /// <summary>Snap toggle. Null keeps the default (disabled).</summary>
     public bool? SnapEnabled { get; init; }
