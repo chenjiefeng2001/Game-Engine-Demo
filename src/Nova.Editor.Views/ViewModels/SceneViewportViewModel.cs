@@ -3,11 +3,13 @@ using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
+using Nova.Editor.Views.Viewport;
 using Nova.UI;
 using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
+using Avalonia.Input;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -30,6 +32,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private readonly EventHandler _onDocumentTopologyChanged;
     private AssetMeshBoundsProvider? _meshBoundsProvider;
     private AssetCatalog? _meshBoundsCatalog;
+    private readonly ViewportToolRegistry _toolRegistry =
+        ViewportToolRegistry.CreateDefault();
     private SceneViewportTool _tool = SceneViewportTool.Select;
     private SceneViewportSpace _space = SceneViewportSpace.World;
     private SceneViewportPivotMode _pivotMode = SceneViewportPivotMode.Median;
@@ -207,6 +211,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _runtimePump.Stop();
         SyncSourceState();
         RefreshTagFilterOptions();
+        _toolRegistry.Changed += OnToolRegistryChanged;
         ApplyWorkspaceViewportState(_workspace.Layout.Viewport);
     }
 
@@ -401,6 +406,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _workspace.Selection.Changed -= _onSelectionChanged;
         _workspace.Document.Changed -= _onDocumentChanged;
         _workspace.Document.TopologyChanged -= _onDocumentTopologyChanged;
+        _toolRegistry.Changed -= OnToolRegistryChanged;
     }
 
     private void PumpRuntime()
@@ -442,6 +448,68 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         SceneViewportTool.Scale => "viewport.tool.scale",
         _ => "viewport.tool.select",
     });
+
+    /// <summary>
+    /// Single source of truth for viewport tools. The four transform tools are
+    /// registered up front; extensions can add non-transform tools with
+    /// <see cref="RegisterTool"/>. The toolbar and shortcuts read this registry
+    /// instead of a hard-coded enum switch.
+    /// </summary>
+    public ViewportToolRegistry ToolRegistry => _toolRegistry;
+
+    public IReadOnlyList<ViewportToolDescriptor> Tools => _toolRegistry.Tools;
+
+    /// <summary>Registered non-transform tools, in registration order.</summary>
+    public ObservableCollection<ViewportToolDescriptor> ExtensionTools { get; } = [];
+
+    public bool HasExtensionTools => ExtensionTools.Count > 0;
+
+    public bool RegisterTool(ViewportToolDescriptor tool)
+        => _toolRegistry.Register(tool);
+
+    public bool UnregisterTool(string id) => _toolRegistry.Unregister(id);
+
+    /// <summary>Activates a registered tool by id; unknown ids are ignored.</summary>
+    public bool ActivateTool(string id)
+    {
+        var tool = _toolRegistry.Find(id);
+        if (tool is null)
+            return false;
+        ActivateTool(tool);
+        return true;
+    }
+
+    /// <summary>Dispatches a keyboard shortcut to a registered tool.</summary>
+    public bool TryActivateToolByShortcut(Key key, KeyModifiers modifiers)
+    {
+        var tool = _toolRegistry.FindByShortcut(key, modifiers);
+        if (tool is null)
+            return false;
+        ActivateTool(tool);
+        return true;
+    }
+
+    private void ActivateTool(ViewportToolDescriptor tool)
+    {
+        if (tool.Transform is { } transform)
+        {
+            SetTool(transform);
+            return;
+        }
+
+        tool.Activate?.Invoke(this);
+    }
+
+    private void OnToolRegistryChanged(object? sender, EventArgs e)
+    {
+        ExtensionTools.Clear();
+        foreach (var tool in _toolRegistry.Tools)
+        {
+            if (!tool.IsBuiltIn)
+                ExtensionTools.Add(tool);
+        }
+        Raise(nameof(HasExtensionTools));
+    }
 
     public SceneViewportSpace Space
     {
