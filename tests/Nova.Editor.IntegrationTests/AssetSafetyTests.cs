@@ -255,6 +255,17 @@ public sealed class AssetSafetyTests
     }
 
     [TestMethod]
+    public void Viewport_drop_cursor_accepts_entity_kinds_but_rejects_material()
+    {
+        var workspace = EditorWorkspace.CreateSample(
+            Path.Combine(_root, "layout.json"));
+
+        Assert.IsTrue(workspace.CanCreateEntityFromAsset("sprites/hero.png"));
+        Assert.IsTrue(workspace.CanCreateEntityFromAsset("meshes/box.glb"));
+        Assert.IsFalse(workspace.CanCreateEntityFromAsset("materials/hero.mat"));
+    }
+
+    [TestMethod]
     public void New_entity_from_asset_still_rejects_material_drops()
     {
         var workspace = EditorWorkspace.CreateSample(

@@ -920,6 +920,34 @@ public static class TransformGizmoMath
     private static float Safe(float value)
         => MathF.Abs(value) < 1e-6f ? 1e-6f : value;
 
+    /// <summary>
+    /// Euler XYZ degrees that rotate the local +Y axis onto <paramref name="up"/>.
+    /// Used when an entity is placed on a surface so its up axis follows the
+    /// hit normal; a degenerate/zero normal returns identity.
+    /// </summary>
+    public static Vector3 AlignmentEuler(Vector3 up)
+    {
+        if (up.LengthSquared() < 1e-12f)
+            return Vector3.Zero;
+        var normal = Vector3.Normalize(up);
+        var dot = Math.Clamp(normal.Y, -1f, 1f);
+        var axis = Vector3.Cross(Vector3.UnitY, normal);
+        var sin = axis.Length();
+        Quaternion rotation;
+        if (sin < 1e-6f)
+        {
+            rotation = dot >= 0f
+                ? Quaternion.Identity
+                : Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI);
+        }
+        else
+        {
+            rotation = Quaternion.CreateFromAxisAngle(
+                axis / sin, MathF.Atan2(sin, dot));
+        }
+        return EulerFromQuaternion(rotation);
+    }
+
     private static Quaternion QuaternionFromEuler(float x, float y, float z)
     {
         const float halfToRadians = MathF.PI / 360f;
