@@ -2746,6 +2746,100 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return CompletePlacement(result, placement.UsedSurface);
     }
 
+    /// <summary>
+    /// True when dropping <paramref name="relativePath"/> at a viewport point
+    /// is a valid action. A Material override binds to the Mesh entity under
+    /// the pointer (it never creates a standalone entity); every other asset
+    /// keeps the create-at-surface rule.
+    /// </summary>
+    public bool CanDropAssetAt(string relativePath, double x, double y,
+        double renderScale)
+    {
+        if (!_workspace.CanEditScene)
+            return false;
+        if (!IsMaterialAsset(relativePath))
+            return _workspace.CanPlaceAsset(relativePath);
+
+        return TryResolveDropTarget(x, y, renderScale, out var nodeId)
+            && _workspace.Document.Find(nodeId) is { } node
+            && node.HasComponent(SceneComponentTypes.Mesh);
+    }
+
+    /// <summary>
+    /// Drops an asset into the viewport. A Material replaces the Mesh entity's
+    /// override under the pointer in one undo entry (the same routing as the
+    /// Hierarchy drop); every other asset creates a new root entity at the
+    /// surface hit.
+    /// </summary>
+    public bool DropAssetAt(string relativePath, double x, double y,
+        double renderScale)
+    {
+        if (!IsMaterialAsset(relativePath))
+        {
+            return CanDropAssetAt(relativePath, x, y, renderScale)
+                && PlaceAssetAt(relativePath, x, y, renderScale);
+        }
+
+        if (!_workspace.CanEditScene)
+            return false;
+
+        if (!TryResolveDropTarget(x, y, renderScale, out var nodeId)
+            || _workspace.Document.Find(nodeId) is not { } node
+            || !node.HasComponent(SceneComponentTypes.Mesh))
+        {
+            SetDelta(NovaStrings.Get("viewport.drop.material-needs-mesh"));
+            return false;
+        }
+
+        var result = _workspace.AssignMaterialAsset(nodeId, relativePath);
+        if (!result.Success)
+        {
+            SetDelta(result.Message ?? string.Empty);
+            return false;
+        }
+
+        SetDelta(NovaStrings.Format(
+            "viewport.drop.material-assigned",
+            Path.GetFileName(relativePath), node.Name));
+        return true;
+    }
+
+    /// <summary>
+    /// True when the asset kind is an assign-only Material override. The
+    /// viewport uses this to skip the placement ring: the drop replaces a Mesh
+    /// entity's material instead of creating an entity at a surface point.
+    /// </summary>
+    public static bool IsMaterialAsset(string relativePath)
+        => AssetCatalog.Classify(relativePath) == AssetKind.Material;
+
+    /// <summary>
+    /// Resolves the managed node under a viewport point through the native
+    /// pick detail and the projection identity map. No pick, no projection or
+    /// an unmapped native id all fail instead of guessing a target.
+    /// </summary>
+    private bool TryResolveDropTarget(double x, double y, double renderScale,
+        out UiId nodeId)
+    {
+        nodeId = default;
+        if (_workspace.ViewportFrameSource is not { } source
+            || !source.Capabilities.SupportsPick)
+        {
+            return false;
+        }
+
+        var pixelX = (float)(x * renderScale);
+        var pixelY = (float)(y * renderScale);
+        if (!source.TryGetViewportPickDetail(pixelX, pixelY, out var detail)
+            || !detail.Valid)
+        {
+            return false;
+        }
+
+        return _workspace.SceneProjection is { } projection
+            && projection.TryGetManagedId(detail.NativeEntityId, out nodeId)
+            && !nodeId.IsEmpty;
+    }
+
     private readonly record struct Placement(
         Vector3 Position, Vector3 Rotation, bool UsedSurface);
 
