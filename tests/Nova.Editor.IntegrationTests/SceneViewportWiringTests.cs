@@ -1046,6 +1046,44 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Cursor_to_grid_rounds_each_axis_to_the_grid_cell()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.GridCellSize = 0.5d;
+        fixture.Scene.CursorX = 1.2d;
+        fixture.Scene.CursorY = -2.7d;
+        fixture.Scene.CursorZ = 0.4d;
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Scene.SnapCursorToGrid());
+
+        Assert.AreEqual(1d, fixture.Scene.CursorX, 1e-6);
+        Assert.AreEqual(-2.5d, fixture.Scene.CursorY, 1e-6);
+        Assert.AreEqual(0.5d, fixture.Scene.CursorZ, 1e-6);
+        Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-grid.done"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Cursor_to_grid_command_snaps_the_authored_cursor()
+    {
+        using var fixture = new Fixture();
+        fixture.Scene.GridCellSize = 1d;
+        fixture.Scene.CursorX = 1.9d;
+        fixture.Scene.CursorY = -0.6d;
+        fixture.Scene.CursorZ = 2.2d;
+
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToGrid).Success);
+
+        Assert.AreEqual(2d, fixture.Scene.CursorX, 1e-6);
+        Assert.AreEqual(-1d, fixture.Scene.CursorY, 1e-6);
+        Assert.AreEqual(2d, fixture.Scene.CursorZ, 1e-6);
+    }
+
+    [TestMethod]
     public void Cursor_to_world_origin_command_resets_the_authored_cursor()
     {
         using var fixture = new Fixture();

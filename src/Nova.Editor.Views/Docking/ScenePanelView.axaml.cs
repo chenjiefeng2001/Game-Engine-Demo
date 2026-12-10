@@ -3241,6 +3241,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 () => shell.Scene.SnapCursorToActive(),
                 shell.Workspace.SelectedSubtreeRootCount >= 1));
             menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-grid"),
+                NovaIconKind.Grid,
+                () => shell.Scene.SnapCursorToGrid()));
+            menu.Items.Add(ContextItem(
                 NovaStrings.Get("viewport.cursor.to-origin"),
                 NovaIconKind.World,
                 () => shell.Scene.ResetCursor()));
@@ -3315,6 +3319,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 () => shell.Scene.SetCursorAt(
                     point.X, point.Y, ViewportGrid.RenderScaling),
                 shell.Scene.Capabilities.SupportsPick));
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-grid"),
+                NovaIconKind.Grid,
+                () => shell.Scene.SnapCursorToGrid()));
             menu.Items.Add(ContextItem(
                 NovaStrings.Get("viewport.cursor.to-origin"),
                 NovaIconKind.World,
