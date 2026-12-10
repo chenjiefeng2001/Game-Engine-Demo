@@ -166,6 +166,28 @@ public sealed class ViewportSelectionOperationsTests
         Assert.AreEqual(0.35f, source.LastSplitX);
     }
 
+    [TestMethod]
+    public void Add_entity_places_the_node_at_a_requested_world_point()
+    {
+        var workspace = CreateWorkspace();
+        var root = workspace.Document.Root;
+        var before = root.Children.Count;
+
+        var result = workspace.AddEntity(
+            position: new System.Numerics.Vector3(1.5f, -2f, 3.25f),
+            parentId: root.Id);
+
+        Assert.IsTrue(result.Success);
+        Assert.AreEqual(before + 1, root.Children.Count);
+        var node = workspace.Document.Find(workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual(1.5d, Convert.ToDouble(node.GetProperty("position.x")));
+        Assert.AreEqual(-2d, Convert.ToDouble(node.GetProperty("position.y")));
+        Assert.AreEqual(3.25d, Convert.ToDouble(node.GetProperty("position.z")));
+
+        workspace.History.Undo();
+        Assert.AreEqual(before, root.Children.Count);
+    }
+
     private sealed class EngineProfileSource : IViewportFrameSource
     {
         public bool IsAvailable => true;

@@ -2843,9 +2843,12 @@ public sealed class EditorWorkspace
 
     /// <summary>
     /// Adds an entity through the undo stack. An optional sprite path seeds the
-    /// asset reference so an asset drop is one real scene transaction.
+    /// asset reference so an asset drop is one real scene transaction. A
+    /// position seeds the managed transform (placement), and an explicit parent
+    /// overrides the current selection for root-level creation.
     /// </summary>
-    public CommandResult AddEntity(string? spriteAsset = null)
+    public CommandResult AddEntity(string? spriteAsset = null,
+        Vector3? position = null, UiId? parentId = null)
     {
         if (!IsOpen)
             return Fail("Add entity rejected: no project is open.");
@@ -2859,8 +2862,18 @@ public sealed class EditorWorkspace
             return Fail(pathError ?? NovaStrings.Get("sprite.asset.invalid"));
         }
 
-        var selected = Selection.SelectedId is { } id ? Document.Find(id) : null;
-        var parent = selected ?? Document.Root;
+        SceneNode parent;
+        if (parentId is { } explicitParentId)
+        {
+            if (Document.Find(explicitParentId) is not { } explicitParent)
+                return Fail($"add entity: parent '{explicitParentId}' no longer exists");
+            parent = explicitParent;
+        }
+        else
+        {
+            var selected = Selection.SelectedId is { } id ? Document.Find(id) : null;
+            parent = selected ?? Document.Root;
+        }
 
         var name = $"Entity {_newNodeCounter++:D2}";
         var node = SceneNodeSchema.CreateNode(
@@ -2869,6 +2882,14 @@ public sealed class EditorWorkspace
             "Entity");
         if (!string.IsNullOrWhiteSpace(normalizedSpriteAsset))
             node.SetProperty("sprite.asset", normalizedSpriteAsset);
+        if (position is { } placement)
+        {
+            // v1.x scene projection carries a position-only transform, so the
+            // picked surface point can seed the entity without a second edit.
+            node.SetProperty("position.x", (double)placement.X);
+            node.SetProperty("position.y", (double)placement.Y);
+            node.SetProperty("position.z", (double)placement.Z);
+        }
 
         IUndoableCommand command = new AddNodeCommand(Document, parent, node);
         if (spriteAsset is not null)

@@ -2410,6 +2410,46 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return nodes.Length > 0 && TryFocusNodes(source, nodes, includeDescendants: false);
     }
 
+    /// <summary>
+    /// Creates a root entity at the surface under a viewport point. Backends
+    /// without a CPU ray hit fall back to the authored 3D cursor so the action
+    /// never invents a depth or silently fails.
+    /// </summary>
+    public bool PlaceEntityAt(double x, double y, double renderScale)
+    {
+        if (!_workspace.CanEditScene)
+            return false;
+
+        var position = CursorPosition;
+        var usedSurface = false;
+        if (_workspace.ViewportFrameSource is { } source &&
+            source.TryGetViewportPickDetail(
+                (float)(x * renderScale), (float)(y * renderScale),
+                out var detail) && detail.Valid)
+        {
+            position = new Vector3(detail.HitX, detail.HitY, detail.HitZ);
+            usedSurface = true;
+        }
+
+        var result = _workspace.AddEntity(
+            position: position, parentId: _workspace.Document.Root.Id);
+        if (!result.Success)
+        {
+            SetDelta(result.Message ?? string.Empty);
+            return false;
+        }
+
+        // A live host that can ray-cast but hit no surface (sky/background)
+        // places at the 3D cursor; say so instead of implying geometry landed
+        // under the click.
+        if (!usedSurface &&
+            _workspace.ViewportFrameSource?.Capabilities.SupportsPick == true)
+        {
+            SetDelta(NovaStrings.Get("viewport.place.cursor-fallback"));
+        }
+        return true;
+    }
+
     private bool TryFocusNodes(
         IViewportFrameSource source,
         IReadOnlyList<SceneNode> roots,
