@@ -708,6 +708,23 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Snaps the authored cursor to the viewport grid's base cell, the Blender
+    /// "Cursor to Grid" pairing. Uses the visible grid size rather than the
+    /// transform snap step so the result matches the lines on screen. Authoring
+    /// state, no undo entry.
+    /// </summary>
+    public bool SnapCursorToGrid()
+    {
+        var step = GridCellSize;
+        SetCursorPosition(new Vector3(
+            MathF.Round((float)_cursorX / (float)step) * (float)step,
+            MathF.Round((float)_cursorY / (float)step) * (float)step,
+            MathF.Round((float)_cursorZ / (float)step) * (float)step));
+        SetDelta(NovaStrings.Get("viewport.cursor.to-grid.done"));
+        return true;
+    }
+
     private SceneNode[] SelectedSceneNodes() => _workspace.Selection.SelectedIds
         .Select(_workspace.Document.Find)
         .Where(node => node is not null &&

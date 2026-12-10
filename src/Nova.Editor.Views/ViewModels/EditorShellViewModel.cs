@@ -1173,6 +1173,15 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => Scene.SnapCursorToActive(),
             null, null, viewportCategory));
 
+        // Blender's "Cursor to Grid": snap the authored cursor to the visible
+        // grid base cell without touching the scene or history.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCursorToGrid,
+            NovaStrings.Get("viewport.cursor.to-grid"),
+            () => true,
+            () => Scene.SnapCursorToGrid(),
+            null, null, viewportCategory));
+
         // Completes the cursor workflow with the Blender snap-pie entry. The
         // cursor is authoring state, so resetting it has no undo entry.
         router.Register(new CommandDescriptor(
