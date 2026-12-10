@@ -503,6 +503,15 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         ViewportSelectSimilarCommand = new RelayCommand(
             () => ExecuteCommand(NovaCommandIds.ViewportSelectSimilar),
             () => workspace.Router.CanExecute(NovaCommandIds.ViewportSelectSimilar));
+        ViewportSelectAllCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportSelectAll),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportSelectAll));
+        ViewportInvertSelectionCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportInvertSelection),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportInvertSelection));
+        ViewportSelectNoneCommand = new RelayCommand(
+            () => ExecuteCommand(NovaCommandIds.ViewportSelectNone),
+            () => workspace.Router.CanExecute(NovaCommandIds.ViewportSelectNone));
         ViewportToggleCameraViewCommand = new RelayCommand(
             () => ExecuteCommand(NovaCommandIds.ViewportToggleCameraView),
             () => workspace.Router.CanExecute(NovaCommandIds.ViewportToggleCameraView));
@@ -1023,6 +1032,28 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => _workspace.Selection.SelectedId is not null,
             () => _workspace.SelectSimilar(),
             null, null, viewportCategory));
+
+        // Selection set operations were only reachable from the viewport key
+        // handler; registering them exposes the palette/automation surfaces and
+        // keeps Select All / Invert / Deselect on one descriptor.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportSelectAll,
+            NovaStrings.Get("viewport.command.select-all"),
+            () => true,
+            () => Hierarchy.SelectAll(),
+            "A", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportInvertSelection,
+            NovaStrings.Get("viewport.command.invert-selection"),
+            () => true,
+            () => Hierarchy.InvertSelection(),
+            "Ctrl+I", null, viewportCategory));
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportSelectNone,
+            NovaStrings.Get("viewport.command.select-none"),
+            () => _workspace.Selection.SelectedId is not null,
+            () => _workspace.Selection.Clear(),
+            "Alt+A", null, viewportCategory));
         // Ctrl+NumPad0 matches the existing viewport key handler. The scene
         // camera is selected for entry; CameraViewActive keeps exit available.
         router.Register(new CommandDescriptor(
@@ -1800,6 +1831,9 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
     public RelayCommand ViewportToggleMeasureCommand { get; }
     public RelayCommand ViewportIsolateSelectionCommand { get; }
     public RelayCommand ViewportSelectSimilarCommand { get; }
+    public RelayCommand ViewportSelectAllCommand { get; }
+    public RelayCommand ViewportInvertSelectionCommand { get; }
+    public RelayCommand ViewportSelectNoneCommand { get; }
     public RelayCommand ViewportToggleCameraViewCommand { get; }
 
     /// <summary>
@@ -1850,6 +1884,12 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         => _workspace.Router.CanExecute(NovaCommandIds.ViewportIsolateSelection);
     public bool CanViewportSelectSimilar
         => _workspace.Router.CanExecute(NovaCommandIds.ViewportSelectSimilar);
+    public bool CanViewportSelectAll
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportSelectAll);
+    public bool CanViewportInvertSelection
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportInvertSelection);
+    public bool CanViewportSelectNone
+        => _workspace.Router.CanExecute(NovaCommandIds.ViewportSelectNone);
     public bool CanViewportToggleCameraView
         => _workspace.Router.CanExecute(NovaCommandIds.ViewportToggleCameraView);
     /// <summary>Mirrors <see cref="SceneViewportViewModel.QuadView"/> for the
@@ -3168,6 +3208,9 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Raise(nameof(CanViewportToggleMeasure));
         Raise(nameof(CanViewportIsolateSelection));
         Raise(nameof(CanViewportSelectSimilar));
+        Raise(nameof(CanViewportSelectAll));
+        Raise(nameof(CanViewportInvertSelection));
+        Raise(nameof(CanViewportSelectNone));
         Raise(nameof(CanViewportToggleCameraView));
         CommandPalette.RefreshPreservingSelection();
         AddNodeCommand.RaiseCanExecuteChanged();
@@ -3197,6 +3240,9 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         ViewportToggleMeasureCommand.RaiseCanExecuteChanged();
         ViewportIsolateSelectionCommand.RaiseCanExecuteChanged();
         ViewportSelectSimilarCommand.RaiseCanExecuteChanged();
+        ViewportSelectAllCommand.RaiseCanExecuteChanged();
+        ViewportInvertSelectionCommand.RaiseCanExecuteChanged();
+        ViewportSelectNoneCommand.RaiseCanExecuteChanged();
         ViewportToggleCameraViewCommand.RaiseCanExecuteChanged();
         Raise(nameof(CanShowGameView));
         Raise(nameof(ShowGameView));

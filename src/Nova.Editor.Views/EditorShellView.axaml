@@ -117,6 +117,15 @@
           <MenuItem Header="{loc:Text viewport.command.select-similar}"
                     Command="{Binding ViewportSelectSimilarCommand}"
                     IsEnabled="{Binding CanViewportSelectSimilar}" />
+          <MenuItem Header="{loc:Text viewport.command.select-all}"
+                    Command="{Binding ViewportSelectAllCommand}"
+                    IsEnabled="{Binding CanViewportSelectAll}" />
+          <MenuItem Header="{loc:Text viewport.command.invert-selection}"
+                    Command="{Binding ViewportInvertSelectionCommand}"
+                    IsEnabled="{Binding CanViewportInvertSelection}" />
+          <MenuItem Header="{loc:Text viewport.command.select-none}"
+                    Command="{Binding ViewportSelectNoneCommand}"
+                    IsEnabled="{Binding CanViewportSelectNone}" />
           <MenuItem Header="{loc:Text viewport.command.camera-view}"
                     Command="{Binding ViewportToggleCameraViewCommand}"
                     IsEnabled="{Binding CanViewportToggleCameraView}" />
