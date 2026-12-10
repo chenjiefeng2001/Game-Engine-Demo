@@ -1386,10 +1386,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     {
         if (_source is null)
             return false;
-        var multiPane = _viewModel is { IsMultiPane: true, SupportsViewportLayout: true };
-        if (!IsPaneActive || !multiPane)
+        var viewModel = _viewModel;
+        if (!IsPaneActive || viewModel is null
+            || !viewModel.IsMultiPane || !viewModel.SupportsViewportLayout)
+        {
             return TryGetActiveViewProjection(destination);
-        return slot == _viewModel.ActiveViewportSlot
+        }
+        return slot == viewModel.ActiveViewportSlot
             ? TryGetActiveViewProjection(destination)
             : _source.TryGetViewportViewProjection(slot, destination);
     }
@@ -3231,6 +3234,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 NovaStrings.Get("viewport.cursor.to-selected"),
                 NovaIconKind.Select,
                 () => shell.Scene.SnapCursorToSelection(),
+                shell.Workspace.SelectedSubtreeRootCount >= 1));
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-active"),
+                NovaIconKind.Gizmo,
+                () => shell.Scene.SnapCursorToActive(),
                 shell.Workspace.SelectedSubtreeRootCount >= 1));
             menu.Items.Add(ContextItem(
                 NovaStrings.Get("viewport.cursor.to-origin"),

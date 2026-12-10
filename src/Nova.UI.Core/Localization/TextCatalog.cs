@@ -461,6 +461,11 @@ public static class TextCatalogFactory
             "Select an entity to move the 3D cursor to it");
         yield return New("viewport.cursor.to-selected.done",
             "3D cursor moved to the selection center");
+        yield return New("viewport.cursor.to-active", "Cursor to Active");
+        yield return New("viewport.cursor.to-active.requires-selection",
+            "Select an active entity to move the 3D cursor to its origin");
+        yield return New("viewport.cursor.to-active.done",
+            "3D cursor moved to the active entity origin");
         yield return New("viewport.cursor.to-origin", "Cursor to World Origin");
         yield return New("viewport.cycle.pending", "Cycling selection...");
         yield return New("viewport.cycle.result", "Cycled selection ({0} candidates)");

@@ -187,5 +187,6 @@ public static class NovaCommandIds
     public static readonly UiId ViewportAlignActiveRotation = new("viewport.align-active.rotation");
     public static readonly UiId ViewportAlignToCursor = new("viewport.align.cursor");
     public static readonly UiId ViewportCursorToSelected = new("viewport.cursor-to-selected");
+    public static readonly UiId ViewportCursorToActive = new("viewport.cursor-to-active");
     public static readonly UiId ViewportCursorToWorldOrigin = new("viewport.cursor-to-world-origin");
 }

@@ -671,12 +671,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool SnapCursorToSelection()
     {
-        var nodes = _workspace.Selection.SelectedIds
-            .Select(_workspace.Document.Find)
-            .Where(node => node is not null &&
-                !ReferenceEquals(node, _workspace.Document.Root))
-            .Select(node => node!)
-            .ToArray();
+        var nodes = SelectedSceneNodes();
         if (nodes.Length == 0)
         {
             SetDelta(NovaStrings.Get(
@@ -687,17 +682,66 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var center = TryComputeSelectionBounds(nodes, out var min, out var max)
             ? SelectionBounds.Center(min, max)
             : TransformGizmoMath.Pivot(nodes);
-        _cursorX = center.X;
-        _cursorY = center.Y;
-        _cursorZ = center.Z;
+        SetCursorPosition(center);
+        SetDelta(NovaStrings.Get("viewport.cursor.to-selected.done"));
+        return true;
+    }
+
+    /// <summary>
+    /// Moves the cursor to the active (primary) selection's world origin, the
+    /// Blender "Cursor to Active" pairing. Unlike <see cref="SnapCursorToSelection"/>
+    /// it uses the object pivot rather than the bounds center, so offset-pivot
+    /// meshes land their pivot on the cursor. Authoring state, no undo entry.
+    /// </summary>
+    public bool SnapCursorToActive()
+    {
+        var active = ResolveActiveSceneNode();
+        if (active is null)
+        {
+            SetDelta(NovaStrings.Get(
+                "viewport.cursor.to-active.requires-selection"));
+            return false;
+        }
+
+        SetCursorPosition(TransformGizmoMath.WorldTransform(active).Position);
+        SetDelta(NovaStrings.Get("viewport.cursor.to-active.done"));
+        return true;
+    }
+
+    private SceneNode[] SelectedSceneNodes() => _workspace.Selection.SelectedIds
+        .Select(_workspace.Document.Find)
+        .Where(node => node is not null &&
+            !ReferenceEquals(node, _workspace.Document.Root))
+        .Select(node => node!)
+        .ToArray();
+
+    /// <summary>
+    /// The primary selection, or the first selected node when the primary id
+    /// points at the scene root (e.g. after a group select).
+    /// </summary>
+    private SceneNode? ResolveActiveSceneNode()
+    {
+        var root = _workspace.Document.Root;
+        if (_workspace.Selection.SelectedId is { } primary
+            && _workspace.Document.Find(primary) is { } active
+            && !ReferenceEquals(active, root))
+        {
+            return active;
+        }
+        return SelectedSceneNodes().FirstOrDefault();
+    }
+
+    private void SetCursorPosition(Vector3 position)
+    {
+        _cursorX = position.X;
+        _cursorY = position.Y;
+        _cursorZ = position.Z;
         Raise(nameof(CursorX));
         Raise(nameof(CursorY));
         Raise(nameof(CursorZ));
         Raise(nameof(CursorPosition));
         PushGizmoState();
         PersistWorkspaceViewportState();
-        SetDelta(NovaStrings.Get("viewport.cursor.to-selected.done"));
-        return true;
     }
 
     /// <summary>
