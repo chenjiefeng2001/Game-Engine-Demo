@@ -1707,13 +1707,20 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
 
         var relative = ReadAssetPath(e);
+        var point = e.GetPosition(ViewportCanvas);
         var accepted = relative is not null
-            && shell.Workspace.CanEditScene
-            && shell.Workspace.CanPlaceAsset(relative);
-        if (accepted)
-            UpdateDropPreview(e.GetPosition(ViewportCanvas));
+            && shell.Scene.CanDropAssetAt(relative,
+                point.X, point.Y, ViewportGrid.RenderScaling);
+        if (accepted && !SceneViewportViewModel.IsMaterialAsset(relative!))
+        {
+            UpdateDropPreview(point);
+        }
         else
+        {
+            // Materials bind to the entity under the pointer, so the surface
+            // placement ring would promise a new entity the drop never makes.
             HideDropPreview();
+        }
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -1738,9 +1745,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
 
         var point = e.GetPosition(ViewportCanvas);
-        shell.Scene.PlaceAssetAt(
+        var accepted = shell.Scene.DropAssetAt(
             relative, point.X, point.Y, ViewportGrid.RenderScaling);
-        e.DragEffects = DragDropEffects.Copy;
+        e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 

@@ -1,4 +1,5 @@
 using Nova.Editor.Services;
+using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
@@ -769,6 +770,102 @@ public sealed class SceneViewportWiringTests
         fixture.Workspace.History.Undo();
         Assert.AreEqual(before,
             fixture.Workspace.Document.Root.Children.Count);
+    }
+
+    [TestMethod]
+    public void Material_drop_assigns_the_override_on_the_mesh_under_the_pointer()
+    {
+        using var fixture = new Fixture();
+        var meshNode = AddMeshEntity(fixture);
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, NativeIdFor(fixture, meshNode.Id), 2f, 3f, 4f,
+            0f, 1f, 0f, 0f, Valid: true);
+
+        var before = fixture.Workspace.Document.Root.Children.Count;
+        const string material = "materials/steel.material";
+        Assert.IsTrue(fixture.Scene.CanDropAssetAt(material, 10d, 20d, 1d));
+        Assert.IsTrue(fixture.Scene.DropAssetAt(material, 10d, 20d, 1d));
+
+        Assert.AreEqual(material, meshNode.GetProperty("mesh.material"));
+        Assert.AreEqual(before,
+            fixture.Workspace.Document.Root.Children.Count,
+            "a Material override must not create a standalone entity");
+        Assert.AreEqual(
+            NovaStrings.Format("viewport.drop.material-assigned",
+                "steel.material", meshNode.Name),
+            fixture.Scene.DeltaText);
+
+        // The assignment is the same single undo entry as the Hierarchy drop.
+        fixture.Workspace.History.Undo();
+        Assert.AreEqual(string.Empty, meshNode.GetProperty("mesh.material"));
+    }
+
+    [TestMethod]
+    public void Material_drop_rejects_targets_without_a_mesh_component()
+    {
+        using var fixture = new Fixture();
+        var sprite = fixture.Workspace.Document.Find(
+            new Nova.UI.UiId("entity.player"))!;
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, NativeIdFor(fixture, sprite.Id), 1f, 2f, 3f,
+            0f, 1f, 0f, 0f, Valid: true);
+
+        Assert.IsFalse(fixture.Scene.CanDropAssetAt(
+            "materials/steel.material", 10d, 20d, 1d));
+        Assert.IsFalse(fixture.Scene.DropAssetAt(
+            "materials/steel.material", 10d, 20d, 1d));
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.drop.material-needs-mesh"),
+            fixture.Scene.DeltaText);
+        Assert.IsNull(sprite.GetProperty("mesh.material"));
+    }
+
+    [TestMethod]
+    public void Material_drop_on_empty_space_reports_a_mesh_target()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = null;
+
+        Assert.IsFalse(fixture.Scene.CanDropAssetAt(
+            "materials/steel.material", 10d, 20d, 1d));
+        Assert.IsFalse(fixture.Scene.DropAssetAt(
+            "materials/steel.material", 10d, 20d, 1d));
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.drop.material-needs-mesh"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Non_material_drop_still_creates_an_entity()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2f, 3f, 4f, 0f, 1f, 0f, 0f, Valid: true);
+        var before = fixture.Workspace.Document.Root.Children.Count;
+
+        Assert.IsTrue(fixture.Scene.DropAssetAt(
+            "meshes/box.glb", 10d, 20d, 1d));
+
+        Assert.AreEqual(before + 1,
+            fixture.Workspace.Document.Root.Children.Count);
+    }
+
+    private static SceneNode AddMeshEntity(Fixture fixture)
+    {
+        var result = fixture.Workspace.AddEntityFromAsset(
+            "meshes/box.glb",
+            parentId: fixture.Workspace.Document.Root.Id);
+        Assert.IsTrue(result.Success, result.Message);
+        return fixture.Workspace.Document.Find(
+            fixture.Workspace.Document.Root.Children[^1].Id)!;
+    }
+
+    private static ulong NativeIdFor(Fixture fixture, Nova.UI.UiId id)
+    {
+        var projection = fixture.Workspace.SceneProjection!;
+        projection.Identity.Rebuild(fixture.Workspace.Document);
+        Assert.IsTrue(projection.TryGetNativeId(id, out var nativeId));
+        return nativeId;
     }
 
     [TestMethod]

@@ -609,6 +609,10 @@ public static class TextCatalogFactory
         yield return New("viewport.context.set-cursor", "Set 3D Cursor Here");
         yield return New("viewport.place.cursor-fallback",
             "No surface under the cursor - placed at the 3D cursor");
+        yield return New("viewport.drop.material-needs-mesh",
+            "Drop the Material on a Mesh entity");
+        yield return New("viewport.drop.material-assigned",
+            "Assigned {0} to {1}");
         yield return New("viewport.context.frame-all", "Frame All");
         yield return New("viewport.context.camera-view", "Align View to Camera");
         yield return New("viewport.context.align", "Align");
