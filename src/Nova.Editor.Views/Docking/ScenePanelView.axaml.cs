@@ -179,6 +179,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         ViewportCanvas.Focusable = true;
         ViewportCanvas.PropertyChanged += OnCanvasPropertyChanged;
 
+        // Asset drops create the entity at the surface under the pointer,
+        // matching the hierarchy drop target and Unity/Unreal placement.
+        DragDrop.SetAllowDrop(ViewportCanvas, true);
+        ViewportCanvas.AddHandler(DragDrop.DragOverEvent, OnViewportDragOver);
+        ViewportCanvas.AddHandler(DragDrop.DropEvent, OnViewportDrop);
+
         PropertyChanged += OnViewPropertyChanged;
 
         ApplyAvailability(viewport.IsAvailable, viewport.BackendName);
@@ -235,6 +241,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         ViewportCanvas.KeyDown -= OnCanvasKeyDown;
         ViewportCanvas.KeyUp -= OnCanvasKeyUp;
         ViewportCanvas.PropertyChanged -= OnCanvasPropertyChanged;
+        ViewportCanvas.RemoveHandler(DragDrop.DragOverEvent, OnViewportDragOver);
+        ViewportCanvas.RemoveHandler(DragDrop.DropEvent, OnViewportDrop);
         PropertyChanged -= OnViewPropertyChanged;
 
         if (ViewModel is not null)
@@ -1648,6 +1656,56 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
 
         return _viewModel.AddMeasurePoint(point);
+    }
+
+    private void OnViewportDragOver(object? sender, DragEventArgs e)
+    {
+        if (ViewModel is not { } shell
+            || !e.Data.Contains(AssetBrowserViewModel.DragFormat))
+        {
+            return;
+        }
+
+        var relative = ReadAssetPath(e);
+        var accepted = relative is not null
+            && shell.Workspace.CanEditScene
+            && shell.Workspace.CanCreateEntityFromAsset(relative);
+        e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnViewportDrop(object? sender, DragEventArgs e)
+    {
+        if (ViewModel is not { } shell
+            || !e.Data.Contains(AssetBrowserViewModel.DragFormat))
+        {
+            return;
+        }
+
+        var relative = ReadAssetPath(e);
+        if (relative is null)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var point = e.GetPosition(ViewportCanvas);
+        shell.Scene.PlaceAssetAt(
+            relative, point.X, point.Y, ViewportGrid.RenderScaling);
+        e.DragEffects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    private static string? ReadAssetPath(DragEventArgs e)
+    {
+        var payload = e.Data.Get(AssetBrowserViewModel.DragFormat) as string;
+        if (string.IsNullOrEmpty(payload))
+            return null;
+
+        var prefix = AssetBrowserViewModel.DragFormat + ":";
+        return payload.StartsWith(prefix, StringComparison.Ordinal)
+            ? payload[prefix.Length..]
+            : payload;
     }
 
     private void UpdateGizmoDrag(Point position, KeyModifiers modifiers)

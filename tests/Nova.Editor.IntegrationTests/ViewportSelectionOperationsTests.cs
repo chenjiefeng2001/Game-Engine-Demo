@@ -188,6 +188,25 @@ public sealed class ViewportSelectionOperationsTests
         Assert.AreEqual(before, root.Children.Count);
     }
 
+    [TestMethod]
+    public void Surface_alignment_maps_cardinal_normals_to_expected_euler_angles()
+    {
+        Assert.AreEqual(System.Numerics.Vector3.Zero,
+            TransformGizmoMath.AlignmentEuler(System.Numerics.Vector3.UnitY));
+
+        var down = TransformGizmoMath.AlignmentEuler(
+            -System.Numerics.Vector3.UnitY);
+        Assert.AreEqual(180f, MathF.Abs(down.X), 1e-3f);
+        Assert.AreEqual(0f, down.Y, 1e-3f);
+        Assert.AreEqual(0f, down.Z, 1e-3f);
+
+        var right = TransformGizmoMath.AlignmentEuler(
+            System.Numerics.Vector3.UnitX);
+        Assert.AreEqual(0f, right.X, 1e-3f);
+        Assert.AreEqual(0f, right.Y, 1e-3f);
+        Assert.AreEqual(-90f, right.Z, 1e-3f);
+    }
+
     private sealed class EngineProfileSource : IViewportFrameSource
     {
         public bool IsAvailable => true;

@@ -744,6 +744,34 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Asset_drop_places_the_asset_entity_at_the_surface_hit()
+    {
+        using var fixture = new Fixture();
+        fixture.Source.PickDetail = new ViewportPickDetail(
+            0, 0, 2f, 3f, 4f, 0f, 1f, 0f, 0f, Valid: true);
+        var before = fixture.Workspace.Document.Root.Children.Count;
+
+        Assert.IsTrue(fixture.Scene.PlaceAssetAt(
+            "meshes/box.glb", 10d, 20d, renderScale: 1d));
+
+        Assert.AreEqual(before + 1,
+            fixture.Workspace.Document.Root.Children.Count);
+        var created = fixture.Workspace.Document.Find(
+            fixture.Workspace.Selection.SelectedId!.Value)!;
+        Assert.AreEqual("meshes/box.glb",
+            created.GetProperty("mesh.asset"));
+        Assert.IsFalse(created.HasProperty("sprite.asset"));
+        Assert.AreEqual(2d, Convert.ToDouble(created.GetProperty("position.x")));
+        Assert.AreEqual(3d, Convert.ToDouble(created.GetProperty("position.y")));
+        Assert.AreEqual(4d, Convert.ToDouble(created.GetProperty("position.z")));
+
+        // The drop is a single undo entry: it removes the asset entity whole.
+        fixture.Workspace.History.Undo();
+        Assert.AreEqual(before,
+            fixture.Workspace.Document.Root.Children.Count);
+    }
+
+    [TestMethod]
     public void Empty_space_create_falls_back_to_the_3d_cursor_without_a_hit()
     {
         using var fixture = new Fixture();

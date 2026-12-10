@@ -2844,11 +2844,13 @@ public sealed class EditorWorkspace
     /// <summary>
     /// Adds an entity through the undo stack. An optional sprite path seeds the
     /// asset reference so an asset drop is one real scene transaction. A
-    /// position seeds the managed transform (placement), and an explicit parent
-    /// overrides the current selection for root-level creation.
+    /// position/rotation seeds the managed transform (surface placement), and
+    /// an explicit parent overrides the current selection for root-level
+    /// creation.
     /// </summary>
     public CommandResult AddEntity(string? spriteAsset = null,
-        Vector3? position = null, UiId? parentId = null)
+        Vector3? position = null, Vector3? rotation = null,
+        UiId? parentId = null)
     {
         if (!IsOpen)
             return Fail("Add entity rejected: no project is open.");
@@ -2884,11 +2886,17 @@ public sealed class EditorWorkspace
             node.SetProperty("sprite.asset", normalizedSpriteAsset);
         if (position is { } placement)
         {
-            // v1.x scene projection carries a position-only transform, so the
-            // picked surface point can seed the entity without a second edit.
+            // The scene projection carries position/rotation/scale, so a picked
+            // surface point can seed the entity without a second edit.
             node.SetProperty("position.x", (double)placement.X);
             node.SetProperty("position.y", (double)placement.Y);
             node.SetProperty("position.z", (double)placement.Z);
+        }
+        if (rotation is { } orientation)
+        {
+            node.SetProperty("rotation.x", (double)orientation.X);
+            node.SetProperty("rotation.y", (double)orientation.Y);
+            node.SetProperty("rotation.z", (double)orientation.Z);
         }
 
         IUndoableCommand command = new AddNodeCommand(Document, parent, node);
@@ -2924,6 +2932,19 @@ public sealed class EditorWorkspace
         var record = AssetCatalog?.FindByRelativePath(relativePath);
         var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
         return TryRouteAssetKind(kind, out _, out _);
+    }
+
+    /// <summary>
+    /// True when a dropped asset can seed a new entity. Material overrides bind
+    /// to an existing Mesh contract, so they are assign-only and never create a
+    /// standalone entity; the viewport drop cursor reflects that distinction.
+    /// </summary>
+    public bool CanCreateEntityFromAsset(string relativePath)
+    {
+        var record = AssetCatalog?.FindByRelativePath(relativePath);
+        var kind = record?.Kind ?? AssetCatalog.Classify(relativePath);
+        return TryRouteAssetKind(kind, out _, out var key)
+            && !string.Equals(key, "mesh.material", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -3009,7 +3030,9 @@ public sealed class EditorWorkspace
     /// sprite card. Without an explicit parent the new entity is added under
     /// the current selection, matching the keyboard Add Entity path.
     /// </summary>
-    public CommandResult AddEntityFromAsset(string relativePath, UiId? parentId = null)
+    public CommandResult AddEntityFromAsset(string relativePath,
+        UiId? parentId = null, Vector3? position = null,
+        Vector3? rotation = null)
     {
         if (!IsOpen)
             return Fail("Add entity rejected: no project is open.");
@@ -3063,6 +3086,18 @@ public sealed class EditorWorkspace
             SceneNodeSchema.ApplyDefaults(node, componentType);
         }
         node.SetProperty(key, normalized);
+        if (position is { } placement)
+        {
+            node.SetProperty("position.x", (double)placement.X);
+            node.SetProperty("position.y", (double)placement.Y);
+            node.SetProperty("position.z", (double)placement.Z);
+        }
+        if (rotation is { } orientation)
+        {
+            node.SetProperty("rotation.x", (double)orientation.X);
+            node.SetProperty("rotation.y", (double)orientation.Y);
+            node.SetProperty("rotation.z", (double)orientation.Z);
+        }
 
         History.Execute(new AddNodeCommand(Document, parent, node));
         Selection.Select(node.Id);

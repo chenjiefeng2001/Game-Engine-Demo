@@ -2420,19 +2420,58 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (!_workspace.CanEditScene)
             return false;
 
-        var position = CursorPosition;
-        var usedSurface = false;
+        var placement = ResolvePlacement(x, y, renderScale);
+        var result = _workspace.AddEntity(
+            position: placement.Position, rotation: placement.Rotation,
+            parentId: _workspace.Document.Root.Id);
+        return CompletePlacement(result, placement.UsedSurface);
+    }
+
+    /// <summary>
+    /// Drops an asset into the viewport: creates a new root entity carrying the
+    /// asset at the surface under the drop point (or the 3D cursor fallback).
+    /// </summary>
+    public bool PlaceAssetAt(string relativePath, double x, double y,
+        double renderScale)
+    {
+        if (!_workspace.CanEditScene)
+            return false;
+
+        var placement = ResolvePlacement(x, y, renderScale);
+        var result = _workspace.AddEntityFromAsset(
+            relativePath, parentId: _workspace.Document.Root.Id,
+            position: placement.Position, rotation: placement.Rotation);
+        return CompletePlacement(result, placement.UsedSurface);
+    }
+
+    private readonly record struct Placement(
+        Vector3 Position, Vector3 Rotation, bool UsedSurface);
+
+    /// <summary>
+    /// Resolves a DIP point to a world placement. The native ray-cast consumes
+    /// full-framebuffer pixels and selects the quad pane itself, so the same
+    /// conversion works for a single view and every quad pane. A hit also yields
+    /// an up axis aligned to the surface normal.
+    /// </summary>
+    private Placement ResolvePlacement(double x, double y, double renderScale)
+    {
         if (_workspace.ViewportFrameSource is { } source &&
             source.TryGetViewportPickDetail(
                 (float)(x * renderScale), (float)(y * renderScale),
                 out var detail) && detail.Valid)
         {
-            position = new Vector3(detail.HitX, detail.HitY, detail.HitZ);
-            usedSurface = true;
+            return new Placement(
+                new Vector3(detail.HitX, detail.HitY, detail.HitZ),
+                TransformGizmoMath.AlignmentEuler(
+                    new Vector3(detail.NormalX, detail.NormalY, detail.NormalZ)),
+                UsedSurface: true);
         }
 
-        var result = _workspace.AddEntity(
-            position: position, parentId: _workspace.Document.Root.Id);
+        return new Placement(CursorPosition, Vector3.Zero, UsedSurface: false);
+    }
+
+    private bool CompletePlacement(CommandResult result, bool usedSurface)
+    {
         if (!result.Success)
         {
             SetDelta(result.Message ?? string.Empty);
