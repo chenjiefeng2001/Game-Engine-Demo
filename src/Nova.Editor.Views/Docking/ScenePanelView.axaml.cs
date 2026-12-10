@@ -3436,6 +3436,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             case Key.A when e.KeyModifiers == KeyModifiers.None:
                 ViewModel?.Hierarchy.SelectAll();
                 break;
+            case Key.A when e.KeyModifiers == KeyModifiers.Alt:
+                ViewModel?.Workspace.Selection.Clear();
+                break;
             case Key.I when e.KeyModifiers == KeyModifiers.Control:
                 ViewModel?.Hierarchy.InvertSelection();
                 break;

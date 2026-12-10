@@ -605,6 +605,9 @@ public static class TextCatalogFactory
         yield return New("viewport.context.align", "Align");
         yield return New("viewport.command.isolate", "Isolate Selection");
         yield return New("viewport.command.select-similar", "Select Similar");
+        yield return New("viewport.command.select-all", "Select All");
+        yield return New("viewport.command.invert-selection", "Invert Selection");
+        yield return New("viewport.command.select-none", "Deselect All");
         yield return New("viewport.command.camera-view", "Camera View");
         yield return New("viewport.command.quad-view", "Toggle Quad View");
         yield return New("viewport.command.cycle-shading", "Cycle Shading");

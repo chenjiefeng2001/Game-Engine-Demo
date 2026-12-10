@@ -1084,6 +1084,30 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Selection_commands_route_select_all_invert_and_none()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Clear();
+
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportSelectAll).Success);
+        Assert.IsTrue(fixture.Workspace.Selection.SelectedIds.Count > 0);
+
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportInvertSelection).Success);
+        Assert.AreEqual(0, fixture.Workspace.Selection.SelectedIds.Count,
+            "inverting a full selection must deselect every visible row");
+
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportSelectAll).Success);
+        Assert.IsTrue(fixture.Workspace.Selection.SelectedIds.Count > 0);
+
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportSelectNone).Success);
+        Assert.AreEqual(0, fixture.Workspace.Selection.SelectedIds.Count);
+    }
+
+    [TestMethod]
     public void Cursor_to_world_origin_command_resets_the_authored_cursor()
     {
         using var fixture = new Fixture();
