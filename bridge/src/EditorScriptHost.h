@@ -43,8 +43,8 @@ public:
     // on failure `error` describes why and no ops are reported.
     bool Execute(const std::string& absolutePath,
                  const std::string& seedName, double seedX, double seedY,
-                 double seedZ, std::vector<EditorScriptOp>* ops,
-                 std::string* error);
+                 double seedZ, const std::string& seedChunk,
+                 std::vector<EditorScriptOp>* ops, std::string* error);
 };
 
 } // namespace editor_bridge

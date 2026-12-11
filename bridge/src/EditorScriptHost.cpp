@@ -44,6 +44,7 @@ bool ArgNumber(lua_State* L, int idx, double* out) {
 bool EditorScriptHost::Execute(const std::string& absolutePath,
                                const std::string& seedName, double seedX,
                                double seedY, double seedZ,
+                               const std::string& seedChunk,
                                std::vector<EditorScriptOp>* ops,
                                std::string* error) {
     if (ops) ops->clear();
@@ -114,6 +115,28 @@ bool EditorScriptHost::Execute(const std::string& absolutePath,
         recorded.push_back(std::move(op));
         return 0;
     });
+    engine.RegisterFunction("editor_create_entity",
+                            [&recorded](lua_State* L) {
+        std::string name;
+        if (ArgString(L, 1, &name) && !name.empty()) {
+            EditorScriptOp op;
+            op.kind = "createEntity";
+            op.name = name;
+            recorded.push_back(std::move(op));
+        }
+        return 0;
+    });
+    engine.RegisterFunction("editor_delete_entity",
+                            [&recorded](lua_State* L) {
+        std::string name;
+        if (ArgString(L, 1, &name) && !name.empty()) {
+            EditorScriptOp op;
+            op.kind = "deleteEntity";
+            op.name = name;
+            recorded.push_back(std::move(op));
+        }
+        return 0;
+    });
     engine.RegisterFunction("editor_log", [&recorded](lua_State* L) {
         std::string message;
         if (ArgString(L, 1, &message)) {
@@ -125,6 +148,11 @@ bool EditorScriptHost::Execute(const std::string& absolutePath,
         return 0;
     });
 
+    if (!seedChunk.empty() && !engine.RunString(seedChunk)) {
+        if (error) *error = "script snapshot seed failed";
+        engine.Shutdown();
+        return false;
+    }
     if (!engine.RunFile(absolutePath)) {
         const auto& last = engine.GetLastError();
         if (error) {

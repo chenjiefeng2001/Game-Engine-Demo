@@ -558,6 +558,9 @@ public static class TextCatalogFactory
         yield return New("viewport.navmesh.baked", "NavMesh baked ({0} walkable cells)");
         yield return New("viewport.navmesh.bake-failed", "NavMesh bake failed");
         yield return New("viewport.navmesh.not-baked", "NavMesh: not baked");
+        yield return New("viewport.navmesh.cell", "NavMesh cell size");
+        yield return New("viewport.navmesh.radius", "NavMesh agent radius");
+        yield return New("viewport.navmesh.height", "NavMesh agent height");
         yield return New("viewport.navmesh.stale", "NavMesh: stale (rebake)");
         yield return New("viewport.navmesh.path-found", "NavMesh path ({0} waypoints)");
         yield return New("viewport.navmesh.path-failed", "No navmesh path found");

@@ -280,8 +280,9 @@ public interface IViewportFrameSource
         return false;
     }
 
-    /// <summary>v1.51 (op 103): (re)builds the flat navmesh from mesh bounds.</summary>
-    bool BakeNavMesh() => false;
+    /// <summary>v1.51 (op 103): (re)builds the heightfield navmesh from mesh bounds.</summary>
+    bool BakeNavMesh(float cellSize = 0.5f, float agentRadius = 0.35f,
+        float agentHeight = 1.8f) => false;
 
     /// <summary>
     /// v1.51 (ops 104/105): stores a BFS path between two world points and
@@ -308,7 +309,8 @@ public interface IViewportFrameSource
     /// <see cref="TryGetEditorScriptResult"/>.
     /// </summary>
     bool ExecuteEditorScript(string absolutePath, string? selectedName = null,
-        Vector3? selectedPosition = null) => false;
+        Vector3? selectedPosition = null, string? snapshotChunk = null)
+        => false;
 
     /// <summary>v1.52 (op 108): JSON result ({ok, ops[], error}) of the last run.</summary>
     bool TryGetEditorScriptResult(out string json)

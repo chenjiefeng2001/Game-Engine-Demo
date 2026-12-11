@@ -2211,8 +2211,10 @@ public sealed class SceneViewportWiringTests
         Assert.IsTrue(modern.Scene.SupportsNavMesh);
         Assert.AreEqual(NovaStrings.Get("viewport.navmesh.not-baked"),
             modern.Scene.NavMeshStatusText);
+        modern.Scene.NavMeshCellSize = 0.25f;
         Assert.IsTrue(modern.Scene.BakeNavMesh());
         Assert.AreEqual(1, modern.Source.BakeNavMeshCalls);
+        Assert.AreEqual(0.25f, modern.Source.LastNavCellSize, 1e-6f);
         Assert.AreEqual(NovaStrings.Format("viewport.navmesh.baked", 42u),
             modern.Scene.NavMeshStatusText);
 
@@ -2273,6 +2275,22 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(undoBeforeAbort, fixture.Workspace.History.UndoCount,
             "an unknown target aborts the script before anything applies");
         Assert.AreEqual(9d, enemy.GetProperty("position.x"));
+
+        // The snapshot seed carries current world positions for branching.
+        StringAssert.Contains(fixture.Source.LastSnapshotChunk, "Enemy");
+
+        fixture.Source.EditorScriptJson =
+            "{\"ok\":true,\"ops\":[" +
+            "{\"op\":\"createEntity\",\"name\":\"Scripted\"}," +
+            "{\"op\":\"setPosition\",\"name\":\"Scripted\",\"x\":5,\"y\":5,\"z\":5}," +
+            "{\"op\":\"deleteEntity\",\"name\":\"Player\"}," +
+            "{\"op\":\"log\",\"message\":\"structural done\"}]}";
+        Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+        var scripted = fixture.Workspace.Document.Root.Descendants()
+            .Single(node => node.Name == "Scripted");
+        Assert.AreEqual(5d, scripted.GetProperty("position.x"));
+        Assert.IsNull(fixture.Workspace.Document.Find(new UiId("entity.player")));
+        StringAssert.Contains(fixture.Scene.DeltaText, "structural done");
     }
 
     [TestMethod]
@@ -3112,9 +3130,13 @@ public sealed class SceneViewportWiringTests
         public int BakeNavMeshCalls { get; private set; }
         private bool _navBaked;
 
-        public bool BakeNavMesh()
+        public float LastNavCellSize { get; private set; }
+
+        public bool BakeNavMesh(float cellSize = 0.5f, float agentRadius = 0.35f,
+            float agentHeight = 1.8f)
         {
             BakeNavMeshCalls++;
+            LastNavCellSize = cellSize;
             _navBaked = true;
             return true;
         }
@@ -3131,15 +3153,18 @@ public sealed class SceneViewportWiringTests
         public string EditorScriptJson { get; set; } = "{\"ok\":true,\"ops\":[]}";
 
         public bool ExecuteEditorScript(string absolutePath,
-            string? selectedName = null, Vector3? selectedPosition = null)
+            string? selectedName = null, Vector3? selectedPosition = null,
+            string? snapshotChunk = null)
         {
             ExecuteEditorScriptCalls++;
             LastExecutedScriptPath = absolutePath;
             LastScriptSeedName = selectedName;
+            LastSnapshotChunk = snapshotChunk;
             return true;
         }
 
         public string? LastScriptSeedName { get; private set; }
+        public string? LastSnapshotChunk { get; private set; }
 
         public bool TryGetEditorScriptResult(out string json)
         {

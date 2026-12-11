@@ -1447,7 +1447,13 @@ bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
   return true;
 }
 
-bool Application::BakeNavMesh(Scene& scene) {
+bool Application::BakeNavMesh(Scene& scene, float cellSize,
+                              float agentRadius, float agentHeight) {
+  if (!std::isfinite(cellSize) || !std::isfinite(agentRadius) ||
+      !std::isfinite(agentHeight) || cellSize <= 0.0f || agentRadius < 0.0f ||
+      agentHeight <= 0.0f) {
+    return false;
+  }
   struct Box {
     float minX = 0, maxX = 0, minZ = 0, maxZ = 0, minY = 0, maxY = 0;
   };
@@ -1512,12 +1518,13 @@ bool Application::BakeNavMesh(Scene& scene) {
     return false;
   }
 
-  constexpr float kCell = 0.5f;
-  constexpr float kAgentRadius = 0.35f;
-  constexpr float kAgentHeight = 1.8f;
+  const float kCell = cellSize;
+  const float kAgentRadius = agentRadius;
+  const float kAgentHeight = agentHeight;
   constexpr int64_t kMaxCells = 1000000;
   const float margin = kAgentRadius + kCell;
   nav.cellSize = kCell;
+  nav.agentHeight = kAgentHeight;
   nav.originX = unionMinX - margin;
   nav.originZ = unionMinZ - margin;
   nav.cellsX = std::max(1, static_cast<int32_t>(std::ceil(
@@ -1530,22 +1537,53 @@ bool Application::BakeNavMesh(Scene& scene) {
   }
 
   nav.walkable.assign(static_cast<size_t>(nav.cellsX) * nav.cellsZ, 1);
+  nav.groundY.assign(static_cast<size_t>(nav.cellsX) * nav.cellsZ, 0.0f);
   uint32_t walkableCount = 0;
   for (int32_t cz = 0; cz < nav.cellsZ; ++cz) {
     for (int32_t cx = 0; cx < nav.cellsX; ++cx) {
       const float px = nav.originX + (cx + 0.5f) * kCell;
       const float pz = nav.originZ + (cz + 0.5f) * kCell;
-      bool blocked = false;
+      // Heightfield ground: the lowest box top (or 0) at this center that
+      // leaves agent-height headroom under every radius-expanded box. A box
+      // whose top IS the ground level is floor, not a blocker; any box
+      // continuing above the candidate ground blocks that candidate.
+      float tops[64];
+      int topCount = 0;
+      tops[topCount++] = 0.0f;
       for (const auto& box : boxes) {
-        if (box.minY >= kAgentHeight || box.maxY <= 0.0f) continue;
-        if (px > box.minX - kAgentRadius && px < box.maxX + kAgentRadius &&
-            pz > box.minZ - kAgentRadius && pz < box.maxZ + kAgentRadius) {
-          blocked = true;
+        if (px <= box.minX || px >= box.maxX || pz <= box.minZ ||
+            pz >= box.maxZ)
+          continue;
+        bool seen = false;
+        for (int t = 0; t < topCount; ++t)
+          if (tops[t] == box.maxY) seen = true;
+        if (!seen && topCount < 64) tops[topCount++] = box.maxY;
+      }
+      std::sort(tops, tops + topCount);
+      float groundY = 0.0f;
+      bool blocked = true;
+      for (int t = 0; t < topCount; ++t) {
+        const float candidate = tops[t];
+        bool headroomBlocked = false;
+        for (const auto& box : boxes) {
+          if (px <= box.minX - kAgentRadius || px >= box.maxX + kAgentRadius ||
+              pz <= box.minZ - kAgentRadius || pz >= box.maxZ + kAgentRadius)
+            continue;
+          if (box.minY < candidate + kAgentHeight && box.maxY > candidate &&
+              box.maxY != candidate) {
+            headroomBlocked = true;
+            break;
+          }
+        }
+        if (!headroomBlocked) {
+          groundY = candidate;
+          blocked = false;
           break;
         }
       }
-      auto& cell = nav.walkable[static_cast<size_t>(cz) * nav.cellsX + cx];
-      cell = blocked ? 0 : 1;
+      const size_t index = static_cast<size_t>(cz) * nav.cellsX + cx;
+      nav.walkable[index] = blocked ? 0 : 1;
+      nav.groundY[index] = blocked ? 0.0f : groundY;
       if (!blocked) ++walkableCount;
     }
   }
@@ -1618,6 +1656,10 @@ bool Application::FindNavMeshPath(const Vec3& from, const Vec3& to,
       const int32_t nx = cx + kDx[dir];
       const int32_t nz = cz + kDz[dir];
       if (!isWalkable(nx, nz)) continue;
+      const float step =
+          std::abs(m_NavMesh.groundY[cellIndex(nx, nz)] -
+                   m_NavMesh.groundY[cellIndex(cx, cz)]);
+      if (step > m_NavMesh.agentHeight * 0.6f) continue;
       const size_t ni = cellIndex(nx, nz);
       if (parent[ni] != -2) continue;
       parent[ni] = current;
@@ -1635,7 +1677,8 @@ bool Application::FindNavMeshPath(const Vec3& from, const Vec3& to,
   auto cellCenter = [this](int32_t cell) {
     const int32_t cx = cell % m_NavMesh.cellsX;
     const int32_t cz = cell / m_NavMesh.cellsX;
-    return Vec3{m_NavMesh.originX + (cx + 0.5f) * m_NavMesh.cellSize, 0.0f,
+    return Vec3{m_NavMesh.originX + (cx + 0.5f) * m_NavMesh.cellSize,
+                m_NavMesh.groundY[static_cast<size_t>(cell)],
                 m_NavMesh.originZ + (cz + 0.5f) * m_NavMesh.cellSize};
   };
   outPath.push_back(cellCenter(cells.front()));
@@ -2418,7 +2461,10 @@ void Application::RenderProductionOverlays(
         const float z0 = m_NavMesh.originZ + cz * cs;
         const float x1 = x0 + cs;
         const float z1 = z0 + cs;
-        const float y = 0.03f;
+        const float y = m_NavMesh.groundY[static_cast<size_t>(cz) *
+                                              static_cast<size_t>(m_NavMesh.cellsX) +
+                                          static_cast<size_t>(cx)] +
+                        0.03f;
         auto edge = [&](float ax, float az, float bx, float bz) {
           if (budget <= 0) return;
           --budget;
@@ -2435,7 +2481,7 @@ void Application::RenderProductionOverlays(
     for (size_t i = 1; i < m_NavMesh.lastPath.size(); ++i) {
       const auto& a = m_NavMesh.lastPath[i - 1];
       const auto& b = m_NavMesh.lastPath[i];
-      draw.Line({a.x, 0.06f, a.z}, {b.x, 0.06f, b.z}, pathColor);
+      draw.Line({a.x, a.y + 0.06f, a.z}, {b.x, b.y + 0.06f, b.z}, pathColor);
     }
   }
 
