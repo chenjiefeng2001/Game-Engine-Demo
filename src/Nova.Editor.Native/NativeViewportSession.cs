@@ -139,6 +139,7 @@ public sealed class NativeViewportSession : IDisposable
 
     /// <summary>v1.52 hosts execute Lua editor scripts (ops 107/108).</summary>
     public bool SupportsEditorScripts => AbiVersion >= ((1 << 16) | 52);
+    public bool SupportsShadow => AbiVersion >= ((1 << 16) | 53);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -1516,6 +1517,50 @@ public sealed class NativeViewportSession : IDisposable
             _host, EditorBridgeApi.OpSetEnvironmentEnabled, enabled ? 1 : 0, 0,
             null, null, null, null, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.53 op-109: toggles production shadow mapping. Enabling never
+    /// manufactures a mapper; a host without a valid GL depth mapper keeps
+    /// unshadowed lighting and reports Valid=false from op 110.
+    /// </summary>
+    public bool SetShadowEnabled(bool enabled)
+    {
+        if (!IsOpen || _disposed || !SupportsShadow)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetShadowEnabled, enabled ? 1 : 0, 0,
+            null, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>v1.53 op-110: shadow summary for the production renderer.</summary>
+    public bool TryGetShadowState(out bool enabled, out bool valid,
+        out uint mapSize)
+    {
+        enabled = false;
+        valid = false;
+        mapSize = 0;
+        if (!IsOpen || _disposed || !SupportsShadow)
+            return false;
+
+        var buffer = new byte[24];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetShadowState, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.ShadowStateV1Header>(buffer);
+        if (header.StructSize != 24 || header.Version != 1)
+            return false;
+        enabled = header.Enabled != 0;
+        valid = header.Valid != 0;
+        mapSize = header.MapSize;
+        return true;
     }
 
     /// <summary>

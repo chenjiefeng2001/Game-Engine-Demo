@@ -322,6 +322,19 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetEnvironmentEnabled(bool enabled)
         => !_disposed && _session.SetEnvironmentEnabled(enabled);
 
+    public bool SetShadowEnabled(bool enabled)
+        => !_disposed && _session.SetShadowEnabled(enabled);
+
+    public bool TryGetShadowState(out bool enabled, out bool valid,
+        out uint mapSize)
+    {
+        enabled = false;
+        valid = false;
+        mapSize = 0;
+        return !_disposed &&
+               _session.TryGetShadowState(out enabled, out valid, out mapSize);
+    }
+
     public bool SetEnvironmentSource(string path)
         => !_disposed && _session.SetEnvironmentSource(path);
 

@@ -3420,7 +3420,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             op == ENGINE_HOST_OP_GET_NAVMESH_PATH ||
             op == ENGINE_HOST_OP_GET_NAVMESH_STATE ||
             // v1.52: script results only ever leave through Fetch.
-            op == ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT;
+            op == ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT ||
+            // v1.53: shadow state is a pure query.
+            op == ENGINE_HOST_OP_GET_SHADOW_STATE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3508,6 +3510,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(NavMeshStateV1));
     case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT:
         return 65536;
+    case ENGINE_HOST_OP_GET_SHADOW_STATE:
+        return static_cast<int32_t>(sizeof(ShadowStateV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -3933,6 +3937,17 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         m_Application->SetProductionIBLEnabled(arg0 != 0);
         return 0;
     }
+    case ENGINE_HOST_OP_SET_SHADOW_ENABLED: {
+        if (!m_Application)
+            return fail("set shadow enabled: runtime unavailable");
+        if (arg0 != 0 && arg0 != 1)
+            return fail("set shadow enabled: flag must be 0 or 1");
+        // Enabling never manufactures a mapper; a host without a valid GL
+        // depth mapper reports valid=0 from GET_SHADOW_STATE and keeps the
+        // unshadowed lighting.
+        m_Application->SetProductionShadowEnabled(arg0 != 0);
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE: {
         if (!m_Application)
             return fail("set environment source: runtime unavailable");
@@ -4316,6 +4331,20 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
                 m_Application->ProductionNavMeshWalkableCells();
             state.path_points = static_cast<uint32_t>(
                 m_Application->ProductionNavMeshPath().size());
+        }
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_SHADOW_STATE: {
+        if (capacity < static_cast<int32_t>(sizeof(ShadowStateV1)))
+            return fail("get shadow state: output buffer too small");
+        ShadowStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        if (m_Application) {
+            state.enabled = m_Application->ProductionShadowEnabled() ? 1u : 0u;
+            state.valid = m_Application->ProductionShadowValid() ? 1u : 0u;
+            state.map_size = m_Application->ProductionShadowMapSize();
         }
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));

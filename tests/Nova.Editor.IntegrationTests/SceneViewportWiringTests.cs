@@ -2097,6 +2097,41 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Shadow_toggle_is_gated_and_adopts_the_native_state()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsShadow);
+        legacy.Scene.ShadowEnabled = true;
+        Assert.AreEqual(0, legacy.Source.ShadowSetCalls,
+            "a pre-v1.53 host must never receive op 109");
+
+        using var modern = new Fixture(shadow: true);
+        Assert.IsTrue(modern.Scene.SupportsShadow);
+
+        // Native is authoritative: adopting an enabled+valid mapper must
+        // not be overwritten by the view model's default toggle state.
+        modern.Source.ShadowStateEnabled = true;
+        modern.Scene.RefreshShadowState();
+        Assert.IsTrue(modern.Scene.ShadowEnabled);
+        Assert.AreEqual(NovaStrings.Get("viewport.lighting.shadow.casting"),
+            modern.Scene.ShadowStatus);
+
+        modern.Scene.ShadowEnabled = false;
+        Assert.AreEqual(1, modern.Source.ShadowSetCalls);
+        Assert.IsFalse(modern.Source.LastShadowEnabled);
+        Assert.AreEqual(NovaStrings.Get("viewport.lighting.shadow.disabled"),
+            modern.Scene.ShadowStatus);
+
+        // Enabled but no valid mapper reports the honest unavailable line.
+        modern.Source.ShadowStateValid = false;
+        modern.Source.ShadowStateEnabled = true;
+        modern.Scene.RefreshShadowState();
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.lighting.shadow.unavailable"),
+            modern.Scene.ShadowStatus);
+    }
+
+    [TestMethod]
     public void Ibl_source_apply_is_gated_and_adopts_the_rebaked_state()
     {
         using var legacy = new Fixture(ibl: true);
@@ -2740,7 +2775,8 @@ public sealed class SceneViewportWiringTests
             bool materialPreview = false,
             bool lightProbes = false,
             bool navMesh = false,
-            bool editorScripts = false)
+            bool editorScripts = false,
+            bool shadow = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2763,6 +2799,7 @@ public sealed class SceneViewportWiringTests
                 SupportsLightProbes = lightProbes,
                 SupportsNavMesh = navMesh,
                 SupportsEditorScripts = editorScripts,
+                SupportsShadow = shadow,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3075,6 +3112,30 @@ public sealed class SceneViewportWiringTests
         public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
         {
             state = EnvironmentState;
+            return true;
+        }
+
+        public bool ShadowStateEnabled { get; set; }
+        public bool ShadowStateValid { get; set; } = true;
+        public uint ShadowMapSize { get; set; } = 2048;
+
+        public int ShadowSetCalls { get; private set; }
+        public bool LastShadowEnabled { get; private set; }
+
+        public bool SetShadowEnabled(bool enabled)
+        {
+            ShadowSetCalls++;
+            LastShadowEnabled = enabled;
+            ShadowStateEnabled = enabled;
+            return true;
+        }
+
+        public bool TryGetShadowState(out bool enabled, out bool valid,
+            out uint mapSize)
+        {
+            enabled = ShadowStateEnabled;
+            valid = ShadowStateValid;
+            mapSize = ShadowMapSize;
             return true;
         }
 

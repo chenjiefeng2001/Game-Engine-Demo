@@ -580,6 +580,10 @@ public static class TextCatalogFactory
         yield return New("viewport.lighting.ibl.active", "IBL: Active");
         yield return New("viewport.lighting.ibl.unavailable", "IBL: Unavailable");
         yield return New("viewport.lighting.ibl.disabled", "IBL: Off");
+        yield return New("viewport.lighting.shadow.toggle", "Shadows");
+        yield return New("viewport.lighting.shadow.casting", "Shadows: Casting");
+        yield return New("viewport.lighting.shadow.unavailable", "Shadows: Unavailable");
+        yield return New("viewport.lighting.shadow.disabled", "Shadows: Off");
         yield return New("viewport.ibl.source", "Environment HDR path");
         yield return New("viewport.ibl.apply", "Apply Environment");
         yield return New("viewport.ibl.browse", "Browse...");

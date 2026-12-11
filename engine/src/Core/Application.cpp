@@ -1100,6 +1100,37 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DMeshRenderer->AddLight({Vec3(5.0f, 10.0f, 5.0f),
                                        Vec3(1.0f, 1.0f, 1.0f), 1.0f});
 
+  // Shadow mapping (ABI v1.53): single cascade from the fixed production
+  // light direction above. Off by default; the depth shader + GL mapper
+  // must both come up or the state honestly reports invalid.
+  {
+    auto depthShader = m_Factory.CreateShader(
+        "assets/shaders/depth_only.vert", "assets/shaders/depth_only.frag");
+    if (m_GL && depthShader && !depthShader->IsFailed() &&
+        depthShader->GetNativeHandle() != 0) {
+      Rendering::ShadowMapperConfig shadowConfig;
+      shadowConfig.shadowMapSize = 2048;
+      shadowConfig.numCascades = 1;
+      shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
+      shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
+      m_ProductionShadowMapper =
+          std::make_unique<Rendering::GLShadowMapper>(*m_GL);
+      if (m_ProductionShadowMapper->InitializeGL(shadowConfig)) {
+        m_Production3DMeshRenderer->SetShadowMapper(
+            m_ProductionShadowMapper.get());
+        m_Production3DMeshRenderer->SetDepthShader(depthShader);
+        m_Production3DMeshRenderer->SetShadowEnabled(
+            m_ProductionShadowEnabled && ProductionShadowValid());
+        Log::Info("[Shadow] depth mapper ready (2048, single cascade)");
+      } else {
+        m_ProductionShadowMapper.reset();
+        Log::Warn("[Shadow] depth mapper init failed; shadows unavailable");
+      }
+    } else {
+      Log::Warn("[Shadow] depth shader unavailable; shadows unavailable");
+    }
+  }
+
   // E2.3: bake image-based lighting from a real Radiance HDR. Every failure
   // path (missing asset, non-GL backend, incomplete FBO) leaves m_IBL detached
   // so the shader keeps the honest single-ambient fallback.
@@ -1181,6 +1212,23 @@ void Application::SetProductionSurfaceGeneration(uint64_t generation) {
 bool Application::ProductionIBLActive() const {
   return m_Production3DMeshRenderer != nullptr &&
          m_Production3DMeshRenderer->HasIBL();
+}
+
+void Application::SetProductionShadowEnabled(bool enabled) {
+  m_ProductionShadowEnabled = enabled;
+  if (m_Production3DMeshRenderer) {
+    m_Production3DMeshRenderer->SetShadowEnabled(enabled &&
+                                                 ProductionShadowValid());
+  }
+}
+
+bool Application::ProductionShadowValid() const {
+  return m_ProductionShadowMapper != nullptr &&
+         m_ProductionShadowMapper->IsValid();
+}
+
+uint32_t Application::ProductionShadowMapSize() const {
+  return m_ProductionShadowMapper ? m_ProductionShadowMapper->GetMapSize() : 0;
 }
 
 void Application::SetProductionIBLEnabled(bool enabled) {
@@ -2617,6 +2665,32 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
           m_Production3DMeshRenderer->Render(meshObjects);
           context.SetViewMode(ViewMode::Normal);
         });
+
+    // Shadow depth pass (ABI v1.53): rendered on the CPU before the graph
+    // executes (or the direct path below), into the mapper's private FBO.
+    // The currently bound FBO/viewport are restored so neither path notices.
+    if (m_ProductionShadowEnabled && ProductionShadowValid() && m_GL) {
+      m_ProductionShadowMapper->UpdateForFrame(
+          viewMat, projMat, activeCamera->GetPosition(),
+          activeCamera->GetNearPlane(), activeCamera->GetFarPlane());
+      GLint savedFbo = 0;
+      GLint savedViewport[4] = {};
+      m_GL->GetIntegerv(GL_FRAMEBUFFER_BINDING, &savedFbo);
+      m_GL->GetIntegerv(GL_VIEWPORT, savedViewport);
+      const uint32_t shadowSize = m_ProductionShadowMapper->GetMapSize();
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER,
+                            m_ProductionShadowMapper->GetFbo());
+      m_GL->Viewport(0, 0, static_cast<GLsizei>(shadowSize),
+                     static_cast<GLsizei>(shadowSize));
+      m_GL->ClearDepth(1.0);
+      m_GL->Enable(GL_DEPTH_TEST);
+      m_GL->DepthFunc(GL_LESS);
+      m_GL->Clear(GL_DEPTH_BUFFER_BIT);
+      m_Production3DMeshRenderer->RenderShadowPass(meshObjects);
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(savedFbo));
+      m_GL->Viewport(savedViewport[0], savedViewport[1], savedViewport[2],
+                     savedViewport[3]);
+    }
 
     if (m_ProductionRenderGraph->Compile(*m_ProductionTransientHeap)) {
       bool executed = m_ProductionRenderGraph->Execute(

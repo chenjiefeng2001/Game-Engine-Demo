@@ -15,6 +15,7 @@
 #include "Engine/Core/RHI/MathTypes.h"
 #include "Engine/Core/RHI/RHITypes.h"
 #include "Engine/Rendering/LightTypes.h"
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -45,6 +46,7 @@ namespace Rendering {
     // ============================================================
     class ShadowMapper {
     public:
+        ShadowMapper() = default;
         virtual ~ShadowMapper() = default;
 
         ShadowMapper(const ShadowMapper&) = delete;
@@ -105,6 +107,10 @@ namespace Rendering {
 
         /** 获取阴影深度纹理 */
         virtual RHI::IRHITexture* GetShadowTexture() const = 0;
+
+        /** Native GL texture name for the depth map (0 when not GL-backed).
+         *  The direct-GL renderer binds this to its shadow sampler unit. */
+        virtual uint32_t GetGLTextureName() const { return 0; }
 
         /** 获取配置 */
         virtual const ShadowMapperConfig& GetConfig() const = 0;

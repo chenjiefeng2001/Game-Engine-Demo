@@ -129,6 +129,12 @@ public interface ISceneViewportCapabilities
     /// Run action stays hidden instead of dispatching missing ops.
     /// </summary>
     bool SupportsEditorScripts { get; }
+    /// <summary>
+    /// v1.53: ops 109/110 toggle and query production shadow mapping.
+    /// Older hosts have no shadow runtime, so the toggle stays hidden
+    /// instead of dispatching missing ops.
+    /// </summary>
+    bool SupportsShadow { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -168,7 +174,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsMaterialPreview = false,
     bool SupportsLightProbes = false,
     bool SupportsNavMesh = false,
-    bool SupportsEditorScripts = false) : ISceneViewportCapabilities
+    bool SupportsEditorScripts = false,
+    bool SupportsShadow = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -396,12 +403,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostNavMesh with { SupportsEditorScripts = true };
 
     /// <summary>
+    /// v1.53 profile: the editor-script surface plus ops 109/110 for the
+    /// production shadow toggle. Kept separate so a v1.52 host keeps the
+    /// shadow control hidden instead of dispatching ops it lacks.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostShadow { get; } =
+        EngineHostEditorScripts with { SupportsShadow = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 52) && opCount >= 109
+        => abiVersion >= ((1 << 16) | 53) && opCount >= 111
+               ? EngineHostShadow
+          : abiVersion >= ((1 << 16) | 52) && opCount >= 109
                ? EngineHostEditorScripts
           : abiVersion >= ((1 << 16) | 51) && opCount >= 107
                ? EngineHostNavMesh

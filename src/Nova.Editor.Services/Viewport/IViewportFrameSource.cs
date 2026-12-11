@@ -323,6 +323,21 @@ public interface IViewportFrameSource
     /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
     /// Default false keeps fake sources from claiming lighting state.
     /// </summary>
+    /// <summary>
+    /// v1.53 (op 109): toggles production shadow mapping. Offline/fake
+    /// sources stay inert; enabling never fabricates a depth mapper.
+    /// </summary>
+    bool SetShadowEnabled(bool enabled) => false;
+
+    /// <summary>v1.53 (op 110): shadow summary (toggle + mapper validity).</summary>
+    bool TryGetShadowState(out bool enabled, out bool valid, out uint mapSize)
+    {
+        enabled = false;
+        valid = false;
+        mapSize = 0;
+        return false;
+    }
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;
