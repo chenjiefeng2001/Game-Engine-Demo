@@ -146,6 +146,12 @@ public interface ISceneViewportCapabilities
     /// time for animation scrubbing. Older hosts keep playback-only poses.
     /// </summary>
     bool SupportsAnimationScrub { get; }
+    /// <summary>
+    /// v1.57: the Rendered view mode (ACES + exposure, op 116). Older hosts
+    /// reject the mode value at the boundary, so the toolbar entry and
+    /// exposure slider stay hidden there.
+    /// </summary>
+    bool SupportsRenderedView { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -188,7 +194,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsEditorScripts = false,
     bool SupportsShadow = false,
     bool SupportsTransformOverrides = false,
-    bool SupportsAnimationScrub = false) : ISceneViewportCapabilities
+    bool SupportsAnimationScrub = false,
+    bool SupportsRenderedView = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -446,6 +453,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostOpCapabilities with { SupportsAnimationScrub = true };
 
     /// <summary>
+    /// v1.57 profile: the animation-scrub surface plus op 116 and the
+    /// Rendered view mode (ACES/exposure) it controls.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostRenderedView { get; } =
+        EngineHostAnimationScrub with { SupportsRenderedView = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -475,6 +489,7 @@ public sealed record SceneViewportCapabilities(
                                          Has(111) && Has(112),
             SupportsAnimationScrub = SupportsAnimationScrub && Has(114) &&
                                      Has(115),
+            SupportsRenderedView = SupportsRenderedView && Has(116),
         };
     }
 
@@ -484,7 +499,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 56) && opCount >= 116
+        => abiVersion >= ((1 << 16) | 57) && opCount >= 117
+               ? EngineHostRenderedView
+          : abiVersion >= ((1 << 16) | 56) && opCount >= 116
                ? EngineHostAnimationScrub
           : abiVersion >= ((1 << 16) | 55) && opCount >= 114
                ? EngineHostOpCapabilities

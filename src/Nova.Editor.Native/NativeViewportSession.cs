@@ -168,6 +168,8 @@ public sealed class NativeViewportSession : IDisposable
                                               HasOp(111) && HasOp(112);
     public bool SupportsAnimationScrub => AbiVersion >= ((1 << 16) | 56) &&
                                           HasOp(114) && HasOp(115);
+    public bool SupportsRenderedView => AbiVersion >= ((1 << 16) | 57) &&
+                                        HasOp(116);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -1846,6 +1848,22 @@ public sealed class NativeViewportSession : IDisposable
     /// local timeline time (seconds, finite, &gt;= 0). While locked the host
     /// re-seeks every edit-scene skinning pose each presented frame.
     /// </summary>
+    /// <summary>
+    /// v1.57 op-116: sets the filmic exposure used by the Rendered view
+    /// mode. Finite values in [0.05, 16] only; other modes ignore it.
+    /// </summary>
+    public bool SetRenderExposure(float exposure)
+    {
+        if (!IsOpen || _disposed || !SupportsRenderedView ||
+            !float.IsFinite(exposure) || exposure < 0.05f || exposure > 16f)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetRenderExposure, 0, 0,
+            null, null, null, new[] { exposure }, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
     public bool SetAnimationScrub(bool enabled, float timeSeconds)
     {
         if (!IsOpen || _disposed || !SupportsAnimationScrub ||

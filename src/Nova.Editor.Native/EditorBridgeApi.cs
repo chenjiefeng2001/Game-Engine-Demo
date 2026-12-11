@@ -36,12 +36,13 @@ namespace Nova.Editor.Native;
 /// for ephemeral gizmo-drag transform overrides (count 111 -> 113);
 /// v1.55 adds op 113 GET_OP_CAPABILITIES returning the implemented-op
 /// bitmask for per-op probing (count 113 -> 114); v1.56 adds ops 114/115
-/// for edit-mode animation scrubbing (count 114 -> 116).
+/// for edit-mode animation scrubbing (count 114 -> 116); v1.57 adds op 116
+/// SET_RENDER_EXPOSURE for the Rendered view mode (count 116 -> 117).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 56;
-    public const int OpCount = 116;
+    public const int ExpectedAbiVersion = (1 << 16) | 57;
+    public const int OpCount = 117;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -126,6 +127,7 @@ public static class EditorBridgeApi
     public const int OpGetOpCapabilities = 113;
     public const int OpSetAnimationScrub = 114;
     public const int OpGetAnimationScrubState = 115;
+    public const int OpSetRenderExposure = 116;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
     public const int EditorScriptResultBytes = 65536;

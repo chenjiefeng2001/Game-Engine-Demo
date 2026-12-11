@@ -678,7 +678,10 @@ typedef int32_t EngineHostStage;
 /// v1.55 -> v1.56: additive Dispatch op 114 SET_ANIMATION_SCRUB plus
 /// Fetch-only op 115 GET_ANIMATION_SCRUB_STATE for edit-mode animation
 /// scrubbing. Ops 0..113 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 56)
+/// v1.56 -> v1.57: additive Dispatch op 116 SET_RENDER_EXPOSURE and the
+/// Rendered view mode (ViewMode 21) with ACES + sRGB output. Ops 0..115
+/// and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 57)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1053,7 +1056,10 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_SET_ANIMATION_SCRUB = 114,
     /// v1.56 additive Fetch-only: AnimationScrubStateV1 (24B) scrub state.
     ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE = 115,
-    ENGINE_HOST_OP_COUNT = 116
+    /// v1.57 additive Dispatch: floatArg[0] = filmic exposure for the
+    /// Rendered view mode (finite, [0.05, 16]); other modes ignore it.
+    ENGINE_HOST_OP_SET_RENDER_EXPOSURE = 116,
+    ENGINE_HOST_OP_COUNT = 117
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

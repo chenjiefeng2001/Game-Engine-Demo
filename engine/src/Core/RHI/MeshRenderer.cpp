@@ -610,6 +610,7 @@ namespace Engine {
         m_Shader->SetVec3("u_ViewPos",        &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
         ApplyShadowUniforms(*m_Shader);
+        m_Shader->SetFloat("u_Exposure", m_Exposure);
 
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
@@ -807,6 +808,7 @@ namespace Engine {
 
         // ── 阴影 uniform ──
         ApplyShadowUniforms(*m_Shader);
+        m_Shader->SetFloat("u_Exposure", m_Exposure);
 
         // ── SSAO uniform ──
         if (m_SSAOEnabled && m_SSAOTex) {
@@ -1064,6 +1066,7 @@ namespace Engine {
 
         // 阴影 uniform
         ApplyShadowUniforms(*m_Shader);
+        m_Shader->SetFloat("u_Exposure", m_Exposure);
 
         // SSAO uniform
         if (m_SSAOEnabled && m_SSAOTex) {
@@ -1279,6 +1282,7 @@ namespace Engine {
 
         // 阴影
         ApplyShadowUniforms(*m_Shader);
+        m_Shader->SetFloat("u_Exposure", m_Exposure);
 
         // 遍历 RenderPackets
         for (const auto& pkt : extraction.packets) {

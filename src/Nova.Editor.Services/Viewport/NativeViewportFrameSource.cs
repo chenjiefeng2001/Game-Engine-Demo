@@ -336,6 +336,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool ClearTransformOverrides()
         => !_disposed && _session.ClearTransformOverrides();
 
+    public bool SetRenderExposure(float exposure)
+        => !_disposed && _session.SetRenderExposure(exposure);
+
     public bool SetAnimationScrub(bool enabled, float timeSeconds)
         => !_disposed && _session.SetAnimationScrub(enabled, timeSeconds);
 

@@ -21,15 +21,16 @@ public static class SceneViewportRenderMode
     public const int Specular = 15;      // Engine::ViewMode::GBuffer_Specular
     public const int AmbientOcclusion = 16; // Engine::ViewMode::GBuffer_AO
     public const int LightingOnly = 20;  // Engine::ViewMode::LightingOnly
+    public const int Rendered = 23;      // Engine::ViewMode::Rendered (v1.57)
 
     /// <summary>
     /// Display names in toolbar order; every entry is a mode the production
     /// 3D shader actually produces (the native boundary rejects the rest).
     /// </summary>
     public static IReadOnlyList<string> Names { get; } =
-        ["Shaded", "Wireframe", "Unlit", "X-Ray", "Cavity", "Normals", "Depth",
-         "Albedo", "Roughness", "Metallic", "Specular", "Ambient Occlusion",
-         "Lighting Only"];
+        ["Shaded", "Rendered", "Wireframe", "Unlit", "X-Ray", "Cavity",
+         "Normals", "Depth", "Albedo", "Roughness", "Metallic", "Specular",
+         "Ambient Occlusion", "Lighting Only"];
 
     /// <summary>
     /// True when the name maps to a mode the renderer actually produces. Used
@@ -54,6 +55,7 @@ public static class SceneViewportRenderMode
         "Specular" => Specular,
         "Ambient Occlusion" => AmbientOcclusion,
         "Lighting Only" => LightingOnly,
+        "Rendered" => Rendered,
         _ => Shaded,
     };
 
@@ -72,6 +74,7 @@ public static class SceneViewportRenderMode
         Specular => "Specular",
         AmbientOcclusion => "Ambient Occlusion",
         LightingOnly => "Lighting Only",
+        Rendered => "Rendered",
         _ => "Shaded",
     };
 }

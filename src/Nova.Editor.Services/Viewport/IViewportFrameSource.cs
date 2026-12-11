@@ -364,6 +364,12 @@ public interface IViewportFrameSource
         return false;
     }
 
+    /// <summary>
+    /// v1.57 (op 116): filmic exposure for the Rendered view mode.
+    /// Offline/fake sources stay inert.
+    /// </summary>
+    bool SetRenderExposure(float exposure) => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

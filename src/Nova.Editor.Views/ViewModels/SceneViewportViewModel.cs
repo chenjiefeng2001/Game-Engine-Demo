@@ -133,6 +133,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private bool _animationScrubEnabled;
     private float _animationScrubTime;
     private float _animationScrubDuration;
+    private float _renderExposure = 1.0f;
     private string _iblSourcePath = string.Empty;
     private string _iblSourceDraft = string.Empty;
     private double _widthDip;
@@ -2078,6 +2079,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _renderMode, value))
                 return;
 
+            // v1.57: hosts without the Rendered mode reject value 23 at the
+            // boundary; stay on Shaded instead of showing a lying label.
+            if (value == "Rendered" && !Capabilities.SupportsRenderedView)
+            {
+                Set(ref _renderMode, "Shaded", nameof(RenderMode));
+                value = "Shaded";
+            }
+
             // v1.26 op 78: presentation-only, applied to the next native frame.
             if (Capabilities.SupportsRenderModes &&
                 _workspace.ViewportFrameSource is { } source)
@@ -3288,6 +3297,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         // v1.56: adopt the engine-global scrub state the same way.
         RefreshAnimationScrubState();
         Raise(nameof(SupportsAnimationScrub));
+        Raise(nameof(SupportsRenderedView));
         Raise(nameof(SupportsShadow));
         Raise(nameof(SupportsIBLSource));
         Raise(nameof(CanSetIblSource));
@@ -5260,6 +5270,36 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     /// <summary>v1.56: op 114/115 edit-mode animation scrubbing surface.</summary>
     public bool SupportsAnimationScrub => Capabilities.SupportsAnimationScrub;
+
+    /// <summary>v1.57: Rendered view mode (op 116 exposure) surface.</summary>
+    public bool SupportsRenderedView => Capabilities.SupportsRenderedView;
+
+    /// <summary>
+    /// Filmic exposure for the Rendered view mode, clamped to the host's
+    /// [0.05, 16] contract and pushed through op 116; other modes ignore it.
+    /// </summary>
+    public float RenderExposure
+    {
+        get => _renderExposure;
+        set
+        {
+            var previous = _renderExposure;
+            var clamped = Math.Clamp(value, 0.05f, 16f);
+            if (!Set(ref _renderExposure, clamped))
+                return;
+            if (Capabilities.SupportsRenderedView &&
+                !ApplyRenderExposure())
+                Set(ref _renderExposure, previous, nameof(RenderExposure));
+        }
+    }
+
+    private bool ApplyRenderExposure()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsRenderedView)
+            return false;
+        return source.SetRenderExposure(_renderExposure);
+    }
 
     /// <summary>
     /// Authored scrub lock. The native host is authoritative, so the

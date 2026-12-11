@@ -63,6 +63,7 @@ namespace Engine {
 
         // ── Lighting Analysis ──
         LightingOnly        = 20,  /// 纯光照模式 — 所有物体灰色，仅显示光照
+        Rendered            = 23,  /// 成片模式 — 曝光 + ACES + sRGB 编码（ABI v1.57）
         LightmapDensity     = 21,  /// 光照贴图密度 — 棋盘格显示精度分布
         Overdraw           = 22,  /// Overdraw 热力图 — 半透明重叠可视化
         COUNT_Lighting      = 30,
@@ -110,6 +111,7 @@ namespace Engine {
 
             // Lighting
             case ViewMode::LightingOnly:     return "Lighting Only";
+            case ViewMode::Rendered:         return "Rendered";
             case ViewMode::LightmapDensity:  return "Lightmap Density";
             case ViewMode::Overdraw:         return "Overdraw Heatmap";
 
@@ -144,6 +146,7 @@ namespace Engine {
             case ViewMode::GBuffer_Velocity: return "Velocity";
 
             case ViewMode::LightingOnly:     return "Light";
+            case ViewMode::Rendered:         return "Rendered";
             case ViewMode::LightmapDensity:  return "LM Density";
             case ViewMode::Overdraw:         return "Overdraw";
 
@@ -196,6 +199,7 @@ namespace Engine {
             case ViewMode::GBuffer_AO:
             case ViewMode::GBuffer_Velocity:
             case ViewMode::LightingOnly:
+            case ViewMode::Rendered:
             case ViewMode::LightmapDensity:
             case ViewMode::Overdraw:
             case ViewMode::ShaderComplexity:
@@ -231,6 +235,7 @@ namespace Engine {
             case ViewMode::GBuffer_Specular:// 材质 specular strength
             case ViewMode::GBuffer_AO:      // 屏幕空间 AO 缓冲
             case ViewMode::LightingOnly:    // 灰度 + 光照
+            case ViewMode::Rendered:        // 曝光 + ACES + sRGB（ABI v1.57）
                 return true;
             default:
                 return false;

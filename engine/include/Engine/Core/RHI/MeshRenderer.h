@@ -134,6 +134,8 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void SetLightColor(const Vec3& color)    { if (m_Lights.empty()) m_Lights.push_back({}); m_Lights[0].color = color; }
         void SetLightIntensity(float intensity)  { if (m_Lights.empty()) m_Lights.push_back({}); m_Lights[0].intensity = intensity; }
         void SetAmbientColor(const Vec3& color)  { m_AmbientColor = color; }
+        // v1.57: filmic exposure for the Rendered view mode (u_Exposure).
+        void SetExposure(float exposure) { m_Exposure = exposure; }
 
         const Vec3& GetLightPosition()  const { return m_Lights.empty() ? m_AmbientColor : m_Lights[0].position; }
         const Vec3& GetLightColor()     const { return m_Lights.empty() ? m_AmbientColor : m_Lights[0].color; }
@@ -404,6 +406,7 @@ namespace AssetImport { struct MeshMaterialBinding; }
         Vec3 m_RawViewPos = {0, 0, 5};
 
         Vec3  m_AmbientColor  = {0.15f, 0.15f, 0.20f};
+        float m_Exposure = 1.0f;
         std::vector<Light> m_Lights;
         std::vector<LightProbeCapture> m_LightProbes;
 

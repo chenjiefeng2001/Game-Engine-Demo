@@ -4054,6 +4054,16 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         m_AnimationScrubEnabled = arg0 != 0;
         return 0;
     }
+    case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {
+        if (!m_Application)
+            return failPresentation("set render exposure: runtime unavailable");
+        if (!floatArg || !std::isfinite(floatArg[0]) || floatArg[0] < 0.05f ||
+            floatArg[0] > 16.0f)
+            return failPresentation(
+                "set render exposure: exposure outside [0.05, 16]");
+        m_Application->SetProductionExposure(floatArg[0]);
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE: {
         if (!m_Application)
             return fail("set environment source: runtime unavailable");

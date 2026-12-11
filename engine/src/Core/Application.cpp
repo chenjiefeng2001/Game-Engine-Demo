@@ -1222,6 +1222,11 @@ void Application::SetProductionShadowEnabled(bool enabled) {
   }
 }
 
+void Application::SetProductionExposure(float exposure) {
+  if (m_Production3DMeshRenderer)
+    m_Production3DMeshRenderer->SetExposure(exposure);
+}
+
 bool Application::ProductionShadowValid() const {
   return m_ProductionShadowMapper != nullptr &&
          m_ProductionShadowMapper->IsValid();
