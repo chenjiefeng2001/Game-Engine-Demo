@@ -232,6 +232,29 @@ public sealed class SceneViewportCapabilityTests
         noScrub[115 / 64] &= ~(1ul << (115 % 64));
         Assert.IsFalse(scrubbed.WithOpMask(noScrub).SupportsAnimationScrub);
 
+        // v1.57 adds op 116 + the Rendered view mode (ACES/exposure).
+        var rendered = SceneViewportCapabilities.FromAbi((1 << 16) | 57, 117);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostRenderedView,
+            rendered);
+        Assert.IsTrue(rendered.SupportsRenderedView);
+        Assert.IsTrue(rendered.SupportsAnimationScrub);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostAnimationScrub,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 57, 116));
+        var fullMask117 = new ulong[4];
+        for (var op = 0; op < 117; op++)
+            fullMask117[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(rendered, rendered.WithOpMask(fullMask117));
+        var noExposure = (ulong[])fullMask117.Clone();
+        noExposure[116 / 64] &= ~(1ul << (116 % 64));
+        Assert.IsFalse(rendered.WithOpMask(noExposure).SupportsRenderedView);
+
+        // RenderMode name/value mapping round-trips the filmic mode.
+        Assert.AreEqual(23,
+            SceneViewportRenderMode.ToViewMode("Rendered"));
+        Assert.AreEqual("Rendered",
+            SceneViewportRenderMode.ToName(
+                SceneViewportRenderMode.Rendered));
+
         // An empty mask strips every op-backed flag but keeps tier basics.
         var empty = probed.WithOpMask(new ulong[4]);
         Assert.IsFalse(empty.SupportsSSAO);

@@ -1708,9 +1708,9 @@ public sealed class SceneViewportWiringTests
         CollectionAssert.AreEqual(
             new[]
             {
-                "Shaded", "Wireframe", "Unlit", "X-Ray", "Cavity", "Normals",
-                "Depth", "Albedo", "Roughness", "Metallic", "Specular",
-                "Ambient Occlusion", "Lighting Only",
+                "Shaded", "Rendered", "Wireframe", "Unlit", "X-Ray", "Cavity",
+                "Normals", "Depth", "Albedo", "Roughness", "Metallic",
+                "Specular", "Ambient Occlusion", "Lighting Only",
             },
             SceneViewportRenderMode.Names.ToArray());
 
@@ -2129,6 +2129,32 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(
             NovaStrings.Get("viewport.lighting.shadow.unavailable"),
             modern.Scene.ShadowStatus);
+    }
+
+    [TestMethod]
+    public void Rendered_mode_and_exposure_are_gated_by_capability()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsRenderedView);
+        legacy.Scene.RenderMode = "Rendered";
+        Assert.AreEqual("Shaded", legacy.Scene.RenderMode,
+            "a pre-v1.57 host cannot produce the filmic mode");
+        legacy.Scene.RenderExposure = 2.0f;
+        Assert.AreEqual(0, legacy.Source.RenderExposureSetCalls,
+            "a pre-v1.57 host must never receive op 116");
+
+        using var modern = new Fixture(renderedView: true);
+        Assert.IsTrue(modern.Scene.SupportsRenderedView);
+        modern.Scene.RenderMode = "Rendered";
+        Assert.AreEqual("Rendered", modern.Scene.RenderMode);
+        Assert.AreEqual(1.0f, modern.Scene.RenderExposure, 1e-4f);
+        modern.Scene.RenderExposure = 2.5f;
+        Assert.AreEqual(1, modern.Source.RenderExposureSetCalls);
+        Assert.AreEqual(2.5f, modern.Source.LastRenderExposure, 1e-4f);
+        // Values clamp into the host contract range before dispatch.
+        modern.Scene.RenderExposure = 100f;
+        Assert.AreEqual(16f, modern.Scene.RenderExposure, 1e-4f);
+        Assert.AreEqual(16f, modern.Source.LastRenderExposure, 1e-4f);
     }
 
     [TestMethod]
@@ -2840,7 +2866,8 @@ public sealed class SceneViewportWiringTests
             bool navMesh = false,
             bool editorScripts = false,
             bool shadow = false,
-            bool animScrub = false)
+            bool animScrub = false,
+            bool renderedView = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2865,6 +2892,7 @@ public sealed class SceneViewportWiringTests
                 SupportsEditorScripts = editorScripts,
                 SupportsShadow = shadow,
                 SupportsAnimationScrub = animScrub,
+                SupportsRenderedView = renderedView,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3202,6 +3230,16 @@ public sealed class SceneViewportWiringTests
         public int ScrubSetCalls { get; private set; }
         public bool LastScrubEnabled { get; private set; }
         public float LastScrubTime { get; private set; }
+
+        public int RenderExposureSetCalls { get; private set; }
+        public float LastRenderExposure { get; private set; } = 1.0f;
+
+        public bool SetRenderExposure(float exposure)
+        {
+            RenderExposureSetCalls++;
+            LastRenderExposure = exposure;
+            return true;
+        }
 
         public bool SetAnimationScrub(bool enabled, float timeSeconds)
         {

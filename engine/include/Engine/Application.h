@@ -302,6 +302,8 @@ public:
   // the fixed production light direction when enabled and a valid GL
   // shadow mapper was created during production initialization.
   void SetProductionShadowEnabled(bool enabled);
+  // v1.57: filmic exposure for the Rendered view mode.
+  void SetProductionExposure(float exposure);
   bool ProductionShadowEnabled() const { return m_ProductionShadowEnabled; }
   bool ProductionShadowValid() const;
   uint32_t ProductionShadowMapSize() const;

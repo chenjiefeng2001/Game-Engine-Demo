@@ -16,6 +16,7 @@ uniform vec3 u_ViewPos,u_AmbientColor;
 // UI-EC EC-05 (v1.26): debug view channel. Values follow Engine::ViewMode.
 // Only channels this shader can actually produce are implemented below.
 uniform int u_ViewMode=0;
+uniform float u_Exposure=1.0;
 
 #define MAX_LIGHTS 4
 uniform int u_LightCount;uniform vec3 u_LightPos[MAX_LIGHTS];
@@ -223,6 +224,12 @@ void main(){
     }
     if(u_ViewMode==4){                      // X-Ray: translucent shell, no depth
         FragColor=vec4(result,0.22);return;
+    }
+    if(u_ViewMode==23){                     // Rendered: exposure + ACES + sRGB
+        vec3 c=max(result*u_Exposure,vec3(0.0));
+        c=clamp(c*(2.51*c+0.03)/(c*(2.43*c+0.59)+0.14),0.0,1.0);
+        c=mix(1.055*pow(c,vec3(1.0/2.4))-0.055,c*12.92,step(c,vec3(0.0031308)));
+        FragColor=vec4(c,base.a);return;
     }
     FragColor=vec4(result,base.a);
 }

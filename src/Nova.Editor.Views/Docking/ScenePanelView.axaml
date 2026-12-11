@@ -962,6 +962,13 @@
                                     IsEnabled="{Binding AnimationScrubEnabled}"
                                     IsVisible="{Binding SupportsAnimationScrub}"
                                     AutomationProperties.Name="{loc:Text viewport.animscrub.toggle}" />
+                            <TextBlock Text="{loc:Text viewport.rendered.exposure}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding SupportsRenderedView}" />
+                            <Slider Minimum="0.05" Maximum="16"
+                                    Value="{Binding RenderExposure, Mode=TwoWay}"
+                                    IsVisible="{Binding SupportsRenderedView}"
+                                    AutomationProperties.Name="{loc:Text viewport.rendered.exposure}" />
                           </StackPanel>
                         </nova:NovaGrid>
                         </ScrollViewer>

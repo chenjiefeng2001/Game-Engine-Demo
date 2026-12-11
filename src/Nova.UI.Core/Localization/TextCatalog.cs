@@ -594,6 +594,7 @@ public static class TextCatalogFactory
         yield return New("viewport.screenshot.saved", "Saved {0}");
         yield return New("viewport.screenshot.failed", "Screenshot failed");
         yield return New("viewport.screenshot.noframe", "No frame to save yet");
+        yield return New("viewport.rendered.exposure", "Rendered exposure");
         yield return New("viewport.ibl.source", "Environment HDR path");
         yield return New("viewport.ibl.apply", "Apply Environment");
         yield return New("viewport.ibl.browse", "Browse...");

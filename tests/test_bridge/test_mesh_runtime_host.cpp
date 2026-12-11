@@ -856,6 +856,62 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   0);
     }
 
+    // -- v1.57 rendered view mode + exposure --------------------------------
+    {
+        // Mode 23 (Rendered) is accepted at the boundary; unknown values
+        // still reject.
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 23,
+                                      0, nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 24,
+                                      0, nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  -1);
+        const float goodExposure[1] = {2.5f};
+        ASSERT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0, 0,
+                                      nullptr, nullptr, nullptr, goodExposure,
+                                      &result),
+                  0);
+        const float zeroExposure[1] = {0.0f};
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0, 0,
+                                      nullptr, nullptr, nullptr, zeroExposure,
+                                      &result),
+                  -1);
+        const float hugeExposure[1] = {100.0f};
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0, 0,
+                                      nullptr, nullptr, nullptr, hugeExposure,
+                                      &result),
+                  -1);
+        float nanExposure[1] = {0.0f};
+        nanExposure[0] = std::numeric_limits<float>::quiet_NaN();
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0, 0,
+                                      nullptr, nullptr, nullptr, nanExposure,
+                                      &result),
+                  -1);
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  -1);
+        // Restore the AO debug channel (16) the trailing sections expect,
+        // plus neutral exposure.
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 16,
+                                      0, nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        const float neutralExposure[1] = {1.0f};
+        ASSERT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_RENDER_EXPOSURE, 0, 0,
+                                      nullptr, nullptr, nullptr,
+                                      neutralExposure, &result),
+                  0);
+    }
+
     // -- v1.52 editor script host ------------------------------------------
     {
         const fs::path scriptDir = root / "assets" / "scripts";
