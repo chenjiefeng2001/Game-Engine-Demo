@@ -181,6 +181,23 @@ void Application::Shutdown() {
     m_ProductionIBLBaked = false;
     m_ProductionIBLSourcePath.clear();
   }
+  // v1.49: release the material-preview target while GL is still current.
+  if (m_GL) {
+    if (m_MaterialPreviewFbo != 0) {
+      m_GL->DeleteFramebuffers(1, &m_MaterialPreviewFbo);
+      m_MaterialPreviewFbo = 0;
+    }
+    if (m_MaterialPreviewColorTex != 0) {
+      m_GL->DeleteTextures(1, &m_MaterialPreviewColorTex);
+      m_MaterialPreviewColorTex = 0;
+    }
+    if (m_MaterialPreviewDepthTex != 0) {
+      m_GL->DeleteTextures(1, &m_MaterialPreviewDepthTex);
+      m_MaterialPreviewDepthTex = 0;
+    }
+  }
+  m_MaterialPreviewObject.reset();
+  m_MaterialPreviewSphere.reset();
   if (m_ProductionDebugDraw) {
     m_ProductionDebugDraw->Shutdown();
     m_ProductionDebugDraw.reset();
@@ -1185,6 +1202,126 @@ bool Application::SetProductionIBLSourcePath(const std::string& path) {
   Log::Warn("[E2.3] IBL unavailable for {}; Shaded keeps its single ambient term",
             path);
   return false;
+}
+
+bool Application::RenderMaterialPreview(
+    IRenderContext& context,
+    const std::shared_ptr<const AssetImport::MeshMaterialBinding>& binding,
+    std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight) {
+  outRgba.clear();
+  outWidth = 0;
+  outHeight = 0;
+  constexpr uint32_t kPreviewSize = 256;
+  if (!binding || !m_GL) return false;
+  if (!m_Production3DRenderReady &&
+      !InitProduction3DRenderResources(context)) {
+    return false;
+  }
+  if (!m_Production3DMeshRenderer) return false;
+
+  // Lazily create the preview sphere + offscreen target. The sphere rides
+  // the production MeshRenderer under a reserved sentinel GUID identity so
+  // its binding can never collide with a real project asset.
+  if (!m_MaterialPreviewObject) {
+    m_MaterialPreviewSphere =
+        std::make_shared<Mesh>(Mesh::CreateSphere(1.0f, 32));
+    m_MaterialPreviewObject =
+        std::make_shared<GameObject>("MaterialPreviewSphere");
+    auto* mc = m_MaterialPreviewObject->AddComponent<MeshComponent>();
+    mc->SetMesh(m_MaterialPreviewSphere);
+    mc->SetMeshGuid(
+        ResourceGUID::FromHex("ffffffffffffffffffffffffffffffff"));
+    mc->m_Visible = true;
+  }
+  if (m_MaterialPreviewFbo == 0) {
+    m_GL->GenTextures(1, &m_MaterialPreviewColorTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, m_MaterialPreviewColorTex);
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kPreviewSize, kPreviewSize, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_GL->GenTextures(1, &m_MaterialPreviewDepthTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, m_MaterialPreviewDepthTex);
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kPreviewSize,
+                     kPreviewSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT,
+                     nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_GL->GenFramebuffers(1, &m_MaterialPreviewFbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_MaterialPreviewFbo);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, m_MaterialPreviewColorTex, 0);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_TEXTURE_2D, m_MaterialPreviewDepthTex, 0);
+    const GLenum status = m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER);
+    m_GL->BindTexture(GL_TEXTURE_2D, 0);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+      m_GL->DeleteFramebuffers(1, &m_MaterialPreviewFbo);
+      m_GL->DeleteTextures(1, &m_MaterialPreviewColorTex);
+      m_GL->DeleteTextures(1, &m_MaterialPreviewDepthTex);
+      m_MaterialPreviewFbo = 0;
+      m_MaterialPreviewColorTex = 0;
+      m_MaterialPreviewDepthTex = 0;
+      Log::Warn("[MaterialPreview] offscreen target incomplete");
+      return false;
+    }
+  }
+
+  auto* renderer = m_Production3DMeshRenderer.get();
+  auto* mc = m_MaterialPreviewObject->GetComponent<MeshComponent>();
+  if (!mc) return false;
+  const auto gpu =
+      renderer->EnsureGpuMesh(m_MaterialPreviewSphere, mc->GetAssetIdentity());
+  if (!gpu) return false;
+  renderer->SetMeshMaterialBinding(gpu->Key(), binding);
+
+  GLint savedViewport[4] = {0, 0, 0, 0};
+  m_GL->GetIntegerv(GL_VIEWPORT, savedViewport);
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_MaterialPreviewFbo);
+  const GLenum drawBuffers[1] = {GL_COLOR_ATTACHMENT0};
+  m_GL->DrawBuffers(1, drawBuffers);
+  m_GL->Viewport(0, 0, static_cast<GLint>(kPreviewSize),
+                 static_cast<GLint>(kPreviewSize));
+  m_GL->Enable(GL_DEPTH_TEST);
+  m_GL->DepthFunc(GL_LESS);
+  m_GL->DepthMask(GL_TRUE);
+  m_GL->ClearColor(0.15f, 0.15f, 0.20f, 1.0f);
+  m_GL->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.2f),
+                                     glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+  const glm::mat4 proj =
+      glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 10.0f);
+  Mat4 viewMat{};
+  Mat4 projMat{};
+  std::memcpy(viewMat.Data(), glm::value_ptr(view), sizeof(glm::mat4));
+  std::memcpy(projMat.Data(), glm::value_ptr(proj), sizeof(glm::mat4));
+  renderer->SetCameraMatrices(viewMat, projMat, Vec3(0.0f, 0.0f, 3.2f));
+  context.SetViewMode(ViewMode::Normal);
+  renderer->Render({m_MaterialPreviewObject.get()});
+
+  outRgba.resize(static_cast<size_t>(kPreviewSize) * kPreviewSize * 4);
+  m_GL->ReadBuffer(GL_COLOR_ATTACHMENT0);
+  m_GL->ReadPixels(0, 0, static_cast<GLsizei>(kPreviewSize),
+                   static_cast<GLsizei>(kPreviewSize), GL_RGBA,
+                   GL_UNSIGNED_BYTE, outRgba.data());
+  const GLenum glError = m_GL->GetError();
+
+  renderer->RemoveMeshGpuResource(gpu->Key());
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+  m_GL->Viewport(savedViewport[0], savedViewport[1], savedViewport[2],
+                 savedViewport[3]);
+  if (glError != GL_NO_ERROR) {
+    outRgba.clear();
+    Log::Warn("[MaterialPreview] readback produced a GL error");
+    return false;
+  }
+  outWidth = kPreviewSize;
+  outHeight = kPreviewSize;
+  return true;
 }
 
 Rendering::GraphRetirementTicket Application::GetProductionGraphRetirementTicket() const {

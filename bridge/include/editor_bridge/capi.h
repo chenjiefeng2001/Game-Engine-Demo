@@ -645,7 +645,12 @@ typedef int32_t EngineHostStage;
 /// runtime thread (GL make-current bracketing like presentation readback).
 /// The attempted path is reported through the existing op-95 state; a failed
 /// bake is not a dispatch failure. Existing ops 0..98 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 48)
+/// v1.48 -> v1.49: additive Fetch-only op 100 GET_MATERIAL_PREVIEW renders a
+/// preview sphere with the given committed Material asset's binding into a
+/// 256x256 offscreen target on the runtime thread and returns the usual
+/// frame packet (16B header + bottom-up RGBA). Existing ops 0..99 and all
+/// structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 49)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -958,12 +963,25 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// path is rejected; a missing/unreadable file still succeeds as a
     /// dispatch (baked=0) so the UI can show the honest fallback state.
     ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE = 99,
-    ENGINE_HOST_OP_COUNT = 100
+    /// v1.49 additive Fetch-only: strArg = committed Material asset path.
+    /// Renders the preview sphere (256x256) with that material's binding and
+    /// returns the frame packet (header + bottom-up RGBA). A path that does
+    /// not resolve to a bindable Material asset fails instead of returning a
+    /// fabricated image.
+    ENGINE_HOST_OP_GET_MATERIAL_PREVIEW = 100,
+    ENGINE_HOST_OP_COUNT = 101
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
 /// header = width(4) + height(4) + frame_id(8) = 16 字节；像素 = w * h * 4。
 #define ENGINE_HOST_FRAME_PACKET_HEADER_BYTES 16
+
+/// v1.49: fixed material-preview target size and its packet capacity
+/// (header + 256*256 RGBA). Compile-time constants, not ABI structures.
+#define ENGINE_HOST_MATERIAL_PREVIEW_SIZE 256
+#define ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES \
+    (ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + \
+     ENGINE_HOST_MATERIAL_PREVIEW_SIZE * ENGINE_HOST_MATERIAL_PREVIEW_SIZE * 4)
 
 /// Slice E：容量按**最大尺寸**计算，调用方一次分配、逐帧复用。
 /// 单帧实际字节数 = `16 + w*h*4`，其中 w/h 来自 header（<= 最大尺寸）。

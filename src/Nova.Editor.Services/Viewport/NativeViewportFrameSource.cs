@@ -325,6 +325,20 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetEnvironmentSource(string path)
         => !_disposed && _session.SetEnvironmentSource(path);
 
+    public bool TryRenderMaterialPreview(string materialPath, out int width,
+        out int height, out byte[] rgba)
+    {
+        if (_disposed)
+        {
+            width = 0;
+            height = 0;
+            rgba = Array.Empty<byte>();
+            return false;
+        }
+        return _session.TryRenderMaterialPreview(materialPath, out width,
+            out height, out rgba);
+    }
+
     public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         if (_disposed)

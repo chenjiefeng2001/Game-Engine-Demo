@@ -121,7 +121,16 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         const std::string bytes = MeshJson();
         f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     }
+    // A committed red material for the v1.49 preview fetch below.
+    const std::string materialPath = "assets/preview_red.m0.material.json";
+    {
+        std::ofstream f(root / materialPath, std::ios::binary | std::ios::trunc);
+        const std::string bytes =
+            R"JSON({"format":"material","formatVersion":1,"slot":0,"name":"PreviewRed","baseColorFactor":[1,0,0,1],"metallicFactor":0,"roughnessFactor":0.9,"emissiveFactor":[0,0,0],"alphaCutoff":0.5,"alphaMode":"OPAQUE","baseColorTexture":{"present":false},"normalTexture":{"present":false},"occlusionTexture":{"present":false},"emissiveTexture":{"present":false},"metallicRoughnessTexture":{"present":false}})JSON";
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
     ContentRegistry registry;
+    (void)registry.Import(materialPath, AssetType::Material);
     const ResourceGUID guid = registry.Import(meshPath, AssetType::Mesh);
     const std::string manifestJson = registry.SerializeManifest();
     const std::string sceneJson =
@@ -337,6 +346,57 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(restored.active, 1u);
         EXPECT_STREQ(restored.source_path, originalSource.c_str());
         EXPECT_TRUE(engineHost->ProductionIBLActiveForTesting());
+    }
+
+    // -- v1.49 material preview -------------------------------------------
+    // The preview is fetch-only: Dispatch must reject it, Fetch must render
+    // the committed red material (center region red-dominant), and an
+    // unknown material path must fail instead of fabricating pixels.
+    EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_GET_MATERIAL_PREVIEW, 0, 0,
+                                  materialPath.c_str(), nullptr, nullptr,
+                                  nullptr, &result),
+              -1);
+    EXPECT_EQ(result.status, ENGINE_HOST_STATUS_INVALID_STATE);
+    {
+        std::vector<uint8_t> packet(ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES);
+        const int32_t fetched = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_MATERIAL_PREVIEW, 0, materialPath.c_str(),
+            nullptr, nullptr, packet.data(),
+            static_cast<int32_t>(packet.size()), &result);
+        ASSERT_EQ(fetched, ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES);
+        int32_t w = 0;
+        int32_t h = 0;
+        std::memcpy(&w, packet.data(), sizeof(w));
+        std::memcpy(&h, packet.data() + 4, sizeof(h));
+        EXPECT_EQ(w, ENGINE_HOST_MATERIAL_PREVIEW_SIZE);
+        EXPECT_EQ(h, ENGINE_HOST_MATERIAL_PREVIEW_SIZE);
+        const uint8_t* pixels =
+            packet.data() + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES;
+        double rSum = 0.0;
+        double gSum = 0.0;
+        double bSum = 0.0;
+        int count = 0;
+        for (int32_t y = h / 2 - 4; y < h / 2 + 4; ++y) {
+            for (int32_t x = w / 2 - 4; x < w / 2 + 4; ++x) {
+                const size_t off =
+                    (static_cast<size_t>(y) * static_cast<size_t>(w) +
+                     static_cast<size_t>(x)) * 4;
+                rSum += pixels[off];
+                gSum += pixels[off + 1];
+                bSum += pixels[off + 2];
+                ++count;
+            }
+        }
+        EXPECT_GT(rSum / count, gSum / count + 25.0);
+        EXPECT_GT(rSum / count, bSum / count + 25.0);
+    }
+    {
+        std::vector<uint8_t> packet(ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES);
+        const int32_t fetched = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_MATERIAL_PREVIEW, 0,
+            "assets/no_such_material.material.json", nullptr, nullptr,
+            packet.data(), static_cast<int32_t>(packet.size()), &result);
+        EXPECT_LE(fetched, 0);
     }
 
     // The AO debug channel replaces the frame with the raw AO term. Cleared

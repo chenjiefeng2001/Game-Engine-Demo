@@ -194,6 +194,7 @@ public static class TextCatalogFactory
 
         yield return New("assets.footer", "{0} files · {1} folders");
         yield return New("assets.preview.empty", "Select an asset to preview its metadata");
+        yield return New("assets.preview.material", "Material preview");
         yield return New("assets.import", "Import");
         yield return New("assets.import.tip", "Import supported files into the asset root");
         yield return New("assets.import.no-root", "No asset root is available");

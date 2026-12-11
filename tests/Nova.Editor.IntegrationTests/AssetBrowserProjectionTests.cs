@@ -31,6 +31,35 @@ public sealed class AssetBrowserProjectionTests
     }
 
     [TestMethod]
+    public void Material_selection_renders_a_preview_through_the_handler()
+    {
+        File.WriteAllText(Path.Combine(_directory, "red.material.json"), "{}");
+        var vm = new AssetBrowserViewModel(_directory);
+        var calls = 0;
+        string? seenPath = null;
+        vm.MaterialPreviewHandler = relative =>
+        {
+            calls++;
+            seenPath = relative;
+            return new MaterialPreviewData(1, 1, new byte[] { 255, 0, 0, 255 });
+        };
+
+        var text = vm.Cards.Single(card => card.Name == "a.txt");
+        vm.SelectCard(text);
+        Assert.AreEqual(0, calls, "non-material assets never render a preview");
+        Assert.IsNull(vm.MaterialPreview);
+        Assert.IsFalse(vm.HasMaterialPreview);
+
+        var material = vm.Cards.Single(card => card.Name == "red.material.json");
+        vm.SelectCard(material);
+        Assert.AreEqual(1, calls);
+        Assert.AreEqual("red.material.json", seenPath);
+        Assert.IsNotNull(vm.MaterialPreview);
+        Assert.AreEqual(1, vm.MaterialPreview!.Width);
+        Assert.IsTrue(vm.HasMaterialPreview);
+    }
+
+    [TestMethod]
     public void Folder_tree_lists_every_directory_and_the_root_is_selected()
     {
         var vm = new AssetBrowserViewModel(_directory);

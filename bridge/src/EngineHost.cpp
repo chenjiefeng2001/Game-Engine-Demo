@@ -21,6 +21,7 @@
 #include "Engine/Core/RHI/MeshGpuResource.h"
 #include "Engine/Core/RHI/MeshRenderer.h"
 #include "Engine/Core/RHI/TextureGpuResource.h"
+#include "AssetImport/MaterialRuntimeBinding.h"
 #include "Engine/Core/Renderer/SpriteBatch.h"
 #include "Engine/Platform/PlatformUtils.h"
 #include "Engine/Scripting/GameplayAPI.h"
@@ -3399,7 +3400,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            op == ENGINE_HOST_OP_GET_PRESENTATION_SURFACE_STATE ||
            op == ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE ||
            // v1.47: the bone-name read is a pure scene query.
-           op == ENGINE_HOST_OP_GET_SKINNING_BONES;
+           op == ENGINE_HOST_OP_GET_SKINNING_BONES ||
+            // v1.49: the preview render only ever leaves through Fetch.
+            op == ENGINE_HOST_OP_GET_MATERIAL_PREVIEW;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3476,6 +3479,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(RenderStatsV1));
     case ENGINE_HOST_OP_GET_ENVIRONMENT_STATE:
         return static_cast<int32_t>(sizeof(EnvironmentStateV1));
+    case ENGINE_HOST_OP_GET_MATERIAL_PREVIEW:
+        return ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES;
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -4077,6 +4082,42 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         }
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_MATERIAL_PREVIEW: {
+        // v1.49: render the preview sphere with the committed Material
+        // asset's binding and return the standard frame packet. The render
+        // runs on this (runtime) thread inside the fetch Submit, bracketed
+        // by make-current/uncurrent exactly like presentation readback.
+        const char* path = strArg ? strArg : "";
+        if (*path == '\0')
+            return fail("get material preview: path must not be empty");
+        if (!m_Application || !m_RenderContext || !m_MeshRuntimeScene)
+            return fail("get material preview: runtime unavailable");
+        const int32_t required = ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES;
+        if (capacity < required)
+            return fail("get material preview: output buffer too small");
+        const auto built = m_MeshRuntimeScene->BuildPreviewMaterialBinding(path);
+        if (!built.ok || !built.binding)
+            return fail(("get material preview: " + built.error).c_str());
+        if (MakeRuntimeContextCurrent() != 0)
+            return fail("get material preview: failed to make GL context current");
+        std::vector<uint8_t> rgba;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        const bool rendered = m_Application->RenderMaterialPreview(
+            *m_RenderContext, built.binding, rgba, width, height);
+        if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
+        if (!rendered || width == 0 || height == 0 ||
+            rgba.size() < static_cast<size_t>(width) * height * 4)
+            return fail("get material preview: preview render failed");
+        const int32_t pixelBytes = static_cast<int32_t>(width * height * 4);
+        const uint64_t frameId = 0;
+        std::memcpy(outBuffer + 0, &width, sizeof(int32_t));
+        std::memcpy(outBuffer + 4, &height, sizeof(int32_t));
+        std::memcpy(outBuffer + 8, &frameId, sizeof(uint64_t));
+        std::memcpy(outBuffer + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES,
+                    rgba.data(), static_cast<size_t>(pixelBytes));
+        return ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + pixelBytes;
     }
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
         if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))

@@ -24,12 +24,14 @@ namespace Nova.Editor.Native;
 /// and v1.46 adds bit 12 for the real per-vertex bone weights; v1.47 adds op 97
 /// GET_SKINNING_BONES and op 98 SET_WEIGHT_BONE for per-bone filtering
 /// (count 97 -> 99); v1.48 adds op 99 SET_ENVIRONMENT_SOURCE to rebake the
-/// production IBL from a chosen Radiance .hdr (count 99 -> 100).
+/// production IBL from a chosen Radiance .hdr (count 99 -> 100); v1.49 adds
+/// fetch-only op 100 GET_MATERIAL_PREVIEW rendering the preview sphere
+/// (count 100 -> 101).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 48;
-    public const int OpCount = 100;
+    public const int ExpectedAbiVersion = (1 << 16) | 49;
+    public const int OpCount = 101;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -98,6 +100,12 @@ public static class EditorBridgeApi
     public const int OpGetSkinningBones = 97;
     public const int OpSetWeightBone = 98;
     public const int OpSetEnvironmentSource = 99;
+    public const int OpGetMaterialPreview = 100;
+
+    /// <summary>v1.49: fixed 256x256 preview packet (16B header + RGBA).</summary>
+    public const int MaterialPreviewSize = 256;
+    public const int MaterialPreviewPacketBytes =
+        FrameHeaderBytes + MaterialPreviewSize * MaterialPreviewSize * 4;
 
     /// <summary>v1.47: op 97 returns at most 64 KiB of joined bone names.</summary>
     public const int SkinningBonesBufferBytes = 65536;

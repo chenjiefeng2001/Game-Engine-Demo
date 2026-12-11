@@ -19,8 +19,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 48, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(100, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 49, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(101, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
@@ -34,6 +34,7 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreEqual(97, EditorBridgeApi.OpGetSkinningBones);
         Assert.AreEqual(98, EditorBridgeApi.OpSetWeightBone);
         Assert.AreEqual(99, EditorBridgeApi.OpSetEnvironmentSource);
+        Assert.AreEqual(100, EditorBridgeApi.OpGetMaterialPreview);
     }
 
     [TestMethod]
@@ -86,6 +87,16 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsFalse(weightBone.SupportsIBLSource);
         Assert.AreSame(SceneViewportCapabilities.EngineHostWeightBone,
             SceneViewportCapabilities.FromAbi((1 << 16) | 48, 99));
+        // v1.49 adds op 100 for the material preview sphere.
+        var materialPreview =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 49, 101);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMaterialPreview,
+            materialPreview);
+        Assert.IsTrue(materialPreview.SupportsMaterialPreview);
+        Assert.IsTrue(materialPreview.SupportsIBLSource);
+        Assert.IsFalse(environmentSource.SupportsMaterialPreview);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironmentSource,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 49, 100));
         Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats,
             SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95));
     }
@@ -107,8 +118,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 48, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(100, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 49, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(101, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);
