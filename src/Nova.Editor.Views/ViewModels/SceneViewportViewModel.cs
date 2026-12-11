@@ -1300,6 +1300,16 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public void ToggleProportionalEditing()
         => ProportionalEditing = !ProportionalEditing;
 
+    /// <summary>
+    /// Wheel adjustment of the falloff radius during a transform drag. The
+    /// policy owns the curve and the clamps; the setter owns the notification,
+    /// so the slider and label follow a mid-drag wheel exactly like an
+    /// authored radius change.
+    /// </summary>
+    public void AdjustProportionalRadius(float wheelDelta)
+        => ProportionalRadius =
+            ProportionalEditingPolicy.AdjustRadius(ProportionalRadius, wheelDelta);
+
     public string MoveToolTip => ToolTipFor("viewport.tool.move.tip");
 
     public string RotateToolTip => ToolTipFor("viewport.tool.rotate.tip");
