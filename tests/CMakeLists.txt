@@ -66,6 +66,7 @@ add_test(NAME test_job COMMAND test_job)
 # Vulkan 时它只提供一个返回 nullptr 的桩，因此这里无条件列出。
 add_executable(test_renderer
     test_renderer/GL46DeviceTest.cpp
+    test_renderer/LightProbeSelectionTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
     test_renderer/GPUSkinningPixelTest.cpp

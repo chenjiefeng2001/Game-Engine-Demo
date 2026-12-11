@@ -114,6 +114,17 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void SetLightProbes(const std::vector<LightProbeCapture>& captures) {
             m_LightProbes = captures;
         }
+        struct LightProbeSelection {
+            const LightProbeCapture* best = nullptr;
+            const LightProbeCapture* second = nullptr;
+            float bestWeight = 0.0f;
+            float secondWeight = 0.0f;
+        };
+        // Pure nearest-two selection with smoothstep-in-range weights;
+        // shared by every color pass so sampling cannot drift between paths.
+        static LightProbeSelection SelectLightProbes(
+            const std::vector<LightProbeCapture>& captures,
+            const Vec3& worldPosition);
         const std::vector<LightProbeCapture>& GetLightProbes() const {
             return m_LightProbes;
         }

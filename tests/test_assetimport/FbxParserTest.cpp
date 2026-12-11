@@ -43,6 +43,13 @@ std::vector<uint8_t> StringProp(const std::string& value) {
     return out;
 }
 
+std::vector<uint8_t> DoubleScalarProp(double value) {
+    std::vector<uint8_t> out;
+    out.push_back('D');
+    AppendF64(&out, value);
+    return out;
+}
+
 std::vector<uint8_t> Int64Prop(int64_t value) {
     std::vector<uint8_t> out;
     out.push_back('L');
@@ -279,12 +286,106 @@ TEST(FbxParserTest, CompressedRandomFloatsRoundTripThroughInflate) {
     EXPECT_NEAR(r.mesh.vertices[0].position[1], -9.499785f, 1e-3f);
 }
 
-TEST(FbxParserTest, AsciiFbxIsRejectedAsUnsupported) {
-    const std::string text = "; FBX 7.4.0 project file\nObjects: {\n}\n";
+TEST(FbxParserTest, AsciiFbxGeometryAndMaterialParse) {
+    const std::string text =
+        "; FBX 7.4.0 project file\n"
+        "FBXHeaderExtension:  {\n"
+        "}\n"
+        "Objects:  {\n"
+        "    Geometry: 123, \"Mesh\", \"Mesh\" {\n"
+        "        Vertices: *12 {\n"
+        "            a: 0,0,0,1,0,0,1,1,0,0,1,0\n"
+        "        }\n"
+        "        PolygonVertexIndex: *4 {\n"
+        "            a: 0,1,2,-4\n"
+        "        }\n"
+        "        LayerElementNormal: 0 {\n"
+        "            Normals: *12 {\n"
+        "                a: 0,0,1,0,0,1,0,0,1,0,0,1\n"
+        "            }\n"
+        "            NormalIndex: *4 {\n"
+        "                a: 0,1,2,3\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    Material: 777, \"MatRed\", \"\" {\n"
+        "        Properties70:  {\n"
+        "            P: \"DiffuseColor\", \"ColorRGB\", \"Color\", 1,0,0\n"
+        "            P: \"Opacity\", \"double\", \"Number\", 0.5\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "Connections:  {\n"
+        "    C: \"OP\",777,123, \"Material::\"\n"
+        "}\n";
+    const ImportResult r =
+        Parse(std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.vertices.size(), 4u);
+    EXPECT_EQ(r.mesh.indices.size(), 6u);
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_EQ(r.mesh.materials[0].name, "MatRed");
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColorFactor[0], 1.0f);
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColorFactor[3], 0.5f);
+    EXPECT_EQ(r.mesh.materials[0].alphaMode,
+              Engine::AssetImport::AlphaModeIR::Blend);
+    ASSERT_EQ(r.mesh.primitives.size(), 1u);
+    EXPECT_EQ(r.mesh.primitives[0].materialIndex, 0u);
+}
+
+TEST(FbxParserTest, NonFbxBytesAreRejected) {
+    const std::string text = "this is not an fbx file at all";
     const ImportResult r =
         Parse(std::vector<uint8_t>(text.begin(), text.end()));
     EXPECT_FALSE(r.ok);
-    EXPECT_TRUE(HasCode(r, Engine::AssetImport::kCodeFbxUnsupported));
+    EXPECT_TRUE(HasCode(r, Engine::AssetImport::kCodeFbxBadMagic));
+}
+
+TEST(FbxParserTest, BinaryMaterialsConnectToGeometry) {
+    NodeSpec material{"Material",
+                      {StringProp(std::string("MatBlue") + '\0' + '\x01' +
+                                      "Material"),
+                       Int64Prop(777)},
+                      {NodeSpec{"Properties70", {},
+                                {NodeSpec{"P",
+                                           {StringProp("DiffuseColor"),
+                                            StringProp("ColorRGB"),
+                                            StringProp("Color"),
+                                            DoubleScalarProp(0),
+                                            DoubleScalarProp(0),
+                                            DoubleScalarProp(1)},
+                                           {}},
+                                 NodeSpec{"P",
+                                           {StringProp("Metallic"),
+                                            StringProp("double"),
+                                            StringProp("Number"),
+                                            DoubleScalarProp(0.25)},
+                                           {}}}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                    {StringProp("OP"), Int64Prop(777),
+                                     Int64Prop(12345),
+                                     StringProp("Material::")},
+                                    {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                {0, 1, -3}),
+                   material}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_EQ(r.mesh.materials[0].name, "MatBlue");
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColorFactor[2], 1.0f);
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].metallicFactor, 0.25f);
+    ASSERT_EQ(r.mesh.primitives.size(), 1u);
+    EXPECT_EQ(r.mesh.primitives[0].materialIndex, 0u);
 }
 
 TEST(FbxParserTest, TruncatedBinaryFailsClosed) {
