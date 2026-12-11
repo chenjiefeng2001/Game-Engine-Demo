@@ -1086,6 +1086,18 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
       m_ProductionAOCompositeShader && !m_ProductionAOCompositeShader->IsFailed() &&
       m_ProductionAOCompositeShader->IsLoaded();
   m_ProductionAOPostReady = cavityShaderOk && compositeShaderOk;
+  m_ProductionFxaaShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/fxaa.frag");
+  m_ProductionFxaaReady = m_ProductionFxaaShader &&
+                          !m_ProductionFxaaShader->IsFailed() &&
+                          m_ProductionFxaaShader->IsLoaded();
+  if (m_ProductionFxaaReady) {
+    Log::Info("[FXAA] fullscreen FXAA ready");
+  } else {
+    Log::Warn("[FXAA] shader failed to build; FXAA disabled");
+    m_ProductionFxaaShader.reset();
+  }
   if (m_ProductionAOPostReady) {
     if (m_GL && m_ProductionAOVao == 0)
       m_GL->GenVertexArrays(1, &m_ProductionAOVao);
@@ -2849,6 +2861,14 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         vpW, vpH, replaceColor, strength);
   }
 
+  // FXAA: full-frame only, Shaded/Rendered channels only; runs
+  // after AO compositing and before editor overlays so gizmo edges stay crisp.
+  if (viewportWidth <= 0 &&
+      (m_ProductionViewMode == ViewMode::Normal ||
+       m_ProductionViewMode == ViewMode::Rendered)) {
+    RenderProductionFxaaPost(targetWidth, targetHeight);
+  }
+
   // C5-1: DebugDraw EndFrame after scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
     m_ProductionDebugDraw->EndFrame();
@@ -3177,6 +3197,118 @@ void Application::RenderProductionObjectIdHighlight(uint32_t pickTextureId,
 
   if (!blendWasEnabled) m_GL->Disable(GL_BLEND);
   if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+}
+
+bool Application::RenderProductionFxaaPost(uint32_t targetWidth,
+                                           uint32_t targetHeight) {
+  if (!m_GL || !m_ProductionFxaaReady || !m_ProductionFxaaShader ||
+      m_ProductionAOVao == 0 || m_ProductionRenderTargetFbo == 0 ||
+      targetWidth == 0 || targetHeight == 0) {
+    return false;
+  }
+
+  // Source = presentation FBO color attachment (bound by the caller).
+  GLint sourceTex = 0;
+  m_GL->GetFramebufferAttachmentParameteriv(
+      GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+      GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &sourceTex);
+  if (sourceTex <= 0) return false;
+
+  // Lazy (re)allocate the FXAA target at the presentation size.
+  if (m_ProductionFxaaFbo == 0 || m_ProductionFxaaWidth != targetWidth ||
+      m_ProductionFxaaHeight != targetHeight) {
+    if (m_ProductionFxaaFbo != 0) {
+      m_GL->DeleteFramebuffers(1, &m_ProductionFxaaFbo);
+      m_ProductionFxaaFbo = 0;
+    }
+    if (m_ProductionFxaaTex != 0) {
+      m_GL->DeleteTextures(1, &m_ProductionFxaaTex);
+      m_ProductionFxaaTex = 0;
+    }
+    m_GL->GenTextures(1, &m_ProductionFxaaTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionFxaaTex);
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
+                     static_cast<GLint>(targetWidth),
+                     static_cast<GLint>(targetHeight), 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_GL->GenFramebuffers(1, &m_ProductionFxaaFbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionFxaaFbo);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, m_ProductionFxaaTex, 0);
+    const GLenum fxaaDrawBuffer[1] = {GL_COLOR_ATTACHMENT0};
+    m_GL->DrawBuffers(1, fxaaDrawBuffer);
+    if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
+        GL_FRAMEBUFFER_COMPLETE) {
+      Log::Warn("[FXAA] framebuffer incomplete; FXAA disabled");
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+      m_GL->DeleteFramebuffers(1, &m_ProductionFxaaFbo);
+      m_ProductionFxaaFbo = 0;
+      m_GL->DeleteTextures(1, &m_ProductionFxaaTex);
+      m_ProductionFxaaTex = 0;
+      m_ProductionFxaaWidth = 0;
+      m_ProductionFxaaHeight = 0;
+      m_ProductionFxaaReady = false;
+      return false;
+    }
+    m_ProductionFxaaWidth = targetWidth;
+    m_ProductionFxaaHeight = targetHeight;
+  }
+
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
+  GLint depthMask = GL_TRUE;
+  m_GL->GetIntegerv(GL_DEPTH_WRITEMASK, &depthMask);
+
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionFxaaFbo);
+  m_GL->Viewport(0, 0, static_cast<GLint>(targetWidth),
+                 static_cast<GLint>(targetHeight));
+  m_GL->Disable(GL_SCISSOR_TEST);
+  m_GL->Disable(GL_BLEND);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->DepthMask(GL_FALSE);
+  m_GL->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+  auto *fxaa = m_ProductionFxaaShader.get();
+  fxaa->Bind();
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(sourceTex));
+  fxaa->SetInt("u_Source", 0);
+  const float texelSize[2] = {1.0f / static_cast<float>(targetWidth),
+                              1.0f / static_cast<float>(targetHeight)};
+  fxaa->SetVec2("u_TexelSize", texelSize);
+  m_GL->BindVertexArray(m_ProductionAOVao);
+  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  m_GL->BindVertexArray(0);
+  fxaa->Unbind();
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+
+  // Resolve back into the presentation target (color only; the depth
+  // texture the AO post samples was already consumed above).
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionFxaaFbo);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(targetWidth),
+                        static_cast<GLint>(targetHeight), 0, 0,
+                        static_cast<GLint>(targetWidth),
+                        static_cast<GLint>(targetHeight),
+                        GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+
+  m_GL->DepthMask(depthMask != 0 ? GL_TRUE : GL_FALSE);
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+  else m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+  else m_GL->Disable(GL_BLEND);
+  if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+  else m_GL->Disable(GL_SCISSOR_TEST);
+  return true;
 }
 
 bool Application::RenderProductionCavityPost(
