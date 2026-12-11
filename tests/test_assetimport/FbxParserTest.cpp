@@ -388,6 +388,135 @@ TEST(FbxParserTest, BinaryMaterialsConnectToGeometry) {
     EXPECT_EQ(r.mesh.primitives[0].materialIndex, 0u);
 }
 
+TEST(FbxParserTest, BinaryTextureReferenceFillsBaseColorSlot) {
+    NodeSpec material{"Material",
+                      {StringProp(std::string("MatBlue") + '\0' + '\x01' +
+                                      "Material"),
+                       Int64Prop(777)},
+                      {}};
+    NodeSpec texture{"Texture",
+                     {Int64Prop(555),
+                      StringProp(std::string("wood") + '\0' + '\x01' +
+                                  "Texture")},
+                     {NodeSpec{"FileName",
+                               {StringProp("textures\\wood.png")}, {}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                  {StringProp("OP"), Int64Prop(777),
+                                   Int64Prop(12345), StringProp("Material::")},
+                                  {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(555),
+                                    Int64Prop(777),
+                                    StringProp("DiffuseColor")},
+                                   {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                {0, 1, -3}),
+                   material, texture}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_TRUE(r.mesh.materials[0].baseColor.present);
+    EXPECT_EQ(r.mesh.materials[0].baseColor.imageIndex, 0u);
+    // Raw parser output leaves resolvedAssetPath to the commit flow.
+    EXPECT_TRUE(r.mesh.materials[0].baseColor.resolvedAssetPath.empty());
+    ASSERT_EQ(r.mesh.images.size(), 1u);
+    EXPECT_EQ(r.mesh.images[0].uri, "textures/wood.png");
+    ASSERT_EQ(r.mesh.primitives.size(), 1u);
+    EXPECT_EQ(r.mesh.primitives[0].materialIndex, 0u);
+}
+
+TEST(FbxParserTest, AsciiVideoTextureReferenceFillsNormalSlot) {
+    const std::string text =
+        "; FBX 7.4.0 project file\n"
+        "Objects:  {\n"
+        "    Geometry: 123, \"Mesh\", \"Mesh\" {\n"
+        "        Vertices: *9 {\n"
+        "            a: 0,0,0,1,0,0,0,1,0\n"
+        "        }\n"
+        "        PolygonVertexIndex: *3 {\n"
+        "            a: 0,1,-3\n"
+        "        }\n"
+        "    }\n"
+        "    Material: 777, \"Mat\", \"\" {\n"
+        "    }\n"
+        "    Texture: 555, \"nrm\", \"\" {\n"
+        "    }\n"
+        "    Video: 556, \"vid\", \"\" {\n"
+        "        Type: \"Video\"\n"
+        "        FileName: \"textures/nrm.png\"\n"
+        "    }\n"
+        "}\n"
+        "Connections:  {\n"
+        "    C: \"OO\",556,555\n"
+        "    C: \"OP\",555,777, \"NormalMap\"\n"
+        "    C: \"OP\",777,123, \"Material::\"\n"
+        "}\n";
+    const ImportResult r =
+        Parse(std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_TRUE(r.mesh.materials[0].normal.present);
+    EXPECT_EQ(r.mesh.materials[0].normal.imageIndex, 0u);
+    ASSERT_EQ(r.mesh.images.size(), 1u);
+    EXPECT_EQ(r.mesh.images[0].uri, "textures/nrm.png");
+}
+
+TEST(FbxParserTest, EmbeddedVideoMediaWarnsAndStaysUntextured) {
+    NodeSpec material{"Material",
+                      {StringProp(std::string("Mat") + '\0' + '\x01' +
+                                      "Material"),
+                       Int64Prop(777)},
+                      {}};
+    NodeSpec texture{"Texture",
+                     {Int64Prop(555),
+                      StringProp(std::string("tex") + '\0' + '\x01' +
+                                  "Texture")},
+                     {}};
+    NodeSpec video{"Video",
+                   {Int64Prop(556),
+                    StringProp(std::string("vid") + '\0' + '\x01' + "Video")},
+                   {NodeSpec{"Content", {}, {}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                  {StringProp("OO"), Int64Prop(556),
+                                   Int64Prop(555)},
+                                  {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(555),
+                                    Int64Prop(777),
+                                    StringProp("DiffuseColor")},
+                                   {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(777),
+                                    Int64Prop(12345),
+                                    StringProp("Material::")},
+                                   {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                {0, 1, -3}),
+                   material, texture, video}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    EXPECT_TRUE(HasCode(r, Engine::AssetImport::kCodeFbxUnsupported));
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_FALSE(r.mesh.materials[0].baseColor.present);
+    EXPECT_TRUE(r.mesh.images.empty());
+}
+
 TEST(FbxParserTest, BinaryModelTransformsBakeIntoVertices) {
     auto lcl = [](const char* name, double x, double y, double z) {
         return NodeSpec{"P",
