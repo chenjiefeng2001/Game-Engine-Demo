@@ -467,6 +467,11 @@ public static class TextCatalogFactory
             "Select an active entity to move the 3D cursor to its origin");
         yield return New("viewport.cursor.to-active.done",
             "3D cursor moved to the active entity origin");
+        yield return New("viewport.cursor.to-median", "Cursor to Median of Origins");
+        yield return New("viewport.cursor.to-median.requires-selection",
+            "Select entities to move the 3D cursor to their median origin");
+        yield return New("viewport.cursor.to-median.done",
+            "3D cursor moved to the median of origins");
         yield return New("viewport.cursor.to-grid", "Cursor to Grid");
         yield return New("viewport.cursor.to-grid.done",
             "3D cursor snapped to the grid");
