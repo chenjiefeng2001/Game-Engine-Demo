@@ -21,7 +21,8 @@ public sealed class EditorDockPanelFactory : IDockPanelViewFactory
            || instance == DockPanelIds.Inspector
            || instance == DockPanelIds.Console
            || instance == DockPanelIds.Assets
-           || instance == DockPanelIds.Measurements;
+           || instance == DockPanelIds.Measurements
+           || instance == DockPanelIds.ScriptLog;
 
     public IDockPanelView Create(PanelInstanceId instance)
     {
@@ -37,6 +38,8 @@ public sealed class EditorDockPanelFactory : IDockPanelViewFactory
             return new AssetsPanelView(_viewModel);
         if (instance == DockPanelIds.Measurements)
             return new MeasurementsPanelView(_viewModel);
+        if (instance == DockPanelIds.ScriptLog)
+            return new ScriptLogPanelView(_viewModel);
 
         throw new InvalidOperationException(
             $"No editor panel is registered for '{instance}'.");

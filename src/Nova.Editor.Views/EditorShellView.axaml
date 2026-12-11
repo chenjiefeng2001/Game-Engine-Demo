@@ -77,6 +77,9 @@
         <MenuItem x:Name="MeasurementsMenuItem"
                   Header="{loc:Text shell.view.measurements}"
                   Click="OnMeasurementsMenuClick" />
+        <MenuItem x:Name="ScriptLogMenuItem"
+                  Header="{loc:Text shell.view.script-log}"
+                  Click="OnScriptLogMenuClick" />
         <Separator />
         <MenuItem x:Name="ViewportMenu" Header="{loc:Text shell.view.viewport}">
           <MenuItem Header="{loc:Text viewport.context.focus}"

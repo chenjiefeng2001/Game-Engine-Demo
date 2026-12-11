@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:nova="using:Nova.UI.Controls"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
+             x:Class="Nova.Editor.Views.Docking.ScriptLogPanelView"
+             x:CompileBindings="True"
+             x:DataType="vm:SceneViewportViewModel">
+  <Border Classes="nova-panel" Padding="0" ClipToBounds="True">
+    <DockPanel>
+      <Border DockPanel.Dock="Top"
+              Padding="8,6"
+              Background="{DynamicResource Nova.Brush.color.bg.panel}"
+              BorderBrush="{DynamicResource Nova.Brush.color.border}"
+              BorderThickness="0,0,0,1">
+        <nova:NovaGrid ColumnDefinitions="*,Auto"
+                       ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+          <TextBlock Grid.Column="0"
+                     Classes="nova-muted"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     Text="{loc:Text panel.scriptlog.title}" />
+          <Button Grid.Column="1"
+                  x:Name="ClearScriptLogButton"
+                  Classes="nova-subtle"
+                  Padding="6,0"
+                  Content="{loc:Text viewport.scriptlog.clear}"
+                  IsEnabled="{Binding HasScriptLogEntries}"
+                  Click="OnClearClick"
+                  AutomationProperties.Name="{loc:Text viewport.scriptlog.clear}" />
+        </nova:NovaGrid>
+      </Border>
+
+      <Grid>
+        <TextBlock x:Name="EmptyStateText"
+                   Text="{loc:Text panel.scriptlog.empty}"
+                   Classes="nova-muted"
+                   TextWrapping="Wrap"
+                   Margin="10"
+                   IsVisible="{Binding HasNoScriptLogEntries}" />
+        <ScrollViewer x:Name="EntriesScroll"
+                      IsVisible="{Binding HasScriptLogEntries}">
+          <ItemsControl x:Name="EntriesList"
+                        ItemsSource="{Binding ScriptLogEntries}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ScriptLogEntryViewModel">
+                <Border Padding="8,5"
+                        BorderBrush="{DynamicResource Nova.Brush.color.border}"
+                        BorderThickness="0,0,0,1">
+                  <nova:NovaGrid ColumnDefinitions="Auto,*"
+                                 ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}">
+                    <TextBlock Grid.Column="0"
+                               Classes="nova-muted"
+                               Text="{Binding TimeText}" />
+                    <TextBlock Grid.Column="1"
+                               TextWrapping="Wrap"
+                               Text="{Binding Message}" />
+                  </nova:NovaGrid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+  </Border>
+</UserControl>

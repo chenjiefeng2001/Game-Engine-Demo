@@ -535,6 +535,28 @@ public partial class EditorShellView : UserControl, IDisposable
         UpdateDockState();
     }
 
+    private void OnScriptLogMenuClick(object? sender, RoutedEventArgs e)
+    {
+        if (DockWorkspace is not { IsDisposed: false } dock)
+            return;
+
+        var result = dock.OpenPanel(DockPanelIds.ScriptLog);
+        if (!result.Success)
+        {
+            if (ViewModel is not null)
+                ViewModel.StatusText = result.Diagnostic;
+            return;
+        }
+
+        if (dock.Workspace.MainRoot.TryFindPanel(
+                DockPanelIds.ScriptLog, out var group, out _))
+        {
+            dock.ActivateTab(group!.Id, DockPanelIds.ScriptLog);
+        }
+
+        UpdateDockState();
+    }
+
     private void OnMeasurementsMenuClick(object? sender, RoutedEventArgs e)
     {
         if (DockWorkspace is not { IsDisposed: false } dock)

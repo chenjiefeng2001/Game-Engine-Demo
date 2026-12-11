@@ -2291,6 +2291,12 @@ public sealed class SceneViewportWiringTests
         Assert.AreEqual(5d, scripted.GetProperty("position.x"));
         Assert.IsNull(fixture.Workspace.Document.Find(new UiId("entity.player")));
         StringAssert.Contains(fixture.Scene.DeltaText, "structural done");
+        Assert.IsTrue(fixture.Scene.HasScriptLogEntries);
+        Assert.IsTrue(fixture.Scene.ScriptLogEntries
+            .Any(entry => entry.Message == "structural done"));
+        fixture.Scene.ClearScriptLog();
+        Assert.IsFalse(fixture.Scene.HasScriptLogEntries);
+        Assert.IsTrue(fixture.Scene.HasNoScriptLogEntries);
     }
 
     [TestMethod]

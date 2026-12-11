@@ -2303,6 +2303,32 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>Output lines recorded from Lua editor scripts (newest last).</summary>
+    public ObservableCollection<ScriptLogEntryViewModel> ScriptLogEntries { get; } = [];
+
+    public bool HasScriptLogEntries => ScriptLogEntries.Count > 0;
+
+    public bool HasNoScriptLogEntries => !HasScriptLogEntries;
+
+    public void ClearScriptLog()
+    {
+        ScriptLogEntries.Clear();
+        Raise(nameof(HasScriptLogEntries));
+        Raise(nameof(HasNoScriptLogEntries));
+    }
+
+    private void AppendScriptLog(string message)
+    {
+        if (ScriptLogEntries.Count >= 500)
+            ScriptLogEntries.RemoveAt(0);
+        ScriptLogEntries.Add(new ScriptLogEntryViewModel(
+            message,
+            System.DateTime.Now.ToString("HH:mm:ss",
+                System.Globalization.CultureInfo.InvariantCulture)));
+        Raise(nameof(HasScriptLogEntries));
+        Raise(nameof(HasNoScriptLogEntries));
+    }
+
     public void RefreshNavMeshState()
     {
         var source = _workspace.ViewportFrameSource;
@@ -2595,7 +2621,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                             ? message.GetString()
                             : null;
                         if (lastLog is not null)
+                        {
                             _workspace.Log.Info(lastLog);
+                            AppendScriptLog(lastLog);
+                        }
                         break;
                     default:
                         return FailScript();
