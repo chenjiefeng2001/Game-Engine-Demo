@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Numerics;
 using System.Text;
 using Nova.Editor.Services.Assets;
@@ -257,6 +258,111 @@ public sealed class AssetMeshBoundsProviderTests
         Assert.IsFalse(provider.TryGetNodeBounds(node, out _, out _));
     }
 
+    [TestMethod]
+    public void Fbx_files_classify_as_mesh_assets()
+    {
+        Assert.AreEqual(AssetKind.Mesh, AssetCatalog.Classify("models/hero.fbx"));
+    }
+
+    [TestMethod]
+    public void Binary_fbx_v7400_raw_double_vertices_drive_the_bounds()
+    {
+        var path = Path.Combine(_root, "models", "box.fbx");
+        WriteBinaryFbx(path, wide: false, version: 7400,
+            new FbxNodeSpec("Objects", Array.Empty<byte[]>(),
+                new[]
+                {
+                    FbxGeometry(FbxDoubleArrayProp(-1, 0, 0, 2, 1, 0, 0, -2, 3)),
+                }));
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/box.fbx");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, 0f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+    }
+
+    [TestMethod]
+    public void Binary_fbx_v7500_compressed_float_vertices_aggregate_geometries()
+    {
+        var path = Path.Combine(_root, "models", "pair.fbx");
+        WriteBinaryFbx(path, wide: true, version: 7500,
+            new FbxNodeSpec("Objects", Array.Empty<byte[]>(),
+                new[]
+                {
+                    FbxGeometry(FbxFloatArrayPropCompressed(0, 0, -5, 1, 1, 1)),
+                    FbxGeometry(FbxDoubleArrayProp(3, -1, 2)),
+                }));
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/pair.fbx");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(0f, -1f, -5f), min);
+        Assert.AreEqual(new Vector3(3f, 1f, 2f), max);
+    }
+
+    [TestMethod]
+    public void Ascii_fbx_vertices_drive_the_bounds()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "ascii.fbx"),
+            "; FBX 7.4.0 project file\n" +
+            "Objects:  {\n" +
+            "    Geometry: 123, \"Mesh\", \"Mesh\" {\n" +
+            "        Vertices: *9 {\n" +
+            "            a: -1,0,0,2,1,0,\n" +
+            "0,-2,3\n" +
+            "        }\n" +
+            "        PolygonVertexIndex: *3 {\n" +
+            "            a: 0,1,-3\n" +
+            "        }\n" +
+            "    }\n" +
+            "}\n");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/ascii.fbx");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, 0f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+    }
+
+    [TestMethod]
+    public void Truncated_binary_fbx_falls_back_without_bounds()
+    {
+        var path = Path.Combine(_root, "models", "broken.fbx");
+        WriteBinaryFbx(path, wide: false, version: 7400,
+            new FbxNodeSpec("Objects", Array.Empty<byte[]>(),
+                new[]
+                {
+                    FbxGeometry(FbxDoubleArrayProp(-1, 0, 0, 2, 1, 0, 0, -2, 3)),
+                }));
+        var bytes = File.ReadAllBytes(path);
+        File.WriteAllBytes(path, bytes.AsSpan(0, bytes.Length / 2).ToArray());
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/broken.fbx");
+
+        Assert.IsFalse(provider.TryGetNodeBounds(node, out _, out _));
+    }
+
     private static SceneNode Node()
     {
         var node = new SceneNode(new UiId("mesh.bounds"), "Mesh", "Entity");
@@ -311,5 +417,152 @@ public sealed class AssetMeshBoundsProviderTests
             BinaryPrimitives.WriteSingleLittleEndian(
                 bytes.AsSpan(index * sizeof(float)), values[index]);
         return bytes;
+    }
+
+    // ── Binary FBX fixture builder ───────────────────────────────────────
+    // Writes the real sentinel-terminated node layout with absolute end
+    // offsets so the provider exercises its production parse path.
+
+    private sealed record FbxNodeSpec(
+        string Name, byte[][] Props, FbxNodeSpec[] Children);
+
+    private static FbxNodeSpec FbxGeometry(byte[] verticesProperty)
+        => new("Geometry",
+            new[] { FbxStringProp("Mesh\0\x01Geometry"), FbxInt64Prop(12345) },
+            new[]
+            {
+                new FbxNodeSpec("Vertices", new[] { verticesProperty },
+                    Array.Empty<FbxNodeSpec>()),
+            });
+
+    private static int FbxHeaderSize(bool wide) => wide ? 25 : 13;
+
+    private static int FbxNodeSize(FbxNodeSpec node, bool wide)
+        => FbxHeaderSize(wide) + node.Name.Length +
+           node.Props.Sum(prop => prop.Length) +
+           node.Children.Sum(child => FbxNodeSize(child, wide)) +
+           FbxHeaderSize(wide);
+
+    private static void WriteFbxHeader(BinaryWriter writer, bool wide,
+        ulong endOffset, ulong propertyCount, ulong propertyLength,
+        byte nameLength)
+    {
+        if (wide)
+        {
+            writer.Write(endOffset);
+            writer.Write(propertyCount);
+            writer.Write(propertyLength);
+        }
+        else
+        {
+            writer.Write((uint)endOffset);
+            writer.Write((uint)propertyCount);
+            writer.Write((uint)propertyLength);
+        }
+        writer.Write(nameLength);
+    }
+
+    private static void WriteFbxNode(BinaryWriter writer, FbxNodeSpec node,
+        bool wide)
+    {
+        var start = writer.BaseStream.Position;
+        WriteFbxHeader(writer, wide,
+            (ulong)(start + FbxNodeSize(node, wide)),
+            (ulong)node.Props.Length,
+            (ulong)node.Props.Sum(prop => prop.Length),
+            (byte)node.Name.Length);
+        writer.Write(Encoding.ASCII.GetBytes(node.Name));
+        foreach (var prop in node.Props)
+            writer.Write(prop);
+        foreach (var child in node.Children)
+            WriteFbxNode(writer, child, wide);
+        WriteFbxHeader(writer, wide, 0, 0, 0, 0);
+    }
+
+    private static void WriteBinaryFbx(string path, bool wide, uint version,
+        params FbxNodeSpec[] roots)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.ASCII,
+                   leaveOpen: true))
+        {
+            writer.Write(Encoding.ASCII.GetBytes("Kaydara FBX Binary  \0\x1A\0"));
+            writer.Write(version);
+            foreach (var root in roots)
+                WriteFbxNode(writer, root, wide);
+            WriteFbxHeader(writer, wide, 0, 0, 0, 0);
+        }
+        File.WriteAllBytes(path, stream.ToArray());
+    }
+
+    private static byte[] FbxDoubleArrayProp(params double[] values)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.ASCII,
+                   leaveOpen: true))
+        {
+            writer.Write((byte)'d');
+            writer.Write((uint)values.Length);
+            writer.Write(0u);
+            writer.Write((uint)(values.Length * sizeof(double)));
+            foreach (var value in values)
+                writer.Write(value);
+        }
+        return stream.ToArray();
+    }
+
+    private static byte[] FbxFloatArrayPropCompressed(params float[] values)
+    {
+        using var raw = new MemoryStream();
+        using (var writer = new BinaryWriter(raw, Encoding.ASCII,
+                   leaveOpen: true))
+        {
+            foreach (var value in values)
+                writer.Write(value);
+        }
+        using var compressed = new MemoryStream();
+        using (var zlib = new ZLibStream(compressed, CompressionMode.Compress,
+                   leaveOpen: true))
+        {
+            zlib.Write(raw.ToArray());
+        }
+        var compressedBytes = compressed.ToArray();
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.ASCII,
+                   leaveOpen: true))
+        {
+            writer.Write((byte)'f');
+            writer.Write((uint)values.Length);
+            writer.Write(1u);
+            writer.Write((uint)compressedBytes.Length);
+            writer.Write(compressedBytes);
+        }
+        return stream.ToArray();
+    }
+
+    private static byte[] FbxStringProp(string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.ASCII,
+                   leaveOpen: true))
+        {
+            writer.Write((byte)'S');
+            writer.Write((uint)bytes.Length);
+            writer.Write(bytes);
+        }
+        return stream.ToArray();
+    }
+
+    private static byte[] FbxInt64Prop(long value)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.ASCII,
+                   leaveOpen: true))
+        {
+            writer.Write((byte)'L');
+            writer.Write(value);
+        }
+        return stream.ToArray();
     }
 }
