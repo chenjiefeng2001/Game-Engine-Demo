@@ -969,6 +969,13 @@
                     </Button.Flyout>
                   </Button>
 
+                  <Button Grid.Column="1" x:Name="ScreenshotButton" Classes="nova-tool"
+                          Click="OnScreenshotClick"
+                          ToolTip.Tip="{loc:Text viewport.screenshot.title}"
+                          AutomationProperties.Name="{loc:Text viewport.screenshot.title}">
+                    <icons:NovaPathIcon Kind="Camera" Width="14" Height="14" />
+                  </Button>
+
                   <Button Grid.Column="1" x:Name="GameDebugButton" Classes="nova-tool"
                           IsVisible="{Binding CanOpenGameDebugMenu}"
                           ToolTip.Tip="{loc:Text viewport.game-debug.tip}"

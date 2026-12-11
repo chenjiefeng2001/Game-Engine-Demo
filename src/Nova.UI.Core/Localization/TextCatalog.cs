@@ -590,6 +590,10 @@ public static class TextCatalogFactory
         yield return New("viewport.vertexinspect.none", "No vertex within reach");
         yield return New("viewport.vertexinspect.unavailable", "Vertex data unavailable for this mesh");
         yield return New("viewport.animscrub.toggle", "Scrub animation");
+        yield return New("viewport.screenshot.title", "Save viewport PNG");
+        yield return New("viewport.screenshot.saved", "Saved {0}");
+        yield return New("viewport.screenshot.failed", "Screenshot failed");
+        yield return New("viewport.screenshot.noframe", "No frame to save yet");
         yield return New("viewport.ibl.source", "Environment HDR path");
         yield return New("viewport.ibl.apply", "Apply Environment");
         yield return New("viewport.ibl.browse", "Browse...");
