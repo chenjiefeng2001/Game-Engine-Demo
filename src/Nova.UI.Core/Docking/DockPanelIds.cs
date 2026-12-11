@@ -17,4 +17,9 @@ public static class DockPanelIds
     /// layouts keep their five-panel baseline until the user asks for it.
     /// </summary>
     public static readonly PanelInstanceId Measurements = new("editor.measurements");
+
+    /// <summary>
+    /// Opened on demand like Measurements; shows Lua editor script output.
+    /// </summary>
+    public static readonly PanelInstanceId ScriptLog = new("editor.scriptlog");
 }
