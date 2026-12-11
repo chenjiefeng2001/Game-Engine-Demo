@@ -17,8 +17,13 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     {
         _session = session;
         BackendName = backendName;
-        Capabilities = SceneViewportCapabilities.FromAbi(
+        var capabilities = SceneViewportCapabilities.FromAbi(
             session.AbiVersion, session.OpCount);
+        // v1.55: a probed op mask downgrades any surface whose ops this
+        // build does not actually implement.
+        Capabilities = session.OpCapabilityWords is { } words
+            ? capabilities.WithOpMask(words)
+            : capabilities;
     }
 
     public bool IsAvailable => !_disposed && _session.HostReady;

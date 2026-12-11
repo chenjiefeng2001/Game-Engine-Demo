@@ -107,42 +107,88 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.39 hosts read the extended floatArg[5] overlay line width.</summary>
     private bool SupportsOverlayLineWidth => AbiVersion >= ((1 << 16) | 39);
 
+    // v1.55 per-op probing: when the host answered op 113, gates consult the
+    // implemented-op mask so a same-ABI trimmed build loses exactly the
+    // surfaces it lacks. Without a mask (older host) HasOp defers to the
+    // version thresholds below, preserving the static-tier behavior.
+    private ulong[]? _opCapabilityWords;
+
+    /// <summary>Probed implemented-op mask (v1.55 op 113), null on older hosts.</summary>
+    public ulong[]? OpCapabilityWords => _opCapabilityWords;
+
+    private bool HasOp(int op)
+        => _opCapabilityWords is not { } words || (op >= 0 &&
+            op < words.Length * 64 &&
+            (words[op / 64] & (1ul << (op % 64))) != 0);
+
     /// <summary>v1.42 hosts accept the op-93 Shaded-channel SSAO toggle/strength.</summary>
-    public bool SupportsSSAO => AbiVersion >= ((1 << 16) | 42);
+    public bool SupportsSSAO => AbiVersion >= ((1 << 16) | 42) && HasOp(93);
 
     /// <summary>v1.43 hosts expose op-94 per-frame triangle/vertex counters.</summary>
-    public bool SupportsRenderStats => AbiVersion >= ((1 << 16) | 43);
+    public bool SupportsRenderStats => AbiVersion >= ((1 << 16) | 43) && HasOp(94);
 
     /// <summary>v1.44 hosts expose op-95/96 environment (IBL) state + toggle.</summary>
-    public bool SupportsEnvironment => AbiVersion >= ((1 << 16) | 44);
+    public bool SupportsEnvironment => AbiVersion >= ((1 << 16) | 44) &&
+                                       HasOp(95) && HasOp(96);
 
     /// <summary>v1.45 hosts honor overlay mask bit 11 for the skeleton pose.</summary>
-    public bool SupportsSkeletonOverlays => AbiVersion >= ((1 << 16) | 45);
+    public bool SupportsSkeletonOverlays => AbiVersion >= ((1 << 16) | 45) &&
+                                            HasOp(97);
 
     /// <summary>v1.46 hosts honor overlay mask bit 12 for vertex weights.</summary>
-    public bool SupportsWeightOverlays => AbiVersion >= ((1 << 16) | 46);
+    public bool SupportsWeightOverlays => AbiVersion >= ((1 << 16) | 46) &&
+                                          HasOp(97);
 
     /// <summary>v1.47 hosts expose op-97 bone names and op-98 bone filtering.</summary>
-    public bool SupportsWeightBoneFilter => AbiVersion >= ((1 << 16) | 47);
+    public bool SupportsWeightBoneFilter => AbiVersion >= ((1 << 16) | 47) &&
+                                            HasOp(98);
 
     /// <summary>v1.48 hosts accept op-99 IBL source rebakes.</summary>
-    public bool SupportsIBLSource => AbiVersion >= ((1 << 16) | 48);
+    public bool SupportsIBLSource => AbiVersion >= ((1 << 16) | 48) && HasOp(99);
 
     /// <summary>v1.49 hosts render op-100 material previews.</summary>
-    public bool SupportsMaterialPreview => AbiVersion >= ((1 << 16) | 49);
+    public bool SupportsMaterialPreview => AbiVersion >= ((1 << 16) | 49) &&
+                                           HasOp(100);
 
     /// <summary>v1.50 hosts bake/report light probes (ops 101/102).</summary>
-    public bool SupportsLightProbes => AbiVersion >= ((1 << 16) | 50);
+    public bool SupportsLightProbes => AbiVersion >= ((1 << 16) | 50) &&
+                                       HasOp(101) && HasOp(102);
 
     /// <summary>v1.51 hosts bake/query the flat navmesh (ops 103..106).</summary>
-    public bool SupportsNavMesh => AbiVersion >= ((1 << 16) | 51);
+    public bool SupportsNavMesh => AbiVersion >= ((1 << 16) | 51) &&
+                                   HasOp(103) && HasOp(104) && HasOp(105) &&
+                                   HasOp(106);
 
     /// <summary>v1.52 hosts execute Lua editor scripts (ops 107/108).</summary>
-    public bool SupportsEditorScripts => AbiVersion >= ((1 << 16) | 52);
-    public bool SupportsShadow => AbiVersion >= ((1 << 16) | 53);
-    public bool SupportsTransformOverrides => AbiVersion >= ((1 << 16) | 54);
+    public bool SupportsEditorScripts => AbiVersion >= ((1 << 16) | 52) &&
+                                         HasOp(107) && HasOp(108);
+    public bool SupportsShadow => AbiVersion >= ((1 << 16) | 53) &&
+                                  HasOp(109) && HasOp(110);
+    public bool SupportsTransformOverrides => AbiVersion >= ((1 << 16) | 54) &&
+                                              HasOp(111) && HasOp(112);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
+
+    /// <summary>
+    /// v1.55 op-113: reads the implemented-op bitmask once at attach. Any
+    /// failure leaves the mask null and the static ABI tiers authoritative.
+    /// </summary>
+    private void ProbeOpCapabilities()
+    {
+        var buffer = new byte[40];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetOpCapabilities, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return;
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.OpCapabilitiesV1Header>(buffer);
+        if (header.StructSize != 40 || header.Version != 1)
+            return;
+        _opCapabilityWords =
+            new[] { header.Words0, header.Words1, header.Words2, header.Words3 };
+    }
 
     public bool IsOpen { get; private set; }
 
@@ -300,6 +346,7 @@ public sealed class NativeViewportSession : IDisposable
                 return null;
             }
 
+            session.ProbeOpCapabilities();
             return session;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)

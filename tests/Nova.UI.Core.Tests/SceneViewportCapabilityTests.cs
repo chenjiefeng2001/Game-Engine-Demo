@@ -197,6 +197,34 @@ public sealed class SceneViewportCapabilityTests
         Assert.AreSame(SceneViewportCapabilities.EngineHostShadow,
             SceneViewportCapabilities.FromAbi((1 << 16) | 54, 111));
 
+        // v1.55 adds op 113 reporting the implemented-op mask.
+        var probed = SceneViewportCapabilities.FromAbi((1 << 16) | 55, 114);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostOpCapabilities,
+            probed);
+        Assert.IsTrue(probed.SupportsTransformOverrides);
+
+        // A mask missing op 110 downgrades only the shadow surface.
+        var fullMask = new ulong[4];
+        for (var op = 0; op < 114; op++)
+            fullMask[op / 64] |= 1ul << (op % 64);
+        var trimmed = probed.WithOpMask(fullMask);
+        Assert.AreEqual(probed, trimmed);
+        var noShadow = (ulong[])fullMask.Clone();
+        noShadow[110 / 64] &= ~(1ul << (110 % 64));
+        var shadowless = probed.WithOpMask(noShadow);
+        Assert.IsFalse(shadowless.SupportsShadow);
+        Assert.IsTrue(shadowless.SupportsNavMesh);
+        Assert.IsTrue(shadowless.SupportsTransformOverrides);
+
+        // An empty mask strips every op-backed flag but keeps tier basics.
+        var empty = probed.WithOpMask(new ulong[4]);
+        Assert.IsFalse(empty.SupportsSSAO);
+        Assert.IsFalse(empty.SupportsIBL);
+        Assert.IsFalse(empty.SupportsNavMesh);
+        Assert.IsFalse(empty.SupportsEditorScripts);
+        Assert.IsFalse(empty.SupportsTransformOverrides);
+        Assert.IsTrue(empty.SupportsFrames);
+
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);
         Assert.AreSame(SceneViewportCapabilities.EngineHostSharedTexture,
