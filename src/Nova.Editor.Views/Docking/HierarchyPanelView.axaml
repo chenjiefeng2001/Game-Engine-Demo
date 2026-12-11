@@ -188,6 +188,17 @@
                             Click="OnContextRenameClick" />
                   <MenuItem Header="{loc:Text viewport.context.duplicate}"
                             Click="OnContextDuplicateClick" />
+                  <MenuItem Header="{loc:Text viewport.context.copy}"
+                            Click="OnContextCopyClick" />
+                  <MenuItem Header="{loc:Text viewport.context.paste}"
+                            Click="OnContextPasteClick" />
+                  <MenuItem Header="{loc:Text viewport.context.create-child}"
+                            Click="OnContextCreateChildClick" />
+                  <Separator />
+                  <MenuItem Header="{loc:Text viewport.context.focus}"
+                            Click="OnContextFrameClick" />
+                  <MenuItem Header="{loc:Text viewport.command.isolate}"
+                            Click="OnContextIsolateClick" />
                   <Separator />
                   <MenuItem Header="{loc:Text viewport.context.delete}"
                             Click="OnContextDeleteClick" />

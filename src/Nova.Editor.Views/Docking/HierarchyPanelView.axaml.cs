@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Automation;
@@ -7,7 +8,10 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Nova.Editor.Services;
+using Nova.Editor.Services.Commands;
+using Nova.Editor.Services.Model;
 using Nova.Editor.Views.ViewModels;
+using Nova.UI;
 using Nova.UI.Avalonia;
 using Nova.UI.Avalonia.Docking;
 using Nova.UI.Core.Hierarchy;
@@ -373,6 +377,73 @@ public partial class HierarchyPanelView : UserControl, IDockPanelView
         _viewModel.SetActive(row.Id);
         _viewModel.DeleteSelection();
         ApplySelectionToTree();
+        e.Handled = true;
+    }
+
+    private void OnContextCopyClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        if (ViewModel is { CanCopyNode: true } shell)
+            shell.CopyNodeCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnContextPasteClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        // Paste inserts after the active node, so activating the clicked row
+        // first makes the paste land directly beneath it.
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        if (ViewModel is { CanPasteNode: true } shell)
+            shell.PasteNodeCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnContextCreateChildClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row ||
+            ViewModel is not { } shell || !shell.Workspace.CanEditScene)
+        {
+            return;
+        }
+
+        _viewModel.SetActive(row.Id);
+        var document = shell.Workspace.Document;
+        var parent = document.Find(new UiId(row.Id)) ?? document.Root;
+        var node = SceneNodeSchema.CreateNode(
+            new UiId("entity." + Guid.NewGuid().ToString("N")), "Entity", "Entity");
+        shell.Workspace.History.Execute(new AddNodeCommand(document, parent, node));
+        shell.Workspace.Selection.Select(node.Id);
+        e.Handled = true;
+    }
+
+    private void OnContextFrameClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        ViewModel?.Scene.FocusSelected();
+        e.Handled = true;
+    }
+
+    private void OnContextIsolateClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        if (ViewModel is { CanViewportIsolateSelection: true } shell)
+            shell.ViewportIsolateSelectionCommand.Execute(null);
         e.Handled = true;
     }
 
