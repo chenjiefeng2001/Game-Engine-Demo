@@ -767,6 +767,45 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   0);
     }
 
+    // -- GPU shared texture producer (op 92) --------------------------------
+    {
+        auto fetchShared = [&](PresentationSharedTextureV1* out) {
+            return EngineHost_Fetch(
+                host, ENGINE_HOST_OP_GET_PRESENTATION_SHARED_TEXTURE, 0,
+                nullptr, nullptr, nullptr, reinterpret_cast<uint8_t*>(out),
+                static_cast<int32_t>(sizeof(*out)), &result);
+        };
+        PresentationSharedTextureV1 shared{};
+        ASSERT_GT(fetchShared(&shared), 0);
+        EXPECT_EQ(shared.struct_size, sizeof(PresentationSharedTextureV1));
+        EXPECT_EQ(shared.version, 1u);
+        if (shared.available == 0 && shared.status == 1) {
+            // WGL_NV_DX_interop2 is not exposed by this machine/driver:
+            // the honest unavailable answer is the supported outcome, and
+            // the PBO readback path (exercised all over this test) is the
+            // fallback. Skip only this section's remaining asserts.
+            std::printf("[shared-texture] interop unavailable on this "
+                        "machine (status=1); producer section skipped\n");
+        } else {
+        ASSERT_EQ(shared.available, 1u)
+            << "producer reported neither available nor interop-unsupported "
+               "(status="
+            << shared.status << ")";
+        EXPECT_EQ(shared.backend, 3u); // GL via D3D11/WGL interop
+        EXPECT_NE(shared.handle, 0u);
+        EXPECT_GT(shared.width, 0u);
+        EXPECT_GT(shared.height, 0u);
+        const uint64_t frameBefore = shared.frame_id;
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        PresentationSharedTextureV1 sharedAfter{};
+        ASSERT_GT(fetchShared(&sharedAfter), 0);
+        EXPECT_EQ(sharedAfter.available, 1u);
+        EXPECT_EQ(sharedAfter.handle, shared.handle);
+        EXPECT_GT(sharedAfter.frame_id, frameBefore)
+            << "published frame id must advance after a pumped frame";
+        }
+    }
+
     // -- v1.52 editor script host ------------------------------------------
     {
         const fs::path scriptDir = root / "assets" / "scripts";
