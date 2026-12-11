@@ -2254,11 +2254,29 @@ void Application::RenderProductionOverlays(
       const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
       auto *collider = obj->GetComponent<ColliderComponent>();
       if (collider && collider->IsEnabled()) {
-        if (collider->GetShape() == ColliderShape::Circle) {
+        const ColliderShape shape = collider->GetShape();
+        if (shape == ColliderShape::Circle ||
+            shape == ColliderShape::Sphere3D) {
           const float radius = std::abs(collider->GetRadius());
           if (std::isfinite(radius) && radius > 0.0f)
             drawWorldAabb(world, -radius, -radius, -radius, radius, radius,
                           radius);
+        } else if (shape == ColliderShape::Capsule3D) {
+          const float radius = std::abs(collider->GetRadius());
+          const float halfHeight =
+              std::abs(collider->GetCapsuleHeight()) * 0.5f;
+          const float extentY = std::max(radius, halfHeight);
+          if (std::isfinite(radius) && radius > 0.0f &&
+              std::isfinite(extentY) && extentY > 0.0f)
+            drawWorldAabb(world, -radius, -extentY, -radius, radius, extentY,
+                          radius);
+        } else if (shape == ColliderShape::Box3D) {
+          const float hx = std::abs(collider->GetHalfExtentsX());
+          const float hy = std::abs(collider->GetHalfExtentsY());
+          const float hz = std::abs(collider->GetHalfExtentsZ());
+          if (std::isfinite(hx) && std::isfinite(hy) && std::isfinite(hz) &&
+              hx > 0.0f && hy > 0.0f && hz > 0.0f)
+            drawWorldAabb(world, -hx, -hy, -hz, hx, hy, hz);
         } else {
           const float hx = std::abs(collider->GetHalfExtentsX());
           const float hy = std::abs(collider->GetHalfExtentsY());
@@ -2294,7 +2312,8 @@ void Application::RenderProductionOverlays(
                                  world.data[6] * world.data[6]);
       const Engine::Vec3 center{world.data[12], world.data[13],
                                 world.data[14]};
-      if (collider->GetShape() == ColliderShape::Circle) {
+      const ColliderShape shape = collider->GetShape();
+      if (shape == ColliderShape::Circle) {
         const int segments = 24;
         const float radius = collider->GetRadius() * 0.5f * (sx + sy);
         Engine::Vec3 previous{};
@@ -2305,6 +2324,74 @@ void Application::RenderProductionOverlays(
               center.y + std::sin(angle) * radius, center.z};
           if (i > 0) draw.Line(previous, point, color);
           previous = point;
+        }
+      } else if (shape == ColliderShape::Sphere3D) {
+        const float radius = collider->GetRadius() * 0.5f * (sx + sy);
+        if (std::isfinite(radius) && radius > 0.0f)
+          draw.WireSphere(center, radius, color);
+      } else if (shape == ColliderShape::Box3D) {
+        const float hx = std::abs(collider->GetHalfExtentsX());
+        const float hy = std::abs(collider->GetHalfExtentsY());
+        const float hz = std::abs(collider->GetHalfExtentsZ());
+        if (std::isfinite(hx) && std::isfinite(hy) && std::isfinite(hz) &&
+            hx > 0.0f && hy > 0.0f && hz > 0.0f) {
+          Engine::Vec3 corners[8];
+          for (int corner = 0; corner < 8; ++corner) {
+            const float lx = (corner & 1) ? hx : -hx;
+            const float ly = (corner & 2) ? hy : -hy;
+            const float lz = (corner & 4) ? hz : -hz;
+            corners[corner] = Engine::Vec3{
+                world.data[0] * lx + world.data[4] * ly +
+                    world.data[8] * lz + world.data[12],
+                world.data[1] * lx + world.data[5] * ly +
+                    world.data[9] * lz + world.data[13],
+                world.data[2] * lx + world.data[6] * ly +
+                    world.data[10] * lz + world.data[14]};
+          }
+          static constexpr int kEdges[12][2] = {
+              {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
+              {7, 6}, {6, 4}, {0, 4}, {1, 5}, {3, 7}, {2, 6}};
+          for (const auto& edge : kEdges)
+            draw.Line(corners[edge[0]], corners[edge[1]], color);
+        }
+      } else if (shape == ColliderShape::Capsule3D) {
+        const Engine::Vec3 axisRaw{world.data[4], world.data[5], world.data[6]};
+        const Engine::Vec3 xRaw{world.data[0], world.data[1], world.data[2]};
+        const Engine::Vec3 zRaw{world.data[8], world.data[9], world.data[10]};
+        const auto normalizeOr = [](const Engine::Vec3& v,
+                                     const Engine::Vec3& fallback) {
+          const float len = Engine::Vec3::Length(v);
+          return len > 1e-6f ? v * (1.0f / len) : fallback;
+        };
+        const Engine::Vec3 axis =
+            normalizeOr(axisRaw, Engine::Vec3{0.0f, 1.0f, 0.0f});
+        const Engine::Vec3 basisX = normalizeOr(xRaw, Engine::Vec3{1.0f, 0.0f, 0.0f});
+        const Engine::Vec3 basisZ = normalizeOr(zRaw, Engine::Vec3{0.0f, 0.0f, 1.0f});
+        const float radius = std::abs(collider->GetRadius()) * 0.5f * (sx + sy);
+        const float halfStraight =
+            std::max(0.0f, std::abs(collider->GetCapsuleHeight()) * 0.5f * sy -
+                               radius);
+        if (std::isfinite(radius) && radius > 0.0f) {
+          const Engine::Vec3 topCenter = center + axis * halfStraight;
+          const Engine::Vec3 bottomCenter = center - axis * halfStraight;
+          const int segments = 16;
+          Engine::Vec3 topPoints[16];
+          Engine::Vec3 bottomPoints[16];
+          for (int i = 0; i < segments; ++i) {
+            const float angle = 6.28318530718f * i / segments;
+            const Engine::Vec3 radial = basisX * std::cos(angle) +
+                                        basisZ * std::sin(angle);
+            topPoints[i] = topCenter + radial * radius;
+            bottomPoints[i] = bottomCenter + radial * radius;
+          }
+          for (int i = 0; i < segments; ++i) {
+            const int next = (i + 1) % segments;
+            draw.Line(topPoints[i], topPoints[next], color);
+            draw.Line(bottomPoints[i], bottomPoints[next], color);
+            if (i % 4 == 0) draw.Line(bottomPoints[i], topPoints[i], color);
+          }
+          draw.WireSphere(topCenter, radius, color);
+          draw.WireSphere(bottomCenter, radius, color);
         }
       } else {
         const float hx = collider->GetHalfExtentsX() * sx;

@@ -56,6 +56,8 @@ public static class PrefabOverrideMapping
             ["collider.radius"] = new("Collider", "radius", ValueKind.Float),
             ["collider.halfX"] = new("Collider", "halfX", ValueKind.Float),
             ["collider.halfY"] = new("Collider", "halfY", ValueKind.Float),
+            ["collider.halfZ"] = new("Collider", "halfZ", ValueKind.Float),
+            ["collider.capsuleHeight"] = new("Collider", "capsuleHeight", ValueKind.Float),
             ["collider.isSensor"] = new("Collider", "isSensor", ValueKind.Bool),
             ["collider.category"] = new("Collider", "category", ValueKind.Integer),
             ["collider.mask"] = new("Collider", "mask", ValueKind.Integer),
@@ -109,6 +111,7 @@ public static class PrefabOverrideMapping
                 return false;
             case "Collider":
                 if (field is "enabled" or "shape" or "radius" or "halfX" or "halfY"
+                    or "halfZ" or "capsuleHeight"
                     or "isSensor" or "category" or "mask")
                 {
                     sceneKey = "collider." + field;

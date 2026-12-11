@@ -80,6 +80,37 @@ public sealed class SelectionBoundsTests
     }
 
     [TestMethod]
+    public void Collider3d_shapes_drive_the_bounds()
+    {
+        var box3d = Node("bounds.box3d", "Box3D", Vector3.Zero);
+        box3d.AttachComponent(SceneComponentTypes.Collider);
+        box3d.SetProperty("collider.shape", "Box3D");
+        box3d.SetProperty("collider.halfX", 2d);
+        box3d.SetProperty("collider.halfY", 1d);
+        box3d.SetProperty("collider.halfZ", 3d);
+        Assert.IsTrue(SelectionBounds.TryComputeNode(box3d, out var min, out var max));
+        Assert.AreEqual(new Vector3(-2f, -1f, -3f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+
+        var sphere = Node("bounds.sphere", "Sphere3D", Vector3.Zero);
+        sphere.AttachComponent(SceneComponentTypes.Collider);
+        sphere.SetProperty("collider.shape", "Sphere3D");
+        sphere.SetProperty("collider.radius", 1.5d);
+        Assert.IsTrue(SelectionBounds.TryComputeNode(sphere, out min, out max));
+        Assert.AreEqual(new Vector3(-1.5f, -1.5f, -1.5f), min);
+        Assert.AreEqual(new Vector3(1.5f, 1.5f, 1.5f), max);
+
+        var capsule = Node("bounds.capsule", "Capsule3D", Vector3.Zero);
+        capsule.AttachComponent(SceneComponentTypes.Collider);
+        capsule.SetProperty("collider.shape", "Capsule3D");
+        capsule.SetProperty("collider.radius", 0.5d);
+        capsule.SetProperty("collider.capsuleHeight", 3d);
+        Assert.IsTrue(SelectionBounds.TryComputeNode(capsule, out min, out max));
+        Assert.AreEqual(new Vector3(-0.5f, -1.5f, -0.5f), min);
+        Assert.AreEqual(new Vector3(0.5f, 1.5f, 0.5f), max);
+    }
+
+    [TestMethod]
     public void Rotated_metadata_bounds_use_absolute_axis_contributions()
     {
         var node = Node("bounds.rotated", "Rotated", Vector3.Zero);

@@ -263,6 +263,8 @@ public static class SceneProjectionSerializer
                         MergeNumber(node, data, "collider.radius", "radius", 0.5d);
                         MergeNumber(node, data, "collider.halfX", "halfX", 0.5d);
                         MergeNumber(node, data, "collider.halfY", "halfY", 0.5d);
+                        MergeNumber(node, data, "collider.halfZ", "halfZ", 0.5d);
+                        MergeNumber(node, data, "collider.capsuleHeight", "capsuleHeight", 1.0d);
                         MergeBool(node, data, "collider.isSensor", "isSensor", false);
                         if (node.HasProperty("collider.category"))
                             data["category"] = (int)Number(node, "collider.category", 1d);

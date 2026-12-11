@@ -31,8 +31,11 @@ namespace Engine {
 
     /// Collider 形状身份（稳定字符串，跨持久化/Lua/Editor/Adapter 共用）
     enum class ColliderShape : uint8 {
-        Circle = 0,
-        Box    = 1
+        Circle   = 0,
+        Box      = 1,
+        Sphere3D = 2,
+        Box3D    = 3,
+        Capsule3D = 4
     };
 
     /// 稳定形状名（"Circle"/"Box"）；未知返回 nullptr
@@ -62,6 +65,14 @@ namespace Engine {
         float GetHalfExtentsX() const { return m_HalfX; }
         float GetHalfExtentsY() const { return m_HalfY; }
 
+        // ── 3D shapes (v1: editor/visual data; no dynamics binding yet) ──
+        void SetHalfExtentsZ(float hz) { m_HalfZ = hz; NotifyChanged("halfZ"); }
+        float GetHalfExtentsZ() const { return m_HalfZ; }
+
+        /// Capsule total height along local Y (including end caps).
+        void SetCapsuleHeight(float h) { m_CapsuleHeight = h; NotifyChanged("capsuleHeight"); }
+        float GetCapsuleHeight() const { return m_CapsuleHeight; }
+
         /// 传感器标记（只触发回调，不产生实体碰撞）
         void SetIsSensor(bool s) { m_IsSensor = s; NotifyChanged("isSensor"); }
         bool IsSensor() const { return m_IsSensor; }
@@ -76,7 +87,7 @@ namespace Engine {
         /**
          * 声明式属性被修改（直接 setter 或反射 SetPropertyValue）成功后触发；
          * propName 为稳定属性名（"shape"/"radius"/"halfX"/"halfY"/"isSensor"/
-         * "category"/"mask"/"enabled"）。由 PhysicsColliderAdapter 安装并据 B2-4 表
+         * "category"/"mask"/"enabled"/"halfZ"/"capsuleHeight"）。由 PhysicsColliderAdapter 安装并据 B2-4 表
          * 执行 SetActive（enabled）或 Rebuild（其余）。组件自身不包含任何 Physics 依赖。
          */
         using ColliderMutationHook = std::function<void(ColliderComponent&, const char* propName)>;
@@ -96,9 +107,11 @@ namespace Engine {
         void NotifyChanged(const char* propName);
 
         ColliderShape m_Shape    = ColliderShape::Circle;
-        float         m_Radius   = 0.5f;   ///< Circle
-        float         m_HalfX    = 0.5f;   ///< Box 半宽
-        float         m_HalfY    = 0.5f;   ///< Box 半高
+        float         m_Radius   = 0.5f;   ///< Circle / Sphere3D 半径
+        float         m_HalfX    = 0.5f;   ///< Box 半宽 / Box3D 半宽
+        float         m_HalfY    = 0.5f;   ///< Box 半高 / Box3D 半高
+        float         m_HalfZ    = 0.5f;   ///< Box3D 半深
+        float         m_CapsuleHeight = 1.0f; ///< Capsule3D 总高（沿本地 Y）
         bool          m_IsSensor = false;
         uint16        m_Category = 0x0001; ///< Layer_Default（对齐 CollisionLayers）
         uint16        m_Mask     = 0xFFFF; ///< Layer_All

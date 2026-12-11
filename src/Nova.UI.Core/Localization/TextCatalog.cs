@@ -908,6 +908,8 @@ public static class TextCatalogFactory
         yield return New("inspector.prop.shape", "Shape");
         yield return New("inspector.prop.half-x", "Half X");
         yield return New("inspector.prop.half-y", "Half Y");
+        yield return New("inspector.prop.half-z", "Half Z");
+        yield return New("inspector.prop.capsule-height", "Capsule Height");
         yield return New("inspector.prop.is-sensor", "Is sensor");
         yield return New("inspector.prop.category", "Category");
         yield return New("inspector.prop.mask", "Mask");

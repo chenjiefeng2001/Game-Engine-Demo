@@ -7,16 +7,22 @@ namespace Engine {
 
 const char* ColliderShapeToString(ColliderShape shape) {
     switch (shape) {
-        case ColliderShape::Circle: return "Circle";
-        case ColliderShape::Box:    return "Box";
+        case ColliderShape::Circle:    return "Circle";
+        case ColliderShape::Box:       return "Box";
+        case ColliderShape::Sphere3D:  return "Sphere3D";
+        case ColliderShape::Box3D:     return "Box3D";
+        case ColliderShape::Capsule3D: return "Capsule3D";
     }
     return nullptr;
 }
 
 bool ParseColliderShape(const char* name, ColliderShape* out) {
     if (!name || !out) return false;
-    if (std::strcmp(name, "Circle") == 0) { *out = ColliderShape::Circle; return true; }
-    if (std::strcmp(name, "Box")    == 0) { *out = ColliderShape::Box;    return true; }
+    if (std::strcmp(name, "Circle")    == 0) { *out = ColliderShape::Circle;    return true; }
+    if (std::strcmp(name, "Box")       == 0) { *out = ColliderShape::Box;       return true; }
+    if (std::strcmp(name, "Sphere3D")  == 0) { *out = ColliderShape::Sphere3D;  return true; }
+    if (std::strcmp(name, "Box3D")     == 0) { *out = ColliderShape::Box3D;     return true; }
+    if (std::strcmp(name, "Capsule3D") == 0) { *out = ColliderShape::Capsule3D; return true; }
     return false;
 }
 
@@ -24,12 +30,13 @@ namespace {
     // 反射属性固定索引（与 GetPropertyCount/Desc/Get/Set 对齐）
     enum : size_t { kPropEnabled=0, kPropShape=1, kPropRadius=2,
                     kPropHalfX=3, kPropHalfY=4, kPropIsSensor=5,
-                    kPropCategory=6, kPropMask=7 };
+                    kPropCategory=6, kPropMask=7,
+                    kPropHalfZ=8, kPropCapsuleHeight=9 };
 }
 
 // ── 反射 / 元数据 ───────────────────────────────────────
 
-size_t ColliderComponent::GetPropertyCount() const { return 8; }
+size_t ColliderComponent::GetPropertyCount() const { return 10; }
 
 bool ColliderComponent::GetPropertyDesc(size_t index, ComponentPropertyDesc* out) const {
     if (!out) return false;
@@ -42,6 +49,8 @@ bool ColliderComponent::GetPropertyDesc(size_t index, ComponentPropertyDesc* out
         case kPropIsSensor: *out = { "isSensor", ComponentValueType::Bool,   true }; return true;
         case kPropCategory: *out = { "category", ComponentValueType::Int,    true }; return true;
         case kPropMask:     *out = { "mask",     ComponentValueType::Int,    true }; return true;
+        case kPropHalfZ:    *out = { "halfZ",    ComponentValueType::Float,  true }; return true;
+        case kPropCapsuleHeight: *out = { "capsuleHeight", ComponentValueType::Float, true }; return true;
         default: return false;
     }
 }
@@ -58,6 +67,8 @@ bool ColliderComponent::GetPropertyValue(size_t index, ComponentPropertyValue* o
         case kPropIsSensor: out->type = ComponentValueType::Bool;   out->boolValue  = m_IsSensor; return true;
         case kPropCategory: out->type = ComponentValueType::Int;    out->intValue   = m_Category; return true;
         case kPropMask:     out->type = ComponentValueType::Int;    out->intValue   = m_Mask;     return true;
+        case kPropHalfZ:    out->type = ComponentValueType::Float;  out->floatValue = m_HalfZ;    return true;
+        case kPropCapsuleHeight: out->type = ComponentValueType::Float; out->floatValue = m_CapsuleHeight; return true;
         default: return false;
     }
 }
@@ -107,6 +118,16 @@ bool ColliderComponent::SetPropertyValue(size_t index, const ComponentPropertyVa
             m_Mask = static_cast<uint16>(value.intValue);
             NotifyChanged("mask");
             return true;
+        case kPropHalfZ:
+            if (value.type != ComponentValueType::Float) return false;
+            m_HalfZ = value.floatValue;
+            NotifyChanged("halfZ");
+            return true;
+        case kPropCapsuleHeight:
+            if (value.type != ComponentValueType::Float) return false;
+            m_CapsuleHeight = value.floatValue;
+            NotifyChanged("capsuleHeight");
+            return true;
         default:
             return false;
     }
@@ -130,6 +151,8 @@ void ColliderComponent::Serialize(nlohmann::json& json) const {
     json["isSensor"]  = m_IsSensor;
     json["category"]  = m_Category;
     json["mask"]      = m_Mask;
+    json["halfZ"]     = m_HalfZ;
+    json["capsuleHeight"] = m_CapsuleHeight;
 }
 
 bool ColliderComponent::Deserialize(const nlohmann::json& json) {
@@ -153,6 +176,10 @@ bool ColliderComponent::Deserialize(const nlohmann::json& json) {
         m_Category = static_cast<uint16>(json["category"].get<int>());
     if (json.contains("mask") && json["mask"].is_number())
         m_Mask = static_cast<uint16>(json["mask"].get<int>());
+    if (json.contains("halfZ") && json["halfZ"].is_number())
+        m_HalfZ = json["halfZ"].get<float>();
+    if (json.contains("capsuleHeight") && json["capsuleHeight"].is_number())
+        m_CapsuleHeight = json["capsuleHeight"].get<float>();
     return true;
 }
 

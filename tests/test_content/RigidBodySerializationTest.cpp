@@ -243,7 +243,7 @@ TEST(T1B_RigidBodySerialization, SaveLoadColdStartRestoresFields) {
     EXPECT_EQ(loadedCollider->GetShape(), ColliderShape::Box);
     EXPECT_FLOAT_EQ(loadedCollider->GetHalfExtentsX(), 2.0f);
     EXPECT_FLOAT_EQ(loadedCollider->GetHalfExtentsY(), 1.0f);
-    EXPECT_EQ(loadedCollider->GetPropertyCount(), 8u);
+    EXPECT_EQ(loadedCollider->GetPropertyCount(), 10u);
 }
 
 TEST(T1B_RigidBodySerialization, T1AEmptyDataLoadsDefaults) {

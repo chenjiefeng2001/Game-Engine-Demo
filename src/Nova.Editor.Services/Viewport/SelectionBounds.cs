@@ -136,14 +136,28 @@ public static class SelectionBounds
         if (node.HasComponent(SceneComponentTypes.Collider))
         {
             var shape = Text(node, "collider.shape", "Box");
-            if (string.Equals(shape, "Circle", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(shape, "Circle", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(shape, "Sphere3D", StringComparison.OrdinalIgnoreCase))
             {
                 var radius = (float)Number(node, "collider.radius", 0.5d);
                 return new Vector3(radius, radius, radius);
             }
 
+            if (string.Equals(shape, "Capsule3D",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                var radius = (float)Number(node, "collider.radius", 0.25d);
+                var halfHeight = (float)Number(node, "collider.capsuleHeight", 1.0d) * 0.5f;
+                return new Vector3(radius, Math.Max(radius, halfHeight), radius);
+            }
+
             var halfX = (float)Number(node, "collider.halfX", 0.5d);
             var halfY = (float)Number(node, "collider.halfY", 0.5d);
+            if (string.Equals(shape, "Box3D", StringComparison.OrdinalIgnoreCase))
+            {
+                var halfZ = (float)Number(node, "collider.halfZ", 0.5d);
+                return new Vector3(halfX, halfY, halfZ);
+            }
             return new Vector3(halfX, halfY, halfY);
         }
 

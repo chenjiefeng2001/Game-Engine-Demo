@@ -250,14 +250,24 @@ public sealed class PropertyRowViewModel : ObservableObject
                     "Point",
                     StringComparison.Ordinal);
             if (Key == "collider.radius")
-                return string.Equals(
-                    _node.GetProperty("collider.shape")?.ToString() ?? "Box",
-                    "Circle",
-                    StringComparison.Ordinal);
+            {
+                var shape = _node.GetProperty("collider.shape")?.ToString() ?? "Box";
+                return shape is "Circle" or "Sphere3D" or "Capsule3D";
+            }
             if (Key is "collider.halfX" or "collider.halfY")
+            {
+                var shape = _node.GetProperty("collider.shape")?.ToString() ?? "Box";
+                return shape is "Box" or "Box3D";
+            }
+            if (Key == "collider.halfZ")
                 return string.Equals(
                     _node.GetProperty("collider.shape")?.ToString() ?? "Box",
-                    "Box",
+                    "Box3D",
+                    StringComparison.Ordinal);
+            if (Key == "collider.capsuleHeight")
+                return string.Equals(
+                    _node.GetProperty("collider.shape")?.ToString() ?? "Box",
+                    "Capsule3D",
                     StringComparison.Ordinal);
             return true;
         }
