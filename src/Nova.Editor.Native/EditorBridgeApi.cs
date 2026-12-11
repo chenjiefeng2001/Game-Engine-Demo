@@ -30,12 +30,14 @@ namespace Nova.Editor.Native;
 /// GET_LIGHT_PROBE_STATE for the probe runtime (count 101 -> 103); v1.51
 /// adds ops 103..106 baking/querying the flat navmesh (count 103 -> 107);
 /// v1.52 adds op 107 EXECUTE_EDITOR_SCRIPT and op 108
-/// GET_EDITOR_SCRIPT_RESULT for Lua editor scripts (count 107 -> 109).
+/// GET_EDITOR_SCRIPT_RESULT for Lua editor scripts (count 107 -> 109);
+/// v1.53 adds op 109 SET_SHADOW_ENABLED and op 110 GET_SHADOW_STATE for
+/// production shadow mapping (count 109 -> 111).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 52;
-    public const int OpCount = 109;
+    public const int ExpectedAbiVersion = (1 << 16) | 53;
+    public const int OpCount = 111;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -113,6 +115,8 @@ public static class EditorBridgeApi
     public const int OpGetNavMeshState = 106;
     public const int OpExecuteEditorScript = 107;
     public const int OpGetEditorScriptResult = 108;
+    public const int OpSetShadowEnabled = 109;
+    public const int OpGetShadowState = 110;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
     public const int EditorScriptResultBytes = 65536;
@@ -395,6 +399,18 @@ public static class EditorBridgeApi
         public uint Built;
         public uint WalkableCells;
         public uint PathPoints;
+        public uint Reserved;
+    }
+
+    /// <summary>v1.53: ShadowStateV1 mirror (24B).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ShadowStateV1Header
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Enabled;
+        public uint Valid;
+        public uint MapSize;
         public uint Reserved;
     }
 

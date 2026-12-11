@@ -665,7 +665,11 @@ typedef int32_t EngineHostStage;
 /// sandboxed Lua editor script and records its editor operations, plus
 /// Fetch-only op 108 GET_EDITOR_SCRIPT_RESULT returning the recorded ops as
 /// JSON. Ops 0..106 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 52)
+/// v1.52 -> v1.53: additive Dispatch op 109 SET_SHADOW_ENABLED (arg0 = 0/1)
+/// toggles production shadow mapping, plus Fetch-only op 110
+/// GET_SHADOW_STATE returning ShadowStateV1 (24B). Ops 0..108 and structs
+/// stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 53)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1013,7 +1017,13 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.52 additive Fetch-only: UTF-8 JSON of the last execution result
     /// ({ok, ops[], error}) from EXECUTE_EDITOR_SCRIPT.
     ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT = 108,
-    ENGINE_HOST_OP_COUNT = 109
+    /// v1.53 additive Dispatch: arg0 = 0/1 toggles production shadow
+    /// mapping (single-cascade depth pass from the fixed production light
+    /// direction). Honest no-op state when no GL mapper came up.
+    ENGINE_HOST_OP_SET_SHADOW_ENABLED = 109,
+    /// v1.53 additive Fetch-only: ShadowStateV1 (24B) shadow summary.
+    ENGINE_HOST_OP_GET_SHADOW_STATE = 110,
+    ENGINE_HOST_OP_COUNT = 111
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1322,6 +1332,17 @@ typedef struct NavMeshStateV1 {
     uint32_t path_points;          ///< points in the last stored path
     uint32_t reserved;             ///< 0
 } NavMeshStateV1;
+
+/// v1.53 additive: production shadow-mapping summary. `valid` is 1 only
+/// when the GL depth mapper initialized; `enabled` mirrors the toggle.
+typedef struct ShadowStateV1 {
+    uint32_t struct_size;          ///< sizeof == 24
+    uint32_t version;              ///< 1
+    uint32_t enabled;              ///< authored shadow toggle
+    uint32_t valid;                ///< 1 when a depth mapper exists
+    uint32_t map_size;             ///< shadow map edge in pixels (0 if none)
+    uint32_t reserved;             ///< 0
+} ShadowStateV1;
 
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40

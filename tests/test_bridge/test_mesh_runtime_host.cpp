@@ -591,6 +591,62 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(pointCount, 0u);
     }
 
+    // -- v1.53 shadow mapping ----------------------------------------------
+    {
+        ShadowStateV1 shadowBefore{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_SHADOW_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&shadowBefore),
+                                   static_cast<int32_t>(sizeof(shadowBefore)),
+                                   &result),
+                  0);
+        EXPECT_EQ(shadowBefore.enabled, 0u);
+        // The host pumped production frames above, so the GL depth mapper
+        // must have come up during production initialization.
+        EXPECT_EQ(shadowBefore.valid, 1u);
+        EXPECT_EQ(shadowBefore.map_size, 2048u);
+
+        // Fetch-only op must not dispatch.
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_GET_SHADOW_STATE,
+                                      0, 0, nullptr, nullptr, nullptr,
+                                      nullptr, &result),
+                  -1);
+        // Flag must be exactly 0/1.
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_SHADOW_ENABLED, 2, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  -1);
+        ASSERT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_SHADOW_ENABLED, 1, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        ShadowStateV1 shadowOn{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_SHADOW_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&shadowOn),
+                                   static_cast<int32_t>(sizeof(shadowOn)),
+                                   &result),
+                  0);
+        EXPECT_EQ(shadowOn.enabled, 1u);
+        EXPECT_EQ(shadowOn.valid, 1u);
+
+        ASSERT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_SET_SHADOW_ENABLED, 0, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        ShadowStateV1 shadowOff{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_SHADOW_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&shadowOff),
+                                   static_cast<int32_t>(sizeof(shadowOff)),
+                                   &result),
+                  0);
+        EXPECT_EQ(shadowOff.enabled, 0u);
+    }
+
     // -- v1.52 editor script host ------------------------------------------
     {
         const fs::path scriptDir = root / "assets" / "scripts";

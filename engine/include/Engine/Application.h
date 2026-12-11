@@ -13,6 +13,7 @@
 #include "Engine/Core/JobSystem.h"
 #include "Engine/Core/MenuManager.h"
 #include "Engine/Core/NavMesh.h"
+#include "Engine/Rendering/GLShadowMapper.h"
 #include "Engine/Core/PauseController.h"
 #include "Engine/Core/Scene/SceneManager.h"
 #include "Engine/PerformanceWindow.h"
@@ -296,6 +297,14 @@ public:
   }
   bool ProductionSSAOEnabled() const { return m_ProductionSSAOEnabled; }
   float ProductionSSAOStrength() const { return m_ProductionSSAOStrength; }
+
+  // Shadow mapping (ABI v1.53): single-cascade depth pass rendered from
+  // the fixed production light direction when enabled and a valid GL
+  // shadow mapper was created during production initialization.
+  void SetProductionShadowEnabled(bool enabled);
+  bool ProductionShadowEnabled() const { return m_ProductionShadowEnabled; }
+  bool ProductionShadowValid() const;
+  uint32_t ProductionShadowMapSize() const;
 
   // E2.3 image-based lighting. The baker loads a real Radiance .hdr, converts
   // it to a cubemap, and bakes irradiance/prefilter/BRDF LUT on the production
@@ -679,6 +688,8 @@ private:
   ViewMode m_ProductionViewMode = ViewMode::Normal;
   bool m_ProductionSSAOEnabled = false;
   float m_ProductionSSAOStrength = 1.0f;
+  bool m_ProductionShadowEnabled = false;
+  std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   bool m_ProductionIBLEnabled = true;
   std::shared_ptr<Rendering::IBLBaker> m_ProductionIBLBaker;
   bool m_ProductionIBLBaked = false;

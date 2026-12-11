@@ -123,6 +123,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private float _ssaoStrength = 1f;
     private bool _iblEnabled = true;
     private string _iblStatus = string.Empty;
+    private bool _shadowEnabled;
+    private string _shadowStatus = string.Empty;
     private string _iblSourcePath = string.Empty;
     private string _iblSourceDraft = string.Empty;
     private double _widthDip;
@@ -2138,6 +2140,36 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>v1.53: op 109/110 production shadow toggle surface.</summary>
+    public bool SupportsShadow => Capabilities.SupportsShadow;
+
+    /// <summary>
+    /// Authored shadow toggle. The native host is authoritative, so the
+    /// setter pushes the flag and then re-reads the real state instead of
+    /// echoing the requested value.
+    /// </summary>
+    public bool ShadowEnabled
+    {
+        get => _shadowEnabled;
+        set
+        {
+            var previous = _shadowEnabled;
+            if (!Set(ref _shadowEnabled, value))
+                return;
+            if (Capabilities.SupportsShadow && !ApplyShadow())
+                Set(ref _shadowEnabled, previous, nameof(ShadowEnabled));
+        }
+    }
+
+    /// <summary>
+    /// Honest status line: Casting when a valid depth mapper renders
+    /// shadows, Off when the toggle is disabled, Unavailable when the GPU
+    /// mapper path is missing.
+    /// </summary>
+    public string ShadowStatus => _shadowStatus;
+
+    public bool HasShadowStatus => !string.IsNullOrEmpty(_shadowStatus);
+
     /// <summary>
     /// Honest status line: Active when the renderer samples baked IBL, Off when
     /// the toggle is disabled, Unavailable when no bake exists or the GPU path
@@ -3122,6 +3154,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         // v1.44: adopt the engine-global IBL state instead of forcing the UI
         // default over a bake another viewport already configured.
         RefreshEnvironmentState();
+        // v1.53: adopt the engine-global shadow state the same way.
+        RefreshShadowState();
+        Raise(nameof(SupportsShadow));
         Raise(nameof(SupportsIBLSource));
         Raise(nameof(CanSetIblSource));
         // Fly speed is a native camera parameter: adopt the host value when it
@@ -5053,6 +5088,41 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (!source.SetEnvironmentEnabled(_iblEnabled))
             return false;
         RefreshEnvironmentState();
+        return true;
+    }
+
+    /// <summary>
+    /// Adopts the native shadow state. Native is authoritative because the
+    /// depth mapper is global to the engine host; UI state must not
+    /// overwrite it on attach.
+    /// </summary>
+    public void RefreshShadowState()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsShadow)
+            return;
+        if (!source.TryGetShadowState(out var enabled, out var valid,
+                out _))
+            return;
+
+        Set(ref _shadowEnabled, enabled, nameof(ShadowEnabled));
+        var status = enabled && valid
+            ? NovaStrings.Get("viewport.lighting.shadow.casting")
+            : enabled
+                ? NovaStrings.Get("viewport.lighting.shadow.unavailable")
+                : NovaStrings.Get("viewport.lighting.shadow.disabled");
+        if (Set(ref _shadowStatus, status, nameof(ShadowStatus)))
+            Raise(nameof(HasShadowStatus));
+    }
+
+    private bool ApplyShadow()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsShadow)
+            return false;
+        if (!source.SetShadowEnabled(_shadowEnabled))
+            return false;
+        RefreshShadowState();
         return true;
     }
 

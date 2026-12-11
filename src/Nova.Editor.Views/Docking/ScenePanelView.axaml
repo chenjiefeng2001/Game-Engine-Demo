@@ -936,6 +936,12 @@
                             <Button Content="{loc:Text viewport.ibl.browse}"
                                     IsVisible="{Binding SupportsIBLSource}"
                                     Click="OnBrowseIblSourceClick" />
+                            <CheckBox Content="{loc:Text viewport.lighting.shadow.toggle}"
+                                      IsChecked="{Binding ShadowEnabled, Mode=TwoWay}"
+                                      IsVisible="{Binding SupportsShadow}" />
+                            <TextBlock Text="{Binding ShadowStatus}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasShadowStatus}" />
                           </StackPanel>
                         </nova:NovaGrid>
                         </ScrollViewer>

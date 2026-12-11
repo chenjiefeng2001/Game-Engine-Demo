@@ -221,6 +221,27 @@ namespace Engine {
         }
     }
 
+    void MeshRenderer::ApplyShadowUniforms(Shader& shader) {
+        if (m_ShadowEnabled && m_ShadowMapper && m_ShadowMapper->IsValid()) {
+            const uint32_t tex = m_ShadowMapper->GetGLTextureName();
+            if (tex != 0) {
+                auto* glFactory =
+                    dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory);
+                if (glFactory) {
+                    glFactory->GetGLContext().BindTextureUnit(3, tex);
+                    shader.SetInt("u_ShadowMap", 3);
+                }
+            }
+            const auto& csmData = m_ShadowMapper->GetCSMData();
+            shader.SetMat4("u_LightSpaceMatrix",
+                           csmData.cascades[0].lightViewProj.Data());
+            shader.SetFloat("u_ShadowBias", csmData.shadowBias);
+            shader.SetInt("u_ShadowEnabled", 1);
+            return;
+        }
+        shader.SetInt("u_ShadowEnabled", 0);
+    }
+
     MeshRenderer::AxisMesh MeshRenderer::GenerateAxes(float length) {
         AxisMesh mesh;
 
@@ -588,6 +609,7 @@ namespace Engine {
         }
         m_Shader->SetVec3("u_ViewPos",        &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
+        ApplyShadowUniforms(*m_Shader);
 
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
@@ -784,14 +806,7 @@ namespace Engine {
         }
 
         // ── 阴影 uniform ──
-        if (m_ShadowEnabled && m_ShadowMapper && m_ShadowMapper->IsValid()) {
-            const auto& csmData = m_ShadowMapper->GetCSMData();
-            m_Shader->SetMat4("u_LightSpaceMatrix", csmData.cascades[0].lightViewProj.Data());
-            m_Shader->SetFloat("u_ShadowBias", csmData.shadowBias);
-            m_Shader->SetInt("u_ShadowEnabled", 1);
-        } else {
-            m_Shader->SetInt("u_ShadowEnabled", 0);
-        }
+        ApplyShadowUniforms(*m_Shader);
 
         // ── SSAO uniform ──
         if (m_SSAOEnabled && m_SSAOTex) {
@@ -1048,14 +1063,7 @@ namespace Engine {
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
 
         // 阴影 uniform
-        if (m_ShadowEnabled && m_ShadowMapper && m_ShadowMapper->IsValid()) {
-            const auto& csmData = m_ShadowMapper->GetCSMData();
-            m_Shader->SetMat4("u_LightSpaceMatrix", csmData.cascades[0].lightViewProj.Data());
-            m_Shader->SetFloat("u_ShadowBias", csmData.shadowBias);
-            m_Shader->SetInt("u_ShadowEnabled", 1);
-        } else {
-            m_Shader->SetInt("u_ShadowEnabled", 0);
-        }
+        ApplyShadowUniforms(*m_Shader);
 
         // SSAO uniform
         if (m_SSAOEnabled && m_SSAOTex) {
@@ -1270,14 +1278,7 @@ namespace Engine {
         }
 
         // 阴影
-        if (m_ShadowEnabled && m_ShadowMapper && m_ShadowMapper->IsValid()) {
-            const auto& csmData = m_ShadowMapper->GetCSMData();
-            m_Shader->SetMat4("u_LightSpaceMatrix", csmData.cascades[0].lightViewProj.Data());
-            m_Shader->SetFloat("u_ShadowBias", csmData.shadowBias);
-            m_Shader->SetInt("u_ShadowEnabled", 1);
-        } else {
-            m_Shader->SetInt("u_ShadowEnabled", 0);
-        }
+        ApplyShadowUniforms(*m_Shader);
 
         // 遍历 RenderPackets
         for (const auto& pkt : extraction.packets) {

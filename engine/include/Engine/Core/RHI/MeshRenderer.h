@@ -354,6 +354,11 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // disables the shader branch.
         void ApplyLightProbe(class Shader& shader, const Vec3& worldPosition);
 
+        // Binds the shadow depth map (unit 3) and cascade-0 uniforms for
+        // the 3d_lit shader; disables the branch when shadows are off or
+        // no valid mapper/texture is attached.
+        void ApplyShadowUniforms(class Shader& shader);
+
         std::shared_ptr<const MeshGpuResource> GetOrCreateGpuMesh(
             const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity = 0);
         MeshGpuCache m_GpuMeshCache;
