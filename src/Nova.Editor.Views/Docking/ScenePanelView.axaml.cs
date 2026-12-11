@@ -3969,6 +3969,54 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnApplyIblSourceClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ApplyIblSource();
 
+    private async void OnScreenshotClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null)
+            return;
+        var frame = _lastPresentedFrame;
+        if (frame is null)
+        {
+            _viewModel.SetDelta(NovaStrings.Get("viewport.screenshot.noframe"));
+            return;
+        }
+        var png = ViewportFramePngEncoder.Encode(frame);
+        if (png is null)
+        {
+            _viewModel.SetDelta(NovaStrings.Get("viewport.screenshot.failed"));
+            return;
+        }
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+            return;
+        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = NovaStrings.Get("viewport.screenshot.title"),
+            SuggestedFileName = $"viewport-{frame.FrameId}.png",
+            DefaultExtension = "png",
+            ShowOverwritePrompt = true,
+            FileTypeChoices =
+            [
+                new FilePickerFileType("PNG")
+                {
+                    Patterns = ["*.png"],
+                },
+            ],
+        });
+        if (file is null)
+            return;
+        try
+        {
+            await using var stream = await file.OpenWriteAsync();
+            await stream.WriteAsync(png);
+            _viewModel.SetDelta(NovaStrings.Format(
+                "viewport.screenshot.saved", file.Name));
+        }
+        catch (Exception ex) when (ex is IOException or
+                                       UnauthorizedAccessException)
+        {
+            _viewModel.SetDelta(NovaStrings.Get("viewport.screenshot.failed"));
+        }
+    }
+
     private async void OnBrowseIblSourceClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null ||
