@@ -1143,6 +1143,71 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Cursor_to_median_uses_the_mean_of_the_world_origins()
+    {
+        using var fixture = new Fixture();
+        var player = fixture.Workspace.Document.Find(new UiId("entity.player"))!;
+        var enemy = fixture.Workspace.Document.Find(new UiId("entity.enemy"))!;
+        var light = fixture.Workspace.Document.Find(new UiId("entity.key-light"))!;
+        player.SetProperty("position.x", 0d);
+        player.SetProperty("position.y", 0d);
+        player.SetProperty("position.z", 0d);
+        enemy.SetProperty("position.x", 4d);
+        enemy.SetProperty("position.y", 2d);
+        enemy.SetProperty("position.z", 6d);
+        light.SetProperty("position.x", 10d);
+        light.SetProperty("position.y", 0d);
+        light.SetProperty("position.z", 0d);
+        fixture.Workspace.Selection.SetSelection(
+            new[] { player.Id, enemy.Id, light.Id }, player.Id);
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Scene.SnapCursorToMedianOrigins());
+
+        // Mean of origins: x = (0 + 4 + 10) / 3, y = (0 + 2 + 0) / 3, z = 2.
+        // A component-wise statistic, the AABB center and the active origin
+        // (the player at 0,0,0) would all land elsewhere.
+        Assert.AreEqual(14d / 3d, fixture.Scene.CursorX, 1e-6);
+        Assert.AreEqual(2d / 3d, fixture.Scene.CursorY, 1e-6);
+        Assert.AreEqual(2d, fixture.Scene.CursorZ, 1e-6);
+        Assert.AreEqual(undoBefore, fixture.Workspace.History.UndoCount);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-median.done"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Cursor_to_median_requires_a_selection()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Clear();
+        fixture.Scene.CursorX = 5d;
+        fixture.Scene.CursorY = 6d;
+        fixture.Scene.CursorZ = 7d;
+
+        Assert.IsFalse(fixture.Scene.SnapCursorToMedianOrigins());
+        Assert.AreEqual(5d, fixture.Scene.CursorX);
+        Assert.AreEqual(6d, fixture.Scene.CursorY);
+        Assert.AreEqual(7d, fixture.Scene.CursorZ);
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.cursor.to-median.requires-selection"),
+            fixture.Scene.DeltaText);
+    }
+
+    [TestMethod]
+    public void Cursor_to_median_command_is_gated_by_selection()
+    {
+        using var fixture = new Fixture();
+        fixture.Workspace.Selection.Select(new UiId("entity.player"));
+        Assert.IsTrue(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToMedian).Success);
+
+        fixture.Workspace.Selection.Clear();
+        Assert.IsFalse(fixture.Workspace.Execute(
+            NovaCommandIds.ViewportCursorToMedian).Success);
+    }
+
+    [TestMethod]
     public void Cursor_to_grid_rounds_each_axis_to_the_grid_cell()
     {
         using var fixture = new Fixture();

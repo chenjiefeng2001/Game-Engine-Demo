@@ -1204,6 +1204,15 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             () => Scene.SnapCursorToActive(),
             null, null, viewportCategory));
 
+        // The median-of-origins origin: the bounds-independent center of the
+        // selection pivots, distinct from the AABB center above.
+        router.Register(new CommandDescriptor(
+            NovaCommandIds.ViewportCursorToMedian,
+            NovaStrings.Get("viewport.cursor.to-median"),
+            () => _workspace.SelectedSubtreeRootCount >= 1,
+            () => Scene.SnapCursorToMedianOrigins(),
+            null, null, viewportCategory));
+
         // Blender's "Cursor to Grid": snap the authored cursor to the visible
         // grid base cell without touching the scene or history.
         router.Register(new CommandDescriptor(

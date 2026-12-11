@@ -3395,6 +3395,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 () => shell.Scene.SnapCursorToActive(),
                 shell.Workspace.SelectedSubtreeRootCount >= 1));
             menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.cursor.to-median"),
+                NovaIconKind.Gizmo,
+                () => shell.Scene.SnapCursorToMedianOrigins(),
+                shell.Workspace.SelectedSubtreeRootCount >= 1));
+            menu.Items.Add(ContextItem(
                 NovaStrings.Get("viewport.cursor.to-grid"),
                 NovaIconKind.Grid,
                 () => shell.Scene.SnapCursorToGrid()));

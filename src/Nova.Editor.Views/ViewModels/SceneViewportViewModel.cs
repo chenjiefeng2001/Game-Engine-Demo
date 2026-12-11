@@ -790,6 +790,30 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Moves the cursor to the median of the selected world origins — the
+    /// mean of <see cref="TransformGizmoMath.WorldTransform"/> positions,
+    /// Blender's "median point" of the selection. Unlike
+    /// <see cref="SnapCursorToSelection"/> this never consults bounds, so the
+    /// result is identical whether or not mesh bounds are available, and it
+    /// differs from the AABB center whenever geometry is offset from the
+    /// object pivots. Authoring state, no undo entry.
+    /// </summary>
+    public bool SnapCursorToMedianOrigins()
+    {
+        var nodes = SelectedSceneNodes();
+        if (nodes.Length == 0)
+        {
+            SetDelta(NovaStrings.Get(
+                "viewport.cursor.to-median.requires-selection"));
+            return false;
+        }
+
+        SetCursorPosition(TransformGizmoMath.Pivot(nodes));
+        SetDelta(NovaStrings.Get("viewport.cursor.to-median.done"));
+        return true;
+    }
+
+    /// <summary>
     /// Snaps the authored cursor to the viewport grid's base cell, the Blender
     /// "Cursor to Grid" pairing. Uses the visible grid size rather than the
     /// transform snap step so the result matches the lines on screen. Authoring
