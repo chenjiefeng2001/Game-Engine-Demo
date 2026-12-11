@@ -63,6 +63,72 @@ public sealed class ViewportFrameCodecTests
         Assert.AreEqual(255, frame.Rgba[frame.RgbaOffset + 10]);
     }
 
+    private static byte[] MakePacket(int width, int height, ulong frameId)
+    {
+        var packet = new byte[ViewportFrameCodec.HeaderBytes + width * height * 4];
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(0, 4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(4, 4), height);
+        BinaryPrimitives.WriteUInt64LittleEndian(packet.AsSpan(8, 8), frameId);
+        for (var i = ViewportFrameCodec.HeaderBytes; i < packet.Length; i++)
+            packet[i] = (byte)(i & 0xFF);
+        return packet;
+    }
+
+    [TestMethod]
+    public void Steady_state_decodes_reuse_one_rgba_buffer()
+    {
+        // Frame-transport budget: after the first allocation, same-size
+        // decodes must reuse the supplied buffer (zero new RGBA arrays).
+        var packet = MakePacket(64, 32, 1);
+        Assert.IsTrue(ViewportFrameCodec.TryDecode(
+            packet, packet.Length, out var first, out _));
+        var buffer = first!.Rgba;
+        for (ulong id = 2; id <= 32; id++)
+        {
+            var next = MakePacket(64, 32, id);
+            Assert.IsTrue(ViewportFrameCodec.TryDecode(
+                next, next.Length, out var frame, out _, buffer));
+            Assert.AreSame(buffer, frame!.Rgba,
+                $"frame {id} must reuse the steady-state buffer");
+            Assert.AreEqual(id, frame.FrameId);
+        }
+    }
+
+    [TestMethod]
+    public void Resize_allocates_once_then_reuses_again()
+    {
+        var small = MakePacket(64, 32, 1);
+        Assert.IsTrue(ViewportFrameCodec.TryDecode(
+            small, small.Length, out var first, out _));
+        var smallBuffer = first!.Rgba;
+
+        var big = MakePacket(96, 48, 2);
+        Assert.IsTrue(ViewportFrameCodec.TryDecode(
+            big, big.Length, out var grown, out _, smallBuffer));
+        Assert.AreNotSame(smallBuffer, grown!.Rgba,
+            "a larger frame cannot reuse the smaller buffer");
+        var bigBuffer = grown.Rgba;
+
+        var big2 = MakePacket(96, 48, 3);
+        Assert.IsTrue(ViewportFrameCodec.TryDecode(
+            big2, big2.Length, out var again, out _, bigBuffer));
+        Assert.AreSame(bigBuffer, again!.Rgba);
+    }
+
+    [TestMethod]
+    public void TopLeft_decodes_never_allocate_a_payload_buffer()
+    {
+        var packet = MakePacket(64, 32, 11);
+        for (ulong id = 11; id <= 20; id++)
+        {
+            var current = MakePacket(64, 32, id);
+            Assert.IsTrue(ViewportFrameCodec.TryDecodeTopLeft(
+                current, current.Length, out var frame, out _));
+            Assert.AreSame(current, frame!.Rgba);
+            Assert.AreEqual(ViewportFrameCodec.HeaderBytes, frame.RgbaOffset);
+        }
+    }
+
     [TestMethod]
     public void TopLeft_decode_rejects_a_truncated_packet()
     {
