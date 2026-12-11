@@ -81,6 +81,11 @@ bool ResolvePrefabOverrideField(const std::string& component,
             return resolve(PrefabOverrideValueType::Int);
         return false;
     }
+    if (component == "LightProbe") {
+        if (field == "enabled") return resolve(PrefabOverrideValueType::Bool);
+        if (field == "range") return resolve(PrefabOverrideValueType::Float);
+        return false;
+    }
     if (component == "RigidBody") {
         if (field == "motionType")
             return resolve(PrefabOverrideValueType::String);
@@ -142,6 +147,8 @@ bool ValidatePrefabOverrideValue(const std::string& component,
             (field == "linearDamping" || field == "angularDamping") &&
             parsed < 0.0f)
             return Fail(error, where + " must be non-negative");
+        if (component == "LightProbe" && field == "range" && parsed <= 0.0f)
+            return Fail(error, where + " must be greater than zero");
         if (component == "Mesh" && (field == "roughness" || field == "metallic") &&
             (parsed < 0.0f || parsed > 1.0f))
             return Fail(error, where + " must be in [0, 1]");

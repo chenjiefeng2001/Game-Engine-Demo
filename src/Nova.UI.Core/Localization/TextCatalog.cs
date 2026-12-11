@@ -549,6 +549,7 @@ public static class TextCatalogFactory
         yield return New("viewport.overlay.uv-seams", "Show UV seams");
         yield return New("viewport.overlay.bones", "Skeleton bones");
         yield return New("viewport.overlay.weights", "Vertex weights");
+        yield return New("viewport.overlay.probes", "Light probes");
         yield return New("viewport.weights.bone", "Weight bone");
         yield return New("viewport.weights.all-bones", "All bones (max influence)");
         yield return New("viewport.weights.selected", "Weights: {0}");
@@ -615,6 +616,9 @@ public static class TextCatalogFactory
         yield return New("viewport.game-view.camera", "Camera: {0}");
         yield return New("viewport.game-view.camera-fallback", "No scene camera - editor view");
         yield return New("viewport.context.focus", "Focus Selected");
+        yield return New("viewport.context.bake-light-probe", "Bake Light Probe");
+        yield return New("viewport.lightprobe.baked", "Light probe baked");
+        yield return New("viewport.lightprobe.bake-failed", "Light probe bake failed");
         yield return New("viewport.context.duplicate", "Duplicate");
         yield return New("viewport.context.rename", "Rename");
         yield return New("viewport.rename.title", "Rename Entity");
@@ -880,6 +884,7 @@ public static class TextCatalogFactory
         yield return New("component.name.script", "Script");
         yield return New("component.name.camera", "Camera");
         yield return New("component.name.light", "Light");
+        yield return New("component.name.lightprobe", "Light Probe");
         yield return New("component.name.mesh", "Mesh");
         yield return New("component.name.mesh-renderer", "Mesh Renderer");
         yield return New("component.name.collider", "Collider");

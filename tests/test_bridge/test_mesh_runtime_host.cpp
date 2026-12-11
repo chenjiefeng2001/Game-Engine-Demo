@@ -136,7 +136,7 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     const std::string sceneJson =
         R"({"format":"engine.scene","version":1,"entities":[{"name":"MeshHost","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
         guid.ToHex() +
-        R"(","roughness":1.0,"metallic":0.25}}]}]})";
+        R"(","roughness":1.0,"metallic":0.25}}]},{"name":"Probe","position":[0,1,0],"components":[{"type":"LightProbe","data":{"enabled":true,"range":2.5}}]}]})";
     {
         std::ofstream f(root / "assets" / "manifest.json",
                         std::ios::binary | std::ios::trunc);
@@ -397,6 +397,58 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
             "assets/no_such_material.material.json", nullptr, nullptr,
             packet.data(), static_cast<int32_t>(packet.size()), &result);
         EXPECT_LE(fetched, 0);
+    }
+
+    // -- v1.50 light probe bake -------------------------------------------
+    {
+        uint64_t probeSceneId = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENTITY_SCENE_ID, 1,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&probeSceneId),
+                                   static_cast<int32_t>(sizeof(probeSceneId)),
+                                   &result),
+                  0);
+        ASSERT_NE(probeSceneId, 0u);
+        const std::string probeIdText = std::to_string(probeSceneId);
+
+        LightProbeStateV1 before{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE,
+                                   0, probeIdText.c_str(), nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&before),
+                                   static_cast<int32_t>(sizeof(before)),
+                                   &result),
+                  0);
+        EXPECT_EQ(before.baked, 0u);
+        EXPECT_EQ(before.enabled, 1u);
+        EXPECT_FLOAT_EQ(before.range, 2.5f);
+
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE,
+                                      0, 0, probeIdText.c_str(), nullptr,
+                                      nullptr, nullptr, &result),
+                  0);
+        LightProbeStateV1 after{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE,
+                                   0, probeIdText.c_str(), nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&after),
+                                   static_cast<int32_t>(sizeof(after)),
+                                   &result),
+                  0);
+        EXPECT_EQ(after.baked, 1u);
+        EXPECT_EQ(after.enabled, 1u);
+
+        LightProbeStateV1 unknown{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE,
+                                   0, "999999", nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&unknown),
+                                   static_cast<int32_t>(sizeof(unknown)),
+                                   &result),
+                  0);
+        EXPECT_EQ(unknown.baked, 0u);
+        EXPECT_EQ(unknown.enabled, 0u);
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE,
+                                      0, 0, "999999", nullptr, nullptr,
+                                      nullptr, &result),
+                  -1);
     }
 
     // The AO debug channel replaces the frame with the raw AO term. Cleared

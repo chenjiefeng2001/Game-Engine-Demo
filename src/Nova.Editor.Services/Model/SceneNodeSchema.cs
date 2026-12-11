@@ -16,6 +16,7 @@ public static class SceneComponentTypes
     public const string Collider = "Collider";
     public const string RigidBody = "RigidBody";
     public const string Physics3D = "Physics3D";
+    public const string LightProbe = "LightProbe";
 }
 
 /// <summary>
@@ -128,6 +129,13 @@ public static class SceneNodeSchema
             10d, 0, 1000, 0.05, "0.##"),
     ];
 
+    private static readonly PropertyDefinition[] LightProbe =
+    [
+        new("lightProbe.enabled", NovaStrings.Get("inspector.prop.enabled"), PropertyEditorKind.Boolean, true),
+        new("lightProbe.range", NovaStrings.Get("inspector.prop.radius"), PropertyEditorKind.Slider,
+            5d, 0.1d, 100d, 0.1d, "0.##"),
+    ];
+
     /// <summary>Script is entity-level native state, not a native component.</summary>
     private static readonly PropertyDefinition[] Script =
     [
@@ -197,6 +205,7 @@ public static class SceneNodeSchema
             SceneComponentTypes.MeshRenderer => MeshRenderer,
             SceneComponentTypes.Collider => Collider,
             SceneComponentTypes.RigidBody => RigidBody,
+            SceneComponentTypes.LightProbe => LightProbe,
             _ => [],
         };
 
@@ -206,6 +215,7 @@ public static class SceneNodeSchema
         "Entity" => [SceneComponentTypes.Transform, SceneComponentTypes.Sprite],
         "Camera" => [SceneComponentTypes.Transform, SceneComponentTypes.Camera],
         "Light" => [SceneComponentTypes.Transform, SceneComponentTypes.Light],
+        "LightProbe" => [SceneComponentTypes.Transform, SceneComponentTypes.LightProbe],
         _ => [],
     };
 

@@ -650,7 +650,12 @@ typedef int32_t EngineHostStage;
 /// 256x256 offscreen target on the runtime thread and returns the usual
 /// frame packet (16B header + bottom-up RGBA). Existing ops 0..99 and all
 /// structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 49)
+/// v1.49 -> v1.50: additive Dispatch op 101 BAKE_LIGHT_PROBE (strArg = decimal
+/// scene entity id) captures a light probe's six-face bake on the runtime
+/// thread, plus Fetch-only op 102 GET_LIGHT_PROBE_STATE reporting
+/// LightProbeStateV1 (24B) for the same id; overlay mask bit 13 draws probe
+/// influence spheres. Existing ops 0..100 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 50)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -969,7 +974,15 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// not resolve to a bindable Material asset fails instead of returning a
     /// fabricated image.
     ENGINE_HOST_OP_GET_MATERIAL_PREVIEW = 100,
-    ENGINE_HOST_OP_COUNT = 101
+    /// v1.50 additive Dispatch: strArg = decimal scene entity id. Bakes the
+    /// LightProbeComponent on that entity into a six-face GPU capture.
+    /// Fails when the entity has no enabled LightProbeComponent.
+    ENGINE_HOST_OP_BAKE_LIGHT_PROBE = 101,
+    /// v1.50 additive Fetch-only: LightProbeStateV1 (24B) for the entity in
+    /// strArg (decimal scene entity id). baked=0 with enabled=0/range=0 when
+    /// the entity owns no probe; the capture itself is not read back.
+    ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE = 102,
+    ENGINE_HOST_OP_COUNT = 103
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1255,6 +1268,18 @@ typedef struct EnvironmentStateV1 {
     char     source_path[128];     ///< attempted Radiance .hdr path
     uint32_t reserved2[2];         ///< 0
 } EnvironmentStateV1;
+
+/// v1.50 additive: per-entity light probe state. `baked` means a six-face
+/// capture exists on the GPU for that entity; `enabled`/`range` mirror the
+/// LightProbeComponent (all zero when the entity owns no probe).
+typedef struct LightProbeStateV1 {
+    uint32_t struct_size;          ///< sizeof == 24
+    uint32_t version;              ///< 1
+    uint32_t baked;                ///< 1 when a capture exists
+    uint32_t enabled;              ///< authored probe toggle
+    float    range;                ///< influence radius (world units)
+    uint32_t reserved;             ///< 0
+} LightProbeStateV1;
 
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40

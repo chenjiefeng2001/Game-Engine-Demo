@@ -3436,6 +3436,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 NovaIconKind.Eye, () => shell.Workspace.Execute(
                     NovaCommandIds.ViewportIsolateSelection),
                 shell.Workspace.Router.CanExecute(NovaCommandIds.ViewportIsolateSelection)));
+            if (node is not null &&
+                node.HasComponent(SceneComponentTypes.LightProbe))
+            {
+                menu.Items.Add(ContextItem(
+                    NovaStrings.Get("viewport.context.bake-light-probe"),
+                    NovaIconKind.Gizmo,
+                    () => shell.Scene.BakeLightProbe(node),
+                    shell.Scene.SupportsLightProbes));
+            }
             menu.Items.Add(new Separator());
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.rename"),
                 NovaIconKind.Tag, BeginRename,

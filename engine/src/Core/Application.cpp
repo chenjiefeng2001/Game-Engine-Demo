@@ -48,6 +48,7 @@
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/CameraComponent.h"
 #include "Engine/Core/GameObject/LightComponent.h"
+#include "Engine/Core/GameObject/LightProbeComponent.h"
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -198,6 +199,18 @@ void Application::Shutdown() {
   }
   m_MaterialPreviewObject.reset();
   m_MaterialPreviewSphere.reset();
+  // v1.50: release captured light-probe atlases while GL is still current.
+  if (m_GL) {
+    for (auto& entry : m_LightProbeBakes) {
+      if (entry.second.fbo != 0)
+        m_GL->DeleteFramebuffers(1, &entry.second.fbo);
+      if (entry.second.colorTex != 0)
+        m_GL->DeleteTextures(1, &entry.second.colorTex);
+      if (entry.second.depthTex != 0)
+        m_GL->DeleteTextures(1, &entry.second.depthTex);
+    }
+  }
+  m_LightProbeBakes.clear();
   if (m_ProductionDebugDraw) {
     m_ProductionDebugDraw->Shutdown();
     m_ProductionDebugDraw.reset();
@@ -1324,6 +1337,112 @@ bool Application::RenderMaterialPreview(
   return true;
 }
 
+bool Application::ProductionLightProbeBaked(uint64_t sceneEntityId) const {
+  return m_LightProbeBakes.find(sceneEntityId) != m_LightProbeBakes.end();
+}
+
+bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
+                                 IRenderContext& context) {
+  if (!probeObject || !m_GL) return false;
+  auto* probe = probeObject->GetComponent<LightProbeComponent>();
+  if (!probe || !probe->Enabled) return false;
+  if (!m_Production3DRenderReady &&
+      !InitProduction3DRenderResources(context)) {
+    return false;
+  }
+  if (!m_Production3DMeshRenderer) return false;
+
+  const auto& world = probeObject->GetTransform().GetWorldMatrix();
+  const glm::vec3 eye(world.data[12], world.data[13], world.data[14]);
+
+  std::vector<GameObject*> meshObjects;
+  for (GameObject* obj : scene.GetAllEntities()) {
+    if (!obj || !obj->IsActiveInHierarchy()) continue;
+    auto* mc = obj->GetComponent<MeshComponent>();
+    if (mc && mc->m_Visible && mc->HasMesh()) {
+      meshObjects.push_back(obj);
+    }
+  }
+
+  constexpr uint32_t kTile = 128;
+  constexpr uint32_t kAtlasW = kTile * 3;
+  constexpr uint32_t kAtlasH = kTile * 2;
+  auto& bake = m_LightProbeBakes[probeObject->GetSceneEntityId()];
+  if (bake.fbo == 0) {
+    m_GL->GenTextures(1, &bake.colorTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, bake.colorTex);
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kAtlasW, kAtlasH, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_GL->GenTextures(1, &bake.depthTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, bake.depthTex);
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kAtlasW, kAtlasH,
+                     0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_GL->GenFramebuffers(1, &bake.fbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, bake.fbo);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, bake.colorTex, 0);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_TEXTURE_2D, bake.depthTex, 0);
+    const GLenum status = m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER);
+    m_GL->BindTexture(GL_TEXTURE_2D, 0);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+      m_GL->DeleteFramebuffers(1, &bake.fbo);
+      m_GL->DeleteTextures(1, &bake.colorTex);
+      m_GL->DeleteTextures(1, &bake.depthTex);
+      m_LightProbeBakes.erase(probeObject->GetSceneEntityId());
+      Log::Warn("[LightProbe] bake atlas incomplete");
+      return false;
+    }
+  }
+
+  static const glm::vec3 kDirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0},
+                                     {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+  static const glm::vec3 kUps[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1},
+                                    {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+  const glm::mat4 proj =
+      glm::perspective(glm::radians(90.0f), 1.0f, 0.05f, 1000.0f);
+  Mat4 projMat{};
+  std::memcpy(projMat.Data(), glm::value_ptr(proj), sizeof(glm::mat4));
+
+  GLint savedViewport[4] = {0, 0, 0, 0};
+  m_GL->GetIntegerv(GL_VIEWPORT, savedViewport);
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, bake.fbo);
+  const GLenum drawBuffers[1] = {GL_COLOR_ATTACHMENT0};
+  m_GL->DrawBuffers(1, drawBuffers);
+  m_GL->Enable(GL_DEPTH_TEST);
+  m_GL->DepthFunc(GL_LESS);
+  m_GL->DepthMask(GL_TRUE);
+  m_GL->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  m_GL->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+  auto* renderer = m_Production3DMeshRenderer.get();
+  for (uint32_t face = 0; face < 6; ++face) {
+    const glm::mat4 view =
+        glm::lookAt(eye, eye + kDirs[face], kUps[face]);
+    Mat4 viewMat{};
+    std::memcpy(viewMat.Data(), glm::value_ptr(view), sizeof(glm::mat4));
+    m_GL->Viewport(static_cast<GLint>((face % 3) * kTile),
+                   static_cast<GLint>((face / 3) * kTile),
+                   static_cast<GLint>(kTile), static_cast<GLint>(kTile));
+    renderer->SetCameraMatrices(
+        viewMat, projMat, Vec3(eye.x, eye.y, eye.z));
+    context.SetViewMode(ViewMode::Normal);
+    renderer->Render(meshObjects);
+  }
+
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+  m_GL->Viewport(savedViewport[0], savedViewport[1], savedViewport[2],
+                 savedViewport[3]);
+  return true;
+}
+
 Rendering::GraphRetirementTicket Application::GetProductionGraphRetirementTicket() const {
   return m_ProductionRenderGraph
       ? m_ProductionRenderGraph->GetRetirementTicket()
@@ -2040,6 +2159,28 @@ void Application::RenderProductionOverlays(
         draw.Line(p2, p3, color);
         draw.Line(p3, p0, color);
       }
+    }
+  }
+
+  // bit13: light probe influence spheres. Baked probes draw in the accent
+  // color; probes without a capture stay muted so the overlay never implies
+  // a bake that did not happen.
+  if ((m_ProductionOverlayMask & 8192u) != 0) {
+    const Engine::Vec4 bakedColor =
+        StyleOverlayColor({1.0f, 0.62f, 0.25f, 0.95f});
+    const Engine::Vec4 unbakedColor =
+        StyleOverlayColor({0.55f, 0.55f, 0.60f, 0.85f});
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj || !obj->IsActiveInHierarchy()) continue;
+      auto *probe = obj->GetComponent<LightProbeComponent>();
+      if (!probe || !probe->Enabled) continue;
+      const Engine::Mat4 &world = obj->GetTransform().GetWorldMatrix();
+      const Engine::Vec3 center{world.data[12], world.data[13],
+                                world.data[14]};
+      draw.WireSphere(center, std::max(0.01f, probe->Range),
+                      ProductionLightProbeBaked(obj->GetSceneEntityId())
+                          ? bakedColor
+                          : unbakedColor);
     }
   }
 

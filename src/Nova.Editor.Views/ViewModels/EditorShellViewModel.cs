@@ -2462,6 +2462,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         SceneComponentTypes.Sprite => "sprite.visible",
         SceneComponentTypes.Mesh => "mesh.visible",
         SceneComponentTypes.MeshRenderer => "meshRenderer.visible",
+        SceneComponentTypes.LightProbe => "lightProbe.enabled",
         _ => null,
     };
 

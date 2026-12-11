@@ -2172,6 +2172,32 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Bake_light_probe_is_capability_and_component_gated()
+    {
+        using var legacy = new Fixture();
+        var probe = legacy.Workspace.Document.Find(new UiId("entity.player"))!;
+        probe.AttachComponent(SceneComponentTypes.LightProbe);
+        Assert.IsFalse(legacy.Scene.SupportsLightProbes);
+        Assert.IsFalse(legacy.Scene.BakeLightProbe(probe));
+        Assert.AreEqual(0, legacy.Source.BakeLightProbeCalls,
+            "a pre-v1.50 host must never receive op 101");
+
+        using var modern = new Fixture(lightProbes: true);
+        var modernProbe =
+            modern.Workspace.Document.Find(new UiId("entity.player"))!;
+        modernProbe.AttachComponent(SceneComponentTypes.LightProbe);
+        Assert.IsTrue(modern.Scene.SupportsLightProbes);
+        Assert.IsTrue(modern.Scene.BakeLightProbe(modernProbe));
+        Assert.AreEqual(1, modern.Source.BakeLightProbeCalls);
+        Assert.AreNotEqual(0ul, modern.Source.LastBakedSceneId);
+
+        var plain = modern.Workspace.Document.Find(new UiId("entity.enemy"))!;
+        Assert.IsFalse(modern.Scene.BakeLightProbe(plain),
+            "a node without the LightProbe component never bakes");
+        Assert.AreEqual(1, modern.Source.BakeLightProbeCalls);
+    }
+
+    [TestMethod]
     public void Skeleton_overlay_is_gated_by_the_v145_capability()
     {
         using var legacy = new Fixture();
@@ -2609,7 +2635,8 @@ public sealed class SceneViewportWiringTests
             bool weightOverlays = false,
             bool weightBoneFilter = false,
             bool iblSource = false,
-            bool materialPreview = false)
+            bool materialPreview = false,
+            bool lightProbes = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2629,6 +2656,7 @@ public sealed class SceneViewportWiringTests
                 SupportsWeightBoneFilter = weightBoneFilter,
                 SupportsIBLSource = iblSource,
                 SupportsMaterialPreview = materialPreview,
+                SupportsLightProbes = lightProbes,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -2976,6 +3004,25 @@ public sealed class SceneViewportWiringTests
                 255, 0, 0, 255, 255, 0, 0, 255,
                 0, 255, 0, 255, 0, 255, 0, 255,
             ];
+            return true;
+        }
+
+        public int BakeLightProbeCalls { get; private set; }
+        public ulong LastBakedSceneId { get; private set; }
+
+        public bool BakeLightProbe(ulong sceneEntityId)
+        {
+            BakeLightProbeCalls++;
+            LastBakedSceneId = sceneEntityId;
+            return true;
+        }
+
+        public bool TryGetLightProbeState(ulong sceneEntityId, out bool baked,
+            out bool enabled, out float range)
+        {
+            baked = true;
+            enabled = true;
+            range = 2.5f;
             return true;
         }
 
