@@ -689,6 +689,30 @@
                                     IsVisible="{Binding SupportsNavMesh}"
                                     IsEnabled="{Binding SupportsNavMesh}"
                                     Click="OnBakeNavMeshClick" />
+                            <TextBlock Text="{loc:Text viewport.navmesh.cell}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding SupportsNavMesh}" />
+                            <Slider Minimum="0.05" Maximum="2"
+                                    TickFrequency="0.05"
+                                    Value="{Binding NavMeshCellSize, Mode=TwoWay}"
+                                    IsVisible="{Binding SupportsNavMesh}"
+                                    AutomationProperties.Name="{loc:Text viewport.navmesh.cell}" />
+                            <TextBlock Text="{loc:Text viewport.navmesh.radius}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding SupportsNavMesh}" />
+                            <Slider Minimum="0" Maximum="2"
+                                    TickFrequency="0.05"
+                                    Value="{Binding NavMeshAgentRadius, Mode=TwoWay}"
+                                    IsVisible="{Binding SupportsNavMesh}"
+                                    AutomationProperties.Name="{loc:Text viewport.navmesh.radius}" />
+                            <TextBlock Text="{loc:Text viewport.navmesh.height}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding SupportsNavMesh}" />
+                            <Slider Minimum="0.1" Maximum="4"
+                                    TickFrequency="0.1"
+                                    Value="{Binding NavMeshAgentHeight, Mode=TwoWay}"
+                                    IsVisible="{Binding SupportsNavMesh}"
+                                    AutomationProperties.Name="{loc:Text viewport.navmesh.height}" />
                             <TextBlock Text="{Binding NavMeshStatusText}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding SupportsNavMesh}" />

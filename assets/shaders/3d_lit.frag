@@ -37,7 +37,11 @@ uniform float u_IBLIntensity=1.0;
 uniform sampler2D u_ProbeMap;
 uniform float u_ProbeWeight=0;
 uniform bool u_ProbeEnabled=false;
-vec3 SampleProbeAtlas(vec3 dir){
+// Second-nearest baked probe (unit 9), blended by relative weight.
+uniform sampler2D u_ProbeMap2;
+uniform float u_ProbeWeight2=0;
+uniform bool u_ProbeEnabled2=false;
+vec3 SampleProbeAtlas(sampler2D probeMap, vec3 dir){
     vec3 ad=abs(dir);
     vec3 f,r,u2;int face;
     if(ad.x>=ad.y&&ad.x>=ad.z){
@@ -60,7 +64,7 @@ vec3 SampleProbeAtlas(vec3 dir){
     vec2 ndc=vec2(dot(dir,r),dot(dir,u2))/denom;
     vec2 uv=ndc*0.5+0.5;
     vec2 tile=vec2(float(face%3),float(face/3));
-    return texture(u_ProbeMap,(tile+uv)/vec2(3.0,2.0)).rgb;
+    return texture(probeMap,(tile+uv)/vec2(3.0,2.0)).rgb;
 }
 
 const float PI=3.14159265358979323846;
@@ -164,14 +168,23 @@ void main(){
         ambient=u_AmbientColor*base.rgb*ao*(1.0-metallic);
     }
     if(u_ProbeEnabled&&u_ProbeWeight>0.0){
-        vec3 probeIrradiance=SampleProbeAtlas(N);
+        float rawW1=clamp(u_ProbeWeight,0.0,1.0);
+        float rawW2=u_ProbeEnabled2?clamp(u_ProbeWeight2,0.0,1.0):0.0;
+        float blendW=clamp(rawW1+rawW2,0.0,1.0);
+        vec3 probeIrradiance=SampleProbeAtlas(u_ProbeMap,N);
+        vec3 probeRefl=SampleProbeAtlas(u_ProbeMap,reflect(-V,N));
+        if(rawW2>0.0){
+            float rel2=rawW2/max(rawW1+rawW2,1e-5);
+            probeIrradiance=mix(probeIrradiance,
+                                SampleProbeAtlas(u_ProbeMap2,N),rel2);
+            probeRefl=mix(probeRefl,
+                          SampleProbeAtlas(u_ProbeMap2,reflect(-V,N)),rel2);
+        }
         vec3 probeAmbient=probeIrradiance*base.rgb*ao*(1.0-metallic);
-        ambient=mix(ambient,probeAmbient,clamp(u_ProbeWeight,0.0,1.0));
-        // Specular environment from the same LOD0 capture, faded out as
+        ambient=mix(ambient,probeAmbient,blendW);
+        // Specular environment from the same LOD0 captures, faded out as
         // roughness grows (no prefilter mip chain exists to blur it).
-        vec3 probeRefl=SampleProbeAtlas(reflect(-V,N));
-        float probeSpecF=clamp(u_ProbeWeight,0.0,1.0)
-            *(1.0-smoothstep(0.1,0.9,roughness));
+        float probeSpecF=blendW*(1.0-smoothstep(0.1,0.9,roughness));
         ambient+=probeRefl*F0*probeSpecF*ao*2.0;
     }
     vec3 result=ambient;

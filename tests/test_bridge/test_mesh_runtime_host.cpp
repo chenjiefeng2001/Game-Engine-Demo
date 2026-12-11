@@ -136,7 +136,7 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     const std::string sceneJson =
         R"({"format":"engine.scene","version":1,"entities":[{"name":"MeshHost","position":[0,0,0],"components":[{"type":"Mesh","data":{"meshGuid":")" +
         guid.ToHex() +
-        R"(","roughness":1.0,"metallic":0.25}}]},{"name":"Probe","position":[0,1,0],"components":[{"type":"LightProbe","data":{"enabled":true,"range":2.5}}]}]})";
+        R"(","roughness":1.0,"metallic":0.25}}]},{"name":"Probe","position":[0,1,0],"components":[{"type":"LightProbe","data":{"enabled":true,"range":2.5}}]},{"name":"Probe2","position":[0.5,1,0],"components":[{"type":"LightProbe","data":{"enabled":true,"range":2.5}}]}]})";
     {
         std::ofstream f(root / "assets" / "manifest.json",
                         std::ios::binary | std::ios::trunc);
@@ -446,6 +446,21 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(after.baked, 1u);
         EXPECT_EQ(after.enabled, 1u);
 
+        // Second baked probe exercises the two-probe blend path.
+        uint64_t probe2SceneId = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENTITY_SCENE_ID, 2,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&probe2SceneId),
+                                   static_cast<int32_t>(sizeof(probe2SceneId)),
+                                   &result),
+                  0);
+        ASSERT_NE(probe2SceneId, 0u);
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE,
+                                      0, 0,
+                                      std::to_string(probe2SceneId).c_str(),
+                                      nullptr, nullptr, nullptr, &result),
+                  0);
+
         // The baked probe must actually change the shaded frame: nearest
         // probe sampling blends the ambient term by range falloff.
         ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
@@ -517,6 +532,17 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                       nullptr, nullptr, nullptr, nullptr,
                                       &result),
                   0);
+        // Custom agent parameters: finer cells rebake successfully too.
+        const float customParams[3] = {0.25f, 0.35f, 1.8f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_NAVMESH, 0, 0,
+                                      nullptr, nullptr, nullptr, customParams,
+                                      &result),
+                  0);
+        const float badParams[3] = {0.0f, 0.35f, 1.8f};
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_NAVMESH, 0, 0,
+                                      nullptr, nullptr, nullptr, badParams,
+                                      &result),
+                  -1);
         NavMeshStateV1 baked{};
         ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_NAVMESH_STATE, 0,
                                    nullptr, nullptr, nullptr,
@@ -608,6 +634,32 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                       0, 0, badPath.string().c_str(), nullptr,
                                       nullptr, nullptr, &result),
                   -1);
+
+        const fs::path script2Path = scriptDir / "editor_test2.lua";
+        {
+            std::ofstream f(script2Path, std::ios::binary | std::ios::trunc);
+            const std::string script =
+                "local p = editor_snapshot[\"MeshHost\"]\n"
+                "editor_log(\"snap:\" .. tostring(p.x))\n"
+                "editor_create_entity(\"ScriptProbe\")\n"
+                "editor_delete_entity(\"ScriptProbe\")\n";
+            f.write(script.data(), static_cast<std::streamsize>(script.size()));
+        }
+        const char* snapshotChunk =
+            "editor_snapshot = {[\"MeshHost\"]={x=1.5,y=0,z=0}}";
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT,
+                                      0, 0, script2Path.string().c_str(),
+                                      nullptr, snapshotChunk, nullptr, &result),
+                  0);
+        const int32_t fetched2 = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT, 0, nullptr,
+            nullptr, nullptr, jsonBytes.data(),
+            static_cast<int32_t>(jsonBytes.size()), &result);
+        ASSERT_GT(fetched2, 0);
+        const std::string text2(jsonBytes.begin(), jsonBytes.begin() + fetched2);
+        EXPECT_NE(text2.find("snap:"), std::string::npos);
+        EXPECT_NE(text2.find("createEntity"), std::string::npos);
+        EXPECT_NE(text2.find("deleteEntity"), std::string::npos);
     }
 
     // The AO debug channel replaces the frame with the raw AO term. Cleared
@@ -898,7 +950,24 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
 
     // -- E2.3 IBL actually changes the shaded result ----------------------
     // Compare the same frame with baked IBL and with the honest single-ambient
-    // fallback. A no-op binding would render identically.
+    // fallback. A no-op binding would render identically. Baked probes from
+    // the v1.50 section legitimately own the ambient term at full weight, so
+    // disable them for this comparison and restore them afterwards.
+    for (int32_t probeIndex = 1; probeIndex <= 2; ++probeIndex) {
+        uint64_t probeId = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENTITY_SCENE_ID,
+                                   probeIndex, nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&probeId),
+                                   static_cast<int32_t>(sizeof(probeId)),
+                                   &result),
+                  0);
+        const std::string request =
+            std::to_string(probeId) + ";LightProbe;enabled";
+        ASSERT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_COMPONENT_PROPERTY_BY_ID, 0, 0,
+                      request.c_str(), "false", nullptr, nullptr, &result),
+                  0);
+    }
     EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
                                   nullptr, nullptr, nullptr, nullptr, &result),
               0);
@@ -927,6 +996,21 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     EXPECT_GE(iblMaxDelta, 3);
 
     // Restore IBL and the default mode before shutdown.
+    for (int32_t probeIndex = 1; probeIndex <= 2; ++probeIndex) {
+        uint64_t probeId = 0;
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENTITY_SCENE_ID,
+                                   probeIndex, nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&probeId),
+                                   static_cast<int32_t>(sizeof(probeId)),
+                                   &result),
+                  0);
+        const std::string request =
+            std::to_string(probeId) + ";LightProbe;enabled";
+        ASSERT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_COMPONENT_PROPERTY_BY_ID, 0, 0,
+                      request.c_str(), "true", nullptr, nullptr, &result),
+                  0);
+    }
     engineHost->SetProductionIBLEnabledForTesting(true);
     EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
                                   nullptr, nullptr, nullptr, nullptr, &result),

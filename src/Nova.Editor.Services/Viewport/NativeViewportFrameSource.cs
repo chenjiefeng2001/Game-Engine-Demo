@@ -356,7 +356,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             out enabled, out range);
     }
 
-    public bool BakeNavMesh() => !_disposed && _session.BakeNavMesh();
+    public bool BakeNavMesh(float cellSize = 0.5f, float agentRadius = 0.35f,
+        float agentHeight = 1.8f)
+        => !_disposed && _session.BakeNavMesh(cellSize, agentRadius, agentHeight);
 
     public bool TryFindNavMeshPath(System.Numerics.Vector3 from,
         System.Numerics.Vector3 to, out System.Numerics.Vector3[] path)
@@ -382,10 +384,11 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
 
     public bool ExecuteEditorScript(string absolutePath,
         string? selectedName = null,
-        System.Numerics.Vector3? selectedPosition = null)
+        System.Numerics.Vector3? selectedPosition = null,
+        string? snapshotChunk = null)
         => !_disposed &&
            _session.ExecuteEditorScript(absolutePath, selectedName,
-               selectedPosition);
+               selectedPosition, snapshotChunk);
 
     public bool TryGetEditorScriptResult(out string json)
     {

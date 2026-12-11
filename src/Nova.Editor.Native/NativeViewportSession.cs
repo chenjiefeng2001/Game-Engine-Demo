@@ -1624,15 +1624,19 @@ public sealed class NativeViewportSession : IDisposable
         return true;
     }
 
-    /// <summary>v1.51 op-103: (re)builds the flat navmesh from mesh bounds.</summary>
-    public bool BakeNavMesh()
+    /// <summary>v1.51 op-103: (re)builds the heightfield navmesh from mesh bounds.</summary>
+    public bool BakeNavMesh(float cellSize = 0.5f, float agentRadius = 0.35f,
+        float agentHeight = 1.8f)
     {
-        if (!IsOpen || _disposed || !SupportsNavMesh)
+        if (!IsOpen || _disposed || !SupportsNavMesh ||
+            !float.IsFinite(cellSize) || !float.IsFinite(agentRadius) ||
+            !float.IsFinite(agentHeight))
             return false;
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpBakeNavMesh, 0, 0,
-            null, null, null, null, ref result);
+            null, null, null, new[] { cellSize, agentRadius, agentHeight },
+            ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
@@ -1715,7 +1719,8 @@ public sealed class NativeViewportSession : IDisposable
     /// </summary>
     public bool ExecuteEditorScript(string absolutePath,
         string? selectedName = null,
-        System.Numerics.Vector3? selectedPosition = null)
+        System.Numerics.Vector3? selectedPosition = null,
+        string? snapshotChunk = null)
     {
         if (!IsOpen || _disposed || !SupportsEditorScripts ||
             string.IsNullOrWhiteSpace(absolutePath))
@@ -1728,7 +1733,8 @@ public sealed class NativeViewportSession : IDisposable
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpExecuteEditorScript, 0, 0,
             absolutePath,
-            seed ? selectedName : null, null,
+            seed ? selectedName : null,
+            string.IsNullOrEmpty(snapshotChunk) ? null : snapshotChunk,
             seed
                 ? new[] { selectedPosition!.Value.X, selectedPosition.Value.Y, selectedPosition.Value.Z }
                 : null,

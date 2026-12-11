@@ -337,7 +337,8 @@ public:
 
   /// v1.51: builds the flat-ground navmesh grid from mesh world AABBs and
   /// answers BFS path queries over it. Bake state is GPU-session-local.
-  bool BakeNavMesh(class Scene& scene);
+  bool BakeNavMesh(class Scene& scene, float cellSize = 0.5f,
+                   float agentRadius = 0.35f, float agentHeight = 1.8f);
   bool FindNavMeshPath(const Vec3& from, const Vec3& to,
                        std::vector<Vec3>& outPath);
   bool ProductionNavMeshBuilt() const { return m_NavMesh.built; }
@@ -698,12 +699,14 @@ private:
   struct NavMeshData {
     bool built = false;
     float cellSize = 0.5f;
+    float agentHeight = 1.8f;
     float originX = 0.0f;
     float originZ = 0.0f;
     int32_t cellsX = 0;
     int32_t cellsZ = 0;
     uint32_t walkableCells = 0;
     std::vector<uint8_t> walkable;
+    std::vector<float> groundY;
     std::vector<Vec3> lastPath;
   };
   NavMeshData m_NavMesh;

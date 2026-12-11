@@ -161,8 +161,12 @@ namespace Engine {
 
     void MeshRenderer::ApplyLightProbe(Shader& shader,
                                        const Vec3& worldPosition) {
+        // Nearest two baked probes; the shader blends them by relative
+        // weight and mixes toward the result by the clamped weight sum.
         const LightProbeCapture* best = nullptr;
+        const LightProbeCapture* second = nullptr;
         float bestWeight = 0.0f;
+        float secondWeight = 0.0f;
         for (const auto& probe : m_LightProbes) {
             if (probe.colorTexture == 0 || probe.range <= 0.0f) continue;
             const float distance =
@@ -171,22 +175,42 @@ namespace Engine {
             if (t <= 0.0f) continue;
             const float weight = t * t * (3.0f - 2.0f * t);
             if (weight > bestWeight) {
-                bestWeight = weight;
+                second = best;
+                secondWeight = bestWeight;
                 best = &probe;
+                bestWeight = weight;
+            } else if (weight > secondWeight) {
+                second = &probe;
+                secondWeight = weight;
             }
         }
         if (!best) {
             shader.SetFloat("u_ProbeWeight", 0.0f);
             shader.SetInt("u_ProbeEnabled", 0);
+            shader.SetFloat("u_ProbeWeight2", 0.0f);
+            shader.SetInt("u_ProbeEnabled2", 0);
             return;
         }
-        if (auto* glFactory =
-                dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory)) {
+        auto* glFactory =
+            dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory);
+        if (glFactory) {
             glFactory->GetGLContext().BindTextureUnit(8, best->colorTexture);
+            if (second && secondWeight > 0.0f) {
+                glFactory->GetGLContext().BindTextureUnit(
+                    9, second->colorTexture);
+            }
         }
         shader.SetInt("u_ProbeMap", 8);
         shader.SetFloat("u_ProbeWeight", bestWeight);
         shader.SetInt("u_ProbeEnabled", 1);
+        if (second && secondWeight > 0.0f) {
+            shader.SetInt("u_ProbeMap2", 9);
+            shader.SetFloat("u_ProbeWeight2", secondWeight);
+            shader.SetInt("u_ProbeEnabled2", 1);
+        } else {
+            shader.SetFloat("u_ProbeWeight2", 0.0f);
+            shader.SetInt("u_ProbeEnabled2", 0);
+        }
     }
 
     MeshRenderer::AxisMesh MeshRenderer::GenerateAxes(float length) {

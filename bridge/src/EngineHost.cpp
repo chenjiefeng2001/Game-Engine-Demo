@@ -3975,7 +3975,22 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
     case ENGINE_HOST_OP_BAKE_NAVMESH: {
         if (!m_Application || !m_Session || !m_Session->GetEditScene())
             return fail("bake navmesh: runtime unavailable");
-        if (!m_Application->BakeNavMesh(*m_Session->GetEditScene()))
+        float cellSize = 0.5f;
+        float agentRadius = 0.35f;
+        float agentHeight = 1.8f;
+        if (floatArg) {
+            cellSize = floatArg[0];
+            agentRadius = floatArg[1];
+            agentHeight = floatArg[2];
+            if (!std::isfinite(cellSize) || !std::isfinite(agentRadius) ||
+                !std::isfinite(agentHeight) || cellSize < 0.05f ||
+                cellSize > 10.0f || agentRadius < 0.0f ||
+                agentRadius > 10.0f || agentHeight < 0.1f ||
+                agentHeight > 10.0f)
+                return fail("bake navmesh: agent parameters out of range");
+        }
+        if (!m_Application->BakeNavMesh(*m_Session->GetEditScene(), cellSize,
+                                       agentRadius, agentHeight))
             return fail("bake navmesh: scene has no mesh bounds to bake from");
         return 0;
     }
@@ -4011,8 +4026,8 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             seedY = floatArg[1];
             seedZ = floatArg[2];
         }
-        const bool ok =
-            host.Execute(path, seedName, seedX, seedY, seedZ, &ops, &error);
+        const bool ok = host.Execute(path, seedName, seedX, seedY, seedZ,
+                                     strArg3 ? strArg3 : "", &ops, &error);
         nlohmann::json doc;
         doc["ok"] = ok;
         if (ok) {
@@ -4020,7 +4035,8 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             for (const auto& op : ops) {
                 nlohmann::json entry;
                 entry["op"] = op.kind;
-                if (op.kind == "select" || op.kind == "setPosition")
+                if (op.kind == "select" || op.kind == "setPosition" ||
+                    op.kind == "createEntity" || op.kind == "deleteEntity")
                     entry["name"] = op.name;
                 if (op.kind == "setPosition") {
                     entry["x"] = op.x;

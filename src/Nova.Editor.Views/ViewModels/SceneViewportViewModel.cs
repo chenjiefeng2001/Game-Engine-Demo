@@ -2222,6 +2222,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private uint _navMeshWalkableCells;
     private bool _navMeshBaked;
     private bool _navMeshStale;
+    private float _navMeshCellSize = 0.5f;
+    private float _navMeshAgentRadius = 0.35f;
+    private float _navMeshAgentHeight = 1.8f;
 
     /// <summary>
     /// Honest bake summary read back from the native host. Once the document
@@ -2245,11 +2248,51 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// then adopts the host-reported walkable count. A scene without mesh
     /// bounds fails closed and reports the failure in the status line.
     /// </summary>
+    /// <summary>Navmesh grid cell size in world units (0.05..10).</summary>
+    public float NavMeshCellSize
+    {
+        get => _navMeshCellSize;
+        set
+        {
+            if (!float.IsFinite(value)) return;
+            if (!Set(ref _navMeshCellSize, Math.Clamp(value, 0.05f, 10f)))
+                return;
+            MarkNavMeshStale();
+        }
+    }
+
+    /// <summary>Navmesh agent radius in world units (0..10).</summary>
+    public float NavMeshAgentRadius
+    {
+        get => _navMeshAgentRadius;
+        set
+        {
+            if (!float.IsFinite(value)) return;
+            if (!Set(ref _navMeshAgentRadius, Math.Clamp(value, 0f, 10f)))
+                return;
+            MarkNavMeshStale();
+        }
+    }
+
+    /// <summary>Navmesh agent height in world units (0.1..10).</summary>
+    public float NavMeshAgentHeight
+    {
+        get => _navMeshAgentHeight;
+        set
+        {
+            if (!float.IsFinite(value)) return;
+            if (!Set(ref _navMeshAgentHeight, Math.Clamp(value, 0.1f, 10f)))
+                return;
+            MarkNavMeshStale();
+        }
+    }
+
     public bool BakeNavMesh()
     {
         var source = _workspace.ViewportFrameSource;
         if (source is null || !source.Capabilities.SupportsNavMesh ||
-            !source.BakeNavMesh())
+            !source.BakeNavMesh(_navMeshCellSize, _navMeshAgentRadius,
+                _navMeshAgentHeight))
         {
             SetDelta(NovaStrings.Get("viewport.navmesh.bake-failed"));
             return false;
@@ -2325,7 +2368,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Vector3? seedPosition = active is null
             ? null
             : TransformGizmoMath.WorldTransform(active).Position;
-        if (!source.ExecuteEditorScript(record.FullPath, seedName, seedPosition))
+        if (!source.ExecuteEditorScript(record.FullPath, seedName, seedPosition,
+                BuildScriptSnapshotChunk()))
         {
             // Surface the script's own error text when the host recorded one.
             if (source.TryGetEditorScriptResult(out var errorJson) &&
@@ -2341,6 +2385,35 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return false;
         }
         return ApplyEditorScriptResult(json);
+    }
+
+    /// <summary>
+    /// Builds the read-only `editor_snapshot` Lua table (node name -> world
+    /// position) seeded before the script runs, so scripts can branch on
+    /// current scene state without a synchronous query channel. Oversized
+    /// snapshots are dropped (the script then sees no table).
+    /// </summary>
+    private string BuildScriptSnapshotChunk()
+    {
+        var builder = new System.Text.StringBuilder("editor_snapshot = {");
+        foreach (var node in _workspace.Document.Root.Descendants())
+        {
+            var position = TransformGizmoMath.WorldTransform(node).Position;
+            builder.Append('[')
+                .Append(JsonSerializer.Serialize(node.Name))
+                .Append("]={x=")
+                .Append(position.X.ToString("R", CultureInfo.InvariantCulture))
+                .Append(",y=")
+                .Append(position.Y.ToString("R", CultureInfo.InvariantCulture))
+                .Append(",z=")
+                .Append(position.Z.ToString("R", CultureInfo.InvariantCulture))
+                .Append('}');
+            builder.Append(',');
+            if (builder.Length > 60000)
+                return string.Empty;
+        }
+        builder.Append('}');
+        return builder.ToString();
     }
 
     private static bool TryReadScriptError(string json, out string error)
@@ -2383,10 +2456,73 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 return false;
             }
 
+            static string? OpKind(JsonElement op) =>
+                op.TryGetProperty("op", out var kindElement) &&
+                kindElement.ValueKind == JsonValueKind.String
+                    ? kindElement.GetString()
+                    : null;
+
+            static string? OpName(JsonElement op) =>
+                op.TryGetProperty("name", out var nameElement) &&
+                nameElement.ValueKind == JsonValueKind.String
+                    ? nameElement.GetString()
+                    : null;
+
+            bool FailScript()
+            {
+                SetDelta(NovaStrings.Get("viewport.script.failed"));
+                return false;
+            }
+
+            // Pass 1: validate every op against a simulated name set (creates
+            // add, deletes remove) so an unknown target aborts the whole
+            // script before anything mutates.
+            var knownNames = new HashSet<string>(
+                document.Root.Descendants().Select(node => node.Name),
+                StringComparer.Ordinal);
+            foreach (var op in ops.EnumerateArray())
+            {
+                switch (OpKind(op))
+                {
+                    case "select":
+                    case "setPosition":
+                        if (OpName(op) is not { } target ||
+                            !knownNames.Contains(target))
+                            return FailScript();
+                        break;
+                    case "createEntity":
+                        if (OpName(op) is not { Length: > 0 } created ||
+                            !knownNames.Add(created))
+                            return FailScript();
+                        break;
+                    case "deleteEntity":
+                        if (OpName(op) is not { } deleted ||
+                            !knownNames.Remove(deleted))
+                            return FailScript();
+                        break;
+                    case "moveSelected":
+                    case "frameSelected":
+                    case "log":
+                        break;
+                    default:
+                        return FailScript();
+                }
+            }
+
+            // Pass 2: apply in order. Structural ops execute immediately so
+            // later ops can reference created nodes; transforms join one
+            // composite undo entry at the end.
             SceneNode? FindByName(string name) =>
                 document.Root.Descendants().FirstOrDefault(
                     node => string.Equals(node.Name, name,
                         StringComparison.Ordinal));
+
+            var createdNodes = new Dictionary<string, SceneNode>(
+                StringComparer.Ordinal);
+            SceneNode? Resolve(string name) =>
+                createdNodes.TryGetValue(name, out var createdNode)
+                    ? createdNode
+                    : FindByName(name);
 
             var commands = new List<IUndoableCommand>();
             var selections = new List<SceneNode>();
@@ -2395,34 +2531,35 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             var applied = 0;
             foreach (var op in ops.EnumerateArray())
             {
-                var kind = op.TryGetProperty("op", out var kindElement) &&
-                           kindElement.ValueKind == JsonValueKind.String
-                    ? kindElement.GetString()
-                    : null;
-                switch (kind)
+                switch (OpKind(op))
                 {
                     case "select":
+                        selections.Add(Resolve(OpName(op)!)!);
+                        applied++;
+                        break;
+                    case "createEntity":
                         {
-                            var name = op.GetProperty("name").GetString();
-                            var node = name is null ? null : FindByName(name);
-                            if (node is null)
-                            {
-                                SetDelta(NovaStrings.Get("viewport.script.failed"));
-                                return false;
-                            }
-                            selections.Add(node);
+                            var name = OpName(op)!;
+                            var node = SceneNodeSchema.CreateNode(
+                                new UiId("entity." + Guid.NewGuid().ToString("N")),
+                                name, "Entity");
+                            _workspace.History.Execute(new AddNodeCommand(
+                                document, document.Root, node));
+                            createdNodes[name] = node;
+                            applied++;
+                            break;
+                        }
+                    case "deleteEntity":
+                        {
+                            var node = Resolve(OpName(op)!)!;
+                            createdNodes.Remove(node.Name);
+                            _workspace.DeleteNode(node.Id);
                             applied++;
                             break;
                         }
                     case "setPosition":
                         {
-                            var name = op.GetProperty("name").GetString();
-                            var node = name is null ? null : FindByName(name);
-                            if (node is null)
-                            {
-                                SetDelta(NovaStrings.Get("viewport.script.failed"));
-                                return false;
-                            }
+                            var node = Resolve(OpName(op)!)!;
                             AddPositionCommands(node,
                                 op.GetProperty("x").GetDouble(),
                                 op.GetProperty("y").GetDouble(),
@@ -2457,10 +2594,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                         lastLog = op.TryGetProperty("message", out var message)
                             ? message.GetString()
                             : null;
+                        if (lastLog is not null)
+                            _workspace.Log.Info(lastLog);
                         break;
                     default:
-                        SetDelta(NovaStrings.Get("viewport.script.failed"));
-                        return false;
+                        return FailScript();
                 }
             }
 
