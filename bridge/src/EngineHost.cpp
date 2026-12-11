@@ -3446,7 +3446,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             // v1.52: script results only ever leave through Fetch.
             op == ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT ||
             // v1.53: shadow state is a pure query.
-            op == ENGINE_HOST_OP_GET_SHADOW_STATE;
+            op == ENGINE_HOST_OP_GET_SHADOW_STATE ||
+            // v1.55: the capability mask only ever leaves through Fetch.
+            op == ENGINE_HOST_OP_GET_OP_CAPABILITIES;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3536,6 +3538,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return 65536;
     case ENGINE_HOST_OP_GET_SHADOW_STATE:
         return static_cast<int32_t>(sizeof(ShadowStateV1));
+    case ENGINE_HOST_OP_GET_OP_CAPABILITIES:
+        return static_cast<int32_t>(sizeof(OpCapabilitiesV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -4408,6 +4412,19 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         }
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_OP_CAPABILITIES: {
+        if (capacity < static_cast<int32_t>(sizeof(OpCapabilitiesV1)))
+            return fail("get op capabilities: output buffer too small");
+        OpCapabilitiesV1 caps{};
+        caps.struct_size = sizeof(caps);
+        caps.version = 1;
+        for (int32_t op = 0; op < 256; ++op) {
+            if (IsKnownOp(op))
+                caps.words[op / 64] |= (1ull << (op % 64));
+        }
+        std::memcpy(outBuffer, &caps, sizeof(caps));
+        return static_cast<int32_t>(sizeof(caps));
     }
     case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT: {
         const int32_t bytes =

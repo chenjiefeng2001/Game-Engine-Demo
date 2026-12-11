@@ -733,6 +733,40 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   -1);
     }
 
+    // -- v1.55 op capabilities ---------------------------------------------
+    {
+        OpCapabilitiesV1 caps{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_OP_CAPABILITIES, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&caps),
+                                   static_cast<int32_t>(sizeof(caps)),
+                                   &result),
+                  0);
+        EXPECT_EQ(caps.struct_size, sizeof(OpCapabilitiesV1));
+        EXPECT_EQ(caps.version, 1u);
+        auto hasBit = [&caps](int32_t op) {
+            return (caps.words[op / 64] >> (op % 64)) & 1ull;
+        };
+        EXPECT_EQ(hasBit(ENGINE_HOST_OP_GET_PRESENTATION_FRAME), 1ull);
+        EXPECT_EQ(hasBit(ENGINE_HOST_OP_GET_OP_CAPABILITIES), 1ull);
+        EXPECT_EQ(hasBit(ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE), 1ull);
+        EXPECT_EQ(hasBit(ENGINE_HOST_OP_GET_SHADOW_STATE), 1ull);
+        EXPECT_EQ(hasBit(200), 0ull);
+        EXPECT_EQ(hasBit(255), 0ull);
+        // Fetch-only: dispatch must reject; undersized buffer must fail.
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_GET_OP_CAPABILITIES, 0, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  -1);
+        uint8_t tiny[8] = {};
+        EXPECT_LE(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_OP_CAPABILITIES, 0,
+                                   nullptr, nullptr, nullptr, tiny,
+                                   static_cast<int32_t>(sizeof(tiny)),
+                                   &result),
+                  0);
+    }
+
     // -- v1.52 editor script host ------------------------------------------
     {
         const fs::path scriptDir = root / "assets" / "scripts";

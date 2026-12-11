@@ -672,7 +672,10 @@ typedef int32_t EngineHostStage;
 /// v1.53 -> v1.54: additive Dispatch ops 111 SET_TRANSFORM_OVERRIDE and
 /// 112 CLEAR_TRANSFORM_OVERRIDES for ephemeral gizmo-drag transforms.
 /// Ops 0..110 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 54)
+/// v1.54 -> v1.55: additive Fetch-only op 113 GET_OP_CAPABILITIES returns
+/// the implemented-op bitmask (OpCapabilitiesV1, 40B). Ops 0..112 and
+/// structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 55)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1035,7 +1038,12 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.54 additive Dispatch: drops all transform overrides; the acked
     /// projection patch state becomes authoritative again.
     ENGINE_HOST_OP_CLEAR_TRANSFORM_OVERRIDES = 112,
-    ENGINE_HOST_OP_COUNT = 113
+    /// v1.55 additive Fetch-only: OpCapabilitiesV1 (40B) word mask of the
+    /// ops this host actually implements (bit n = op n), so a host built
+    /// with the same ABI but a trimmed op set can be probed instead of
+    /// trusting the static version tiers alone.
+    ENGINE_HOST_OP_GET_OP_CAPABILITIES = 113,
+    ENGINE_HOST_OP_COUNT = 114
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1355,6 +1363,14 @@ typedef struct ShadowStateV1 {
     uint32_t map_size;             ///< shadow map edge in pixels (0 if none)
     uint32_t reserved;             ///< 0
 } ShadowStateV1;
+
+/// v1.55 additive: implemented-op bitmask. Bit n (word n/64, bit n%64) is
+/// set exactly when IsKnownOp(n) holds on this host build.
+typedef struct OpCapabilitiesV1 {
+    uint32_t struct_size;          ///< sizeof == 40
+    uint32_t version;              ///< 1
+    uint64_t words[4];             ///< 256 op bits
+} OpCapabilitiesV1;
 
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40

@@ -425,12 +425,53 @@ public sealed record SceneViewportCapabilities(
         EngineHostShadow with { SupportsTransformOverrides = true };
 
     /// <summary>
+    /// v1.55 profile: the transform-override surface plus op 113, which
+    /// reports the implemented-op bitmask for per-op probing. Static tiers
+    /// remain the fallback for hosts that predate the mask.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostOpCapabilities { get; } =
+        EngineHostTransformOverrides;
+
+    /// <summary>
+    /// Downgrades op-backed flags whose introducing ops are absent from a
+    /// probed capability mask (v1.55 op 113). A host with this ABI version
+    /// but a trimmed op set keeps only the surfaces it really implements;
+    /// flags without a single introducing op keep the tier verdict.
+    /// </summary>
+    public SceneViewportCapabilities WithOpMask(ulong[] words)
+    {
+        bool Has(int op) => op >= 0 && op < words.Length * 64 &&
+                            (words[op / 64] & (1ul << (op % 64))) != 0;
+        return this with
+        {
+            SupportsSSAO = SupportsSSAO && Has(93),
+            SupportsRenderStats = SupportsRenderStats && Has(94),
+            SupportsIBL = SupportsIBL && Has(95) && Has(96),
+            SupportsSkeletonOverlays = SupportsSkeletonOverlays && Has(97),
+            SupportsWeightOverlays = SupportsWeightOverlays && Has(97),
+            SupportsWeightBoneFilter = SupportsWeightBoneFilter && Has(98),
+            SupportsIBLSource = SupportsIBLSource && Has(99),
+            SupportsMaterialPreview = SupportsMaterialPreview && Has(100),
+            SupportsLightProbes = SupportsLightProbes && Has(101) && Has(102),
+            SupportsNavMesh = SupportsNavMesh && Has(103) && Has(104) &&
+                             Has(105) && Has(106),
+            SupportsEditorScripts = SupportsEditorScripts && Has(107) &&
+                                    Has(108),
+            SupportsShadow = SupportsShadow && Has(109) && Has(110),
+            SupportsTransformOverrides = SupportsTransformOverrides &&
+                                         Has(111) && Has(112),
+        };
+    }
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 54) && opCount >= 113
+        => abiVersion >= ((1 << 16) | 55) && opCount >= 114
+               ? EngineHostOpCapabilities
+          : abiVersion >= ((1 << 16) | 54) && opCount >= 113
                ? EngineHostTransformOverrides
           : abiVersion >= ((1 << 16) | 53) && opCount >= 111
                ? EngineHostShadow
