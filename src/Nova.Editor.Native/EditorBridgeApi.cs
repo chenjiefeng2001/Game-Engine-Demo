@@ -23,12 +23,13 @@ namespace Nova.Editor.Native;
 /// (count 95 -> 97). v1.45 adds overlay mask bit 11 for the real skeleton pose
 /// and v1.46 adds bit 12 for the real per-vertex bone weights; v1.47 adds op 97
 /// GET_SKINNING_BONES and op 98 SET_WEIGHT_BONE for per-bone filtering
-/// (count 97 -> 99).
+/// (count 97 -> 99); v1.48 adds op 99 SET_ENVIRONMENT_SOURCE to rebake the
+/// production IBL from a chosen Radiance .hdr (count 99 -> 100).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 47;
-    public const int OpCount = 99;
+    public const int ExpectedAbiVersion = (1 << 16) | 48;
+    public const int OpCount = 100;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -96,6 +97,7 @@ public static class EditorBridgeApi
     public const int OpSetEnvironmentEnabled = 96;
     public const int OpGetSkinningBones = 97;
     public const int OpSetWeightBone = 98;
+    public const int OpSetEnvironmentSource = 99;
 
     /// <summary>v1.47: op 97 returns at most 64 KiB of joined bone names.</summary>
     public const int SkinningBonesBufferBytes = 65536;

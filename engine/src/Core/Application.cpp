@@ -1074,8 +1074,12 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   // path (missing asset, non-GL backend, incomplete FBO) leaves m_IBL detached
   // so the shader keeps the honest single-ambient fallback.
   m_ProductionIBLBaker = std::make_shared<Rendering::IBLBaker>();
+  // A source chosen before the first production frame (v1.48) wins over the
+  // committed default instead of being overwritten by initialization.
   const std::string environmentPath =
-      "assets/environment/studio_small_09_1k.hdr";
+      m_ProductionIBLSourcePath.empty()
+          ? "assets/environment/studio_small_09_1k.hdr"
+          : m_ProductionIBLSourcePath;
   m_ProductionIBLSourcePath = environmentPath;
   if (m_ProductionIBLBaker->Initialize(m_Factory, environmentPath) &&
       m_ProductionIBLBaker->ComputeAll()) {
@@ -1158,6 +1162,29 @@ void Application::SetProductionIBLEnabled(bool enabled) {
   } else {
     m_Production3DMeshRenderer->SetIBL(nullptr);
   }
+}
+
+bool Application::SetProductionIBLSourcePath(const std::string& path) {
+  // Record the attempt first: the environment state reports the source the
+  // baker tried, even when the file is missing or the bake fails.
+  m_ProductionIBLSourcePath = path;
+  if (!m_ProductionIBLBaker) {
+    m_ProductionIBLBaker = std::make_shared<Rendering::IBLBaker>();
+  }
+  if (m_ProductionIBLBaker->Initialize(m_Factory, path) &&
+      m_ProductionIBLBaker->ComputeAll()) {
+    m_ProductionIBLBaked = true;
+    SetProductionIBLEnabled(m_ProductionIBLEnabled);
+    Log::Info("[E2.3] IBL baked from {}", path);
+    return true;
+  }
+  m_ProductionIBLBaked = false;
+  if (m_Production3DMeshRenderer) {
+    m_Production3DMeshRenderer->SetIBL(nullptr);
+  }
+  Log::Warn("[E2.3] IBL unavailable for {}; Shaded keeps its single ambient term",
+            path);
+  return false;
 }
 
 Rendering::GraphRetirementTicket Application::GetProductionGraphRetirementTicket() const {

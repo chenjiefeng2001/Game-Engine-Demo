@@ -303,6 +303,11 @@ public:
     return m_ProductionIBLSourcePath;
   }
   void SetProductionIBLEnabled(bool enabled);
+  /// v1.48: rebakes IBL from a new Radiance HDR source. Runs on the runtime
+  /// thread with a current GL context. Returns false when the bake failed;
+  /// the attempted path is still recorded so the environment state reports
+  /// it honestly and the renderer falls back to the single ambient term.
+  bool SetProductionIBLSourcePath(const std::string& path);
 
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.

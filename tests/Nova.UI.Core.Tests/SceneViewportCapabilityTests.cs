@@ -129,6 +129,18 @@ public sealed class SceneViewportCapabilityTests
         // advertising ops the host does not contain.
         Assert.AreSame(SceneViewportCapabilities.EngineHostWeights,
             SceneViewportCapabilities.FromAbi((1 << 16) | 47, 98));
+        Assert.IsFalse(weightBone.SupportsIBLSource);
+
+        // v1.48 adds op 99 to rebake IBL from a chosen Radiance .hdr.
+        var environmentSource =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 48, 100);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironmentSource,
+            environmentSource);
+        Assert.IsTrue(environmentSource.SupportsIBLSource);
+        Assert.IsTrue(environmentSource.SupportsIBL);
+        Assert.IsTrue(environmentSource.SupportsWeightBoneFilter);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostWeightBone,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 48, 99));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

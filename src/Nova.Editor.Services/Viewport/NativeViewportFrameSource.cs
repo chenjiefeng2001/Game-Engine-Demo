@@ -322,6 +322,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetEnvironmentEnabled(bool enabled)
         => !_disposed && _session.SetEnvironmentEnabled(enabled);
 
+    public bool SetEnvironmentSource(string path)
+        => !_disposed && _session.SetEnvironmentSource(path);
+
     public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         if (_disposed)

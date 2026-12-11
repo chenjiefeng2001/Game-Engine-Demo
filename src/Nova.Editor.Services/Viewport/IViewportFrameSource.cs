@@ -239,6 +239,14 @@ public interface IViewportFrameSource
     bool SetEnvironmentEnabled(bool enabled) => false;
 
     /// <summary>
+    /// v1.48 (op 99): rebakes the production IBL from a Radiance .hdr path.
+    /// Acceptance of the path is not proof of a bake; the resulting state is
+    /// read back through <see cref="TryGetEnvironmentState"/>. Fake sources
+    /// stay inert.
+    /// </summary>
+    bool SetEnvironmentSource(string path) => false;
+
+    /// <summary>
     /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
     /// Default false keeps fake sources from claiming lighting state.
     /// </summary>

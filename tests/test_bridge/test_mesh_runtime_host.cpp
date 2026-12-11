@@ -290,6 +290,55 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     // leave this false and silently fall back to the single ambient term.
     EXPECT_TRUE(engineHost->ProductionIBLActiveForTesting());
 
+    // -- v1.48 IBL source rebake ------------------------------------------
+    // Switching the environment source to a missing file is an accepted
+    // dispatch, yet the state must honestly report baked=0/active=0 with the
+    // attempted path; switching back to the committed HDR rebakes for real.
+    {
+        EnvironmentStateV1 before{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENVIRONMENT_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&before),
+                                   static_cast<int32_t>(sizeof(before)), &result),
+                  0);
+        EXPECT_EQ(before.baked, 1u);
+        const std::string originalSource = before.source_path;
+        ASSERT_FALSE(originalSource.empty());
+
+        const char* missing = "assets/environment/does_not_exist.hdr";
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE,
+                                      0, 0, missing, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        EnvironmentStateV1 missingState{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENVIRONMENT_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&missingState),
+                                   static_cast<int32_t>(sizeof(missingState)),
+                                   &result),
+                  0);
+        EXPECT_EQ(missingState.baked, 0u);
+        EXPECT_EQ(missingState.active, 0u);
+        EXPECT_STREQ(missingState.source_path, missing);
+        EXPECT_FALSE(engineHost->ProductionIBLActiveForTesting());
+
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE,
+                                      0, 0, originalSource.c_str(), nullptr,
+                                      nullptr, nullptr, &result),
+                  0);
+        EnvironmentStateV1 restored{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENVIRONMENT_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&restored),
+                                   static_cast<int32_t>(sizeof(restored)),
+                                   &result),
+                  0);
+        EXPECT_EQ(restored.baked, 1u);
+        EXPECT_EQ(restored.active, 1u);
+        EXPECT_STREQ(restored.source_path, originalSource.c_str());
+        EXPECT_TRUE(engineHost->ProductionIBLActiveForTesting());
+    }
+
     // The AO debug channel replaces the frame with the raw AO term. Cleared
     // background depth maps to AO = 1.0 (white), so a real post-pass makes the
     // frame far brighter than normal shading; a no-op would look unchanged.
