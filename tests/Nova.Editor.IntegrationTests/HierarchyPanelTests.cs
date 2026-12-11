@@ -149,6 +149,15 @@ public sealed class HierarchyPanelTests
     }
 
     [TestMethod]
+    public void Panel_constructs_with_the_row_context_menu_template()
+    {
+        using var fixture = new Fixture();
+        using var view = new HierarchyPanelView(fixture.ViewModel);
+
+        Assert.IsNotNull(view.FindControl<ListBox>("HierarchyTree"));
+    }
+
+    [TestMethod]
     public void Incremental_upsert_does_not_rebuild_the_visible_rows()
     {
         using var fixture = new Fixture();
