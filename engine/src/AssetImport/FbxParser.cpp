@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
@@ -264,8 +265,13 @@ bool InflateZlib(const uint8_t* data, size_t size, size_t expected,
 
 struct FbxProp {
     char type = 0;
-    const uint8_t* payload = nullptr; // bytes after the type char
+    const uint8_t* payload = nullptr; // bytes after the type char (binary)
     size_t payloadSize = 0;
+    // ASCII-decoded storage (binary path leaves these empty).
+    std::vector<double> ownedDoubles;
+    std::vector<int64_t> ownedInts;
+    std::string ownedText;
+    bool hasOwned = false;
 };
 
 struct FbxNode {
@@ -397,6 +403,16 @@ bool ParseFbxNodes(const uint8_t* bytes, size_t size, size_t start,
 bool DecodeFbxArray(const FbxProp& prop, bool wantDoubles,
                     std::vector<double>* doubles,
                     std::vector<int64_t>* ints) {
+    if (prop.hasOwned) {
+        if (wantDoubles) {
+            if (prop.type != 'd' && prop.type != 'f') return false;
+            if (doubles) *doubles = prop.ownedDoubles;
+        } else {
+            if (prop.type != 'i' && prop.type != 'l') return false;
+            if (ints) *ints = prop.ownedInts;
+        }
+        return true;
+    }
     const bool isDouble = prop.type == 'd' || prop.type == 'F' || prop.type == 'f';
     const bool isInt = prop.type == 'i' || prop.type == 'l' || prop.type == 'I' ||
                        prop.type == 'L' || prop.type == 'Y';
@@ -460,6 +476,306 @@ const FbxNode* FindChild(const FbxNode& node, const char* name) {
     return nullptr;
 }
 
+// Scalar property readers shared by the binary and ASCII trees (material
+// Properties70 values and connection ids). Binary scalars live in the
+// payload; ASCII scalars live in the owned storage.
+bool PropStringValue(const FbxProp& prop, std::string* out) {
+    if (prop.hasOwned) {
+        if (prop.type != 'S') return false;
+        *out = prop.ownedText;
+        return true;
+    }
+    if (prop.type != 'S' || prop.payloadSize < 4) return false;
+    uint32_t len = 0;
+    std::memcpy(&len, prop.payload, 4);
+    if (prop.payloadSize < 4ull + len) return false;
+    *out = std::string(reinterpret_cast<const char*>(prop.payload + 4), len);
+    return true;
+}
+
+bool PropNumericValues(const FbxProp& prop, std::vector<double>* out) {
+    out->clear();
+    if (prop.hasOwned) {
+        *out = prop.ownedDoubles;
+        for (int64_t v : prop.ownedInts) out->push_back(static_cast<double>(v));
+        return !out->empty();
+    }
+    switch (prop.type) {
+        case 'D': {
+            if (prop.payloadSize < 8) return false;
+            double v = 0;
+            std::memcpy(&v, prop.payload, 8);
+            out->push_back(v);
+            return true;
+        }
+        case 'F': {
+            if (prop.payloadSize < 4) return false;
+            float v = 0;
+            std::memcpy(&v, prop.payload, 4);
+            out->push_back(static_cast<double>(v));
+            return true;
+        }
+        case 'L': {
+            if (prop.payloadSize < 8) return false;
+            int64_t v = 0;
+            std::memcpy(&v, prop.payload, 8);
+            out->push_back(static_cast<double>(v));
+            return true;
+        }
+        case 'I': {
+            if (prop.payloadSize < 4) return false;
+            int32_t v = 0;
+            std::memcpy(&v, prop.payload, 4);
+            out->push_back(static_cast<double>(v));
+            return true;
+        }
+        case 'Y': {
+            if (prop.payloadSize < 2) return false;
+            int16_t v = 0;
+            std::memcpy(&v, prop.payload, 2);
+            out->push_back(static_cast<double>(v));
+            return true;
+        }
+        case 'C': {
+            if (prop.payloadSize < 1) return false;
+            out->push_back(static_cast<double>(prop.payload[0]));
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+bool PropInt64Value(const FbxProp& prop, int64_t* out) {
+    std::vector<double> values;
+    if (!PropNumericValues(prop, &values) || values.empty()) return false;
+    const double v = values.front();
+    if (!std::isfinite(v)) return false;
+    *out = static_cast<int64_t>(v);
+    return true;
+}
+
+// ── ASCII FBX ────────────────────────────────────────────────────────────
+// Tokenizer + recursive descent into the same FbxNode tree the binary path
+// produces. Array payloads ("a: ...") attach to the enclosing node as owned
+// decoded props; integer-array parents are recognized by node name.
+
+struct AsciiToken {
+    enum class Kind { Ident, Str, Num, LBrace, RBrace, Colon, Comma, Star, End };
+    Kind kind = Kind::End;
+    std::string text;
+};
+
+bool LexAsciiFbx(const uint8_t* data, size_t size,
+                 std::vector<AsciiToken>* out) {
+    size_t i = 0;
+    auto isDigit = [](uint8_t c) { return c >= '0' && c <= '9'; };
+    while (i < size) {
+        const uint8_t c = data[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++i;
+            continue;
+        }
+        if (c == ';') {
+            while (i < size && data[i] != '\n') ++i;
+            continue;
+        }
+        if (c == '{' || c == '}' || c == ':' || c == ',' || c == '*') {
+            AsciiToken tok;
+            tok.kind = c == '{' ? AsciiToken::Kind::LBrace
+                       : c == '}' ? AsciiToken::Kind::RBrace
+                       : c == ':' ? AsciiToken::Kind::Colon
+                       : c == ',' ? AsciiToken::Kind::Comma
+                                  : AsciiToken::Kind::Star;
+            out->push_back(std::move(tok));
+            ++i;
+            continue;
+        }
+        if (c == '"') {
+            ++i;
+            std::string text;
+            bool closed = false;
+            while (i < size) {
+                const uint8_t ch = data[i++];
+                if (ch == '\\' && i < size) {
+                    text.push_back(static_cast<char>(data[i++]));
+                    continue;
+                }
+                if (ch == '"') {
+                    closed = true;
+                    break;
+                }
+                text.push_back(static_cast<char>(ch));
+            }
+            if (!closed) return false;
+            AsciiToken tok;
+            tok.kind = AsciiToken::Kind::Str;
+            tok.text = std::move(text);
+            out->push_back(std::move(tok));
+            continue;
+        }
+        const bool numberStart =
+            isDigit(c) ||
+            (c == '-' && i + 1 < size &&
+             (isDigit(data[i + 1]) || data[i + 1] == '.')) ||
+            (c == '.' && i + 1 < size && isDigit(data[i + 1]));
+        if (numberStart) {
+            const size_t start = i;
+            if (data[i] == '-' || data[i] == '+') ++i;
+            while (i < size &&
+                   (isDigit(data[i]) || data[i] == '.' || data[i] == 'e' ||
+                    data[i] == 'E' || data[i] == '+' || data[i] == '-'))
+                ++i;
+            AsciiToken tok;
+            tok.kind = AsciiToken::Kind::Num;
+            tok.text.assign(reinterpret_cast<const char*>(data + start),
+                            i - start);
+            out->push_back(std::move(tok));
+            continue;
+        }
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_') {
+            const size_t start = i;
+            while (i < size) {
+                const uint8_t ch = data[i];
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                    isDigit(ch) || ch == '_' || ch == '.')
+                    ++i;
+                else
+                    break;
+            }
+            AsciiToken tok;
+            tok.kind = AsciiToken::Kind::Ident;
+            tok.text.assign(reinterpret_cast<const char*>(data + start),
+                            i - start);
+            out->push_back(std::move(tok));
+            continue;
+        }
+        return false;
+    }
+    AsciiToken end;
+    end.kind = AsciiToken::Kind::End;
+    out->push_back(std::move(end));
+    return true;
+}
+
+struct AsciiParser {
+    const std::vector<AsciiToken>* tokens = nullptr;
+    size_t pos = 0;
+
+    const AsciiToken& Peek(size_t ahead = 0) const {
+        static const AsciiToken kEnd{AsciiToken::Kind::End, ""};
+        const size_t index = pos + ahead;
+        return index < tokens->size() ? (*tokens)[index] : kEnd;
+    }
+    bool Consume(AsciiToken::Kind kind) {
+        if (Peek().kind != kind) return false;
+        ++pos;
+        return true;
+    }
+    bool ParseNodes(std::vector<FbxNode>* out, int depth, bool nested) {
+        if (depth > static_cast<int>(kMaxNodeDepth)) return false;
+        while (true) {
+            const auto kind = Peek().kind;
+            if (kind == AsciiToken::Kind::End) return !nested;
+            if (kind == AsciiToken::Kind::RBrace) return nested;
+            FbxNode node;
+            if (!ParseNode(&node, depth)) return false;
+            out->push_back(std::move(node));
+        }
+    }
+    bool ParseNode(FbxNode* node, int depth) {
+        if (Peek().kind != AsciiToken::Kind::Ident) return false;
+        node->name = tokens->at(pos++).text;
+        if (!Consume(AsciiToken::Kind::Colon)) return false;
+        const bool intArray = node->name == "PolygonVertexIndex" ||
+                              node->name == "NormalIndex" ||
+                              node->name == "UVIndex";
+        for (;;) {
+            const auto kind = Peek().kind;
+            if (kind == AsciiToken::Kind::LBrace) {
+                ++pos;
+                if (!ParseChildren(node, depth)) return false;
+                if (!Consume(AsciiToken::Kind::RBrace)) return false;
+                return true;
+            }
+            if (kind == AsciiToken::Kind::Star) {
+                ++pos;
+                if (Peek().kind != AsciiToken::Kind::Num) return false;
+                ++pos; // array element-count hint; values follow in the block
+                continue;
+            }
+            if (kind == AsciiToken::Kind::Str) {
+                FbxProp prop;
+                prop.type = 'S';
+                prop.hasOwned = true;
+                prop.ownedText = tokens->at(pos++).text;
+                node->props.push_back(std::move(prop));
+                Consume(AsciiToken::Kind::Comma);
+                continue;
+            }
+            if (kind == AsciiToken::Kind::Num) {
+                FbxProp prop;
+                prop.type = 'D';
+                prop.hasOwned = true;
+                const double v = std::strtod(tokens->at(pos++).text.c_str(),
+                                             nullptr);
+                prop.ownedDoubles = {v};
+                node->props.push_back(std::move(prop));
+                Consume(AsciiToken::Kind::Comma);
+                continue;
+            }
+            return true; // next node / closing brace / EOF
+        }
+    }
+    bool ParseChildren(FbxNode* node, int depth) {
+        const bool intArray = node->name == "PolygonVertexIndex" ||
+                              node->name == "NormalIndex" ||
+                              node->name == "UVIndex";
+        while (true) {
+            const auto& tok = Peek();
+            if (tok.kind == AsciiToken::Kind::RBrace ||
+                tok.kind == AsciiToken::Kind::End)
+                return true;
+            if (tok.kind == AsciiToken::Kind::Ident && tok.text == "a" &&
+                Peek(1).kind == AsciiToken::Kind::Colon) {
+                pos += 2;
+                FbxProp prop;
+                prop.type = intArray ? 'i' : 'd';
+                prop.hasOwned = true;
+                while (Peek().kind == AsciiToken::Kind::Num ||
+                       Peek().kind == AsciiToken::Kind::Comma) {
+                    if (Peek().kind == AsciiToken::Kind::Comma) {
+                        ++pos;
+                        continue;
+                    }
+                    const std::string text = tokens->at(pos++).text;
+                    if (intArray) {
+                        prop.ownedInts.push_back(
+                            static_cast<int64_t>(std::strtod(
+                                text.c_str(), nullptr)));
+                    } else {
+                        prop.ownedDoubles.push_back(
+                            std::strtod(text.c_str(), nullptr));
+                    }
+                }
+                node->props.push_back(std::move(prop));
+                continue;
+            }
+            FbxNode child;
+            if (!ParseNode(&child, depth + 1)) return false;
+            node->children.push_back(std::move(child));
+        }
+    }
+};
+
+bool ParseAsciiFbx(const uint8_t* bytes, size_t size,
+                   std::vector<FbxNode>* roots) {
+    std::vector<AsciiToken> tokens;
+    if (!LexAsciiFbx(bytes, size, &tokens)) return false;
+    AsciiParser parser{&tokens, 0};
+    return parser.ParseNodes(roots, 0, false);
+}
+
 struct CornerKey {
     int64_t control = -1;
     int64_t normal = -1;
@@ -491,8 +807,130 @@ void FailWith(ImportResult* result, const char* code, std::string location,
     result->ok = false;
 }
 
+struct FbxMaterialInfo {
+    int64_t id = 0;
+    MaterialIR ir;
+};
+
+void CollectFbxMaterials(const FbxNode& objects,
+                         std::vector<FbxMaterialInfo>* out) {
+    for (const auto& child : objects.children) {
+        if (child.name != "Material") continue;
+        FbxMaterialInfo info;
+        info.ir.metallicFactor = 0.0f;
+        info.ir.roughnessFactor = 1.0f;
+        bool haveId = false;
+        for (const auto& prop : child.props) {
+            if (!haveId && PropInt64Value(prop, &info.id)) {
+                haveId = true;
+                continue;
+            }
+            std::string text;
+            if (info.ir.name.empty() && PropStringValue(prop, &text)) {
+                const size_t nul = text.find('\0');
+                info.ir.name = text.substr(0, nul);
+            }
+        }
+        if (const FbxNode* props70 = FindChild(child, "Properties70")) {
+            for (const auto& p : props70->children) {
+                if (p.name != "P" || p.props.size() < 4) continue;
+                std::string pname;
+                if (!PropStringValue(p.props[0], &pname)) continue;
+                std::vector<double> values;
+                for (size_t i = 3; i < p.props.size(); ++i) {
+                    std::vector<double> one;
+                    if (PropNumericValues(p.props[i], &one))
+                        values.insert(values.end(), one.begin(), one.end());
+                }
+                auto clamp01 = [](double v) {
+                    return static_cast<float>(std::clamp(v, 0.0, 1.0));
+                };
+                if (pname == "DiffuseColor" && values.size() >= 3) {
+                    info.ir.baseColorFactor[0] = static_cast<float>(values[0]);
+                    info.ir.baseColorFactor[1] = static_cast<float>(values[1]);
+                    info.ir.baseColorFactor[2] = static_cast<float>(values[2]);
+                } else if (pname == "EmissiveColor" && values.size() >= 3) {
+                    info.ir.emissiveFactor[0] = static_cast<float>(values[0]);
+                    info.ir.emissiveFactor[1] = static_cast<float>(values[1]);
+                    info.ir.emissiveFactor[2] = static_cast<float>(values[2]);
+                } else if (pname == "Opacity" && !values.empty()) {
+                    info.ir.baseColorFactor[3] = clamp01(values[0]);
+                    if (values[0] < 1.0) {
+                        info.ir.alphaMode = AlphaModeIR::Blend;
+                        info.ir.alphaCutoff = 0.5f;
+                    }
+                } else if (pname == "Metallic" && !values.empty()) {
+                    info.ir.metallicFactor = clamp01(values[0]);
+                } else if (pname == "Roughness" && !values.empty()) {
+                    info.ir.roughnessFactor = clamp01(values[0]);
+                }
+            }
+        }
+        out->push_back(std::move(info));
+    }
+}
+
+void AssignFbxMaterials(const std::vector<FbxNode>& roots,
+                        const std::vector<int64_t>& geomIds, MeshImportIR* ir,
+                        const std::vector<FbxMaterialInfo>& infos) {
+    if (infos.empty()) return;
+    std::unordered_map<int64_t, uint32_t> indexById;
+    for (uint32_t i = 0; i < infos.size(); ++i)
+        indexById[infos[i].id] = i;
+    const FbxNode* connections = nullptr;
+    for (const auto& root : roots)
+        if (root.name == "Connections") connections = &root;
+    if (!connections) return;
+    std::unordered_map<int64_t, int64_t> directByGeom;
+    std::unordered_map<int64_t, int64_t> matByModel;
+    std::unordered_map<int64_t, int64_t> modelByGeom;
+    for (const auto& c : connections->children) {
+        if (c.name != "C" || c.props.size() < 3) continue;
+        std::string kind;
+        int64_t childId = 0;
+        int64_t parentId = 0;
+        if (!PropStringValue(c.props[0], &kind) ||
+            !PropInt64Value(c.props[1], &childId) ||
+            !PropInt64Value(c.props[2], &parentId))
+            continue;
+        if (kind == "OO") {
+            modelByGeom[childId] = parentId;
+        } else if (kind == "OP") {
+            std::string opt;
+            if (c.props.size() > 3 && PropStringValue(c.props[3], &opt) &&
+                opt.find("Material") != std::string::npos) {
+                matByModel[parentId] = childId;
+                directByGeom[parentId] = childId;
+            }
+        }
+    }
+    for (size_t i = 0; i < ir->primitives.size() && i < geomIds.size(); ++i) {
+        const int64_t gid = geomIds[i];
+        int64_t matId = -1;
+        const auto direct = directByGeom.find(gid);
+        if (direct != directByGeom.end()) {
+            matId = direct->second;
+        } else {
+            const auto model = modelByGeom.find(gid);
+            if (model != modelByGeom.end()) {
+                const auto viaModel = matByModel.find(model->second);
+                if (viaModel != matByModel.end()) matId = viaModel->second;
+            }
+        }
+        const auto found = indexById.find(matId);
+        if (found != indexById.end())
+            ir->primitives[i].materialIndex = found->second;
+    }
+}
+
 bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
-                     ImportResult* result, size_t* totalVertices) {
+                     ImportResult* result, size_t* totalVertices,
+                     int64_t* outId) {
+    int64_t geomId = 0;
+    for (const auto& prop : geom.props) {
+        if (PropInt64Value(prop, &geomId)) break;
+    }
+    if (outId) *outId = geomId;
     const FbxNode* verticesNode = FindChild(geom, "Vertices");
     if (!verticesNode || verticesNode->props.empty()) {
         FailWith(result, kCodeFbxStructure, geom.name,
@@ -766,24 +1204,34 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
     const bool binaryMagic =
         bytes.size() >= magic.size() &&
         std::memcmp(bytes.data(), magic.data(), magic.size()) == 0;
-    if (!binaryMagic) {
-        FailWith(&result, kCodeFbxUnsupported, "fbx",
-                 "only binary FBX is supported in v1 (ASCII FBX rejected)");
-        return result;
-    }
-    if (bytes.size() < 27) {
-        FailWith(&result, kCodeFbxBadMagic, "fbx", "truncated header");
-        return result;
-    }
-    uint32_t version = 0;
-    std::memcpy(&version, bytes.data() + 23, 4);
-    const bool wide = version >= 7500;
-
     std::vector<FbxNode> roots;
-    if (!ParseFbxNodes(bytes.data(), bytes.size(), 27, bytes.size(), wide, 0,
-                       &roots)) {
-        FailWith(&result, kCodeFbxStructure, "fbx",
-                 "node tree is malformed or truncated");
+    if (binaryMagic) {
+        if (bytes.size() < 27) {
+            FailWith(&result, kCodeFbxBadMagic, "fbx", "truncated header");
+            return result;
+        }
+        uint32_t version = 0;
+        std::memcpy(&version, bytes.data() + 23, 4);
+        const bool wide = version >= 7500;
+        if (!ParseFbxNodes(bytes.data(), bytes.size(), 27, bytes.size(), wide,
+                           0, &roots)) {
+            FailWith(&result, kCodeFbxStructure, "fbx",
+                     "node tree is malformed or truncated");
+            return result;
+        }
+    } else if (!ParseAsciiFbx(bytes.data(), bytes.size(), &roots)) {
+        bool looksLikeFbx = false;
+        const size_t probe = std::min<size_t>(bytes.size(), 256);
+        for (size_t i = 0; i + 2 < probe; ++i) {
+            if (bytes[i] == 'F' && bytes[i + 1] == 'B' && bytes[i + 2] == 'X') {
+                looksLikeFbx = true;
+                break;
+            }
+        }
+        FailWith(&result,
+                 looksLikeFbx ? kCodeFbxStructure : kCodeFbxBadMagic, "fbx",
+                 looksLikeFbx ? "ASCII node tree is malformed or truncated"
+                              : "missing Kaydara FBX binary magic");
         return result;
     }
 
@@ -812,12 +1260,22 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         return result;
     }
 
+    std::vector<FbxMaterialInfo> materialInfos;
+    CollectFbxMaterials(*objects, &materialInfos);
+    for (const auto& info : materialInfos)
+        result.mesh.materials.push_back(info.ir);
+
     size_t totalVertices = 0;
+    std::vector<int64_t> geomIds;
     for (const auto& child : objects->children) {
         if (child.name != "Geometry") continue;
-        if (!ProcessGeometry(child, &result.mesh, &result, &totalVertices))
+        int64_t geomId = 0;
+        if (!ProcessGeometry(child, &result.mesh, &result, &totalVertices,
+                             &geomId))
             return result;
+        geomIds.push_back(geomId);
     }
+    AssignFbxMaterials(roots, geomIds, &result.mesh, materialInfos);
     if (result.mesh.vertices.empty() || result.mesh.indices.empty()) {
         FailWith(&result, kCodeFbxStructure, "fbx", "no triangles produced");
         return result;

@@ -159,31 +159,39 @@ namespace Engine {
     // 坐标轴 / 网格辅助
     // ════════════════════════════════════════════════
 
-    void MeshRenderer::ApplyLightProbe(Shader& shader,
-                                       const Vec3& worldPosition) {
-        // Nearest two baked probes; the shader blends them by relative
-        // weight and mixes toward the result by the clamped weight sum.
-        const LightProbeCapture* best = nullptr;
-        const LightProbeCapture* second = nullptr;
-        float bestWeight = 0.0f;
-        float secondWeight = 0.0f;
-        for (const auto& probe : m_LightProbes) {
+    MeshRenderer::LightProbeSelection MeshRenderer::SelectLightProbes(
+        const std::vector<LightProbeCapture>& captures,
+        const Vec3& worldPosition) {
+        LightProbeSelection selection;
+        for (const auto& probe : captures) {
             if (probe.colorTexture == 0 || probe.range <= 0.0f) continue;
             const float distance =
                 Vec3::Length(worldPosition - probe.position);
             const float t = 1.0f - distance / probe.range;
             if (t <= 0.0f) continue;
             const float weight = t * t * (3.0f - 2.0f * t);
-            if (weight > bestWeight) {
-                second = best;
-                secondWeight = bestWeight;
-                best = &probe;
-                bestWeight = weight;
-            } else if (weight > secondWeight) {
-                second = &probe;
-                secondWeight = weight;
+            if (weight > selection.bestWeight) {
+                selection.second = selection.best;
+                selection.secondWeight = selection.bestWeight;
+                selection.best = &probe;
+                selection.bestWeight = weight;
+            } else if (weight > selection.secondWeight) {
+                selection.second = &probe;
+                selection.secondWeight = weight;
             }
         }
+        return selection;
+    }
+
+    void MeshRenderer::ApplyLightProbe(Shader& shader,
+                                       const Vec3& worldPosition) {
+        // Nearest two baked probes; the shader blends them by relative
+        // weight and mixes toward the result by the clamped weight sum.
+        const auto selection = SelectLightProbes(m_LightProbes, worldPosition);
+        const LightProbeCapture* best = selection.best;
+        const float bestWeight = selection.bestWeight;
+        const LightProbeCapture* second = selection.second;
+        const float secondWeight = selection.secondWeight;
         if (!best) {
             shader.SetFloat("u_ProbeWeight", 0.0f);
             shader.SetInt("u_ProbeEnabled", 0);
@@ -1303,6 +1311,10 @@ namespace Engine {
             m_Shader->SetFloat("u_SpecularStrength", 0.5f);
             m_Shader->SetFloat("u_Roughness", 0.5f);
             m_Shader->SetFloat("u_Metallic", 0.0f);
+
+            ApplyLightProbe(*m_Shader,
+                            Vec3(pkt.worldMatrix[12], pkt.worldMatrix[13],
+                                 pkt.worldMatrix[14]));
 
             // 绘制
             m_Context.DrawIndexed_RHI(cached.vertexArray);
