@@ -152,6 +152,17 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(materialPreview.SupportsIBLSource);
         Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironmentSource,
             SceneViewportCapabilities.FromAbi((1 << 16) | 49, 100));
+        Assert.IsFalse(materialPreview.SupportsLightProbes);
+
+        // v1.50 adds op 101/102 for light probes plus overlay bit 13.
+        var lightProbes =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 50, 103);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostLightProbes,
+            lightProbes);
+        Assert.IsTrue(lightProbes.SupportsLightProbes);
+        Assert.IsTrue(lightProbes.SupportsMaterialPreview);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMaterialPreview,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 50, 102));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

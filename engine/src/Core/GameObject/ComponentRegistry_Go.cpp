@@ -4,6 +4,7 @@
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/RigidBodyComponent.h"
 #include "Engine/Core/GameObject/LightComponent.h"
+#include "Engine/Core/GameObject/LightProbeComponent.h"
 #include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/Log.h"
@@ -35,6 +36,7 @@ void EnsureRegistered() {
     RegisterColliderComponent();
     RegisterRigidBodyComponent();
     Register("Light", [] { return std::make_shared<LightComponent>(); });
+    Register("LightProbe", [] { return std::make_shared<LightProbeComponent>(); });
     SkinningComponent::Register();
     Register("Mesh", [] { return std::make_shared<MeshComponent>(); });
 }

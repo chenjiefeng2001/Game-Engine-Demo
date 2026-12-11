@@ -28,6 +28,7 @@
 #include "Engine/Scripting/ScriptAPI.h"
 #include "EditorSession.h"
 #include "Engine/Core/GameObject/CameraComponent.h"
+#include "Engine/Core/GameObject/LightProbeComponent.h"
 
 
 #include <charconv>
@@ -116,6 +117,15 @@ bool ParseU64(const char* text, uint64_t* out) {
     } catch (...) {
         return false;
     }
+}
+
+Engine::GameObject* FindSceneObjectById(Engine::Scene& scene,
+                                        uint64_t entityId) {
+    for (auto* object : scene.GetAllEntities()) {
+        if (object && object->GetSceneEntityId() == entityId)
+            return object;
+    }
+    return nullptr;
 }
 
 bool ParseI32(const char* text, int32_t* out) {
@@ -3402,7 +3412,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
            // v1.47: the bone-name read is a pure scene query.
            op == ENGINE_HOST_OP_GET_SKINNING_BONES ||
             // v1.49: the preview render only ever leaves through Fetch.
-            op == ENGINE_HOST_OP_GET_MATERIAL_PREVIEW;
+            op == ENGINE_HOST_OP_GET_MATERIAL_PREVIEW ||
+            // v1.50: probe state is a pure query.
+            op == ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3481,6 +3493,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(EnvironmentStateV1));
     case ENGINE_HOST_OP_GET_MATERIAL_PREVIEW:
         return ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES;
+    case ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE:
+        return static_cast<int32_t>(sizeof(LightProbeStateV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -3924,6 +3938,27 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
         return 0;
     }
+    case ENGINE_HOST_OP_BAKE_LIGHT_PROBE: {
+        if (!m_Application || !m_RenderContext || !m_Session)
+            return fail("bake light probe: runtime unavailable");
+        uint64_t entityId = 0;
+        if (!ParseU64(strArg, &entityId))
+            return fail("bake light probe: strArg must be a decimal scene entity id");
+        auto* scene = m_Session->GetEditScene();
+        if (!scene)
+            return fail("bake light probe: no edit scene");
+        auto* object = FindSceneObjectById(*scene, entityId);
+        if (!object)
+            return fail("bake light probe: entity not found");
+        if (MakeRuntimeContextCurrent() != 0)
+            return fail("bake light probe: failed to make GL context current");
+        const bool baked =
+            m_Application->BakeLightProbe(*scene, object, *m_RenderContext);
+        if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
+        if (!baked)
+            return fail("bake light probe: entity has no enabled LightProbeComponent or capture failed");
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_WEIGHT_BONE: {
         if (!m_Application)
             return fail("set weight bone: runtime unavailable");
@@ -4118,6 +4153,29 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         std::memcpy(outBuffer + ENGINE_HOST_FRAME_PACKET_HEADER_BYTES,
                     rgba.data(), static_cast<size_t>(pixelBytes));
         return ENGINE_HOST_FRAME_PACKET_HEADER_BYTES + pixelBytes;
+    }
+    case ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE: {
+        const char* path = strArg ? strArg : "";
+        uint64_t entityId = 0;
+        if (!ParseU64(path, &entityId))
+            return fail("get light probe state: strArg must be a decimal scene entity id");
+        LightProbeStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        if (m_Session && m_Session->GetEditScene()) {
+            if (auto* object = FindSceneObjectById(
+                    *m_Session->GetEditScene(), entityId)) {
+                if (auto* probe =
+                        object->GetComponent<Engine::LightProbeComponent>()) {
+                    state.enabled = probe->Enabled ? 1u : 0u;
+                    state.range = probe->Range;
+                }
+            }
+        }
+        if (m_Application)
+            state.baked = m_Application->ProductionLightProbeBaked(entityId) ? 1u : 0u;
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
     }
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
         if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))

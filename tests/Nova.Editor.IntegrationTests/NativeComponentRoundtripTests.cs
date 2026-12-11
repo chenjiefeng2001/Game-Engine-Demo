@@ -175,6 +175,25 @@ public sealed class NativeComponentRoundtripTests
     }
 
     [TestMethod]
+    public void Light_probe_component_roundtrips_through_projection()
+    {
+        using var fixture = new NativeSceneFixture(
+            "[{\"id\":7,\"name\":\"ProbeHost\",\"components\":[" +
+            "{\"type\":\"LightProbe\",\"data\":{\"enabled\":false,\"range\":2.5}}]}]");
+
+        var document = fixture.Load();
+        var node = document.Find(new UiId("native.0000000000000007"))!;
+        Assert.IsTrue(node.HasComponent(SceneComponentTypes.LightProbe));
+        Assert.IsFalse((bool)node.GetProperty("lightProbe.enabled")!);
+        Assert.AreEqual(2.5d, node.GetProperty("lightProbe.range"));
+
+        var entity = Project(document, node.Id);
+        var probe = Component(entity, SceneComponentTypes.LightProbe);
+        Assert.IsFalse(probe.GetProperty("enabled").GetBoolean());
+        Assert.AreEqual(2.5d, probe.GetProperty("range").GetDouble());
+    }
+
+    [TestMethod]
     public void Native_sprite_presentation_roundtrips_and_managed_edits_override_it()
     {
         using var fixture = new NativeSceneFixture(

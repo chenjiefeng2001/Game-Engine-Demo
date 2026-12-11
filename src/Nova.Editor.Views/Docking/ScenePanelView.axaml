@@ -678,6 +678,10 @@
                                       IsEnabled="{Binding SupportsWeightBoneFilter}"
                                       AutomationProperties.Name="{loc:Text viewport.weights.bone}" />
                             <CheckBox
+                                      Content="{loc:Text viewport.overlay.probes}"
+                                      IsChecked="{Binding ShowLightProbeOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding SupportsLightProbes}" />
+                            <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{Binding MeasureHint}" />

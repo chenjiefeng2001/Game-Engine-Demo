@@ -326,6 +326,14 @@ public:
       const std::shared_ptr<const AssetImport::MeshMaterialBinding>& binding,
       std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight);
 
+  /// v1.50: bakes one light probe by rendering the scene from its position
+  /// into a six-face atlas (128px tiles) on the production renderer. The
+  /// capture stays on the GPU keyed by scene entity id; shading consumption
+  /// is not wired yet, so this reports capture state only.
+  bool BakeLightProbe(class Scene& scene, class GameObject* probeObject,
+                      class IRenderContext& context);
+  bool ProductionLightProbeBaked(uint64_t sceneEntityId) const;
+
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.
   void SetProductionUseRenderGraph(bool v) { m_ProductionUseRenderGraph = v; }
@@ -665,6 +673,13 @@ private:
   uint32_t m_MaterialPreviewFbo = 0;
   uint32_t m_MaterialPreviewColorTex = 0;
   uint32_t m_MaterialPreviewDepthTex = 0;
+  // v1.50: per-probe bake captures keyed by scene entity id.
+  struct LightProbeBake {
+    uint32_t fbo = 0;
+    uint32_t colorTex = 0;
+    uint32_t depthTex = 0;
+  };
+  std::unordered_map<uint64_t, LightProbeBake> m_LightProbeBakes;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,

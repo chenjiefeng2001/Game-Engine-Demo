@@ -319,8 +319,8 @@ public sealed class LayoutSerializerTests
         Assert.AreEqual(40f, viewport.GridCellSize!.Value, 1e-4f);
         Assert.AreEqual(0f, viewport.GridOpacity!.Value, 1e-4f);
         Assert.AreEqual(2, viewport.GridPlane, "planes above YZ clamp to YZ");
-        Assert.AreEqual(8191, viewport.OverlayMask,
-            "the overlay mask stays inside the documented bits 0..12");
+        Assert.AreEqual(16383, viewport.OverlayMask,
+            "the overlay mask stays inside the documented bits 0..13");
         Assert.AreEqual("Cavity", viewport.RenderMode);
         Assert.IsFalse(viewport.ShowNavigationHints);
         Assert.IsTrue(viewport.SnapEnabled);

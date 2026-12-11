@@ -275,6 +275,15 @@ public static class SceneProjectionSerializer
                         components.Add(new { type = SceneComponentTypes.Collider, data });
                     }
                     break;
+                case SceneComponentTypes.LightProbe:
+                    if (projectedComponents.Add(SceneComponentTypes.LightProbe))
+                    {
+                        var data = NativeComponentData(node, SceneComponentTypes.LightProbe);
+                        MergeBool(node, data, "lightProbe.enabled", "enabled", true);
+                        MergeNumber(node, data, "lightProbe.range", "range", 5d);
+                        components.Add(new { type = SceneComponentTypes.LightProbe, data });
+                    }
+                    break;
                 case SceneComponentTypes.RigidBody:
                     if (projectedComponents.Add(SceneComponentTypes.RigidBody))
                     {

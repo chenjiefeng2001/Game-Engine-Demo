@@ -19,8 +19,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 49, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(101, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 50, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(103, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
@@ -35,6 +35,8 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreEqual(98, EditorBridgeApi.OpSetWeightBone);
         Assert.AreEqual(99, EditorBridgeApi.OpSetEnvironmentSource);
         Assert.AreEqual(100, EditorBridgeApi.OpGetMaterialPreview);
+        Assert.AreEqual(101, EditorBridgeApi.OpBakeLightProbe);
+        Assert.AreEqual(102, EditorBridgeApi.OpGetLightProbeState);
     }
 
     [TestMethod]
@@ -97,6 +99,16 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsFalse(environmentSource.SupportsMaterialPreview);
         Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironmentSource,
             SceneViewportCapabilities.FromAbi((1 << 16) | 49, 100));
+        // v1.50 adds op 101/102 for light probes plus overlay bit 13.
+        var lightProbes =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 50, 103);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostLightProbes,
+            lightProbes);
+        Assert.IsTrue(lightProbes.SupportsLightProbes);
+        Assert.IsTrue(lightProbes.SupportsMaterialPreview);
+        Assert.IsFalse(materialPreview.SupportsLightProbes);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMaterialPreview,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 50, 102));
         Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats,
             SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95));
     }
@@ -118,8 +130,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 49, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(101, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 50, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(103, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);

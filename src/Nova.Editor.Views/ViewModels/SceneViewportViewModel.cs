@@ -1686,6 +1686,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// v1.50: light probe influence spheres (bit 13). Baked probes draw in
+    /// the accent color and unbaked ones muted; hosts older than v1.50
+    /// ignore the bit, so the option is capability-gated.
+    /// </summary>
+    public bool SupportsLightProbes => Capabilities.SupportsLightProbes;
+
+    public bool ShowLightProbeOverlay
+    {
+        get => (_overlayMask & 8192) != 0;
+        set => OverlayMask = value ? _overlayMask | 8192 : _overlayMask & ~8192;
+    }
+
+    /// <summary>
     /// v1.47: op 97 lists the visible skeletons' bone names. The picker only
     /// appears when the host exposes the filter, so a v1.46 host keeps the
     /// v1.46 max-influence overlay without a dead dropdown.
@@ -2163,6 +2176,29 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     /// <summary>v1.49: op 100 renders the material preview sphere.</summary>
     public bool SupportsMaterialPreview => Capabilities.SupportsMaterialPreview;
+
+    /// <summary>
+    /// Bakes the light probe on one managed node (op 101 via its native
+    /// scene id). The capture stays on the GPU; success is reported through
+    /// the status line and the overlay turns the probe accent-colored.
+    /// </summary>
+    public bool BakeLightProbe(SceneNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsLightProbes ||
+            !node.HasComponent(SceneComponentTypes.LightProbe) ||
+            _workspace.SceneProjection is not { } projection ||
+            !projection.TryGetNativeId(node.Id, out var sceneId) ||
+            sceneId == 0 ||
+            !source.BakeLightProbe(sceneId))
+        {
+            SetDelta(NovaStrings.Get("viewport.lightprobe.bake-failed"));
+            return false;
+        }
+        SetDelta(NovaStrings.Get("viewport.lightprobe.baked"));
+        return true;
+    }
 
     /// <summary>
     /// Renders the preview sphere for a committed Material asset through the

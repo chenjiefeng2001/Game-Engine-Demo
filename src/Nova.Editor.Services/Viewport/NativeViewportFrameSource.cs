@@ -339,6 +339,23 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             out height, out rgba);
     }
 
+    public bool BakeLightProbe(ulong sceneEntityId)
+        => !_disposed && _session.BakeLightProbe(sceneEntityId);
+
+    public bool TryGetLightProbeState(ulong sceneEntityId, out bool baked,
+        out bool enabled, out float range)
+    {
+        if (_disposed)
+        {
+            baked = false;
+            enabled = false;
+            range = 0f;
+            return false;
+        }
+        return _session.TryGetLightProbeState(sceneEntityId, out baked,
+            out enabled, out range);
+    }
+
     public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         if (_disposed)

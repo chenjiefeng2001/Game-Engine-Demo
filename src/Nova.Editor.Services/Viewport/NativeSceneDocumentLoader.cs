@@ -266,6 +266,12 @@ public static class NativeSceneDocumentLoader
                             CopyNumber(data, node, "category", "collider.category");
                             CopyNumber(data, node, "mask", "collider.mask");
                             break;
+                        case SceneComponentTypes.LightProbe:
+                            node.AttachComponent(type);
+                            SceneNodeSchema.ApplyDefaults(node, type);
+                            CopyBool(data, node, "enabled", "lightProbe.enabled");
+                            CopyNumber(data, node, "range", "lightProbe.range");
+                            break;
                         case SceneComponentTypes.RigidBody:
                             node.AttachComponent(type);
                             SceneNodeSchema.ApplyDefaults(node, type);

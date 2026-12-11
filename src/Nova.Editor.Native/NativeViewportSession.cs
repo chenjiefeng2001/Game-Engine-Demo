@@ -131,6 +131,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.49 hosts render op-100 material previews.</summary>
     public bool SupportsMaterialPreview => AbiVersion >= ((1 << 16) | 49);
 
+    /// <summary>v1.50 hosts bake/report light probes (ops 101/102).</summary>
+    public bool SupportsLightProbes => AbiVersion >= ((1 << 16) | 50);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1561,6 +1564,55 @@ public sealed class NativeViewportSession : IDisposable
         var pixels = new byte[width * height * 4];
         Array.Copy(buffer, headerBytes, pixels, 0, pixels.Length);
         rgba = pixels;
+        return true;
+    }
+
+    /// <summary>
+    /// v1.50 op-101: bakes the light probe on a native scene entity. The
+    /// capture itself stays on the GPU; success only proves a bake ran.
+    /// </summary>
+    public bool BakeLightProbe(ulong sceneEntityId)
+    {
+        if (!IsOpen || _disposed || !SupportsLightProbes || sceneEntityId == 0)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpBakeLightProbe, 0, 0,
+            sceneEntityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.50 op-102: baked/enabled/range for one native scene entity. An
+    /// entity without a probe reports all-zero state (still a successful
+    /// read); false means the host predates the op.
+    /// </summary>
+    public bool TryGetLightProbeState(ulong sceneEntityId, out bool baked,
+        out bool enabled, out float range)
+    {
+        baked = false;
+        enabled = false;
+        range = 0f;
+        if (!IsOpen || _disposed || !SupportsLightProbes || sceneEntityId == 0)
+            return false;
+
+        var buffer = new byte[24];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetLightProbeState, 0,
+            sceneEntityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.LightProbeStateV1Header>(buffer);
+        if (header.StructSize != 24 || header.Version != 1)
+            return false;
+        baked = header.Baked != 0;
+        enabled = header.Enabled != 0;
+        range = header.Range;
         return true;
     }
 

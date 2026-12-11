@@ -111,6 +111,12 @@ public interface ISceneViewportCapabilities
     /// keeps its text-only preview instead of inventing a thumbnail.
     /// </summary>
     bool SupportsMaterialPreview { get; }
+    /// <summary>
+    /// v1.50: op 101/102 bake and report light probes; overlay bit 13 draws
+    /// probe influence spheres. Older hosts have no probe runtime, so the
+    /// toggle and bake action stay hidden instead of probing missing ops.
+    /// </summary>
+    bool SupportsLightProbes { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -147,7 +153,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsWeightOverlays = false,
     bool SupportsWeightBoneFilter = false,
     bool SupportsIBLSource = false,
-    bool SupportsMaterialPreview = false) : ISceneViewportCapabilities
+    bool SupportsMaterialPreview = false,
+    bool SupportsLightProbes = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -351,12 +358,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostEnvironmentSource with { SupportsMaterialPreview = true };
 
     /// <summary>
+    /// v1.50 profile: the material-preview surface plus op 101/102 light
+    /// probe bake/state and overlay bit 13. Kept separate so a v1.49 host
+    /// keeps the probe controls hidden instead of dispatching missing ops.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostLightProbes { get; } =
+        EngineHostMaterialPreview with { SupportsLightProbes = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 49) && opCount >= 101
+        => abiVersion >= ((1 << 16) | 50) && opCount >= 103
+               ? EngineHostLightProbes
+          : abiVersion >= ((1 << 16) | 49) && opCount >= 101
                ? EngineHostMaterialPreview
           : abiVersion >= ((1 << 16) | 48) && opCount >= 100
                ? EngineHostEnvironmentSource

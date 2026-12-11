@@ -59,6 +59,8 @@ public static class PrefabOverrideMapping
             ["collider.isSensor"] = new("Collider", "isSensor", ValueKind.Bool),
             ["collider.category"] = new("Collider", "category", ValueKind.Integer),
             ["collider.mask"] = new("Collider", "mask", ValueKind.Integer),
+            ["lightProbe.enabled"] = new("LightProbe", "enabled", ValueKind.Bool),
+            ["lightProbe.range"] = new("LightProbe", "range", ValueKind.Float),
             ["rigidbody.motionType"] = new("RigidBody", "motionType", ValueKind.String),
             ["rigidbody.linearDamping"] = new("RigidBody", "linearDamping", ValueKind.Float),
             ["rigidbody.angularDamping"] = new("RigidBody", "angularDamping", ValueKind.Float),
@@ -114,6 +116,14 @@ public static class PrefabOverrideMapping
                         : field is "enabled" or "isSensor" ? ValueKind.Bool
                         : field is "category" or "mask" ? ValueKind.Integer
                         : ValueKind.Float;
+                    return true;
+                }
+                return false;
+            case "LightProbe":
+                if (field is "enabled" or "range")
+                {
+                    sceneKey = "lightProbe." + field;
+                    kind = field is "enabled" ? ValueKind.Bool : ValueKind.Float;
                     return true;
                 }
                 return false;

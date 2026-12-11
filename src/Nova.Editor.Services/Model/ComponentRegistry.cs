@@ -153,6 +153,22 @@ public static class ComponentRegistry
                 new("light.radius", NovaStrings.Get("inspector.prop.radius"), ComponentFieldKind.Float, true),
             ]),
         new(
+            SceneComponentTypes.LightProbe,
+            NovaStrings.Get("component.name.lightprobe"),
+            ComponentCategory.Rendering,
+            CanAdd: true,
+            CanRemove: true,
+            AllowMultiple: false,
+            CapabilityState.Supported,
+            UnavailableReason: null,
+            Fields:
+            [
+                new("lightProbe.enabled", NovaStrings.Get("inspector.prop.enabled"),
+                    ComponentFieldKind.Boolean, true),
+                new("lightProbe.range", NovaStrings.Get("inspector.prop.radius"),
+                    ComponentFieldKind.Float, true),
+            ]),
+        new(
             SceneComponentTypes.Mesh,
             NovaStrings.Get("component.name.mesh"),
             ComponentCategory.Rendering,

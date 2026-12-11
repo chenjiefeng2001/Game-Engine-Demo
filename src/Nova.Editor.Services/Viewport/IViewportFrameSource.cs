@@ -262,6 +262,25 @@ public interface IViewportFrameSource
     }
 
     /// <summary>
+    /// v1.50 (op 101): bakes the light probe on the given native scene entity
+    /// by id. Fake sources stay inert.
+    /// </summary>
+    bool BakeLightProbe(ulong sceneEntityId) => false;
+
+    /// <summary>
+    /// v1.50 (op 102): reports whether a bake capture exists for the entity
+    /// plus its authored enabled/range mirror. False on older hosts.
+    /// </summary>
+    bool TryGetLightProbeState(ulong sceneEntityId, out bool baked,
+        out bool enabled, out float range)
+    {
+        baked = false;
+        enabled = false;
+        range = 0f;
+        return false;
+    }
+
+    /// <summary>
     /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
     /// Default false keeps fake sources from claiming lighting state.
     /// </summary>
