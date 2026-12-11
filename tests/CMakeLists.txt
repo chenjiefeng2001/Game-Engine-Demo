@@ -68,6 +68,7 @@ add_executable(test_renderer
     test_renderer/GL46DeviceTest.cpp
     test_renderer/LightProbeSelectionTest.cpp
     test_renderer/NavMeshMultiLayerTest.cpp
+    test_renderer/ExtractSceneProbePixelTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
     test_renderer/GPUSkinningPixelTest.cpp

@@ -1191,9 +1191,22 @@ namespace Engine {
             const Mat4& worldMatrix = obj->GetTransform().GetWorldMatrix();
             std::memcpy(pkt.worldMatrix, worldMatrix.data, sizeof(float) * 16);
 
-            // 资源句柄（暂时设为 Invalid，执行时通过 SharedPtr 查找）
-            // 实际使用 Handle 时，需要 Mesh 管理器注册 mesh → handle 的映射
-            pkt.meshHandle    = RHI::MeshHandle::Invalid();
+            // 资源句柄：首次提取时把网格副本注册进 SlotMap 并复用句柄，
+            // 使 ExecuteRenderPackets 能解析到网格（此前恒为 Invalid 而
+            // 被执行端整体跳过）。
+            {
+                const auto known = m_MeshHandles.find(mesh.get());
+                if (known != m_MeshHandles.end()) {
+                    pkt.meshHandle = known->second;
+                } else if (m_MeshSlotMap->Size() < m_MeshSlotMap->Capacity()) {
+                    const RHI::MeshHandle handle =
+                        m_MeshSlotMap->Insert(*mesh);
+                    m_MeshHandles[mesh.get()] = handle;
+                    pkt.meshHandle = handle;
+                } else {
+                    continue; // slot map full: skip this object
+                }
+            }
             pkt.textureHandle = RHI::TextureHandle::Invalid();
             pkt.shaderHandle  = RHI::ShaderHandle::Invalid();
 
