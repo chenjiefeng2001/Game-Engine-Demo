@@ -1231,6 +1231,86 @@ uint32_t Application::ProductionShadowMapSize() const {
   return m_ProductionShadowMapper ? m_ProductionShadowMapper->GetMapSize() : 0;
 }
 
+uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
+                                                 uint32_t height) {
+  if (!m_GL || width == 0 || height == 0) return 0;
+  if (m_ProductionMsaaFbo != 0 && m_ProductionMsaaWidth == width &&
+      m_ProductionMsaaHeight == height)
+    return m_ProductionMsaaFbo;
+  if (m_ProductionMsaaFbo != 0) {
+    m_GL->DeleteFramebuffers(1, &m_ProductionMsaaFbo);
+    m_ProductionMsaaFbo = 0;
+  }
+  if (m_ProductionMsaaColorRb != 0) {
+    m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaColorRb);
+    m_ProductionMsaaColorRb = 0;
+  }
+  if (m_ProductionMsaaDepthRb != 0) {
+    m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaDepthRb);
+    m_ProductionMsaaDepthRb = 0;
+  }
+  constexpr GLsizei kSamples = 4;
+  m_GL->GenRenderbuffers(1, &m_ProductionMsaaColorRb);
+  m_GL->BindRenderbuffer(GL_RENDERBUFFER, m_ProductionMsaaColorRb);
+  m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples, GL_RGBA8,
+                                       static_cast<GLsizei>(width),
+                                       static_cast<GLsizei>(height));
+  m_GL->GenRenderbuffers(1, &m_ProductionMsaaDepthRb);
+  m_GL->BindRenderbuffer(GL_RENDERBUFFER, m_ProductionMsaaDepthRb);
+  m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples,
+                                       GL_DEPTH_COMPONENT24,
+                                       static_cast<GLsizei>(width),
+                                       static_cast<GLsizei>(height));
+  m_GL->GenFramebuffers(1, &m_ProductionMsaaFbo);
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionMsaaFbo);
+  m_GL->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                GL_RENDERBUFFER, m_ProductionMsaaColorRb);
+  m_GL->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                GL_RENDERBUFFER, m_ProductionMsaaDepthRb);
+  const bool complete =
+      m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (!complete) {
+    Log::Warn("[MSAA] multisample target incomplete; single-sample fallback");
+    m_GL->DeleteFramebuffers(1, &m_ProductionMsaaFbo);
+    m_ProductionMsaaFbo = 0;
+    m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaColorRb);
+    m_ProductionMsaaColorRb = 0;
+    m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaDepthRb);
+    m_ProductionMsaaDepthRb = 0;
+    m_ProductionMsaaWidth = 0;
+    m_ProductionMsaaHeight = 0;
+    return 0;
+  }
+  m_ProductionMsaaWidth = width;
+  m_ProductionMsaaHeight = height;
+  return m_ProductionMsaaFbo;
+}
+
+void Application::BeginProductionMsaaTarget() {
+  if (!m_GL || m_ProductionMsaaFbo == 0) return;
+  const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionMsaaFbo);
+  if (scissorWasEnabled) m_GL->Disable(GL_SCISSOR_TEST);
+  m_GL->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+}
+
+void Application::ResolveProductionMsaa(uint32_t width, uint32_t height) {
+  if (!m_GL || m_ProductionMsaaFbo == 0 || m_ProductionRenderTargetFbo == 0)
+    return;
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionMsaaFbo);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  // Depth blits alongside color so the cavity/AO post (which samples the
+  // presentation depth texture) sees the same surface the resolve drew.
+  m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(width),
+                        static_cast<GLint>(height), 0, 0,
+                        static_cast<GLint>(width), static_cast<GLint>(height),
+                        GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+}
+
 void Application::SetProductionIBLEnabled(bool enabled) {
   m_ProductionIBLEnabled = enabled;
   if (!m_Production3DMeshRenderer) return;
@@ -2619,6 +2699,11 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     m_Production3DMeshRenderer->SetLightProbes(captures);
   }
 
+  // MSAA: render the mesh pass into a multisample target sized to the
+  // presentation target, then resolve color+depth back before AO/overlays.
+  // Zero (creation failed) keeps the single-sample behavior exactly.
+  const uint32_t msaaFbo = EnsureProductionMsaaTarget(targetWidth, targetHeight);
+
   // P4-E Gate B: RenderGraph production path vs Direct Renderer.
   // Default: Direct Renderer (unchanged behavior).
   bool usedRenderGraph = false;
@@ -2656,6 +2741,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
           if (m_GL) {
             m_GL->Enable(GL_DEPTH_TEST);
             m_GL->DepthFunc(GL_LESS);
+            if (msaaFbo != 0)
+              BeginProductionMsaaTarget();
           }
           m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
               activeCamera->GetPosition());
@@ -2701,6 +2788,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         return false;
       }
       usedRenderGraph = true;
+      if (msaaFbo != 0)
+        ResolveProductionMsaa(targetWidth, targetHeight);
       // Execute restored default FBO (binding 0). Rebind presentation FBO
       // so DebugDraw can draw into it; EngineHost will Unbind afterwards.
       if (m_GL) {
@@ -2720,12 +2809,16 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     if (m_GL) {
       m_GL->Enable(GL_DEPTH_TEST);
       m_GL->DepthFunc(GL_LESS);
+      if (msaaFbo != 0)
+        BeginProductionMsaaTarget();
     }
     m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
         activeCamera->GetPosition());
     context.SetViewMode(m_ProductionViewMode);
     m_Production3DMeshRenderer->Render(meshObjects);
     context.SetViewMode(ViewMode::Normal);
+    if (msaaFbo != 0)
+      ResolveProductionMsaa(targetWidth, targetHeight);
   }
 
   m_LastProductionUsedRenderGraph = usedRenderGraph;

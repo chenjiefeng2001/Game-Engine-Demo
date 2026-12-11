@@ -725,6 +725,21 @@ private:
   bool m_LastProductionUsedRenderGraph = false;
   uint32_t m_ProductionRenderTargetFbo = 0;
   uint32_t m_ProductionRenderTargetDepthTexture = 0;
+  // MSAA resolve target (lazily sized to the presentation target): the
+  // mesh pass renders here and blits color+depth into the presentation
+  // FBO before AO/overlays/readback. 0 = single-sample fallback.
+  uint32_t m_ProductionMsaaFbo = 0;
+  uint32_t m_ProductionMsaaColorRb = 0;
+  uint32_t m_ProductionMsaaDepthRb = 0;
+  uint32_t m_ProductionMsaaWidth = 0;
+  uint32_t m_ProductionMsaaHeight = 0;
+  uint32_t EnsureProductionMsaaTarget(uint32_t width, uint32_t height);
+  // Binds the MSAA target and clears it with the current GL clear state
+  // (the host clears the presentation FBO with that state; the MSAA target
+  // is never cleared by anyone else, so without this the resolve would
+  // copy stale depth/color). Temporarily lifts scissor for a full clear.
+  void BeginProductionMsaaTarget();
+  void ResolveProductionMsaa(uint32_t width, uint32_t height);
   uint64_t m_ProductionSurfaceGeneration = 0;
   std::unique_ptr<Rendering::RenderGraph> m_ProductionRenderGraph;
   std::unique_ptr<RHI::IRHIDevice> m_ProductionRenderGraphDevice;

@@ -70,6 +70,7 @@ add_executable(test_renderer
     test_renderer/NavMeshMultiLayerTest.cpp
     test_renderer/ExtractSceneProbePixelTest.cpp
     test_renderer/ShadowMappingPixelTest.cpp
+    test_renderer/MsaaResolvePixelTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
     test_renderer/GPUSkinningPixelTest.cpp
