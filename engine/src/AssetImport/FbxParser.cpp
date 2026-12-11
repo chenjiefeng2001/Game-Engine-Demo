@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace Engine::AssetImport {
@@ -923,9 +925,97 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
     }
 }
 
+// ── Model transform evaluation ───────────────────────────────────────────
+// Column-major 4x4 helpers. Local = T * Rz * Ry * Rx * S (FBX default XYZ
+// order); world matrices compose parent * local along OO connection chains.
+
+void MatIdentity(float m[16]) {
+    for (int i = 0; i < 16; ++i) m[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+}
+
+void MatMultiply(const float a[16], const float b[16], float out[16]) {
+    float r[16] = {};
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) sum += a[k * 4 + row] * b[col * 4 + k];
+            r[col * 4 + row] = sum;
+        }
+    std::memcpy(out, r, sizeof(r));
+}
+
+void MatTranslation(float x, float y, float z, float m[16]) {
+    MatIdentity(m);
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+}
+
+void MatScale(float x, float y, float z, float m[16]) {
+    MatIdentity(m);
+    m[0] = x;
+    m[5] = y;
+    m[10] = z;
+}
+
+void MatRotationAxis(float cx, float cy, float cz, float degrees,
+                     float m[16]) {
+    const float rad = degrees * 3.14159265f / 180.0f;
+    const float c = std::cos(rad);
+    const float s = std::sin(rad);
+    MatIdentity(m);
+    m[0] = c + cx * cx * (1 - c);
+    m[1] = cx * cy * (1 - c) + cz * s;
+    m[2] = cx * cz * (1 - c) - cy * s;
+    m[4] = cy * cx * (1 - c) - cz * s;
+    m[5] = c + cy * cy * (1 - c);
+    m[6] = cy * cz * (1 - c) + cx * s;
+    m[8] = cz * cx * (1 - c) + cy * s;
+    m[9] = cz * cy * (1 - c) - cx * s;
+    m[10] = c + cz * cz * (1 - c);
+}
+
+std::array<float, 16> ComposeModelLocal(const FbxNode& model) {
+    float t[3] = {0, 0, 0};
+    float r[3] = {0, 0, 0};
+    float s[3] = {1, 1, 1};
+    if (const FbxNode* props70 = FindChild(model, "Properties70")) {
+        for (const auto& p : props70->children) {
+            if (p.name != "P" || p.props.size() < 4) continue;
+            std::string pname;
+            if (!PropStringValue(p.props[0], &pname)) continue;
+            float* target = nullptr;
+            if (pname == "Lcl Translation") target = t;
+            else if (pname == "Lcl Rotation") target = r;
+            else if (pname == "Lcl Scaling") target = s;
+            else continue;
+            int axis = 0;
+            for (size_t i = 3; i < p.props.size() && axis < 3; ++i) {
+                std::vector<double> values;
+                if (PropNumericValues(p.props[i], &values) &&
+                    !values.empty())
+                    target[axis++] = static_cast<float>(values[0]);
+            }
+        }
+    }
+    float mt[16], ms[16], mx[16], my[16], mz[16], tmp[16], result[16];
+    MatTranslation(t[0], t[1], t[2], mt);
+    MatScale(s[0], s[1], s[2], ms);
+    MatRotationAxis(1, 0, 0, r[0], mx);
+    MatRotationAxis(0, 1, 0, r[1], my);
+    MatRotationAxis(0, 0, 1, r[2], mz);
+    MatMultiply(mz, my, tmp);
+    MatMultiply(tmp, mx, tmp);
+    MatMultiply(tmp, ms, result);
+    MatMultiply(mt, result, result);
+    std::array<float, 16> out{};
+    std::memcpy(out.data(), result, sizeof(result));
+    return out;
+}
+
 bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                      ImportResult* result, size_t* totalVertices,
-                     int64_t* outId) {
+                     int64_t* outId, const float* modelMatrix) {
     int64_t geomId = 0;
     for (const auto& prop : geom.props) {
         if (PropInt64Value(prop, &geomId)) break;
@@ -951,6 +1041,23 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
     }
     const size_t controlCount = controlPoints.size() / 3;
 
+    if (modelMatrix) {
+        for (size_t i = 0; i + 2 < controlPoints.size(); i += 3) {
+            const double x = controlPoints[i];
+            const double y = controlPoints[i + 1];
+            const double z = controlPoints[i + 2];
+            controlPoints[i] =
+                modelMatrix[0] * x + modelMatrix[4] * y + modelMatrix[8] * z +
+                modelMatrix[12];
+            controlPoints[i + 1] =
+                modelMatrix[1] * x + modelMatrix[5] * y + modelMatrix[9] * z +
+                modelMatrix[13];
+            controlPoints[i + 2] =
+                modelMatrix[2] * x + modelMatrix[6] * y + modelMatrix[10] * z +
+                modelMatrix[14];
+        }
+    }
+
     std::vector<double> normals;
     std::vector<int64_t> normalIndex;
     bool hasNormals = false;
@@ -975,6 +1082,39 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
         if (const FbxNode* idx = FindChild(*layer, "UVIndex");
             idx && !idx->props.empty())
             DecodeFbxArray(idx->props.front(), false, nullptr, &uvIndex);
+    }
+
+    if (modelMatrix && hasNormals) {
+        // Inverse-transpose of the upper 3x3 is its cofactor matrix / det.
+        const float* m = modelMatrix;
+        const float a = m[0], b = m[4], c = m[8];
+        const float d = m[1], e = m[5], f = m[9];
+        const float g = m[2], h = m[6], i2 = m[10];
+        const float cof[9] = {
+            (e * i2 - f * h), (f * g - d * i2), (d * h - e * g),
+            (c * h - b * i2), (a * i2 - c * g), (b * g - a * h),
+            (b * f - c * e),  (c * d - a * f),  (a * e - b * d)};
+        const float det = a * cof[0] + b * cof[1] + c * cof[2];
+        if (std::abs(det) > 1e-12f) {
+            const float inv = 1.0f / det;
+            for (size_t i = 0; i + 2 < normals.size(); i += 3) {
+                const double x = normals[i];
+                const double y = normals[i + 1];
+                const double z = normals[i + 2];
+                double nx = cof[0] * x + cof[1] * y + cof[2] * z;
+                double ny = cof[3] * x + cof[4] * y + cof[5] * z;
+                double nz = cof[6] * x + cof[7] * y + cof[8] * z;
+                const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+                if (len > 1e-12) {
+                    nx /= len;
+                    ny /= len;
+                    nz /= len;
+                }
+                normals[i] = nx;
+                normals[i + 1] = ny;
+                normals[i + 2] = nz;
+            }
+        }
     }
 
     const FbxNode* polyNode = FindChild(geom, "PolygonVertexIndex");
@@ -1185,8 +1325,13 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
     prim.indexCount = static_cast<uint32_t>(ir->indices.size()) - firstIndex;
     prim.materialIndex = 0xFFFFFFFFu;
     prim.nodeName = nodeName;
-    for (int i = 0; i < 16; ++i)
-        prim.sourceTransform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    if (modelMatrix) {
+        std::memcpy(prim.sourceTransform, modelMatrix,
+                    sizeof(prim.sourceTransform));
+    } else {
+        for (int i = 0; i < 16; ++i)
+            prim.sourceTransform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    }
     ir->primitives.push_back(std::move(prim));
     return true;
 }
@@ -1265,13 +1410,93 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
     for (const auto& info : materialInfos)
         result.mesh.materials.push_back(info.ir);
 
+    // Model world matrices: local compose per Model node, then walk OO
+    // connection chains (geometry -> model -> parent models) with cycle
+    // detection. Geometries without a Model connection keep identity.
+    std::unordered_map<int64_t, int64_t> parentByChild;
+    for (const auto& root : roots) {
+        if (root.name != "Connections") continue;
+        for (const auto& c : root.children) {
+            if (c.name != "C" || c.props.size() < 3) continue;
+            std::string kind;
+            int64_t childId = 0;
+            int64_t parentId = 0;
+            if (PropStringValue(c.props[0], &kind) && kind == "OO" &&
+                PropInt64Value(c.props[1], &childId) &&
+                PropInt64Value(c.props[2], &parentId))
+                parentByChild[childId] = parentId;
+        }
+    }
+    std::unordered_map<int64_t, std::array<float, 16>> localByModel;
+    for (const auto& child : objects->children) {
+        if (child.name != "Model") continue;
+        int64_t modelId = 0;
+        bool haveId = false;
+        for (const auto& prop : child.props) {
+            if (PropInt64Value(prop, &modelId)) {
+                haveId = true;
+                break;
+            }
+        }
+        if (haveId) localByModel[modelId] = ComposeModelLocal(child);
+    }
+    std::unordered_map<int64_t, std::array<float, 16>> worldByModel;
+    std::function<bool(int64_t, std::unordered_set<int64_t>&,
+                       std::array<float, 16>*)>
+        solveWorld = [&](int64_t modelId,
+                         std::unordered_set<int64_t>& visiting,
+                         std::array<float, 16>* out) -> bool {
+        const auto cached = worldByModel.find(modelId);
+        if (cached != worldByModel.end()) {
+            *out = cached->second;
+            return true;
+        }
+        const auto localIt = localByModel.find(modelId);
+        if (localIt == localByModel.end()) {
+            MatIdentity(out->data());
+            return true;
+        }
+        if (!visiting.insert(modelId).second) return false;
+        std::array<float, 16> parentWorld{};
+        MatIdentity(parentWorld.data());
+        const auto parentIt = parentByChild.find(modelId);
+        if (parentIt != parentByChild.end() &&
+            parentIt->second != modelId &&
+            localByModel.count(parentIt->second) &&
+            !solveWorld(parentIt->second, visiting, &parentWorld)) {
+            return false;
+        }
+        visiting.erase(modelId);
+        float composed[16] = {};
+        MatMultiply(parentWorld.data(), localIt->second.data(), composed);
+        std::memcpy(out->data(), composed, sizeof(composed));
+        worldByModel[modelId] = *out;
+        return true;
+    };
+
     size_t totalVertices = 0;
     std::vector<int64_t> geomIds;
     for (const auto& child : objects->children) {
         if (child.name != "Geometry") continue;
         int64_t geomId = 0;
+        for (const auto& prop : child.props) {
+            if (PropInt64Value(prop, &geomId)) break;
+        }
+        const float* modelMatrix = nullptr;
+        std::array<float, 16> world{};
+        const auto modelIt = parentByChild.find(geomId);
+        if (modelIt != parentByChild.end() &&
+            localByModel.count(modelIt->second)) {
+            std::unordered_set<int64_t> visiting;
+            if (!solveWorld(modelIt->second, visiting, &world)) {
+                FailWith(&result, kCodeFbxStructure, child.name,
+                         "model connection cycle");
+                return result;
+            }
+            modelMatrix = world.data();
+        }
         if (!ProcessGeometry(child, &result.mesh, &result, &totalVertices,
-                             &geomId))
+                             &geomId, modelMatrix))
             return result;
         geomIds.push_back(geomId);
     }
