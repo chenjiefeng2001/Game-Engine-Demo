@@ -169,7 +169,7 @@ bool ValidateCamera(const Json& data, const char* context, std::string* error) {
 bool ValidateCollider(const Json& data, const char* context, std::string* error) {
     if (!CheckKeys(data,
                    {"enabled", "shape", "radius", "halfX", "halfY", "isSensor",
-                    "category", "mask"},
+                    "category", "mask", "halfZ", "capsuleHeight"},
                    {"enabled", "shape", "radius", "halfX", "halfY", "isSensor",
                     "category", "mask"},
                    context, error))
@@ -180,9 +180,19 @@ bool ValidateCollider(const Json& data, const char* context, std::string* error)
     if (!data["shape"].is_string())
         return Fail(error, std::string(context) + ".shape must be a string");
     const std::string shape = data["shape"].get<std::string>();
-    if (shape != "Circle" && shape != "Box")
-        return Fail(error, std::string(context) + ".shape must be Circle or Box");
+    if (shape != "Circle" && shape != "Box" && shape != "Sphere3D" &&
+        shape != "Box3D" && shape != "Capsule3D")
+        return Fail(error, std::string(context) +
+                               ".shape must be Circle, Box, Sphere3D, Box3D "
+                               "or Capsule3D");
     for (const char* key : {"radius", "halfX", "halfY"}) {
+        float value = 0.0f;
+        if (!ReadFiniteNumber(data[key], &value) || value < 0.0f)
+            return Fail(error, std::string(context) + "." + key +
+                                  " must be finite and non-negative");
+    }
+    for (const char* key : {"halfZ", "capsuleHeight"}) {
+        if (!data.contains(key)) continue;
         float value = 0.0f;
         if (!ReadFiniteNumber(data[key], &value) || value < 0.0f)
             return Fail(error, std::string(context) + "." + key +

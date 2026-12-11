@@ -62,6 +62,8 @@ void SetAllFields(ColliderComponent& c) {
     c.SetShape(ColliderShape::Box);
     c.SetRadius(1.75f);
     c.SetHalfExtents(2.5f, 1.25f);
+    c.SetHalfExtentsZ(0.75f);
+    c.SetCapsuleHeight(2.25f);
     c.SetIsSensor(true);
     c.SetCategory(0x0004);
     c.SetMask(0x0031);
@@ -73,6 +75,8 @@ void ExpectAllFields(const ColliderComponent& c) {
     EXPECT_FLOAT_EQ(c.GetRadius(), 1.75f);
     EXPECT_FLOAT_EQ(c.GetHalfExtentsX(), 2.5f);
     EXPECT_FLOAT_EQ(c.GetHalfExtentsY(), 1.25f);
+    EXPECT_FLOAT_EQ(c.GetHalfExtentsZ(), 0.75f);
+    EXPECT_FLOAT_EQ(c.GetCapsuleHeight(), 2.25f);
     EXPECT_TRUE(c.IsSensor());
     EXPECT_EQ(c.GetCategory(), 0x0004u);
     EXPECT_EQ(c.GetMask(), 0x0031u);
@@ -80,14 +84,16 @@ void ExpectAllFields(const ColliderComponent& c) {
 
 } // namespace
 
-TEST(F2S1_ColliderSerialization, SerializeWritesAllEightFieldsWithoutRuntimeState) {
+TEST(F2S1_ColliderSerialization, SerializeWritesAllFieldsWithoutRuntimeState) {
     ColliderComponent c;
     SetAllFields(c);
 
     nlohmann::json json;
     c.Serialize(json);
 
-    ASSERT_EQ(json.size(), 8u);
+    ASSERT_EQ(json.size(), 10u);
+    EXPECT_FLOAT_EQ(json["halfZ"].get<float>(), 0.75f);
+    EXPECT_FLOAT_EQ(json["capsuleHeight"].get<float>(), 2.25f);
     EXPECT_EQ(json["enabled"].get<bool>(), false);
     EXPECT_EQ(json["shape"].get<std::string>(), "Box");
     EXPECT_FLOAT_EQ(json["radius"].get<float>(), 1.75f);
@@ -103,7 +109,45 @@ TEST(F2S1_ColliderSerialization, SerializeWritesAllEightFieldsWithoutRuntimeStat
     EXPECT_FALSE(json.contains("ShapeRef"));
 }
 
-TEST(F2S1_ColliderSerialization, JsonRoundTripAllEightFields) {
+TEST(F2S1_ColliderSerialization, Shape3DPnamesRoundTrip) {
+    for (const auto& [shape, name] : std::vector<std::pair<ColliderShape, const char*>>{
+             {ColliderShape::Sphere3D, "Sphere3D"},
+             {ColliderShape::Box3D, "Box3D"},
+             {ColliderShape::Capsule3D, "Capsule3D"},
+         }) {
+        EXPECT_STREQ(ColliderShapeToString(shape), name);
+        ColliderShape parsed = ColliderShape::Circle;
+        ASSERT_TRUE(ParseColliderShape(name, &parsed));
+        EXPECT_EQ(parsed, shape);
+    }
+
+    ColliderComponent box3d;
+    box3d.SetShape(ColliderShape::Box3D);
+    box3d.SetHalfExtents(2.5f, 1.25f);
+    box3d.SetHalfExtentsZ(0.75f);
+    nlohmann::json json;
+    box3d.Serialize(json);
+    EXPECT_EQ(json["shape"].get<std::string>(), "Box3D");
+    ColliderComponent restored;
+    ASSERT_TRUE(restored.Deserialize(json));
+    EXPECT_EQ(restored.GetShape(), ColliderShape::Box3D);
+    EXPECT_FLOAT_EQ(restored.GetHalfExtentsZ(), 0.75f);
+
+    ColliderComponent capsule;
+    capsule.SetShape(ColliderShape::Capsule3D);
+    capsule.SetCapsuleHeight(2.25f);
+    capsule.Serialize(json);
+    EXPECT_EQ(json["shape"].get<std::string>(), "Capsule3D");
+    ColliderComponent restoredCapsule;
+    ASSERT_TRUE(restoredCapsule.Deserialize(json));
+    EXPECT_EQ(restoredCapsule.GetShape(), ColliderShape::Capsule3D);
+    EXPECT_FLOAT_EQ(restoredCapsule.GetCapsuleHeight(), 2.25f);
+
+    // Reflection surface grew by halfZ/capsuleHeight only.
+    EXPECT_EQ(capsule.GetPropertyCount(), 10u);
+}
+
+TEST(F2S1_ColliderSerialization, JsonRoundTripAllFields) {
     ColliderComponent source;
     SetAllFields(source);
 
@@ -188,7 +232,7 @@ TEST(F2S1_ColliderSerialization, UnknownKeysAreIgnored) {
 
     nlohmann::json output;
     c.Serialize(output);
-    EXPECT_EQ(output.size(), 8u);
+    EXPECT_EQ(output.size(), 10u);
     EXPECT_FALSE(output.contains("futureField"));
     EXPECT_FALSE(output.contains("nested"));
 }

@@ -262,6 +262,8 @@ public static class NativeSceneDocumentLoader
                             CopyNumber(data, node, "radius", "collider.radius");
                             CopyNumber(data, node, "halfX", "collider.halfX");
                             CopyNumber(data, node, "halfY", "collider.halfY");
+                            CopyNumber(data, node, "halfZ", "collider.halfZ");
+                            CopyNumber(data, node, "capsuleHeight", "collider.capsuleHeight");
                             CopyBool(data, node, "isSensor", "collider.isSensor");
                             CopyNumber(data, node, "category", "collider.category");
                             CopyNumber(data, node, "mask", "collider.mask");
