@@ -24,9 +24,9 @@ public interface IMeshBoundsProvider
 /// <summary>
 /// Reads mesh vertex bounds through the managed asset catalog: OBJ 'v' lines
 /// are scanned directly, glTF/GLB POSITION accessor min/max supply the AABB
-/// without parsing buffers, and FBX Geometry Vertices arrays (binary or
-/// ASCII) are decoded for bounds even though the native importer cannot load
-/// .fbx meshes yet. The parse is cached by file path plus write stamp/size,
+/// without parsing buffers, FBX Geometry Vertices arrays (binary or ASCII)
+/// are decoded, and PLY vertex elements are scanned (ASCII and binary
+/// little/big-endian). The parse is cached by file path plus write stamp/size,
 /// so frame-selected, the bounds pivot and Enclose filtering do not re-read
 /// the same asset on every call. Formats without available bounds fall back
 /// to the conservative component metadata in <see cref="SelectionBounds"/>.
@@ -85,6 +85,8 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             return TryReadObjBounds(fullPath, out min, out max);
         if (string.Equals(extension, ".fbx", StringComparison.OrdinalIgnoreCase))
             return TryReadFbxBounds(fullPath, out min, out max);
+        if (string.Equals(extension, ".ply", StringComparison.OrdinalIgnoreCase))
+            return TryReadPlyBounds(fullPath, out min, out max);
         try
         {
             var directory = Path.GetDirectoryName(fullPath);
@@ -192,6 +194,219 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
 
         return any;
     }
+
+    // PLY scalar types by canonical name -> byte width. List count/item
+    // types share the same table; bounds only read the vertex element.
+    private static readonly Dictionary<string, int> PlyTypeSizes = new()
+    {
+        ["char"] = 1,
+        ["int8"] = 1,
+        ["uchar"] = 1,
+        ["uint8"] = 1,
+        ["short"] = 2,
+        ["int16"] = 2,
+        ["ushort"] = 2,
+        ["uint16"] = 2,
+        ["int"] = 4,
+        ["int32"] = 4,
+        ["uint"] = 4,
+        ["uint32"] = 4,
+        ["float"] = 4,
+        ["float32"] = 4,
+        ["double"] = 8,
+        ["float64"] = 8,
+    };
+
+    private static bool TryReadPlyBounds(string fullPath, out Vector3 min,
+        out Vector3 max)
+    {
+        min = default;
+        max = default;
+        byte[] bytes;
+        try
+        {
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length > MaxBufferBytes)
+                return false;
+            bytes = File.ReadAllBytes(fullPath);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        // Header: ASCII lines until end_header. Record the vertex element's
+        // property order so x/y/z can be located wherever the exporter put
+        // them; other elements matter only as the stop marker for that list.
+        var format = string.Empty;
+        var vertexCount = 0;
+        var inVertexElement = false;
+        var vertexProperties = new List<(string Type, string Name)>();
+        var dataOffset = -1;
+        var offset = 0;
+        while (offset < bytes.Length)
+        {
+            var lineEnd = Array.IndexOf(bytes, (byte)'\n', offset);
+            if (lineEnd < 0)
+                return false;
+            var line = Encoding.ASCII.GetString(
+                bytes, offset, lineEnd - offset).TrimEnd('\r');
+            offset = lineEnd + 1;
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0)
+                continue;
+            switch (parts[0])
+            {
+                case "ply":
+                    break;
+                case "format" when parts.Length >= 2:
+                    format = parts[1];
+                    break;
+                case "element" when parts.Length >= 3:
+                    inVertexElement = parts[1] == "vertex";
+                    if (inVertexElement &&
+                        (!int.TryParse(parts[2], out vertexCount) ||
+                         vertexCount <= 0 || vertexCount > MaxVertices))
+                        return false;
+                    break;
+                case "property" when parts.Length >= 3:
+                    if (!inVertexElement)
+                        break;
+                    if (parts[1] == "list")
+                    {
+                        // Vertex properties are scalar in PLY; a list here
+                        // means the header is not a plain vertex table.
+                        return false;
+                    }
+                    vertexProperties.Add((parts[1], parts[2]));
+                    break;
+                case "end_header":
+                    dataOffset = offset;
+                    break;
+                default:
+                    break; // comment/obj_info/unknown directives are skipped
+            }
+            if (dataOffset >= 0)
+                break;
+        }
+        if (dataOffset < 0 || vertexCount <= 0 || vertexProperties.Count == 0)
+            return false;
+
+        var xIndex = vertexProperties.FindIndex(p => p.Name == "x");
+        var yIndex = vertexProperties.FindIndex(p => p.Name == "y");
+        var zIndex = vertexProperties.FindIndex(p => p.Name == "z");
+        if (xIndex < 0 || yIndex < 0 || zIndex < 0)
+            return false;
+
+        var lo = new Vector3(float.MaxValue);
+        var hi = new Vector3(float.MinValue);
+        var any = false;
+        void Accumulate(float x, float y, float z)
+        {
+            var point = new Vector3(x, y, z);
+            lo = Vector3.Min(lo, point);
+            hi = Vector3.Max(hi, point);
+            any = true;
+        }
+
+        if (format == "ascii")
+        {
+            var text = Encoding.ASCII.GetString(
+                bytes, dataOffset, bytes.Length - dataOffset);
+            var needed = Math.Max(xIndex, Math.Max(yIndex, zIndex)) + 1;
+            var parsed = 0;
+            var linesRead = 0;
+            foreach (var rawLine in text.Split('\n'))
+            {
+                if (parsed >= vertexCount || linesRead > MaxLines)
+                    break;
+                var line = rawLine.TrimEnd('\r');
+                if (line.Length == 0)
+                    continue;
+                linesRead++;
+                var parts = line.Split(
+                    new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < needed ||
+                    !float.TryParse(parts[xIndex], NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var x) ||
+                    !float.TryParse(parts[yIndex], NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var y) ||
+                    !float.TryParse(parts[zIndex], NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var z))
+                    continue;
+                Accumulate(x, y, z);
+                parsed++;
+            }
+            if (any && parsed > 0)
+            {
+                min = lo;
+                max = hi;
+                return true;
+            }
+            return false;
+        }
+
+        if (format != "binary_little_endian" &&
+            format != "binary_big_endian")
+            return false;
+        var bigEndian = format == "binary_big_endian";
+        var stride = 0;
+        var propertyOffsets = new int[vertexProperties.Count];
+        for (var i = 0; i < vertexProperties.Count; i++)
+        {
+            if (!PlyTypeSizes.TryGetValue(vertexProperties[i].Type, out var size))
+                return false;
+            propertyOffsets[i] = stride;
+            stride += size;
+        }
+        if (stride <= 0 ||
+            (long)dataOffset + (long)stride * vertexCount > bytes.Length)
+            return false;
+
+        for (var i = 0; i < vertexCount; i++)
+        {
+            float Read(int propertyIndex) => ReadPlyScalar(
+                bytes.AsSpan(dataOffset + i * stride +
+                             propertyOffsets[propertyIndex]),
+                vertexProperties[propertyIndex].Type, bigEndian);
+            Accumulate(Read(xIndex), Read(yIndex), Read(zIndex));
+        }
+        if (any)
+        {
+            min = lo;
+            max = hi;
+        }
+        return any;
+    }
+
+    private static float ReadPlyScalar(ReadOnlySpan<byte> span, string type,
+        bool bigEndian) => type switch
+        {
+            "float" or "float32" => bigEndian
+                ? BinaryPrimitives.ReadSingleBigEndian(span)
+                : BinaryPrimitives.ReadSingleLittleEndian(span),
+            "double" or "float64" => bigEndian
+                ? (float)BinaryPrimitives.ReadDoubleBigEndian(span)
+                : (float)BinaryPrimitives.ReadDoubleLittleEndian(span),
+            "char" or "int8" => (sbyte)span[0],
+            "uchar" or "uint8" => span[0],
+            "short" or "int16" => bigEndian
+                ? BinaryPrimitives.ReadInt16BigEndian(span)
+                : BinaryPrimitives.ReadInt16LittleEndian(span),
+            "ushort" or "uint16" => bigEndian
+                ? BinaryPrimitives.ReadUInt16BigEndian(span)
+                : BinaryPrimitives.ReadUInt16LittleEndian(span),
+            "int" or "int32" => bigEndian
+                ? BinaryPrimitives.ReadInt32BigEndian(span)
+                : BinaryPrimitives.ReadInt32LittleEndian(span),
+            _ => bigEndian
+                ? BinaryPrimitives.ReadUInt32BigEndian(span)
+                : BinaryPrimitives.ReadUInt32LittleEndian(span),
+        };
 
     private static bool TryReadGltfBounds(ReadOnlyMemory<byte> json,
         string? baseDirectory, byte[]? glbBinary, out Vector3 min,

@@ -363,6 +363,174 @@ public sealed class AssetMeshBoundsProviderTests
         Assert.IsFalse(provider.TryGetNodeBounds(node, out _, out _));
     }
 
+    [TestMethod]
+    public void Ascii_ply_vertex_bounds_are_read()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "tri.ply"),
+            "ply\n" +
+            "format ascii 1.0\n" +
+            "element vertex 3\n" +
+            "property float x\n" +
+            "property float y\n" +
+            "property float z\n" +
+            "property float nx\n" +
+            "property uchar red\n" +
+            "element face 1\n" +
+            "property list uchar int vertex_indices\n" +
+            "end_header\n" +
+            "-1 0 0 0 255\n" +
+            "2 1 0 0 0\n" +
+            "0 -2 3 1 7\n" +
+            "3 0 1 2\n");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/tri.ply");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, 0f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+    }
+
+    [TestMethod]
+    public void Ascii_ply_bounds_honor_property_order()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "swap.ply"),
+            "ply\n" +
+            "format ascii 1.0\n" +
+            "element vertex 2\n" +
+            "property float confidence\n" +
+            "property float z\n" +
+            "property float y\n" +
+            "property float x\n" +
+            "end_header\n" +
+            "9 30 -2 -1\n" +
+            "9 3 1 2\n");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/swap.ply");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, 3f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 30f), max);
+    }
+
+    [TestMethod]
+    public void Binary_little_endian_ply_bounds_are_read()
+    {
+        WriteBinaryPly(Path.Combine(_root, "models", "binle.ply"),
+            "binary_little_endian", bigEndian: false);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/binle.ply");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, 0f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+    }
+
+    [TestMethod]
+    public void Binary_big_endian_double_ply_bounds_are_read()
+    {
+        WriteBinaryPly(Path.Combine(_root, "models", "bebig.ply"),
+            "binary_big_endian", bigEndian: true, doubles: true);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/bebig.ply");
+
+        Assert.IsTrue(provider.TryGetNodeBounds(node, out var min, out var max));
+        Assert.AreEqual(new Vector3(-1f, -2f, 0f), min);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), max);
+    }
+
+    [TestMethod]
+    public void Malformed_ply_files_fall_back_without_bounds()
+    {
+        // No x/y/z vertex properties.
+        File.WriteAllText(Path.Combine(_root, "models", "bad.ply"),
+            "ply\nformat ascii 1.0\nelement vertex 1\n" +
+            "property float nx\nend_header\n0\n");
+        // Truncated binary payload (declares 3 vertices, carries 1).
+        var truncated = Path.Combine(_root, "models", "trunc.ply");
+        WriteBinaryPly(truncated, "binary_little_endian", bigEndian: false);
+        var bytes = File.ReadAllBytes(truncated);
+        File.WriteAllBytes(truncated, bytes[..(bytes.Length - 20)]);
+
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        foreach (var asset in new[] { "models/bad.ply", "models/trunc.ply" })
+        {
+            var node = Node();
+            node.AttachComponent(SceneComponentTypes.Mesh);
+            node.SetProperty("mesh.asset", asset);
+            Assert.IsFalse(provider.TryGetNodeBounds(node, out _, out _), asset);
+        }
+    }
+
+    private static void WriteBinaryPly(string path, string format,
+        bool bigEndian, bool doubles = false)
+    {
+        var coordType = doubles ? "double" : "float";
+        var header =
+            "ply\n" +
+            $"format {format} 1.0\n" +
+            "element vertex 3\n" +
+            $"property {coordType} x\n" +
+            $"property {coordType} y\n" +
+            $"property {coordType} z\n" +
+            "property uchar red\n" +
+            "end_header\n";
+        using var stream = File.Create(path);
+        var headerBytes = Encoding.ASCII.GetBytes(header);
+        stream.Write(headerBytes, 0, headerBytes.Length);
+        Span<byte> scratch = stackalloc byte[8];
+        foreach (var (x, y, z, red) in new[]
+                 {
+                     (-1.0, 0.0, 0.0, (byte)255),
+                     (2.0, 1.0, 0.0, (byte)0),
+                     (0.0, -2.0, 3.0, (byte)7),
+                 })
+        {
+            foreach (var value in new[] { x, y, z })
+            {
+                if (doubles)
+                {
+                    if (bigEndian)
+                        BinaryPrimitives.WriteDoubleBigEndian(scratch, value);
+                    else
+                        BinaryPrimitives.WriteDoubleLittleEndian(scratch, value);
+                    stream.Write(scratch[..8]);
+                }
+                else
+                {
+                    if (bigEndian)
+                        BinaryPrimitives.WriteSingleBigEndian(scratch, (float)value);
+                    else
+                        BinaryPrimitives.WriteSingleLittleEndian(scratch, (float)value);
+                    stream.Write(scratch[..4]);
+                }
+            }
+            stream.WriteByte(red);
+        }
+    }
+
     private static SceneNode Node()
     {
         var node = new SceneNode(new UiId("mesh.bounds"), "Mesh", "Entity");
