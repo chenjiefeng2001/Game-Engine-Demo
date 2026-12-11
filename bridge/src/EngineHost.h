@@ -6,6 +6,7 @@
 #include "ViewportRuntimeContract.h"
 #include "Engine/Rendering/GraphRetirement.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -18,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace Engine {
@@ -863,6 +865,11 @@ private:
     std::unique_ptr<Engine::MeshRuntimeScene> m_MeshRuntimeScene;
     // v1.52: last editor-script execution result (JSON) for op 108.
     std::string m_EditorScriptResultJson;
+    // v1.54: ephemeral per-entity local TRS overrides (pos3, eulerDeg3,
+    // scale3) pushed during gizmo drags; re-applied to the edit scene
+    // before every presented frame until cleared (ops 111/112).
+    std::unordered_map<uint64_t, std::array<float, 9>> m_TransformOverrides;
+    void ApplyTransformOverrides(Engine::Scene* scene);
     std::unique_ptr<Engine::TextureGpuCache> m_TextureGpuCache;
 
     mutable std::mutex m_Mutex;

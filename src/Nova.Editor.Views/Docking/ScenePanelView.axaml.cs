@@ -1914,6 +1914,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             // pose and echo the raw buffer instead of a stale pointer delta.
             foreach (var (node, nodeStart) in _gizmoTargets)
                 TransformGizmoMath.WritePreview(node, nodeStart);
+            PushGizmoOverrides();
             _viewModel.SetDelta(_gizmoNumeric);
             return;
         }
@@ -2277,6 +2278,35 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
         if (changed)
             shell.Workspace.Document.MarkChanged();
+        PushGizmoOverrides();
+    }
+
+    /// <summary>
+    /// v1.54: mirrors the live preview transforms to the native host as
+    /// ephemeral overrides so the native gizmo and meshes track the
+    /// pointer this frame instead of waiting for the ack-gated projection
+    /// patch. Cleared when the drag ends; the committed document state
+    /// then flows through the normal bridge patch.
+    /// </summary>
+    private void PushGizmoOverrides()
+    {
+        if (ViewModel is not { } shell)
+            return;
+        var source = shell.Workspace.ViewportFrameSource;
+        var bridge = shell.Workspace.SceneProjection;
+        if (source is null || bridge is null ||
+            !source.Capabilities.SupportsTransformOverrides)
+            return;
+        foreach (var (node, _) in _gizmoTargets)
+        {
+            if (!bridge.Identity.TryGetNativeId(node.Id, out var nativeId))
+                continue;
+            var local = TransformGizmoMath.ReadTransform(node);
+            var values = new float[9];
+            for (var i = 0; i < values.Length; i++)
+                values[i] = (float)local[i];
+            source.SetTransformOverride(nativeId, values);
+        }
     }
 
     private Vector3 ApplyGizmoSnapDetail(Vector3 worldDelta, Vector3 pivot)
@@ -2377,6 +2407,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void EndGizmoDrag()
     {
+        if (_gizmoDragging && ViewModel is { } shell)
+        {
+            var source = shell.Workspace.ViewportFrameSource;
+            if (source is not null &&
+                source.Capabilities.SupportsTransformOverrides)
+                source.ClearTransformOverrides();
+        }
         _gizmoDragging = false;
         _gizmoPrimary = null;
         _gizmoTargets.Clear();

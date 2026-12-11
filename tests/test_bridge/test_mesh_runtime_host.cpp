@@ -647,6 +647,92 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(shadowOff.enabled, 0u);
     }
 
+    // -- v1.54 transform overrides -----------------------------------------
+    {
+        auto countDiffering = [](const std::vector<uint8_t>& a,
+                                 const std::vector<uint8_t>& b) {
+            int64_t differing = 0;
+            const size_t n = std::min(a.size(), b.size());
+            for (size_t i = 0; i + 2 < n; i += 4) {
+                if (a[i] != b[i] || a[i + 1] != b[i + 1] ||
+                    a[i + 2] != b[i + 2])
+                    ++differing;
+            }
+            return differing;
+        };
+
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> overrideBefore;
+        ASSERT_GT(engineHost->ReadPresentationPixels(overrideBefore), 0);
+
+        // Override every scene entity by +3x: whichever of them render
+        // must move in the very next presented frame, without any
+        // projection patch round-trip.
+        std::vector<std::string> overrideIds;
+        for (int32_t index = 0; index < 8; ++index) {
+            uint64_t entityId = 0;
+            if (EngineHost_Fetch(host, ENGINE_HOST_OP_GET_ENTITY_SCENE_ID,
+                                 index, nullptr, nullptr, nullptr,
+                                 reinterpret_cast<uint8_t*>(&entityId),
+                                 static_cast<int32_t>(sizeof(entityId)),
+                                 &result) <= 0 ||
+                entityId == 0)
+                continue;
+            overrideIds.push_back(std::to_string(entityId));
+        }
+        ASSERT_FALSE(overrideIds.empty());
+        const float shifted[9] = {3.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                  0.0f, 1.0f, 1.0f, 1.0f};
+        for (const auto& idText : overrideIds) {
+            ASSERT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE, 0, 0,
+                          idText.c_str(), nullptr, nullptr, shifted, &result),
+                      0);
+        }
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> overrideDuring;
+        ASSERT_GT(engineHost->ReadPresentationPixels(overrideDuring), 0);
+        EXPECT_GT(countDiffering(overrideBefore, overrideDuring), 0)
+            << "transform overrides must move the rendered scene next frame";
+
+        ASSERT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_CLEAR_TRANSFORM_OVERRIDES, 0, 0,
+                      nullptr, nullptr, nullptr, nullptr, &result),
+                  0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> overrideAfter;
+        ASSERT_GT(engineHost->ReadPresentationPixels(overrideAfter), 0);
+        // Clearing stops overriding; entities keep the last applied
+        // override pose until the next projection patch overwrites it
+        // (in the editor the bridge patch lands within a frame).
+        EXPECT_EQ(countDiffering(overrideDuring, overrideAfter), 0)
+            << "clearing overrides must stop re-applying without snapping";
+
+        // Malformed inputs fail closed.
+        EXPECT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE, 0, 0,
+                      "not-a-number", nullptr, nullptr, shifted, &result),
+                  -1);
+        EXPECT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE, 0, 0,
+                      "99999999999999999999999", nullptr, nullptr, shifted,
+                      &result),
+                  -1);
+        EXPECT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE, 0, 0,
+                      overrideIds.front().c_str(), nullptr, nullptr, nullptr,
+                      &result),
+                  -1);
+        float nanTrs[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                           0.0f, 1.0f, 1.0f, 1.0f};
+        nanTrs[0] = std::numeric_limits<float>::quiet_NaN();
+        EXPECT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE, 0, 0,
+                      overrideIds.front().c_str(), nullptr, nullptr, nanTrs,
+                      &result),
+                  -1);
+    }
+
     // -- v1.52 editor script host ------------------------------------------
     {
         const fs::path scriptDir = root / "assets" / "scripts";

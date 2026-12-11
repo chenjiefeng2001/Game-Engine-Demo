@@ -135,6 +135,12 @@ public interface ISceneViewportCapabilities
     /// instead of dispatching missing ops.
     /// </summary>
     bool SupportsShadow { get; }
+    /// <summary>
+    /// v1.54: ops 111/112 push ephemeral transform overrides during gizmo
+    /// drags so the native gizmo tracks the pointer without waiting for
+    /// the ack-gated projection patch. Older hosts keep the patch cadence.
+    /// </summary>
+    bool SupportsTransformOverrides { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -175,7 +181,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsLightProbes = false,
     bool SupportsNavMesh = false,
     bool SupportsEditorScripts = false,
-    bool SupportsShadow = false) : ISceneViewportCapabilities
+    bool SupportsShadow = false,
+    bool SupportsTransformOverrides = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -411,12 +418,21 @@ public sealed record SceneViewportCapabilities(
         EngineHostEditorScripts with { SupportsShadow = true };
 
     /// <summary>
+    /// v1.54 profile: the shadow surface plus ops 111/112 for ephemeral
+    /// gizmo-drag transform overrides.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostTransformOverrides { get; } =
+        EngineHostShadow with { SupportsTransformOverrides = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 53) && opCount >= 111
+        => abiVersion >= ((1 << 16) | 54) && opCount >= 113
+               ? EngineHostTransformOverrides
+          : abiVersion >= ((1 << 16) | 53) && opCount >= 111
                ? EngineHostShadow
           : abiVersion >= ((1 << 16) | 52) && opCount >= 109
                ? EngineHostEditorScripts

@@ -338,6 +338,16 @@ public interface IViewportFrameSource
         return false;
     }
 
+    /// <summary>
+    /// v1.54 (op 111): ephemeral local TRS override (position xyz, euler
+    /// degrees xyz, scale xyz) for one native entity during a gizmo drag.
+    /// Offline/fake sources stay inert.
+    /// </summary>
+    bool SetTransformOverride(ulong nativeEntityId, float[] localTrs) => false;
+
+    /// <summary>v1.54 (op 112): drops all ephemeral drag overrides.</summary>
+    bool ClearTransformOverrides() => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;
