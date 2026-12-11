@@ -827,6 +827,39 @@ public static class TransformGizmoMath
         float width, float height, out Vector2 screen)
         => TryProject(viewProjection, world, width, height, out screen);
 
+    /// <summary>
+    /// Nearest projected point to a screen position within a pixel radius
+    /// (read-only vertex inspection). Points behind the camera are skipped.
+    /// </summary>
+    public static bool TryFindNearestVertex(
+        IReadOnlyList<Vector3> worldPositions, float[]? viewProjection,
+        float width, float height, Vector2 screenPoint, float radiusPixels,
+        out int index)
+    {
+        index = -1;
+        if (worldPositions.Count == 0 || viewProjection is null ||
+            radiusPixels < 0f)
+            return false;
+        var best = radiusPixels * radiusPixels;
+        var found = false;
+        for (var i = 0; i < worldPositions.Count; i++)
+        {
+            if (!TryProject(viewProjection, worldPositions[i], width, height,
+                    out var screen))
+                continue;
+            var dx = screen.X - screenPoint.X;
+            var dy = screen.Y - screenPoint.Y;
+            var distanceSquared = dx * dx + dy * dy;
+            if (distanceSquared <= best)
+            {
+                best = distanceSquared;
+                index = i;
+                found = true;
+            }
+        }
+        return found;
+    }
+
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
     {

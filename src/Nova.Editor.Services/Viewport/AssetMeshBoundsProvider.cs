@@ -21,6 +21,9 @@ public interface IMeshBoundsProvider
     bool TryGetNodeBounds(SceneNode node, out Vector3 min, out Vector3 max);
 }
 
+/// <summary>One inspectable source vertex (position/normal/uv in mesh space).</summary>
+public sealed record MeshVertexData(Vector3 Position, Vector3 Normal, Vector2 Uv);
+
 /// <summary>
 /// Reads mesh vertex bounds through the managed asset catalog: OBJ 'v' lines
 /// are scanned directly, glTF/GLB POSITION accessor min/max supply the AABB
@@ -36,6 +39,9 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
 {
     private const int MaxLines = 500_000;
     private const int MaxVertices = 8_000_000;
+
+    /// <summary>Hard cap for in-memory vertex inspection (read-only probe).</summary>
+    public const int MaxInspectVertices = 200_000;
     private const long MaxBufferBytes = 64L * 1024L * 1024L;
     private const int GltfFloat = 5126;
 
@@ -73,6 +79,185 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
 
         _cache[record.RelativePath] = new CachedBounds(stamp, size, min, max);
         return true;
+    }
+
+    /// <summary>
+    /// Loads inspectable source vertices for the read-only vertex probe.
+    /// Supports committed .mesh JSON, OBJ and PLY sources; other formats
+    /// (glTF/GLB/FBX buffers) honestly report unavailable instead of
+    /// fabricating data. Capped at <see cref="MaxInspectVertices"/>.
+    /// </summary>
+    public bool TryLoadMeshVertices(SceneNode node,
+        out IReadOnlyList<MeshVertexData> vertices)
+    {
+        vertices = Array.Empty<MeshVertexData>();
+        if (!TryGetMeshAsset(node, out var assetPath))
+            return false;
+        var record = _catalog.FindByRelativePath(assetPath);
+        if (record is null)
+            return false;
+        var info = new FileInfo(record.FullPath);
+        if (!info.Exists)
+            return false;
+        var stamp = info.LastWriteTimeUtc.Ticks;
+        var size = info.Length;
+        if (_vertexCache.TryGetValue(record.RelativePath, out var cached) &&
+            cached.StampTicks == stamp && cached.Size == size)
+        {
+            vertices = cached.Vertices;
+            return true;
+        }
+        if (!TryReadVertices(record.FullPath, out var loaded) ||
+            loaded.Count == 0 || loaded.Count > MaxInspectVertices)
+            return false;
+        _vertexCache[record.RelativePath] =
+            new CachedVertices(stamp, size, loaded);
+        vertices = loaded;
+        return true;
+    }
+
+    private readonly Dictionary<string, CachedVertices> _vertexCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static bool TryReadVertices(string fullPath,
+        out List<MeshVertexData> vertices)
+    {
+        vertices = new List<MeshVertexData>();
+        var extension = Path.GetExtension(fullPath);
+        try
+        {
+            if (string.Equals(extension, ".obj",
+                    StringComparison.OrdinalIgnoreCase))
+                return TryReadObjVertices(fullPath, vertices);
+            if (string.Equals(extension, ".ply",
+                    StringComparison.OrdinalIgnoreCase))
+                return TryReadPlyVertices(fullPath, out vertices);
+            if (string.Equals(extension, ".mesh",
+                    StringComparison.OrdinalIgnoreCase))
+                return TryReadCommittedMeshVertices(fullPath, vertices);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        return false;
+    }
+
+    private static bool TryReadObjVertices(string fullPath,
+        List<MeshVertexData> vertices)
+    {
+        var positions = new List<Vector3>();
+        var normals = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        try
+        {
+            foreach (var line in File.ReadLines(fullPath))
+            {
+                var trimmed = line.TrimStart();
+                var parts = trimmed.Split(
+                    ' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0)
+                    continue;
+                if (trimmed.StartsWith("v ", StringComparison.Ordinal))
+                {
+                    if (!float.TryParse(parts[1], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var x) ||
+                        !float.TryParse(parts[2], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var y) ||
+                        !float.TryParse(parts[3], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var z))
+                        continue;
+                    positions.Add(new Vector3(x, y, z));
+                    if (positions.Count > MaxInspectVertices)
+                        return false;
+                }
+                else if (trimmed.StartsWith("vn ", StringComparison.Ordinal))
+                {
+                    if (float.TryParse(parts[1], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var x) &&
+                        float.TryParse(parts[2], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var y) &&
+                        float.TryParse(parts[3], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var z))
+                        normals.Add(new Vector3(x, y, z));
+                }
+                else if (trimmed.StartsWith("vt ", StringComparison.Ordinal))
+                {
+                    if (float.TryParse(parts[1], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var u) &&
+                        float.TryParse(parts[2], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var v))
+                        uvs.Add(new Vector2(u, 1.0f - v));
+                }
+            }
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        for (var i = 0; i < positions.Count; i++)
+        {
+            vertices.Add(new MeshVertexData(
+                positions[i],
+                i < normals.Count ? normals[i] : default,
+                i < uvs.Count ? uvs[i] : default));
+        }
+        return vertices.Count > 0;
+    }
+
+    private static bool TryReadCommittedMeshVertices(string fullPath,
+        List<MeshVertexData> vertices)
+    {
+        var info = new FileInfo(fullPath);
+        if (!info.Exists || info.Length > MaxBufferBytes)
+            return false;
+        using var document = JsonDocument.Parse(File.ReadAllBytes(fullPath));
+        if (!document.RootElement.TryGetProperty("vertices",
+                out var array) ||
+            array.ValueKind != JsonValueKind.Array ||
+            array.GetArrayLength() == 0 ||
+            array.GetArrayLength() > MaxInspectVertices)
+            return false;
+        foreach (var item in array.EnumerateArray())
+        {
+            bool TryReadVec(string name, out float a, out float b, out float c)
+            {
+                a = b = c = 0f;
+                return item.TryGetProperty(name, out var vec) &&
+                       vec.ValueKind == JsonValueKind.Array &&
+                       vec.GetArrayLength() >= 3 &&
+                       vec[0].TryGetSingle(out a) &&
+                       vec[1].TryGetSingle(out b) &&
+                       vec[2].TryGetSingle(out c);
+            }
+            if (!TryReadVec("position", out var x, out var y, out var z))
+                return false;
+            var normal = default(Vector3);
+            if (TryReadVec("normal", out var nx, out var ny, out var nz))
+                normal = new Vector3(nx, ny, nz);
+            var uv = default(Vector2);
+            if (item.TryGetProperty("uv0", out var uvVec) &&
+                uvVec.ValueKind == JsonValueKind.Array &&
+                uvVec.GetArrayLength() >= 2 &&
+                uvVec[0].TryGetSingle(out var u) &&
+                uvVec[1].TryGetSingle(out var v))
+                uv = new Vector2(u, v);
+            vertices.Add(new MeshVertexData(
+                new Vector3(x, y, z), normal, uv));
+        }
+        return vertices.Count > 0;
     }
 
     private static bool TryReadBounds(string fullPath, out Vector3 min,
@@ -222,6 +407,25 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     {
         min = default;
         max = default;
+        if (!TryReadPlyVertices(fullPath, out var vertices) ||
+            vertices.Count == 0)
+            return false;
+        var lo = new Vector3(float.MaxValue);
+        var hi = new Vector3(float.MinValue);
+        foreach (var vertex in vertices)
+        {
+            lo = Vector3.Min(lo, vertex.Position);
+            hi = Vector3.Max(hi, vertex.Position);
+        }
+        min = lo;
+        max = hi;
+        return true;
+    }
+
+    private static bool TryReadPlyVertices(string fullPath,
+        out List<MeshVertexData> verticesOut)
+    {
+        verticesOut = new List<MeshVertexData>();
         byte[] bytes;
         try
         {
@@ -302,22 +506,30 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         if (xIndex < 0 || yIndex < 0 || zIndex < 0)
             return false;
 
-        var lo = new Vector3(float.MaxValue);
-        var hi = new Vector3(float.MinValue);
-        var any = false;
-        void Accumulate(float x, float y, float z)
+        var nxIndex = vertexProperties.FindIndex(p => p.Name == "nx");
+        var nyIndex = vertexProperties.FindIndex(p => p.Name == "ny");
+        var nzIndex = vertexProperties.FindIndex(p => p.Name == "nz");
+        var hasNormals = nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0;
+        var uIndex = vertexProperties.FindIndex(p => p.Name == "s");
+        var vIndex = vertexProperties.FindIndex(p => p.Name == "t");
+        if (uIndex < 0 || vIndex < 0)
         {
-            var point = new Vector3(x, y, z);
-            lo = Vector3.Min(lo, point);
-            hi = Vector3.Max(hi, point);
-            any = true;
+            uIndex = vertexProperties.FindIndex(p => p.Name == "u");
+            vIndex = vertexProperties.FindIndex(p => p.Name == "v");
         }
+        var hasUv = uIndex >= 0 && vIndex >= 0;
+        var vertices = verticesOut;
 
         if (format == "ascii")
         {
             var text = Encoding.ASCII.GetString(
                 bytes, dataOffset, bytes.Length - dataOffset);
             var needed = Math.Max(xIndex, Math.Max(yIndex, zIndex)) + 1;
+            if (hasNormals)
+                needed = Math.Max(needed,
+                    Math.Max(nxIndex, Math.Max(nyIndex, nzIndex)) + 1);
+            if (hasUv)
+                needed = Math.Max(needed, Math.Max(uIndex, vIndex) + 1);
             var parsed = 0;
             var linesRead = 0;
             foreach (var rawLine in text.Split('\n'))
@@ -330,24 +542,33 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                 linesRead++;
                 var parts = line.Split(
                     new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                bool TryToken(int index, out float value)
+                {
+                    value = 0f;
+                    return index < 0 ||
+                           (index < parts.Length &&
+                            float.TryParse(parts[index], NumberStyles.Float,
+                                CultureInfo.InvariantCulture, out value));
+                }
+                float pnx = 0f, pny = 0f, pnz = 0f, pu = 0f, pv = 0f;
                 if (parts.Length < needed ||
-                    !float.TryParse(parts[xIndex], NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var x) ||
-                    !float.TryParse(parts[yIndex], NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var y) ||
-                    !float.TryParse(parts[zIndex], NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var z))
+                    !TryToken(xIndex, out var x) ||
+                    !TryToken(yIndex, out var y) ||
+                    !TryToken(zIndex, out var z) ||
+                    (hasNormals &&
+                     (!TryToken(nxIndex, out pnx) ||
+                      !TryToken(nyIndex, out pny) ||
+                      !TryToken(nzIndex, out pnz))) ||
+                    (hasUv && (!TryToken(uIndex, out pu) ||
+                              !TryToken(vIndex, out pv))))
                     continue;
-                Accumulate(x, y, z);
+                vertices.Add(new MeshVertexData(
+                    new Vector3(x, y, z),
+                    hasNormals ? new Vector3(pnx, pny, pnz) : default,
+                    hasUv ? new Vector2(pu, pv) : default));
                 parsed++;
             }
-            if (any && parsed > 0)
-            {
-                min = lo;
-                max = hi;
-                return true;
-            }
-            return false;
+            return parsed > 0;
         }
 
         if (format != "binary_little_endian" &&
@@ -373,14 +594,14 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                 bytes.AsSpan(dataOffset + i * stride +
                              propertyOffsets[propertyIndex]),
                 vertexProperties[propertyIndex].Type, bigEndian);
-            Accumulate(Read(xIndex), Read(yIndex), Read(zIndex));
+            vertices.Add(new MeshVertexData(
+                new Vector3(Read(xIndex), Read(yIndex), Read(zIndex)),
+                hasNormals
+                    ? new Vector3(Read(nxIndex), Read(nyIndex), Read(nzIndex))
+                    : default,
+                hasUv ? new Vector2(Read(uIndex), Read(vIndex)) : default));
         }
-        if (any)
-        {
-            min = lo;
-            max = hi;
-        }
-        return any;
+        return vertices.Count > 0;
     }
 
     private static float ReadPlyScalar(ReadOnlySpan<byte> span, string type,
@@ -1102,4 +1323,7 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
 
     private readonly record struct CachedBounds(
         long StampTicks, long Size, Vector3 Min, Vector3 Max);
+
+    private readonly record struct CachedVertices(
+        long StampTicks, long Size, List<MeshVertexData> Vertices);
 }

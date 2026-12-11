@@ -125,6 +125,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _iblStatus = string.Empty;
     private bool _shadowEnabled;
     private string _shadowStatus = string.Empty;
+    private bool _vertexInspectEnabled;
+    private string _vertexInspectStatus = string.Empty;
+    private SceneNode? _inspectedNode;
+    private MeshVertexData? _inspectedVertex;
+    private int _inspectedVertexIndex = -1;
     private string _iblSourcePath = string.Empty;
     private string _iblSourceDraft = string.Empty;
     private double _widthDip;
@@ -2169,6 +2174,127 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public string ShadowStatus => _shadowStatus;
 
     public bool HasShadowStatus => !string.IsNullOrEmpty(_shadowStatus);
+
+    /// <summary>
+    /// Read-only vertex inspection toggle (session-only, not persisted).
+    /// While on, a viewport click that hits a mesh selects the nearest
+    /// source vertex for readout; nothing is ever written back.
+    /// </summary>
+    public bool VertexInspectEnabled
+    {
+        get => _vertexInspectEnabled;
+        set
+        {
+            if (!Set(ref _vertexInspectEnabled, value))
+                return;
+            if (!value)
+                ClearVertexInspect();
+        }
+    }
+
+    public string VertexInspectStatus => _vertexInspectStatus;
+
+    public bool HasVertexInspectStatus =>
+        !string.IsNullOrEmpty(_vertexInspectStatus);
+
+    private bool IsInspectedNodeLive => _inspectedNode is not null &&
+        _inspectedVertex is not null && IsDescendantOfDocumentRoot(_inspectedNode);
+
+    public bool HasInspectedVertex => IsInspectedNodeLive;
+
+    /// <summary>World position of the inspected vertex through the node's
+    /// current transform, or null when nothing valid is inspected.</summary>
+    public Vector3? InspectedVertexWorld
+    {
+        get
+        {
+            if (!IsInspectedNodeLive)
+                return null;
+            var world = TransformGizmoMath.WorldTransform(_inspectedNode!);
+            return world.Position + Vector3.Transform(
+                _inspectedVertex!.Position * world.Scale, world.Rotation);
+        }
+    }
+
+    private bool IsDescendantOfDocumentRoot(SceneNode node)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (ReferenceEquals(current, _workspace.Document.Root))
+                return true;
+        }
+        return false;
+    }
+
+    private void SetVertexInspectStatus(string status)
+    {
+        if (Set(ref _vertexInspectStatus, status, nameof(VertexInspectStatus)))
+            Raise(nameof(HasVertexInspectStatus));
+    }
+
+    private void ResetInspectedVertex()
+    {
+        _inspectedNode = null;
+        _inspectedVertex = null;
+        _inspectedVertexIndex = -1;
+        Raise(nameof(HasInspectedVertex));
+        Raise(nameof(InspectedVertexWorld));
+    }
+
+    /// <summary>Clears the inspected vertex and its readout.</summary>
+    public void ClearVertexInspect()
+    {
+        ResetInspectedVertex();
+        SetVertexInspectStatus(string.Empty);
+    }
+
+    /// <summary>
+    /// Finds the source vertex nearest to a pane-local screen point on the
+    /// picked node. Read-only: selection, document and undo are untouched.
+    /// </summary>
+    public bool InspectVertexAt(SceneNode node, Vector2 screenPoint,
+        float[] viewProjection, float paneWidth, float paneHeight)
+    {
+        if (!_vertexInspectEnabled)
+            return false;
+        ResetInspectedVertex();
+        _ = MeshBoundsProvider; // ensures the concrete provider exists
+        if (_meshBoundsProvider is null ||
+            !_meshBoundsProvider.TryLoadMeshVertices(node, out var vertices))
+        {
+            SetVertexInspectStatus(
+                NovaStrings.Get("viewport.vertexinspect.unavailable"));
+            return false;
+        }
+        var world = TransformGizmoMath.WorldTransform(node);
+        var worldPositions = new Vector3[vertices.Count];
+        for (var i = 0; i < vertices.Count; i++)
+        {
+            worldPositions[i] = world.Position + Vector3.Transform(
+                vertices[i].Position * world.Scale, world.Rotation);
+        }
+        if (!TransformGizmoMath.TryFindNearestVertex(worldPositions,
+                viewProjection, paneWidth, paneHeight, screenPoint, 24f,
+                out var index))
+        {
+            SetVertexInspectStatus(
+                NovaStrings.Get("viewport.vertexinspect.none"));
+            return false;
+        }
+        _inspectedNode = node;
+        _inspectedVertex = vertices[index];
+        _inspectedVertexIndex = index;
+        Raise(nameof(HasInspectedVertex));
+        Raise(nameof(InspectedVertexWorld));
+        var vertex = vertices[index];
+        SetVertexInspectStatus(NovaStrings.Format(
+            "viewport.vertexinspect.selected",
+            index,
+            vertex.Position.X, vertex.Position.Y, vertex.Position.Z,
+            vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z,
+            vertex.Uv.X, vertex.Uv.Y));
+        return true;
+    }
 
     /// <summary>
     /// Honest status line: Active when the renderer samples baked IBL, Off when
