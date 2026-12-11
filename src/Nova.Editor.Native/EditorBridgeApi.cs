@@ -35,12 +35,13 @@ namespace Nova.Editor.Native;
 /// production shadow mapping (count 109 -> 111); v1.54 adds ops 111/112
 /// for ephemeral gizmo-drag transform overrides (count 111 -> 113);
 /// v1.55 adds op 113 GET_OP_CAPABILITIES returning the implemented-op
-/// bitmask for per-op probing (count 113 -> 114).
+/// bitmask for per-op probing (count 113 -> 114); v1.56 adds ops 114/115
+/// for edit-mode animation scrubbing (count 114 -> 116).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 55;
-    public const int OpCount = 114;
+    public const int ExpectedAbiVersion = (1 << 16) | 56;
+    public const int OpCount = 116;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -123,6 +124,8 @@ public static class EditorBridgeApi
     public const int OpSetTransformOverride = 111;
     public const int OpClearTransformOverrides = 112;
     public const int OpGetOpCapabilities = 113;
+    public const int OpSetAnimationScrub = 114;
+    public const int OpGetAnimationScrubState = 115;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
     public const int EditorScriptResultBytes = 65536;
@@ -430,6 +433,18 @@ public static class EditorBridgeApi
         public ulong Words1;
         public ulong Words2;
         public ulong Words3;
+    }
+
+    /// <summary>v1.56: AnimationScrubStateV1 mirror (24B).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AnimationScrubStateV1Header
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Enabled;
+        public uint Reserved;
+        public float TimeSeconds;
+        public float DurationSeconds;
     }
 
     /// <summary>v1.50: LightProbeStateV1 mirror (24B).</summary>

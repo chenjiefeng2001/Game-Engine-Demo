@@ -953,6 +953,15 @@
                             <TextBlock Text="{Binding VertexInspectStatus}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasVertexInspectStatus}" />
+                            <CheckBox Content="{loc:Text viewport.animscrub.toggle}"
+                                      IsChecked="{Binding AnimationScrubEnabled, Mode=TwoWay}"
+                                      IsVisible="{Binding SupportsAnimationScrub}" />
+                            <Slider Minimum="0"
+                                    Maximum="{Binding AnimationScrubSliderMaximum}"
+                                    Value="{Binding AnimationScrubTime, Mode=TwoWay}"
+                                    IsEnabled="{Binding AnimationScrubEnabled}"
+                                    IsVisible="{Binding SupportsAnimationScrub}"
+                                    AutomationProperties.Name="{loc:Text viewport.animscrub.toggle}" />
                           </StackPanel>
                         </nova:NovaGrid>
                         </ScrollViewer>

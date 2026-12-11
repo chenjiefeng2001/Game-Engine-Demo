@@ -364,6 +364,35 @@ TEST(SkinningRuntimeReachability, SceneUpdateDrivesPoseAndSkinningMatrices)
     }
 }
 
+// ScrubTo：不经 Scene::Update，按任意本地时间直接求值（编辑态擦洗通道）。
+TEST(SkinningRuntimeReachability, ScrubToSeeksPoseWithoutSceneUpdate)
+{
+    AnimatedSkinRig rig = MakeAnimatedRig();
+
+    auto obj = std::make_shared<GameObject>("animated");
+    SkinningComponent* skin = obj->AddComponent<SkinningComponent>();
+    ASSERT_NE(skin, nullptr);
+    skin->SetSkeleton(rig.skeleton);
+    skin->SetAnimation(rig.timeline);
+
+    Scene scene;
+    scene.AddObject(obj);
+
+    // Half-way through the 1s lift: root Y = 2.5 without any scene tick.
+    skin->ScrubTo(0.5f);
+    EXPECT_NEAR(rig.timeline->GetLocalTime(), 0.5f, 1e-6f);
+    EXPECT_NEAR(rig.skeleton->GetSkinningMatrices()[0](1, 3), 2.5f, 1e-3f);
+    EXPECT_NEAR(skin->GetSkinningMatrices()[0](1, 3), 2.5f, 1e-3f);
+
+    // Scrubbing backwards restores the earlier pose deterministically.
+    skin->ScrubTo(0.0f);
+    EXPECT_NEAR(rig.skeleton->GetSkinningMatrices()[0](1, 3), 0.0f, 1e-3f);
+
+    // Beyond the clip end the track clamps to its last key.
+    skin->ScrubTo(2.0f);
+    EXPECT_NEAR(rig.skeleton->GetSkinningMatrices()[0](1, 3), 5.0f, 1e-3f);
+}
+
 // 3) 组件缓存必须与骨架一致（EvaluatePose 的最后一步是同步缓存）。
 TEST(SkinningRuntimeReachability, ComponentCacheMatchesSkeletonAfterUpdate)
 {

@@ -870,6 +870,11 @@ private:
     // before every presented frame until cleared (ops 111/112).
     std::unordered_map<uint64_t, std::array<float, 9>> m_TransformOverrides;
     void ApplyTransformOverrides(Engine::Scene* scene);
+    // v1.56: edit-mode animation scrub lock (ops 114/115).
+    bool m_AnimationScrubEnabled = false;
+    float m_AnimationScrubTime = 0.0f;
+    void ApplyAnimationScrub(Engine::Scene* scene);
+    float MaxEditSceneAnimationDuration(Engine::Scene* scene);
     std::unique_ptr<Engine::TextureGpuCache> m_TextureGpuCache;
 
     mutable std::mutex m_Mutex;

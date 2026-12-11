@@ -806,6 +806,56 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         }
     }
 
+    // -- v1.56 animation scrub ---------------------------------------------
+    {
+        AnimationScrubStateV1 scrubBefore{};
+        ASSERT_GT(EngineHost_Fetch(host,
+                                   ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&scrubBefore),
+                                   static_cast<int32_t>(sizeof(scrubBefore)),
+                                   &result),
+                  0);
+        EXPECT_EQ(scrubBefore.enabled, 0u);
+        EXPECT_FLOAT_EQ(scrubBefore.time_seconds, 0.0f);
+
+        // Fetch-only op must not dispatch; flag and time validate.
+        EXPECT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE, 0, 0,
+                      nullptr, nullptr, nullptr, nullptr, &result),
+                  -1);
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
+                                      2, 0, nullptr, nullptr, nullptr,
+                                      nullptr, &result),
+                  -1);
+        const float negativeTime[1] = {-1.0f};
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
+                                      1, 0, nullptr, nullptr, nullptr,
+                                      negativeTime, &result),
+                  -1);
+        const float scrubTime[1] = {0.75f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
+                                      1, 0, nullptr, nullptr, nullptr,
+                                      scrubTime, &result),
+                  0);
+        AnimationScrubStateV1 scrubOn{};
+        ASSERT_GT(EngineHost_Fetch(host,
+                                   ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&scrubOn),
+                                   static_cast<int32_t>(sizeof(scrubOn)),
+                                   &result),
+                  0);
+        EXPECT_EQ(scrubOn.enabled, 1u);
+        EXPECT_FLOAT_EQ(scrubOn.time_seconds, 0.75f);
+
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
+                                      0, 0, nullptr, nullptr, nullptr,
+                                      scrubTime, &result),
+                  0);
+    }
+
     // -- v1.52 editor script host ------------------------------------------
     {
         const fs::path scriptDir = root / "assets" / "scripts";

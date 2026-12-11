@@ -2132,6 +2132,34 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Animation_scrub_toggle_is_gated_and_adopts_native_state()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsAnimationScrub);
+        legacy.Scene.AnimationScrubEnabled = true;
+        Assert.AreEqual(0, legacy.Source.ScrubSetCalls,
+            "a pre-v1.56 host must never receive op 114");
+
+        using var modern = new Fixture(animScrub: true);
+        Assert.IsTrue(modern.Scene.SupportsAnimationScrub);
+
+        modern.Source.ScrubStateEnabled = true;
+        modern.Source.ScrubStateTime = 1.25f;
+        modern.Scene.RefreshAnimationScrubState();
+        Assert.IsTrue(modern.Scene.AnimationScrubEnabled);
+        Assert.AreEqual(1.25f, modern.Scene.AnimationScrubTime, 1e-4f);
+        Assert.AreEqual(2.5f, modern.Scene.AnimationScrubDuration, 1e-4f);
+        Assert.AreEqual(2.5f, modern.Scene.AnimationScrubSliderMaximum, 1e-4f);
+
+        modern.Scene.AnimationScrubTime = 0.5f;
+        Assert.AreEqual(1, modern.Source.ScrubSetCalls);
+        Assert.AreEqual(0.5f, modern.Source.LastScrubTime, 1e-4f);
+
+        modern.Scene.AnimationScrubEnabled = false;
+        Assert.IsFalse(modern.Source.LastScrubEnabled);
+    }
+
+    [TestMethod]
     public void Vertex_inspect_toggle_gates_and_reports_unavailable_honestly()
     {
         using var fixture = new Fixture();
@@ -2811,7 +2839,8 @@ public sealed class SceneViewportWiringTests
             bool lightProbes = false,
             bool navMesh = false,
             bool editorScripts = false,
-            bool shadow = false)
+            bool shadow = false,
+            bool animScrub = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2835,6 +2864,7 @@ public sealed class SceneViewportWiringTests
                 SupportsNavMesh = navMesh,
                 SupportsEditorScripts = editorScripts,
                 SupportsShadow = shadow,
+                SupportsAnimationScrub = animScrub,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3162,6 +3192,33 @@ public sealed class SceneViewportWiringTests
             ShadowSetCalls++;
             LastShadowEnabled = enabled;
             ShadowStateEnabled = enabled;
+            return true;
+        }
+
+        public bool ScrubStateEnabled { get; set; }
+        public float ScrubStateTime { get; set; }
+        public float ScrubStateDuration { get; set; } = 2.5f;
+
+        public int ScrubSetCalls { get; private set; }
+        public bool LastScrubEnabled { get; private set; }
+        public float LastScrubTime { get; private set; }
+
+        public bool SetAnimationScrub(bool enabled, float timeSeconds)
+        {
+            ScrubSetCalls++;
+            LastScrubEnabled = enabled;
+            LastScrubTime = timeSeconds;
+            ScrubStateEnabled = enabled;
+            ScrubStateTime = timeSeconds;
+            return true;
+        }
+
+        public bool TryGetAnimationScrubState(out bool enabled,
+            out float timeSeconds, out float durationSeconds)
+        {
+            enabled = ScrubStateEnabled;
+            timeSeconds = ScrubStateTime;
+            durationSeconds = ScrubStateDuration;
             return true;
         }
 

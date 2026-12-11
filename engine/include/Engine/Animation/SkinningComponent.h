@@ -92,6 +92,9 @@ namespace Engine {
         /** 立即求值当前动画姿势并更新蒙皮矩阵 */
         void EvaluatePose();
 
+        /** 编辑态擦洗：跳转到指定本地时间并立即求值姿势（不推进播放）。 */
+        void ScrubTo(float32 time);
+
         // ── 蒙皮矩阵（核心输出） ──
 
         /**

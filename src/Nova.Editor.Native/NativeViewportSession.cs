@@ -166,6 +166,8 @@ public sealed class NativeViewportSession : IDisposable
                                   HasOp(109) && HasOp(110);
     public bool SupportsTransformOverrides => AbiVersion >= ((1 << 16) | 54) &&
                                               HasOp(111) && HasOp(112);
+    public bool SupportsAnimationScrub => AbiVersion >= ((1 << 16) | 56) &&
+                                          HasOp(114) && HasOp(115);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -1836,6 +1838,51 @@ public sealed class NativeViewportSession : IDisposable
             return false;
         built = header.Built != 0;
         walkableCells = header.WalkableCells;
+        return true;
+    }
+
+    /// <summary>
+    /// v1.56 op-114: locks/unlocks edit-mode animation scrubbing at a
+    /// local timeline time (seconds, finite, &gt;= 0). While locked the host
+    /// re-seeks every edit-scene skinning pose each presented frame.
+    /// </summary>
+    public bool SetAnimationScrub(bool enabled, float timeSeconds)
+    {
+        if (!IsOpen || _disposed || !SupportsAnimationScrub ||
+            !float.IsFinite(timeSeconds) || timeSeconds < 0f)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetAnimationScrub, enabled ? 1 : 0, 0,
+            null, null, null, new[] { timeSeconds }, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>v1.56 op-115: scrub summary (toggle, time, longest clip).</summary>
+    public bool TryGetAnimationScrubState(out bool enabled,
+        out float timeSeconds, out float durationSeconds)
+    {
+        enabled = false;
+        timeSeconds = 0f;
+        durationSeconds = 0f;
+        if (!IsOpen || _disposed || !SupportsAnimationScrub)
+            return false;
+
+        var buffer = new byte[24];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetAnimationScrubState, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.AnimationScrubStateV1Header>(buffer);
+        if (header.StructSize != 24 || header.Version != 1)
+            return false;
+        enabled = header.Enabled != 0;
+        timeSeconds = header.TimeSeconds;
+        durationSeconds = header.DurationSeconds;
         return true;
     }
 
