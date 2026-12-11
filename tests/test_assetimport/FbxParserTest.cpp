@@ -388,6 +388,89 @@ TEST(FbxParserTest, BinaryMaterialsConnectToGeometry) {
     EXPECT_EQ(r.mesh.primitives[0].materialIndex, 0u);
 }
 
+TEST(FbxParserTest, BinaryModelTransformsBakeIntoVertices) {
+    auto lcl = [](const char* name, double x, double y, double z) {
+        return NodeSpec{"P",
+                        {StringProp(name), StringProp(name), StringProp("A"),
+                         DoubleScalarProp(x), DoubleScalarProp(y),
+                         DoubleScalarProp(z)},
+                        {}};
+    };
+    NodeSpec model999{"Model",
+                      {Int64Prop(999),
+                       StringProp(std::string("Model") + '\0' + '\x01' + "Mesh")},
+                      {NodeSpec{"Properties70", {},
+                                {lcl("Lcl Translation", 10, 0, 0),
+                                 lcl("Lcl Rotation", 0, 0, 90)}}}};
+    NodeSpec model888{"Model",
+                      {Int64Prop(888),
+                       StringProp(std::string("Root") + '\0' + '\x01' + "Model")},
+                      {NodeSpec{"Properties70", {},
+                                {lcl("Lcl Translation", 1, 0, 0)}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                    {StringProp("OO"), Int64Prop(12345),
+                                     Int64Prop(999)},
+                                    {}},
+                          NodeSpec{"C",
+                                   {StringProp("OO"), Int64Prop(999),
+                                    Int64Prop(888)},
+                                   {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(
+                       DoubleArrayProp({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}),
+                       {0, 1, 2, -4}),
+                   model999, model888}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    // No source normals: flat facets keep fan-shared corners split (6 verts).
+    ASSERT_EQ(r.mesh.vertices.size(), 6u);
+    // (0,0,0) -> Rz90 -> +(10,0,0) -> parent +(1,0,0) = (11,0,0);
+    // (1,0,0) -> (0,1,0) -> (10,1,0) -> (11,1,0).
+    EXPECT_NEAR(r.mesh.vertices[0].position[0], 11.0f, 1e-3f);
+    EXPECT_NEAR(r.mesh.vertices[0].position[1], 0.0f, 1e-3f);
+    EXPECT_NEAR(r.mesh.vertices[1].position[0], 11.0f, 1e-3f);
+    EXPECT_NEAR(r.mesh.vertices[1].position[1], 1.0f, 1e-3f);
+    // Primitive records the baked world matrix (translation x = 11).
+    EXPECT_NEAR(r.mesh.primitives[0].sourceTransform[12], 11.0f, 1e-3f);
+}
+
+TEST(FbxParserTest, AsciiModelTranslationBakesIntoVertices) {
+    const std::string text =
+        "; FBX 7.4.0 project file\n"
+        "Objects:  {\n"
+        "    Geometry: 123, \"Mesh\", \"Mesh\" {\n"
+        "        Vertices: *12 {\n"
+        "            a: 0,0,0,1,0,0,1,1,0,0,1,0\n"
+        "        }\n"
+        "        PolygonVertexIndex: *4 {\n"
+        "            a: 0,1,2,-4\n"
+        "        }\n"
+        "    }\n"
+        "    Model: 999, \"Mesh\", \"Mesh\" {\n"
+        "        Properties70:  {\n"
+        "            P: \"Lcl Translation\", \"Lcl Translation\", \"A\", 5,0,0\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "Connections:  {\n"
+        "    C: \"OO\",123,999\n"
+        "}\n";
+    const ImportResult r =
+        Parse(std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.vertices.size(), 6u);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].position[0], 5.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[1].position[0], 6.0f);
+}
+
 TEST(FbxParserTest, TruncatedBinaryFailsClosed) {
     auto bytes = BuildFbx(false, 7400,
                           {NodeSpec{"Objects", {},
