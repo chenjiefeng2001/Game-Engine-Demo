@@ -12,6 +12,7 @@
 #include "Engine/Core/SubsystemConfig.h"
 #include "Engine/Core/JobSystem.h"
 #include "Engine/Core/MenuManager.h"
+#include "Engine/Core/NavMesh.h"
 #include "Engine/Core/PauseController.h"
 #include "Engine/Core/Scene/SceneManager.h"
 #include "Engine/PerformanceWindow.h"
@@ -695,21 +696,8 @@ private:
     uint32_t depthTex = 0;
   };
   std::unordered_map<uint64_t, LightProbeBake> m_LightProbeBakes;
-  // v1.51 flat-ground navmesh grid (cellSize world units, XZ plane at y=0).
-  struct NavMeshData {
-    bool built = false;
-    float cellSize = 0.5f;
-    float agentHeight = 1.8f;
-    float originX = 0.0f;
-    float originZ = 0.0f;
-    int32_t cellsX = 0;
-    int32_t cellsZ = 0;
-    uint32_t walkableCells = 0;
-    std::vector<uint8_t> walkable;
-    std::vector<float> groundY;
-    std::vector<Vec3> lastPath;
-  };
-  NavMeshData m_NavMesh;
+  // v1.51 navmesh grid; multi-layer heights since NavMeshGrid extraction.
+  NavMeshGrid m_NavMesh;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,
