@@ -19,7 +19,7 @@ namespace Engine {
         ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".tif", ".tiff",
         ".wav", ".mp3", ".ogg", ".flac",
         ".glsl", ".vert", ".frag", ".comp",
-        ".obj", ".fbx", ".gltf", ".glb",
+        ".obj", ".fbx", ".gltf", ".glb", ".ply",
         ".ttf", ".otf",
         ".scene", ".json",
     };

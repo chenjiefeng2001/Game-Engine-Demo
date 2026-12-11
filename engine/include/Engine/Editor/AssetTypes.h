@@ -110,7 +110,7 @@ namespace Engine {
         if (lower == ".ttf" || lower == ".otf") return AssetType::Font;
         if (lower == ".scene" || lower == ".unity") return AssetType::Scene;
         if (lower == ".obj" || lower == ".fbx" || lower == ".gltf" ||
-            lower == ".glb") return AssetType::Model;
+            lower == ".glb" || lower == ".ply") return AssetType::Model;
         if (lower == ".mat") return AssetType::Material;
         if (lower == ".prefab") return AssetType::Prefab;
         if (lower == ".cs" || lower == ".cpp" || lower == ".h" ||
