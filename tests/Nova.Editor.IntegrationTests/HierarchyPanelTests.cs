@@ -93,6 +93,62 @@ public sealed class HierarchyPanelTests
     }
 
     [TestMethod]
+    public void SetActive_moves_only_the_primary_inside_a_multi_selection()
+    {
+        using var fixture = new Fixture();
+        var panel = fixture.ViewModel.Hierarchy;
+        var selection = fixture.ViewModel.Workspace.Selection;
+
+        panel.SetSelectionFromView(
+            new[] { "entity.player", "entity.enemy" }, "entity.player");
+        Assert.AreEqual("entity.player", panel.PrimarySelection);
+        Assert.IsTrue(panel.Rows.Single(row => row.Id == "entity.player").IsActive);
+
+        panel.SetActive("entity.enemy");
+
+        Assert.AreEqual("entity.enemy", panel.PrimarySelection);
+        Assert.AreEqual("entity.enemy", selection.SelectedId!.Value.Value);
+        // Membership is preserved; only the active row changed.
+        CollectionAssert.AreEquivalent(
+            new[] { "entity.player", "entity.enemy" },
+            selection.SelectedIds.Select(id => id.Value).ToArray());
+        Assert.IsTrue(panel.Rows.Single(row => row.Id == "entity.enemy").IsActive);
+        Assert.IsFalse(panel.Rows.Single(row => row.Id == "entity.player").IsActive);
+        Assert.IsTrue(panel.Rows.Single(row => row.Id == "entity.player").IsSelected);
+        Assert.AreEqual(
+            1, panel.Rows.Count(row => row.IsActive),
+            "a multi-selection has exactly one active row");
+
+        // Re-activating the current active object changes nothing.
+        panel.SetActive("entity.enemy");
+        Assert.AreEqual("entity.enemy", panel.PrimarySelection);
+        Assert.AreEqual(2, selection.SelectedIds.Count);
+    }
+
+    [TestMethod]
+    public void SetActive_on_an_unselected_row_selects_only_it()
+    {
+        using var fixture = new Fixture();
+        var panel = fixture.ViewModel.Hierarchy;
+        var selection = fixture.ViewModel.Workspace.Selection;
+
+        panel.SetSelectionFromView(
+            new[] { "entity.player", "entity.enemy" }, "entity.player");
+        panel.SetActive("entity.arena");
+
+        Assert.AreEqual("entity.arena", panel.PrimarySelection);
+        Assert.AreEqual("entity.arena", selection.SelectedId!.Value.Value);
+        Assert.AreEqual(1, selection.SelectedIds.Count);
+        Assert.IsTrue(panel.Rows.Single(row => row.Id == "entity.arena").IsActive);
+        Assert.AreEqual(1, panel.Rows.Count(row => row.IsActive));
+
+        // Blank ids never invent a selection.
+        panel.SetActive(" ");
+        Assert.AreEqual("entity.arena", panel.PrimarySelection);
+        Assert.AreEqual(1, selection.SelectedIds.Count);
+    }
+
+    [TestMethod]
     public void Incremental_upsert_does_not_rebuild_the_visible_rows()
     {
         using var fixture = new Fixture();

@@ -234,6 +234,33 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
         PushSelectionToWorkspace();
     }
 
+    /// <summary>
+    /// Makes an entity the active (primary) object — the node the Active pivot,
+    /// Cursor to Active and Align/Distribute-to-Active operations read. Mirrors
+    /// Blender's right-click semantics: an already-selected member keeps the
+    /// rest of the selection and only the primary moves; an unselected entity
+    /// becomes the sole selection. Re-activating the current active object is
+    /// a no-op. Selection is editor state only; nothing enters undo.
+    /// </summary>
+    public void SetActive(string entityId)
+    {
+        if (string.IsNullOrWhiteSpace(entityId))
+            return;
+
+        if (!_selection.Contains(entityId))
+        {
+            SelectOnly(entityId);
+            return;
+        }
+
+        if (string.Equals(_primary, entityId, StringComparison.Ordinal))
+            return;
+
+        _primary = entityId;
+        RaiseSelection();
+        PushSelectionToWorkspace();
+    }
+
     public void SelectAll()
     {
         _selection.Clear();
@@ -728,6 +755,8 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
         row.IsVisible = ReadVisibility(entry.EntityId);
         row.IsLocked = ReadLock(entry.EntityId);
         row.IsSelected = _selection.Contains(entry.EntityId);
+        row.IsActive =
+            string.Equals(_primary, entry.EntityId, StringComparison.Ordinal);
         row.IsOdd = index % 2 == 1;
         row.RebuildGuides();
     }
@@ -747,13 +776,21 @@ public sealed class HierarchyPanelViewModel : ObservableObject, IDisposable
                 : _selection.OrderBy(id => id, StringComparer.Ordinal).First();
 
         foreach (var row in Rows)
+        {
             row.IsSelected = _selection.Contains(row.Id);
+            row.IsActive =
+                string.Equals(_primary, row.Id, StringComparison.Ordinal);
+        }
     }
 
     private void RaiseSelection()
     {
         foreach (var row in Rows)
+        {
             row.IsSelected = _selection.Contains(row.Id);
+            row.IsActive =
+                string.Equals(_primary, row.Id, StringComparison.Ordinal);
+        }
 
         Raise(nameof(SelectedCount)); Raise(nameof(FooterText));
         Raise(nameof(CanCreatePrefab));

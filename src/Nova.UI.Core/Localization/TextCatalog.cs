@@ -182,6 +182,7 @@ public static class TextCatalogFactory
         yield return New("hierarchy.lock.disable", "Unlock drag");
         yield return New("hierarchy.rename.hint", "Rename node");
         yield return New("hierarchy.add.tooltip", "Add entity under the selection");
+        yield return New("hierarchy.context.set-active", "Set as Active Object");
         yield return New("panel.console.help", "Editor console output: log, warning and error messages");
         yield return New("panel.scene.title", "Scene");
         yield return New("panel.inspector.title", "Inspector");
