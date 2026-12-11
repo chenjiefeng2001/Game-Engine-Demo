@@ -872,9 +872,85 @@ void CollectFbxMaterials(const FbxNode& objects,
     }
 }
 
+std::string FbxStripAtNul(const std::string& value) {
+    const size_t nul = value.find('\0');
+    return nul == std::string::npos ? value : value.substr(0, nul);
+}
+
+std::string FbxNormalizeSlashes(std::string path) {
+    for (char& c : path)
+        if (c == '\\') c = '/';
+    return path;
+}
+
+// Resolves FBX Texture/Video nodes to external file paths (RelativeFilename
+// preferred over FileName). A texture's own filename child wins; otherwise
+// the Video node connected OO into it supplies the path. Embedded media (a
+// Content child) is reported through `embeddedUnsupported` and unresolved.
+void CollectFbxTexturePaths(const FbxNode& objects,
+                            const std::vector<FbxNode>& roots,
+                            std::unordered_map<int64_t, std::string>* byTextureId,
+                            bool* embeddedUnsupported) {
+    // Video id -> texture id via OO connections (video contained by texture).
+    std::unordered_map<int64_t, int64_t> textureByVideo;
+    for (const auto& root : roots) {
+        if (root.name != "Connections") continue;
+        for (const auto& c : root.children) {
+            if (c.name != "C" || c.props.size() < 3) continue;
+            std::string kind;
+            int64_t childId = 0;
+            int64_t parentId = 0;
+            if (PropStringValue(c.props[0], &kind) && kind == "OO" &&
+                PropInt64Value(c.props[1], &childId) &&
+                PropInt64Value(c.props[2], &parentId))
+                textureByVideo[childId] = parentId;
+        }
+    }
+    auto fileNameOf = [](const FbxNode& node) {
+        // RelativeFilename (project-relative) first: FileName is often an
+        // absolute path on the exporter machine that cannot resolve here.
+        for (const char* childName : {"RelativeFilename", "FileName"}) {
+            const FbxNode* fileNode = FindChild(node, childName);
+            if (!fileNode || fileNode->props.empty()) continue;
+            std::string value;
+            if (PropStringValue(fileNode->props.front(), &value)) {
+                value = FbxStripAtNul(value);
+                if (!value.empty()) return value;
+            }
+        }
+        return std::string();
+    };
+    for (const auto& child : objects.children) {
+        if (child.name != "Texture" && child.name != "Video") continue;
+        int64_t id = 0;
+        bool haveId = false;
+        for (const auto& prop : child.props) {
+            if (PropInt64Value(prop, &id)) {
+                haveId = true;
+                break;
+            }
+        }
+        if (!haveId) continue;
+        if (FindChild(child, "Content")) {
+            *embeddedUnsupported = true;
+            continue;
+        }
+        std::string path = fileNameOf(child);
+        if (path.empty()) continue;
+        const int64_t textureId =
+            child.name == "Video"
+                ? textureByVideo.count(id) ? textureByVideo[id] : id
+                : id;
+        const std::string normalized = FbxNormalizeSlashes(path);
+        if (!byTextureId->count(textureId))
+            (*byTextureId)[textureId] = normalized;
+    }
+}
+
 void AssignFbxMaterials(const std::vector<FbxNode>& roots,
                         const std::vector<int64_t>& geomIds, MeshImportIR* ir,
-                        const std::vector<FbxMaterialInfo>& infos) {
+                        const std::vector<FbxMaterialInfo>& infos,
+                        ImportResult* result) {
     if (infos.empty()) return;
     std::unordered_map<int64_t, uint32_t> indexById;
     for (uint32_t i = 0; i < infos.size(); ++i)
@@ -922,6 +998,73 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
         const auto found = indexById.find(matId);
         if (found != indexById.end())
             ir->primitives[i].materialIndex = found->second;
+    }
+
+    // Texture slots via OP connections (texture id -> material id, the
+    // connecting property name selects the slot). External file references
+    // only; embedded media warns and stays untextured.
+    const FbxNode* objectsNode = nullptr;
+    const FbxNode* connectionsNode = nullptr;
+    for (const auto& root : roots) {
+        if (root.name == "Objects") objectsNode = &root;
+        if (root.name == "Connections") connectionsNode = &root;
+    }
+    if (!objectsNode || !connectionsNode) return;
+    std::unordered_map<int64_t, std::string> texturePaths;
+    bool embeddedUnsupported = false;
+    CollectFbxTexturePaths(*objectsNode, roots, &texturePaths,
+                           &embeddedUnsupported);
+    if (embeddedUnsupported) {
+        result->diagnostics.push_back(
+            {ImportSeverity::Warning, kCodeFbxUnsupported, "Objects",
+             "embedded FBX media is not imported; textures stay untextured"});
+    }
+    for (const auto& c : connectionsNode->children) {
+        if (c.name != "C" || c.props.size() < 4) continue;
+        std::string kind;
+        std::string slotName;
+        int64_t textureId = 0;
+        int64_t materialId = 0;
+        if (!PropStringValue(c.props[0], &kind) || kind != "OP" ||
+            !PropInt64Value(c.props[1], &textureId) ||
+            !PropInt64Value(c.props[2], &materialId) ||
+            !PropStringValue(c.props[3], &slotName))
+            continue;
+        const auto pathIt = texturePaths.find(textureId);
+        if (pathIt == texturePaths.end()) continue;
+        const auto matIt = indexById.find(materialId);
+        if (matIt == indexById.end()) continue;
+        MaterialIR& material = ir->materials[matIt->second];
+        TextureReferenceIR* slot = nullptr;
+        if (slotName == "DiffuseColor") {
+            slot = &material.baseColor;
+        } else if (slotName == "NormalMap" ||
+                   (slotName == "Bump" && !material.normal.present)) {
+            slot = &material.normal;
+        } else if (slotName == "EmissiveColor") {
+            slot = &material.emissive;
+        }
+        if (!slot || slot->present) continue;
+        const std::string& path = pathIt->second;
+        uint32_t imageIndex = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < ir->images.size(); ++i) {
+            if (ir->images[i].uri == path) {
+                imageIndex = i;
+                break;
+            }
+        }
+        if (imageIndex == 0xFFFFFFFFu) {
+            imageIndex = static_cast<uint32_t>(ir->images.size());
+            TextureImageIR image;
+            image.uri = path;
+            image.sourceImageIndex = imageIndex;
+            ir->images.push_back(std::move(image));
+            ir->imageBytes.push_back({});
+        }
+        slot->present = true;
+        slot->imageIndex = imageIndex;
+        // resolvedAssetPath stays empty in raw parser output; the model
+        // import commit flow fills it with the committed texture path.
     }
 }
 
@@ -1500,7 +1643,7 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             return result;
         geomIds.push_back(geomId);
     }
-    AssignFbxMaterials(roots, geomIds, &result.mesh, materialInfos);
+    AssignFbxMaterials(roots, geomIds, &result.mesh, materialInfos, &result);
     if (result.mesh.vertices.empty() || result.mesh.indices.empty()) {
         FailWith(&result, kCodeFbxStructure, "fbx", "no triangles produced");
         return result;
