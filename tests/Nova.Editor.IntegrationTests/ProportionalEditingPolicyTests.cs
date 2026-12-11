@@ -177,10 +177,161 @@ public sealed class ProportionalEditingPolicyTests
             SceneViewportFalloff.Constant);
     }
 
+    [TestMethod]
+    public void Weighted_rotation_and_scale_blend_toward_identity()
+    {
+        Assert.AreEqual(45f,
+            ProportionalEditingPolicy.WeightedDegrees(90f, 0.5f), 1e-5f);
+        Assert.AreEqual(90f,
+            ProportionalEditingPolicy.WeightedDegrees(90f, 1f), 1e-5f);
+        Assert.AreEqual(0f,
+            ProportionalEditingPolicy.WeightedDegrees(90f, 0f), 1e-5f);
+        Assert.AreEqual(0f,
+            ProportionalEditingPolicy.WeightedDegrees(90f, float.NaN), 1e-5f,
+            "a non-finite weight must not poison a preview snapshot");
+        Assert.AreEqual(90f,
+            ProportionalEditingPolicy.WeightedDegrees(90f, 2f), 1e-5f,
+            "weights above one are clamped");
+
+        Assert.AreEqual(1.5f,
+            ProportionalEditingPolicy.WeightedScaleFactor(2f, 0.5f), 1e-5f);
+        Assert.AreEqual(0.75f,
+            ProportionalEditingPolicy.WeightedScaleFactor(0.5f, 0.5f), 1e-5f);
+        Assert.AreEqual(1f,
+            ProportionalEditingPolicy.WeightedScaleFactor(2f, 0f), 1e-5f,
+            "a zero-weight neighbor keeps the identity factor");
+        Assert.AreEqual(2f,
+            ProportionalEditingPolicy.WeightedScaleFactor(2f, 1f), 1e-5f);
+        Assert.AreEqual(1f,
+            ProportionalEditingPolicy.WeightedScaleFactor(float.NaN, 0.5f), 1e-5f);
+
+        Assert.IsTrue(ProportionalEditingPolicy.AppliesTo(SceneViewportTool.Move));
+        Assert.IsTrue(ProportionalEditingPolicy.AppliesTo(SceneViewportTool.Rotate));
+        Assert.IsTrue(ProportionalEditingPolicy.AppliesTo(SceneViewportTool.Scale));
+        Assert.IsFalse(ProportionalEditingPolicy.AppliesTo(SceneViewportTool.Select));
+    }
+
+    [TestMethod]
+    public void Half_weight_neighbor_rotates_half_the_angle_around_the_pivot()
+    {
+        var root = new SceneNode(new UiId("root"), "Root", "Scene");
+        var document = new SceneDocument(root);
+        var selected = FullNode("entity.selected", 0d, 0d, 0d);
+        var neighbor = FullNode("entity.neighbor", 1d, 0d, 0d);
+        document.AddNode(root, selected);
+        document.AddNode(root, neighbor);
+
+        var targets = ProportionalEditingPolicy.CollectNeighbors(
+            root, [selected], Vector3.Zero, 2f,
+            SceneViewportFalloff.Smooth);
+        Assert.AreEqual(1, targets.Count);
+        Assert.AreEqual(0.5f, targets[0].Weight, 1e-5f);
+
+        TransformGizmoMath.WritePreview(neighbor,
+            TransformGizmoMath.RotateAroundPivot(neighbor, Vector3.Zero,
+                Vector3.UnitZ,
+                ProportionalEditingPolicy.WeightedDegrees(
+                    90f, targets[0].Weight)));
+
+        var diagonal = Math.Sqrt(0.5d);
+        Assert.AreEqual(diagonal,
+            (double)neighbor.GetProperty("position.x")!, 1e-4d);
+        Assert.AreEqual(diagonal,
+            (double)neighbor.GetProperty("position.y")!, 1e-4d);
+        Assert.AreEqual(45d,
+            (double)neighbor.GetProperty("rotation.z")!, 1e-3d);
+    }
+
+    [TestMethod]
+    public void Half_weight_neighbor_scales_by_the_blended_factor_around_the_pivot()
+    {
+        var root = new SceneNode(new UiId("root"), "Root", "Scene");
+        var document = new SceneDocument(root);
+        var selected = FullNode("entity.selected", 0d, 0d, 0d);
+        var neighbor = FullNode("entity.neighbor", 1d, 0d, 0d);
+        document.AddNode(root, selected);
+        document.AddNode(root, neighbor);
+
+        var targets = ProportionalEditingPolicy.CollectNeighbors(
+            root, [selected], Vector3.Zero, 2f,
+            SceneViewportFalloff.Smooth);
+        Assert.AreEqual(1, targets.Count);
+
+        var factor = ProportionalEditingPolicy.WeightedScaleFactor(
+            2f, targets[0].Weight);
+        TransformGizmoMath.WritePreview(neighbor,
+            TransformGizmoMath.ScaleAroundPivot(neighbor, Vector3.Zero,
+                0, Vector3.UnitX, factor, uniform: true));
+
+        Assert.AreEqual(1.5d,
+            (double)neighbor.GetProperty("position.x")!, 1e-4d);
+        Assert.AreEqual(1.5d,
+            (double)neighbor.GetProperty("scale.x")!, 1e-4d);
+        Assert.AreEqual(1.5d,
+            (double)neighbor.GetProperty("scale.y")!, 1e-4d);
+    }
+
+    [TestMethod]
+    public void Wheel_adjustment_scales_the_radius_and_clamps()
+    {
+        Assert.AreEqual(1.1f,
+            ProportionalEditingPolicy.AdjustRadius(1f, 1f), 1e-5f);
+        Assert.AreEqual(1f / 1.1f,
+            ProportionalEditingPolicy.AdjustRadius(1f, -1f), 1e-5f);
+        Assert.AreEqual(2f,
+            ProportionalEditingPolicy.AdjustRadius(2f, 0f), 1e-5f);
+        Assert.AreEqual(2f,
+            ProportionalEditingPolicy.AdjustRadius(2f, float.NaN), 1e-5f,
+            "a non-finite notch leaves the radius alone");
+        Assert.AreEqual(ProportionalEditingPolicy.MaximumRadius,
+            ProportionalEditingPolicy.AdjustRadius(
+                ProportionalEditingPolicy.MaximumRadius, 3f), 1e-5f);
+        Assert.AreEqual(ProportionalEditingPolicy.MinimumRadius,
+            ProportionalEditingPolicy.AdjustRadius(
+                ProportionalEditingPolicy.MinimumRadius, -3f), 1e-5f);
+        Assert.AreEqual(ProportionalEditingPolicy.MaximumRadius,
+            ProportionalEditingPolicy.AdjustRadius(
+                float.PositiveInfinity, 0f), 1e-5f);
+    }
+
+    [TestMethod]
+    public void View_model_wheel_adjustment_moves_and_clamps_the_radius()
+    {
+        var workspace = EditorWorkspace.CreateSample(Path.Combine(
+            Path.GetTempPath(), $"nova-prop-wheel-{Guid.NewGuid():N}.json"));
+        using var scene = new SceneViewportViewModel(workspace);
+
+        scene.ProportionalRadius = 1f;
+        scene.AdjustProportionalRadius(1f);
+        Assert.AreEqual(1.1f, scene.ProportionalRadius, 1e-5f);
+        scene.AdjustProportionalRadius(-1f);
+        Assert.AreEqual(1f, scene.ProportionalRadius, 1e-4f);
+
+        scene.ProportionalRadius = ProportionalEditingPolicy.MaximumRadius;
+        scene.AdjustProportionalRadius(5f);
+        Assert.AreEqual(ProportionalEditingPolicy.MaximumRadius,
+            scene.ProportionalRadius, 1e-5f);
+    }
+
     private static SceneNode Node(string id, double x)
     {
         var node = new SceneNode(new UiId(id), id, "Entity");
         node.SetProperty("position.x", x);
+        return node;
+    }
+
+    private static SceneNode FullNode(string id, double x, double y, double z)
+    {
+        var node = new SceneNode(new UiId(id), id, "Entity");
+        node.SetProperty("position.x", x);
+        node.SetProperty("position.y", y);
+        node.SetProperty("position.z", z);
+        node.SetProperty("rotation.x", 0d);
+        node.SetProperty("rotation.y", 0d);
+        node.SetProperty("rotation.z", 0d);
+        node.SetProperty("scale.x", 1d);
+        node.SetProperty("scale.y", 1d);
+        node.SetProperty("scale.z", 1d);
         return node;
     }
 }

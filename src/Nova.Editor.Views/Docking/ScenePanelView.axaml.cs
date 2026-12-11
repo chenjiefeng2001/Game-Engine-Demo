@@ -140,6 +140,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private readonly List<(SceneNode Node, TransformSnapshot Start)> _gizmoTargets = [];
     private readonly Dictionary<SceneNode, float> _gizmoWeights =
         new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<SceneNode> _gizmoNeighbors =
+        new(ReferenceEqualityComparer.Instance);
     private readonly float[] _viewProjection = new float[16];
     private readonly float[] _dropPreviewProjection = new float[16];
     private readonly List<Avalonia.Controls.Shapes.Line> _completedMeasureLines = [];
@@ -1610,19 +1612,20 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _gizmoNumeric = string.Empty;
         _gizmoTargets.Clear();
         _gizmoWeights.Clear();
+        _gizmoNeighbors.Clear();
         foreach (var node in nodes)
         {
             _gizmoTargets.Add((node, TransformGizmoMath.ReadTransform(node)));
             _gizmoWeights[node] = 1f;
         }
 
-        // Proportional editing only drives translation: the falloff weights a
-        // whole world-space delta. Unrelated nodes inside the radius join the
-        // same drag and the same single undo entry, mirroring Blender's
-        // object-mode falloff. Related nodes are excluded by the policy so a
-        // parent/child pair is never transformed twice.
-        if (_viewModel.Tool == SceneViewportTool.Move &&
-            _viewModel.ProportionalEditing)
+        // Proportional editing weights the whole transform delta (translation,
+        // rotation angle, or scale factor) for unrelated nodes inside the
+        // radius, mirroring Blender's object-mode falloff. Neighbors join the
+        // same drag and the same single undo entry. Related nodes are excluded
+        // by the policy so a parent/child pair is never transformed twice.
+        if (_viewModel.ProportionalEditing &&
+            ProportionalEditingPolicy.AppliesTo(_viewModel.Tool))
         {
             var neighbors = ProportionalEditingPolicy.CollectNeighbors(
                 document.Root, nodes, pivot, _viewModel.ProportionalRadius,
@@ -1632,6 +1635,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 _gizmoTargets.Add((neighbor.Node,
                     TransformGizmoMath.ReadTransform(neighbor.Node)));
                 _gizmoWeights[neighbor.Node] = neighbor.Weight;
+                _gizmoNeighbors.Add(neighbor.Node);
             }
             ShowProportionalFalloffRing(pivot);
         }
@@ -1842,6 +1846,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             : payload;
     }
 
+    private float GizmoTargetWeight(SceneNode node)
+        => _gizmoWeights.TryGetValue(node, out var weight) ? weight : 1f;
+
     private void UpdateGizmoDrag(Point position, KeyModifiers modifiers)
     {
         if (!_gizmoDragging || _gizmoPrimary is not { } primary ||
@@ -1951,12 +1958,19 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             foreach (var (node, nodeStart) in _gizmoTargets)
             {
                 changed |= TransformGizmoMath.WritePreview(node, nodeStart);
-                var nodePivot = individual
+                // Falloff neighbors rotate around the shared drag pivot by a
+                // weighted angle; the Individual pivot only ever applies to
+                // the selection itself.
+                var isNeighbor = _gizmoNeighbors.Contains(node);
+                var weight = GizmoTargetWeight(node);
+                var nodePivot = !isNeighbor && individual
                     ? TransformGizmoMath.WorldTransform(node).Position
                     : _gizmoPivot;
                 changed |= TransformGizmoMath.WritePreview(node,
                     TransformGizmoMath.RotateAroundPivot(node, nodePivot,
-                        rotationAxis, degrees));
+                        rotationAxis,
+                        ProportionalEditingPolicy.WeightedDegrees(
+                            degrees, weight)));
             }
             var displayAxis = TransformDragPolicy.ResolveAxis(
                 axis, _gizmoConstraintAxis);
@@ -1988,7 +2002,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             foreach (var (node, nodeStart) in _gizmoTargets)
             {
                 changed |= TransformGizmoMath.WritePreview(node, nodeStart);
-                var nodePivot = individual
+                // Falloff neighbors scale around the shared drag pivot with a
+                // factor blended toward identity by their weight
+                // (1 + (factor - 1) * weight); a zero-weight neighbor keeps
+                // factor 1 even though it remains a drag target for the ring.
+                var isNeighbor = _gizmoNeighbors.Contains(node);
+                var weight = GizmoTargetWeight(node);
+                var effectiveFactor =
+                    ProportionalEditingPolicy.WeightedScaleFactor(factor, weight);
+                var nodePivot = !isNeighbor && individual
                     ? TransformGizmoMath.WorldTransform(node).Position
                     : _gizmoPivot;
                 if (planeLocked)
@@ -1997,13 +2019,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                         TransformGizmoMath.ScalePlaneAroundPivot(node,
                             nodePivot, _gizmoConstraintAxis,
                             axes.WorldAxis(planeFirstAxis),
-                            axes.WorldAxis(planeSecondAxis), factor));
+                            axes.WorldAxis(planeSecondAxis), effectiveFactor));
                 }
                 else
                 {
                     changed |= TransformGizmoMath.WritePreview(node,
                         TransformGizmoMath.ScaleAroundPivot(node, nodePivot,
-                            scaleAxis, axes.WorldAxis(scaleAxis), factor,
+                            scaleAxis, axes.WorldAxis(scaleAxis), effectiveFactor,
                             uniform));
                 }
             }
@@ -2204,9 +2226,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             foreach (var (node, nodeStart) in _gizmoTargets)
             {
                 changed |= TransformGizmoMath.WritePreview(node, nodeStart);
-                var weight = _gizmoWeights.TryGetValue(node, out var value)
-                    ? value
-                    : 1f;
+                var weight = GizmoTargetWeight(node);
                 changed |= TransformGizmoMath.WritePreview(node,
                     TransformGizmoMath.TranslateWorld(node, worldDelta * weight));
             }
@@ -2360,11 +2380,56 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _gizmoPrimary = null;
         _gizmoTargets.Clear();
         _gizmoWeights.Clear();
+        _gizmoNeighbors.Clear();
         _gizmoConstraintAxis = -1;
         _gizmoConstraintPlane = false;
         _gizmoNumeric = string.Empty;
         _gizmoModifiers = KeyModifiers.None;
         HideProportionalFalloffRing();
+    }
+
+    /// <summary>
+    /// Rebuilds the falloff neighbor set after a mid-drag radius change. The
+    /// preview is first rewound to the drag-start snapshots so membership and
+    /// weights are measured from authored poses, not from the half-dragged
+    /// preview; the current pointer pose is then re-applied through the normal
+    /// update path, keeping one undo entry for the whole gesture.
+    /// </summary>
+    private void RebuildProportionalNeighbors()
+    {
+        if (!_gizmoDragging || _viewModel is null ||
+            ViewModel is not { } shell ||
+            !ProportionalEditingPolicy.AppliesTo(_viewModel.Tool))
+        {
+            return;
+        }
+
+        var selected = new List<SceneNode>();
+        foreach (var (node, nodeStart) in _gizmoTargets)
+        {
+            TransformGizmoMath.WritePreview(node, nodeStart);
+            if (!_gizmoNeighbors.Contains(node))
+                selected.Add(node);
+        }
+
+        _gizmoTargets.RemoveAll(target => _gizmoNeighbors.Contains(target.Node));
+        _gizmoNeighbors.Clear();
+        foreach (var node in selected)
+            _gizmoWeights[node] = 1f;
+
+        var neighbors = ProportionalEditingPolicy.CollectNeighbors(
+            shell.Workspace.Document.Root, selected, _gizmoPivot,
+            _viewModel.ProportionalRadius, _viewModel.ProportionalFalloff);
+        foreach (var neighbor in neighbors)
+        {
+            _gizmoTargets.Add((neighbor.Node,
+                TransformGizmoMath.ReadTransform(neighbor.Node)));
+            _gizmoWeights[neighbor.Node] = neighbor.Weight;
+            _gizmoNeighbors.Add(neighbor.Node);
+        }
+
+        ShowProportionalFalloffRing(_gizmoPivot);
+        UpdateGizmoDrag(_gizmoLastPointer, _gizmoModifiers);
     }
 
     /// <summary>
@@ -3472,6 +3537,20 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnCanvasWheel(object? sender, PointerWheelEventArgs e)
     {
+        // During a proportional transform drag the wheel resizes the falloff
+        // radius (Blender convention) instead of zooming the camera; outside
+        // a drag it keeps its navigation meaning.
+        if (_gizmoDragging && _viewModel is not null &&
+            _viewModel.ProportionalEditing &&
+            ProportionalEditingPolicy.AppliesTo(_viewModel.Tool) &&
+            e.Delta.Y != 0d)
+        {
+            _viewModel.AdjustProportionalRadius((float)e.Delta.Y);
+            RebuildProportionalNeighbors();
+            e.Handled = true;
+            return;
+        }
+
         _viewModel?.ExitCameraView();
         _source?.CameraWheel((float)e.Delta.Y);
         e.Handled = true;
