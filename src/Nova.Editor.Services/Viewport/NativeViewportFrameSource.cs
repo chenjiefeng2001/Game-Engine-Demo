@@ -326,7 +326,7 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         => !_disposed && _session.SetEnvironmentSource(path);
 
     public bool TryRenderMaterialPreview(string materialPath, out int width,
-        out int height, out byte[] rgba)
+        out int height, out byte[] rgba, float yawDegrees = 0f)
     {
         if (_disposed)
         {
@@ -336,7 +336,7 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             return false;
         }
         return _session.TryRenderMaterialPreview(materialPath, out width,
-            out height, out rgba);
+            out height, out rgba, yawDegrees);
     }
 
     public bool BakeLightProbe(ulong sceneEntityId)
@@ -380,8 +380,12 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         return _session.TryGetNavMeshState(out built, out walkableCells);
     }
 
-    public bool ExecuteEditorScript(string absolutePath)
-        => !_disposed && _session.ExecuteEditorScript(absolutePath);
+    public bool ExecuteEditorScript(string absolutePath,
+        string? selectedName = null,
+        System.Numerics.Vector3? selectedPosition = null)
+        => !_disposed &&
+           _session.ExecuteEditorScript(absolutePath, selectedName,
+               selectedPosition);
 
     public bool TryGetEditorScriptResult(out string json)
     {

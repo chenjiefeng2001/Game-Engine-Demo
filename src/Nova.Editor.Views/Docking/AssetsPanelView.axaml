@@ -380,7 +380,10 @@
                    MaxHeight="180"
                    Margin="0,0,0,6"
                    IsVisible="{Binding HasMaterialPreview}"
-                   AutomationProperties.Name="{loc:Text assets.preview.material}" />
+                   AutomationProperties.Name="{loc:Text assets.preview.material}"
+                   PointerPressed="OnMaterialPreviewPressed"
+                   PointerMoved="OnMaterialPreviewMoved"
+                   PointerReleased="OnMaterialPreviewReleased" />
             <ScrollViewer HorizontalScrollBarVisibility="Disabled">
               <ItemsControl ItemsSource="{Binding Preview.Lines}">
                 <ItemsControl.ItemTemplate>

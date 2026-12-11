@@ -324,7 +324,8 @@ public:
   bool RenderMaterialPreview(
       class IRenderContext& context,
       const std::shared_ptr<const AssetImport::MeshMaterialBinding>& binding,
-      std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight);
+      float yawDegrees, std::vector<uint8_t>& outRgba, uint32_t& outWidth,
+      uint32_t& outHeight);
 
   /// v1.50: bakes one light probe by rendering the scene from its position
   /// into a six-face atlas (128px tiles) on the production renderer. The

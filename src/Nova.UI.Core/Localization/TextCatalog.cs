@@ -558,6 +558,10 @@ public static class TextCatalogFactory
         yield return New("viewport.navmesh.baked", "NavMesh baked ({0} walkable cells)");
         yield return New("viewport.navmesh.bake-failed", "NavMesh bake failed");
         yield return New("viewport.navmesh.not-baked", "NavMesh: not baked");
+        yield return New("viewport.navmesh.stale", "NavMesh: stale (rebake)");
+        yield return New("viewport.navmesh.path-found", "NavMesh path ({0} waypoints)");
+        yield return New("viewport.navmesh.path-failed", "No navmesh path found");
+        yield return New("viewport.context.find-path-cursor", "Find Path to 3D Cursor");
         yield return New("viewport.weights.bone", "Weight bone");
         yield return New("viewport.weights.all-bones", "All bones (max influence)");
         yield return New("viewport.weights.selected", "Weights: {0}");
@@ -571,6 +575,7 @@ public static class TextCatalogFactory
         yield return New("viewport.lighting.ibl.disabled", "IBL: Off");
         yield return New("viewport.ibl.source", "Environment HDR path");
         yield return New("viewport.ibl.apply", "Apply Environment");
+        yield return New("viewport.ibl.browse", "Browse...");
         yield return New("viewport.overlay.tint", "Overlay tint");
         yield return New("viewport.overlay.tint.neutral", "Neutral");
         yield return New("viewport.overlay.tint.warm", "Warm");

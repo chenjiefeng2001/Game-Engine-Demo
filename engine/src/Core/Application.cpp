@@ -1220,7 +1220,8 @@ bool Application::SetProductionIBLSourcePath(const std::string& path) {
 bool Application::RenderMaterialPreview(
     IRenderContext& context,
     const std::shared_ptr<const AssetImport::MeshMaterialBinding>& binding,
-    std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight) {
+    float yawDegrees, std::vector<uint8_t>& outRgba, uint32_t& outWidth,
+    uint32_t& outHeight) {
   outRgba.clear();
   outWidth = 0;
   outHeight = 0;
@@ -1304,15 +1305,17 @@ bool Application::RenderMaterialPreview(
   m_GL->ClearColor(0.15f, 0.15f, 0.20f, 1.0f);
   m_GL->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.2f),
-                                     glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+  const float yawRad = yawDegrees * 3.14159265f / 180.0f;
+  const glm::vec3 eye(std::sin(yawRad) * 3.2f, 0.0f, std::cos(yawRad) * 3.2f);
+  const glm::mat4 view = glm::lookAt(eye, glm::vec3(0.0f),
+                                     glm::vec3(0.0f, 1.0f, 0.0f));
   const glm::mat4 proj =
       glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 10.0f);
   Mat4 viewMat{};
   Mat4 projMat{};
   std::memcpy(viewMat.Data(), glm::value_ptr(view), sizeof(glm::mat4));
   std::memcpy(projMat.Data(), glm::value_ptr(proj), sizeof(glm::mat4));
-  renderer->SetCameraMatrices(viewMat, projMat, Vec3(0.0f, 0.0f, 3.2f));
+  renderer->SetCameraMatrices(viewMat, projMat, Vec3(eye.x, eye.y, eye.z));
   renderer->SetLightProbes({});
   context.SetViewMode(ViewMode::Normal);
   renderer->Render({m_MaterialPreviewObject.get()});

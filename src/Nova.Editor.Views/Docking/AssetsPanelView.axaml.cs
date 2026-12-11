@@ -34,6 +34,10 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
     private bool _syncingSelection;
     private FileSystemWatcher? _watcher;
     private Bitmap? _materialPreviewBitmap;
+    private bool _previewDragging;
+    private double _previewDragStartX;
+    private double _previewDragStartYaw;
+    private long _previewLastRenderTicks;
     private DispatcherTimer? _watchDebounce;
     private double _wideTreeWidth = 150d;
     private double _widePreviewWidth = 240d;
@@ -358,6 +362,47 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
         AssetsMaterialPreview.Source = _materialPreviewBitmap;
         if (previous is not null && !ReferenceEquals(previous, _materialPreviewBitmap))
             Dispatcher.UIThread.Post(() => previous.Dispose());
+    }
+
+    // Dragging the preview image orbits the sphere (0.5 degrees per pixel);
+    // re-renders are throttled to ~60 Hz so a fast drag cannot flood the
+    // native fetch queue.
+    private void OnMaterialPreviewPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Assets is null || !e.GetCurrentPoint(AssetsMaterialPreview)
+                .Properties.IsLeftButtonPressed)
+            return;
+        _previewDragging = true;
+        _previewDragStartX = e.GetPosition(AssetsMaterialPreview).X;
+        _previewDragStartYaw = Assets.MaterialPreviewYaw;
+        e.Pointer.Capture(AssetsMaterialPreview);
+        e.Handled = true;
+    }
+
+    private void OnMaterialPreviewMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_previewDragging || Assets is null)
+            return;
+        var now = Stopwatch.GetTimestamp();
+        if (now - _previewLastRenderTicks < Stopwatch.Frequency / 60)
+            return;
+        _previewLastRenderTicks = now;
+        var dx = e.GetPosition(AssetsMaterialPreview).X - _previewDragStartX;
+        Assets.MaterialPreviewYaw = _previewDragStartYaw + dx * 0.5d;
+        Assets.RefreshMaterialPreview();
+        e.Handled = true;
+    }
+
+    private void OnMaterialPreviewReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_previewDragging || Assets is null)
+            return;
+        _previewDragging = false;
+        e.Pointer.Capture(null);
+        var dx = e.GetPosition(AssetsMaterialPreview).X - _previewDragStartX;
+        Assets.MaterialPreviewYaw = _previewDragStartYaw + dx * 0.5d;
+        Assets.RefreshMaterialPreview();
+        e.Handled = true;
     }
 
     private void OnGridPointerPressed(object? sender, PointerPressedEventArgs e)

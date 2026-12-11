@@ -352,11 +352,24 @@ public sealed class AssetBrowserViewModel : ObservableObject
     public bool HasPreview => _preview is not null;
 
     /// <summary>
-    /// Shell-provided renderer for Material assets (native op 100). Null
-    /// keeps the preview text-only; a null result for one asset likewise
-    /// shows no image instead of a fabricated thumbnail.
+    /// Shell-provided renderer for Material assets (native op 100) taking
+    /// the preview yaw in degrees. Null keeps the preview text-only; a null
+    /// result for one asset likewise shows no image instead of a fabricated
+    /// thumbnail.
     /// </summary>
-    public Func<string, MaterialPreviewData?>? MaterialPreviewHandler { get; set; }
+    public Func<string, double, MaterialPreviewData?>? MaterialPreviewHandler
+    { get; set; }
+
+    /// <summary>Preview-sphere yaw in degrees, driven by dragging the image.</summary>
+    public double MaterialPreviewYaw { get; set; }
+
+    /// <summary>Re-renders the selected material at the current yaw.</summary>
+    public void RefreshMaterialPreview()
+    {
+        MaterialPreview = _selectedCard?.Record is { Kind: AssetKind.Material } record
+            ? MaterialPreviewHandler?.Invoke(record.RelativePath, MaterialPreviewYaw)
+            : null;
+    }
 
     /// <summary>Rendered preview sphere rows for the selected Material asset.</summary>
     public MaterialPreviewData? MaterialPreview
@@ -638,7 +651,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
         // through the shell handler (native op 100). Any other kind — or a
         // host without the op — keeps the text-only preview.
         MaterialPreview = effective?.Record is { Kind: AssetKind.Material } materialRecord
-            ? MaterialPreviewHandler?.Invoke(materialRecord.RelativePath)
+            ? MaterialPreviewHandler?.Invoke(materialRecord.RelativePath, MaterialPreviewYaw)
             : null;
 
         if (changed)

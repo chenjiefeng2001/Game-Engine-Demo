@@ -191,6 +191,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 InvalidateVisibility();
                 ApplyVisibilityFilter();
             }
+            MarkNavMeshStale();
         };
         _onDocumentTopologyChanged = (_, _) =>
         {
@@ -205,6 +206,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             Raise(nameof(ObjectsText));
             Raise(nameof(SelectedText));
             Raise(nameof(SceneCountsText));
+            MarkNavMeshStale();
         };
         _workspace.SceneProjectionChanged += _onSceneProjectionChanged;
         _workspace.Selection.Changed += _onSelectionChanged;
@@ -2218,9 +2220,25 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private string _navMeshStatusText =
         NovaStrings.Get("viewport.navmesh.not-baked");
     private uint _navMeshWalkableCells;
+    private bool _navMeshBaked;
+    private bool _navMeshStale;
 
-    /// <summary>Honest bake summary read back from the native host.</summary>
-    public string NavMeshStatusText => _navMeshStatusText;
+    /// <summary>
+    /// Honest bake summary read back from the native host. Once the document
+    /// changes after a bake the grid is stale until the next bake, and the
+    /// status line says so instead of presenting old counts as current.
+    /// </summary>
+    public string NavMeshStatusText => _navMeshStale
+        ? NovaStrings.Get("viewport.navmesh.stale")
+        : _navMeshStatusText;
+
+    private void MarkNavMeshStale()
+    {
+        if (!_navMeshBaked || _navMeshStale)
+            return;
+        _navMeshStale = true;
+        Raise(nameof(NavMeshStatusText));
+    }
 
     /// <summary>
     /// (Re)builds the flat navmesh from the scene's mesh bounds (op 103),
@@ -2248,12 +2266,37 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (source is null || !source.Capabilities.SupportsNavMesh ||
             !source.TryGetNavMeshState(out var built, out var walkable))
             return;
+        _navMeshBaked = built;
+        if (built)
+            _navMeshStale = false;
         _navMeshWalkableCells = built ? walkable : 0;
         var text = built
             ? NovaStrings.Format("viewport.navmesh.baked", walkable)
             : NovaStrings.Get("viewport.navmesh.not-baked");
         if (Set(ref _navMeshStatusText, text))
             Raise(nameof(NavMeshStatusText));
+    }
+
+    /// <summary>
+    /// Finds a navmesh path from the active object's origin to the 3D cursor
+    /// (ops 104/105). The stored path is drawn by overlay bit 14; the status
+    /// line reports the waypoint count or the honest failure.
+    /// </summary>
+    public bool FindPathToCursor()
+    {
+        var source = _workspace.ViewportFrameSource;
+        var active = ResolveActiveSceneNode();
+        if (source is null || !source.Capabilities.SupportsNavMesh ||
+            active is null ||
+            !source.TryFindNavMeshPath(
+                TransformGizmoMath.WorldTransform(active).Position,
+                CursorPosition, out var path))
+        {
+            SetDelta(NovaStrings.Get("viewport.navmesh.path-failed"));
+            return false;
+        }
+        SetDelta(NovaStrings.Format("viewport.navmesh.path-found", path.Length));
+        return true;
     }
 
     /// <summary>v1.52: op 107/108 execute sandboxed Lua editor scripts.</summary>
@@ -2271,14 +2314,53 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var source = _workspace.ViewportFrameSource;
         var record = _workspace.AssetCatalog?.FindByRelativePath(relativePath);
         if (source is null || !source.Capabilities.SupportsEditorScripts ||
-            record is null ||
-            !source.ExecuteEditorScript(record.FullPath) ||
-            !source.TryGetEditorScriptResult(out var json))
+            record is null)
+        {
+            SetDelta(NovaStrings.Get("viewport.script.failed"));
+            return false;
+        }
+
+        var active = ResolveActiveSceneNode();
+        var seedName = active?.Name;
+        Vector3? seedPosition = active is null
+            ? null
+            : TransformGizmoMath.WorldTransform(active).Position;
+        if (!source.ExecuteEditorScript(record.FullPath, seedName, seedPosition))
+        {
+            // Surface the script's own error text when the host recorded one.
+            if (source.TryGetEditorScriptResult(out var errorJson) &&
+                TryReadScriptError(errorJson, out var errorText))
+                SetDelta(errorText);
+            else
+                SetDelta(NovaStrings.Get("viewport.script.failed"));
+            return false;
+        }
+        if (!source.TryGetEditorScriptResult(out var json))
         {
             SetDelta(NovaStrings.Get("viewport.script.failed"));
             return false;
         }
         return ApplyEditorScriptResult(json);
+    }
+
+    private static bool TryReadScriptError(string json, out string error)
+    {
+        error = string.Empty;
+        try
+        {
+            using var parsed = JsonDocument.Parse(json);
+            if (parsed.RootElement.TryGetProperty("error", out var element) &&
+                element.ValueKind == JsonValueKind.String)
+            {
+                error = element.GetString() ?? string.Empty;
+                return error.Length > 0;
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through with no readable error.
+        }
+        return false;
     }
 
     /// <summary>
@@ -2454,15 +2536,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// stays in the view layer, which owns the render interface.
     /// </summary>
     public bool TryRenderMaterialPreview(string relativePath,
-        out MaterialPreviewData? preview)
+        out MaterialPreviewData? preview, double yawDegrees = 0d)
     {
         preview = null;
         var source = _workspace.ViewportFrameSource;
         if (source is null || !source.Capabilities.SupportsMaterialPreview ||
-            string.IsNullOrWhiteSpace(relativePath))
+            string.IsNullOrWhiteSpace(relativePath) ||
+            !double.IsFinite(yawDegrees))
             return false;
         if (!source.TryRenderMaterialPreview(
-                relativePath, out var width, out var height, out var rgba))
+                relativePath, out var width, out var height, out var rgba,
+                (float)yawDegrees))
             return false;
         preview = new MaterialPreviewData(width, height, rgba);
         return true;

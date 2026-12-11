@@ -1543,19 +1543,21 @@ public sealed class NativeViewportSession : IDisposable
     /// cannot bind — never a fabricated image.
     /// </summary>
     public bool TryRenderMaterialPreview(string materialPath, out int width,
-        out int height, out byte[] rgba)
+        out int height, out byte[] rgba, float yawDegrees = 0f)
     {
         width = 0;
         height = 0;
         rgba = Array.Empty<byte>();
         if (!IsOpen || _disposed || !SupportsMaterialPreview ||
-            string.IsNullOrWhiteSpace(materialPath))
+            string.IsNullOrWhiteSpace(materialPath) ||
+            !float.IsFinite(yawDegrees))
             return false;
 
         var buffer = new byte[EditorBridgeApi.MaterialPreviewPacketBytes];
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Fetch(
-            _host, EditorBridgeApi.OpGetMaterialPreview, 0,
+            _host, EditorBridgeApi.OpGetMaterialPreview,
+            (int)MathF.Round(yawDegrees * 10f),
             materialPath, null, null, buffer, buffer.Length, ref result);
         var headerBytes = EditorBridgeApi.FrameHeaderBytes;
         if (code < headerBytes || result.Status != EditorBridgeApi.StatusSuccess)
@@ -1711,15 +1713,26 @@ public sealed class NativeViewportSession : IDisposable
     /// The script only records operations; nothing is applied until the
     /// managed editor reads the result back and applies it as a transaction.
     /// </summary>
-    public bool ExecuteEditorScript(string absolutePath)
+    public bool ExecuteEditorScript(string absolutePath,
+        string? selectedName = null,
+        System.Numerics.Vector3? selectedPosition = null)
     {
         if (!IsOpen || _disposed || !SupportsEditorScripts ||
             string.IsNullOrWhiteSpace(absolutePath))
             return false;
+        var seed = !string.IsNullOrEmpty(selectedName) &&
+            selectedPosition is { } position &&
+            float.IsFinite(position.X) && float.IsFinite(position.Y) &&
+            float.IsFinite(position.Z);
         var result = default(EditorBridgeApi.RuntimeResult);
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpExecuteEditorScript, 0, 0,
-            absolutePath, null, null, null, ref result);
+            absolutePath,
+            seed ? selectedName : null, null,
+            seed
+                ? new[] { selectedPosition!.Value.X, selectedPosition.Value.Y, selectedPosition.Value.Z }
+                : null,
+            ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 

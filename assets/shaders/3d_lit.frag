@@ -167,6 +167,12 @@ void main(){
         vec3 probeIrradiance=SampleProbeAtlas(N);
         vec3 probeAmbient=probeIrradiance*base.rgb*ao*(1.0-metallic);
         ambient=mix(ambient,probeAmbient,clamp(u_ProbeWeight,0.0,1.0));
+        // Specular environment from the same LOD0 capture, faded out as
+        // roughness grows (no prefilter mip chain exists to blur it).
+        vec3 probeRefl=SampleProbeAtlas(reflect(-V,N));
+        float probeSpecF=clamp(u_ProbeWeight,0.0,1.0)
+            *(1.0-smoothstep(0.1,0.9,roughness));
+        ambient+=probeRefl*F0*probeSpecF*ao*2.0;
     }
     vec3 result=ambient;
     vec3 direct=vec3(0.0);

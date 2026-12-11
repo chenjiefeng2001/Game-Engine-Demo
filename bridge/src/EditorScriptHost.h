@@ -36,11 +36,15 @@ public:
     EditorScriptHost& operator=(const EditorScriptHost&) = delete;
 
     // Executes the script at `absolutePath` in a fresh sandboxed Lua state
-    // with an instruction budget. On success `ops` holds the recorded
-    // editor operations in call order; on failure `error` describes why and
-    // no ops are reported.
+    // with an instruction budget. When `seedName` is non-empty the primary
+    // selection is exposed read-only as editor_selected_name/x/y/z globals
+    // so scripts can branch on it (they still cannot query back otherwise).
+    // On success `ops` holds the recorded editor operations in call order;
+    // on failure `error` describes why and no ops are reported.
     bool Execute(const std::string& absolutePath,
-                 std::vector<EditorScriptOp>* ops, std::string* error);
+                 const std::string& seedName, double seedX, double seedY,
+                 double seedZ, std::vector<EditorScriptOp>* ops,
+                 std::string* error);
 };
 
 } // namespace editor_bridge

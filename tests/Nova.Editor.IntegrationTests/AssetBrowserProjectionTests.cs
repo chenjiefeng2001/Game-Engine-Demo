@@ -62,10 +62,12 @@ public sealed class AssetBrowserProjectionTests
         var vm = new AssetBrowserViewModel(_directory);
         var calls = 0;
         string? seenPath = null;
-        vm.MaterialPreviewHandler = relative =>
+        var seenYaw = 0d;
+        vm.MaterialPreviewHandler = (relative, yaw) =>
         {
             calls++;
             seenPath = relative;
+            seenYaw = yaw;
             return new MaterialPreviewData(1, 1, new byte[] { 255, 0, 0, 255 });
         };
 
@@ -82,6 +84,12 @@ public sealed class AssetBrowserProjectionTests
         Assert.IsNotNull(vm.MaterialPreview);
         Assert.AreEqual(1, vm.MaterialPreview!.Width);
         Assert.IsTrue(vm.HasMaterialPreview);
+        Assert.AreEqual(0d, seenYaw);
+
+        vm.MaterialPreviewYaw = 90d;
+        vm.RefreshMaterialPreview();
+        Assert.AreEqual(2, calls);
+        Assert.AreEqual(90d, seenYaw);
     }
 
     [TestMethod]

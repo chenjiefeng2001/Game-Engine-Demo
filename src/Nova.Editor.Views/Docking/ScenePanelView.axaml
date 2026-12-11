@@ -909,6 +909,9 @@
                                     IsVisible="{Binding SupportsIBLSource}"
                                     IsEnabled="{Binding CanSetIblSource}"
                                     Click="OnApplyIblSourceClick" />
+                            <Button Content="{loc:Text viewport.ibl.browse}"
+                                    IsVisible="{Binding SupportsIBLSource}"
+                                    Click="OnBrowseIblSourceClick" />
                           </StackPanel>
                         </nova:NovaGrid>
                         </ScrollViewer>

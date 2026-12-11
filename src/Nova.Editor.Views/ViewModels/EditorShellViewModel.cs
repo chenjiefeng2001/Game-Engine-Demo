@@ -311,8 +311,8 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Assets.MoveGuard = workspace.GetAssetMoveRejection;
         Assets.AssignHandler = AssignAssetFromBrowser;
         Assets.RunScriptHandler = relative => Scene.RunEditorScript(relative);
-        Assets.MaterialPreviewHandler = relative =>
-            Scene.TryRenderMaterialPreview(relative, out var preview)
+        Assets.MaterialPreviewHandler = (relative, yaw) =>
+            Scene.TryRenderMaterialPreview(relative, out var preview, yaw)
                 ? preview
                 : null;
         Assets.CanAssignHandler = workspace.CanAssignAsset;

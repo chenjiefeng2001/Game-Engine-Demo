@@ -253,7 +253,7 @@ public interface IViewportFrameSource
     /// fake sources stay inert.
     /// </summary>
     bool TryRenderMaterialPreview(string materialPath, out int width,
-        out int height, out byte[] rgba)
+        out int height, out byte[] rgba, float yawDegrees = 0f)
     {
         width = 0;
         height = 0;
@@ -307,7 +307,8 @@ public interface IViewportFrameSource
     /// its editor operations are recorded, not applied, and read back via
     /// <see cref="TryGetEditorScriptResult"/>.
     /// </summary>
-    bool ExecuteEditorScript(string absolutePath) => false;
+    bool ExecuteEditorScript(string absolutePath, string? selectedName = null,
+        Vector3? selectedPosition = null) => false;
 
     /// <summary>v1.52 (op 108): JSON result ({ok, ops[], error}) of the last run.</summary>
     bool TryGetEditorScriptResult(out string json)
