@@ -2096,6 +2096,44 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Ibl_source_apply_is_gated_and_adopts_the_rebaked_state()
+    {
+        using var legacy = new Fixture(ibl: true);
+        Assert.IsFalse(legacy.Scene.SupportsIBLSource);
+        legacy.Source.EnvironmentState = new ViewportEnvironmentState(
+            true, true, true, "assets/environment/studio.hdr");
+        legacy.Scene.RefreshEnvironmentState();
+        Assert.AreEqual("assets/environment/studio.hdr",
+            legacy.Scene.IblSourceDraft);
+        legacy.Scene.IblSourceDraft = "assets/environment/other.hdr";
+        Assert.IsFalse(legacy.Scene.CanSetIblSource);
+        Assert.IsFalse(legacy.Scene.ApplyIblSource());
+        Assert.AreEqual(0, legacy.Source.EnvironmentSourceCalls,
+            "a pre-v1.48 host must never receive op 99");
+
+        using var modern = new Fixture(ibl: true, iblSource: true);
+        modern.Source.EnvironmentState = new ViewportEnvironmentState(
+            true, true, true, "assets/environment/studio.hdr");
+        modern.Scene.RefreshEnvironmentState();
+        Assert.IsTrue(modern.Scene.SupportsIBLSource);
+        Assert.AreEqual("assets/environment/studio.hdr",
+            modern.Scene.IblSourceDraft);
+        Assert.IsFalse(modern.Scene.CanSetIblSource,
+            "an unchanged draft cannot re-apply the same source");
+
+        modern.Scene.IblSourceDraft = "assets/environment/other.hdr";
+        Assert.IsTrue(modern.Scene.CanSetIblSource);
+        Assert.IsTrue(modern.Scene.ApplyIblSource());
+        Assert.AreEqual(1, modern.Source.EnvironmentSourceCalls);
+        Assert.AreEqual("assets/environment/other.hdr",
+            modern.Source.LastEnvironmentSource);
+        Assert.AreEqual("assets/environment/other.hdr",
+            modern.Scene.IblSourcePath);
+        Assert.IsFalse(modern.Scene.CanSetIblSource,
+            "the draft now matches the rebaked source");
+    }
+
+    [TestMethod]
     public void Skeleton_overlay_is_gated_by_the_v145_capability()
     {
         using var legacy = new Fixture();
@@ -2531,7 +2569,8 @@ public sealed class SceneViewportWiringTests
             bool ibl = false,
             bool skeletonOverlays = false,
             bool weightOverlays = false,
-            bool weightBoneFilter = false)
+            bool weightBoneFilter = false,
+            bool iblSource = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2549,6 +2588,7 @@ public sealed class SceneViewportWiringTests
                 SupportsSkeletonOverlays = skeletonOverlays,
                 SupportsWeightOverlays = weightOverlays,
                 SupportsWeightBoneFilter = weightBoneFilter,
+                SupportsIBLSource = iblSource,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -2861,6 +2901,22 @@ public sealed class SceneViewportWiringTests
         public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
         {
             state = EnvironmentState;
+            return true;
+        }
+
+        public int EnvironmentSourceCalls { get; private set; }
+        public string? LastEnvironmentSource { get; private set; }
+
+        public bool SetEnvironmentSource(string path)
+        {
+            EnvironmentSourceCalls++;
+            LastEnvironmentSource = path;
+            EnvironmentState = EnvironmentState with
+            {
+                SourcePath = path,
+                Baked = true,
+                Active = EnvironmentState.Enabled,
+            };
             return true;
         }
 

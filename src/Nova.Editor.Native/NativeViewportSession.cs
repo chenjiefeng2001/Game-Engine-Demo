@@ -125,6 +125,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.47 hosts expose op-97 bone names and op-98 bone filtering.</summary>
     public bool SupportsWeightBoneFilter => AbiVersion >= ((1 << 16) | 47);
 
+    /// <summary>v1.48 hosts accept op-99 IBL source rebakes.</summary>
+    public bool SupportsIBLSource => AbiVersion >= ((1 << 16) | 48);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1500,6 +1503,24 @@ public sealed class NativeViewportSession : IDisposable
         var code = EditorBridgeApi.EngineHost_Dispatch(
             _host, EditorBridgeApi.OpSetEnvironmentEnabled, enabled ? 1 : 0, 0,
             null, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.48 op-99: rebakes the production IBL from a Radiance .hdr path.
+    /// Dispatch success only proves the host accepted and attempted the path;
+    /// whether a bake now exists is read back through op 95, so a missing
+    /// file lands on the honest ambient fallback instead of a fake success.
+    /// </summary>
+    public bool SetEnvironmentSource(string path)
+    {
+        if (!IsOpen || _disposed || !SupportsIBLSource ||
+            string.IsNullOrWhiteSpace(path))
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetEnvironmentSource, 0, 0,
+            path, null, null, null, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 

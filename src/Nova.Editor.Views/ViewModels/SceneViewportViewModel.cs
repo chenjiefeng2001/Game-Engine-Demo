@@ -118,6 +118,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private bool _iblEnabled = true;
     private string _iblStatus = string.Empty;
     private string _iblSourcePath = string.Empty;
+    private string _iblSourceDraft = string.Empty;
     private double _widthDip;
     private string _fpsText = "—";
     private string _frameTimeText = "—";
@@ -2080,6 +2081,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// <summary>v1.44: op 95/96 expose and toggle the real baked IBL.</summary>
     public bool SupportsIBL => Capabilities.SupportsIBL;
 
+    /// <summary>v1.48: op 99 rebakes IBL from a chosen Radiance .hdr.</summary>
+    public bool SupportsIBLSource => Capabilities.SupportsIBLSource;
+
     /// <summary>
     /// Authored IBL toggle. The native host is authoritative and global, so the
     /// setter pushes the flag and then re-reads the real state instead of
@@ -2113,6 +2117,47 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool HasIblStatus => !string.IsNullOrEmpty(_iblStatus);
 
     /// <summary>
+    /// Editable copy of <see cref="IblSourcePath"/> for the View Options source
+    /// field. It follows the native source until the user edits it; applying
+    /// pushes it through op 99 and re-reads the resulting bake state.
+    /// </summary>
+    public string IblSourceDraft
+    {
+        get => _iblSourceDraft;
+        set
+        {
+            if (!Set(ref _iblSourceDraft, value ?? string.Empty))
+                return;
+            Raise(nameof(CanSetIblSource));
+        }
+    }
+
+    /// <summary>
+    /// True when the edited draft names a different source than the one the
+    /// baker last attempted, on a host that can rebake (v1.48+).
+    /// </summary>
+    public bool CanSetIblSource => SupportsIBLSource
+        && !string.IsNullOrWhiteSpace(_iblSourceDraft)
+        && !string.Equals(
+            _iblSourceDraft.Trim(), _iblSourcePath, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Rebakes IBL from <see cref="IblSourceDraft"/> on the native host, then
+    /// adopts whatever state the host reports — including baked=0 when the
+    /// file cannot be baked, so the status line stays honest.
+    /// </summary>
+    public bool ApplyIblSource()
+    {
+        if (!CanSetIblSource)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.SetEnvironmentSource(IblSourceDraft.Trim()))
+            return false;
+        RefreshEnvironmentState();
+        return true;
+    }
+
+    /// <summary>
     /// Adopts the native IBL state. Native is authoritative because the bake is
     /// global to the engine host; UI state must not overwrite it on attach.
     /// </summary>
@@ -2132,8 +2177,18 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 : NovaStrings.Get("viewport.lighting.ibl.disabled");
         if (Set(ref _iblStatus, status, nameof(IblStatus)))
             Raise(nameof(HasIblStatus));
+        var previousSource = _iblSourcePath;
         Set(ref _iblSourcePath, state.SourcePath ?? string.Empty,
             nameof(IblSourcePath));
+        // The draft follows the native source until the user edits it; a
+        // diverged draft (an unsaved new path) is never clobbered by a
+        // state refresh.
+        if (string.Equals(_iblSourceDraft, previousSource, StringComparison.Ordinal)
+            || string.IsNullOrEmpty(_iblSourceDraft))
+        {
+            IblSourceDraft = _iblSourcePath;
+        }
+        Raise(nameof(CanSetIblSource));
     }
 
     public string ProjectionLabel => Orthographic
@@ -2446,6 +2501,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         // v1.44: adopt the engine-global IBL state instead of forcing the UI
         // default over a bake another viewport already configured.
         RefreshEnvironmentState();
+        Raise(nameof(SupportsIBLSource));
+        Raise(nameof(CanSetIblSource));
         // Fly speed is a native camera parameter: adopt the host value when it
         // can be read; otherwise seed the host with the UI default so the panel
         // and the camera cannot disagree.

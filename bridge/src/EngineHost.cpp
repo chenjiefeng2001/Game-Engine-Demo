@@ -3901,6 +3901,24 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         m_Application->SetProductionIBLEnabled(arg0 != 0);
         return 0;
     }
+    case ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE: {
+        if (!m_Application)
+            return fail("set environment source: runtime unavailable");
+        const char* path = strArg ? strArg : "";
+        if (*path == '\0')
+            return fail("set environment source: path must not be empty");
+        // Rebaking performs GL texture/FBO work, so bracket it exactly like
+        // the presentation readback: make the persistent context current on
+        // this (runtime) thread, bake, then uncurrent so the frame-boundary
+        // `graphicsCurrent == 0` invariant holds. A failed bake (missing
+        // file, incomplete FBO) is still a successful dispatch: the
+        // attempted path and baked=0 are reported by GET_ENVIRONMENT_STATE.
+        if (MakeRuntimeContextCurrent() != 0)
+            return fail("set environment source: failed to make GL context current");
+        (void)m_Application->SetProductionIBLSourcePath(path);
+        if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_WEIGHT_BONE: {
         if (!m_Application)
             return fail("set weight bone: runtime unavailable");

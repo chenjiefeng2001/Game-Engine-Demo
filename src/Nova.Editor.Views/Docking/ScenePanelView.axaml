@@ -882,11 +882,19 @@
                                     IsChecked="{Binding IblEnabled, Mode=TwoWay}"
                                     IsVisible="{Binding SupportsIBL}"
                                     ToolTip.Tip="{Binding IblSourcePath}" />
-                          <TextBlock Grid.Row="55"
-                                     Text="{Binding IblStatus}"
-                                     Classes="nova-muted"
-                                     IsVisible="{Binding HasIblStatus}"
-                                     ToolTip.Tip="{Binding IblSourcePath}" />
+                          <StackPanel Grid.Row="55" Spacing="4">
+                            <TextBlock Text="{Binding IblStatus}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasIblStatus}"
+                                       ToolTip.Tip="{Binding IblSourcePath}" />
+                            <TextBox Text="{Binding IblSourceDraft, Mode=TwoWay}"
+                                     IsVisible="{Binding SupportsIBLSource}"
+                                     AutomationProperties.Name="{loc:Text viewport.ibl.source}" />
+                            <Button Content="{loc:Text viewport.ibl.apply}"
+                                    IsVisible="{Binding SupportsIBLSource}"
+                                    IsEnabled="{Binding CanSetIblSource}"
+                                    Click="OnApplyIblSourceClick" />
+                          </StackPanel>
                         </nova:NovaGrid>
                         </ScrollViewer>
                       </Flyout>

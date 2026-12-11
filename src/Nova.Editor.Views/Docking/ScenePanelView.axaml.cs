@@ -3859,6 +3859,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnCycleShadingClick(object? sender, RoutedEventArgs e)
         => _viewModel?.CycleShading();
 
+    private void OnApplyIblSourceClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.ApplyIblSource();
+
     private void OnCameraViewClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ToggleCameraView();
 

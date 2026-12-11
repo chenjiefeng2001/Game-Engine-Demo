@@ -559,6 +559,8 @@ public static class TextCatalogFactory
         yield return New("viewport.lighting.ibl.active", "IBL: Active");
         yield return New("viewport.lighting.ibl.unavailable", "IBL: Unavailable");
         yield return New("viewport.lighting.ibl.disabled", "IBL: Off");
+        yield return New("viewport.ibl.source", "Environment HDR path");
+        yield return New("viewport.ibl.apply", "Apply Environment");
         yield return New("viewport.overlay.tint", "Overlay tint");
         yield return New("viewport.overlay.tint.neutral", "Neutral");
         yield return New("viewport.overlay.tint.warm", "Warm");

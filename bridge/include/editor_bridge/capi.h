@@ -640,7 +640,12 @@ typedef int32_t EngineHostStage;
 /// and Dispatch op 98 SET_WEIGHT_BONE takes the chosen name in strArg (null or
 /// empty = the v1.46 max-influence view) and filters overlay bit 12 to that
 /// bone. Existing ops 0..96 and all structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 47)
+/// v1.47 -> v1.48: additive Dispatch op 99 SET_ENVIRONMENT_SOURCE takes the
+/// Radiance .hdr path in strArg and rebakes the production IBL from it on the
+/// runtime thread (GL make-current bracketing like presentation readback).
+/// The attempted path is reported through the existing op-95 state; a failed
+/// bake is not a dispatch failure. Existing ops 0..98 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 48)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -947,7 +952,13 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// that bone's influence; null/empty restores the v1.46 max-influence view.
     /// A name the visible skeletons do not own draws nothing for that mesh.
     ENGINE_HOST_OP_SET_WEIGHT_BONE = 98,
-    ENGINE_HOST_OP_COUNT = 99
+    /// v1.48 additive Dispatch: strArg = Radiance .hdr path. Rebakes the
+    /// production IBL from that source; the attempted path and the resulting
+    /// baked/active flags are reported by GET_ENVIRONMENT_STATE. An empty
+    /// path is rejected; a missing/unreadable file still succeeds as a
+    /// dispatch (baked=0) so the UI can show the honest fallback state.
+    ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE = 99,
+    ENGINE_HOST_OP_COUNT = 100
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
