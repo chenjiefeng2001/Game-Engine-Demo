@@ -3074,7 +3074,8 @@ public sealed class SceneViewportWiringTests
         public string? LastMaterialPreviewPath { get; private set; }
 
         public bool TryRenderMaterialPreview(string materialPath,
-            out int width, out int height, out byte[] rgba)
+            out int width, out int height, out byte[] rgba,
+            float yawDegrees = 0f)
         {
             MaterialPreviewCalls++;
             LastMaterialPreviewPath = materialPath;
@@ -3129,12 +3130,16 @@ public sealed class SceneViewportWiringTests
         public string? LastExecutedScriptPath { get; private set; }
         public string EditorScriptJson { get; set; } = "{\"ok\":true,\"ops\":[]}";
 
-        public bool ExecuteEditorScript(string absolutePath)
+        public bool ExecuteEditorScript(string absolutePath,
+            string? selectedName = null, Vector3? selectedPosition = null)
         {
             ExecuteEditorScriptCalls++;
             LastExecutedScriptPath = absolutePath;
+            LastScriptSeedName = selectedName;
             return true;
         }
+
+        public string? LastScriptSeedName { get; private set; }
 
         public bool TryGetEditorScriptResult(out string json)
         {

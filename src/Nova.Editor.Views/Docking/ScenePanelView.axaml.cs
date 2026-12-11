@@ -5,6 +5,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Nova.Editor.Services;
@@ -3445,6 +3446,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     () => shell.Scene.BakeLightProbe(node),
                     shell.Scene.SupportsLightProbes));
             }
+            menu.Items.Add(ContextItem(
+                NovaStrings.Get("viewport.context.find-path-cursor"),
+                NovaIconKind.Move,
+                () => shell.Scene.FindPathToCursor(),
+                shell.Scene.SupportsNavMesh));
             menu.Items.Add(new Separator());
             menu.Items.Add(ContextItem(NovaStrings.Get("viewport.context.rename"),
                 NovaIconKind.Tag, BeginRename,
@@ -3870,6 +3876,28 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnApplyIblSourceClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ApplyIblSource();
+
+    private async void OnBrowseIblSourceClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null ||
+            TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+            return;
+
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = NovaStrings.Get("viewport.ibl.browse"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("HDR")
+                {
+                    Patterns = ["*.hdr"],
+                },
+            ],
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
+            _viewModel.IblSourceDraft = path;
+    }
 
     private void OnBakeNavMeshClick(object? sender, RoutedEventArgs e)
         => _viewModel?.BakeNavMesh();

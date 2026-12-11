@@ -4003,7 +4003,16 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         EditorScriptHost host;
         std::vector<EditorScriptOp> ops;
         std::string error;
-        const bool ok = host.Execute(path, &ops, &error);
+        const char* seedName = strArg2 ? strArg2 : "";
+        double seedX = 0.0, seedY = 0.0, seedZ = 0.0;
+        if (*seedName && floatArg && std::isfinite(floatArg[0]) &&
+            std::isfinite(floatArg[1]) && std::isfinite(floatArg[2])) {
+            seedX = floatArg[0];
+            seedY = floatArg[1];
+            seedZ = floatArg[2];
+        }
+        const bool ok =
+            host.Execute(path, seedName, seedX, seedY, seedZ, &ops, &error);
         nlohmann::json doc;
         doc["ok"] = ok;
         if (ok) {
@@ -4221,7 +4230,7 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         uint32_t width = 0;
         uint32_t height = 0;
         const bool rendered = m_Application->RenderMaterialPreview(
-            *m_RenderContext, built.binding, rgba, width, height);
+            *m_RenderContext, built.binding, arg0 / 10.0f, rgba, width, height);
         if (m_GraphicsFactory) m_GraphicsFactory->UncurrentPersistentContext();
         if (!rendered || width == 0 || height == 0 ||
             rgba.size() < static_cast<size_t>(width) * height * 4)

@@ -42,6 +42,8 @@ bool ArgNumber(lua_State* L, int idx, double* out) {
 } // namespace
 
 bool EditorScriptHost::Execute(const std::string& absolutePath,
+                               const std::string& seedName, double seedX,
+                               double seedY, double seedZ,
                                std::vector<EditorScriptOp>* ops,
                                std::string* error) {
     if (ops) ops->clear();
@@ -60,6 +62,12 @@ bool EditorScriptHost::Execute(const std::string& absolutePath,
     }
     engine.SetInstructionBudget(1000000);
 
+    if (!seedName.empty()) {
+        engine.SetGlobal("editor_selected_name", seedName);
+        engine.SetGlobal("editor_selected_x", seedX);
+        engine.SetGlobal("editor_selected_y", seedY);
+        engine.SetGlobal("editor_selected_z", seedZ);
+    }
     engine.RegisterFunction("editor_select", [&recorded](lua_State* L) {
         std::string name;
         if (ArgString(L, 1, &name)) {
