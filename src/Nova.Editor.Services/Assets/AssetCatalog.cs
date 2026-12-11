@@ -91,7 +91,7 @@ public sealed class AssetCatalog
         };
 
     private static readonly HashSet<string> MeshExtensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".obj", ".gltf", ".glb", ".fbx" };
+        new(StringComparer.OrdinalIgnoreCase) { ".obj", ".gltf", ".glb", ".fbx", ".ply" };
 
     private static readonly HashSet<string> SceneExtensions =
         new(StringComparer.OrdinalIgnoreCase) { ".scene" };

@@ -386,6 +386,7 @@ add_executable(test_assetimport
     test_assetimport/SecurityAndDeterminismTest.cpp
     test_assetimport/ObjMtlParserTest.cpp
     test_assetimport/FbxParserTest.cpp
+    test_assetimport/PlyParserTest.cpp
     test_assetimport/B3DigestAndEmissiveTest.cpp
     test_assetimport/B4TexturePreprocessTest.cpp
     test_assetimport/B4TextureSrgbGLTest.cpp

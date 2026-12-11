@@ -202,7 +202,7 @@ public static class AssetReferenceValidator
             AssetKind.Image => extension is ".png" or ".jpg" or ".jpeg"
                 or ".bmp" or ".gif" or ".tga",
             AssetKind.Script => extension is ".lua" or ".cs" or ".py" or ".js",
-            AssetKind.Mesh => extension is ".obj" or ".gltf" or ".glb" or ".fbx",
+            AssetKind.Mesh => extension is ".obj" or ".gltf" or ".glb" or ".fbx" or ".ply",
             AssetKind.Material => extension is ".mat" or ".material"
                 || path.EndsWith(".material.json", StringComparison.OrdinalIgnoreCase),
             _ => true,
