@@ -14,16 +14,16 @@ public sealed class SelectionOutlineCapTests
     [TestMethod]
     public void Selection_payload_caps_at_the_bridge_bound_without_corrupting_the_selection()
     {
-        Assert.AreEqual(4096, NativeViewportSession.SelectionCapacity);
+        Assert.AreEqual(65536, NativeViewportSession.SelectionCapacity);
 
-        var ids = Enumerable.Range(1, 4100)
+        var ids = Enumerable.Range(1, 65540)
             .Select(index => (ulong)index)
             .ToArray();
         var trimmed = NativeViewportSession.TrimSelection(ids);
 
-        Assert.AreEqual(4096, trimmed.Length,
+        Assert.AreEqual(65536, trimmed.Length,
             "the payload must not grow past the bridge's accepted bound");
-        for (var i = 0; i < 4096; i++)
+        for (var i = 0; i < 65536; i++)
         {
             Assert.AreEqual(ids[i], trimmed[i],
                 $"selection slot {i} must keep the original id and order");

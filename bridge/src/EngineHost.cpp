@@ -106,7 +106,7 @@ constexpr int32_t kMaxViewportResizeRetries = 8;
 // The outline selection set is uploaded as a sorted SSBO, so the old 64-id
 // uniform-array limit no longer applies. Retain a generous sanity bound so a
 // malformed payload cannot allocate unbounded memory.
-constexpr int32_t kMaxSelectionSceneIds = 4096;
+constexpr int32_t kMaxSelectionSceneIds = 65536;
 
 bool ParseU64(const char* text, uint64_t* out) {
     if (!text || !*text || !out) return false;

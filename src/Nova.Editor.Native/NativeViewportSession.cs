@@ -576,7 +576,7 @@ public sealed class NativeViewportSession : IDisposable
     }
 
     /// <summary>Must match kMaxSelectionSceneIds in the native bridge host.</summary>
-    public const int SelectionCapacity = 4096;
+    public const int SelectionCapacity = 65536;
 
     /// <summary>
     /// Gizmo presentation state rides in the existing op-31 arg1 slot: bit 0
