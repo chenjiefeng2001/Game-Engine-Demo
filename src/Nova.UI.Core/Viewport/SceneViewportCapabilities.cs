@@ -117,6 +117,12 @@ public interface ISceneViewportCapabilities
     /// toggle and bake action stay hidden instead of probing missing ops.
     /// </summary>
     bool SupportsLightProbes { get; }
+    /// <summary>
+    /// v1.51: ops 103..106 bake/query the flat navmesh; overlay bit 14 draws
+    /// its walkable boundary and last path. Older hosts have no nav runtime,
+    /// so the toggle and bake action stay hidden.
+    /// </summary>
+    bool SupportsNavMesh { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -154,7 +160,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsWeightBoneFilter = false,
     bool SupportsIBLSource = false,
     bool SupportsMaterialPreview = false,
-    bool SupportsLightProbes = false) : ISceneViewportCapabilities
+    bool SupportsLightProbes = false,
+    bool SupportsNavMesh = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -366,12 +373,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostMaterialPreview with { SupportsLightProbes = true };
 
     /// <summary>
+    /// v1.51 profile: the light-probe surface plus ops 103..106 for the flat
+    /// navmesh. Kept separate so a v1.50 host keeps the nav controls hidden
+    /// instead of dispatching ops its count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostNavMesh { get; } =
+        EngineHostLightProbes with { SupportsNavMesh = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 50) && opCount >= 103
+        => abiVersion >= ((1 << 16) | 51) && opCount >= 107
+               ? EngineHostNavMesh
+          : abiVersion >= ((1 << 16) | 50) && opCount >= 103
                ? EngineHostLightProbes
           : abiVersion >= ((1 << 16) | 49) && opCount >= 101
                ? EngineHostMaterialPreview

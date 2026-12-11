@@ -1699,6 +1699,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// v1.51: flat navmesh (bit 14). The native host bakes the grid from
+    /// mesh bounds and draws its walkable boundary plus the last found path;
+    /// older hosts ignore the bit, so the option is capability-gated.
+    /// </summary>
+    public bool SupportsNavMesh => Capabilities.SupportsNavMesh;
+
+    public bool ShowNavMeshOverlay
+    {
+        get => (_overlayMask & 16384) != 0;
+        set => OverlayMask = value ? _overlayMask | 16384 : _overlayMask & ~16384;
+    }
+
+    /// <summary>
     /// v1.47: op 97 lists the visible skeletons' bone names. The picker only
     /// appears when the host exposes the filter, so a v1.46 host keeps the
     /// v1.46 max-influence overlay without a dead dropdown.
@@ -2198,6 +2211,47 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         }
         SetDelta(NovaStrings.Get("viewport.lightprobe.baked"));
         return true;
+    }
+
+    private string _navMeshStatusText =
+        NovaStrings.Get("viewport.navmesh.not-baked");
+    private uint _navMeshWalkableCells;
+
+    /// <summary>Honest bake summary read back from the native host.</summary>
+    public string NavMeshStatusText => _navMeshStatusText;
+
+    /// <summary>
+    /// (Re)builds the flat navmesh from the scene's mesh bounds (op 103),
+    /// then adopts the host-reported walkable count. A scene without mesh
+    /// bounds fails closed and reports the failure in the status line.
+    /// </summary>
+    public bool BakeNavMesh()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsNavMesh ||
+            !source.BakeNavMesh())
+        {
+            SetDelta(NovaStrings.Get("viewport.navmesh.bake-failed"));
+            return false;
+        }
+        RefreshNavMeshState();
+        SetDelta(NovaStrings.Format("viewport.navmesh.baked",
+            _navMeshWalkableCells));
+        return true;
+    }
+
+    public void RefreshNavMeshState()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsNavMesh ||
+            !source.TryGetNavMeshState(out var built, out var walkable))
+            return;
+        _navMeshWalkableCells = built ? walkable : 0;
+        var text = built
+            ? NovaStrings.Format("viewport.navmesh.baked", walkable)
+            : NovaStrings.Get("viewport.navmesh.not-baked");
+        if (Set(ref _navMeshStatusText, text))
+            Raise(nameof(NavMeshStatusText));
     }
 
     /// <summary>

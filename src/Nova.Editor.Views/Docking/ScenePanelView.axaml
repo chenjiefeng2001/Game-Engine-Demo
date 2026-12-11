@@ -682,6 +682,17 @@
                                       IsChecked="{Binding ShowLightProbeOverlay, Mode=TwoWay}"
                                       IsEnabled="{Binding SupportsLightProbes}" />
                             <CheckBox
+                                      Content="{loc:Text viewport.overlay.navmesh}"
+                                      IsChecked="{Binding ShowNavMeshOverlay, Mode=TwoWay}"
+                                      IsEnabled="{Binding SupportsNavMesh}" />
+                            <Button Content="{loc:Text viewport.navmesh.bake}"
+                                    IsVisible="{Binding SupportsNavMesh}"
+                                    IsEnabled="{Binding SupportsNavMesh}"
+                                    Click="OnBakeNavMeshClick" />
+                            <TextBlock Text="{Binding NavMeshStatusText}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding SupportsNavMesh}" />
+                            <CheckBox
                                       Content="{loc:Text viewport.measure.toggle}"
                                       IsChecked="{Binding MeasureActive, Mode=TwoWay}"
                                       ToolTip.Tip="{Binding MeasureHint}" />

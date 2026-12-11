@@ -334,6 +334,19 @@ public:
                       class IRenderContext& context);
   bool ProductionLightProbeBaked(uint64_t sceneEntityId) const;
 
+  /// v1.51: builds the flat-ground navmesh grid from mesh world AABBs and
+  /// answers BFS path queries over it. Bake state is GPU-session-local.
+  bool BakeNavMesh(class Scene& scene);
+  bool FindNavMeshPath(const Vec3& from, const Vec3& to,
+                       std::vector<Vec3>& outPath);
+  bool ProductionNavMeshBuilt() const { return m_NavMesh.built; }
+  uint32_t ProductionNavMeshWalkableCells() const {
+    return m_NavMesh.walkableCells;
+  }
+  const std::vector<Vec3>& ProductionNavMeshPath() const {
+    return m_NavMesh.lastPath;
+  }
+
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.
   void SetProductionUseRenderGraph(bool v) { m_ProductionUseRenderGraph = v; }
@@ -680,6 +693,19 @@ private:
     uint32_t depthTex = 0;
   };
   std::unordered_map<uint64_t, LightProbeBake> m_LightProbeBakes;
+  // v1.51 flat-ground navmesh grid (cellSize world units, XZ plane at y=0).
+  struct NavMeshData {
+    bool built = false;
+    float cellSize = 0.5f;
+    float originX = 0.0f;
+    float originZ = 0.0f;
+    int32_t cellsX = 0;
+    int32_t cellsZ = 0;
+    uint32_t walkableCells = 0;
+    std::vector<uint8_t> walkable;
+    std::vector<Vec3> lastPath;
+  };
+  NavMeshData m_NavMesh;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,

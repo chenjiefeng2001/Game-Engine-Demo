@@ -280,6 +280,28 @@ public interface IViewportFrameSource
         return false;
     }
 
+    /// <summary>v1.51 (op 103): (re)builds the flat navmesh from mesh bounds.</summary>
+    bool BakeNavMesh() => false;
+
+    /// <summary>
+    /// v1.51 (ops 104/105): stores a BFS path between two world points and
+    /// reads back its (collinear-compressed) waypoints. False when no path
+    /// exists or the host predates the ops.
+    /// </summary>
+    bool TryFindNavMeshPath(Vector3 from, Vector3 to, out Vector3[] path)
+    {
+        path = System.Array.Empty<Vector3>();
+        return false;
+    }
+
+    /// <summary>v1.51 (op 106): bake summary (built flag + walkable count).</summary>
+    bool TryGetNavMeshState(out bool built, out uint walkableCells)
+    {
+        built = false;
+        walkableCells = 0;
+        return false;
+    }
+
     /// <summary>
     /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
     /// Default false keeps fake sources from claiming lighting state.

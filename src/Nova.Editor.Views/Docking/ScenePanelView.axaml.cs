@@ -3871,6 +3871,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnApplyIblSourceClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ApplyIblSource();
 
+    private void OnBakeNavMeshClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.BakeNavMesh();
+
     private void OnCameraViewClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ToggleCameraView();
 
