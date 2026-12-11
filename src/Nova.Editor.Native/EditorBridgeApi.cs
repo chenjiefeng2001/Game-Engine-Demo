@@ -27,12 +27,13 @@ namespace Nova.Editor.Native;
 /// production IBL from a chosen Radiance .hdr (count 99 -> 100); v1.49 adds
 /// fetch-only op 100 GET_MATERIAL_PREVIEW rendering the preview sphere
 /// (count 100 -> 101); v1.50 adds op 101 BAKE_LIGHT_PROBE and op 102
-/// GET_LIGHT_PROBE_STATE for the probe runtime (count 101 -> 103).
+/// GET_LIGHT_PROBE_STATE for the probe runtime (count 101 -> 103); v1.51
+/// adds ops 103..106 baking/querying the flat navmesh (count 103 -> 107).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 50;
-    public const int OpCount = 103;
+    public const int ExpectedAbiVersion = (1 << 16) | 51;
+    public const int OpCount = 107;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -104,6 +105,13 @@ public static class EditorBridgeApi
     public const int OpGetMaterialPreview = 100;
     public const int OpBakeLightProbe = 101;
     public const int OpGetLightProbeState = 102;
+    public const int OpBakeNavMesh = 103;
+    public const int OpFindNavMeshPath = 104;
+    public const int OpGetNavMeshPath = 105;
+    public const int OpGetNavMeshState = 106;
+
+    /// <summary>v1.51: navmesh path packet capacity (2 x u32 + 4096 waypoints).</summary>
+    public const int NavMeshPathPacketBytes = 8 + 4096 * 12;
 
     /// <summary>v1.49: fixed 256x256 preview packet (16B header + RGBA).</summary>
     public const int MaterialPreviewSize = 256;
@@ -368,6 +376,18 @@ public static class EditorBridgeApi
         public uint Active;
         public uint Enabled;
         public uint Baked;
+        public uint Reserved;
+    }
+
+    /// <summary>v1.51: NavMeshStateV1 mirror (24B).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NavMeshStateV1Header
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Built;
+        public uint WalkableCells;
+        public uint PathPoints;
         public uint Reserved;
     }
 

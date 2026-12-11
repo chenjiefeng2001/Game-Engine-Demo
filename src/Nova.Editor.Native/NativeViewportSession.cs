@@ -134,6 +134,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.50 hosts bake/report light probes (ops 101/102).</summary>
     public bool SupportsLightProbes => AbiVersion >= ((1 << 16) | 50);
 
+    /// <summary>v1.51 hosts bake/query the flat navmesh (ops 103..106).</summary>
+    public bool SupportsNavMesh => AbiVersion >= ((1 << 16) | 51);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1613,6 +1616,90 @@ public sealed class NativeViewportSession : IDisposable
         baked = header.Baked != 0;
         enabled = header.Enabled != 0;
         range = header.Range;
+        return true;
+    }
+
+    /// <summary>v1.51 op-103: (re)builds the flat navmesh from mesh bounds.</summary>
+    public bool BakeNavMesh()
+    {
+        if (!IsOpen || _disposed || !SupportsNavMesh)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpBakeNavMesh, 0, 0,
+            null, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.51 ops 104/105: stores a BFS path between two world points and
+    /// reads back its waypoints. False when no path exists (unreachable or
+    /// outside the baked grid) or the host predates the ops.
+    /// </summary>
+    public bool TryFindNavMeshPath(System.Numerics.Vector3 from,
+        System.Numerics.Vector3 to, out System.Numerics.Vector3[] path)
+    {
+        path = Array.Empty<System.Numerics.Vector3>();
+        if (!IsOpen || _disposed || !SupportsNavMesh)
+            return false;
+        if (!float.IsFinite(from.X) || !float.IsFinite(from.Y) ||
+            !float.IsFinite(from.Z) || !float.IsFinite(to.X) ||
+            !float.IsFinite(to.Y) || !float.IsFinite(to.Z))
+            return false;
+
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var coords = new[] { from.X, from.Y, from.Z, to.X, to.Y, to.Z };
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpFindNavMeshPath, 0, 0,
+            null, null, null, coords, ref result);
+        if (code != 0 || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var buffer = new byte[EditorBridgeApi.NavMeshPathPacketBytes];
+        code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetNavMeshPath, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < 8 || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var count = BitConverter.ToUInt32(buffer, 0);
+        if (count == 0 || 8 + (long)count * 12 > code)
+            return false;
+        var points = new System.Numerics.Vector3[count];
+        for (uint i = 0; i < count; i++)
+        {
+            var offset = 8 + (int)i * 12;
+            points[i] = new System.Numerics.Vector3(
+                BitConverter.ToSingle(buffer, offset),
+                BitConverter.ToSingle(buffer, offset + 4),
+                BitConverter.ToSingle(buffer, offset + 8));
+        }
+        path = points;
+        return true;
+    }
+
+    /// <summary>v1.51 op-106: bake summary for the flat navmesh.</summary>
+    public bool TryGetNavMeshState(out bool built, out uint walkableCells)
+    {
+        built = false;
+        walkableCells = 0;
+        if (!IsOpen || _disposed || !SupportsNavMesh)
+            return false;
+
+        var buffer = new byte[24];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetNavMeshState, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.NavMeshStateV1Header>(buffer);
+        if (header.StructSize != 24 || header.Version != 1)
+            return false;
+        built = header.Built != 0;
+        walkableCells = header.WalkableCells;
         return true;
     }
 

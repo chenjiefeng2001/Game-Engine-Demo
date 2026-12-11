@@ -356,6 +356,30 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             out enabled, out range);
     }
 
+    public bool BakeNavMesh() => !_disposed && _session.BakeNavMesh();
+
+    public bool TryFindNavMeshPath(System.Numerics.Vector3 from,
+        System.Numerics.Vector3 to, out System.Numerics.Vector3[] path)
+    {
+        if (_disposed)
+        {
+            path = Array.Empty<System.Numerics.Vector3>();
+            return false;
+        }
+        return _session.TryFindNavMeshPath(from, to, out path);
+    }
+
+    public bool TryGetNavMeshState(out bool built, out uint walkableCells)
+    {
+        if (_disposed)
+        {
+            built = false;
+            walkableCells = 0;
+            return false;
+        }
+        return _session.TryGetNavMeshState(out built, out walkableCells);
+    }
+
     public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         if (_disposed)

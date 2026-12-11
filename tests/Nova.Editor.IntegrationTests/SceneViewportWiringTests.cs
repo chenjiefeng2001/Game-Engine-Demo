@@ -2198,6 +2198,28 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Bake_navmesh_is_capability_gated_and_adopts_the_count()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsNavMesh);
+        Assert.IsFalse(legacy.Scene.BakeNavMesh());
+        Assert.AreEqual(0, legacy.Source.BakeNavMeshCalls,
+            "a pre-v1.51 host must never receive op 103");
+
+        using var modern = new Fixture(navMesh: true);
+        Assert.IsTrue(modern.Scene.SupportsNavMesh);
+        Assert.AreEqual(NovaStrings.Get("viewport.navmesh.not-baked"),
+            modern.Scene.NavMeshStatusText);
+        Assert.IsTrue(modern.Scene.BakeNavMesh());
+        Assert.AreEqual(1, modern.Source.BakeNavMeshCalls);
+        Assert.AreEqual(NovaStrings.Format("viewport.navmesh.baked", 42u),
+            modern.Scene.NavMeshStatusText);
+
+        modern.Scene.ShowNavMeshOverlay = true;
+        Assert.IsTrue(modern.Scene.ShowNavMeshOverlay);
+    }
+
+    [TestMethod]
     public void Skeleton_overlay_is_gated_by_the_v145_capability()
     {
         using var legacy = new Fixture();
@@ -2636,7 +2658,8 @@ public sealed class SceneViewportWiringTests
             bool weightBoneFilter = false,
             bool iblSource = false,
             bool materialPreview = false,
-            bool lightProbes = false)
+            bool lightProbes = false,
+            bool navMesh = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2657,6 +2680,7 @@ public sealed class SceneViewportWiringTests
                 SupportsIBLSource = iblSource,
                 SupportsMaterialPreview = materialPreview,
                 SupportsLightProbes = lightProbes,
+                SupportsNavMesh = navMesh,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3023,6 +3047,23 @@ public sealed class SceneViewportWiringTests
             baked = true;
             enabled = true;
             range = 2.5f;
+            return true;
+        }
+
+        public int BakeNavMeshCalls { get; private set; }
+        private bool _navBaked;
+
+        public bool BakeNavMesh()
+        {
+            BakeNavMeshCalls++;
+            _navBaked = true;
+            return true;
+        }
+
+        public bool TryGetNavMeshState(out bool built, out uint walkableCells)
+        {
+            built = _navBaked;
+            walkableCells = _navBaked ? 42u : 0u;
             return true;
         }
 

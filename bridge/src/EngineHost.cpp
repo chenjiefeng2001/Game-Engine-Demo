@@ -3414,7 +3414,10 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             // v1.49: the preview render only ever leaves through Fetch.
             op == ENGINE_HOST_OP_GET_MATERIAL_PREVIEW ||
             // v1.50: probe state is a pure query.
-            op == ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE;
+            op == ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE ||
+            // v1.51: navmesh path/state reads are pure queries.
+            op == ENGINE_HOST_OP_GET_NAVMESH_PATH ||
+            op == ENGINE_HOST_OP_GET_NAVMESH_STATE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3495,6 +3498,11 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return ENGINE_HOST_MATERIAL_PREVIEW_PACKET_BYTES;
     case ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE:
         return static_cast<int32_t>(sizeof(LightProbeStateV1));
+    case ENGINE_HOST_OP_GET_NAVMESH_PATH:
+        // Header (count+reserved) plus at most 4096 waypoints.
+        return 8 + 4096 * 12;
+    case ENGINE_HOST_OP_GET_NAVMESH_STATE:
+        return static_cast<int32_t>(sizeof(NavMeshStateV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -3959,6 +3967,30 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             return fail("bake light probe: entity has no enabled LightProbeComponent or capture failed");
         return 0;
     }
+    case ENGINE_HOST_OP_BAKE_NAVMESH: {
+        if (!m_Application || !m_Session || !m_Session->GetEditScene())
+            return fail("bake navmesh: runtime unavailable");
+        if (!m_Application->BakeNavMesh(*m_Session->GetEditScene()))
+            return fail("bake navmesh: scene has no mesh bounds to bake from");
+        return 0;
+    }
+    case ENGINE_HOST_OP_FIND_NAVMESH_PATH: {
+        if (!m_Application)
+            return fail("find navmesh path: runtime unavailable");
+        if (!floatArg)
+            return fail("find navmesh path: floatArg = [fromXYZ, toXYZ] required");
+        for (int i = 0; i < 6; ++i) {
+            if (!std::isfinite(floatArg[i]))
+                return fail("find navmesh path: coordinates must be finite");
+        }
+        if (!m_Application->ProductionNavMeshBuilt())
+            return fail("find navmesh path: navmesh not baked");
+        std::vector<Engine::Vec3> path;
+        (void)m_Application->FindNavMeshPath(
+            Engine::Vec3(floatArg[0], floatArg[1], floatArg[2]),
+            Engine::Vec3(floatArg[3], floatArg[4], floatArg[5]), path);
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_WEIGHT_BONE: {
         if (!m_Application)
             return fail("set weight bone: runtime unavailable");
@@ -4174,6 +4206,43 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         }
         if (m_Application)
             state.baked = m_Application->ProductionLightProbeBaked(entityId) ? 1u : 0u;
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_NAVMESH_PATH: {
+        const std::vector<Engine::Vec3> emptyPath;
+        const auto& path = m_Application ? m_Application->ProductionNavMeshPath()
+                                        : emptyPath;
+        const int32_t count = static_cast<int32_t>(path.size());
+        const int32_t required = 8 + count * 12;
+        if (capacity < required)
+            return fail("get navmesh path: output buffer too small");
+        const uint32_t countU = static_cast<uint32_t>(count);
+        const uint32_t reserved = 0;
+        std::memcpy(outBuffer + 0, &countU, sizeof(countU));
+        std::memcpy(outBuffer + 4, &reserved, sizeof(reserved));
+        for (int32_t i = 0; i < count; ++i) {
+            const float xyz[3] = {path[static_cast<size_t>(i)].x,
+                                  path[static_cast<size_t>(i)].y,
+                                  path[static_cast<size_t>(i)].z};
+            std::memcpy(outBuffer + 8 + static_cast<size_t>(i) * 12, xyz,
+                        sizeof(xyz));
+        }
+        return required;
+    }
+    case ENGINE_HOST_OP_GET_NAVMESH_STATE: {
+        if (capacity < static_cast<int32_t>(sizeof(NavMeshStateV1)))
+            return fail("get navmesh state: output buffer too small");
+        NavMeshStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        if (m_Application) {
+            state.built = m_Application->ProductionNavMeshBuilt() ? 1u : 0u;
+            state.walkable_cells =
+                m_Application->ProductionNavMeshWalkableCells();
+            state.path_points = static_cast<uint32_t>(
+                m_Application->ProductionNavMeshPath().size());
+        }
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));
     }

@@ -550,6 +550,11 @@ public static class TextCatalogFactory
         yield return New("viewport.overlay.bones", "Skeleton bones");
         yield return New("viewport.overlay.weights", "Vertex weights");
         yield return New("viewport.overlay.probes", "Light probes");
+        yield return New("viewport.overlay.navmesh", "NavMesh");
+        yield return New("viewport.navmesh.bake", "Bake NavMesh");
+        yield return New("viewport.navmesh.baked", "NavMesh baked ({0} walkable cells)");
+        yield return New("viewport.navmesh.bake-failed", "NavMesh bake failed");
+        yield return New("viewport.navmesh.not-baked", "NavMesh: not baked");
         yield return New("viewport.weights.bone", "Weight bone");
         yield return New("viewport.weights.all-bones", "All bones (max influence)");
         yield return New("viewport.weights.selected", "Weights: {0}");

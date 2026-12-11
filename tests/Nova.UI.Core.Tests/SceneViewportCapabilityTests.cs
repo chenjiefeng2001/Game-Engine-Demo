@@ -163,6 +163,16 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(lightProbes.SupportsMaterialPreview);
         Assert.AreSame(SceneViewportCapabilities.EngineHostMaterialPreview,
             SceneViewportCapabilities.FromAbi((1 << 16) | 50, 102));
+        Assert.IsFalse(lightProbes.SupportsNavMesh);
+
+        // v1.51 adds ops 103..106 for the flat navmesh runtime.
+        var navMesh =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 51, 107);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostNavMesh, navMesh);
+        Assert.IsTrue(navMesh.SupportsNavMesh);
+        Assert.IsTrue(navMesh.SupportsLightProbes);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostLightProbes,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 51, 106));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

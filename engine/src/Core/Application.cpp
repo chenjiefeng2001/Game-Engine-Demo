@@ -1444,6 +1444,216 @@ bool Application::BakeLightProbe(Scene& scene, GameObject* probeObject,
   return true;
 }
 
+bool Application::BakeNavMesh(Scene& scene) {
+  struct Box {
+    float minX = 0, maxX = 0, minZ = 0, maxZ = 0, minY = 0, maxY = 0;
+  };
+  std::vector<Box> boxes;
+  float unionMinX = 0, unionMaxX = 0, unionMinZ = 0, unionMaxZ = 0;
+  bool haveBounds = false;
+  for (GameObject* obj : scene.GetAllEntities()) {
+    if (!obj || !obj->IsActiveInHierarchy()) continue;
+    auto* mc = obj->GetComponent<MeshComponent>();
+    if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
+    const auto& vertices = mc->GetMesh()->GetVertices();
+    if (vertices.empty()) continue;
+    Vec3 localMin = vertices[0].position;
+    Vec3 localMax = vertices[0].position;
+    for (const auto& vertex : vertices) {
+      localMin.x = std::min(localMin.x, vertex.position.x);
+      localMin.y = std::min(localMin.y, vertex.position.y);
+      localMin.z = std::min(localMin.z, vertex.position.z);
+      localMax.x = std::max(localMax.x, vertex.position.x);
+      localMax.y = std::max(localMax.y, vertex.position.y);
+      localMax.z = std::max(localMax.z, vertex.position.z);
+    }
+    const auto& world = obj->GetTransform().GetWorldMatrix();
+    Box box;
+    box.minX = box.minZ = box.minY = std::numeric_limits<float>::max();
+    box.maxX = box.maxZ = box.maxY = std::numeric_limits<float>::lowest();
+    for (int corner = 0; corner < 8; ++corner) {
+      const float lx = (corner & 1) ? localMax.x : localMin.x;
+      const float ly = (corner & 2) ? localMax.y : localMin.y;
+      const float lz = (corner & 4) ? localMax.z : localMin.z;
+      const float wx = world.data[0] * lx + world.data[4] * ly +
+                       world.data[8] * lz + world.data[12];
+      const float wy = world.data[1] * lx + world.data[5] * ly +
+                       world.data[9] * lz + world.data[13];
+      const float wz = world.data[2] * lx + world.data[6] * ly +
+                       world.data[10] * lz + world.data[14];
+      box.minX = std::min(box.minX, wx);
+      box.maxX = std::max(box.maxX, wx);
+      box.minZ = std::min(box.minZ, wz);
+      box.maxZ = std::max(box.maxZ, wz);
+      box.minY = std::min(box.minY, wy);
+      box.maxY = std::max(box.maxY, wy);
+    }
+    if (!haveBounds) {
+      unionMinX = box.minX;
+      unionMaxX = box.maxX;
+      unionMinZ = box.minZ;
+      unionMaxZ = box.maxZ;
+      haveBounds = true;
+    } else {
+      unionMinX = std::min(unionMinX, box.minX);
+      unionMaxX = std::max(unionMaxX, box.maxX);
+      unionMinZ = std::min(unionMinZ, box.minZ);
+      unionMaxZ = std::max(unionMaxZ, box.maxZ);
+    }
+    boxes.push_back(box);
+  }
+
+  NavMeshData nav;
+  if (!haveBounds) {
+    m_NavMesh = nav;
+    return false;
+  }
+
+  constexpr float kCell = 0.5f;
+  constexpr float kAgentRadius = 0.35f;
+  constexpr float kAgentHeight = 1.8f;
+  constexpr int64_t kMaxCells = 1000000;
+  const float margin = kAgentRadius + kCell;
+  nav.cellSize = kCell;
+  nav.originX = unionMinX - margin;
+  nav.originZ = unionMinZ - margin;
+  nav.cellsX = std::max(1, static_cast<int32_t>(std::ceil(
+                                (unionMaxX + margin - nav.originX) / kCell)));
+  nav.cellsZ = std::max(1, static_cast<int32_t>(std::ceil(
+                                (unionMaxZ + margin - nav.originZ) / kCell)));
+  if (static_cast<int64_t>(nav.cellsX) * nav.cellsZ > kMaxCells) {
+    m_NavMesh = nav;
+    return false;
+  }
+
+  nav.walkable.assign(static_cast<size_t>(nav.cellsX) * nav.cellsZ, 1);
+  uint32_t walkableCount = 0;
+  for (int32_t cz = 0; cz < nav.cellsZ; ++cz) {
+    for (int32_t cx = 0; cx < nav.cellsX; ++cx) {
+      const float px = nav.originX + (cx + 0.5f) * kCell;
+      const float pz = nav.originZ + (cz + 0.5f) * kCell;
+      bool blocked = false;
+      for (const auto& box : boxes) {
+        if (box.minY >= kAgentHeight || box.maxY <= 0.0f) continue;
+        if (px > box.minX - kAgentRadius && px < box.maxX + kAgentRadius &&
+            pz > box.minZ - kAgentRadius && pz < box.maxZ + kAgentRadius) {
+          blocked = true;
+          break;
+        }
+      }
+      auto& cell = nav.walkable[static_cast<size_t>(cz) * nav.cellsX + cx];
+      cell = blocked ? 0 : 1;
+      if (!blocked) ++walkableCount;
+    }
+  }
+  nav.walkableCells = walkableCount;
+  nav.built = true;
+  Log::Info("[NavMesh] baked {}x{} cells ({} walkable)", nav.cellsX,
+            nav.cellsZ, walkableCount);
+  m_NavMesh = std::move(nav);
+  return true;
+}
+
+bool Application::FindNavMeshPath(const Vec3& from, const Vec3& to,
+                                  std::vector<Vec3>& outPath) {
+  outPath.clear();
+  m_NavMesh.lastPath.clear();
+  if (!m_NavMesh.built || m_NavMesh.cellsX <= 0 || m_NavMesh.cellsZ <= 0)
+    return false;
+
+  auto cellIndex = [this](int32_t cx, int32_t cz) {
+    return static_cast<size_t>(cz) * static_cast<size_t>(m_NavMesh.cellsX) +
+           static_cast<size_t>(cx);
+  };
+  auto isWalkable = [this, &cellIndex](int32_t cx, int32_t cz) {
+    return cx >= 0 && cz >= 0 && cx < m_NavMesh.cellsX &&
+           cz < m_NavMesh.cellsZ &&
+           m_NavMesh.walkable[cellIndex(cx, cz)] != 0;
+  };
+  auto snapToWalkable = [&](const Vec3& point, int32_t& outX,
+                            int32_t& outZ) {
+    const int32_t cx = static_cast<int32_t>(std::floor(
+        (point.x - m_NavMesh.originX) / m_NavMesh.cellSize));
+    const int32_t cz = static_cast<int32_t>(std::floor(
+        (point.z - m_NavMesh.originZ) / m_NavMesh.cellSize));
+    for (int32_t radius = 0; radius <= 4; ++radius) {
+      for (int32_t dz = -radius; dz <= radius; ++dz) {
+        for (int32_t dx = -radius; dx <= radius; ++dx) {
+          if (std::max(std::abs(dx), std::abs(dz)) != radius) continue;
+          if (isWalkable(cx + dx, cz + dz)) {
+            outX = cx + dx;
+            outZ = cz + dz;
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  int32_t startX = 0, startZ = 0, goalX = 0, goalZ = 0;
+  if (!snapToWalkable(from, startX, startZ) ||
+      !snapToWalkable(to, goalX, goalZ))
+    return false;
+
+  const size_t total =
+      static_cast<size_t>(m_NavMesh.cellsX) * m_NavMesh.cellsZ;
+  std::vector<int32_t> parent(total, -2);
+  std::vector<int32_t> frontier;
+  frontier.push_back(static_cast<int32_t>(cellIndex(startX, startZ)));
+  parent[cellIndex(startX, startZ)] = -1;
+  const int32_t goal = static_cast<int32_t>(cellIndex(goalX, goalZ));
+  size_t head = 0;
+  while (head < frontier.size()) {
+    const int32_t current = frontier[head++];
+    if (current == goal) break;
+    const int32_t cx = current % m_NavMesh.cellsX;
+    const int32_t cz = current / m_NavMesh.cellsX;
+    static const int32_t kDx[4] = {1, -1, 0, 0};
+    static const int32_t kDz[4] = {0, 0, 1, -1};
+    for (int dir = 0; dir < 4; ++dir) {
+      const int32_t nx = cx + kDx[dir];
+      const int32_t nz = cz + kDz[dir];
+      if (!isWalkable(nx, nz)) continue;
+      const size_t ni = cellIndex(nx, nz);
+      if (parent[ni] != -2) continue;
+      parent[ni] = current;
+      frontier.push_back(static_cast<int32_t>(ni));
+    }
+  }
+  if (parent[goal] == -2 && goal != static_cast<int32_t>(cellIndex(startX, startZ)))
+    return false;
+
+  std::vector<int32_t> cells;
+  for (int32_t cur = goal; cur != -1; cur = parent[cur])
+    cells.push_back(cur);
+  std::reverse(cells.begin(), cells.end());
+
+  auto cellCenter = [this](int32_t cell) {
+    const int32_t cx = cell % m_NavMesh.cellsX;
+    const int32_t cz = cell / m_NavMesh.cellsX;
+    return Vec3{m_NavMesh.originX + (cx + 0.5f) * m_NavMesh.cellSize, 0.0f,
+                m_NavMesh.originZ + (cz + 0.5f) * m_NavMesh.cellSize};
+  };
+  outPath.push_back(cellCenter(cells.front()));
+  for (size_t i = 1; i + 1 < cells.size(); ++i) {
+    const int32_t prevDirX = (cells[i] % m_NavMesh.cellsX) -
+                             (cells[i - 1] % m_NavMesh.cellsX);
+    const int32_t prevDirZ = (cells[i] / m_NavMesh.cellsX) -
+                             (cells[i - 1] / m_NavMesh.cellsX);
+    const int32_t nextDirX = (cells[i + 1] % m_NavMesh.cellsX) -
+                             (cells[i] % m_NavMesh.cellsX);
+    const int32_t nextDirZ = (cells[i + 1] / m_NavMesh.cellsX) -
+                             (cells[i] / m_NavMesh.cellsX);
+    if (prevDirX != nextDirX || prevDirZ != nextDirZ)
+      outPath.push_back(cellCenter(cells[i]));
+  }
+  if (cells.size() > 1)
+    outPath.push_back(cellCenter(cells.back()));
+  m_NavMesh.lastPath = outPath;
+  return true;
+}
+
 Rendering::GraphRetirementTicket Application::GetProductionGraphRetirementTicket() const {
   return m_ProductionRenderGraph
       ? m_ProductionRenderGraph->GetRetirementTicket()
@@ -2182,6 +2392,47 @@ void Application::RenderProductionOverlays(
                       ProductionLightProbeBaked(obj->GetSceneEntityId())
                           ? bakedColor
                           : unbakedColor);
+    }
+  }
+
+  // bit14: navmesh walkable boundary + last found path.
+  if ((m_ProductionOverlayMask & 16384u) != 0 && m_NavMesh.built) {
+    const Engine::Vec4 walkColor =
+        StyleOverlayColor({0.35f, 0.85f, 0.45f, 0.90f});
+    const float cs = m_NavMesh.cellSize;
+    int budget = 20000;
+    auto isWalk = [this](int32_t cx, int32_t cz) {
+      return cx >= 0 && cz >= 0 && cx < m_NavMesh.cellsX &&
+             cz < m_NavMesh.cellsZ &&
+             m_NavMesh.walkable[static_cast<size_t>(cz) *
+                                    static_cast<size_t>(m_NavMesh.cellsX) +
+                                static_cast<size_t>(cx)] != 0;
+    };
+    for (int32_t cz = 0; cz < m_NavMesh.cellsZ && budget > 0; ++cz) {
+      for (int32_t cx = 0; cx < m_NavMesh.cellsX && budget > 0; ++cx) {
+        if (!isWalk(cx, cz)) continue;
+        const float x0 = m_NavMesh.originX + cx * cs;
+        const float z0 = m_NavMesh.originZ + cz * cs;
+        const float x1 = x0 + cs;
+        const float z1 = z0 + cs;
+        const float y = 0.03f;
+        auto edge = [&](float ax, float az, float bx, float bz) {
+          if (budget <= 0) return;
+          --budget;
+          draw.Line({ax, y, az}, {bx, y, bz}, walkColor);
+        };
+        if (!isWalk(cx, cz - 1)) edge(x0, z0, x1, z0);
+        if (!isWalk(cx, cz + 1)) edge(x0, z1, x1, z1);
+        if (!isWalk(cx - 1, cz)) edge(x0, z0, x0, z1);
+        if (!isWalk(cx + 1, cz)) edge(x1, z0, x1, z1);
+      }
+    }
+    const Engine::Vec4 pathColor =
+        StyleOverlayColor({1.0f, 0.62f, 0.25f, 0.95f});
+    for (size_t i = 1; i < m_NavMesh.lastPath.size(); ++i) {
+      const auto& a = m_NavMesh.lastPath[i - 1];
+      const auto& b = m_NavMesh.lastPath[i];
+      draw.Line({a.x, 0.06f, a.z}, {b.x, 0.06f, b.z}, pathColor);
     }
   }
 

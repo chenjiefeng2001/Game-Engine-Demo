@@ -655,7 +655,13 @@ typedef int32_t EngineHostStage;
 /// thread, plus Fetch-only op 102 GET_LIGHT_PROBE_STATE reporting
 /// LightProbeStateV1 (24B) for the same id; overlay mask bit 13 draws probe
 /// influence spheres. Existing ops 0..100 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 50)
+/// v1.50 -> v1.51: additive Dispatch op 103 BAKE_NAVMESH builds the flat
+/// navmesh from mesh bounds, Dispatch op 104 FIND_NAVMESH_PATH stores a BFS
+/// path for floatArg [fromXYZ, toXYZ], Fetch op 105 GET_NAVMESH_PATH returns
+/// it as [u32 count][u32 reserved][count x 3 x f32], and Fetch op 106
+/// GET_NAVMESH_STATE reports NavMeshStateV1 (24B); overlay bit 14 draws the
+/// walkable boundary and last path. Ops 0..102 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 51)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -982,7 +988,19 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// strArg (decimal scene entity id). baked=0 with enabled=0/range=0 when
     /// the entity owns no probe; the capture itself is not read back.
     ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE = 102,
-    ENGINE_HOST_OP_COUNT = 103
+    /// v1.51 additive Dispatch: (re)builds the flat navmesh grid from the
+    /// edit scene's mesh bounds. Fails when the scene has no mesh bounds.
+    ENGINE_HOST_OP_BAKE_NAVMESH = 103,
+    /// v1.51 additive Dispatch: floatArg = [fromXYZ, toXYZ] (6 finite
+    /// floats). Runs BFS on the baked grid and stores the last path;
+    /// unreachable queries store an empty path (still a dispatch success).
+    ENGINE_HOST_OP_FIND_NAVMESH_PATH = 104,
+    /// v1.51 additive Fetch-only: last path as [u32 count][u32 reserved]
+    /// followed by count XYZ float triples (bottom-up packet order n/a).
+    ENGINE_HOST_OP_GET_NAVMESH_PATH = 105,
+    /// v1.51 additive Fetch-only: NavMeshStateV1 (24B) bake summary.
+    ENGINE_HOST_OP_GET_NAVMESH_STATE = 106,
+    ENGINE_HOST_OP_COUNT = 107
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1280,6 +1298,17 @@ typedef struct LightProbeStateV1 {
     float    range;                ///< influence radius (world units)
     uint32_t reserved;             ///< 0
 } LightProbeStateV1;
+
+/// v1.51 additive: navmesh bake summary. `built` is 1 only after a
+/// successful BAKE_NAVMESH in this session; counts describe the flat grid.
+typedef struct NavMeshStateV1 {
+    uint32_t struct_size;          ///< sizeof == 24
+    uint32_t version;              ///< 1
+    uint32_t built;                ///< 1 when a grid exists
+    uint32_t walkable_cells;       ///< walkable cell count
+    uint32_t path_points;          ///< points in the last stored path
+    uint32_t reserved;             ///< 0
+} NavMeshStateV1;
 
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40

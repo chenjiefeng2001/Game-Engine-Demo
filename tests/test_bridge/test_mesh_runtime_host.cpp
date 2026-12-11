@@ -502,6 +502,69 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   -1);
     }
 
+    // -- v1.51 navmesh -----------------------------------------------------
+    {
+        NavMeshStateV1 before{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_NAVMESH_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&before),
+                                   static_cast<int32_t>(sizeof(before)),
+                                   &result),
+                  0);
+        EXPECT_EQ(before.built, 0u);
+
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_NAVMESH, 0, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        NavMeshStateV1 baked{};
+        ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_NAVMESH_STATE, 0,
+                                   nullptr, nullptr, nullptr,
+                                   reinterpret_cast<uint8_t*>(&baked),
+                                   static_cast<int32_t>(sizeof(baked)),
+                                   &result),
+                  0);
+        EXPECT_EQ(baked.built, 1u);
+        EXPECT_GT(baked.walkable_cells, 0u);
+
+        const float query[6] = {-0.4f, 0.0f, -0.4f, 0.4f, 0.0f, 0.4f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_FIND_NAVMESH_PATH,
+                                      0, 0, nullptr, nullptr, nullptr, query,
+                                      &result),
+                  0);
+        std::vector<uint8_t> pathPacket(8 + 4096 * 12);
+        const int32_t fetched = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_NAVMESH_PATH, 0, nullptr, nullptr,
+            nullptr, pathPacket.data(),
+            static_cast<int32_t>(pathPacket.size()), &result);
+        ASSERT_GT(fetched, 8);
+        uint32_t pointCount = 0;
+        std::memcpy(&pointCount, pathPacket.data(), sizeof(pointCount));
+        EXPECT_GE(pointCount, 2u);
+        EXPECT_LE(pointCount, 4096u);
+        float firstX = 0.0f;
+        float lastX = 0.0f;
+        std::memcpy(&firstX, pathPacket.data() + 8, sizeof(firstX));
+        std::memcpy(&lastX,
+                    pathPacket.data() + 8 +
+                        static_cast<size_t>(pointCount - 1) * 12,
+                    sizeof(lastX));
+        EXPECT_LT(firstX, lastX);
+
+        const float farQuery[6] = {100.0f, 0.0f, 100.0f, 101.0f, 0.0f, 101.0f};
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_FIND_NAVMESH_PATH,
+                                      0, 0, nullptr, nullptr, nullptr,
+                                      farQuery, &result),
+                  0);
+        const int32_t fetchedFar = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_NAVMESH_PATH, 0, nullptr, nullptr,
+            nullptr, pathPacket.data(),
+            static_cast<int32_t>(pathPacket.size()), &result);
+        ASSERT_EQ(fetchedFar, 8);
+        std::memcpy(&pointCount, pathPacket.data(), sizeof(pointCount));
+        EXPECT_EQ(pointCount, 0u);
+    }
+
     // The AO debug channel replaces the frame with the raw AO term. Cleared
     // background depth maps to AO = 1.0 (white), so a real post-pass makes the
     // frame far brighter than normal shading; a no-op would look unchanged.
