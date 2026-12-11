@@ -322,6 +322,60 @@ public partial class HierarchyPanelView : UserControl, IDockPanelView
         }
     }
 
+    // ── Row context menu ─────────────────────────────────────────────────
+    // Right-click semantics mirror Blender's outliner: acting on a row makes
+    // it active first (keeping a multi-selection it belongs to, selecting
+    // only it otherwise), so Rename/Duplicate/Delete always hit the row the
+    // user actually clicked instead of whatever was primary before.
+
+    private static HierarchyRowViewModel? MenuRow(object? sender)
+        => (sender as MenuItem)?.DataContext as HierarchyRowViewModel;
+
+    private void OnSetActiveClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        e.Handled = true;
+    }
+
+    private void OnContextRenameClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        _viewModel.BeginRename(row);
+        FocusRenameEditor(row);
+        e.Handled = true;
+    }
+
+    private void OnContextDuplicateClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        ApplySelectionToTree();
+        if (ViewModel is { CanDuplicateNode: true } shell)
+            shell.DuplicateNodeCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnContextDeleteClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || MenuRow(sender) is not { } row)
+            return;
+
+        _viewModel.SetActive(row.Id);
+        _viewModel.DeleteSelection();
+        ApplySelectionToTree();
+        e.Handled = true;
+    }
+
     private void OnAddEntityClick(object? sender, RoutedEventArgs e)
         => ViewModel?.AddNodeCommand.Execute(null);
 

@@ -32,6 +32,7 @@ public sealed class HierarchyRowViewModel : ObservableObject
     private bool _isVisible = true;
     private bool _isLocked;
     private bool _isSelected;
+    private bool _isActive;
     private bool _isEditing;
     private bool _isOdd;
     private string _editName = string.Empty;
@@ -144,6 +145,17 @@ public sealed class HierarchyRowViewModel : ObservableObject
     {
         get => _isSelected;
         set => Set(ref _isSelected, value);
+    }
+
+    /// <summary>
+    /// The active (primary) object: the row the Active pivot, Cursor to
+    /// Active and Align-to-Active operations read. Distinct from
+    /// <see cref="IsSelected"/> — a multi-selection has exactly one active row.
+    /// </summary>
+    public bool IsActive
+    {
+        get => _isActive;
+        set => Set(ref _isActive, value);
     }
 
     public bool IsEditing

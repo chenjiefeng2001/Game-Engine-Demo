@@ -179,6 +179,20 @@
                            Background="Transparent"
                   AutomationProperties.Name="{Binding AutomationName}"
                   AutomationProperties.AutomationId="{Binding Id}">
+              <nova:NovaGrid.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="{loc:Text hierarchy.context.set-active}"
+                            IsEnabled="{Binding !IsActive}"
+                            Click="OnSetActiveClick" />
+                  <MenuItem Header="{loc:Text viewport.context.rename}"
+                            Click="OnContextRenameClick" />
+                  <MenuItem Header="{loc:Text viewport.context.duplicate}"
+                            Click="OnContextDuplicateClick" />
+                  <Separator />
+                  <MenuItem Header="{loc:Text viewport.context.delete}"
+                            Click="OnContextDeleteClick" />
+                </ContextMenu>
+              </nova:NovaGrid.ContextMenu>
               <!-- Zebra stripe + drop feedback (all hit-test transparent). -->
               <Border Grid.ColumnSpan="4"
                       IsVisible="{Binding IsOdd}"
@@ -201,6 +215,14 @@
                       Width="2" HorizontalAlignment="Left"
                       Background="{DynamicResource Nova.Brush.color.danger}"
                       IsVisible="{Binding IsPlayer}" IsHitTestVisible="False" />
+
+              <!-- Active-object marker: the primary (active) row carries an
+                   accent edge on the right so it stays identifiable inside a
+                   multi-selection without tinting the whole row. -->
+              <Border Grid.Column="0" Grid.ColumnSpan="4"
+                      Width="2" HorizontalAlignment="Right"
+                      Background="{DynamicResource Nova.Brush.color.accent}"
+                      IsVisible="{Binding IsActive}" IsHitTestVisible="False" />
 
               <!-- Eye / lock -->
               <Button Grid.Column="0"
