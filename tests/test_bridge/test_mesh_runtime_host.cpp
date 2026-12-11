@@ -422,6 +422,16 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(before.enabled, 1u);
         EXPECT_FLOAT_EQ(before.range, 2.5f);
 
+        // v1.50 sampling baseline: Normal shading before the bake (probe
+        // has no capture yet, so the shader keeps its ambient terms).
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 0, 0,
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> beforeBakePixels;
+        ASSERT_GT(engineHost->ReadPresentationPixels(beforeBakePixels), 0);
+
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_BAKE_LIGHT_PROBE,
                                       0, 0, probeIdText.c_str(), nullptr,
                                       nullptr, nullptr, &result),
@@ -435,6 +445,47 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                   0);
         EXPECT_EQ(after.baked, 1u);
         EXPECT_EQ(after.enabled, 1u);
+
+        // The baked probe must actually change the shaded frame: nearest
+        // probe sampling blends the ambient term by range falloff.
+        ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+        std::vector<uint8_t> afterBakePixels;
+        ASSERT_GT(engineHost->ReadPresentationPixels(afterBakePixels), 0);
+        ASSERT_EQ(afterBakePixels.size(), beforeBakePixels.size());
+        // Measure only the central region (where the mesh and the probe's
+        // range falloff actually apply) so the mostly-background frame does
+        // not dilute the signal.
+        const int32_t frameW = engineHost->PresentationTargetWidth();
+        const int32_t frameH = engineHost->PresentationTargetHeight();
+        ASSERT_GT(frameW, 8);
+        ASSERT_GT(frameH, 8);
+        double absDiffSum = 0.0;
+        int64_t diffCount = 0;
+        for (int32_t y = frameH / 4; y < frameH * 3 / 4; ++y) {
+            for (int32_t x = frameW / 4; x < frameW * 3 / 4; ++x) {
+                const size_t off =
+                    (static_cast<size_t>(y) * static_cast<size_t>(frameW) +
+                     static_cast<size_t>(x)) * 4;
+                absDiffSum +=
+                    std::abs(static_cast<int>(afterBakePixels[off]) -
+                             static_cast<int>(beforeBakePixels[off])) +
+                    std::abs(static_cast<int>(afterBakePixels[off + 1]) -
+                             static_cast<int>(beforeBakePixels[off + 1])) +
+                    std::abs(static_cast<int>(afterBakePixels[off + 2]) -
+                             static_cast<int>(beforeBakePixels[off + 2]));
+                ++diffCount;
+            }
+        }
+        const double meanAbsDiff =
+            absDiffSum / static_cast<double>(diffCount) / 3.0;
+        // Unwired sampling renders the identical frame twice (diff exactly
+        // 0); the baked probe blends the ambient term toward its capture.
+        EXPECT_GT(meanAbsDiff, 0.25);
+        // Restore the AO debug channel the following sections expect.
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_VIEW_MODE, 16,
+                                      0, nullptr, nullptr, nullptr, nullptr,
+                                      &result),
+                  0);
 
         LightProbeStateV1 unknown{};
         ASSERT_GT(EngineHost_Fetch(host, ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE,
