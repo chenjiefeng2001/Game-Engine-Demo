@@ -1,0 +1,46 @@
+#pragma once
+
+// Editor script host (v1.52): runs a Lua editor script in a fresh sandboxed
+// LuaEngine and records the editor operations it requests instead of
+// applying them. The managed editor owns the document, so recorded ops are
+// returned as JSON and applied there as one undoable transaction; a script
+// error discards every recorded op.
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Engine {
+namespace Scripting {
+class LuaEngine;
+}
+} // namespace Engine
+
+namespace editor_bridge {
+
+struct EditorScriptOp {
+    std::string kind;    // "select" | "setPosition" | "moveSelected" | "frameSelected" | "log"
+    std::string name;    // select / setPosition target node name
+    std::string message; // log payload
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+class EditorScriptHost {
+public:
+    EditorScriptHost() = default;
+    ~EditorScriptHost() = default;
+
+    EditorScriptHost(const EditorScriptHost&) = delete;
+    EditorScriptHost& operator=(const EditorScriptHost&) = delete;
+
+    // Executes the script at `absolutePath` in a fresh sandboxed Lua state
+    // with an instruction budget. On success `ops` holds the recorded
+    // editor operations in call order; on failure `error` describes why and
+    // no ops are reported.
+    bool Execute(const std::string& absolutePath,
+                 std::vector<EditorScriptOp>* ops, std::string* error);
+};
+
+} // namespace editor_bridge

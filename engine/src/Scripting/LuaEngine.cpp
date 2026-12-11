@@ -205,7 +205,7 @@ namespace Engine { namespace Scripting {
     void LuaEngine::RegisterFunction(const std::string& name, std::function<int(lua_State*)> func) {
         if (!m_State) return;
         auto storedFunc = std::make_shared<std::function<int(lua_State*)>>(std::move(func));
-        m_Functions[name] = *storedFunc;
+        m_Functions[name] = storedFunc;
         lua_pushlightuserdata(m_State, storedFunc.get());
         lua_pushcclosure(m_State, [](lua_State* L) -> int {
             auto* fp = static_cast<std::function<int(lua_State*)>*>(lua_touserdata(L, lua_upvalueindex(1)));

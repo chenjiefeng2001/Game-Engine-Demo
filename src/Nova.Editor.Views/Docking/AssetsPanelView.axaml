@@ -257,6 +257,8 @@
               <ContextMenu>
                 <MenuItem Header="{loc:Text assets.assign}"
                           Command="{Binding AssignSelectedCommand}" />
+                <MenuItem Header="{loc:Text assets.run-script}"
+                          Command="{Binding RunEditorScriptCommand}" />
                 <MenuItem Header="{loc:Text assets.copy-path}"
                           Command="{Binding CopySelectedPathCommand}" />
                 <MenuItem Header="{loc:Text assets.reveal}"

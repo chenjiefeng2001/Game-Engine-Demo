@@ -661,7 +661,11 @@ typedef int32_t EngineHostStage;
 /// it as [u32 count][u32 reserved][count x 3 x f32], and Fetch op 106
 /// GET_NAVMESH_STATE reports NavMeshStateV1 (24B); overlay bit 14 draws the
 /// walkable boundary and last path. Ops 0..102 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 51)
+/// v1.51 -> v1.52: additive Dispatch op 107 EXECUTE_EDITOR_SCRIPT runs a
+/// sandboxed Lua editor script and records its editor operations, plus
+/// Fetch-only op 108 GET_EDITOR_SCRIPT_RESULT returning the recorded ops as
+/// JSON. Ops 0..106 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 52)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1000,7 +1004,16 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_GET_NAVMESH_PATH = 105,
     /// v1.51 additive Fetch-only: NavMeshStateV1 (24B) bake summary.
     ENGINE_HOST_OP_GET_NAVMESH_STATE = 106,
-    ENGINE_HOST_OP_COUNT = 107
+    /// v1.52 additive Dispatch: strArg = absolute Lua script path. Runs the
+    /// script in a fresh sandboxed Lua state with the editor_* recording
+    /// bindings; recorded ops are returned by GET_EDITOR_SCRIPT_RESULT for
+    /// the managed editor to apply as one transaction. A script error is a
+    /// dispatch failure and records nothing.
+    ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT = 107,
+    /// v1.52 additive Fetch-only: UTF-8 JSON of the last execution result
+    /// ({ok, ops[], error}) from EXECUTE_EDITOR_SCRIPT.
+    ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT = 108,
+    ENGINE_HOST_OP_COUNT = 109
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

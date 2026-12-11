@@ -1,4 +1,5 @@
 using Nova.Editor.Services;
+using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.Docking;
@@ -2220,6 +2221,61 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Editor_script_applies_recorded_ops_as_one_transaction()
+    {
+        using var legacy = new Fixture();
+        var legacyRoot = Path.Combine(
+            Path.GetTempPath(), $"nova-script-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(legacyRoot, "scripts"));
+        File.WriteAllText(Path.Combine(legacyRoot, "scripts", "test.lua"),
+            "editor_log(\"x\")\n");
+        legacy.Workspace.AssetCatalog = new AssetCatalog(legacyRoot);
+        legacy.Workspace.AssetCatalog.Rebuild();
+        Assert.IsFalse(legacy.Scene.SupportsEditorScripts);
+        Assert.IsFalse(legacy.Scene.RunEditorScript("scripts/test.lua"));
+        Assert.AreEqual(0, legacy.Source.ExecuteEditorScriptCalls,
+            "a pre-v1.52 host must never receive op 107");
+
+        using var fixture = new Fixture(editorScripts: true);
+        var root = Path.Combine(
+            Path.GetTempPath(), $"nova-script-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "scripts"));
+        File.WriteAllText(Path.Combine(root, "scripts", "test.lua"),
+            "editor_log(\"x\")\n");
+        fixture.Workspace.AssetCatalog = new AssetCatalog(root);
+        fixture.Workspace.AssetCatalog.Rebuild();
+        Assert.IsNotNull(
+            fixture.Workspace.AssetCatalog.FindByRelativePath("scripts/test.lua"),
+            "catalog root: " + root);
+        fixture.Source.EditorScriptJson =
+            "{\"ok\":true,\"ops\":[" +
+            "{\"op\":\"select\",\"name\":\"Enemy\"}," +
+            "{\"op\":\"setPosition\",\"name\":\"Enemy\",\"x\":9,\"y\":8,\"z\":7}," +
+            "{\"op\":\"log\",\"message\":\"done\"}]}";
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        Assert.IsTrue(fixture.Scene.RunEditorScript("scripts/test.lua"));
+        Assert.AreEqual(1, fixture.Source.ExecuteEditorScriptCalls);
+        Assert.AreEqual("entity.enemy",
+            fixture.Workspace.Selection.SelectedId!.Value.Value);
+        var enemy = fixture.Workspace.Document.Find(new UiId("entity.enemy"))!;
+        Assert.AreEqual(9d, enemy.GetProperty("position.x"));
+        Assert.AreEqual(8d, enemy.GetProperty("position.y"));
+        Assert.AreEqual(undoBefore + 1, fixture.Workspace.History.UndoCount,
+            "all transform ops join one composite undo entry");
+        StringAssert.Contains(fixture.Scene.DeltaText, "done");
+
+        fixture.Source.EditorScriptJson =
+            "{\"ok\":true,\"ops\":[" +
+            "{\"op\":\"setPosition\",\"name\":\"Ghost\",\"x\":1,\"y\":1,\"z\":1}]}";
+        var undoBeforeAbort = fixture.Workspace.History.UndoCount;
+        Assert.IsFalse(fixture.Scene.RunEditorScript("scripts/test.lua"));
+        Assert.AreEqual(undoBeforeAbort, fixture.Workspace.History.UndoCount,
+            "an unknown target aborts the script before anything applies");
+        Assert.AreEqual(9d, enemy.GetProperty("position.x"));
+    }
+
+    [TestMethod]
     public void Skeleton_overlay_is_gated_by_the_v145_capability()
     {
         using var legacy = new Fixture();
@@ -2659,7 +2715,8 @@ public sealed class SceneViewportWiringTests
             bool iblSource = false,
             bool materialPreview = false,
             bool lightProbes = false,
-            bool navMesh = false)
+            bool navMesh = false,
+            bool editorScripts = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2681,6 +2738,7 @@ public sealed class SceneViewportWiringTests
                 SupportsMaterialPreview = materialPreview,
                 SupportsLightProbes = lightProbes,
                 SupportsNavMesh = navMesh,
+                SupportsEditorScripts = editorScripts,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3064,6 +3122,23 @@ public sealed class SceneViewportWiringTests
         {
             built = _navBaked;
             walkableCells = _navBaked ? 42u : 0u;
+            return true;
+        }
+
+        public int ExecuteEditorScriptCalls { get; private set; }
+        public string? LastExecutedScriptPath { get; private set; }
+        public string EditorScriptJson { get; set; } = "{\"ok\":true,\"ops\":[]}";
+
+        public bool ExecuteEditorScript(string absolutePath)
+        {
+            ExecuteEditorScriptCalls++;
+            LastExecutedScriptPath = absolutePath;
+            return true;
+        }
+
+        public bool TryGetEditorScriptResult(out string json)
+        {
+            json = EditorScriptJson;
             return true;
         }
 

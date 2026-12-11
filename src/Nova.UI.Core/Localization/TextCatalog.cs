@@ -212,6 +212,9 @@ public static class TextCatalogFactory
         yield return New("assets.move.protected.prefab", "Prefab sources cannot be moved from the asset browser");
         yield return New("assets.move.unsupported-type", "{0} assets do not have a move-safe reference consumer");
         yield return New("assets.assign", "Assign to selected");
+        yield return New("assets.run-script", "Run Editor Script");
+        yield return New("viewport.script.applied", "Editor script applied ({0} ops)");
+        yield return New("viewport.script.failed", "Editor script failed");
         yield return New("assets.assign.done", "Assigned {0} to the selected entity");
         yield return New("assets.assign.failed", "Could not assign the asset: {0}");
         yield return New("assets.assign.unknown-error", "unknown error");

@@ -1,4 +1,5 @@
 #include "EngineHost.h"
+#include "EditorScriptHost.h"
 #include "PresentationSurfaceD3D12.h"
 #include "SharedTextureProducerD3D11.h"
 #include "ViewportSelectionMask.h"
@@ -3417,7 +3418,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             op == ENGINE_HOST_OP_GET_LIGHT_PROBE_STATE ||
             // v1.51: navmesh path/state reads are pure queries.
             op == ENGINE_HOST_OP_GET_NAVMESH_PATH ||
-            op == ENGINE_HOST_OP_GET_NAVMESH_STATE;
+            op == ENGINE_HOST_OP_GET_NAVMESH_STATE ||
+            // v1.52: script results only ever leave through Fetch.
+            op == ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3503,6 +3506,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return 8 + 4096 * 12;
     case ENGINE_HOST_OP_GET_NAVMESH_STATE:
         return static_cast<int32_t>(sizeof(NavMeshStateV1));
+    case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT:
+        return 65536;
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -3991,6 +3996,50 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             Engine::Vec3(floatArg[3], floatArg[4], floatArg[5]), path);
         return 0;
     }
+    case ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT: {
+        const char* path = strArg ? strArg : "";
+        if (*path == '\0')
+            return fail("execute editor script: path must not be empty");
+        EditorScriptHost host;
+        std::vector<EditorScriptOp> ops;
+        std::string error;
+        const bool ok = host.Execute(path, &ops, &error);
+        nlohmann::json doc;
+        doc["ok"] = ok;
+        if (ok) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& op : ops) {
+                nlohmann::json entry;
+                entry["op"] = op.kind;
+                if (op.kind == "select" || op.kind == "setPosition")
+                    entry["name"] = op.name;
+                if (op.kind == "setPosition") {
+                    entry["x"] = op.x;
+                    entry["y"] = op.y;
+                    entry["z"] = op.z;
+                } else if (op.kind == "moveSelected") {
+                    entry["dx"] = op.x;
+                    entry["dy"] = op.y;
+                    entry["dz"] = op.z;
+                } else if (op.kind == "log") {
+                    entry["message"] = op.message;
+                }
+                arr.push_back(std::move(entry));
+            }
+            doc["ops"] = std::move(arr);
+            m_EditorScriptResultJson = doc.dump();
+            if (m_EditorScriptResultJson.size() > 65000) {
+                m_EditorScriptResultJson =
+                    "{\"ok\":false,\"error\":\"script result exceeds 64KiB\"}";
+                return fail("execute editor script: result exceeds 64KiB");
+            }
+            return 0;
+        }
+        doc["error"] = error;
+        doc["ops"] = nlohmann::json::array();
+        m_EditorScriptResultJson = doc.dump();
+        return fail(("execute editor script: " + error).c_str());
+    }
     case ENGINE_HOST_OP_SET_WEIGHT_BONE: {
         if (!m_Application)
             return fail("set weight bone: runtime unavailable");
@@ -4245,6 +4294,17 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         }
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT: {
+        const int32_t bytes =
+            static_cast<int32_t>(m_EditorScriptResultJson.size());
+        if (capacity < bytes)
+            return fail("get editor script result: output buffer too small");
+        if (bytes > 0) {
+            std::memcpy(outBuffer, m_EditorScriptResultJson.data(),
+                        static_cast<size_t>(bytes));
+        }
+        return bytes;
     }
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE: {
         if (capacity < static_cast<int32_t>(sizeof(SceneProjectionStateV1)))

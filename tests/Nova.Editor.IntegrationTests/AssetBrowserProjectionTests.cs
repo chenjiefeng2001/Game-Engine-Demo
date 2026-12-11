@@ -31,6 +31,31 @@ public sealed class AssetBrowserProjectionTests
     }
 
     [TestMethod]
+    public void Run_editor_script_command_gates_on_script_kind_and_handler()
+    {
+        File.WriteAllText(Path.Combine(_directory, "tool.lua"), "-- lua\n");
+        var vm = new AssetBrowserViewModel(_directory);
+        var text = vm.Cards.Single(card => card.Name == "a.txt");
+        vm.SelectCard(text);
+        Assert.IsFalse(vm.RunEditorScriptCommand.CanExecute(null));
+
+        string? seen = null;
+        vm.RunScriptHandler = relative =>
+        {
+            seen = relative;
+            return true;
+        };
+        Assert.IsFalse(vm.RunEditorScriptCommand.CanExecute(null),
+            "a non-script selection stays disabled even with a handler");
+
+        var script = vm.Cards.Single(card => card.Name == "tool.lua");
+        vm.SelectCard(script);
+        Assert.IsTrue(vm.RunEditorScriptCommand.CanExecute(null));
+        vm.RunEditorScriptCommand.Execute(null);
+        Assert.AreEqual("tool.lua", seen);
+    }
+
+    [TestMethod]
     public void Material_selection_renders_a_preview_through_the_handler()
     {
         File.WriteAllText(Path.Combine(_directory, "red.material.json"), "{}");

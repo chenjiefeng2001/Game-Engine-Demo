@@ -303,6 +303,20 @@ public interface IViewportFrameSource
     }
 
     /// <summary>
+    /// v1.52 (op 107): runs a sandboxed Lua editor script by absolute path;
+    /// its editor operations are recorded, not applied, and read back via
+    /// <see cref="TryGetEditorScriptResult"/>.
+    /// </summary>
+    bool ExecuteEditorScript(string absolutePath) => false;
+
+    /// <summary>v1.52 (op 108): JSON result ({ok, ops[], error}) of the last run.</summary>
+    bool TryGetEditorScriptResult(out string json)
+    {
+        json = string.Empty;
+        return false;
+    }
+
+    /// <summary>
     /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
     /// Default false keeps fake sources from claiming lighting state.
     /// </summary>

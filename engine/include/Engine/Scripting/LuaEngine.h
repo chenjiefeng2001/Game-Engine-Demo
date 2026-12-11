@@ -217,7 +217,11 @@ namespace Engine { namespace Scripting {
         lua_State* m_State = nullptr;
 
         // 注册的 C++ 函数（保持引用避免 GC）
-        std::unordered_map<std::string, std::function<int(lua_State*)>> m_Functions;
+        // shared_ptr keeps each registered std::function alive for the
+        // lua lightuserdata upvalue that points at it (RegisterFunction).
+        std::unordered_map<std::string,
+                           std::shared_ptr<std::function<int(lua_State*)>>>
+            m_Functions;
 
         // 热重载
         std::vector<ScriptWatchEntry> m_WatchedScripts;
