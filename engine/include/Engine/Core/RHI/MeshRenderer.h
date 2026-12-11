@@ -407,6 +407,10 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // ── v3 SplotMap 指针（由外部设置，不拥有所有权） ──
         RHI::MeshSlotMap*    m_MeshSlotMap    = nullptr;
         RHI::TextureSlotMap* m_TextureSlotMap = nullptr;
+        // ExtractScene mesh->handle registry: first extraction copies the
+        // mesh into the slot map; later edits to the source mesh are not
+        // re-registered (legacy path; production uses Render()).
+        std::unordered_map<Mesh*, RHI::MeshHandle> m_MeshHandles;
     };
 
 } // namespace Engine
