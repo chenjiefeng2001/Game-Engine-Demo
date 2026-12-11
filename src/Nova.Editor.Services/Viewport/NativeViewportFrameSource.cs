@@ -336,6 +336,19 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool ClearTransformOverrides()
         => !_disposed && _session.ClearTransformOverrides();
 
+    public bool SetAnimationScrub(bool enabled, float timeSeconds)
+        => !_disposed && _session.SetAnimationScrub(enabled, timeSeconds);
+
+    public bool TryGetAnimationScrubState(out bool enabled,
+        out float timeSeconds, out float durationSeconds)
+    {
+        enabled = false;
+        timeSeconds = 0f;
+        durationSeconds = 0f;
+        return !_disposed && _session.TryGetAnimationScrubState(
+            out enabled, out timeSeconds, out durationSeconds);
+    }
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

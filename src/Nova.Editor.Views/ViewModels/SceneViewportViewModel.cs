@@ -130,6 +130,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private SceneNode? _inspectedNode;
     private MeshVertexData? _inspectedVertex;
     private int _inspectedVertexIndex = -1;
+    private bool _animationScrubEnabled;
+    private float _animationScrubTime;
+    private float _animationScrubDuration;
     private string _iblSourcePath = string.Empty;
     private string _iblSourceDraft = string.Empty;
     private double _widthDip;
@@ -3282,6 +3285,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         RefreshEnvironmentState();
         // v1.53: adopt the engine-global shadow state the same way.
         RefreshShadowState();
+        // v1.56: adopt the engine-global scrub state the same way.
+        RefreshAnimationScrubState();
+        Raise(nameof(SupportsAnimationScrub));
         Raise(nameof(SupportsShadow));
         Raise(nameof(SupportsIBLSource));
         Raise(nameof(CanSetIblSource));
@@ -5249,6 +5255,79 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (!source.SetShadowEnabled(_shadowEnabled))
             return false;
         RefreshShadowState();
+        return true;
+    }
+
+    /// <summary>v1.56: op 114/115 edit-mode animation scrubbing surface.</summary>
+    public bool SupportsAnimationScrub => Capabilities.SupportsAnimationScrub;
+
+    /// <summary>
+    /// Authored scrub lock. The native host is authoritative, so the
+    /// setter pushes the flag/time and then re-reads the real state.
+    /// </summary>
+    public bool AnimationScrubEnabled
+    {
+        get => _animationScrubEnabled;
+        set
+        {
+            var previous = _animationScrubEnabled;
+            if (!Set(ref _animationScrubEnabled, value))
+                return;
+            if (Capabilities.SupportsAnimationScrub && !ApplyAnimationScrub())
+                Set(ref _animationScrubEnabled, previous,
+                    nameof(AnimationScrubEnabled));
+        }
+    }
+
+    /// <summary>Scrub time in seconds; edits push through op 114.</summary>
+    public float AnimationScrubTime
+    {
+        get => _animationScrubTime;
+        set
+        {
+            var clamped = Math.Clamp(value, 0f,
+                _animationScrubDuration > 0f ? _animationScrubDuration : value);
+            if (!Set(ref _animationScrubTime, clamped))
+                return;
+            if (_animationScrubEnabled && Capabilities.SupportsAnimationScrub)
+                ApplyAnimationScrub();
+        }
+    }
+
+    /// <summary>Longest attached clip duration reported by the host.</summary>
+    public float AnimationScrubDuration => _animationScrubDuration;
+
+    /// <summary>
+    /// Adopts the native scrub state (toggle, time, longest clip).
+    /// </summary>
+    public void RefreshAnimationScrubState()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsAnimationScrub)
+            return;
+        if (!source.TryGetAnimationScrubState(out var enabled,
+                out var time, out var duration))
+            return;
+        Set(ref _animationScrubEnabled, enabled, nameof(AnimationScrubEnabled));
+        Set(ref _animationScrubTime, time, nameof(AnimationScrubTime));
+        if (Set(ref _animationScrubDuration, duration,
+                nameof(AnimationScrubDuration)))
+            Raise(nameof(AnimationScrubSliderMaximum));
+    }
+
+    /// <summary>Slider maximum; a zero duration disables meaningful scrubbing.</summary>
+    public float AnimationScrubSliderMaximum =>
+        _animationScrubDuration > 0f ? _animationScrubDuration : 0.01f;
+
+    private bool ApplyAnimationScrub()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsAnimationScrub)
+            return false;
+        if (!source.SetAnimationScrub(_animationScrubEnabled,
+                _animationScrubTime))
+            return false;
+        RefreshAnimationScrubState();
         return true;
     }
 

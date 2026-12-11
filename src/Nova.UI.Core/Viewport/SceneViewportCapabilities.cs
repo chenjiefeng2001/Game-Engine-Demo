@@ -141,6 +141,11 @@ public interface ISceneViewportCapabilities
     /// the ack-gated projection patch. Older hosts keep the patch cadence.
     /// </summary>
     bool SupportsTransformOverrides { get; }
+    /// <summary>
+    /// v1.56: ops 114/115 seek edit-scene skinning poses to an explicit
+    /// time for animation scrubbing. Older hosts keep playback-only poses.
+    /// </summary>
+    bool SupportsAnimationScrub { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -182,7 +187,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsNavMesh = false,
     bool SupportsEditorScripts = false,
     bool SupportsShadow = false,
-    bool SupportsTransformOverrides = false) : ISceneViewportCapabilities
+    bool SupportsTransformOverrides = false,
+    bool SupportsAnimationScrub = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -433,6 +439,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostTransformOverrides;
 
     /// <summary>
+    /// v1.56 profile: the op-capabilities surface plus ops 114/115 for
+    /// edit-mode animation scrubbing.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostAnimationScrub { get; } =
+        EngineHostOpCapabilities with { SupportsAnimationScrub = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -460,6 +473,8 @@ public sealed record SceneViewportCapabilities(
             SupportsShadow = SupportsShadow && Has(109) && Has(110),
             SupportsTransformOverrides = SupportsTransformOverrides &&
                                          Has(111) && Has(112),
+            SupportsAnimationScrub = SupportsAnimationScrub && Has(114) &&
+                                     Has(115),
         };
     }
 
@@ -469,7 +484,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 55) && opCount >= 114
+        => abiVersion >= ((1 << 16) | 56) && opCount >= 116
+               ? EngineHostAnimationScrub
+          : abiVersion >= ((1 << 16) | 55) && opCount >= 114
                ? EngineHostOpCapabilities
           : abiVersion >= ((1 << 16) | 54) && opCount >= 113
                ? EngineHostTransformOverrides

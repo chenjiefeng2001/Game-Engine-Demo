@@ -589,6 +589,7 @@ public static class TextCatalogFactory
             "Vertex {0}: ({1:0.###}, {2:0.###}, {3:0.###}) N=({4:0.###}, {5:0.###}, {6:0.###}) UV=({7:0.###}, {8:0.###})");
         yield return New("viewport.vertexinspect.none", "No vertex within reach");
         yield return New("viewport.vertexinspect.unavailable", "Vertex data unavailable for this mesh");
+        yield return New("viewport.animscrub.toggle", "Scrub animation");
         yield return New("viewport.ibl.source", "Environment HDR path");
         yield return New("viewport.ibl.apply", "Apply Environment");
         yield return New("viewport.ibl.browse", "Browse...");

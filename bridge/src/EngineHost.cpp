@@ -5,6 +5,7 @@
 #include "ViewportSelectionMask.h"
 #include <array>
 #include "Engine/Application.h"
+#include "Engine/Animation/SkinningComponent.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
 #include "Engine/OpenGL/OpenGLGraphicsFactory.h"
@@ -1915,6 +1916,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // acked projection patch for this frame (and every frame
             // until cleared at drag end).
             ApplyTransformOverrides(frameScene);
+            // v1.56: edit-mode animation scrub lock (no-op while disabled).
+            ApplyAnimationScrub(frameScene);
             // ── HRC-3 P1.1 根因修复（B1）────────────────────────────────────────
             // B1 根因：`OpenGLFramebuffer::Clear()` 的实现是 Bind → Clear → **Unbind**，
             // 因此旧顺序 `Bind(); Clear();` 在 Clear() 返回时已经把 target 换回默认帧缓冲，
@@ -3413,6 +3416,30 @@ void EngineHost::ApplyTransformOverrides(Engine::Scene* scene) {
     }
 }
 
+void EngineHost::ApplyAnimationScrub(Engine::Scene* scene) {
+    if (!scene || !m_AnimationScrubEnabled || !m_Session ||
+        scene != m_Session->GetEditScene())
+        return;
+    for (Engine::GameObject* obj : scene->GetAllEntities()) {
+        if (!obj) continue;
+        if (auto* skin = obj->GetComponent<Engine::SkinningComponent>())
+            skin->ScrubTo(m_AnimationScrubTime);
+    }
+}
+
+float EngineHost::MaxEditSceneAnimationDuration(Engine::Scene* scene) {
+    float duration = 0.0f;
+    if (!scene) return duration;
+    for (Engine::GameObject* obj : scene->GetAllEntities()) {
+        if (!obj) continue;
+        if (auto* skin = obj->GetComponent<Engine::SkinningComponent>()) {
+            if (const auto& anim = skin->GetAnimation())
+                duration = std::max(duration, anim->GetDuration());
+        }
+    }
+    return duration;
+}
+
 bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
     // HRC-3 P2：presentation frame 只能通过 EngineHost_Fetch 取。
     // HRC-3 D3：`PICK` 的**结果读取**同样只能经 EngineHost_Fetch。
@@ -3448,7 +3475,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             // v1.53: shadow state is a pure query.
             op == ENGINE_HOST_OP_GET_SHADOW_STATE ||
             // v1.55: the capability mask only ever leaves through Fetch.
-            op == ENGINE_HOST_OP_GET_OP_CAPABILITIES;
+            op == ENGINE_HOST_OP_GET_OP_CAPABILITIES ||
+            // v1.56: scrub state is a pure query.
+            op == ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3540,6 +3569,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(ShadowStateV1));
     case ENGINE_HOST_OP_GET_OP_CAPABILITIES:
         return static_cast<int32_t>(sizeof(OpCapabilitiesV1));
+    case ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE:
+        return static_cast<int32_t>(sizeof(AnimationScrubStateV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -4012,6 +4043,17 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         m_TransformOverrides.clear();
         return 0;
     }
+    case ENGINE_HOST_OP_SET_ANIMATION_SCRUB: {
+        if (arg0 != 0 && arg0 != 1)
+            return fail("set animation scrub: flag must be 0 or 1");
+        if (arg0 == 1) {
+            if (!floatArg || !std::isfinite(floatArg[0]) || floatArg[0] < 0.0f)
+                return fail("set animation scrub: time must be finite and >= 0");
+            m_AnimationScrubTime = floatArg[0];
+        }
+        m_AnimationScrubEnabled = arg0 != 0;
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE: {
         if (!m_Application)
             return fail("set environment source: runtime unavailable");
@@ -4425,6 +4467,20 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         }
         std::memcpy(outBuffer, &caps, sizeof(caps));
         return static_cast<int32_t>(sizeof(caps));
+    }
+    case ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE: {
+        if (capacity < static_cast<int32_t>(sizeof(AnimationScrubStateV1)))
+            return fail("get animation scrub state: output buffer too small");
+        AnimationScrubStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        state.enabled = m_AnimationScrubEnabled ? 1u : 0u;
+        state.time_seconds = m_AnimationScrubTime;
+        if (m_Session)
+            state.duration_seconds =
+                MaxEditSceneAnimationDuration(m_Session->GetEditScene());
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
     }
     case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT: {
         const int32_t bytes =

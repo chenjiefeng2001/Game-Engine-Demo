@@ -348,6 +348,22 @@ public interface IViewportFrameSource
     /// <summary>v1.54 (op 112): drops all ephemeral drag overrides.</summary>
     bool ClearTransformOverrides() => false;
 
+    /// <summary>
+    /// v1.56 (op 114): locks/unlocks edit-mode animation scrubbing at a
+    /// local timeline time. Offline/fake sources stay inert.
+    /// </summary>
+    bool SetAnimationScrub(bool enabled, float timeSeconds) => false;
+
+    /// <summary>v1.56 (op 115): scrub summary (toggle, time, longest clip).</summary>
+    bool TryGetAnimationScrubState(out bool enabled, out float timeSeconds,
+        out float durationSeconds)
+    {
+        enabled = false;
+        timeSeconds = 0f;
+        durationSeconds = 0f;
+        return false;
+    }
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

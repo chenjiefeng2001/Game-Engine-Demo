@@ -75,6 +75,13 @@ namespace Engine {
         EvaluatePose();
     }
 
+    void SkinningComponent::ScrubTo(float32 time) {
+        if (!m_Animation || !m_Skeleton)
+            return;
+        m_Animation->Seek(time);
+        EvaluatePose();
+    }
+
     void SkinningComponent::EvaluatePose() {
         if (!m_Skeleton || !m_PoseEvaluator)
             return;

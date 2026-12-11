@@ -216,6 +216,22 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(shadowless.SupportsNavMesh);
         Assert.IsTrue(shadowless.SupportsTransformOverrides);
 
+        // v1.56 adds ops 114/115 for edit-mode animation scrubbing; the
+        // 114-op mask built above now lacks both, so scrub downgrades.
+        Assert.IsFalse(trimmed.SupportsAnimationScrub);
+        var scrubbed = SceneViewportCapabilities.FromAbi((1 << 16) | 56, 116);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostAnimationScrub,
+            scrubbed);
+        Assert.IsTrue(scrubbed.SupportsAnimationScrub);
+        Assert.IsTrue(scrubbed.SupportsTransformOverrides);
+        var fullMask116 = new ulong[4];
+        for (var op = 0; op < 116; op++)
+            fullMask116[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(scrubbed, scrubbed.WithOpMask(fullMask116));
+        var noScrub = (ulong[])fullMask116.Clone();
+        noScrub[115 / 64] &= ~(1ul << (115 % 64));
+        Assert.IsFalse(scrubbed.WithOpMask(noScrub).SupportsAnimationScrub);
+
         // An empty mask strips every op-backed flag but keeps tier basics.
         var empty = probed.WithOpMask(new ulong[4]);
         Assert.IsFalse(empty.SupportsSSAO);
