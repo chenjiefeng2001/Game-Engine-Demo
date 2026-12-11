@@ -9,6 +9,57 @@ namespace Nova.Editor.IntegrationTests;
 [TestClass]
 public sealed class TransformGizmoMathTests
 {
+    private static float[] IdentityVp() => new float[]
+    {
+        1f, 0f, 0f, 0f,
+        0f, 1f, 0f, 0f,
+        0f, 0f, 1f, 0f,
+        0f, 0f, 0f, 1f,
+    };
+
+    [TestMethod]
+    public void Nearest_vertex_search_picks_closest_within_radius()
+    {
+        var positions = new[]
+        {
+            new Vector3(-0.8f, 0f, 0f),
+            new Vector3(0.75f, 0.05f, 0f),
+            new Vector3(0f, 0.9f, 0f),
+        };
+        // Identity VP over 100x100: screen x = (ndc+1)/2*100, y flipped.
+        // Vertex 1 projects to about (87.5, 47.5); vertex 0 to (10, 50).
+        Assert.IsTrue(TransformGizmoMath.TryFindNearestVertex(
+            positions, IdentityVp(), 100f, 100f, new Vector2(85f, 48f), 24f,
+            out var index));
+        Assert.AreEqual(1, index);
+        // Sweet spot between two vertices but outside both radii when the
+        // radius is tiny.
+        Assert.IsFalse(TransformGizmoMath.TryFindNearestVertex(
+            positions, IdentityVp(), 100f, 100f, new Vector2(50f, 50f), 5f,
+            out _));
+        Assert.IsFalse(TransformGizmoMath.TryFindNearestVertex(
+            Array.Empty<Vector3>(), IdentityVp(), 100f, 100f,
+            new Vector2(50f, 50f), 24f, out _));
+        Assert.IsFalse(TransformGizmoMath.TryFindNearestVertex(
+            positions, null, 100f, 100f, new Vector2(50f, 50f), 24f,
+            out _));
+    }
+
+    [TestMethod]
+    public void Nearest_vertex_search_skips_behind_camera()
+    {
+        // VP whose w row negates forward points: w = -z, so a point at
+        // z=+1 has w=-1 and must be skipped; z=-1 has w=1 and projects.
+        var vp = IdentityVp();
+        vp[11] = -1f;
+        vp[15] = 0f;
+        var positions = new[] { new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, -1f) };
+        Assert.IsTrue(TransformGizmoMath.TryFindNearestVertex(
+            positions, vp, 100f, 100f, new Vector2(50f, 50f), 24f,
+            out var index));
+        Assert.AreEqual(1, index);
+    }
+
     [TestMethod]
     public void World_transform_composes_hierarchy()
     {

@@ -142,6 +142,12 @@
                      Width="6" Height="6"
                      Fill="{DynamicResource Nova.Brush.color.accent}"
                      IsVisible="False" />
+            <Ellipse x:Name="VertexInspectMarker"
+                     Width="9" Height="9"
+                     Stroke="{DynamicResource Nova.Brush.color.accent}"
+                     StrokeThickness="2"
+                     Fill="Transparent"
+                     IsVisible="False" />
             <Border x:Name="MeasureLabel"
                     Background="{DynamicResource Nova.Brush.color.bg.elevated}"
                     BorderBrush="{DynamicResource Nova.Brush.color.border.default}"
@@ -942,6 +948,11 @@
                             <TextBlock Text="{Binding ShadowStatus}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasShadowStatus}" />
+                            <CheckBox Content="{loc:Text viewport.vertexinspect.toggle}"
+                                      IsChecked="{Binding VertexInspectEnabled, Mode=TwoWay}" />
+                            <TextBlock Text="{Binding VertexInspectStatus}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasVertexInspectStatus}" />
                           </StackPanel>
                         </nova:NovaGrid>
                         </ScrollViewer>

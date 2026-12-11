@@ -552,6 +552,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                     projection.TryGetManagedId(sceneEntityId, out var managedId))
                 {
                     ApplyPointSelection(managedId);
+                    TryInspectPickedVertex(managedId);
                 }
                 else
                 {
@@ -570,6 +571,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             }
             else if (outcome == ViewportPickOutcome.Miss)
             {
+                if (_viewModel is { VertexInspectEnabled: true })
+                    _viewModel.ClearVertexInspect();
                 if (!_pickAdditive && !_pickToggle)
                 {
                     ViewModel?.Workspace.Selection.Clear();
@@ -2645,6 +2648,57 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     /// does not already render the pivot gizmo at the cursor. The marker reads
     /// the authored cursor position; it never invents a second cursor state.
     /// </summary>
+    /// <summary>
+    /// Read-only vertex inspection: on a successful point pick while the
+    /// toggle is on, finds the source vertex nearest to the click in
+    /// pane-local screen space. Object selection proceeds unchanged.
+    /// </summary>
+    private void TryInspectPickedVertex(UiId managedId)
+    {
+        if (_viewModel is not { VertexInspectEnabled: true } ||
+            !TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight))
+            return;
+        if (ViewModel is null)
+            return;
+        SceneNode? node = null;
+        foreach (var candidate in ViewModel.Workspace.Document.AllNodes())
+        {
+            if (candidate.Id.Equals(managedId))
+            {
+                node = candidate;
+                break;
+            }
+        }
+        if (node is null)
+            return;
+        _viewModel.InspectVertexAt(node,
+            new Vector2((float)(_pickOrigin.X - paneX),
+                (float)(_pickOrigin.Y - paneY)),
+            _viewProjection, (float)paneWidth, (float)paneHeight);
+    }
+
+    private void UpdateVertexInspectOverlay()
+    {
+        if (_disposed || _viewModel is null ||
+            !_viewModel.HasInspectedVertex ||
+            _viewModel.InspectedVertexWorld is not { } world ||
+            !TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight) ||
+            !TransformGizmoMath.TryProjectWorld(
+                _viewProjection, world, (float)paneWidth, (float)paneHeight,
+                out var local))
+        {
+            VertexInspectMarker.IsVisible = false;
+            return;
+        }
+        Canvas.SetLeft(VertexInspectMarker, local.X + paneX - 4.5d);
+        Canvas.SetTop(VertexInspectMarker, local.Y + paneY - 4.5d);
+        VertexInspectMarker.IsVisible = true;
+    }
+
     private void UpdateCursorOverlay()
     {
         if (_disposed || _viewModel is null
@@ -2678,6 +2732,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     /// </summary>
     private void UpdateMeasureOverlay()
     {
+        UpdateVertexInspectOverlay();
         if (_disposed || _viewModel is null)
             return;
 

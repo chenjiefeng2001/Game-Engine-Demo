@@ -2132,6 +2132,41 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Vertex_inspect_toggle_gates_and_reports_unavailable_honestly()
+    {
+        using var fixture = new Fixture();
+        var node = fixture.Workspace.Document.Root.Children.FirstOrDefault();
+        Assert.IsNotNull(node);
+        var identity = new float[]
+        {
+            1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+        };
+
+        // Disabled by default: inspection is a no-op with no status.
+        Assert.IsFalse(fixture.Scene.VertexInspectEnabled);
+        Assert.IsFalse(fixture.Scene.InspectVertexAt(
+            node!, new Vector2(50f, 50f), identity, 100f, 100f));
+        Assert.IsFalse(fixture.Scene.HasVertexInspectStatus);
+        Assert.IsFalse(fixture.Scene.HasInspectedVertex);
+
+        // Enabled on a node without inspectable mesh data: honest
+        // unavailable status, never a fabricated vertex.
+        fixture.Scene.VertexInspectEnabled = true;
+        Assert.IsFalse(fixture.Scene.InspectVertexAt(
+            node!, new Vector2(50f, 50f), identity, 100f, 100f));
+        Assert.AreEqual(
+            NovaStrings.Get("viewport.vertexinspect.unavailable"),
+            fixture.Scene.VertexInspectStatus);
+        Assert.IsFalse(fixture.Scene.HasInspectedVertex);
+
+        // Disabling clears readout and selection state.
+        fixture.Scene.VertexInspectEnabled = false;
+        Assert.AreEqual(string.Empty, fixture.Scene.VertexInspectStatus);
+        Assert.IsFalse(fixture.Scene.HasInspectedVertex);
+    }
+
+    [TestMethod]
     public void Ibl_source_apply_is_gated_and_adopts_the_rebaked_state()
     {
         using var legacy = new Fixture(ibl: true);

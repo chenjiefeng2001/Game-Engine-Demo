@@ -531,6 +531,94 @@ public sealed class AssetMeshBoundsProviderTests
         }
     }
 
+    [TestMethod]
+    public void Committed_mesh_vertices_are_loaded_for_inspection()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "tri.mesh"),
+            """
+            {"format":"mesh","formatVersion":1,"sourceFile":"tri.obj",
+             "vertices":[
+               {"position":[-1,0,0],"normal":[0,0,1],"uv0":[0,0],"tangent":[1,0,0],"flags":7},
+               {"position":[2,1,0],"normal":[0,1,0],"uv0":[0.5,0.25],"tangent":[1,0,0],"flags":7}],
+             "indices":[0,1,1],
+             "primitives":[{"firstIndex":0,"indexCount":3,"materialIndex":null,
+               "nodeName":"Root","sourceTransform":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}],
+             "materialNames":[],"imageUris":[]}
+            """);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "assets/models/tri.mesh");
+
+        Assert.IsTrue(provider.TryLoadMeshVertices(node, out var vertices));
+        Assert.AreEqual(2, vertices.Count);
+        Assert.AreEqual(new Vector3(-1f, 0f, 0f), vertices[0].Position);
+        Assert.AreEqual(new Vector3(0f, 1f, 0f), vertices[1].Normal);
+        Assert.AreEqual(new Vector2(0.5f, 0.25f), vertices[1].Uv);
+    }
+
+    [TestMethod]
+    public void Obj_and_ply_vertices_are_loaded_for_inspection()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "pair.obj"),
+            "v -1 0 0\n" +
+            "v 2 1 3\n" +
+            "vn 0 0 1\n" +
+            "vn 0 1 0\n" +
+            "vt 0 0\n" +
+            "vt 0.5 0.75\n");
+        File.WriteAllText(Path.Combine(_root, "models", "pair.ply"),
+            "ply\nformat ascii 1.0\nelement vertex 2\n" +
+            "property float x\nproperty float y\nproperty float z\n" +
+            "property float nx\nproperty float ny\nproperty float nz\n" +
+            "property float s\nproperty float t\nend_header\n" +
+            "-1 0 0 0 0 1 0 0\n" +
+            "2 1 3 0 1 0 0.5 0.25\n");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var objNode = Node();
+        objNode.AttachComponent(SceneComponentTypes.Mesh);
+        objNode.SetProperty("mesh.asset", "models/pair.obj");
+        Assert.IsTrue(provider.TryLoadMeshVertices(objNode, out var objVertices));
+        Assert.AreEqual(2, objVertices.Count);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), objVertices[1].Position);
+        Assert.AreEqual(new Vector3(0f, 1f, 0f), objVertices[1].Normal);
+        // OBJ vt is flipped to runtime UV space (1 - v) like the importer.
+        Assert.AreEqual(new Vector2(0.5f, 0.25f), objVertices[1].Uv);
+
+        var plyNode = Node();
+        plyNode.AttachComponent(SceneComponentTypes.Mesh);
+        plyNode.SetProperty("mesh.asset", "models/pair.ply");
+        Assert.IsTrue(provider.TryLoadMeshVertices(plyNode, out var plyVertices));
+        Assert.AreEqual(2, plyVertices.Count);
+        Assert.AreEqual(new Vector3(2f, 1f, 3f), plyVertices[1].Position);
+        Assert.AreEqual(new Vector3(0f, 1f, 0f), plyVertices[1].Normal);
+        Assert.AreEqual(new Vector2(0.5f, 0.25f), plyVertices[1].Uv);
+    }
+
+    [TestMethod]
+    public void Unsupported_mesh_format_reports_no_vertices()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "tri.gltf"),
+            """
+            {"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+             "accessors":[{"type":"VEC3","min":[-1,0,0],"max":[2,1,3]}]}
+            """);
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/tri.gltf");
+        Assert.IsFalse(provider.TryLoadMeshVertices(node, out _));
+    }
+
     private static SceneNode Node()
     {
         var node = new SceneNode(new UiId("mesh.bounds"), "Mesh", "Entity");
