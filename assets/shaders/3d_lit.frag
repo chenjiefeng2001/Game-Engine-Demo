@@ -30,6 +30,38 @@ uniform sampler2D u_SSAOMap;uniform bool u_SSAOEnabled=false;uniform float u_SSA
 uniform samplerCube u_IrradianceMap;uniform samplerCube u_PrefilterMap;
 uniform sampler2D u_BRDFLUT;uniform bool u_HasIBL=false;
 uniform float u_IBLIntensity=1.0;
+// v1.50 light probes: nearest baked probe atlas (3x2 tiles of 128, faces
+// +X,-X,+Y,-Y,+Z,-Z). u_ProbeWeight is the per-object smooth falloff over
+// the probe range; 0 keeps the ambient/IBL terms untouched. Diffuse
+// irradiance only (captures are LOD0).
+uniform sampler2D u_ProbeMap;
+uniform float u_ProbeWeight=0;
+uniform bool u_ProbeEnabled=false;
+vec3 SampleProbeAtlas(vec3 dir){
+    vec3 ad=abs(dir);
+    vec3 f,r,u2;int face;
+    if(ad.x>=ad.y&&ad.x>=ad.z){
+        face=dir.x>=0.0?0:1;
+        f=vec3(dir.x>=0.0?1.0:-1.0,0.0,0.0);
+        r=vec3(0.0,0.0,dir.x>=0.0?1.0:-1.0);
+        u2=vec3(0.0,1.0,0.0);
+    }else if(ad.y>=ad.z){
+        face=dir.y>=0.0?2:3;
+        f=vec3(0.0,dir.y>=0.0?1.0:-1.0,0.0);
+        r=vec3(-1.0,0.0,0.0);
+        u2=dir.y>=0.0?vec3(0.0,0.0,-1.0):vec3(0.0,0.0,1.0);
+    }else{
+        face=dir.z>=0.0?4:5;
+        f=vec3(0.0,0.0,dir.z>=0.0?1.0:-1.0);
+        r=vec3(dir.z>=0.0?-1.0:1.0,0.0,0.0);
+        u2=vec3(0.0,1.0,0.0);
+    }
+    float denom=max(dot(dir,f),1e-5);
+    vec2 ndc=vec2(dot(dir,r),dot(dir,u2))/denom;
+    vec2 uv=ndc*0.5+0.5;
+    vec2 tile=vec2(float(face%3),float(face/3));
+    return texture(u_ProbeMap,(tile+uv)/vec2(3.0,2.0)).rgb;
+}
 
 const float PI=3.14159265358979323846;
 
@@ -130,6 +162,11 @@ void main(){
         ambient=(kD*diffuse+specularIBL)*ao;
     }else{
         ambient=u_AmbientColor*base.rgb*ao*(1.0-metallic);
+    }
+    if(u_ProbeEnabled&&u_ProbeWeight>0.0){
+        vec3 probeIrradiance=SampleProbeAtlas(N);
+        vec3 probeAmbient=probeIrradiance*base.rgb*ao*(1.0-metallic);
+        ambient=mix(ambient,probeAmbient,clamp(u_ProbeWeight,0.0,1.0));
     }
     vec3 result=ambient;
     vec3 direct=vec3(0.0);

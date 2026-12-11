@@ -1313,6 +1313,7 @@ bool Application::RenderMaterialPreview(
   std::memcpy(viewMat.Data(), glm::value_ptr(view), sizeof(glm::mat4));
   std::memcpy(projMat.Data(), glm::value_ptr(proj), sizeof(glm::mat4));
   renderer->SetCameraMatrices(viewMat, projMat, Vec3(0.0f, 0.0f, 3.2f));
+  renderer->SetLightProbes({});
   context.SetViewMode(ViewMode::Normal);
   renderer->Render({m_MaterialPreviewObject.get()});
 
@@ -2480,6 +2481,26 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     }
     m_Production3DRenderableCount = 0;
     return true;
+  }
+
+  // v1.50: feed baked probe captures to the production renderer so the lit
+  // shader blends the nearest probe by smooth range falloff (weight 0 when
+  // nothing is baked, which keeps ambient/IBL untouched).
+  {
+    std::vector<MeshRenderer::LightProbeCapture> captures;
+    for (GameObject *obj : scene.GetAllEntities()) {
+      if (!obj) continue;
+      auto *probe = obj->GetComponent<LightProbeComponent>();
+      if (!probe || !probe->Enabled) continue;
+      const auto it = m_LightProbeBakes.find(obj->GetSceneEntityId());
+      if (it == m_LightProbeBakes.end() || it->second.colorTex == 0)
+        continue;
+      const auto &world = obj->GetTransform().GetWorldMatrix();
+      captures.push_back(MeshRenderer::LightProbeCapture{
+          Vec3{world.data[12], world.data[13], world.data[14]}, probe->Range,
+          it->second.colorTex});
+    }
+    m_Production3DMeshRenderer->SetLightProbes(captures);
   }
 
   // P4-E Gate B: RenderGraph production path vs Direct Renderer.

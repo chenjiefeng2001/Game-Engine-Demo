@@ -9,6 +9,7 @@
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/IGraphicsFactory.h"
+#include "Engine/OpenGL/OpenGLGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RenderResources/Shader.h"
 #include "Engine/Core/RenderResources/VertexBuffer.h"
@@ -157,6 +158,36 @@ namespace Engine {
     // ════════════════════════════════════════════════
     // 坐标轴 / 网格辅助
     // ════════════════════════════════════════════════
+
+    void MeshRenderer::ApplyLightProbe(Shader& shader,
+                                       const Vec3& worldPosition) {
+        const LightProbeCapture* best = nullptr;
+        float bestWeight = 0.0f;
+        for (const auto& probe : m_LightProbes) {
+            if (probe.colorTexture == 0 || probe.range <= 0.0f) continue;
+            const float distance =
+                Vec3::Length(worldPosition - probe.position);
+            const float t = 1.0f - distance / probe.range;
+            if (t <= 0.0f) continue;
+            const float weight = t * t * (3.0f - 2.0f * t);
+            if (weight > bestWeight) {
+                bestWeight = weight;
+                best = &probe;
+            }
+        }
+        if (!best) {
+            shader.SetFloat("u_ProbeWeight", 0.0f);
+            shader.SetInt("u_ProbeEnabled", 0);
+            return;
+        }
+        if (auto* glFactory =
+                dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory)) {
+            glFactory->GetGLContext().BindTextureUnit(8, best->colorTexture);
+        }
+        shader.SetInt("u_ProbeMap", 8);
+        shader.SetFloat("u_ProbeWeight", bestWeight);
+        shader.SetInt("u_ProbeEnabled", 1);
+    }
 
     MeshRenderer::AxisMesh MeshRenderer::GenerateAxes(float length) {
         AxisMesh mesh;
@@ -549,6 +580,8 @@ namespace Engine {
             // Per-entity Material override wins over the mesh-derived slots in
             // the depth-prepass color pass exactly as it does in Render().
             const auto& materialOverride = meshComp->GetMaterialOverride();
+            ApplyLightProbe(*m_Shader,
+                            Vec3(modelGlm[3].x, modelGlm[3].y, modelGlm[3].z));
             if (gpu->Spans().empty()) {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);
@@ -833,6 +866,9 @@ namespace Engine {
             // every span of this mesh; otherwise the mesh-derived per-slot
             // binding applies as before.
             const auto& materialOverride = meshComp->GetMaterialOverride();
+            ApplyLightProbe(*m_Shader,
+                            Vec3(worldMatrix.data[12], worldMatrix.data[13],
+                                 worldMatrix.data[14]));
             if (gpu->Spans().empty()) {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);

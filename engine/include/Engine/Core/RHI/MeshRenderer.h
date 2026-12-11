@@ -104,6 +104,20 @@ namespace AssetImport { struct MeshMaterialBinding; }
         Light& GetLight(size_t i) { return m_Lights[i]; }
         const std::vector<Light>& GetLights() const { return m_Lights; }
 
+        // v1.50 light probes: baked captures feeding per-object nearest
+        // probe sampling in the lit shader. Empty means no probe influence.
+        struct LightProbeCapture {
+            Vec3 position{0, 0, 0};
+            float range = 0.0f;
+            uint32_t colorTexture = 0;
+        };
+        void SetLightProbes(const std::vector<LightProbeCapture>& captures) {
+            m_LightProbes = captures;
+        }
+        const std::vector<LightProbeCapture>& GetLightProbes() const {
+            return m_LightProbes;
+        }
+
         // ── 向后兼容的单光源接口 ──
         void SetLightPosition(const Vec3& pos)   { if (m_Lights.empty()) m_Lights.push_back({}); m_Lights[0].position = pos; }
         void SetLightColor(const Vec3& color)    { if (m_Lights.empty()) m_Lights.push_back({}); m_Lights[0].color = color; }
@@ -324,6 +338,11 @@ namespace AssetImport { struct MeshMaterialBinding; }
             const AssetImport::MeshMaterialBinding& binding, class Shader& shader,
             uint32_t spanMaterialIndex = 0xFFFFFFFFu);
 
+        // v1.50: binds the nearest baked probe atlas (unit 8) and sets the
+        // smooth range falloff weight for one object; no probe in range
+        // disables the shader branch.
+        void ApplyLightProbe(class Shader& shader, const Vec3& worldPosition);
+
         std::shared_ptr<const MeshGpuResource> GetOrCreateGpuMesh(
             const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity = 0);
         MeshGpuCache m_GpuMeshCache;
@@ -370,6 +389,7 @@ namespace AssetImport { struct MeshMaterialBinding; }
 
         Vec3  m_AmbientColor  = {0.15f, 0.15f, 0.20f};
         std::vector<Light> m_Lights;
+        std::vector<LightProbeCapture> m_LightProbes;
 
         bool m_RHIEnabled = false;
 
