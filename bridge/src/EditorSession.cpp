@@ -6,6 +6,7 @@
 #include "EditorSession.h"
 #include "editor_bridge/capi.h"
 
+#include <AssetImport/FbxParser.h>
 #include <AssetImport/GltfParser.h>
 #include <AssetImport/ObjParser.h>
 #include <AssetImport/ImportDigest.h>
@@ -4315,6 +4316,9 @@ int32_t EditorSession::ImportModelAsset(const std::string& input,
     } else if (ext == "glb") {
         parsed = Engine::AssetImport::GltfParser::ParseGlb(std::move(sourceBytes),
                                                            srcDirAbs);
+    } else if (ext == "fbx") {
+        parsed = Engine::AssetImport::FbxParser::ParseFbx(
+            std::move(sourceBytes));
     } else {
         Fail("model import: unsupported mesh extension '" + ext + "'");
         return -1;

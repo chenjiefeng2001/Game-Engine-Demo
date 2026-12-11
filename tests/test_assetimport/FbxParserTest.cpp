@@ -1,0 +1,299 @@
+#include "AssetImport/FbxParser.h"
+#include "AssetImport/ImportDiagnostic.h"
+#include "FbxInflateVectors.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Engine::AssetImport::FbxParser;
+using Engine::AssetImport::ImportResult;
+
+void AppendU32(std::vector<uint8_t>* out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out->push_back(static_cast<uint8_t>(v >> (8 * i)));
+}
+void AppendU64(std::vector<uint8_t>* out, uint64_t v) {
+    for (int i = 0; i < 8; ++i) out->push_back(static_cast<uint8_t>(v >> (8 * i)));
+}
+void AppendI64(std::vector<uint8_t>* out, int64_t v) {
+    AppendU64(out, static_cast<uint64_t>(v));
+}
+void AppendF64(std::vector<uint8_t>* out, double v) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &v, 8);
+    AppendU64(out, bits);
+}
+void AppendF32(std::vector<uint8_t>* out, float v) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, 4);
+    AppendU32(out, bits);
+}
+
+std::vector<uint8_t> StringProp(const std::string& value) {
+    std::vector<uint8_t> out;
+    out.push_back('S');
+    AppendU32(&out, static_cast<uint32_t>(value.size()));
+    out.insert(out.end(), value.begin(), value.end());
+    return out;
+}
+
+std::vector<uint8_t> Int64Prop(int64_t value) {
+    std::vector<uint8_t> out;
+    out.push_back('L');
+    AppendI64(&out, value);
+    return out;
+}
+
+std::vector<uint8_t> DoubleArrayProp(const std::vector<double>& values) {
+    std::vector<uint8_t> out;
+    out.push_back('d');
+    AppendU32(&out, static_cast<uint32_t>(values.size()));
+    AppendU32(&out, 0);
+    AppendU32(&out, static_cast<uint32_t>(values.size() * 8));
+    for (double v : values) AppendF64(&out, v);
+    return out;
+}
+
+std::vector<uint8_t> FloatArrayProp(const std::vector<float>& values) {
+    std::vector<uint8_t> out;
+    out.push_back('f');
+    AppendU32(&out, static_cast<uint32_t>(values.size()));
+    AppendU32(&out, 0);
+    AppendU32(&out, static_cast<uint32_t>(values.size() * 4));
+    for (float v : values) AppendF32(&out, v);
+    return out;
+}
+
+std::vector<uint8_t> CompressedDoubleArrayProp(const uint8_t* zlibBytes,
+                                               size_t zlibSize,
+                                               uint32_t count) {
+    std::vector<uint8_t> out;
+    out.push_back('d');
+    AppendU32(&out, count);
+    AppendU32(&out, 1);
+    AppendU32(&out, static_cast<uint32_t>(zlibSize));
+    out.insert(out.end(), zlibBytes, zlibBytes + zlibSize);
+    return out;
+}
+
+std::vector<uint8_t> CompressedFloatArrayProp(const uint8_t* zlibBytes,
+                                              size_t zlibSize, uint32_t count) {
+    std::vector<uint8_t> out;
+    out.push_back('f');
+    AppendU32(&out, count);
+    AppendU32(&out, 1);
+    AppendU32(&out, static_cast<uint32_t>(zlibSize));
+    out.insert(out.end(), zlibBytes, zlibBytes + zlibSize);
+    return out;
+}
+
+std::vector<uint8_t> IntArrayProp(const std::vector<int32_t>& values) {
+    std::vector<uint8_t> out;
+    out.push_back('i');
+    AppendU32(&out, static_cast<uint32_t>(values.size()));
+    AppendU32(&out, 0);
+    AppendU32(&out, static_cast<uint32_t>(values.size() * 4));
+    for (int32_t v : values) AppendU32(&out, static_cast<uint32_t>(v));
+    return out;
+}
+
+struct NodeSpec {
+    std::string name;
+    std::vector<std::vector<uint8_t>> props;
+    std::vector<NodeSpec> children;
+};
+
+size_t NodeSize(const NodeSpec& node, bool wide) {
+    size_t size = (wide ? 25 : 13) + node.name.size();
+    for (const auto& p : node.props) size += p.size();
+    for (const auto& c : node.children) size += NodeSize(c, wide);
+    return size + (wide ? 25 : 13);
+}
+
+void WriteHeader(std::vector<uint8_t>* out, bool wide, uint64_t end,
+                 uint64_t numProps, uint64_t propLen, uint8_t nameLen) {
+    if (wide) {
+        AppendU64(out, end);
+        AppendU64(out, numProps);
+        AppendU64(out, propLen);
+    } else {
+        AppendU32(out, static_cast<uint32_t>(end));
+        AppendU32(out, static_cast<uint32_t>(numProps));
+        AppendU32(out, static_cast<uint32_t>(propLen));
+    }
+    out->push_back(nameLen);
+}
+
+void WriteNode(std::vector<uint8_t>* out, const NodeSpec& node, bool wide) {
+    const size_t start = out->size();
+    uint64_t propLen = 0;
+    for (const auto& p : node.props) propLen += p.size();
+    WriteHeader(out, wide, start + NodeSize(node, wide), node.props.size(),
+                propLen, static_cast<uint8_t>(node.name.size()));
+    out->insert(out->end(), node.name.begin(), node.name.end());
+    for (const auto& p : node.props) out->insert(out->end(), p.begin(), p.end());
+    for (const auto& child : node.children) WriteNode(out, child, wide);
+    WriteHeader(out, wide, 0, 0, 0, 0);
+}
+
+std::vector<uint8_t> BuildFbx(bool wide, uint32_t version,
+                              const std::vector<NodeSpec>& roots) {
+    std::vector<uint8_t> out;
+    const std::string magic = "Kaydara FBX Binary  ";
+    out.insert(out.end(), magic.begin(), magic.end());
+    out.push_back(0);
+    out.push_back(0x1A);
+    out.push_back(0);
+    AppendU32(&out, version);
+    for (const auto& root : roots) WriteNode(&out, root, wide);
+    WriteHeader(&out, wide, 0, 0, 0, 0);
+    return out;
+}
+
+NodeSpec GeometryNode(std::vector<uint8_t> verticesProp,
+                      std::vector<int32_t> polygonIndex,
+                      const NodeSpec* normalLayer = nullptr,
+                      const NodeSpec* uvLayer = nullptr) {
+    NodeSpec geom;
+    geom.name = "Geometry";
+    std::string named = "Mesh";
+    named.push_back('\0');
+    named.push_back('\x01');
+    named += "Geometry";
+    geom.props = {StringProp(named), Int64Prop(12345)};
+    geom.children.push_back(
+        NodeSpec{"Vertices", {std::move(verticesProp)}, {}});
+    geom.children.push_back(
+        NodeSpec{"PolygonVertexIndex", {IntArrayProp(polygonIndex)}, {}});
+    if (normalLayer) geom.children.push_back(*normalLayer);
+    if (uvLayer) geom.children.push_back(*uvLayer);
+    return geom;
+}
+
+ImportResult Parse(std::vector<uint8_t> bytes) {
+    return FbxParser::ParseFbx(std::move(bytes));
+}
+
+bool HasCode(const ImportResult& r, const char* code) {
+    for (const auto& d : r.diagnostics)
+        if (d.code == code) return true;
+    return false;
+}
+
+} // namespace
+
+TEST(FbxParserTest, BinaryV7400RawDoublesTriangle) {
+    auto bytes = BuildFbx(false, 7400,
+                          {NodeSpec{"Objects", {},
+                                    {GeometryNode(
+                                        DoubleArrayProp({-1, 0, 0, 2, 1, 0, 0,
+                                                         -2, 3}),
+                                        {0, 1, -3})}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].code + " " +
+                                    r.diagnostics[0].message + " @" +
+                                    r.diagnostics[0].location);
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    EXPECT_EQ(r.mesh.indices.size(), 3u);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].position[0], -1.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[1].position[0], 2.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[2].position[1], -2.0f);
+    EXPECT_EQ(r.mesh.primitives.size(), 1u);
+    EXPECT_EQ(r.mesh.primitives[0].nodeName, "Mesh");
+}
+
+TEST(FbxParserTest, BinaryV7500CompressedFloatsAndQuadFan) {
+    NodeSpec normalLayer{"LayerElementNormal", {},
+                         {NodeSpec{"Normals",
+                                   {FloatArrayProp({0, 0, 1, 0, 0, 1, 0, 0, 1,
+                                                   0, 0, 1})},
+                                   {}},
+                          NodeSpec{"NormalIndex", {IntArrayProp({0, 1, 2, 3})},
+                                   {}}}};
+    NodeSpec uvLayer{"LayerElementUV", {},
+                     {NodeSpec{"UV",
+                               {FloatArrayProp({0, 0, 1, 0, 1, 1, 0, 1})}, {}},
+                      NodeSpec{"UVIndex", {IntArrayProp({0, 1, 2, 3})}, {}}}};
+    auto quad = GeometryNode(FloatArrayProp({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}),
+                             {0, 1, 2, -4}, &normalLayer, &uvLayer);
+    auto compressed = GeometryNode(
+        CompressedDoubleArrayProp(kFbxVecDoublesZlib,
+                                  sizeof(kFbxVecDoublesZlib), 9),
+        {0, 1, -3});
+    auto bytes = BuildFbx(true, 7500,
+                          {NodeSpec{"Objects", {}, {quad, compressed}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].code + " " +
+                                    r.diagnostics[0].message + " @" +
+                                    r.diagnostics[0].location);
+    // Quad dedupes to 4 vertices with 6 indices; compressed triangle adds 3.
+    ASSERT_GE(r.mesh.vertices.size(), 7u);
+    EXPECT_EQ(r.mesh.primitives.size(), 2u);
+    EXPECT_EQ(r.mesh.primitives[0].indexCount, 6u);
+    // UV flipped (v' = 1 - v): corner 2 uv (1,1) -> (1,0).
+    bool sawFlippedUv = false;
+    int normalFlagged = 0;
+    for (const auto& v : r.mesh.vertices) {
+        if (v.flags & Engine::AssetImport::kVertexFlagUvValid &&
+            std::abs(v.uv0[0] - 1.0f) < 1e-6f &&
+            std::abs(v.uv0[1]) < 1e-6f)
+            sawFlippedUv = true;
+        if (v.flags & Engine::AssetImport::kVertexFlagNormalValid)
+            ++normalFlagged;
+    }
+    // Quad corners carry source normals; the compressed triangle has none
+    // (computed flat normals are emitted without the valid flag).
+    EXPECT_GE(normalFlagged, 4);
+    EXPECT_TRUE(sawFlippedUv);
+}
+
+TEST(FbxParserTest, CompressedRandomFloatsRoundTripThroughInflate) {
+    auto geom = GeometryNode(
+        CompressedFloatArrayProp(kFbxVecFloatsZlib,
+                                 sizeof(kFbxVecFloatsZlib), 300),
+        [&] {
+            std::vector<int32_t> idx;
+            for (int32_t i = 0; i < 99; ++i) idx.push_back(i);
+            idx.push_back(-100);
+            return idx;
+        }());
+    auto bytes = BuildFbx(true, 7500, {NodeSpec{"Objects", {}, {geom}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].code + " " +
+                                    r.diagnostics[0].message + " @" +
+                                    r.diagnostics[0].location);
+    ASSERT_FALSE(r.mesh.vertices.empty());
+    EXPECT_NEAR(r.mesh.vertices[0].position[0], 2.788536f, 1e-3f);
+    EXPECT_NEAR(r.mesh.vertices[0].position[1], -9.499785f, 1e-3f);
+}
+
+TEST(FbxParserTest, AsciiFbxIsRejectedAsUnsupported) {
+    const std::string text = "; FBX 7.4.0 project file\nObjects: {\n}\n";
+    const ImportResult r =
+        Parse(std::vector<uint8_t>(text.begin(), text.end()));
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(HasCode(r, Engine::AssetImport::kCodeFbxUnsupported));
+}
+
+TEST(FbxParserTest, TruncatedBinaryFailsClosed) {
+    auto bytes = BuildFbx(false, 7400,
+                          {NodeSpec{"Objects", {},
+                                    {GeometryNode(
+                                        DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                        {0, 1, -3})}}});
+    bytes.resize(bytes.size() / 2);
+    const ImportResult r = Parse(std::move(bytes));
+    EXPECT_FALSE(r.ok);
+}

@@ -100,6 +100,10 @@ inline constexpr const char* kCodeMaterialAssetInvalid = "MATERIAL_ASSET_INVALID
 inline constexpr const char* kCodeTextureAssetParse = "TEXTURE_ASSET_PARSE_FAIL";
 inline constexpr const char* kCodeTextureAssetInvalid = "TEXTURE_ASSET_INVALID";
 inline constexpr const char* kCodeTextureAssetUnsupportedVersion = "TEXTURE_ASSET_UNSUPPORTED_VERSION";
+inline constexpr const char* kCodeFbxBadMagic = "FBX_BAD_MAGIC";
+inline constexpr const char* kCodeFbxStructure = "FBX_STRUCTURE_INVALID";
+inline constexpr const char* kCodeFbxUnsupported = "FBX_UNSUPPORTED_V1";
+inline constexpr const char* kCodeFbxInflate = "FBX_INFLATE_FAIL";
 inline constexpr const char* kCodeMaterialBindingMissing = "MATERIAL_BINDING_MISSING";
 inline constexpr const char* kCodeMaterialBindingInvalid = "MATERIAL_BINDING_INVALID";
 
