@@ -427,6 +427,10 @@ public:
                                   int32_t viewportX, int32_t viewportY,
                                   uint32_t viewportWidth, uint32_t viewportHeight,
                                   bool replaceColor, float strength = 1.0f);
+  /// FXAA over the resolved presentation color (Shaded/Rendered channels
+  /// only, full-frame only). Returns false when unavailable; callers keep
+  /// the unfiltered frame.
+  bool RenderProductionFxaaPost(uint32_t targetWidth, uint32_t targetHeight);
   /// Executable observation: the last 3D frame actually ran the Cavity/AO
   /// post-pass. False when the view mode was not Cavity/AO/SSAO-shaded, or the
   /// pass was skipped because the depth attachment is not sampleable.
@@ -789,6 +793,12 @@ private:
   std::shared_ptr<class Shader> m_ProductionAOCompositeShader;
   uint32_t m_ProductionAOVao = 0;
   bool m_ProductionAOPostReady = false;
+  std::shared_ptr<class Shader> m_ProductionFxaaShader;
+  bool m_ProductionFxaaReady = false;
+  uint32_t m_ProductionFxaaFbo = 0;
+  uint32_t m_ProductionFxaaTex = 0;
+  uint32_t m_ProductionFxaaWidth = 0;
+  uint32_t m_ProductionFxaaHeight = 0;
   uint32_t m_ProductionAOFbo = 0;
   uint32_t m_ProductionAOTex = 0;
   uint32_t m_ProductionAOWidth = 0;
