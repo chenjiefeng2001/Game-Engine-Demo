@@ -17,7 +17,7 @@ class IGraphicsFactory;
 class MeshRenderer;
 class Scene;
 class TextureGpuCache;
-namespace AssetImport { struct MeshMaterialBinding; }
+namespace AssetImport { struct MeshMaterialBinding; struct MeshMaterialBindingResult; }
 
 // P6-1B B5-G4: runtime scene<->asset binding. Owns the GUID->runtime payload
 // map for one open project and reconciles it against the live Scene. Runs only
@@ -67,6 +67,12 @@ public:
     bool HasDependencies() const;
 
     SyncStats Sync(Scene& scene);
+
+    // v1.49: one-shot binding for the editor material preview. Uses the same
+    // resolver IO and GPU texture cache as entity overrides, but registers
+    // nothing in the runtime map and is safe to call per preview request.
+    AssetImport::MeshMaterialBindingResult BuildPreviewMaterialBinding(
+        const std::string& materialPath);
 
     // Releases renderer-side bindings/GPU resources owned by this runtime map.
     // Requires a current GL context on the renderer cache owner thread.

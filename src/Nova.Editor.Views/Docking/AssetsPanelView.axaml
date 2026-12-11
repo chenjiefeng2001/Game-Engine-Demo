@@ -372,6 +372,13 @@
                        Classes="nova-muted"
                        TextWrapping="Wrap"
                        IsVisible="{Binding !HasPreview}" />
+            <Image DockPanel.Dock="Top"
+                   x:Name="AssetsMaterialPreview"
+                   Stretch="Uniform"
+                   MaxHeight="180"
+                   Margin="0,0,0,6"
+                   IsVisible="{Binding HasMaterialPreview}"
+                   AutomationProperties.Name="{loc:Text assets.preview.material}" />
             <ScrollViewer HorizontalScrollBarVisibility="Disabled">
               <ItemsControl ItemsSource="{Binding Preview.Lines}">
                 <ItemsControl.ItemTemplate>

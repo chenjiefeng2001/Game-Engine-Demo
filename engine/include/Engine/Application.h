@@ -45,6 +45,12 @@ class IGraphicsFactory;
 class OrthographicCamera;
 class SceneRenderer;
 class MeshRenderer;
+class GameObject;
+class Mesh;
+
+namespace AssetImport {
+struct MeshMaterialBinding;
+}
 
 namespace Rendering {
 class RenderGraph;
@@ -308,6 +314,17 @@ public:
   /// the attempted path is still recorded so the environment state reports
   /// it honestly and the renderer falls back to the single ambient term.
   bool SetProductionIBLSourcePath(const std::string& path);
+
+  /// v1.49: renders the preview sphere with an explicit material binding
+  /// into a small offscreen target and reads back RGBA (bottom-up GL rows).
+  /// Caller brackets the GL context like the presentation readback. The
+  /// shared production renderer keeps its lights/ambient; only its camera
+  /// matrices are swung to the preview camera (the next production frame
+  /// re-sets them), and the preview binding/GPU mesh are removed afterwards.
+  bool RenderMaterialPreview(
+      class IRenderContext& context,
+      const std::shared_ptr<const AssetImport::MeshMaterialBinding>& binding,
+      std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight);
 
   // P4-E Gate B: RenderGraph production path opt-in flag.
   // Default false: Direct Renderer path is used.
@@ -642,6 +659,12 @@ private:
   std::shared_ptr<Rendering::IBLBaker> m_ProductionIBLBaker;
   bool m_ProductionIBLBaked = false;
   std::string m_ProductionIBLSourcePath;
+  // v1.49 material-preview sphere + offscreen target (lazily created).
+  std::shared_ptr<class GameObject> m_MaterialPreviewObject;
+  std::shared_ptr<class Mesh> m_MaterialPreviewSphere;
+  uint32_t m_MaterialPreviewFbo = 0;
+  uint32_t m_MaterialPreviewColorTex = 0;
+  uint32_t m_MaterialPreviewDepthTex = 0;
   void RenderProductionGrid(Engine::Rendering::DebugDraw::DebugDraw &draw);
   void RenderProductionOverlays(
       Engine::Rendering::DebugDraw::DebugDraw &draw,

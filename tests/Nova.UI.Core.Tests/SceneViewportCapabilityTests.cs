@@ -141,6 +141,17 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(environmentSource.SupportsWeightBoneFilter);
         Assert.AreSame(SceneViewportCapabilities.EngineHostWeightBone,
             SceneViewportCapabilities.FromAbi((1 << 16) | 48, 99));
+        Assert.IsFalse(environmentSource.SupportsMaterialPreview);
+
+        // v1.49 adds op 100 for the material preview sphere.
+        var materialPreview =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 49, 101);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMaterialPreview,
+            materialPreview);
+        Assert.IsTrue(materialPreview.SupportsMaterialPreview);
+        Assert.IsTrue(materialPreview.SupportsIBLSource);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEnvironmentSource,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 49, 100));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

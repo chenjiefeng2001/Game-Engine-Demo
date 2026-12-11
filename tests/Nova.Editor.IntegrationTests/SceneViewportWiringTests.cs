@@ -2134,6 +2134,44 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Material_preview_is_capability_gated_and_flips_gl_rows()
+    {
+        using var legacy = new Fixture();
+        Assert.IsFalse(legacy.Scene.SupportsMaterialPreview);
+        Assert.IsFalse(legacy.Scene.TryRenderMaterialPreview(
+            "assets/red.material.json", out var legacyPreview));
+        Assert.IsNull(legacyPreview);
+        Assert.AreEqual(0, legacy.Source.MaterialPreviewCalls,
+            "a pre-v1.49 host must never receive op 100");
+
+        using var modern = new Fixture(materialPreview: true);
+        Assert.IsTrue(modern.Scene.SupportsMaterialPreview);
+        Assert.IsTrue(modern.Scene.TryRenderMaterialPreview(
+            "assets/red.material.json", out var preview));
+        Assert.IsNotNull(preview);
+        Assert.AreEqual(2, preview!.Width);
+        Assert.AreEqual(2, preview.Height);
+        Assert.AreEqual(1, modern.Source.MaterialPreviewCalls);
+        Assert.AreEqual("assets/red.material.json",
+            modern.Source.LastMaterialPreviewPath);
+
+        // GL rows arrive bottom-up (bottom red, top green); flipping must
+        // put the green top row first for top-down presentation.
+        var flipped = SceneViewportViewModel.FlipRowsRgba(
+            preview.Width, preview.Height, preview.Rgba);
+        CollectionAssert.AreEqual(
+            new byte[]
+            {
+                0, 255, 0, 255, 0, 255, 0, 255,
+                255, 0, 0, 255, 255, 0, 0, 255,
+            },
+            flipped);
+        Assert.AreEqual(0,
+            SceneViewportViewModel.FlipRowsRgba(0, 2, preview.Rgba).Length,
+            "undersized payloads flip to nothing instead of guessing");
+    }
+
+    [TestMethod]
     public void Skeleton_overlay_is_gated_by_the_v145_capability()
     {
         using var legacy = new Fixture();
@@ -2570,7 +2608,8 @@ public sealed class SceneViewportWiringTests
             bool skeletonOverlays = false,
             bool weightOverlays = false,
             bool weightBoneFilter = false,
-            bool iblSource = false)
+            bool iblSource = false,
+            bool materialPreview = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2589,6 +2628,7 @@ public sealed class SceneViewportWiringTests
                 SupportsWeightOverlays = weightOverlays,
                 SupportsWeightBoneFilter = weightBoneFilter,
                 SupportsIBLSource = iblSource,
+                SupportsMaterialPreview = materialPreview,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -2917,6 +2957,25 @@ public sealed class SceneViewportWiringTests
                 Baked = true,
                 Active = EnvironmentState.Enabled,
             };
+            return true;
+        }
+
+        public int MaterialPreviewCalls { get; private set; }
+        public string? LastMaterialPreviewPath { get; private set; }
+
+        public bool TryRenderMaterialPreview(string materialPath,
+            out int width, out int height, out byte[] rgba)
+        {
+            MaterialPreviewCalls++;
+            LastMaterialPreviewPath = materialPath;
+            width = 2;
+            height = 2;
+            // Bottom-up GL rows: bottom row red, top row green.
+            rgba =
+            [
+                255, 0, 0, 255, 255, 0, 0, 255,
+                0, 255, 0, 255, 0, 255, 0, 255,
+            ];
             return true;
         }
 

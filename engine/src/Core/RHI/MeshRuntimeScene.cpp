@@ -59,6 +59,35 @@ bool MeshRuntimeScene::HasDependencies() const {
     return m_Resolver && m_Renderer && m_TextureCache && m_Factory;
 }
 
+AssetImport::MeshMaterialBindingResult
+MeshRuntimeScene::BuildPreviewMaterialBinding(const std::string& materialPath) {
+    AssetImport::MeshMaterialBindingResult failed;
+    failed.ok = false;
+    failed.stage = AssetImport::MaterialBindingFailureStage::InvalidInput;
+    if (!HasDependencies()) {
+        failed.error = "material preview: runtime dependencies unavailable";
+        return failed;
+    }
+    if (materialPath.empty()) {
+        failed.error = "material preview: path is empty";
+        return failed;
+    }
+
+    AssetImport::MaterialAssetIo io;
+    io.readBytes = [this](const std::string& path,
+                          std::vector<uint8_t>& out) {
+        return m_Resolver->ReadProjectFile(path, out);
+    };
+    io.toAbsolutePath = [this](const std::string& path) {
+        return m_Resolver->AbsoluteProjectPath(path);
+    };
+    AssetImport::MaterialBindingBuildOptions options;
+    options.textureCache = m_TextureCache;
+    options.factory = m_Factory;
+    return AssetImport::BuildSingleMaterialBinding(
+        materialPath, m_Resolver->CommittedEntries(), io, options);
+}
+
 MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
     SyncStats stats;
     if (!HasDependencies()) return stats;

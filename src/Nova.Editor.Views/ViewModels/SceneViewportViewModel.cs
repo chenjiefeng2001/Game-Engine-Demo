@@ -9,9 +9,13 @@ using Nova.UI.Avalonia.Icons;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Viewport;
+using Avalonia;
 using Avalonia.Input;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -2155,6 +2159,90 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return false;
         RefreshEnvironmentState();
         return true;
+    }
+
+    /// <summary>v1.49: op 100 renders the material preview sphere.</summary>
+    public bool SupportsMaterialPreview => Capabilities.SupportsMaterialPreview;
+
+    /// <summary>
+    /// Renders the preview sphere for a committed Material asset through the
+    /// frame source (op 100). Returns false — and no data — on hosts without
+    /// the op or when the asset cannot bind; the asset panel then keeps its
+    /// text-only preview instead of a fabricated thumbnail. Bitmap creation
+    /// stays in the view layer, which owns the render interface.
+    /// </summary>
+    public bool TryRenderMaterialPreview(string relativePath,
+        out MaterialPreviewData? preview)
+    {
+        preview = null;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMaterialPreview ||
+            string.IsNullOrWhiteSpace(relativePath))
+            return false;
+        if (!source.TryRenderMaterialPreview(
+                relativePath, out var width, out var height, out var rgba))
+            return false;
+        preview = new MaterialPreviewData(width, height, rgba);
+        return true;
+    }
+
+    /// <summary>
+    /// Flips bottom-up GL rows into top-down order. Pure byte work so the
+    /// row order can be regression-tested without a render interface.
+    /// Returns an empty array for empty or undersized payloads instead of
+    /// guessing dimensions.
+    /// </summary>
+    public static byte[] FlipRowsRgba(int width, int height, byte[] rgba)
+    {
+        if (width <= 0 || height <= 0 || rgba is null ||
+            rgba.Length < (long)width * height * 4)
+            return Array.Empty<byte>();
+
+        var flipped = new byte[width * height * 4];
+        var rowBytes = width * 4;
+        for (var y = 0; y < height; y++)
+        {
+            Array.Copy(rgba, (height - 1 - y) * rowBytes,
+                flipped, y * rowBytes, rowBytes);
+        }
+        return flipped;
+    }
+
+    /// <summary>
+    /// Converts bottom-up RGBA rows (GL readback order) into a top-down
+    /// bitmap. Returns null for empty or undersized payloads. Call from the
+    /// UI thread in the real application, where the render interface exists.
+    /// </summary>
+    public static Bitmap? CreatePreviewBitmap(int width, int height, byte[] rgba)
+    {
+        var flipped = FlipRowsRgba(width, height, rgba);
+        if (flipped.Length == 0)
+            return null;
+
+        var bitmap = new WriteableBitmap(
+            new PixelSize(width, height),
+            new Avalonia.Vector(96d, 96d),
+            PixelFormat.Rgba8888,
+            AlphaFormat.Unpremul);
+        var rowBytes = width * 4;
+        using (var framebuffer = bitmap.Lock())
+        {
+            if (framebuffer.RowBytes == rowBytes)
+            {
+                Marshal.Copy(flipped, 0, framebuffer.Address, flipped.Length);
+            }
+            else
+            {
+                for (var y = 0; y < height; y++)
+                {
+                    Marshal.Copy(
+                        flipped, y * rowBytes,
+                        framebuffer.Address + y * framebuffer.RowBytes,
+                        rowBytes);
+                }
+            }
+        }
+        return bitmap;
     }
 
     /// <summary>

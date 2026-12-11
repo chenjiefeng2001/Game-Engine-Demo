@@ -105,6 +105,12 @@ public interface ISceneViewportCapabilities
     /// source picker stays hidden instead of dispatching an op they lack.
     /// </summary>
     bool SupportsIBLSource { get; }
+    /// <summary>
+    /// v1.49: op 100 renders the material preview sphere for a committed
+    /// Material asset. Older hosts have no preview pass, so the asset panel
+    /// keeps its text-only preview instead of inventing a thumbnail.
+    /// </summary>
+    bool SupportsMaterialPreview { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -140,7 +146,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsIBL = false,
     bool SupportsWeightOverlays = false,
     bool SupportsWeightBoneFilter = false,
-    bool SupportsIBLSource = false) : ISceneViewportCapabilities
+    bool SupportsIBLSource = false,
+    bool SupportsMaterialPreview = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -336,12 +343,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostWeightBone with { SupportsIBLSource = true };
 
     /// <summary>
+    /// v1.49 profile: the environment-source surface plus op 100 material
+    /// preview rendering. Kept separate so a v1.48 host keeps the text-only
+    /// asset preview instead of probing an op its count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostMaterialPreview { get; } =
+        EngineHostEnvironmentSource with { SupportsMaterialPreview = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 48) && opCount >= 100
+        => abiVersion >= ((1 << 16) | 49) && opCount >= 101
+               ? EngineHostMaterialPreview
+          : abiVersion >= ((1 << 16) | 48) && opCount >= 100
                ? EngineHostEnvironmentSource
           : abiVersion >= ((1 << 16) | 47) && opCount >= 99
                ? EngineHostWeightBone

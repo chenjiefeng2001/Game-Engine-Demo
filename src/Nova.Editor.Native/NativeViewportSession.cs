@@ -128,6 +128,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.48 hosts accept op-99 IBL source rebakes.</summary>
     public bool SupportsIBLSource => AbiVersion >= ((1 << 16) | 48);
 
+    /// <summary>v1.49 hosts render op-100 material previews.</summary>
+    public bool SupportsMaterialPreview => AbiVersion >= ((1 << 16) | 49);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1522,6 +1525,43 @@ public sealed class NativeViewportSession : IDisposable
             _host, EditorBridgeApi.OpSetEnvironmentSource, 0, 0,
             path, null, null, null, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>
+    /// v1.49 op-100: renders the preview sphere with the committed Material
+    /// asset's binding and returns its bottom-up RGBA rows inside the usual
+    /// frame packet. False on hosts predating op 100 or when the asset
+    /// cannot bind — never a fabricated image.
+    /// </summary>
+    public bool TryRenderMaterialPreview(string materialPath, out int width,
+        out int height, out byte[] rgba)
+    {
+        width = 0;
+        height = 0;
+        rgba = Array.Empty<byte>();
+        if (!IsOpen || _disposed || !SupportsMaterialPreview ||
+            string.IsNullOrWhiteSpace(materialPath))
+            return false;
+
+        var buffer = new byte[EditorBridgeApi.MaterialPreviewPacketBytes];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetMaterialPreview, 0,
+            materialPath, null, null, buffer, buffer.Length, ref result);
+        var headerBytes = EditorBridgeApi.FrameHeaderBytes;
+        if (code < headerBytes || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        width = BitConverter.ToInt32(buffer, 0);
+        height = BitConverter.ToInt32(buffer, 4);
+        if (width <= 0 || height <= 0 ||
+            headerBytes + (long)width * height * 4 > code)
+            return false;
+
+        var pixels = new byte[width * height * 4];
+        Array.Copy(buffer, headerBytes, pixels, 0, pixels.Length);
+        rgba = pixels;
+        return true;
     }
 
     /// <summary>

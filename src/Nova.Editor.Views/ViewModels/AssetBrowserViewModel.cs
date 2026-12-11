@@ -29,6 +29,9 @@ public sealed class AssetSortOption
     public override string ToString() => DisplayName;
 }
 
+/// <summary>Bottom-up RGBA rows rendered by the native preview sphere (op 100).</summary>
+public sealed record MaterialPreviewData(int Width, int Height, byte[] Rgba);
+
 /// <summary>
 /// Asset browser projection over the project's <c>assets/</c> folder: a folder
 /// tree for navigation, a responsive card grid with search/sort/zoom, preview,
@@ -46,6 +49,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
     private AssetRowViewModel? _selectedFolder;
     private AssetCardViewModel? _selectedCard;
     private AssetPreviewViewModel? _preview;
+    private MaterialPreviewData? _materialPreview;
     private string _importMessage = string.Empty;
     private CancellationTokenSource? _scanCancellation;
     private int _scanVersion;
@@ -322,6 +326,26 @@ public sealed class AssetBrowserViewModel : ObservableObject
 
     public bool HasPreview => _preview is not null;
 
+    /// <summary>
+    /// Shell-provided renderer for Material assets (native op 100). Null
+    /// keeps the preview text-only; a null result for one asset likewise
+    /// shows no image instead of a fabricated thumbnail.
+    /// </summary>
+    public Func<string, MaterialPreviewData?>? MaterialPreviewHandler { get; set; }
+
+    /// <summary>Rendered preview sphere rows for the selected Material asset.</summary>
+    public MaterialPreviewData? MaterialPreview
+    {
+        get => _materialPreview;
+        private set
+        {
+            if (Set(ref _materialPreview, value))
+                Raise(nameof(HasMaterialPreview));
+        }
+    }
+
+    public bool HasMaterialPreview => _materialPreview is not null;
+
     public string ImportMessage
     {
         get => _importMessage;
@@ -584,6 +608,12 @@ public sealed class AssetBrowserViewModel : ObservableObject
         _selectedCard = effective;
         Preview = effective?.Record is { } record
             ? new AssetPreviewViewModel(_catalog.Preview(record))
+            : null;
+        // v1.49: Material selections additionally render the preview sphere
+        // through the shell handler (native op 100). Any other kind — or a
+        // host without the op — keeps the text-only preview.
+        MaterialPreview = effective?.Record is { Kind: AssetKind.Material } materialRecord
+            ? MaterialPreviewHandler?.Invoke(materialRecord.RelativePath)
             : null;
 
         if (changed)

@@ -247,6 +247,21 @@ public interface IViewportFrameSource
     bool SetEnvironmentSource(string path) => false;
 
     /// <summary>
+    /// v1.49 (op 100): renders the preview sphere with the committed Material
+    /// asset at <paramref name="materialPath"/> and returns bottom-up RGBA
+    /// rows. False when the host predates the op or the asset cannot bind;
+    /// fake sources stay inert.
+    /// </summary>
+    bool TryRenderMaterialPreview(string materialPath, out int width,
+        out int height, out byte[] rgba)
+    {
+        width = 0;
+        height = 0;
+        rgba = System.Array.Empty<byte>();
+        return false;
+    }
+
+    /// <summary>
     /// v1.44 (op 95): real baked-IBL flags plus the attempted Radiance .hdr.
     /// Default false keeps fake sources from claiming lighting state.
     /// </summary>

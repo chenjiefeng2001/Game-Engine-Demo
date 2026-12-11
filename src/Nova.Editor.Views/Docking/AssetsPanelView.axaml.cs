@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using Avalonia;
@@ -6,6 +7,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Nova.Editor.Services.Assets;
@@ -31,6 +33,7 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
     private bool _disposed;
     private bool _syncingSelection;
     private FileSystemWatcher? _watcher;
+    private Bitmap? _materialPreviewBitmap;
     private DispatcherTimer? _watchDebounce;
     private double _wideTreeWidth = 150d;
     private double _widePreviewWidth = 240d;
@@ -93,6 +96,7 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
         viewModel.Assets.SelectedCards.CollectionChanged += OnSelectedCardsChanged;
         viewModel.Assets.CopyTextRequested += OnCopyTextRequested;
         viewModel.Assets.RevealRequested += OnRevealRequested;
+        viewModel.Assets.PropertyChanged += OnAssetsPropertyChanged;
         SizeChanged += OnAssetsPanelSizeChanged;
 
         // The folder tree is a filesystem snapshot; reading it must never block
@@ -127,7 +131,10 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
             viewModel.Assets.SelectedCards.CollectionChanged -= OnSelectedCardsChanged;
             viewModel.Assets.CopyTextRequested -= OnCopyTextRequested;
             viewModel.Assets.RevealRequested -= OnRevealRequested;
+            viewModel.Assets.PropertyChanged -= OnAssetsPropertyChanged;
         }
+        _materialPreviewBitmap?.Dispose();
+        _materialPreviewBitmap = null;
         DataContext = null;
     }
 
@@ -330,6 +337,27 @@ public partial class AssetsPanelView : UserControl, IDockPanelView
             ViewModel?.Workspace.Log.Warning(NovaStrings.Format(
                 "assets.reveal.failed", ex.Message));
         }
+    }
+
+    /// <summary>
+    /// Material preview bitmaps are created here, in the view layer that owns
+    /// the render interface; the view model only carries raw GL rows. The
+    /// previous surface is released after the compositor can have drained it.
+    /// </summary>
+    private void OnAssetsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed || e.PropertyName != nameof(AssetBrowserViewModel.MaterialPreview) ||
+            sender is not AssetBrowserViewModel assets)
+            return;
+
+        var previous = _materialPreviewBitmap;
+        _materialPreviewBitmap = assets.MaterialPreview is { } preview
+            ? SceneViewportViewModel.CreatePreviewBitmap(
+                preview.Width, preview.Height, preview.Rgba)
+            : null;
+        AssetsMaterialPreview.Source = _materialPreviewBitmap;
+        if (previous is not null && !ReferenceEquals(previous, _materialPreviewBitmap))
+            Dispatcher.UIThread.Post(() => previous.Dispose());
     }
 
     private void OnGridPointerPressed(object? sender, PointerPressedEventArgs e)
