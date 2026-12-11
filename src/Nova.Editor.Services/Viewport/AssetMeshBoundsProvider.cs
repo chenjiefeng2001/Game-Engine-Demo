@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.IO.Compression;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using Nova.Editor.Services.Assets;
 using Nova.Editor.Services.Model;
@@ -21,12 +23,13 @@ public interface IMeshBoundsProvider
 
 /// <summary>
 /// Reads mesh vertex bounds through the managed asset catalog: OBJ 'v' lines
-/// are scanned directly, while glTF/GLB POSITION accessor min/max supply the
-/// AABB without parsing buffers. The parse is cached by file path plus write
-/// stamp/size, so frame-selected, the bounds pivot and Enclose filtering do
-/// not re-read the same asset on every call. Formats without available bounds
-/// fall back to the conservative component metadata in
-/// <see cref="SelectionBounds"/>.
+/// are scanned directly, glTF/GLB POSITION accessor min/max supply the AABB
+/// without parsing buffers, and FBX Geometry Vertices arrays (binary or
+/// ASCII) are decoded for bounds even though the native importer cannot load
+/// .fbx meshes yet. The parse is cached by file path plus write stamp/size,
+/// so frame-selected, the bounds pivot and Enclose filtering do not re-read
+/// the same asset on every call. Formats without available bounds fall back
+/// to the conservative component metadata in <see cref="SelectionBounds"/>.
 /// </summary>
 public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     : IMeshBoundsProvider
@@ -80,6 +83,8 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         var extension = Path.GetExtension(fullPath);
         if (string.Equals(extension, ".obj", StringComparison.OrdinalIgnoreCase))
             return TryReadObjBounds(fullPath, out min, out max);
+        if (string.Equals(extension, ".fbx", StringComparison.OrdinalIgnoreCase))
+            return TryReadFbxBounds(fullPath, out min, out max);
         try
         {
             var directory = Path.GetDirectoryName(fullPath);
@@ -541,6 +546,343 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             (float)x.GetDouble(), (float)y.GetDouble(), (float)z.GetDouble());
         return float.IsFinite(value.X) && float.IsFinite(value.Y) &&
                float.IsFinite(value.Z);
+    }
+
+    // ── FBX (binary + ASCII) vertex bounds ───────────────────────────────
+    // Bounds only need the Vertices arrays under Geometry nodes. Binary FBX
+    // carries them as (optionally zlib-compressed) double/float arrays in a
+    // sentinel-terminated node tree; ASCII FBX lists them as comma-separated
+    // numbers. Anything malformed fails closed to the metadata fallback.
+
+    private static bool TryReadFbxBounds(string fullPath, out Vector3 min,
+        out Vector3 max)
+    {
+        min = new Vector3(float.MaxValue);
+        max = new Vector3(float.MinValue);
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(fullPath);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        if (bytes.Length == 0 || bytes.Length > MaxBufferBytes)
+            return false;
+
+        var any = false;
+        var vertexCount = 0;
+        var ok = IsBinaryFbx(bytes)
+            ? TryReadBinaryFbxBounds(bytes, ref min, ref max, ref any,
+                ref vertexCount)
+            : TryReadAsciiFbxBounds(bytes, ref min, ref max, ref any,
+                ref vertexCount);
+        return ok && any;
+    }
+
+    private static bool AccumulateVertex(double x, double y, double z,
+        ref Vector3 min, ref Vector3 max, ref bool any, ref int vertexCount)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z))
+            return true;
+        if (++vertexCount > MaxVertices)
+            return false;
+        var point = new Vector3((float)x, (float)y, (float)z);
+        min = Vector3.Min(min, point);
+        max = Vector3.Max(max, point);
+        any = true;
+        return true;
+    }
+
+    private static bool IsBinaryFbx(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 18 &&
+           Encoding.ASCII.GetString(bytes[..18]) == "Kaydara FBX Binary";
+
+    private static bool ReadFbxNodeHeader(byte[] bytes, int offset, bool wide,
+        out string name, out int propsStart, out int propsEnd, out int nodeEnd,
+        out bool sentinel)
+    {
+        name = string.Empty;
+        propsStart = 0;
+        propsEnd = 0;
+        nodeEnd = 0;
+        sentinel = false;
+        var headerSize = wide ? 25 : 13;
+        if (offset < 0 || bytes.Length - offset < headerSize)
+            return false;
+
+        ulong endOffset;
+        ulong numProperties;
+        ulong propertyLength;
+        if (wide)
+        {
+            endOffset = BinaryPrimitives.ReadUInt64LittleEndian(
+                bytes.AsSpan(offset, 8));
+            numProperties = BinaryPrimitives.ReadUInt64LittleEndian(
+                bytes.AsSpan(offset + 8, 8));
+            propertyLength = BinaryPrimitives.ReadUInt64LittleEndian(
+                bytes.AsSpan(offset + 16, 8));
+        }
+        else
+        {
+            endOffset = BinaryPrimitives.ReadUInt32LittleEndian(
+                bytes.AsSpan(offset, 4));
+            numProperties = BinaryPrimitives.ReadUInt32LittleEndian(
+                bytes.AsSpan(offset + 4, 4));
+            propertyLength = BinaryPrimitives.ReadUInt32LittleEndian(
+                bytes.AsSpan(offset + 8, 4));
+        }
+
+        if (endOffset == 0 && numProperties == 0 && propertyLength == 0)
+        {
+            sentinel = true;
+            return true;
+        }
+
+        var nameLength = bytes[offset + headerSize - 1];
+        var nameStart = offset + headerSize;
+        if (nameLength == 0 || endOffset <= (ulong)offset ||
+            endOffset > (ulong)bytes.Length ||
+            (ulong)nameStart + nameLength + propertyLength > endOffset)
+            return false;
+
+        name = Encoding.ASCII.GetString(bytes, nameStart, nameLength);
+        propsStart = nameStart + nameLength;
+        propsEnd = propsStart + (int)propertyLength;
+        nodeEnd = (int)endOffset;
+        return true;
+    }
+
+    private static bool TryReadBinaryFbxBounds(byte[] bytes, ref Vector3 min,
+        ref Vector3 max, ref bool any, ref int vertexCount)
+    {
+        if (bytes.Length < 27)
+            return false;
+        var version = BinaryPrimitives.ReadUInt32LittleEndian(
+            bytes.AsSpan(23, 4));
+        var wide = version >= 7500;
+        return ParseFbxNodes(bytes, 27, bytes.Length, wide, 0,
+            ref min, ref max, ref any, ref vertexCount);
+    }
+
+    private static bool ParseFbxNodes(byte[] bytes, int start, int limit,
+        bool wide, int depth, ref Vector3 min, ref Vector3 max, ref bool any,
+        ref int vertexCount)
+    {
+        if (depth > 32)
+            return false;
+        var headerSize = wide ? 25 : 13;
+        var offset = start;
+        while (offset < limit)
+        {
+            if (!ReadFbxNodeHeader(bytes, offset, wide, out var name,
+                    out _, out var propsEnd, out var nodeEnd, out var sentinel))
+                return false;
+            if (sentinel)
+                return true;
+
+            if (name == "Geometry")
+            {
+                if (!ParseFbxGeometryVertices(bytes, propsEnd, nodeEnd, wide,
+                        ref min, ref max, ref any, ref vertexCount))
+                    return false;
+            }
+            else if (propsEnd < nodeEnd)
+            {
+                if (!ParseFbxNodes(bytes, propsEnd, nodeEnd, wide, depth + 1,
+                        ref min, ref max, ref any, ref vertexCount))
+                    return false;
+            }
+
+            offset = nodeEnd;
+        }
+        return true;
+    }
+
+    private static bool ParseFbxGeometryVertices(byte[] bytes, int start,
+        int limit, bool wide, ref Vector3 min, ref Vector3 max, ref bool any,
+        ref int vertexCount)
+    {
+        var offset = start;
+        while (offset < limit)
+        {
+            if (!ReadFbxNodeHeader(bytes, offset, wide, out var name,
+                    out var propsStart, out var propsEnd, out var nodeEnd,
+                    out var sentinel))
+                return false;
+            if (sentinel)
+                return true;
+
+            if (name == "Vertices" &&
+                !TryAccumulateFbxVertexArray(bytes, propsStart, propsEnd,
+                    ref min, ref max, ref any, ref vertexCount))
+                return false;
+
+            offset = nodeEnd;
+        }
+        return true;
+    }
+
+    private static bool TryAccumulateFbxVertexArray(byte[] bytes, int start,
+        int end, ref Vector3 min, ref Vector3 max, ref bool any,
+        ref int vertexCount)
+    {
+        if (start >= end)
+            return true;
+        var type = (char)bytes[start];
+        if (type is not ('d' or 'f'))
+            return true; // first property is not a vertex array; contributes nothing
+        if (end - (start + 1) < 12)
+            return false;
+
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(
+            bytes.AsSpan(start + 1, 4));
+        var encoding = BinaryPrimitives.ReadUInt32LittleEndian(
+            bytes.AsSpan(start + 5, 4));
+        var compressedLength = BinaryPrimitives.ReadUInt32LittleEndian(
+            bytes.AsSpan(start + 9, 4));
+        var elementSize = type == 'd' ? 8 : 4;
+        if (count > (ulong)MaxVertices * 3)
+            return false;
+        var expectedBytes = (long)count * elementSize;
+
+        byte[] raw;
+        var dataStart = start + 13;
+        if (encoding == 0)
+        {
+            if (expectedBytes > bytes.Length - dataStart)
+                return false;
+            raw = bytes.AsSpan(dataStart, (int)expectedBytes).ToArray();
+        }
+        else if (encoding == 1)
+        {
+            if (compressedLength > (uint)(bytes.Length - dataStart))
+                return false;
+            var decompressed = TryDecompressZlib(
+                bytes.AsSpan(dataStart, (int)compressedLength), expectedBytes);
+            if (decompressed is null)
+                return false;
+            raw = decompressed;
+        }
+        else
+        {
+            return false;
+        }
+
+        for (uint i = 0; i + 2 < count; i += 3)
+        {
+            double x, y, z;
+            if (type == 'd')
+            {
+                x = BinaryPrimitives.ReadDoubleLittleEndian(
+                    raw.AsSpan((int)i * 8, 8));
+                y = BinaryPrimitives.ReadDoubleLittleEndian(
+                    raw.AsSpan((int)i * 8 + 8, 8));
+                z = BinaryPrimitives.ReadDoubleLittleEndian(
+                    raw.AsSpan((int)i * 8 + 16, 8));
+            }
+            else
+            {
+                x = BinaryPrimitives.ReadSingleLittleEndian(
+                    raw.AsSpan((int)i * 4, 4));
+                y = BinaryPrimitives.ReadSingleLittleEndian(
+                    raw.AsSpan((int)i * 4 + 4, 4));
+                z = BinaryPrimitives.ReadSingleLittleEndian(
+                    raw.AsSpan((int)i * 4 + 8, 4));
+            }
+            if (!AccumulateVertex(x, y, z, ref min, ref max, ref any,
+                    ref vertexCount))
+                return false;
+        }
+        return true;
+    }
+
+    private static byte[]? TryDecompressZlib(ReadOnlySpan<byte> segment,
+        long expectedBytes)
+    {
+        try
+        {
+            using var input = new MemoryStream(segment.ToArray());
+            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            var buffer = new byte[81920];
+            int read;
+            while ((read = zlib.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (output.Length + read > expectedBytes)
+                    return null;
+                output.Write(buffer, 0, read);
+            }
+            return output.Length == expectedBytes ? output.ToArray() : null;
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryReadAsciiFbxBounds(byte[] bytes, ref Vector3 min,
+        ref Vector3 max, ref bool any, ref int vertexCount)
+    {
+        var text = Encoding.UTF8.GetString(bytes);
+        var inVertices = false;
+        var verticesIndent = 0;
+        var pending = new List<double>(3);
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            var indent = 0;
+            while (indent < line.Length &&
+                   (line[indent] == ' ' || line[indent] == '\t'))
+                indent++;
+            var trimmed = line.Trim();
+
+            if (!inVertices)
+            {
+                if (trimmed.StartsWith("Vertices:", StringComparison.Ordinal))
+                {
+                    inVertices = true;
+                    verticesIndent = indent;
+                }
+                continue;
+            }
+
+            if (trimmed == "}" && indent <= verticesIndent)
+            {
+                inVertices = false;
+                pending.Clear();
+                continue;
+            }
+
+            var payload = trimmed.StartsWith("a:", StringComparison.Ordinal)
+                ? trimmed[2..].TrimStart()
+                : trimmed;
+            if (payload.Length == 0 ||
+                !(char.IsDigit(payload[0]) || payload[0] is '-' or '+' or '.'))
+                continue;
+
+            foreach (var part in payload.Split(
+                         ',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!double.TryParse(part.Trim(), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var value))
+                    continue;
+                pending.Add(value);
+                if (pending.Count == 3)
+                {
+                    if (!AccumulateVertex(pending[0], pending[1], pending[2],
+                            ref min, ref max, ref any, ref vertexCount))
+                        return false;
+                    pending.Clear();
+                }
+            }
+        }
+        return true;
     }
 
     private readonly record struct CachedBounds(
