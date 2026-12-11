@@ -1911,6 +1911,10 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // ⇒ SceneRenderer 会跳过全部 sprite。先做一次幂等绑定（纯读 GUID，不改语义）。
             if (frameScene == m_Session->GetEditScene())
                 m_Session->BindEditSceneSpriteTextures();
+            // v1.54: ephemeral drag overrides sit on top of the last
+            // acked projection patch for this frame (and every frame
+            // until cleared at drag end).
+            ApplyTransformOverrides(frameScene);
             // ── HRC-3 P1.1 根因修复（B1）────────────────────────────────────────
             // B1 根因：`OpenGLFramebuffer::Clear()` 的实现是 Bind → Clear → **Unbind**，
             // 因此旧顺序 `Bind(); Clear();` 在 Clear() 返回时已经把 target 换回默认帧缓冲，
@@ -3389,6 +3393,26 @@ bool EngineHost::RequiresGraphicsContext(int32_t op) noexcept {
            op == ENGINE_HOST_OP_PICK;
 }
 
+void EngineHost::ApplyTransformOverrides(Engine::Scene* scene) {
+    if (!scene || m_TransformOverrides.empty() || !m_Session ||
+        scene != m_Session->GetEditScene())
+        return;
+    // Index the edit scene once per frame; drag override sets are small.
+    std::unordered_map<uint64_t, Engine::GameObject*> byId;
+    byId.reserve(m_TransformOverrides.size() * 2);
+    for (Engine::GameObject* obj : scene->GetAllEntities()) {
+        if (obj) byId[obj->GetSceneEntityId()] = obj;
+    }
+    for (const auto& [entityId, trs] : m_TransformOverrides) {
+        const auto it = byId.find(entityId);
+        if (it == byId.end()) continue;
+        auto& transform = it->second->GetTransform();
+        transform.SetPosition(Engine::Vec3(trs[0], trs[1], trs[2]));
+        transform.SetRotationEuler(Engine::Vec3(trs[3], trs[4], trs[5]));
+        transform.SetScale(Engine::Vec3(trs[6], trs[7], trs[8]));
+    }
+}
+
 bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
     // HRC-3 P2：presentation frame 只能通过 EngineHost_Fetch 取。
     // HRC-3 D3：`PICK` 的**结果读取**同样只能经 EngineHost_Fetch。
@@ -3946,6 +3970,42 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         // depth mapper reports valid=0 from GET_SHADOW_STATE and keeps the
         // unshadowed lighting.
         m_Application->SetProductionShadowEnabled(arg0 != 0);
+        return 0;
+    }
+    case ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE: {
+        // strArg = decimal native scene entity id; floatArg = local TRS
+        // (position xyz, euler degrees xyz, scale xyz), all finite.
+        if (!strArg || *strArg == '\0')
+            return fail("set transform override: entity id must not be empty");
+        uint64_t entityId = 0;
+        {
+            const char* p = strArg;
+            uint64_t value = 0;
+            bool any = false;
+            for (; *p >= '0' && *p <= '9'; ++p) {
+                any = true;
+                const uint64_t digit = static_cast<uint64_t>(*p - '0');
+                if (value > (UINT64_MAX - digit) / 10)
+                    return fail("set transform override: entity id overflow");
+                value = value * 10 + digit;
+            }
+            if (!any || *p != '\0' || value == 0)
+                return fail("set transform override: invalid entity id");
+            entityId = value;
+        }
+        if (!floatArg)
+            return fail("set transform override: transform values missing");
+        std::array<float, 9> trs{};
+        for (size_t i = 0; i < trs.size(); ++i) {
+            if (!std::isfinite(floatArg[i]))
+                return fail("set transform override: values must be finite");
+            trs[i] = floatArg[i];
+        }
+        m_TransformOverrides[entityId] = trs;
+        return 0;
+    }
+    case ENGINE_HOST_OP_CLEAR_TRANSFORM_OVERRIDES: {
+        m_TransformOverrides.clear();
         return 0;
     }
     case ENGINE_HOST_OP_SET_ENVIRONMENT_SOURCE: {

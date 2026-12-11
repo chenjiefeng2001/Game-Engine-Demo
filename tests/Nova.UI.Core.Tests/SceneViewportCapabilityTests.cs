@@ -184,6 +184,18 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(editorScripts.SupportsNavMesh);
         Assert.AreSame(SceneViewportCapabilities.EngineHostNavMesh,
             SceneViewportCapabilities.FromAbi((1 << 16) | 52, 108));
+        Assert.IsFalse(editorScripts.SupportsTransformOverrides);
+
+        // v1.54 adds ops 111/112 for ephemeral gizmo-drag overrides.
+        var overrides =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 54, 113);
+        Assert.AreSame(
+            SceneViewportCapabilities.EngineHostTransformOverrides,
+            overrides);
+        Assert.IsTrue(overrides.SupportsTransformOverrides);
+        Assert.IsTrue(overrides.SupportsShadow);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostShadow,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 54, 111));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

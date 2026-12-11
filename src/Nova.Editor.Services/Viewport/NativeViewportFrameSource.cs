@@ -325,6 +325,12 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetShadowEnabled(bool enabled)
         => !_disposed && _session.SetShadowEnabled(enabled);
 
+    public bool SetTransformOverride(ulong nativeEntityId, float[] localTrs)
+        => !_disposed && _session.SetTransformOverride(nativeEntityId, localTrs);
+
+    public bool ClearTransformOverrides()
+        => !_disposed && _session.ClearTransformOverrides();
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

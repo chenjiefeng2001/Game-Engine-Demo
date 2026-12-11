@@ -669,7 +669,10 @@ typedef int32_t EngineHostStage;
 /// toggles production shadow mapping, plus Fetch-only op 110
 /// GET_SHADOW_STATE returning ShadowStateV1 (24B). Ops 0..108 and structs
 /// stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 53)
+/// v1.53 -> v1.54: additive Dispatch ops 111 SET_TRANSFORM_OVERRIDE and
+/// 112 CLEAR_TRANSFORM_OVERRIDES for ephemeral gizmo-drag transforms.
+/// Ops 0..110 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 54)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1023,7 +1026,16 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_SET_SHADOW_ENABLED = 109,
     /// v1.53 additive Fetch-only: ShadowStateV1 (24B) shadow summary.
     ENGINE_HOST_OP_GET_SHADOW_STATE = 110,
-    ENGINE_HOST_OP_COUNT = 111
+    /// v1.54 additive Dispatch: strArg = decimal native scene entity id,
+    /// floatArg = local TRS (position xyz, euler degrees xyz, scale xyz).
+    /// Ephemeral gizmo-drag override re-applied to the edit scene before
+    /// every presented frame until cleared; bypasses the ack-gated
+    /// scene-projection patch cadence so the gizmo tracks the pointer.
+    ENGINE_HOST_OP_SET_TRANSFORM_OVERRIDE = 111,
+    /// v1.54 additive Dispatch: drops all transform overrides; the acked
+    /// projection patch state becomes authoritative again.
+    ENGINE_HOST_OP_CLEAR_TRANSFORM_OVERRIDES = 112,
+    ENGINE_HOST_OP_COUNT = 113
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

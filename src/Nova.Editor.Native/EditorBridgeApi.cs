@@ -32,12 +32,13 @@ namespace Nova.Editor.Native;
 /// v1.52 adds op 107 EXECUTE_EDITOR_SCRIPT and op 108
 /// GET_EDITOR_SCRIPT_RESULT for Lua editor scripts (count 107 -> 109);
 /// v1.53 adds op 109 SET_SHADOW_ENABLED and op 110 GET_SHADOW_STATE for
-/// production shadow mapping (count 109 -> 111).
+/// production shadow mapping (count 109 -> 111); v1.54 adds ops 111/112
+/// for ephemeral gizmo-drag transform overrides (count 111 -> 113).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 53;
-    public const int OpCount = 111;
+    public const int ExpectedAbiVersion = (1 << 16) | 54;
+    public const int OpCount = 113;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -117,6 +118,8 @@ public static class EditorBridgeApi
     public const int OpGetEditorScriptResult = 108;
     public const int OpSetShadowEnabled = 109;
     public const int OpGetShadowState = 110;
+    public const int OpSetTransformOverride = 111;
+    public const int OpClearTransformOverrides = 112;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
     public const int EditorScriptResultBytes = 65536;

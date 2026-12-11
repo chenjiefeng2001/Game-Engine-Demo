@@ -140,6 +140,7 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.52 hosts execute Lua editor scripts (ops 107/108).</summary>
     public bool SupportsEditorScripts => AbiVersion >= ((1 << 16) | 52);
     public bool SupportsShadow => AbiVersion >= ((1 << 16) | 53);
+    public bool SupportsTransformOverrides => AbiVersion >= ((1 << 16) | 54);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -1561,6 +1562,40 @@ public sealed class NativeViewportSession : IDisposable
         valid = header.Valid != 0;
         mapSize = header.MapSize;
         return true;
+    }
+
+    /// <summary>
+    /// v1.54 op-111: pushes one entity's local TRS (position xyz, euler
+    /// degrees xyz, scale xyz) as an ephemeral drag override. The host
+    /// re-applies it before every presented frame until op 112 clears;
+    /// the authoritative document state is untouched.
+    /// </summary>
+    public bool SetTransformOverride(ulong nativeEntityId, float[] localTrs)
+    {
+        if (!IsOpen || _disposed || !SupportsTransformOverrides ||
+            localTrs is null || localTrs.Length != 9)
+            return false;
+        foreach (var value in localTrs)
+            if (!float.IsFinite(value))
+                return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetTransformOverride, 0, 0,
+            nativeEntityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null, null, localTrs, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>v1.54 op-112: drops all ephemeral drag overrides.</summary>
+    public bool ClearTransformOverrides()
+    {
+        if (!IsOpen || _disposed || !SupportsTransformOverrides)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpClearTransformOverrides, 0, 0,
+            null, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
     /// <summary>
