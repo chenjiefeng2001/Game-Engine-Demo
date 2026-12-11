@@ -173,6 +173,17 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(navMesh.SupportsLightProbes);
         Assert.AreSame(SceneViewportCapabilities.EngineHostLightProbes,
             SceneViewportCapabilities.FromAbi((1 << 16) | 51, 106));
+        Assert.IsFalse(navMesh.SupportsEditorScripts);
+
+        // v1.52 adds ops 107/108 for Lua editor scripts.
+        var editorScripts =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 52, 109);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEditorScripts,
+            editorScripts);
+        Assert.IsTrue(editorScripts.SupportsEditorScripts);
+        Assert.IsTrue(editorScripts.SupportsNavMesh);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostNavMesh,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 52, 108));
 
         // v1.41 has the shared texture but no op-93 SSAO.
         var shared = SceneViewportCapabilities.FromAbi((1 << 16) | 41, 93);

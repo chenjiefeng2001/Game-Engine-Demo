@@ -123,6 +123,12 @@ public interface ISceneViewportCapabilities
     /// so the toggle and bake action stay hidden.
     /// </summary>
     bool SupportsNavMesh { get; }
+    /// <summary>
+    /// v1.52: ops 107/108 execute sandboxed Lua editor scripts and return
+    /// their recorded operations. Older hosts have no script host, so the
+    /// Run action stays hidden instead of dispatching missing ops.
+    /// </summary>
+    bool SupportsEditorScripts { get; }
 }
 
 public sealed record SceneViewportCapabilities(
@@ -161,7 +167,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsIBLSource = false,
     bool SupportsMaterialPreview = false,
     bool SupportsLightProbes = false,
-    bool SupportsNavMesh = false) : ISceneViewportCapabilities
+    bool SupportsNavMesh = false,
+    bool SupportsEditorScripts = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -381,12 +388,22 @@ public sealed record SceneViewportCapabilities(
         EngineHostLightProbes with { SupportsNavMesh = true };
 
     /// <summary>
+    /// v1.52 profile: the navmesh surface plus ops 107/108 for Lua editor
+    /// scripts. Kept separate so a v1.51 host keeps the run action hidden
+    /// instead of dispatching ops its count cannot contain.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostEditorScripts { get; } =
+        EngineHostNavMesh with { SupportsEditorScripts = true };
+
+    /// <summary>
     /// Picks the frozen EngineHost profile for transports that report the
     /// current or a supported older op count; anything older falls back to the
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 51) && opCount >= 107
+        => abiVersion >= ((1 << 16) | 52) && opCount >= 109
+               ? EngineHostEditorScripts
+          : abiVersion >= ((1 << 16) | 51) && opCount >= 107
                ? EngineHostNavMesh
           : abiVersion >= ((1 << 16) | 50) && opCount >= 103
                ? EngineHostLightProbes

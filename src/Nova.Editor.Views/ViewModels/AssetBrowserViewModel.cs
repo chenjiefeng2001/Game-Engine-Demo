@@ -62,6 +62,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
     private bool _suppressCatalogChanged;
     private readonly ObservableCollection<AssetCardViewModel> _selectedCards = new();
     private Func<string, CommandResult>? _assignHandler;
+    private Func<string, bool>? _runScriptHandler;
     private Func<string, bool>? _canAssignHandler;
     private AssetSortMode _sortMode = AssetSortMode.Name;
     private string? _pendingFolderPath;
@@ -99,6 +100,15 @@ public sealed class AssetBrowserViewModel : ObservableObject
             () => _assignHandler is not null
                   && _selectedCard is { IsFolder: false } card
                   && (_canAssignHandler?.Invoke(card.RelativePath) ?? true));
+        RunEditorScriptCommand = new RelayCommand(
+            () =>
+            {
+                if (_runScriptHandler is not null &&
+                    _selectedCard is { IsFolder: false } card)
+                    _runScriptHandler(card.RelativePath);
+            },
+            () => _runScriptHandler is not null
+                  && _selectedCard?.Record.Kind == AssetKind.Script);
         CopySelectedPathCommand = new RelayCommand(
             () =>
             {
@@ -142,6 +152,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
 
     public RelayCommand RefreshCommand { get; }
     public RelayCommand AssignSelectedCommand { get; }
+    public RelayCommand RunEditorScriptCommand { get; }
     public RelayCommand CopySelectedPathCommand { get; }
     public RelayCommand RevealSelectedCommand { get; }
     public RelayCommand CreateFolderCommand { get; }
@@ -203,6 +214,20 @@ public sealed class AssetBrowserViewModel : ObservableObject
         {
             _assignHandler = value;
             AssignSelectedCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>
+    /// Shell-provided Lua editor script runner (native op 107). Null keeps
+    /// the Run action disabled even for script assets.
+    /// </summary>
+    public Func<string, bool>? RunScriptHandler
+    {
+        get => _runScriptHandler;
+        set
+        {
+            _runScriptHandler = value;
+            RunEditorScriptCommand.RaiseCanExecuteChanged();
         }
     }
 
@@ -624,6 +649,7 @@ public sealed class AssetBrowserViewModel : ObservableObject
         }
         Raise(nameof(HasSelection));
         AssignSelectedCommand.RaiseCanExecuteChanged();
+        RunEditorScriptCommand.RaiseCanExecuteChanged();
         CopySelectedPathCommand.RaiseCanExecuteChanged();
         RevealSelectedCommand.RaiseCanExecuteChanged();
         RenameSelectedCommand.RaiseCanExecuteChanged();

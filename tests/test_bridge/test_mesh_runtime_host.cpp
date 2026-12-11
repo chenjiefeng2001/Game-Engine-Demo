@@ -565,6 +565,51 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(pointCount, 0u);
     }
 
+    // -- v1.52 editor script host ------------------------------------------
+    {
+        const fs::path scriptDir = root / "assets" / "scripts";
+        fs::create_directories(scriptDir);
+        const fs::path scriptPath = scriptDir / "editor_test.lua";
+        {
+            std::ofstream f(scriptPath, std::ios::binary | std::ios::trunc);
+            const std::string script =
+                "editor_log(\"hello\")\n"
+                "editor_select(\"MeshHost\")\n"
+                "editor_set_position(\"MeshHost\", 1, 2, 3)\n";
+            f.write(script.data(), static_cast<std::streamsize>(script.size()));
+        }
+        EXPECT_EQ(EngineHost_Dispatch(host,
+                                      ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT,
+                                      0, 0, nullptr, nullptr, nullptr,
+                                      nullptr, &result),
+                  -1);
+        ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT,
+                                      0, 0, scriptPath.string().c_str(),
+                                      nullptr, nullptr, nullptr, &result),
+                  0);
+        std::vector<uint8_t> jsonBytes(65536);
+        const int32_t fetched = EngineHost_Fetch(
+            host, ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT, 0, nullptr,
+            nullptr, nullptr, jsonBytes.data(),
+            static_cast<int32_t>(jsonBytes.size()), &result);
+        ASSERT_GT(fetched, 0);
+        const std::string text(jsonBytes.begin(), jsonBytes.begin() + fetched);
+        EXPECT_NE(text.find("\"select\""), std::string::npos);
+        EXPECT_NE(text.find("MeshHost"), std::string::npos);
+        EXPECT_NE(text.find("hello"), std::string::npos);
+
+        const fs::path badPath = scriptDir / "broken.lua";
+        {
+            std::ofstream f(badPath, std::ios::binary | std::ios::trunc);
+            const std::string broken = "editor_select(\n";
+            f.write(broken.data(), static_cast<std::streamsize>(broken.size()));
+        }
+        EXPECT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_EXECUTE_EDITOR_SCRIPT,
+                                      0, 0, badPath.string().c_str(), nullptr,
+                                      nullptr, nullptr, &result),
+                  -1);
+    }
+
     // The AO debug channel replaces the frame with the raw AO term. Cleared
     // background depth maps to AO = 1.0 (white), so a real post-pass makes the
     // frame far brighter than normal shading; a no-op would look unchanged.

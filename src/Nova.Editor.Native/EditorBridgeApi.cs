@@ -28,12 +28,14 @@ namespace Nova.Editor.Native;
 /// fetch-only op 100 GET_MATERIAL_PREVIEW rendering the preview sphere
 /// (count 100 -> 101); v1.50 adds op 101 BAKE_LIGHT_PROBE and op 102
 /// GET_LIGHT_PROBE_STATE for the probe runtime (count 101 -> 103); v1.51
-/// adds ops 103..106 baking/querying the flat navmesh (count 103 -> 107).
+/// adds ops 103..106 baking/querying the flat navmesh (count 103 -> 107);
+/// v1.52 adds op 107 EXECUTE_EDITOR_SCRIPT and op 108
+/// GET_EDITOR_SCRIPT_RESULT for Lua editor scripts (count 107 -> 109).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 51;
-    public const int OpCount = 107;
+    public const int ExpectedAbiVersion = (1 << 16) | 52;
+    public const int OpCount = 109;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -109,6 +111,11 @@ public static class EditorBridgeApi
     public const int OpFindNavMeshPath = 104;
     public const int OpGetNavMeshPath = 105;
     public const int OpGetNavMeshState = 106;
+    public const int OpExecuteEditorScript = 107;
+    public const int OpGetEditorScriptResult = 108;
+
+    /// <summary>v1.52: editor script result JSON capacity.</summary>
+    public const int EditorScriptResultBytes = 65536;
 
     /// <summary>v1.51: navmesh path packet capacity (2 x u32 + 4096 waypoints).</summary>
     public const int NavMeshPathPacketBytes = 8 + 4096 * 12;

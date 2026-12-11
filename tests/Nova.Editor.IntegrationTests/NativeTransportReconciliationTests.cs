@@ -19,8 +19,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 51, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(107, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 52, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(109, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
@@ -41,6 +41,8 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreEqual(104, EditorBridgeApi.OpFindNavMeshPath);
         Assert.AreEqual(105, EditorBridgeApi.OpGetNavMeshPath);
         Assert.AreEqual(106, EditorBridgeApi.OpGetNavMeshState);
+        Assert.AreEqual(107, EditorBridgeApi.OpExecuteEditorScript);
+        Assert.AreEqual(108, EditorBridgeApi.OpGetEditorScriptResult);
     }
 
     [TestMethod]
@@ -122,6 +124,16 @@ public sealed class NativeTransportReconciliationTests
         Assert.IsFalse(lightProbes.SupportsNavMesh);
         Assert.AreSame(SceneViewportCapabilities.EngineHostLightProbes,
             SceneViewportCapabilities.FromAbi((1 << 16) | 51, 106));
+        // v1.52 adds ops 107/108 for Lua editor scripts.
+        var editorScripts =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 52, 109);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostEditorScripts,
+            editorScripts);
+        Assert.IsTrue(editorScripts.SupportsEditorScripts);
+        Assert.IsTrue(editorScripts.SupportsNavMesh);
+        Assert.IsFalse(navMesh.SupportsEditorScripts);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostNavMesh,
+            SceneViewportCapabilities.FromAbi((1 << 16) | 52, 108));
         Assert.AreSame(SceneViewportCapabilities.EngineHostRenderStats,
             SceneViewportCapabilities.FromAbi((1 << 16) | 43, 95));
     }
@@ -143,8 +155,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 51, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(107, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 52, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(109, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);

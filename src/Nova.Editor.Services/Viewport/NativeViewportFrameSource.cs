@@ -380,6 +380,19 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         return _session.TryGetNavMeshState(out built, out walkableCells);
     }
 
+    public bool ExecuteEditorScript(string absolutePath)
+        => !_disposed && _session.ExecuteEditorScript(absolutePath);
+
+    public bool TryGetEditorScriptResult(out string json)
+    {
+        if (_disposed)
+        {
+            json = string.Empty;
+            return false;
+        }
+        return _session.TryGetEditorScriptResult(out json);
+    }
+
     public bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         if (_disposed)

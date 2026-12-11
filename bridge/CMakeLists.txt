@@ -6,6 +6,8 @@ project(EditorBridge LANGUAGES CXX)
 add_library(EditorBridge SHARED
     src/capi.cpp
     src/EditorSession.cpp
+    src/EditorScriptHost.cpp
+    src/EditorScriptHost.h
     src/EditorSession.h
     src/EngineHost.cpp
     src/EngineHost.h

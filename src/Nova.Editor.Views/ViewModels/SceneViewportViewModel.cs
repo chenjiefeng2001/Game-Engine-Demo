@@ -1,5 +1,6 @@
 using Nova.Editor.Services;
 using Nova.Editor.Services.Assets;
+using Nova.Editor.Services.Commands;
 using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Selection;
 using Nova.Editor.Services.Viewport;
@@ -16,6 +17,7 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -2252,6 +2254,196 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             : NovaStrings.Get("viewport.navmesh.not-baked");
         if (Set(ref _navMeshStatusText, text))
             Raise(nameof(NavMeshStatusText));
+    }
+
+    /// <summary>v1.52: op 107/108 execute sandboxed Lua editor scripts.</summary>
+    public bool SupportsEditorScripts => Capabilities.SupportsEditorScripts;
+
+    /// <summary>
+    /// Runs a Lua editor script by project-relative asset path: the native
+    /// host records its editor operations in a sandbox, then this method
+    /// applies them to the managed document as one transaction (selection
+    /// changes are editor state; transforms join a single undo entry). A
+    /// script error applies nothing.
+    /// </summary>
+    public bool RunEditorScript(string relativePath)
+    {
+        var source = _workspace.ViewportFrameSource;
+        var record = _workspace.AssetCatalog?.FindByRelativePath(relativePath);
+        if (source is null || !source.Capabilities.SupportsEditorScripts ||
+            record is null ||
+            !source.ExecuteEditorScript(record.FullPath) ||
+            !source.TryGetEditorScriptResult(out var json))
+        {
+            SetDelta(NovaStrings.Get("viewport.script.failed"));
+            return false;
+        }
+        return ApplyEditorScriptResult(json);
+    }
+
+    /// <summary>
+    /// Applies a recorded editor-script result. All node references are
+    /// resolved before anything mutates, so an unknown name aborts the whole
+    /// script instead of half-applying it.
+    /// </summary>
+    public bool ApplyEditorScriptResult(string json)
+    {
+        var document = _workspace.Document;
+        try
+        {
+            using var parsed = JsonDocument.Parse(json);
+            var root = parsed.RootElement;
+            if (!root.TryGetProperty("ok", out var ok) || !ok.GetBoolean() ||
+                !root.TryGetProperty("ops", out var ops) ||
+                ops.ValueKind != JsonValueKind.Array)
+            {
+                SetDelta(NovaStrings.Get("viewport.script.failed"));
+                return false;
+            }
+
+            SceneNode? FindByName(string name) =>
+                document.Root.Descendants().FirstOrDefault(
+                    node => string.Equals(node.Name, name,
+                        StringComparison.Ordinal));
+
+            var commands = new List<IUndoableCommand>();
+            var selections = new List<SceneNode>();
+            var frameSelected = false;
+            string? lastLog = null;
+            var applied = 0;
+            foreach (var op in ops.EnumerateArray())
+            {
+                var kind = op.TryGetProperty("op", out var kindElement) &&
+                           kindElement.ValueKind == JsonValueKind.String
+                    ? kindElement.GetString()
+                    : null;
+                switch (kind)
+                {
+                    case "select":
+                        {
+                            var name = op.GetProperty("name").GetString();
+                            var node = name is null ? null : FindByName(name);
+                            if (node is null)
+                            {
+                                SetDelta(NovaStrings.Get("viewport.script.failed"));
+                                return false;
+                            }
+                            selections.Add(node);
+                            applied++;
+                            break;
+                        }
+                    case "setPosition":
+                        {
+                            var name = op.GetProperty("name").GetString();
+                            var node = name is null ? null : FindByName(name);
+                            if (node is null)
+                            {
+                                SetDelta(NovaStrings.Get("viewport.script.failed"));
+                                return false;
+                            }
+                            AddPositionCommands(node,
+                                op.GetProperty("x").GetDouble(),
+                                op.GetProperty("y").GetDouble(),
+                                op.GetProperty("z").GetDouble(), commands);
+                            applied++;
+                            break;
+                        }
+                    case "moveSelected":
+                        {
+                            var delta = new Vector3(
+                                (float)op.GetProperty("dx").GetDouble(),
+                                (float)op.GetProperty("dy").GetDouble(),
+                                (float)op.GetProperty("dz").GetDouble());
+                            foreach (var id in _workspace.Selection.SelectedIds)
+                            {
+                                var node = document.Find(id);
+                                if (node is null ||
+                                    ReferenceEquals(node, document.Root))
+                                    continue;
+                                AddTransformCommands(node,
+                                    TransformGizmoMath.TranslateWorld(node, delta),
+                                    commands);
+                            }
+                            applied++;
+                            break;
+                        }
+                    case "frameSelected":
+                        frameSelected = true;
+                        applied++;
+                        break;
+                    case "log":
+                        lastLog = op.TryGetProperty("message", out var message)
+                            ? message.GetString()
+                            : null;
+                        break;
+                    default:
+                        SetDelta(NovaStrings.Get("viewport.script.failed"));
+                        return false;
+                }
+            }
+
+            if (selections.Count > 0)
+            {
+                _workspace.Selection.SetSelection(
+                    selections.Select(node => node.Id),
+                    selections[^1].Id);
+            }
+            if (commands.Count > 0)
+            {
+                _workspace.History.Execute(new CompositeCommand(
+                    "Editor Script", document.ContextId, commands));
+            }
+            if (frameSelected)
+                FocusSelected();
+
+            var text = NovaStrings.Format("viewport.script.applied", applied);
+            SetDelta(lastLog is null ? text : text + " · " + lastLog);
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException
+                                       or FormatException or OverflowException)
+        {
+            SetDelta(NovaStrings.Get("viewport.script.failed"));
+            return false;
+        }
+    }
+
+    private void AddPositionCommands(SceneNode node, double x, double y,
+        double z, List<IUndoableCommand> commands)
+    {
+        AddPositionCommand(node, "position.x", x, commands);
+        AddPositionCommand(node, "position.y", y, commands);
+        AddPositionCommand(node, "position.z", z, commands);
+    }
+
+    private void AddPositionCommand(SceneNode node, string key, double value,
+        List<IUndoableCommand> commands)
+    {
+        if (!node.HasProperty(key) ||
+            Math.Abs((double)(node.GetProperty(key) ?? 0d) - value) < 1e-9)
+            return;
+        commands.Add(new EditPropertyCommand(
+            _workspace.Document, node, key, value));
+    }
+
+    private void AddTransformCommands(SceneNode node,
+        TransformSnapshot end, List<IUndoableCommand> commands)
+    {
+        var start = TransformGizmoMath.ReadTransform(node);
+        string[] keys =
+        [
+            "position.x", "position.y", "position.z",
+            "rotation.x", "rotation.y", "rotation.z",
+            "scale.x", "scale.y", "scale.z",
+        ];
+        for (var index = 0; index < keys.Length; index++)
+        {
+            if (!start.HasProperty(index) || !end.HasProperty(index)) continue;
+            var finish = end[index];
+            if (Math.Abs(start[index] - finish) < 1e-9) continue;
+            commands.Add(new EditPropertyCommand(
+                _workspace.Document, node, keys[index], finish));
+        }
     }
 
     /// <summary>

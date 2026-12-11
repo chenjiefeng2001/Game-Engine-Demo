@@ -137,6 +137,9 @@ public sealed class NativeViewportSession : IDisposable
     /// <summary>v1.51 hosts bake/query the flat navmesh (ops 103..106).</summary>
     public bool SupportsNavMesh => AbiVersion >= ((1 << 16) | 51);
 
+    /// <summary>v1.52 hosts execute Lua editor scripts (ops 107/108).</summary>
+    public bool SupportsEditorScripts => AbiVersion >= ((1 << 16) | 52);
+
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
     public bool IsOpen { get; private set; }
@@ -1700,6 +1703,42 @@ public sealed class NativeViewportSession : IDisposable
             return false;
         built = header.Built != 0;
         walkableCells = header.WalkableCells;
+        return true;
+    }
+
+    /// <summary>
+    /// v1.52 op-107: runs a sandboxed Lua editor script by absolute path.
+    /// The script only records operations; nothing is applied until the
+    /// managed editor reads the result back and applies it as a transaction.
+    /// </summary>
+    public bool ExecuteEditorScript(string absolutePath)
+    {
+        if (!IsOpen || _disposed || !SupportsEditorScripts ||
+            string.IsNullOrWhiteSpace(absolutePath))
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpExecuteEditorScript, 0, 0,
+            absolutePath, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>v1.52 op-108: JSON result ({ok, ops[], error}) of the last run.</summary>
+    public bool TryGetEditorScriptResult(out string json)
+    {
+        json = string.Empty;
+        if (!IsOpen || _disposed || !SupportsEditorScripts)
+            return false;
+
+        var buffer = new byte[EditorBridgeApi.EditorScriptResultBytes];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetEditorScriptResult, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < 0 || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        json = System.Text.Encoding.UTF8.GetString(buffer, 0, code);
         return true;
     }
 
