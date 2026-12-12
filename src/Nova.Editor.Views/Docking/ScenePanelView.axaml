@@ -971,6 +971,16 @@
                             <Button Content="{loc:Text viewport.animtransport.restart}"
                                     Click="OnAnimationRestartClick"
                                     IsVisible="{Binding SupportsAnimationTransport}" />
+                            <ComboBox ItemsSource="{Binding AnimationClips}"
+                                      SelectedIndex="{Binding AnimationClipActiveIndex, Mode=TwoWay}"
+                                      IsVisible="{Binding HasAnimationClips}"
+                                      AutomationProperties.Name="{loc:Text viewport.animclip.label}">
+                              <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                  <TextBlock Text="{Binding Display}" />
+                                </DataTemplate>
+                              </ComboBox.ItemTemplate>
+                            </ComboBox>
                             <TextBlock Text="{loc:Text viewport.rendered.exposure}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding SupportsRenderedView}" />

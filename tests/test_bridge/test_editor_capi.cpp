@@ -164,7 +164,7 @@ TEST(EngineHostAbiTest, T6BIncrementKeepsFrozenSurfaces) {
     // T-6-B 只做 additive：EV_COUNT / RuntimeResult 不变�?
     EXPECT_EQ(EV_COUNT, 14);
     EXPECT_EQ(sizeof(RuntimeResult), 76u);
-    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 58));
+    EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 59));
 }
 
 TEST(EngineHostAbiTest, SkeletonLifecycle) {
@@ -2567,7 +2567,7 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         // v1.8（M1-F）追加测试专用故障注入钩子；
         // v1.9（T-6-B）追�?EngineHost_PollEngineLogs 与自然对齐日�?POD�?
         // 均不新增 op、不改既有结构体与取值。始�?append-only�?
-        EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 58));
+        EXPECT_EQ(ENGINE_HOST_ABI_VERSION, ((1 << 16) | 59));
         EXPECT_EQ(ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 28);
         EXPECT_EQ(ENGINE_HOST_OP_PICK, 29);
         EXPECT_EQ(ENGINE_HOST_OP_SET_VIEWPORT_SIZE, 30);
@@ -2627,9 +2627,11 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
         EXPECT_EQ(ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT, 108);
         EXPECT_EQ(ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT, 117);
         EXPECT_EQ(ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE, 118);
+        EXPECT_EQ(ENGINE_HOST_OP_GET_ANIMATION_CLIPS, 119);
+        EXPECT_EQ(ENGINE_HOST_OP_SET_ANIMATION_CLIP, 120);
         EXPECT_EQ(ENGINE_HOST_OP_COUNT,
-                  ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE + 1);
-        EXPECT_EQ(ENGINE_HOST_OP_COUNT, 119);
+                  ENGINE_HOST_OP_SET_ANIMATION_CLIP + 1);
+        EXPECT_EQ(ENGINE_HOST_OP_COUNT, 121);
         // 既有 status 取值不变，新值是追加
         EXPECT_EQ(ENGINE_HOST_STATUS_EDIT_ACCEPTED, 10);
         EXPECT_EQ(ENGINE_HOST_STATUS_NO_NEW_FRAME, 11);

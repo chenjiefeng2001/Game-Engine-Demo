@@ -263,6 +263,21 @@ public sealed class SceneViewportCapabilityTests
         noTransport[118 / 64] &= ~(1ul << (118 % 64));
         Assert.IsFalse(transport.WithOpMask(noTransport).SupportsAnimationTransport);
 
+        // v1.59 adds ops 119/120 (per-entity clip selection).
+        var clipSel = SceneViewportCapabilities.FromAbi((1 << 16) | 59, 121);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostClipSelection,
+            clipSel);
+        Assert.IsTrue(clipSel.SupportsAnimationClipSelection);
+        Assert.IsTrue(clipSel.SupportsAnimationTransport);
+        Assert.IsFalse(transport.SupportsAnimationClipSelection);
+        var fullMask121 = new ulong[4];
+        for (var op = 0; op < 121; op++)
+            fullMask121[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(clipSel, clipSel.WithOpMask(fullMask121));
+        var noClips = (ulong[])fullMask121.Clone();
+        noClips[119 / 64] &= ~(1ul << (119 % 64));
+        Assert.IsFalse(clipSel.WithOpMask(noClips).SupportsAnimationClipSelection);
+
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,
             SceneViewportRenderMode.ToViewMode("Rendered"));

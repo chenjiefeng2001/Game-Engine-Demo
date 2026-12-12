@@ -172,6 +172,8 @@ public sealed class NativeViewportSession : IDisposable
                                         HasOp(116);
     public bool SupportsAnimationTransport => AbiVersion >= ((1 << 16) | 58) &&
                                               HasOp(117) && HasOp(118);
+    public bool SupportsAnimationClipSelection => AbiVersion >= ((1 << 16) | 59) &&
+                                                  HasOp(119) && HasOp(120);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -1951,6 +1953,69 @@ public sealed class NativeViewportSession : IDisposable
         timeSeconds = header.TimeSeconds;
         durationSeconds = header.DurationSeconds;
         return true;
+    }
+
+    /// <summary>v1.59 op-119: clips attached to one entity's skinning mesh.</summary>
+    public bool TryGetAnimationClips(ulong entityId,
+        out (string Name, float DurationSeconds)[] clips,
+        out int activeIndex)
+    {
+        clips = Array.Empty<(string, float)>();
+        activeIndex = -1;
+        if (!IsOpen || _disposed || !SupportsAnimationClipSelection ||
+            entityId == 0)
+            return false;
+
+        var buffer = new byte[EditorBridgeApi.AnimationClipsPacketBytes];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetAnimationClips, 0,
+            entityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null, null, buffer, buffer.Length, ref result);
+        if (code < 16 || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.AnimationClipsHeaderV1Header>(buffer);
+        if (header.StructSize != 16 || header.Version != 1 ||
+            header.Count > 64)
+            return false;
+        var entrySize =
+            System.Runtime.InteropServices.Marshal.SizeOf<
+                EditorBridgeApi.AnimationClipEntryV1Header>();
+        if (code < 16 + (int)header.Count * entrySize)
+            return false;
+        var parsed = new (string, float)[header.Count];
+        for (var i = 0; i < header.Count; i++)
+        {
+            var entry = System.Runtime.InteropServices.MemoryMarshal.Read<
+                EditorBridgeApi.AnimationClipEntryV1Header>(
+                buffer.AsSpan(16 + i * entrySize, entrySize));
+            var nameBytes = entry.Name ?? Array.Empty<byte>();
+            var nul = Array.IndexOf(nameBytes, (byte)0);
+            var length = nul >= 0 ? nul : nameBytes.Length;
+            parsed[i] = (System.Text.Encoding.UTF8.GetString(
+                nameBytes, 0, length), entry.DurationSeconds);
+        }
+        clips = parsed;
+        activeIndex = header.ActiveIndex == 0xFFFFFFFFu
+            ? -1
+            : (int)header.ActiveIndex;
+        return true;
+    }
+
+    /// <summary>v1.59 op-120: activate one clip on an entity's skinning mesh.</summary>
+    public bool SetAnimationClip(ulong entityId, int clipIndex)
+    {
+        if (!IsOpen || _disposed || !SupportsAnimationClipSelection ||
+            entityId == 0 || clipIndex < 0)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetAnimationClip, clipIndex, 0,
+            entityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
     /// <summary>

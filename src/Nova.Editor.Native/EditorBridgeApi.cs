@@ -39,12 +39,13 @@ namespace Nova.Editor.Native;
 /// for edit-mode animation scrubbing (count 114 -> 116); v1.57 adds op 116
 /// SET_RENDER_EXPOSURE for the Rendered view mode (count 116 -> 117);
 /// v1.58 adds ops 117/118 for the edit-mode animation transport
-/// (count 117 -> 119).
+/// (count 117 -> 119); v1.59 adds ops 119/120 for per-entity animation
+/// clip selection (count 119 -> 121).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 58;
-    public const int OpCount = 119;
+    public const int ExpectedAbiVersion = (1 << 16) | 59;
+    public const int OpCount = 121;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -132,6 +133,11 @@ public static class EditorBridgeApi
     public const int OpSetRenderExposure = 116;
     public const int OpSetAnimationTransport = 117;
     public const int OpGetAnimationTransportState = 118;
+    public const int OpGetAnimationClips = 119;
+    public const int OpSetAnimationClip = 120;
+
+    /// <summary>v1.59: clip packet capacity (16B header + 64 x 56B).</summary>
+    public const int AnimationClipsPacketBytes = 16 + 64 * 56;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
     public const int EditorScriptResultBytes = 65536;
@@ -465,6 +471,33 @@ public static class EditorBridgeApi
         public float TimeSeconds;
         public float DurationSeconds;
         public uint Reserved;
+    }
+
+    /// <summary>v1.59: AnimationClipsHeaderV1 mirror (16B).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AnimationClipsHeaderV1Header
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Count;
+        public uint ActiveIndex;
+    }
+
+    /// <summary>v1.59: AnimationClipEntryV1 mirror (56B).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AnimationClipEntryV1Header
+    {
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 48)]
+        public byte[] Name;
+        public float DurationSeconds;
+        public uint Reserved;
+
+        public AnimationClipEntryV1Header()
+        {
+            Name = new byte[48];
+            DurationSeconds = 0f;
+            Reserved = 0;
+        }
     }
 
     /// <summary>v1.50: LightProbeStateV1 mirror (24B).</summary>

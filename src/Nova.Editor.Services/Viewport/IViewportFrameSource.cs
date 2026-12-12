@@ -3,6 +3,10 @@ using Nova.UI.Core.Viewport;
 
 namespace Nova.Editor.Services.Viewport;
 
+/// <summary>v1.59: one selectable animation clip (name + duration).</summary>
+public readonly record struct AnimationClipInfo(string Name,
+    float DurationSeconds);
+
 /// <summary>
 /// Framework-neutral contract between the editor and whatever renders the scene.
 /// The Avalonia layer consumes frames; the native layer produces them. Keeping
@@ -388,6 +392,21 @@ public interface IViewportFrameSource
         durationSeconds = 0f;
         return false;
     }
+
+    /// <summary>
+    /// v1.59 (op 119): clips attached to one entity's skinning mesh,
+    /// plus the active index (-1 when none). Offline/fake stay empty.
+    /// </summary>
+    bool TryGetAnimationClips(ulong entityId,
+        out IReadOnlyList<AnimationClipInfo> clips, out int activeIndex)
+    {
+        clips = Array.Empty<AnimationClipInfo>();
+        activeIndex = -1;
+        return false;
+    }
+
+    /// <summary>v1.59 (op 120): activate one clip on an entity.</summary>
+    bool SetAnimationClip(ulong entityId, int clipIndex) => false;
 
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
