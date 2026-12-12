@@ -24,6 +24,8 @@
 #include "Engine/Core/RHI/MeshRenderer.h"
 #include "Engine/Core/RHI/TextureGpuResource.h"
 #include "AssetImport/MaterialRuntimeBinding.h"
+#include "AssetImport/MeshAssetReader.h"
+#include "AssetImport/MeshAssetWriter.h"
 #include "Engine/Core/Renderer/SpriteBatch.h"
 #include "Engine/Platform/PlatformUtils.h"
 #include "Engine/Scripting/GameplayAPI.h"
@@ -3678,6 +3680,21 @@ bool ResolveMeshEditTarget(Engine::Scene* scene,
     return true;
 }
 
+// Topology edits collapse asset spans to one (indices are rebuilt
+// contiguously); the first span's material slot survives.
+void CollapseAssetSpans(Engine::AssetImport::MeshAsset& asset) {
+    if (asset.primitives.empty())
+        return;
+    Engine::AssetImport::MeshAssetSpan single;
+    single.firstIndex = 0;
+    single.indexCount = static_cast<uint32_t>(asset.indices.size());
+    single.materialIndex = asset.primitives[0].materialIndex;
+    single.nodeName = asset.primitives[0].nodeName;
+    for (int i = 0; i < 16; ++i)
+        single.sourceTransform[i] = asset.primitives[0].sourceTransform[i];
+    asset.primitives = {single};
+}
+
 } // namespace
 
 int32_t EngineHost::ExecuteSessionOp(int32_t op,
@@ -4234,6 +4251,20 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
                 Engine::Vec3(move.x, move.y, move.z);
         }
         mesh->SetVertices(std::move(vertices));
+        if (m_MeshRuntimeScene) {
+            if (const auto* entry = m_MeshRuntimeScene->FindForTesting(
+                    meshComp->GetMeshGuid());
+                entry && entry->asset) {
+                auto& assetVerts = entry->asset->vertices;
+                for (const Move& move : moves) {
+                    if (move.index < assetVerts.size()) {
+                        assetVerts[move.index].position[0] = move.x;
+                        assetVerts[move.index].position[1] = move.y;
+                        assetVerts[move.index].position[2] = move.z;
+                    }
+                }
+            }
+        }
         return 0;
     }
     case ENGINE_HOST_OP_DELETE_MESH_FACES: {
@@ -4278,6 +4309,26 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         }
         mesh->SetIndices(std::move(kept));
         mesh->SetSpans({});
+        if (m_MeshRuntimeScene) {
+            if (auto* mc2 = object->GetComponent<Engine::MeshComponent>()) {
+                if (const auto* entry = m_MeshRuntimeScene->FindForTesting(
+                        mc2->GetMeshGuid());
+                    entry && entry->asset) {
+                    auto& asset = *entry->asset;
+                    std::vector<uint32_t> keptAsset;
+                    const size_t assetFaces = asset.indices.size() / 3;
+                    for (size_t f = 0; f < assetFaces; ++f) {
+                        if (dead.count(static_cast<uint32_t>(f)) != 0)
+                            continue;
+                        keptAsset.push_back(asset.indices[f * 3]);
+                        keptAsset.push_back(asset.indices[f * 3 + 1]);
+                        keptAsset.push_back(asset.indices[f * 3 + 2]);
+                    }
+                    asset.indices = std::move(keptAsset);
+                    CollapseAssetSpans(asset);
+                }
+            }
+        }
         return 0;
     }
     case ENGINE_HOST_OP_DELETE_MESH_VERTICES: {
@@ -4331,6 +4382,42 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             kept.push_back(static_cast<uint32_t>(a));
             kept.push_back(static_cast<uint32_t>(b));
             kept.push_back(static_cast<uint32_t>(c));
+        }
+        if (m_MeshRuntimeScene) {
+            if (auto* mc2 = object->GetComponent<Engine::MeshComponent>()) {
+                if (const auto* entry = m_MeshRuntimeScene->FindForTesting(
+                        mc2->GetMeshGuid());
+                    entry && entry->asset) {
+                    auto& asset = *entry->asset;
+                    std::vector<Engine::AssetImport::MeshAssetVertex>
+                        keptAssetVerts;
+                    for (size_t i = 0; i < asset.vertices.size() &&
+                                        i < remap.size();
+                         ++i) {
+                        if (remap[i] >= 0)
+                            keptAssetVerts.push_back(asset.vertices[i]);
+                    }
+                    for (auto& morphTarget : asset.morphTargets) {
+                        std::vector<std::array<float, 3>> keptDeltas;
+                        std::vector<std::array<float, 3>> keptNormals;
+                        for (size_t i = 0; i < morphTarget.deltas.size() &&
+                                           i < remap.size();
+                             ++i) {
+                            if (remap[i] < 0)
+                                continue;
+                            keptDeltas.push_back(morphTarget.deltas[i]);
+                            if (i < morphTarget.normalDeltas.size())
+                                keptNormals.push_back(
+                                    morphTarget.normalDeltas[i]);
+                        }
+                        morphTarget.deltas = std::move(keptDeltas);
+                        morphTarget.normalDeltas = std::move(keptNormals);
+                    }
+                    asset.vertices = std::move(keptAssetVerts);
+                    asset.indices = kept;
+                    CollapseAssetSpans(asset);
+                }
+            }
         }
         mesh->SetVertices(std::move(keptVerts));
         mesh->SetIndices(std::move(kept));
@@ -4408,9 +4495,92 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             addSide(b, c, na + 1, na + 2);
             addSide(c, a, na + 2, na);
         }
+        if (m_MeshRuntimeScene) {
+            if (auto* mc2 = object->GetComponent<Engine::MeshComponent>()) {
+                if (const auto* entry = m_MeshRuntimeScene->FindForTesting(
+                        mc2->GetMeshGuid());
+                    entry && entry->asset) {
+                    auto& asset = *entry->asset;
+                    const auto assetOldIndices = asset.indices;
+                    const size_t assetFaceCount = assetOldIndices.size() / 3;
+                    for (const uint32_t face : faces) {
+                        if (face >= assetFaceCount)
+                            continue;
+                        const uint32_t a = assetOldIndices[face * 3];
+                        const uint32_t b = assetOldIndices[face * 3 + 1];
+                        const uint32_t c = assetOldIndices[face * 3 + 2];
+                        const uint32_t na =
+                            static_cast<uint32_t>(asset.vertices.size());
+                        for (const uint32_t src : {a, b, c}) {
+                            auto nv = asset.vertices[src];
+                            nv.position[0] += ox;
+                            nv.position[1] += oy;
+                            nv.position[2] += oz;
+                            asset.vertices.push_back(nv);
+                            for (auto& morphTarget : asset.morphTargets) {
+                                morphTarget.deltas.push_back(
+                                    src < morphTarget.deltas.size()
+                                        ? morphTarget.deltas[src]
+                                        : std::array<float, 3>{0.f, 0.f, 0.f});
+                                if (!morphTarget.normalDeltas.empty())
+                                    morphTarget.normalDeltas.push_back(
+                                        src < morphTarget.normalDeltas.size()
+                                            ? morphTarget.normalDeltas[src]
+                                            : std::array<float, 3>{0.f, 0.f,
+                                                                   0.f});
+                            }
+                        }
+                        const auto addAssetSide =
+                            [&](uint32_t x, uint32_t y, uint32_t nx,
+                                uint32_t ny) {
+                                asset.indices.push_back(x);
+                                asset.indices.push_back(y);
+                                asset.indices.push_back(ny);
+                                asset.indices.push_back(x);
+                                asset.indices.push_back(ny);
+                                asset.indices.push_back(nx);
+                            };
+                        asset.indices.push_back(na);
+                        asset.indices.push_back(na + 1);
+                        asset.indices.push_back(na + 2);
+                        addAssetSide(a, b, na, na + 1);
+                        addAssetSide(b, c, na + 1, na + 2);
+                        addAssetSide(c, a, na + 2, na);
+                    }
+                    CollapseAssetSpans(asset);
+                }
+            }
+        }
         mesh->SetVertices(std::move(vertices));
         mesh->SetIndices(std::move(indices));
         mesh->SetSpans({});
+        return 0;
+    }
+    case ENGINE_HOST_OP_SAVE_MESH_ASSET: {
+        if (!m_Session)
+            return fail("save mesh asset: no editor session");
+        Engine::Scene* scene = m_Session->GetEditScene();
+        if (!scene)
+            return fail("save mesh asset: no edit scene");
+        uint64_t entityId = 0;
+        if (!ParseU64(strArg, &entityId))
+            return fail("save mesh asset: strArg must be a decimal scene entity id");
+        auto* object = FindSceneObjectById(*scene, entityId);
+        if (!object)
+            return fail("save mesh asset: entity not found");
+        auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+        if (!meshComp || !m_MeshRuntimeScene)
+            return fail("save mesh asset: entity has no mesh");
+        const auto* entry =
+            m_MeshRuntimeScene->FindForTesting(meshComp->GetMeshGuid());
+        if (!entry || !entry->asset)
+            return fail("save mesh asset: no retained asset for entity");
+        const Engine::AssetImport::MeshImportIR ir =
+            Engine::AssetImport::MeshAssetToImportIR(*entry->asset);
+        const std::string bytes =
+            Engine::AssetImport::SerializeMeshAssetJson(ir);
+        if (!m_Session->SaveMeshAssetFile(entry->assetPath, bytes))
+            return fail("save mesh asset: write/publish failed");
         return 0;
     }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {

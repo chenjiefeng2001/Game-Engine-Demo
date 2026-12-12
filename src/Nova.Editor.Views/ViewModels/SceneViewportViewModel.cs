@@ -2348,9 +2348,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Session-scoped mesh editing: click-pick elements on the selected
     /// mesh and move them by a local delta. Moves mutate the runtime
-    /// mesh in memory only (never written to the asset file); they are
-    /// not part of document undo. Mutually exclusive with the read-only
-    /// vertex probe.
+    /// mesh in memory; they reach the asset file only through the
+    /// explicit Save action (op 125). They are not part of document
+    /// undo. Mutually exclusive with the read-only vertex probe.
     /// </summary>
     public bool MeshEditEnabled
     {
@@ -2359,6 +2359,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _meshEditEnabled, value))
                 return;
+            Raise(nameof(MeshEditSaveVisible));
             if (value)
             {
                 if (_vertexInspectEnabled)
@@ -2439,6 +2440,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     public bool SupportsMeshEdit => Capabilities.SupportsMeshEdit;
+
+    public bool SupportsMeshSave => Capabilities.SupportsMeshSave;
+
+    /// <summary>Save button visibility: edit mode on and host can write back.</summary>
+    public bool MeshEditSaveVisible => _meshEditEnabled && SupportsMeshSave;
 
     private void SetMeshEditStatus(string status)
     {
@@ -2996,6 +3002,32 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         Raise(nameof(HasMeshEditSelection));
         SetMeshEditStatus(NovaStrings.Format(
             "viewport.meshedit.extruded", faces.Count));
+        return true;
+    }
+
+    /// <summary>
+    /// Writes the session mesh edits back to the committed mesh asset
+    /// (op 125 + revision publish). After saving, the asset on disk
+    /// matches the runtime mesh; the geometry cache stays valid.
+    /// </summary>
+    public bool SaveMeshEdits()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshSave)
+            return false;
+        if (_workspace.SceneProjection is not { } projection ||
+            !projection.TryGetNativeId(_meshEditNode.Id, out var sceneId) ||
+            sceneId == 0)
+            return false;
+        if (!source.SaveMeshAsset(sceneId))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.save-failed"));
+            return false;
+        }
+        SetMeshEditStatus(NovaStrings.Get("viewport.meshedit.saved"));
         return true;
     }
 

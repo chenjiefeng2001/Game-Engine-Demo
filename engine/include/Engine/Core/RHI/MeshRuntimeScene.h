@@ -18,7 +18,7 @@ class IGraphicsFactory;
 class MeshRenderer;
 class Scene;
 class TextureGpuCache;
-namespace AssetImport { struct MeshMaterialBinding; struct MeshMaterialBindingResult; }
+namespace AssetImport { struct MeshMaterialBinding; struct MeshMaterialBindingResult; struct MeshAsset; }
 
 // P6-1B B5-G4: runtime scene<->asset binding. Owns the GUID->runtime payload
 // map for one open project and reconciles it against the live Scene. Runs only
@@ -33,6 +33,7 @@ public:
         std::shared_ptr<class Skeleton> skeleton;
         std::shared_ptr<class SkinnedMesh> skinnedMesh;
         std::shared_ptr<MorphSet> morphs;
+        std::shared_ptr<AssetImport::MeshAsset> asset; // retained for writeback
         std::vector<std::shared_ptr<class AnimationLocalTimeline>> animations;
         MeshGpuResourceKey key;
         std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;

@@ -282,10 +282,24 @@ public sealed class SceneViewportCapabilityTests
         var meshEdit61 = SceneViewportCapabilities.FromAbi((1 << 16) | 61, 125);
         Assert.AreSame(SceneViewportCapabilities.EngineHostMeshEdit, meshEdit61);
         Assert.IsTrue(meshEdit61.SupportsMeshEdit);
+        Assert.IsFalse(meshEdit61.SupportsMeshSave);
         var fullMask125 = new ulong[4];
         for (var op = 0; op < 125; op++)
             fullMask125[op / 64] |= 1ul << (op % 64);
         Assert.AreEqual(meshEdit61, meshEdit61.WithOpMask(fullMask125));
+
+        // v1.62 adds op 125 (mesh save); a mask without it keeps editing.
+        var meshSave = SceneViewportCapabilities.FromAbi((1 << 16) | 62, 126);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMeshSave, meshSave);
+        Assert.IsTrue(meshSave.SupportsMeshEdit);
+        Assert.IsTrue(meshSave.SupportsMeshSave);
+        var fullMask126 = new ulong[4];
+        for (var op = 0; op < 126; op++)
+            fullMask126[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(meshSave, meshSave.WithOpMask(fullMask126));
+        var noSave = meshSave.WithOpMask(fullMask125);
+        Assert.IsTrue(noSave.SupportsMeshEdit);
+        Assert.IsFalse(noSave.SupportsMeshSave);
 
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,

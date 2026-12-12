@@ -983,6 +983,9 @@
                                     Click="OnExtrudeMeshSelectionClick"
                                     IsEnabled="{Binding MeshEditFaceMode}"
                                     IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.save}"
+                                    Click="OnSaveMeshEditsClick"
+                                    IsVisible="{Binding MeshEditSaveVisible}" />
                             <TextBlock Text="{Binding MeshEditStatus}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasMeshEditStatus}" />

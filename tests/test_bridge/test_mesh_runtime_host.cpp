@@ -1523,6 +1523,37 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                   (entityOnly + ",\"vertices\":[0]}").c_str(),
                                   nullptr, nullptr, nullptr, &result),
                               0);
+                    // v1.62 op 125: write the edited mesh back to its asset.
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SAVE_MESH_ASSET, 0, 0,
+                                  "not-a-number", nullptr, nullptr, nullptr,
+                                  &result),
+                              -1);
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SAVE_MESH_ASSET, 0, 0,
+                                  "999999999", nullptr, nullptr, nullptr,
+                                  &result),
+                              -1);
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SAVE_MESH_ASSET, 0, 0,
+                                  std::to_string(object->GetSceneEntityId())
+                                      .c_str(),
+                                  nullptr, nullptr, nullptr, &result),
+                              0);
+                    {
+                        std::ifstream saved(root / meshPath,
+                                            std::ios::binary);
+                        const std::string savedBytes(
+                            (std::istreambuf_iterator<char>(saved)),
+                            std::istreambuf_iterator<char>());
+                        // Vertex 0 was moved to (9,9,9), then extruded by
+                        // (0,0,1): the surviving cap copy sits at (9,9,10).
+                        EXPECT_NE(savedBytes.find("9.0"), std::string::npos)
+                            << "saved asset must carry the edited positions";
+                        EXPECT_NE(savedBytes.find("\"formatVersion\":1"),
+                                  std::string::npos)
+                            << "unskinned edited asset stays a v1 mesh";
+                    }
                     break;
                 }
             }

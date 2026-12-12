@@ -8,6 +8,7 @@
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
 #include "MaterialRuntimeBinding.h"
+#include "MeshAssetReader.h"
 
 #include <memory>
 #include <string>
@@ -36,6 +37,9 @@ struct MeshRuntimeLoadResult {
     std::shared_ptr<Skeleton> skeleton;
     std::shared_ptr<SkinnedMesh> skinnedMesh;
     std::shared_ptr<MorphSet> morphs; // dynamic morphs (<=4 targets consumed)
+    // Retained reader output for edit writeback (op125): edit ops mirror
+    // their mutations into it; saving serializes it back to the asset.
+    std::shared_ptr<AssetImport::MeshAsset> asset;
     // S4: source animation clips as scrub-ready timelines (paused; the
     // first is attached to the SkinningComponent, the rest are carried
     // for future clip selection).

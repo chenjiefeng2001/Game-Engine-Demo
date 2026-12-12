@@ -47,6 +47,7 @@ MeshRuntimeLoadResult Fail(MeshRuntimeLoadResult result,
     result.skeleton.reset();
     result.skinnedMesh.reset();
     result.morphs.reset();
+    result.asset.reset();
     result.animations.clear();
     result.binding.reset();
     return result;
@@ -300,6 +301,7 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
 
     result.ok = true;
     result.status = MeshRuntimeStatus::Ready;
+    result.asset = std::make_shared<AssetImport::MeshAsset>(read.mesh);
     result.mesh = std::move(cpuMesh);
     result.key = gpu->Key();
     result.binding = binding.binding;

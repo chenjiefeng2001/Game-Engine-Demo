@@ -237,6 +237,7 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
         entry.skeleton = loaded.skeleton;
         entry.skinnedMesh = loaded.skinnedMesh;
         entry.morphs = loaded.morphs;
+        entry.asset = loaded.asset;
         entry.animations = loaded.animations;
         entry.key = loaded.key;
         entry.binding = loaded.binding;
