@@ -2145,6 +2145,10 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             // times when present; empty = linear between keys.
             std::vector<double> tangentIn;
             std::vector<double> tangentOut;
+            // Optional per-key outgoing interpolation modes from
+            // KeyInterpValues (0=constant, 1=linear, 2=cubic), sized
+            // like times when present; empty = legacy default.
+            std::vector<int64_t> interpModes;
         };
         // Bind-local TRS per bone: fallback for axes a stack never
         // animates (resampled keys must not zero a bind offset).
@@ -2335,6 +2339,15 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                                 axisCurve.tangentIn = std::move(tanIn);
                                 axisCurve.tangentOut = std::move(tanOut);
                             }
+                            std::vector<int64_t> modes;
+                            if (const FbxNode* modesNode =
+                                    FindChild(curveChild,
+                                              "KeyInterpValues");
+                                modesNode && !modesNode->props.empty())
+                                DecodeFbxArray(modesNode->props.front(),
+                                               false, nullptr, &modes);
+                            if (modes.size() == ticks.size())
+                                axisCurve.interpModes = std::move(modes);
                         }
                         for (const auto& modelLink : modelLinks) {
                             channels[{modelLink.bone, modelLink.channel}]
@@ -2355,8 +2368,16 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 const double t0 = curve.times[hi - 1];
                 const double t1 = curve.times[hi];
                 const double alpha = (t1 > t0) ? (t - t0) / (t1 - t0) : 0.0;
-                if (curve.tangentIn.size() == curve.times.size() &&
-                    curve.tangentOut.size() == curve.times.size()) {
+                const size_t seg = hi - 1;
+                const int64_t mode =
+                    seg < curve.interpModes.size() ? curve.interpModes[seg]
+                                                   : -1;
+                if (mode == 0)
+                    return curve.values[hi - 1];
+                const bool hasTangents =
+                    curve.tangentIn.size() == curve.times.size() &&
+                    curve.tangentOut.size() == curve.times.size();
+                if (hasTangents && mode != 1) {
                     // Cubic Hermite with FBX tangents as slopes (value/s):
                     // segment tangents scale by dt like glTF tangents.
                     const double dt = t1 - t0;
@@ -2384,14 +2405,25 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 for (const auto& axis : axes) {
                     unionTimes.insert(unionTimes.end(), axis.times.begin(),
                                       axis.times.end());
-                    if (axis.tangentIn.size() == axis.times.size() &&
-                        axis.tangentOut.size() == axis.times.size()) {
-                        // Subdivide cubic segments so the linear runtime
-                        // track follows the Hermite shape.
-                        for (size_t si = 0; si + 1 < axis.times.size();
-                             ++si) {
-                            const double t0 = axis.times[si];
-                            const double dt = axis.times[si + 1] - t0;
+                    const bool axisTangents =
+                        axis.tangentIn.size() == axis.times.size() &&
+                        axis.tangentOut.size() == axis.times.size();
+                    for (size_t si = 0; si + 1 < axis.times.size(); ++si) {
+                        const double t0 = axis.times[si];
+                        const double dt = axis.times[si + 1] - t0;
+                        if (dt <= 0.0)
+                            continue;
+                        const int64_t mode =
+                            si < axis.interpModes.size()
+                                ? axis.interpModes[si]
+                                : -1;
+                        if (mode == 0) {
+                            // Constant segment: bake a near-end sample so
+                            // the linear runtime track holds, then steps.
+                            unionTimes.push_back(t0 + dt * 0.999);
+                        } else if (axisTangents && mode != 1) {
+                            // Subdivide cubic segments so the linear
+                            // runtime track follows the Hermite shape.
                             for (int step = 1; step < 8; ++step)
                                 unionTimes.push_back(
                                     t0 + dt * static_cast<double>(step) / 8.0);
