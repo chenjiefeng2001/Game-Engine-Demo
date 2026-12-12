@@ -594,6 +594,7 @@ public static class TextCatalogFactory
         yield return New("viewport.animtransport.loop", "Loop animation");
         yield return New("viewport.animtransport.restart", "Restart animation");
         yield return New("viewport.animclip.label", "Animation clip");
+        yield return New("viewport.animtransport.speed", "Playback speed");
         yield return New("viewport.screenshot.title", "Save viewport PNG");
         yield return New("viewport.screenshot.saved", "Saved {0}");
         yield return New("viewport.screenshot.failed", "Screenshot failed");

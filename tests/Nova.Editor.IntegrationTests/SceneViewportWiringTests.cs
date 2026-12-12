@@ -2248,6 +2248,16 @@ public sealed class SceneViewportWiringTests
         modern.Scene.AnimationTransportLoop = true;
         Assert.IsTrue(modern.Source.LastTransportLoop);
 
+        // Speed is driven through op 117 and adopted back verbatim.
+        modern.Scene.AnimationTransportSpeed = 2.0f;
+        Assert.AreEqual(2.0f, modern.Source.LastTransportSpeed, 1e-4f);
+        modern.Scene.AnimationTransportSpeed = 100f;
+        Assert.AreEqual(10.0f, modern.Source.LastTransportSpeed, 1e-4f,
+            "local edits clamp to the host (0, 10] contract");
+        modern.Source.TransportStateSpeed = 3.0f;
+        modern.Scene.RefreshAnimationTransportState();
+        Assert.AreEqual(3.0f, modern.Scene.AnimationTransportSpeed, 1e-4f);
+
         // Host-advanced time is adopted on refresh (slider follows play).
         modern.Source.ScrubStateTime = 1.75f;
         modern.Scene.RefreshAnimationTransportState();
@@ -3365,6 +3375,8 @@ public sealed class SceneViewportWiringTests
         public int TransportSetCalls { get; private set; }
         public bool LastTransportPlaying { get; private set; }
         public bool LastTransportLoop { get; private set; }
+        public float TransportStateSpeed { get; set; } = 1f;
+        public float LastTransportSpeed { get; private set; } = 1f;
 
         public AnimationClipInfo[] ClipStateList { get; set; } =
             Array.Empty<AnimationClipInfo>();
@@ -3402,6 +3414,8 @@ public sealed class SceneViewportWiringTests
             LastTransportLoop = loop;
             TransportStatePlaying = playing;
             TransportStateLoop = loop;
+            LastTransportSpeed = speed;
+            TransportStateSpeed = speed;
             if (playing)
                 ScrubStateEnabled = true; // native: play enables scrub lock
             return true;
@@ -3413,7 +3427,7 @@ public sealed class SceneViewportWiringTests
         {
             playing = TransportStatePlaying;
             loop = TransportStateLoop;
-            speed = 1f;
+            speed = TransportStateSpeed;
             timeSeconds = ScrubStateTime;
             durationSeconds = ScrubStateDuration;
             return true;

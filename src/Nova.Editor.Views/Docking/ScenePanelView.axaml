@@ -968,6 +968,10 @@
                             <CheckBox Content="{loc:Text viewport.animtransport.loop}"
                                       IsChecked="{Binding AnimationTransportLoop, Mode=TwoWay}"
                                       IsVisible="{Binding SupportsAnimationTransport}" />
+                            <Slider Minimum="0.1" Maximum="4"
+                                    Value="{Binding AnimationTransportSpeed, Mode=TwoWay}"
+                                    IsVisible="{Binding SupportsAnimationTransport}"
+                                    AutomationProperties.Name="{loc:Text viewport.animtransport.speed}" />
                             <Button Content="{loc:Text viewport.animtransport.restart}"
                                     Click="OnAnimationRestartClick"
                                     IsVisible="{Binding SupportsAnimationTransport}" />
