@@ -1410,6 +1410,22 @@ namespace Engine {
             pkt.sortKey  = RHI::SortKey::Make(false, 0, depth);
             pkt.layerMask = 0xFFFFFFFF;
 
+            // Skinning snapshot: bone matrices frozen at extraction time
+            // so ExecuteRenderPackets can deform exactly like Render().
+            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
+                const auto& boneMatrices = skin->GetSkinningMatrices();
+                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
+                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    RHI::SkinningSnapshot snapshot;
+                    snapshot.skinnedMesh = skin->GetSkinnedMesh();
+                    snapshot.boneMatrices = boneMatrices;
+                    pkt.skinningIndex =
+                        static_cast<int32_t>(outExtraction.skinning.size());
+                    outExtraction.skinning.push_back(
+                        std::move(snapshot));
+                }
+            }
+
             outExtraction.packets.push_back(pkt);
         }
 
@@ -1495,6 +1511,34 @@ namespace Engine {
             ApplyLightProbe(*m_Shader,
                             Vec3(pkt.worldMatrix[12], pkt.worldMatrix[13],
                                  pkt.worldMatrix[14]));
+
+            // Skinned packets draw through the bone VAO with the
+            // snapshot matrices (same 64-bone budget as Render()).
+            bool drewSkinned = false;
+            if (pkt.skinningIndex >= 0 &&
+                pkt.skinningIndex <
+                    static_cast<int32_t>(extraction.skinning.size())) {
+                const auto& snapshot =
+                    extraction.skinning[static_cast<size_t>(
+                        pkt.skinningIndex)];
+                if (snapshot.skinnedMesh && !snapshot.boneMatrices.empty() &&
+                    snapshot.boneMatrices.size() <= 64) {
+                    if (auto skinnedVao =
+                            GetOrCreateSkinnedVao(*snapshot.skinnedMesh)) {
+                        m_Shader->SetInt("u_SkinningEnabled", 1);
+                        m_Shader->SetMat4Array(
+                            "u_BoneMatrices",
+                            snapshot.boneMatrices[0].Data(),
+                            static_cast<uint32_t>(
+                                snapshot.boneMatrices.size()));
+                        skinnedVao->Bind();
+                        m_Context.DrawIndexed(skinnedVao);
+                        m_Shader->SetInt("u_SkinningEnabled", 0);
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (drewSkinned) continue;
 
             // 绘制
             m_Context.DrawIndexed_RHI(cached.vertexArray);
