@@ -158,6 +158,11 @@ public interface ISceneViewportCapabilities
     /// non-record implementers source-compatible.
     /// </summary>
     bool SupportsAnimationTransport => false;
+    /// <summary>
+    /// v1.59: ops 119/120 list and activate one entity's animation
+    /// clips. Default false keeps non-record implementers compatible.
+    /// </summary>
+    bool SupportsAnimationClipSelection => false;
 }
 
 public sealed record SceneViewportCapabilities(
@@ -202,7 +207,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsTransformOverrides = false,
     bool SupportsAnimationScrub = false,
     bool SupportsRenderedView = false,
-    bool SupportsAnimationTransport = false) : ISceneViewportCapabilities
+    bool SupportsAnimationTransport = false,
+    bool SupportsAnimationClipSelection = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -474,6 +480,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostRenderedView with { SupportsAnimationTransport = true };
 
     /// <summary>
+    /// v1.59 profile: the transport surface plus ops 119/120 for
+    /// per-entity animation clip selection.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostClipSelection { get; } =
+        EngineHostAnimationTransport with { SupportsAnimationClipSelection = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -506,6 +519,8 @@ public sealed record SceneViewportCapabilities(
             SupportsRenderedView = SupportsRenderedView && Has(116),
             SupportsAnimationTransport = SupportsAnimationTransport &&
                                          Has(117) && Has(118),
+            SupportsAnimationClipSelection = SupportsAnimationClipSelection &&
+                                             Has(119) && Has(120),
         };
     }
 
@@ -515,7 +530,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 58) && opCount >= 119
+        => abiVersion >= ((1 << 16) | 59) && opCount >= 121
+               ? EngineHostClipSelection
+           : abiVersion >= ((1 << 16) | 58) && opCount >= 119
                ? EngineHostAnimationTransport
            : abiVersion >= ((1 << 16) | 57) && opCount >= 117
                ? EngineHostRenderedView

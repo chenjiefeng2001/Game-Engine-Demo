@@ -2265,6 +2265,52 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Animation_clips_gate_refresh_on_selection_and_activate()
+    {
+        using var legacy = new Fixture(animScrub: true, animTransport: true);
+        legacy.Source.ClipStateList = new[]
+        {
+            new AnimationClipInfo("Walk", 1f),
+            new AnimationClipInfo("Run", 2f),
+        };
+        legacy.Source.ClipStateActive = 0;
+        var legacyNode = legacy.Workspace.Document.Root.Children.First();
+        NativeIdFor(legacy, legacyNode.Id);
+        legacy.Workspace.Selection.Select(legacyNode.Id);
+        Assert.IsFalse(legacy.Scene.HasAnimationClips,
+            "a pre-v1.59 host must never expose clip choices");
+        legacy.Scene.AnimationClipActiveIndex = 1;
+        Assert.AreEqual(0, legacy.Source.ClipSetCalls);
+
+        using var modern = new Fixture(animScrub: true, animTransport: true,
+            clipSelection: true);
+        modern.Source.ClipStateList = new[]
+        {
+            new AnimationClipInfo("Walk", 1f),
+            new AnimationClipInfo("Run", 2f),
+        };
+        modern.Source.ClipStateActive = 0;
+        var node = modern.Workspace.Document.Root.Children.First();
+        var expectedId = NativeIdFor(modern, node.Id);
+
+        modern.Workspace.Selection.Select(null);
+        modern.Workspace.Selection.Select(node.Id);
+        Assert.IsTrue(modern.Scene.HasAnimationClips);
+        Assert.AreEqual(2, modern.Scene.AnimationClips.Count);
+        Assert.AreEqual("Walk", modern.Scene.AnimationClips[0].Name);
+        Assert.AreEqual(0, modern.Scene.AnimationClipActiveIndex);
+
+        modern.Scene.AnimationClipActiveIndex = 1;
+        Assert.AreEqual(1, modern.Source.ClipSetCalls);
+        Assert.AreEqual(expectedId, modern.Source.LastClipEntityId);
+        Assert.AreEqual(1, modern.Source.LastClipIndex);
+        Assert.AreEqual(1, modern.Scene.AnimationClipActiveIndex);
+
+        modern.Workspace.Selection.Select(null);
+        Assert.IsFalse(modern.Scene.HasAnimationClips);
+    }
+
+    [TestMethod]
     public void Vertex_inspect_toggle_gates_and_reports_unavailable_honestly()
     {
         using var fixture = new Fixture();
@@ -2947,7 +2993,8 @@ public sealed class SceneViewportWiringTests
             bool shadow = false,
             bool animScrub = false,
             bool renderedView = false,
-            bool animTransport = false)
+            bool animTransport = false,
+            bool clipSelection = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2974,6 +3021,7 @@ public sealed class SceneViewportWiringTests
                 SupportsAnimationScrub = animScrub,
                 SupportsRenderedView = renderedView,
                 SupportsAnimationTransport = animTransport,
+                SupportsAnimationClipSelection = clipSelection,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3318,6 +3366,13 @@ public sealed class SceneViewportWiringTests
         public bool LastTransportPlaying { get; private set; }
         public bool LastTransportLoop { get; private set; }
 
+        public AnimationClipInfo[] ClipStateList { get; set; } =
+            Array.Empty<AnimationClipInfo>();
+        public int ClipStateActive { get; set; } = -1;
+        public int ClipSetCalls { get; private set; }
+        public ulong LastClipEntityId { get; private set; }
+        public int LastClipIndex { get; private set; } = -1;
+
         public int RenderExposureSetCalls { get; private set; }
         public float LastRenderExposure { get; private set; } = 1.0f;
 
@@ -3370,6 +3425,25 @@ public sealed class SceneViewportWiringTests
             enabled = ScrubStateEnabled;
             timeSeconds = ScrubStateTime;
             durationSeconds = ScrubStateDuration;
+            return true;
+        }
+
+        public bool TryGetAnimationClips(ulong entityId,
+            out IReadOnlyList<AnimationClipInfo> clips, out int activeIndex)
+        {
+            clips = ClipStateList;
+            activeIndex = ClipStateActive;
+            return true;
+        }
+
+        public bool SetAnimationClip(ulong entityId, int clipIndex)
+        {
+            ClipSetCalls++;
+            LastClipEntityId = entityId;
+            LastClipIndex = clipIndex;
+            if (clipIndex < 0 || clipIndex >= ClipStateList.Length)
+                return false;
+            ClipStateActive = clipIndex;
             return true;
         }
 

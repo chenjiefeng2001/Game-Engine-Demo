@@ -369,6 +369,25 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             out durationSeconds);
     }
 
+    public bool TryGetAnimationClips(ulong entityId,
+        out IReadOnlyList<AnimationClipInfo> clips, out int activeIndex)
+    {
+        clips = Array.Empty<AnimationClipInfo>();
+        activeIndex = -1;
+        if (_disposed ||
+            !_session.TryGetAnimationClips(entityId, out var raw, out activeIndex))
+            return false;
+        var converted = new AnimationClipInfo[raw.Length];
+        for (var i = 0; i < raw.Length; i++)
+            converted[i] = new AnimationClipInfo(raw[i].Name,
+                raw[i].DurationSeconds);
+        clips = converted;
+        return true;
+    }
+
+    public bool SetAnimationClip(ulong entityId, int clipIndex)
+        => !_disposed && _session.SetAnimationClip(entityId, clipIndex);
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

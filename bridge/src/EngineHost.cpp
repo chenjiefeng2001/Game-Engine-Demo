@@ -3518,7 +3518,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             // v1.56: scrub state is a pure query.
             op == ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE ||
             // v1.58: transport state is a pure query.
-            op == ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE;
+            op == ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE ||
+            // v1.59: clip list is a pure query.
+            op == ENGINE_HOST_OP_GET_ANIMATION_CLIPS;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3614,6 +3616,10 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(AnimationScrubStateV1));
     case ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE:
         return static_cast<int32_t>(sizeof(AnimationTransportStateV1));
+    case ENGINE_HOST_OP_GET_ANIMATION_CLIPS:
+        // Header + at most 64 entries (see the fetch handler).
+        return static_cast<int32_t>(sizeof(AnimationClipsHeaderV1) +
+                                   64 * sizeof(AnimationClipEntryV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -4112,6 +4118,32 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             m_AnimationScrubEnabled = true;
         return 0;
     }
+    case ENGINE_HOST_OP_SET_ANIMATION_CLIP: {
+        uint64_t entityId = 0;
+        if (!ParseU64(strArg, &entityId))
+            return fail("set animation clip: strArg must be a decimal scene entity id");
+        if (!m_Session)
+            return fail("set animation clip: no editor session");
+        Engine::Scene* scene = m_Session->GetEditScene();
+        if (!scene)
+            return fail("set animation clip: no edit scene");
+        auto* object = FindSceneObjectById(*scene, entityId);
+        if (!object)
+            return fail("set animation clip: entity not found");
+        auto* skin = object->GetComponent<Engine::SkinningComponent>();
+        auto* mesh = object->GetComponent<Engine::MeshComponent>();
+        const auto* entry =
+            (skin && mesh && m_MeshRuntimeScene)
+                ? m_MeshRuntimeScene->FindForTesting(mesh->GetMeshGuid())
+                : nullptr;
+        if (!entry || arg0 < 0 ||
+            arg0 >= static_cast<int32_t>(entry->animations.size()))
+            return fail("set animation clip: clip index out of range");
+        skin->SetAnimation(
+            entry->animations[static_cast<size_t>(arg0)]);
+        skin->EvaluatePose();
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {
         if (!m_Application)
             return failPresentation("set render exposure: runtime unavailable");
@@ -4566,6 +4598,63 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
                 MaxEditSceneAnimationDuration(m_Session->GetEditScene());
         std::memcpy(outBuffer, &state, sizeof(state));
         return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_ANIMATION_CLIPS: {
+        constexpr uint32_t kMaxClipsReturned = 64;
+        const int32_t needed = static_cast<int32_t>(
+            sizeof(AnimationClipsHeaderV1) +
+            kMaxClipsReturned * sizeof(AnimationClipEntryV1));
+        if (capacity < needed)
+            return fail("get animation clips: output buffer too small");
+        uint64_t entityId = 0;
+        if (!ParseU64(strArg, &entityId))
+            return fail("get animation clips: strArg must be a decimal scene entity id");
+        if (!m_Session)
+            return fail("get animation clips: no editor session");
+        Engine::Scene* scene = m_Session->GetEditScene();
+        if (!scene)
+            return fail("get animation clips: no edit scene");
+        auto* object = FindSceneObjectById(*scene, entityId);
+        if (!object)
+            return fail("get animation clips: entity not found");
+        auto* skin = object->GetComponent<Engine::SkinningComponent>();
+        auto* mesh = object->GetComponent<Engine::MeshComponent>();
+        const auto* entry =
+            (skin && mesh && m_MeshRuntimeScene)
+                ? m_MeshRuntimeScene->FindForTesting(mesh->GetMeshGuid())
+                : nullptr;
+        const uint32_t total =
+            entry ? static_cast<uint32_t>(entry->animations.size()) : 0u;
+        const uint32_t count = std::min(total, kMaxClipsReturned);
+        AnimationClipsHeaderV1 header{};
+        header.struct_size = sizeof(header);
+        header.version = 1;
+        header.count = count;
+        header.active_index = 0xFFFFFFFFu;
+        if (entry && skin && skin->GetAnimation()) {
+            for (uint32_t i = 0; i < total; ++i) {
+                if (entry->animations[i] == skin->GetAnimation()) {
+                    header.active_index = i < count ? i : 0xFFFFFFFFu;
+                    break;
+                }
+            }
+        }
+        std::memcpy(outBuffer, &header, sizeof(header));
+        for (uint32_t i = 0; i < count; ++i) {
+            AnimationClipEntryV1 clipEntry{};
+            const std::string& clipName =
+                entry->animations[i]->GetName();
+            const size_t copyBytes =
+                std::min(clipName.size(), sizeof(clipEntry.name) - 1);
+            std::memcpy(clipEntry.name, clipName.data(), copyBytes);
+            clipEntry.duration_seconds =
+                entry->animations[i]->GetDuration();
+            std::memcpy(outBuffer + sizeof(header) +
+                            i * sizeof(clipEntry),
+                        &clipEntry, sizeof(clipEntry));
+        }
+        return static_cast<int32_t>(sizeof(header) +
+                                    count * sizeof(AnimationClipEntryV1));
     }
     case ENGINE_HOST_OP_GET_EDITOR_SCRIPT_RESULT: {
         const int32_t bytes =

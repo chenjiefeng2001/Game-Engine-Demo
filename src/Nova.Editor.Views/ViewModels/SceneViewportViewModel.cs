@@ -135,6 +135,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private float _animationScrubDuration;
     private bool _animationTransportPlaying;
     private bool _animationTransportLoop;
+    private IReadOnlyList<AnimationClipChoice> _animationClips =
+        Array.Empty<AnimationClipChoice>();
+    private int _animationClipActiveIndex = -1;
     private float _renderExposure = 1.0f;
     private string _iblSourcePath = string.Empty;
     private string _iblSourceDraft = string.Empty;
@@ -178,6 +181,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             // scene, so rebuild the picker and re-send the selection.
             RefreshWeightBoneChoices();
             PushWeightBone();
+            // v1.59: native ids may only become resolvable once the
+            // projection identity is rebuilt; refresh clips then too.
+            RefreshAnimationClips();
         };
         _onSelectionChanged = (_, _) =>
         {
@@ -193,6 +199,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             }
             Raise(nameof(SelectedText));
             Raise(nameof(SceneCountsText));
+            // v1.59: clip choices belong to the primary selection.
+            RefreshAnimationClips();
         };
         _onDocumentChanged = (_, _) =>
         {
@@ -3300,6 +3308,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         RefreshAnimationScrubState();
         // v1.58: adopt the engine-global transport state the same way.
         RefreshAnimationTransportState();
+        RefreshAnimationClips();
+        Raise(nameof(SupportsAnimationClipSelection));
         Raise(nameof(SupportsAnimationTransport));
         Raise(nameof(SupportsAnimationScrub));
         Raise(nameof(SupportsRenderedView));
@@ -5462,6 +5472,98 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             return false;
         RefreshAnimationTransportState();
         return true;
+    }
+
+    /// <summary>v1.59: op 119/120 per-entity clip selection surface.</summary>
+    public bool SupportsAnimationClipSelection =>
+        Capabilities.SupportsAnimationClipSelection;
+
+    /// <summary>Clips on the primary selection's skinning mesh.</summary>
+    public IReadOnlyList<AnimationClipChoice> AnimationClips => _animationClips;
+
+    public bool HasAnimationClips => _animationClips.Count > 0;
+
+    /// <summary>
+    /// Active clip index (-1 = none). Edits push op 120 for the primary
+    /// selection and re-read the host's active index.
+    /// </summary>
+    public int AnimationClipActiveIndex
+    {
+        get => _animationClipActiveIndex;
+        set
+        {
+            var previous = _animationClipActiveIndex;
+            if (value < 0 || value >= _animationClips.Count)
+                return;
+            if (!Set(ref _animationClipActiveIndex, value))
+                return;
+            if (Capabilities.SupportsAnimationClipSelection &&
+                !ApplyAnimationClipSelection())
+                Set(ref _animationClipActiveIndex, previous,
+                    nameof(AnimationClipActiveIndex));
+        }
+    }
+
+    /// <summary>Re-reads the primary selection's clips from op 119.</summary>
+    public void RefreshAnimationClips()
+    {
+        if (!Capabilities.SupportsAnimationClipSelection ||
+            _workspace.ViewportFrameSource is not { } source ||
+            !TryResolveSelectedSceneId(out var sceneId) ||
+            !source.TryGetAnimationClips(sceneId, out var clips,
+                out var activeIndex))
+        {
+            SetAnimationClipsState(Array.Empty<AnimationClipChoice>(), -1);
+            return;
+        }
+        var choices = new AnimationClipChoice[clips.Count];
+        for (var i = 0; i < clips.Count; i++)
+            choices[i] = new AnimationClipChoice(i, clips[i].Name,
+                clips[i].DurationSeconds);
+        SetAnimationClipsState(choices,
+            activeIndex >= 0 && activeIndex < choices.Length
+                ? activeIndex
+                : -1);
+    }
+
+    private void SetAnimationClipsState(
+        IReadOnlyList<AnimationClipChoice> clips, int activeIndex)
+    {
+        Set(ref _animationClips, clips, nameof(AnimationClips));
+        Raise(nameof(HasAnimationClips));
+        Set(ref _animationClipActiveIndex, activeIndex,
+            nameof(AnimationClipActiveIndex));
+    }
+
+    private bool TryResolveSelectedSceneId(out ulong sceneId)
+    {
+        sceneId = 0;
+        if (_workspace.Selection.SelectedId is not { } primary ||
+            _workspace.SceneProjection is not { } projection ||
+            !projection.TryGetNativeId(primary, out sceneId) ||
+            sceneId == 0)
+            return false;
+        return true;
+    }
+
+    private bool ApplyAnimationClipSelection()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsAnimationClipSelection ||
+            !TryResolveSelectedSceneId(out var sceneId))
+            return false;
+        if (!source.SetAnimationClip(sceneId, _animationClipActiveIndex))
+            return false;
+        RefreshAnimationClips();
+        return true;
+    }
+
+    public readonly record struct AnimationClipChoice(int Index, string Name,
+        float DurationSeconds)
+    {
+        public string Display => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{Name} ({DurationSeconds:0.##}s)");
     }
 
     private ViewportOverlayStyle BuildOverlayStyle()

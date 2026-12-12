@@ -924,6 +924,53 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
             EXPECT_EQ(paused.playing, 0u);
         }
 
+        // -- v1.59 animation clip selection plumbing -----------------------
+        {
+            EXPECT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_GET_ANIMATION_CLIPS, 0, 0,
+                          "1", nullptr, nullptr, nullptr, &result),
+                      -1);
+            std::vector<uint8_t> clipsBuf(4096);
+            EXPECT_EQ(EngineHost_Fetch(
+                          host, ENGINE_HOST_OP_GET_ANIMATION_CLIPS, 0,
+                          "notanumber", nullptr, nullptr, clipsBuf.data(),
+                          static_cast<int32_t>(clipsBuf.size()), &result),
+                      -1);
+            EXPECT_EQ(EngineHost_Fetch(
+                          host, ENGINE_HOST_OP_GET_ANIMATION_CLIPS, 0,
+                          "999999999", nullptr, nullptr, clipsBuf.data(),
+                          static_cast<int32_t>(clipsBuf.size()), &result),
+                      -1);
+            if (Engine::Scene* scene =
+                    engineHost->PresentationSceneForTesting()) {
+                for (auto* object : scene->GetAllEntities()) {
+                    if (!object || object->GetSceneEntityId() == 0)
+                        continue;
+                    const std::string idText =
+                        std::to_string(object->GetSceneEntityId());
+                    const int32_t got = EngineHost_Fetch(
+                        host, ENGINE_HOST_OP_GET_ANIMATION_CLIPS, 0,
+                        idText.c_str(), nullptr, nullptr, clipsBuf.data(),
+                        static_cast<int32_t>(clipsBuf.size()), &result);
+                    ASSERT_GT(got, 0);
+                    AnimationClipsHeaderV1 header{};
+                    std::memcpy(&header, clipsBuf.data(),
+                                sizeof(header));
+                    EXPECT_EQ(header.struct_size,
+                              static_cast<uint32_t>(sizeof(header)));
+                    EXPECT_EQ(header.count, 0u)
+                        << "fixture mesh is not skinned";
+                    EXPECT_EQ(header.active_index, 0xFFFFFFFFu);
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SET_ANIMATION_CLIP, 0,
+                                  0, idText.c_str(), nullptr, nullptr,
+                                  nullptr, &result),
+                              -1);
+                    break;
+                }
+            }
+        }
+
         ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
                                       0, 0, nullptr, nullptr, nullptr,

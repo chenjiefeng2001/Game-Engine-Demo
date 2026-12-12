@@ -685,7 +685,10 @@ typedef int32_t EngineHostStage;
 /// Fetch-only op 118 GET_ANIMATION_TRANSPORT_STATE for edit-mode clip
 /// playback transport (play/pause/loop/speed over the scrub channel).
 /// Ops 0..116 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 58)
+/// v1.58 -> v1.59: additive Fetch-only op 119 GET_ANIMATION_CLIPS plus
+/// Dispatch op 120 SET_ANIMATION_CLIP for per-entity clip selection.
+/// Ops 0..118 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 59)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1070,7 +1073,15 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT = 117,
     /// v1.58 additive Fetch-only: AnimationTransportStateV1 (32B).
     ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE = 118,
-    ENGINE_HOST_OP_COUNT = 119
+    /// v1.59 additive Fetch-only: per-entity clip list packet
+    /// (AnimationClipsHeaderV1 + up to 64 AnimationClipEntryV1).
+    /// strArg = decimal scene entity id.
+    ENGINE_HOST_OP_GET_ANIMATION_CLIPS = 119,
+    /// v1.59 additive Dispatch: arg0 = clip index; strArg = decimal
+    /// scene entity id. Activates that clip on the entity's
+    /// SkinningComponent and re-evaluates the pose.
+    ENGINE_HOST_OP_SET_ANIMATION_CLIP = 120,
+    ENGINE_HOST_OP_COUNT = 121
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1423,6 +1434,23 @@ typedef struct AnimationTransportStateV1 {
     float    duration_seconds;     ///< longest attached clip duration
     uint32_t reserved;             ///< 0
 } AnimationTransportStateV1;
+
+/// v1.59 additive: per-entity animation clip list packet header,
+/// followed by `count` AnimationClipEntryV1 records (56B each).
+/// `active_index` is the clip currently attached to the entity's
+/// SkinningComponent, or 0xFFFFFFFF when none is attached.
+typedef struct AnimationClipsHeaderV1 {
+    uint32_t struct_size;          ///< sizeof == 16
+    uint32_t version;              ///< 1
+    uint32_t count;                ///< entries following this header
+    uint32_t active_index;         ///< active clip index or ~0u
+} AnimationClipsHeaderV1;
+
+typedef struct AnimationClipEntryV1 {
+    char     name[48];             ///< NUL-terminated clip name (truncated)
+    float    duration_seconds;
+    uint32_t reserved;             ///< 0
+} AnimationClipEntryV1;
 
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40
