@@ -74,6 +74,7 @@ add_executable(test_renderer
     test_renderer/RenderedModePixelTest.cpp
     test_renderer/FxaaPixelTest.cpp
     test_renderer/SkinnedDrawPixelTest.cpp
+    test_renderer/SkinnedShadowPixelTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
     test_renderer/GPUSkinningPixelTest.cpp
