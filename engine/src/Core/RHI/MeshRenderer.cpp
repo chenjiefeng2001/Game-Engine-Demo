@@ -8,6 +8,8 @@
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Animation/SkinningComponent.h"
+#include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/OpenGL/OpenGLGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -48,6 +50,39 @@ namespace Engine {
     // ════════════════════════════════════════════════
     // GPU 资源管理
     // ════════════════════════════════════════════════
+
+    std::shared_ptr<VertexArray> MeshRenderer::GetOrCreateSkinnedVao(
+        const SkinnedMesh& skinnedMesh) {
+        const auto cached = m_SkinnedVertexArrays.find(&skinnedMesh);
+        if (cached != m_SkinnedVertexArrays.end())
+            return cached->second;
+        const auto& vertices = skinnedMesh.GetVertices();
+        const auto& indices = skinnedMesh.GetIndices();
+        if (vertices.empty() || indices.empty())
+            return nullptr;
+        auto vao = m_Factory.CreateVertexArray();
+        if (!vao) return nullptr;
+        auto vbo = m_Factory.CreateVertexBuffer(
+            reinterpret_cast<float*>(
+                const_cast<SkinnedVertex*>(vertices.data())),
+            static_cast<uint32_t>(vertices.size() * sizeof(SkinnedVertex)));
+        auto ibo = m_Factory.CreateIndexBuffer(
+            const_cast<uint32_t*>(indices.data()),
+            static_cast<uint32_t>(indices.size()));
+        if (!vbo || !ibo) return nullptr;
+        const VertexAttribute attributes[6] = {
+            {0, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, position)},
+            {1, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, normal)},
+            {2, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, texCoord)},
+            {3, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, tangent)},
+            {4, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneIndices)},
+            {5, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneWeights)},
+        };
+        vao->AddVertexBuffer(vbo, attributes, 6);
+        vao->SetIndexBuffer(ibo);
+        m_SkinnedVertexArrays[&skinnedMesh] = vao;
+        return vao;
+    }
 
     std::shared_ptr<const MeshGpuResource> MeshRenderer::GetOrCreateGpuMesh(
         const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity) {
@@ -918,6 +953,35 @@ namespace Engine {
             ApplyLightProbe(*m_Shader,
                             Vec3(worldMatrix.data[12], worldMatrix.data[13],
                                  worldMatrix.data[14]));
+            // S3 skinned draw: same material/lighting uniforms as the
+            // static path, but vertices deform in the vertex shader via
+            // the bone-attribute VAO. Falls back to static when the
+            // skeleton exceeds the shader's 64-matrix array.
+            bool drewSkinned = false;
+            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
+                const auto& boneMatrices = skin->GetSkinningMatrices();
+                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
+                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    if (auto skinnedVao =
+                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
+                        if (materialOverride)
+                            ApplyMaterialBinding(*materialOverride, *m_Shader);
+                        else
+                            ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                        m_Shader->SetInt("u_SkinningEnabled", 1);
+                        m_Shader->SetMat4Array(
+                            "u_BoneMatrices", boneMatrices[0].Data(),
+                            static_cast<uint32_t>(boneMatrices.size()));
+                        skinnedVao->Bind();
+                        m_Context.DrawIndexed(skinnedVao);
+                        m_Shader->SetInt("u_SkinningEnabled", 0);
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (drewSkinned) {
+                continue;
+            }
             if (gpu->Spans().empty()) {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);
