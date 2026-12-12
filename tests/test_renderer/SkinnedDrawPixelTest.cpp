@@ -183,4 +183,155 @@ TEST(SkinnedDrawPixelTest, ScrubbedPoseMovesRenderedPixels) {
     glfwTerminate();
 }
 
+// Depth-prepass two-pass consistency: pass 1 (depth) and pass 2 (color,
+// GL_EQUAL) must deform identically. One-sided skinning would either
+// punch a hole (depth moved, color culled by EQUAL) or leave the bind
+// triangle lit after scrubbing — both assertions together catch either.
+TEST(SkinnedDrawPixelTest, DepthPrePassDeformsBothPasses) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "SkinnedPrepass", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+    auto depthShader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/depth_only.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/depth_only.frag"));
+    ASSERT_TRUE(depthShader && depthShader->GetNativeHandle() != 0)
+        << "depth_only program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    auto skeleton = std::make_shared<Engine::Skeleton>();
+    skeleton->AddRootBone("root", Engine::Mat4());
+    auto timeline =
+        std::make_shared<Engine::AnimationLocalTimeline>("lift");
+    auto& track = timeline->AddFloatTrack("root.position");
+    track.SetPropertyType(Engine::AnimationPropertyType::Vec3);
+    track.AddKeyFrame(Engine::KeyFrameVec3{0.0f, Engine::Vec3(0, 0, 0)});
+    track.AddKeyFrame(Engine::KeyFrameVec3{1.0f, Engine::Vec3(0, 2.5f, 0)});
+    timeline->SetDuration(1.0f);
+    timeline->Play();
+
+    const std::array<Engine::Vec3, 3> positions = {
+        Engine::Vec3(-1, -1, 0), Engine::Vec3(1, -1, 0),
+        Engine::Vec3(0, 1, 0)};
+    std::vector<Engine::SkinnedVertex> skinnedVertices;
+    std::vector<Engine::Vertex3D> staticVertices;
+    for (const auto& p : positions) {
+        Engine::SkinnedVertex sv;
+        sv.position = p;
+        sv.normal = Engine::Vec3(0, 0, 1);
+        sv.texCoord = Engine::Vec2(0, 0);
+        sv.boneWeights[0] = 1.0f;
+        skinnedVertices.push_back(sv);
+        Engine::Vertex3D v;
+        v.position = p;
+        v.normal = Engine::Vec3(0, 0, 1);
+        staticVertices.push_back(v);
+    }
+    auto skinnedMesh = std::make_shared<Engine::SkinnedMesh>(
+        skinnedVertices, std::vector<uint32_t>{0, 1, 2});
+
+    auto go = std::make_shared<GameObject>("SkinnedPrepass");
+    auto* mc = go->AddComponent<MeshComponent>();
+    mc->SetMesh(std::make_shared<Engine::Mesh>(
+        staticVertices, std::vector<uint32_t>{0, 1, 2}));
+    auto* skin = go->AddComponent<Engine::SkinningComponent>();
+    ASSERT_NE(skin, nullptr);
+    skin->SetSkeleton(skeleton);
+    skin->SetSkinnedMesh(skinnedMesh);
+    skin->SetAnimation(timeline);
+    std::vector<GameObject*> objects{go.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetDepthShader(depthShader);
+    renderer.SetAmbientColor({1.0f, 1.0f, 1.0f});
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    auto drawCenter = [&]() {
+        glfwMakeContextCurrent(window);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl.Viewport(0, 0, kSize, kSize);
+        gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        gl.ClearDepth(0.0); // reverse-Z camera
+        gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        gl.Enable(GL_DEPTH_TEST);
+        gl.DepthFunc(GL_GREATER);
+        renderer.RenderWithDepthPrePass(objects);
+        gl.Finish();
+        std::array<uint8_t, 4> out{0, 0, 0, 0};
+        gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                      out.data());
+        gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        return out;
+    };
+
+    skin->ScrubTo(0.0f);
+    const auto bind = drawCenter();
+    skin->ScrubTo(1.0f);
+    const auto scrubbed = drawCenter();
+
+    EXPECT_GT(static_cast<int>(bind[0]), 100)
+        << "prepass bind-pose center pixel must be lit, got " << (int)bind[0];
+    EXPECT_LT(static_cast<int>(scrubbed[0]), 50)
+        << "prepass scrubbed center pixel must be cleared background, got "
+        << (int)scrubbed[0];
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 } // namespace

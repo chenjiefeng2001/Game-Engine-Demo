@@ -632,8 +632,6 @@ namespace Engine {
         m_Context.SetColorMask(false, false, false, false);
 
         m_DepthShader->Bind();
-        // Depth prepass stays bind-pose on purpose: its pass-2 color draw
-        // has no skinned branch, so skinning only here would punch holes.
         m_DepthShader->SetInt("u_SkinningEnabled", 0);
 
         for (auto* obj : objects) {
@@ -646,8 +644,30 @@ namespace Engine {
             glm::mat4 modelGlm = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
-            gpu->GetVertexArray()->Bind();
-            m_Context.DrawIndexed(gpu->GetVertexArray());
+            // Pass 1 skins exactly when pass 2 below will — deformed
+            // depth with static color (or vice versa) would fail EQUAL.
+            bool drewSkinned = false;
+            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
+                const auto& boneMatrices = skin->GetSkinningMatrices();
+                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
+                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    if (auto skinnedVao =
+                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
+                        m_DepthShader->SetInt("u_SkinningEnabled", 1);
+                        m_DepthShader->SetMat4Array(
+                            "u_BoneMatrices", boneMatrices[0].Data(),
+                            static_cast<uint32_t>(boneMatrices.size()));
+                        skinnedVao->Bind();
+                        m_Context.DrawIndexed(skinnedVao);
+                        m_DepthShader->SetInt("u_SkinningEnabled", 0);
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (!drewSkinned) {
+                gpu->GetVertexArray()->Bind();
+                m_Context.DrawIndexed(gpu->GetVertexArray());
+            }
         }
 
         // ── Pass 2: 主渲染（颜色）with GL_EQUAL ──
@@ -698,6 +718,34 @@ namespace Engine {
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
                             Vec3(modelGlm[3].x, modelGlm[3].y, modelGlm[3].z));
+            // Skinned branch mirrors Render(): same material uniforms,
+            // deformed vertices. Pass 1 wrote the same deformation, so
+            // the EQUAL depth test keeps exactly the deformed surface.
+            bool drewSkinned = false;
+            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
+                const auto& boneMatrices = skin->GetSkinningMatrices();
+                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
+                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    if (auto skinnedVao =
+                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
+                        if (materialOverride)
+                            ApplyMaterialBinding(*materialOverride, *m_Shader);
+                        else
+                            ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                        m_Shader->SetInt("u_SkinningEnabled", 1);
+                        m_Shader->SetMat4Array(
+                            "u_BoneMatrices", boneMatrices[0].Data(),
+                            static_cast<uint32_t>(boneMatrices.size()));
+                        skinnedVao->Bind();
+                        m_Context.DrawIndexed(skinnedVao);
+                        m_Shader->SetInt("u_SkinningEnabled", 0);
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (drewSkinned) {
+                continue;
+            }
             if (gpu->Spans().empty()) {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);
