@@ -2423,6 +2423,37 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_edit_history_undo_redo_round_trip()
+    {
+        var history = new MeshEditHistory<string>(capacity: 2);
+        Assert.IsFalse(history.CanUndo);
+        Assert.IsFalse(history.TryPopUndo(out _, "s0"));
+
+        history.Record("s0");
+        history.Record("s1");
+        history.Record("s2"); // capacity 2: s0 dropped
+        Assert.AreEqual(2, history.UndoCount);
+
+        Assert.IsTrue(history.TryPopUndo(out var undoTarget, "s3"));
+        Assert.AreEqual("s2", undoTarget);
+        Assert.IsTrue(history.CanRedo);
+
+        Assert.IsTrue(history.TryPopRedo(out var redoTarget, "s2"));
+        Assert.AreEqual("s3", redoTarget);
+        Assert.IsFalse(history.CanRedo);
+
+        // A fresh record clears redo.
+        Assert.IsTrue(history.TryPopUndo(out _, "s3"));
+        Assert.IsTrue(history.CanRedo);
+        history.Record("fresh");
+        Assert.IsFalse(history.CanRedo);
+
+        history.Clear();
+        Assert.IsFalse(history.CanUndo);
+        Assert.IsFalse(history.CanRedo);
+    }
+
+    [TestMethod]
     public void Mesh_edit_pick_reports_unavailable_without_mesh_data()
     {
         using var fixture = new Fixture();

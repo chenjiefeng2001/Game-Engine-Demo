@@ -983,6 +983,14 @@
                                     Click="OnExtrudeMeshSelectionClick"
                                     IsEnabled="{Binding MeshEditFaceMode}"
                                     IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.undo}"
+                                    Click="OnUndoMeshEditClick"
+                                    IsEnabled="{Binding CanUndoMeshEdit}"
+                                    IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.redo}"
+                                    Click="OnRedoMeshEditClick"
+                                    IsEnabled="{Binding CanRedoMeshEdit}"
+                                    IsVisible="{Binding MeshEditEnabled}" />
                             <Button Content="{loc:Text viewport.meshedit.save}"
                                     Click="OnSaveMeshEditsClick"
                                     IsVisible="{Binding MeshEditSaveVisible}" />

@@ -1554,6 +1554,33 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                   std::string::npos)
                             << "unskinned edited asset stays a v1 mesh";
                     }
+                    // v1.63 op 126: whole-geometry replace (undo restore).
+                    const std::string replaceBad =
+                        entityOnly +
+                        ",\"positions\":[[0,0,0],[1,0,0]]"
+                        ",\"normals\":[[0,0,1],[0,0,1]]"
+                        ",\"uvs\":[[0,0],[1,0]],\"indices\":[0,1,99]}";
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_REPLACE_MESH_GEOMETRY,
+                                  0, 0, replaceBad.c_str(), nullptr, nullptr,
+                                  nullptr, &result),
+                              -1);
+                    const std::string replaceOk =
+                        entityOnly +
+                        ",\"positions\":[[0,0,0],[1,0,0],[1,1,0]]"
+                        ",\"normals\":[[0,0,1],[0,0,1],[0,0,1]]"
+                        ",\"uvs\":[[0,0],[1,0],[1,1]],\"indices\":[0,1,2]}";
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_REPLACE_MESH_GEOMETRY,
+                                  0, 0, replaceOk.c_str(), nullptr, nullptr,
+                                  nullptr, &result),
+                              0);
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SAVE_MESH_ASSET, 0, 0,
+                                  std::to_string(object->GetSceneEntityId())
+                                      .c_str(),
+                                  nullptr, nullptr, nullptr, &result),
+                              0);
                     break;
                 }
             }

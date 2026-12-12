@@ -301,6 +301,19 @@ public sealed class SceneViewportCapabilityTests
         Assert.IsTrue(noSave.SupportsMeshEdit);
         Assert.IsFalse(noSave.SupportsMeshSave);
 
+        // v1.63 adds op 126 (mesh undo); a mask without it keeps save.
+        var meshUndo = SceneViewportCapabilities.FromAbi((1 << 16) | 63, 127);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMeshUndo, meshUndo);
+        Assert.IsTrue(meshUndo.SupportsMeshSave);
+        Assert.IsTrue(meshUndo.SupportsMeshUndo);
+        var fullMask127 = new ulong[4];
+        for (var op = 0; op < 127; op++)
+            fullMask127[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(meshUndo, meshUndo.WithOpMask(fullMask127));
+        var noUndo = meshUndo.WithOpMask(fullMask126);
+        Assert.IsTrue(noUndo.SupportsMeshSave);
+        Assert.IsFalse(noUndo.SupportsMeshUndo);
+
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,
             SceneViewportRenderMode.ToViewMode("Rendered"));

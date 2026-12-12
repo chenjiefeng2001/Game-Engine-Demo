@@ -173,6 +173,11 @@ public interface ISceneViewportCapabilities
     /// mesh asset. Default false keeps non-record implementers compatible.
     /// </summary>
     bool SupportsMeshSave => false;
+    /// <summary>
+    /// v1.63: op 126 restores whole mesh geometry for undo/redo.
+    /// Default false keeps non-record implementers compatible.
+    /// </summary>
+    bool SupportsMeshUndo => false;
 }
 
 public sealed record SceneViewportCapabilities(
@@ -220,7 +225,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsAnimationTransport = false,
     bool SupportsAnimationClipSelection = false,
     bool SupportsMeshEdit = false,
-    bool SupportsMeshSave = false) : ISceneViewportCapabilities
+    bool SupportsMeshSave = false,
+    bool SupportsMeshUndo = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -513,6 +519,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostMeshEdit with { SupportsMeshSave = true };
 
     /// <summary>
+    /// v1.63 profile: the mesh-save surface plus op 126, which replaces
+    /// whole mesh geometry to restore undo/redo snapshots.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostMeshUndo { get; } =
+        EngineHostMeshSave with { SupportsMeshUndo = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -550,6 +563,7 @@ public sealed record SceneViewportCapabilities(
             SupportsMeshEdit = SupportsMeshEdit && Has(121) && Has(122) &&
                                Has(123) && Has(124),
             SupportsMeshSave = SupportsMeshSave && Has(125),
+            SupportsMeshUndo = SupportsMeshUndo && Has(126),
         };
     }
 
@@ -559,7 +573,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 62) && opCount >= 126
+        => abiVersion >= ((1 << 16) | 63) && opCount >= 127
+               ? EngineHostMeshUndo
+           : abiVersion >= ((1 << 16) | 62) && opCount >= 126
                ? EngineHostMeshSave
            : abiVersion >= ((1 << 16) | 61) && opCount >= 125
                ? EngineHostMeshEdit

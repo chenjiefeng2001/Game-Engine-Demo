@@ -4583,6 +4583,153 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             return fail("save mesh asset: write/publish failed");
         return 0;
     }
+    case ENGINE_HOST_OP_REPLACE_MESH_GEOMETRY: {
+        // Session mesh-edit undo/redo restore: whole-geometry replace
+        // (positions/normals/uv0 + indices) on runtime mesh and the
+        // retained asset. Per-vertex fields beyond pos/normal/uv0 are
+        // preserved for surviving indices and cloned from vertex 0 for
+        // appended ones (documented snapshot-restore limitation).
+        if (!strArg || std::strlen(strArg) > 32 * 1024 * 1024)
+            return fail("replace mesh geometry: payload missing or oversized");
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(strArg);
+        } catch (...) {
+            return fail("replace mesh geometry: invalid JSON payload");
+        }
+        const auto vec3Ok = [](const nlohmann::json& v) {
+            return v.is_array() && v.size() == 3 && v[0].is_number() &&
+                   v[1].is_number() && v[2].is_number();
+        };
+        const auto vec2Ok = [](const nlohmann::json& v) {
+            return v.is_array() && v.size() == 2 && v[0].is_number() &&
+                   v[1].is_number();
+        };
+        if (!payload.contains("positions") || !payload.contains("normals") ||
+            !payload.contains("uvs") || !payload.contains("indices") ||
+            !payload["positions"].is_array() ||
+            !payload["normals"].is_array() || !payload["uvs"].is_array() ||
+            !payload["indices"].is_array())
+            return fail("replace mesh geometry: malformed payload");
+        const size_t count = payload["positions"].size();
+        if (count == 0 || count > (1u << 20) ||
+            payload["normals"].size() != count ||
+            payload["uvs"].size() != count ||
+            payload["indices"].size() % 3 != 0 ||
+            payload["indices"].size() > (3u << 20))
+            return fail("replace mesh geometry: malformed payload sizes");
+        std::vector<std::array<float, 3>> positions;
+        std::vector<std::array<float, 3>> normals;
+        std::vector<std::array<float, 2>> uvs;
+        positions.reserve(count);
+        normals.reserve(count);
+        uvs.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            if (!vec3Ok(payload["positions"][i]) ||
+                !vec3Ok(payload["normals"][i]) ||
+                !vec2Ok(payload["uvs"][i]))
+                return fail("replace mesh geometry: malformed vertex entry");
+            const std::array<float, 3> p{
+                payload["positions"][i][0].get<float>(),
+                payload["positions"][i][1].get<float>(),
+                payload["positions"][i][2].get<float>()};
+            const std::array<float, 3> n{
+                payload["normals"][i][0].get<float>(),
+                payload["normals"][i][1].get<float>(),
+                payload["normals"][i][2].get<float>()};
+            const std::array<float, 2> t{
+                payload["uvs"][i][0].get<float>(),
+                payload["uvs"][i][1].get<float>()};
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) ||
+                !std::isfinite(p[2]) || !std::isfinite(n[0]) ||
+                !std::isfinite(n[1]) || !std::isfinite(n[2]) ||
+                !std::isfinite(t[0]) || !std::isfinite(t[1]))
+                return fail("replace mesh geometry: non-finite vertex data");
+            positions.push_back(p);
+            normals.push_back(n);
+            uvs.push_back(t);
+        }
+        std::vector<uint32_t> indices;
+        indices.reserve(payload["indices"].size());
+        for (const auto& entry : payload["indices"]) {
+            if (!entry.is_number_unsigned())
+                return fail("replace mesh geometry: malformed index entry");
+            const uint64_t index = entry.get<uint64_t>();
+            if (index >= count)
+                return fail("replace mesh geometry: index out of range");
+            indices.push_back(static_cast<uint32_t>(index));
+        }
+        if (!m_Session)
+            return fail("replace mesh geometry: no editor session");
+        Engine::GameObject* object = nullptr;
+        std::shared_ptr<Engine::Mesh> mesh;
+        std::string error;
+        if (!ResolveMeshEditTarget(m_Session->GetEditScene(), payload,
+                                   &object, &mesh, &error))
+            return fail(("replace mesh geometry: " + error).c_str());
+        const auto& oldVerts = mesh->GetVertices();
+        std::vector<Engine::Vertex3D> vertices;
+        vertices.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            Engine::Vertex3D v = i < oldVerts.size()
+                                     ? oldVerts[i]
+                                     : (oldVerts.empty()
+                                            ? Engine::Vertex3D{}
+                                            : oldVerts[0]);
+            v.position.x = positions[i][0];
+            v.position.y = positions[i][1];
+            v.position.z = positions[i][2];
+            v.normal.x = normals[i][0];
+            v.normal.y = normals[i][1];
+            v.normal.z = normals[i][2];
+            v.texCoord.x = uvs[i][0];
+            v.texCoord.y = uvs[i][1];
+            vertices.push_back(v);
+        }
+        if (m_MeshRuntimeScene) {
+            if (auto* mc2 = object->GetComponent<Engine::MeshComponent>()) {
+                if (const auto* entry = m_MeshRuntimeScene->FindForTesting(
+                        mc2->GetMeshGuid());
+                    entry && entry->asset) {
+                    auto& asset = *entry->asset;
+                    std::vector<Engine::AssetImport::MeshAssetVertex>
+                        assetVerts;
+                    assetVerts.reserve(count);
+                    for (size_t i = 0; i < count; ++i) {
+                        Engine::AssetImport::MeshAssetVertex v =
+                            i < asset.vertices.size()
+                                ? asset.vertices[i]
+                                : (asset.vertices.empty()
+                                       ? Engine::AssetImport::MeshAssetVertex{}
+                                       : asset.vertices[0]);
+                        v.position[0] = positions[i][0];
+                        v.position[1] = positions[i][1];
+                        v.position[2] = positions[i][2];
+                        v.normal[0] = normals[i][0];
+                        v.normal[1] = normals[i][1];
+                        v.normal[2] = normals[i][2];
+                        v.uv0[0] = uvs[i][0];
+                        v.uv0[1] = uvs[i][1];
+                        assetVerts.push_back(v);
+                    }
+                    for (auto& morphTarget : asset.morphTargets) {
+                        morphTarget.deltas.resize(
+                            count, std::array<float, 3>{0.f, 0.f, 0.f});
+                        if (!morphTarget.normalDeltas.empty())
+                            morphTarget.normalDeltas.resize(
+                                count, std::array<float, 3>{0.f, 0.f, 0.f});
+                    }
+                    asset.vertices = std::move(assetVerts);
+                    asset.indices = indices;
+                    CollapseAssetSpans(asset);
+                }
+            }
+        }
+        mesh->SetVertices(std::move(vertices));
+        mesh->SetIndices(std::move(indices));
+        mesh->SetSpans({});
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {
         if (!m_Application)
             return failPresentation("set render exposure: runtime unavailable");

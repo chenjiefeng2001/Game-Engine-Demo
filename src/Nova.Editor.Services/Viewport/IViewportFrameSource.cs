@@ -428,6 +428,13 @@ public interface IViewportFrameSource
     /// <summary>v1.62 (op 125): write session mesh edits back to the asset.</summary>
     bool SaveMeshAsset(ulong entityId) => false;
 
+    /// <summary>v1.63 (op 126): whole-geometry replace for undo/redo.</summary>
+    bool ReplaceMeshGeometry(ulong entityId,
+        IReadOnlyList<System.Numerics.Vector3> positions,
+        IReadOnlyList<System.Numerics.Vector3> normals,
+        IReadOnlyList<System.Numerics.Vector2> uvs,
+        IReadOnlyList<int> indices) => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

@@ -43,12 +43,13 @@ namespace Nova.Editor.Native;
 /// clip selection (count 119 -> 121); v1.60 adds op 121 for
 /// session-scoped mesh vertex editing (count 121 -> 122); v1.61 adds
 /// ops 122-124 for mesh topology editing (count 122 -> 125); v1.62 adds
-/// op 125 to save mesh edits back to the asset (count 125 -> 126).
+/// op 125 to save mesh edits back to the asset (count 125 -> 126);
+/// v1.63 adds op 126 for mesh-edit undo geometry replace (126 -> 127).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 62;
-    public const int OpCount = 126;
+    public const int ExpectedAbiVersion = (1 << 16) | 63;
+    public const int OpCount = 127;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -143,6 +144,7 @@ public static class EditorBridgeApi
     public const int OpDeleteMeshVertices = 123;
     public const int OpExtrudeMeshFaces = 124;
     public const int OpSaveMeshAsset = 125;
+    public const int OpReplaceMeshGeometry = 126;
 
     /// <summary>v1.59: clip packet capacity (16B header + 64 x 56B).</summary>
     public const int AnimationClipsPacketBytes = 16 + 64 * 56;
