@@ -82,6 +82,12 @@ namespace Engine {
         std::shared_ptr<SkinnedMesh> GetSkinnedMesh() const noexcept { return m_SkinnedMesh; }
         bool HasSkinnedMesh() const noexcept { return m_SkinnedMesh != nullptr; }
 
+        // Runtime provenance: MeshRuntimeScene marks components it
+        // attached from a committed mesh asset so it can detach them
+        // again when the asset stops being skinned. Not serialized.
+        void SetRuntimeAttached(bool attached) noexcept { m_RuntimeAttached = attached; }
+        bool IsRuntimeAttached() const noexcept { return m_RuntimeAttached; }
+
         // ── 动画 ──
         void SetAnimation(std::shared_ptr<AnimationLocalTimeline> animation);
         std::shared_ptr<AnimationLocalTimeline> GetAnimation() const noexcept { return m_Animation; }
@@ -143,6 +149,7 @@ namespace Engine {
         std::vector<Mat4> m_SkinningMatrices;
 
         bool m_Visible = true;
+        bool m_RuntimeAttached = false;
     };
 
 } // namespace Engine

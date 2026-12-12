@@ -574,6 +574,38 @@ TEST(SkinningContractClone, RoundTripRebuildsIndependentStateNotSharedPointers)
                     a->GetAnimation()->GetDuration());
 }
 
+// 3b) 子骨骼先于父骨骼的序列化顺序（glTF joints 顺序常见）必须保序
+//     克隆：按索引重建，不得按名称找父（父尚未加入会丢骨/越界）。
+TEST(SkinningContractClone, RoundTripPreservesChildBeforeParentOrder)
+{
+    auto skel = std::make_shared<Skeleton>();
+    skel->AddBone(Bone("child", 1, Translation(0, 2, 0)));
+    skel->AddRootBone("root", Translation(0, 0, 0));
+    ASSERT_EQ(skel->GetBoneCount(), 2u);
+
+    auto src = std::make_shared<GameObject>("src");
+    SkinningComponent* a = src->AddComponent<SkinningComponent>();
+    a->SetSkeleton(skel);
+    a->SetSkinnedMesh(MakeSkinnedMesh());
+
+    nlohmann::json blob;
+    a->Serialize(blob);
+
+    auto clone = std::make_shared<GameObject>("clone");
+    SkinningComponent* b = clone->AddComponent<SkinningComponent>();
+    ASSERT_NE(b, nullptr);
+    ASSERT_TRUE(b->Deserialize(blob));
+    ASSERT_NE(b->GetSkeleton(), nullptr);
+    ASSERT_EQ(b->GetSkeleton()->GetBoneCount(), 2u);
+    EXPECT_EQ(b->GetSkeleton()->GetBone(0).name, "child");
+    EXPECT_EQ(b->GetSkeleton()->GetBone(0).parentIndex, 1);
+    EXPECT_EQ(b->GetSkeleton()->GetBone(1).name, "root");
+    EXPECT_EQ(b->GetSkeleton()->GetBone(1).parentIndex, -1);
+    ASSERT_EQ(b->GetSkinningMatrices().size(), 2u);
+    EXPECT_NEAR(b->GetSkinningMatrices()[0](1, 3), 0.0f, 1e-4f)
+        << "bind pose skinning must be identity after order-preserving clone";
+}
+
 // 4) 克隆体必须能继续推进动画，并产出有效蒙皮矩阵。
 TEST(SkinningContractClone, ClonedComponentContinuesAnimationAndProducesMatrices)
 {

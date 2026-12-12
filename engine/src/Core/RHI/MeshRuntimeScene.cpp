@@ -99,17 +99,30 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
     // skeleton overlay (bit 11).
     const auto attachSkinning =
         [](MeshComponent* mc, const Entry& entry) {
-            if (!entry.skeleton || !entry.skinnedMesh || !mc)
+            if (!mc)
                 return;
             GameObject* owner = mc->GetOwner();
             if (!owner)
                 return;
             auto* skin = owner->GetComponent<SkinningComponent>();
-            if (!skin)
+            if (!entry.skeleton || !entry.skinnedMesh) {
+                // The committed mesh stopped being skinned: detach a
+                // runtime-attached component so the stale skinned mesh
+                // is not drawn over the new static one. User-authored
+                // components are never removed here.
+                if (skin && skin->IsRuntimeAttached())
+                    owner->RemoveComponent<SkinningComponent>();
+                return;
+            }
+            if (!skin) {
                 skin = owner->AddComponent<SkinningComponent>();
+                if (skin)
+                    skin->SetRuntimeAttached(true);
+            }
             if (skin && skin->GetSkeleton() != entry.skeleton) {
                 skin->SetSkeleton(entry.skeleton);
                 skin->SetSkinnedMesh(entry.skinnedMesh);
+                skin->SetRuntimeAttached(true);
                 // S4: attach the first clip (paused — editor scrub seeks
                 // it; there is no play transport in the editor yet).
                 skin->SetAnimation(entry.animations.empty()
