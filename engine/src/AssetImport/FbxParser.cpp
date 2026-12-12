@@ -2041,6 +2041,10 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         struct AxisCurve {
             std::vector<double> times;
             std::vector<double> values;
+            // Optional FBX tangents (slopes, value/second), sized like
+            // times when present; empty = linear between keys.
+            std::vector<double> tangentIn;
+            std::vector<double> tangentOut;
         };
         // Bind-local TRS per bone: fallback for axes a stack never
         // animates (resampled keys must not zero a bind offset).
@@ -2214,6 +2218,24 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                             axisCurve.times.push_back(
                                 static_cast<double>(tick) / kTicksPerSecond);
                         axisCurve.values = values;
+                        {
+                            std::vector<double> tanIn, tanOut;
+                            if (const FbxNode* tanInNode =
+                                    FindChild(curveChild, "KeyTangentIn");
+                                tanInNode && !tanInNode->props.empty())
+                                DecodeFbxArray(tanInNode->props.front(), true,
+                                               &tanIn, nullptr);
+                            if (const FbxNode* tanOutNode =
+                                    FindChild(curveChild, "KeyTangentOut");
+                                tanOutNode && !tanOutNode->props.empty())
+                                DecodeFbxArray(tanOutNode->props.front(), true,
+                                               &tanOut, nullptr);
+                            if (tanIn.size() == ticks.size() &&
+                                tanOut.size() == ticks.size()) {
+                                axisCurve.tangentIn = std::move(tanIn);
+                                axisCurve.tangentOut = std::move(tanOut);
+                            }
+                        }
                         for (const auto& modelLink : modelLinks) {
                             channels[{modelLink.bone, modelLink.channel}]
                                     [static_cast<size_t>(axis)] =
@@ -2233,6 +2255,24 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 const double t0 = curve.times[hi - 1];
                 const double t1 = curve.times[hi];
                 const double alpha = (t1 > t0) ? (t - t0) / (t1 - t0) : 0.0;
+                if (curve.tangentIn.size() == curve.times.size() &&
+                    curve.tangentOut.size() == curve.times.size()) {
+                    // Cubic Hermite with FBX tangents as slopes (value/s):
+                    // segment tangents scale by dt like glTF tangents.
+                    const double dt = t1 - t0;
+                    if (dt <= 0.0) return curve.values[hi - 1];
+                    const double u = alpha;
+                    const double u2 = u * u;
+                    const double u3 = u2 * u;
+                    const double h00 = 2 * u3 - 3 * u2 + 1;
+                    const double h10 = u3 - 2 * u2 + u;
+                    const double h01 = -2 * u3 + 3 * u2;
+                    const double h11 = u3 - u2;
+                    return h00 * curve.values[hi - 1] +
+                           h10 * dt * curve.tangentOut[hi - 1] +
+                           h01 * curve.values[hi] +
+                           h11 * dt * curve.tangentIn[hi];
+                }
                 return curve.values[hi - 1] +
                        (curve.values[hi] - curve.values[hi - 1]) * alpha;
             };
@@ -2241,9 +2281,23 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 track.bone = boneChannel.first;
                 track.property = boneChannel.second;
                 std::vector<double> unionTimes;
-                for (const auto& axis : axes)
+                for (const auto& axis : axes) {
                     unionTimes.insert(unionTimes.end(), axis.times.begin(),
                                       axis.times.end());
+                    if (axis.tangentIn.size() == axis.times.size() &&
+                        axis.tangentOut.size() == axis.times.size()) {
+                        // Subdivide cubic segments so the linear runtime
+                        // track follows the Hermite shape.
+                        for (size_t si = 0; si + 1 < axis.times.size();
+                             ++si) {
+                            const double t0 = axis.times[si];
+                            const double dt = axis.times[si + 1] - t0;
+                            for (int step = 1; step < 8; ++step)
+                                unionTimes.push_back(
+                                    t0 + dt * static_cast<double>(step) / 8.0);
+                        }
+                    }
+                }
                 std::sort(unionTimes.begin(), unionTimes.end());
                 unionTimes.erase(
                     std::unique(unionTimes.begin(), unionTimes.end()),
