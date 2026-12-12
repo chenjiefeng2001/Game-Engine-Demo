@@ -1937,12 +1937,7 @@ void BuildGltfAnimations(ParserState& s) {
                 if (sampler.contains("interpolation") &&
                     sampler["interpolation"].is_string())
                     wInterp = sampler["interpolation"].get<std::string>();
-                if (wInterp == "CUBICSPLINE") {
-                    Diag(s, ImportSeverity::Warning, kCodeMorphDropped,
-                         "animations",
-                         "CUBICSPLINE weights channel skipped in v1");
-                    continue;
-                }
+                const bool wCubic = wInterp == "CUBICSPLINE";
                 uint32_t morphCount = 0;
                 if (doc.contains("nodes") && doc["nodes"].is_array() &&
                     nodeIdx < CountOf(doc["nodes"])) {
@@ -1983,9 +1978,60 @@ void BuildGltfAnimations(ParserState& s) {
                     !ResolveFloatAttribute<1>(
                         s, wOutput, &wValues, &wValueCount,
                         "animations.sampler.output") ||
-                    wTimeCount == 0 ||
-                    wValueCount != wTimeCount * morphCount)
+                    wTimeCount == 0)
                     continue;
+                if (wCubic) {
+                    if (wValueCount != 3u * wTimeCount * morphCount)
+                        continue;
+                    // Resample the cubic Hermite segments (glTF tangents
+                    // scaled by segment duration) into LINEAR keys, as
+                    // for TRS channels. Per key the output accessor holds
+                    // [inTangents, values, outTangents] x morphCount.
+                    const auto wtrip = [&](uint32_t key, uint32_t slot,
+                                           uint32_t target) {
+                        return wValues[(static_cast<size_t>(key) * 3 +
+                                        slot) *
+                                           morphCount +
+                                       target];
+                    };
+                    std::vector<float> sampledTimes;
+                    std::vector<float> sampledValues;
+                    sampledTimes.reserve(
+                        static_cast<size_t>(wTimeCount) * 8);
+                    sampledValues.reserve(
+                        static_cast<size_t>(wTimeCount) * 8 * morphCount);
+                    for (uint32_t ki = 0; ki + 1 < wTimeCount; ++ki) {
+                        const float t0 = wTimes[ki];
+                        const float dt = wTimes[ki + 1] - t0;
+                        for (uint32_t step = 0; step < 8; ++step) {
+                            const float u =
+                                static_cast<float>(step) / 8.0f;
+                            const float u2 = u * u;
+                            const float u3 = u2 * u;
+                            const float h00 = 2 * u3 - 3 * u2 + 1;
+                            const float h10 = u3 - 2 * u2 + u;
+                            const float h01 = -2 * u3 + 3 * u2;
+                            const float h11 = u3 - u2;
+                            sampledTimes.push_back(t0 + u * dt);
+                            for (uint32_t t = 0; t < morphCount; ++t) {
+                                sampledValues.push_back(
+                                    h00 * wtrip(ki, 1, t) +
+                                    h10 * dt * wtrip(ki, 2, t) +
+                                    h01 * wtrip(ki + 1, 1, t) +
+                                    h11 * dt * wtrip(ki + 1, 0, t));
+                            }
+                        }
+                    }
+                    sampledTimes.push_back(wTimes.back());
+                    for (uint32_t t = 0; t < morphCount; ++t)
+                        sampledValues.push_back(
+                            wtrip(wTimeCount - 1, 1, t));
+                    wTimes = std::move(sampledTimes);
+                    wValues = std::move(sampledValues);
+                    wTimeCount = static_cast<uint32_t>(wTimes.size());
+                } else if (wValueCount != wTimeCount * morphCount) {
+                    continue;
+                }
                 for (uint32_t t = 0; t < morphCount; ++t) {
                     MorphTrackIR mtrack;
                     mtrack.target = static_cast<int32_t>(t);

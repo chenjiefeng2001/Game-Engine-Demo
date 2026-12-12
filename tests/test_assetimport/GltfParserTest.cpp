@@ -923,6 +923,73 @@ TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
         result.mesh.animations[0].morphTracks[0].keys[1].value, 1.0f);
 }
 
+TEST(GltfParserTest, CubicSplineWeightsResampledToLinearKeys) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0); // float alignment
+    const uint32_t deltaOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.0f, 2.0f, 0.0f, 0.0f, 4.0f, 0.0f, 2.0f, 0.0f, 0.0f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", deltaOffset}, {"byteLength", 36}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    built.doc["meshes"][0]["weights"] = Json::array({0.0});
+    built.doc["meshes"][0]["primitives"][0]["targets"] = Json::array(
+        {Json::object({{"POSITION", accIndex}})});
+    // CUBICSPLINE weights: per key [inTangent, value, outTangent] x1 target.
+    // key0: in=0, value=0, out=2 (slope); key1: in=2, value=1, out=0.
+    const uint32_t timesOffset = static_cast<uint32_t>(bin.size());
+    AppendFloat(bin, 0.0f);
+    AppendFloat(bin, 1.0f);
+    const uint32_t weightsOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.0f, 0.0f, 2.0f, 2.0f, 1.0f, 0.0f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bv = static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", timesOffset}, {"byteLength", 8}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", weightsOffset}, {"byteLength", 24}}));
+    const uint32_t timesAcc =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bv}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bv + 1}, {"componentType", 5126}, {"count", 6}, {"type", "SCALAR"}}));
+    built.doc["animations"] = Json::array({Json::object({
+        {"name", "CubicWeights"},
+        {"channels",
+         Json::array({Json::object(
+             {{"sampler", 0},
+              {"target", Json::object({{"node", 0}, {"path", "weights"}})}})})},
+        {"samplers",
+         Json::array({Json::object({{"input", timesAcc},
+                                    {"output", timesAcc + 1},
+                                    {"interpolation", "CUBICSPLINE"}})})}})});
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.animations.size(), 1u);
+    const auto& mtrack = result.mesh.animations[0].morphTracks.at(0);
+    EXPECT_EQ(mtrack.interpolation, 0) << "resampled to LINEAR keys";
+    ASSERT_EQ(mtrack.keys.size(), 9u) << "8 steps per segment + final key";
+    EXPECT_FLOAT_EQ(mtrack.keys.front().value, 0.0f);
+    // u=0.25 Hermite: 0.140625*2 + 0.15625*1 - 0.046875*2 = 0.34375
+    EXPECT_NEAR(mtrack.keys[2].time, 0.25f, 1e-6f);
+    EXPECT_NEAR(mtrack.keys[2].value, 0.34375f, 1e-5f);
+    EXPECT_FLOAT_EQ(mtrack.keys.back().value, 1.0f);
+}
+
 TEST(GltfParserTest, UnpairedSkinAttributesAreDroppedWithWarning) {
     BuiltDoc built = MakeDefaultTriangle(false);
     built.doc["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = 0;
