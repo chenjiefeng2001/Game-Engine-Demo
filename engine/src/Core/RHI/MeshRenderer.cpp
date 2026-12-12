@@ -573,8 +573,31 @@ namespace Engine {
             std::memcpy(&lightVP, csmData.cascades[0].lightViewProj.data, sizeof(float) * 16);
             glm::mat4 mvp = lightVP * model;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
-            gpu->GetVertexArray()->Bind();
-            m_Context.DrawIndexed(gpu->GetVertexArray());
+            // Skinned casters write their current pose into the shadow
+            // map (same 64-bone shader budget as the main pass); objects
+            // without a usable binding keep the static depth draw.
+            bool drewSkinned = false;
+            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
+                const auto& boneMatrices = skin->GetSkinningMatrices();
+                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
+                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    if (auto skinnedVao =
+                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
+                        m_DepthShader->SetInt("u_SkinningEnabled", 1);
+                        m_DepthShader->SetMat4Array(
+                            "u_BoneMatrices", boneMatrices[0].Data(),
+                            static_cast<uint32_t>(boneMatrices.size()));
+                        skinnedVao->Bind();
+                        m_Context.DrawIndexed(skinnedVao);
+                        m_DepthShader->SetInt("u_SkinningEnabled", 0);
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (!drewSkinned) {
+                gpu->GetVertexArray()->Bind();
+                m_Context.DrawIndexed(gpu->GetVertexArray());
+            }
         }
 
         m_Shader->Bind(); // 绑定主 shader 以便继续主渲染
@@ -609,6 +632,9 @@ namespace Engine {
         m_Context.SetColorMask(false, false, false, false);
 
         m_DepthShader->Bind();
+        // Depth prepass stays bind-pose on purpose: its pass-2 color draw
+        // has no skinned branch, so skinning only here would punch holes.
+        m_DepthShader->SetInt("u_SkinningEnabled", 0);
 
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
