@@ -218,6 +218,10 @@ bool JoltPhysicsWorld::Init(const PhysicsWorldConfig3D& config) {
     // ── 设置重力 ──
     SetGravity(config.gravity);
 
+    // Per-body category/mask/group filtering during simulation.
+    m_ShapeFilter = new CategoryMaskShapeFilter(&m_BodyFilters);
+    m_PhysicsSystem.SetSimShapeFilter(m_ShapeFilter);
+
     // ── v4.0: 碰撞监听（传递 EventQueue 而非 World 指针） ──
     m_ContactListener = new ContactListenerImpl(&m_EventQueue);
     m_PhysicsSystem.SetContactListener(m_ContactListener);
@@ -237,6 +241,9 @@ void JoltPhysicsWorld::Shutdown() {
     m_ThreadPool.reset();
     delete m_ContactListener;
     m_ContactListener = nullptr;
+    delete m_ShapeFilter;
+    m_ShapeFilter = nullptr;
+    m_BodyFilters.clear();
     delete m_ObjectLayerFilter;
     delete m_ObjectVsBPFilter;
     delete m_BPInterface;
@@ -328,6 +335,36 @@ void JoltPhysicsWorld::BatchGetTransforms(
     }
 }
 
+void JoltPhysicsWorld::SetBodyCollisionFilter(JPH::BodyID id,
+                                               uint16 categoryBits,
+                                               uint16 maskBits,
+                                               int32 groupIndex) {
+    m_BodyFilters[id.GetIndex()] = BodyFilterData{categoryBits, maskBits,
+                                                  groupIndex};
+}
+
+void JoltPhysicsWorld::ClearBodyCollisionFilter(JPH::BodyID id) {
+    m_BodyFilters.erase(id.GetIndex());
+}
+
+bool JoltPhysicsWorld::CategoryMaskShapeFilter::ShouldCollide(
+    const JPH::Body& inBody1, const JPH::Shape* inShape1,
+    const JPH::SubShapeID& inSubShapeIDOfShape1, const JPH::Body& inBody2,
+    const JPH::Shape* inShape2, const JPH::SubShapeID& inSubShapeIDOfShape2)
+    const {
+    (void)inShape1;
+    (void)inSubShapeIDOfShape1;
+    (void)inShape2;
+    (void)inSubShapeIDOfShape2;
+    const BodyFilterData fallback{};
+    const auto itA = m_Registry->find(inBody1.GetID().GetIndex());
+    const auto itB = m_Registry->find(inBody2.GetID().GetIndex());
+    const BodyFilterData& a = itA != m_Registry->end() ? itA->second : fallback;
+    const BodyFilterData& b = itB != m_Registry->end() ? itB->second : fallback;
+    return ShouldCollide3D(a.categoryBits, a.maskBits, a.groupIndex,
+                           b.categoryBits, b.maskBits, b.groupIndex);
+}
+
 // ── BodyDef3D → JPH::BodyCreationSettings ──
 JPH::BodyCreationSettings JoltPhysicsWorld::ToJoltBodySettings(const BodyDef3D& def) {
     JPH::ShapeRefC shape;
@@ -389,6 +426,8 @@ std::shared_ptr<IPhysicsBody3D> JoltPhysicsWorld::CreateBody(const BodyDef3D& de
     }
 
     m_PhysicsSystem.GetBodyInterface().AddBody(body->GetID(), JPH::EActivation::Activate);
+    SetBodyCollisionFilter(body->GetID(), def.categoryBits, def.maskBits,
+                           def.groupIndex);
 
     auto physicsBody = std::make_shared<JoltPhysicsBody>(body, this);
     uint64 id = BodyIDToU64(body->GetID());
@@ -407,6 +446,7 @@ void JoltPhysicsWorld::DestroyBody(IPhysicsBody3D* body) {
         m_PhysicsSystem.GetBodyInterface().RemoveBody(id);
         m_PhysicsSystem.GetBodyInterface().DestroyBody(id);
         m_BodyMap.erase(it);
+        ClearBodyCollisionFilter(id);
     }
 }
 
@@ -431,6 +471,7 @@ void JoltPhysicsWorld::RemoveBody(uint64 bodyID) {
         m_PhysicsSystem.GetBodyInterface().RemoveBody(id);
         m_PhysicsSystem.GetBodyInterface().DestroyBody(id);
         m_BodyMap.erase(it);
+        ClearBodyCollisionFilter(id);
     }
 }
 

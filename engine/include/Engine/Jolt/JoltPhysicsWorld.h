@@ -32,6 +32,7 @@
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/SimShapeFilter.h>
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
@@ -85,6 +86,12 @@ public:
     Stats GetStats() const override;
     void* GetNativeWorld() override { return &m_PhysicsSystem; }
 
+    // Per-body category/mask/group registry feeding the SimShapeFilter.
+    // Mutations must happen outside Step (filter reads run on workers).
+    void SetBodyCollisionFilter(JPH::BodyID id, uint16 categoryBits,
+                                uint16 maskBits, int32 groupIndex);
+    void ClearBodyCollisionFilter(JPH::BodyID id);
+
     // ── v4.0: 碰撞事件消费（主线程调用，在 Step 之后同步阶段之前） ──
     void ProcessCollisionEvents();
 
@@ -118,6 +125,29 @@ public:
     LockFreeEventQueue& GetEventQueue() { return m_EventQueue; }
 
 private:
+    struct BodyFilterData {
+        uint16 categoryBits = 0x0001;
+        uint16 maskBits = 0xFFFF;
+        int32 groupIndex = 0;
+    };
+
+    // Applies BodyFilterData category/mask/group rules during simulation.
+    class CategoryMaskShapeFilter final : public JPH::SimShapeFilter {
+    public:
+        explicit CategoryMaskShapeFilter(
+            const std::unordered_map<uint32_t, BodyFilterData>* registry)
+            : m_Registry(registry) {}
+        bool ShouldCollide(const JPH::Body& inBody1,
+                           const JPH::Shape* inShape1,
+                           const JPH::SubShapeID& inSubShapeIDOfShape1,
+                           const JPH::Body& inBody2,
+                           const JPH::Shape* inShape2,
+                           const JPH::SubShapeID& inSubShapeIDOfShape2)
+            const override;
+    private:
+        const std::unordered_map<uint32_t, BodyFilterData>* m_Registry;
+    };
+
     // ── Jolt 内部对象 ──
     JPH::TempAllocatorImpl*        m_TempAllocator   = nullptr;
     JoltJobSystemAdapter*          m_JobSystemAdapter = nullptr;
@@ -151,6 +181,10 @@ private:
 
     // ECS BodyID → IPhysicsBody3D 映射
     std::unordered_map<uint64, std::shared_ptr<IPhysicsBody3D>> m_BodyMap;
+
+    // BodyID index → category/mask/group (read by the shape filter)
+    std::unordered_map<uint32_t, BodyFilterData> m_BodyFilters;
+    CategoryMaskShapeFilter* m_ShapeFilter = nullptr;
 };
 
 } // namespace Engine
