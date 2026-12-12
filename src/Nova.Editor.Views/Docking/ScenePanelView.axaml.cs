@@ -135,7 +135,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private Vector3 _meshEditDragStartHit;
     private Vector3 _meshEditDragLastDelta;
     private bool _meshEditDragApplied;
+    private Vector3 _meshEditDragAxis;
+    private float _meshEditDragAxisStart;
     private readonly List<Avalonia.Controls.Shapes.Ellipse> _meshEditMarkers = [];
+    private readonly List<Avalonia.Controls.Shapes.Line> _meshEditAxisLines = [];
     private GizmoHit _gizmoHit;
     private Point _gizmoStartPointer;
     private Point _gizmoLastPointer;
@@ -1569,23 +1572,54 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return false;
         var point = new Vector2((float)(position.X - paneX),
             (float)(position.Y - paneY));
+        if (!TransformGizmoMath.TryScreenRay(_viewProjection, point,
+                (float)paneWidth, (float)paneHeight, out var origin,
+                out var direction))
+            return false;
+        // Axis handles win over the selected-vertex grab: pressing on a
+        // drawn X/Y/Z line constrains the drag to that world axis.
+        var axisLength = MeshEditAxisLength(worldPositions, centroid);
+        if (TransformGizmoMath.TryFindNearestAxis(_viewProjection, point,
+                (float)paneWidth, (float)paneHeight, centroid, axisLength,
+                10f, out var axis, out _) &&
+            TransformGizmoMath.TryRayLineParameter(origin, direction,
+                centroid, axis, out var axisStart))
+        {
+            _meshEditDragging = true;
+            _meshEditDragPlanePoint = centroid;
+            _meshEditDragPlaneNormal = direction;
+            _meshEditDragStartHit = centroid + axis * axisStart;
+            _meshEditDragAxis = axis;
+            _meshEditDragAxisStart = axisStart;
+            _meshEditDragLastDelta = Vector3.Zero;
+            _meshEditDragApplied = false;
+            return true;
+        }
         if (!TransformGizmoMath.TryFindNearestVertex(worldPositions,
                 _viewProjection, (float)paneWidth, (float)paneHeight, point,
                 12f, out _))
             return false;
-        if (!TransformGizmoMath.TryScreenRay(_viewProjection, point,
-                (float)paneWidth, (float)paneHeight, out var origin,
-                out var direction) ||
-            !TransformGizmoMath.TryIntersectRayPlane(origin, direction,
+        if (!TransformGizmoMath.TryIntersectRayPlane(origin, direction,
                 centroid, direction, out var hit))
             return false;
         _meshEditDragging = true;
         _meshEditDragPlanePoint = centroid;
         _meshEditDragPlaneNormal = direction;
         _meshEditDragStartHit = hit;
+        _meshEditDragAxis = Vector3.Zero;
+        _meshEditDragAxisStart = 0f;
         _meshEditDragLastDelta = Vector3.Zero;
         _meshEditDragApplied = false;
         return true;
+    }
+
+    private static float MeshEditAxisLength(Vector3[] worldPositions,
+        Vector3 centroid)
+    {
+        var radius = 0f;
+        foreach (var p in worldPositions)
+            radius = MathF.Max(radius, (p - centroid).Length());
+        return Math.Clamp(radius * 1.5f, 0.5f, 25f);
     }
 
     private void UpdateMeshEditDrag(Point position)
@@ -1605,15 +1639,27 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             (float)(position.Y - paneY));
         if (!TransformGizmoMath.TryScreenRay(_viewProjection, point,
                 (float)paneWidth, (float)paneHeight, out var origin,
-                out var direction) ||
-            !TransformGizmoMath.TryIntersectRayPlane(origin, direction,
-                _meshEditDragPlanePoint, _meshEditDragPlaneNormal,
-                out var hit))
+                out var direction))
             return;
+        Vector3 worldDelta;
+        if (_meshEditDragAxis != Vector3.Zero)
+        {
+            if (!TransformGizmoMath.TryRayLineParameter(origin, direction,
+                    _meshEditDragPlanePoint, _meshEditDragAxis, out var t))
+                return;
+            worldDelta = _meshEditDragAxis * (t - _meshEditDragAxisStart);
+        }
+        else
+        {
+            if (!TransformGizmoMath.TryIntersectRayPlane(origin, direction,
+                    _meshEditDragPlanePoint, _meshEditDragPlaneNormal,
+                    out var hit))
+                return;
+            worldDelta = hit - _meshEditDragStartHit;
+        }
         var world = sceneVm.MeshEditNode is { } editNode
             ? TransformGizmoMath.WorldTransform(editNode)
             : default;
-        var worldDelta = hit - _meshEditDragStartHit;
         var localDelta = Vector3.Transform(
             new Vector3(worldDelta.X / world.Scale.X,
                         worldDelta.Y / world.Scale.Y,
@@ -2784,12 +2830,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         double paneX = 0, paneY = 0, paneWidth = 0, paneHeight = 0;
         Vector3[]? worldPositions = null;
+        var centroid = Vector3.Zero;
         var show = !_disposed && _viewModel is { MeshEditEnabled: true, HasMeshEditSelection: true } &&
             TryGetActiveViewProjection(_viewProjection) &&
             TryGetActivePane(out paneX, out paneY,
                 out paneWidth, out paneHeight) &&
             _viewModel.TryGetMeshEditSelectionWorld(out _,
-                out worldPositions, out _);
+                out worldPositions, out centroid);
         var count = show ? (worldPositions?.Length ?? 0) : 0;
         while (_meshEditMarkers.Count < count)
         {
@@ -2824,6 +2871,58 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             Canvas.SetLeft(marker, local.X + paneX - 4.5);
             Canvas.SetTop(marker, local.Y + paneY - 4.5);
             marker.IsVisible = true;
+        }
+        UpdateMeshEditAxisLines(parent, show ? worldPositions : null,
+            centroid, paneX, paneY, (float)paneWidth, (float)paneHeight);
+    }
+
+    private void UpdateMeshEditAxisLines(Canvas parent,
+        Vector3[]? worldPositions, Vector3 centroid,
+        double paneX, double paneY, float paneWidth, float paneHeight)
+    {
+        Span<Avalonia.Media.IBrush> brushes =
+        [
+            Avalonia.Media.Brushes.Red,
+            Avalonia.Media.Brushes.LimeGreen,
+            Avalonia.Media.Brushes.RoyalBlue,
+        ];
+        Span<Vector3> axes =
+        [
+            new Vector3(1f, 0f, 0f),
+            new Vector3(0f, 1f, 0f),
+            new Vector3(0f, 0f, 1f),
+        ];
+        while (_meshEditAxisLines.Count < 3)
+        {
+            var line = new Avalonia.Controls.Shapes.Line
+            {
+                Stroke = brushes[_meshEditAxisLines.Count],
+                StrokeThickness = 2,
+                IsVisible = false,
+            };
+            parent.Children.Add(line);
+            _meshEditAxisLines.Add(line);
+        }
+        var axisLength = worldPositions is { Length: > 0 }
+            ? MeshEditAxisLength(worldPositions, centroid)
+            : 0f;
+        for (var i = 0; i < 3; i++)
+        {
+            var line = _meshEditAxisLines[i];
+            if (axisLength <= 0f ||
+                !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                    centroid - axes[i] * axisLength, paneWidth, paneHeight,
+                    out var start) ||
+                !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                    centroid + axes[i] * axisLength, paneWidth, paneHeight,
+                    out var end))
+            {
+                line.IsVisible = false;
+                continue;
+            }
+            line.StartPoint = new Point(start.X + paneX, start.Y + paneY);
+            line.EndPoint = new Point(end.X + paneX, end.Y + paneY);
+            line.IsVisible = true;
         }
     }
 

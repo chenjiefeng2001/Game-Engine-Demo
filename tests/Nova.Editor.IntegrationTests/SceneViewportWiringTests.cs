@@ -2357,6 +2357,40 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_axis_drag_math_constrains_to_axis()
+    {
+        var identity = new float[]
+        {
+            1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+        };
+
+        // Ray-line closest parameter: a downward ray at x=2,z=5 meets
+        // the X axis line at parameter 2; a ray parallel to X refuses.
+        Assert.IsTrue(TransformGizmoMath.TryRayLineParameter(
+            new Vector3(2f, 5f, 5f), new Vector3(0f, -1f, 0f),
+            Vector3.Zero, new Vector3(1f, 0f, 0f), out var parameter));
+        Assert.AreEqual(2f, parameter, 1e-4f);
+        Assert.IsFalse(TransformGizmoMath.TryRayLineParameter(
+            new Vector3(0f, 5f, 5f), new Vector3(1f, 0f, 0f),
+            Vector3.Zero, new Vector3(1f, 0f, 0f), out _));
+
+        // Identity VP: centroid (0,0,0) projects to (50,50); the X axis
+        // segment runs (0,50)-(100,50), so (75,52) is on X at along=+0.5.
+        Assert.IsTrue(TransformGizmoMath.TryFindNearestAxis(identity,
+            new Vector2(75f, 52f), 100f, 100f, Vector3.Zero, 1f, 10f,
+            out var axis, out var along));
+        Assert.AreEqual(new Vector3(1f, 0f, 0f), axis);
+        Assert.AreEqual(0.5f, along, 1e-3f);
+
+        // Far from every axis: (95,95) is 45px from both the X (y=50)
+        // and Y (x=50) segments and ~63px from the Z point at center.
+        Assert.IsFalse(TransformGizmoMath.TryFindNearestAxis(identity,
+            new Vector2(95f, 95f), 100f, 100f, Vector3.Zero, 1f, 10f,
+            out _, out _));
+    }
+
+    [TestMethod]
     public void Mesh_topology_delete_and_extrude_mirror_native()
     {
         var positions = new[]

@@ -1031,6 +1031,103 @@ public static class TransformGizmoMath
                float.IsFinite(hit.Z);
     }
 
+    /// <summary>
+    /// Parameter along a 3D line of the point closest to a ray (both
+    /// treated as infinite lines). False when the ray is (near-)parallel
+    /// to the line, where the closest point is ill-defined.
+    /// </summary>
+    public static bool TryRayLineParameter(Vector3 origin, Vector3 direction,
+        Vector3 linePoint, Vector3 lineDirection, out float parameter)
+    {
+        parameter = 0f;
+        var uLen = direction.Length();
+        var vLen = lineDirection.Length();
+        if (!float.IsFinite(uLen) || !float.IsFinite(vLen) ||
+            uLen < 1e-9f || vLen < 1e-9f)
+            return false;
+        var u = direction / uLen;
+        var v = lineDirection / vLen;
+        var w0 = origin - linePoint;
+        var a = Vector3.Dot(u, u);
+        var b = Vector3.Dot(u, v);
+        var c = Vector3.Dot(v, v);
+        var d = Vector3.Dot(u, w0);
+        var e = Vector3.Dot(v, w0);
+        var denom = a * c - b * b;
+        if (Math.Abs(denom) < 1e-9f)
+            return false;
+        // Closest point on the line: linePoint + v * s where the
+        // parameter is measured in world units along the (normalized)
+        // line direction.
+        var s = (a * e - b * d) / denom;
+        parameter = s;
+        return float.IsFinite(parameter);
+    }
+
+    /// <summary>
+    /// Finds the world axis (X/Y/Z through <paramref name="originWorld"/>)
+    /// whose projected segment (origin ± axis*axisLength) passes closest
+    /// to a screen point, within <paramref name="pixelTolerance"/>.
+    /// Outputs the signed axis direction and the along-axis parameter
+    /// (world units from the origin) of the closest screen point.
+    /// </summary>
+    public static bool TryFindNearestAxis(float[]? viewProjection,
+        Vector2 screen, float width, float height, Vector3 originWorld,
+        float axisLength, float pixelTolerance,
+        out Vector3 axisDirection, out float along)
+    {
+        axisDirection = default;
+        along = 0f;
+        if (viewProjection is null || viewProjection.Length < 16 ||
+            width < 1f || height < 1f || !(axisLength > 0f) ||
+            !(pixelTolerance >= 0f) ||
+            !TryProjectWorld(viewProjection, originWorld, width, height,
+                out _))
+            return false;
+        var best = pixelTolerance;
+        var found = false;
+        Span<Vector3> axes =
+        [
+            new Vector3(1f, 0f, 0f),
+            new Vector3(0f, 1f, 0f),
+            new Vector3(0f, 0f, 1f),
+        ];
+        foreach (var axis in axes)
+        {
+            if (!TryProjectWorld(viewProjection,
+                    originWorld - axis * axisLength, width, height,
+                    out var start) ||
+                !TryProjectWorld(viewProjection,
+                    originWorld + axis * axisLength, width, height,
+                    out var end))
+                continue;
+            var distance = DistancePointToSegment(screen, start, end);
+            if (distance > best)
+                continue;
+            var ab = end - start;
+            var len2 = ab.LengthSquared();
+            var frac = len2 > 1e-12f
+                ? Math.Clamp(Vector2.Dot(screen - start, ab) / len2, 0f, 1f)
+                : 0.5f;
+            best = distance;
+            axisDirection = axis;
+            along = (frac * 2f - 1f) * axisLength;
+            found = true;
+        }
+        return found;
+    }
+
+    private static float DistancePointToSegment(Vector2 point, Vector2 a,
+        Vector2 b)
+    {
+        var ab = b - a;
+        var len2 = ab.LengthSquared();
+        var t = len2 > 1e-12f
+            ? Math.Clamp(Vector2.Dot(point - a, ab) / len2, 0f, 1f)
+            : 0f;
+        return (point - (a + ab * t)).Length();
+    }
+
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
     {
