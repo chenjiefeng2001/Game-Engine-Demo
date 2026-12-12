@@ -375,6 +375,109 @@ TEST(GltfParserTest, SkinJointsBuildSkeletonFromNodeHierarchy) {
     EXPECT_FLOAT_EQ(result.mesh.vertices[1].boneWeights[0], 0.5f);
 }
 
+TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    // Skin attributes (same shape as SkinJointsBuildSkeletonFromNodeHierarchy).
+    const uint32_t jointsOffset = static_cast<uint32_t>(bin.size());
+    const uint8_t joints[12] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    bin.insert(bin.end(), joints, joints + 12);
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t weightsOffset = static_cast<uint32_t>(bin.size());
+    const float weights[12] = {1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 0, 0, 0, 1};
+    for (float f : weights) AppendFloat(bin, f);
+    // Animation sampler data: times {0,1}, translations, rotations.
+    const uint32_t timesOffset = static_cast<uint32_t>(bin.size());
+    AppendFloat(bin, 0.0f);
+    AppendFloat(bin, 1.0f);
+    const uint32_t transOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.0f, 5.0f, 0.0f, 0.0f, 6.0f, 0.0f}) AppendFloat(bin, f);
+    const uint32_t rotOffset = static_cast<uint32_t>(bin.size());
+    const float s45 = 0.70710678f;
+    for (float f : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, s45, s45})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvBase =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", jointsOffset}, {"byteLength", 12}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", weightsOffset}, {"byteLength", 48}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", timesOffset}, {"byteLength", 8}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", transOffset}, {"byteLength", 24}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", rotOffset}, {"byteLength", 32}}));
+    const uint32_t accBase =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 2}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 3}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 4}, {"componentType", 5126}, {"count", 2}, {"type", "VEC4"}}));
+    const uint32_t weightsAcc = accBase + 1;
+    const uint32_t timesAcc = accBase + 2;
+    const uint32_t transAcc = accBase + 3;
+    const uint32_t rotAcc = accBase + 4;
+    auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
+    attrs["JOINTS_0"] = accBase;
+    attrs["WEIGHTS_0"] = weightsAcc;
+    built.doc["nodes"][0]["children"] = Json::array({1});
+    built.doc["nodes"].push_back(
+        Json::object({{"name", "Hips"},
+                      {"translation", Json::array({0.0, 5.0, 0.0})},
+                      {"children", Json::array({2})}}));
+    built.doc["nodes"].push_back(
+        Json::object({{"name", "Spine"},
+                      {"translation", Json::array({0.0, 1.0, 0.0})}}));
+    built.doc["skins"] = Json::array(
+        {Json::object({{"joints", Json::array({1, 2})}, {"skeleton", 1}})});
+    built.doc["animations"] = Json::array({Json::object({
+        {"name", "Lift"},
+        {"channels",
+         Json::array({
+             Json::object({{"sampler", 0},
+                           {"target", Json::object({{"node", 1},
+                                                    {"path", "translation"}})}}),
+             Json::object({{"sampler", 1},
+                           {"target", Json::object({{"node", 2},
+                                                    {"path", "rotation"}})}})})},
+        {"samplers",
+         Json::array({Json::object({{"input", timesAcc}, {"output", transAcc}}),
+                      Json::object({{"input", timesAcc}, {"output", rotAcc}})})}})});
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << (result.diagnostics.empty()
+                                   ? ""
+                                   : result.diagnostics[0].message);
+    ASSERT_EQ(result.mesh.bones.size(), 2u);
+    ASSERT_EQ(result.mesh.animations.size(), 1u);
+    const AnimationClipIR& clip = result.mesh.animations[0];
+    EXPECT_EQ(clip.name, "Lift");
+    EXPECT_FLOAT_EQ(clip.duration, 1.0f);
+    ASSERT_EQ(clip.tracks.size(), 2u);
+    EXPECT_EQ(clip.tracks[0].bone, 0);
+    EXPECT_EQ(clip.tracks[0].property, "position");
+    ASSERT_EQ(clip.tracks[0].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].value[1], 5.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[1], 6.0f);
+    EXPECT_EQ(clip.tracks[1].bone, 1);
+    EXPECT_EQ(clip.tracks[1].property, "rotation");
+    ASSERT_EQ(clip.tracks[1].keys.size(), 2u);
+    EXPECT_NEAR(clip.tracks[1].keys[1].value[2], 90.0f, 1e-2f);
+    EXPECT_NEAR(clip.tracks[1].keys[1].value[0], 0.0f, 1e-2f);
+}
+
 TEST(GltfParserTest, UnpairedSkinAttributesAreDroppedWithWarning) {
     BuiltDoc built = MakeDefaultTriangle(false);
     built.doc["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = 0;

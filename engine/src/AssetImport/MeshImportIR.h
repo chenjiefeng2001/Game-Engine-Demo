@@ -89,6 +89,26 @@ struct BoneIR
     float inverseBind[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };
 
+// One animation track (S4): bone-indexed, euler-degrees rotation values
+// (the runtime pose evaluator consumes Vec3 euler tracks directly).
+struct AnimationTrackIR
+{
+    int32_t bone = -1;
+    std::string property; // "position" | "rotation" | "scale"
+    struct Key {
+        float time = 0.0f;
+        float value[3] = {0, 0, 0};
+    };
+    std::vector<Key> keys;
+};
+
+struct AnimationClipIR
+{
+    std::string name;
+    float duration = 0.0f;
+    std::vector<AnimationTrackIR> tracks;
+};
+
 struct MeshImportIR
 {
     std::string sourceFile;
@@ -96,6 +116,7 @@ struct MeshImportIR
     std::vector<uint32_t> indices;
     std::vector<MeshPrimitiveIR> primitives;     // source/traversal order preserved
     std::vector<BoneIR> bones;                   // S2: empty unless skinning data present
+    std::vector<AnimationClipIR> animations;     // S4: clips in source order
     std::vector<MaterialIR> materials;           // source material slot order preserved
     std::vector<TextureImageIR> images;          // only images referenced by materials
     // B4: parallel to images[] by index; non-empty = GLB bufferView-embedded

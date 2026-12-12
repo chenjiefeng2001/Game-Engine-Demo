@@ -44,6 +44,9 @@ MeshRuntimeLoadResult Fail(MeshRuntimeLoadResult result,
     result.status = status;
     result.error = std::move(error);
     result.mesh.reset();
+    result.skeleton.reset();
+    result.skinnedMesh.reset();
+    result.animations.clear();
     result.binding.reset();
     return result;
 }
@@ -89,11 +92,23 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             std::string name = bone.name.empty()
                                    ? "bone"
                                    : bone.name;
-            if (!usedNames.insert(name).second)
-                name += "#" + std::to_string(usedNames.size());
+            if (!usedNames.insert(name).second) {
+                std::string candidate;
+                int suffix = 1;
+                do {
+                    candidate = name + "#" + std::to_string(suffix++);
+                } while (!usedNames.insert(candidate).second);
+                name = candidate;
+            }
             Mat4 bindWorld;
             std::memcpy(bindWorld.data, bone.bindWorld, sizeof(float) * 16);
-            skeleton->AddBone(Bone(name, bone.parent, bindWorld));
+            const int32_t added =
+                skeleton->AddBone(Bone(name, bone.parent, bindWorld));
+            if (added != static_cast<int32_t>(skeleton->GetBoneCount()) - 1) {
+                return Fail(std::move(result),
+                            MeshRuntimeStatus::InvalidAsset,
+                            "SKIN_BONE_ADD_FAILED: " + resolved.assetPath);
+            }
         }
         for (const auto& vertex : read.mesh.vertices) {
             if (!(vertex.flags & AssetImport::kVertexFlagSkinValid))
@@ -128,6 +143,44 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
         result.skinnedMesh =
             std::make_shared<SkinnedMesh>(std::move(skinnedVertices),
                                           read.mesh.indices);
+
+        // S4 clips: track names use the skeleton's deduplicated bone
+        // names ("<Bone>.<property>"), values are absolute local TRS
+        // (position units, rotation euler degrees, scale) — exactly
+        // what AnimationPose::EvaluateFromTimeline consumes. Timelines
+        // stay paused (Stopped): the editor scrub channel Seeks them,
+        // and no transport auto-plays them in edit mode.
+        for (size_t ci = 0; ci < read.mesh.animations.size(); ++ci) {
+            const auto& clip = read.mesh.animations[ci];
+            auto timeline = std::make_shared<AnimationLocalTimeline>(
+                clip.name.empty() ? "clip" + std::to_string(ci) : clip.name);
+            timeline->SetDuration(clip.duration);
+            bool anyTrack = false;
+            for (const auto& track : clip.tracks) {
+                if (track.keys.empty())
+                    continue;
+                if (track.bone < 0 ||
+                    track.bone >= static_cast<int32_t>(skeleton->GetBoneCount())) {
+                    return Fail(std::move(result),
+                                MeshRuntimeStatus::InvalidAsset,
+                                "ANIMATION_BONE_INDEX_OUT_OF_RANGE: " +
+                                    resolved.assetPath);
+                }
+                const std::string& boneName =
+                    skeleton->GetBone(track.bone).name;
+                AnimationTrack& target =
+                    timeline->AddFloatTrack(boneName + "." + track.property);
+                target.SetPropertyType(AnimationPropertyType::Vec3);
+                for (const auto& key : track.keys) {
+                    target.AddKeyFrame(KeyFrameVec3{
+                        key.time,
+                        Vec3(key.value[0], key.value[1], key.value[2])});
+                }
+                anyTrack = true;
+            }
+            if (anyTrack)
+                result.animations.push_back(std::move(timeline));
+        }
     }
 
     AssetImport::MaterialAssetIo io;

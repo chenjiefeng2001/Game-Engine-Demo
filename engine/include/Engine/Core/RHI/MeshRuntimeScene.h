@@ -31,6 +31,7 @@ public:
         std::shared_ptr<Mesh> mesh;
         std::shared_ptr<class Skeleton> skeleton;
         std::shared_ptr<class SkinnedMesh> skinnedMesh;
+        std::vector<std::shared_ptr<class AnimationLocalTimeline>> animations;
         MeshGpuResourceKey key;
         std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;
         uint32_t spanCount = 0;

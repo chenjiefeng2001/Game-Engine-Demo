@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <unordered_map>
@@ -1806,6 +1807,7 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         }
     }
 
+    std::unordered_map<int64_t, int32_t> fileBoneIndexByModel;
     size_t totalVertices = 0;
     std::vector<int64_t> geomIds;
     for (const auto& child : objects->children) {
@@ -1851,9 +1853,12 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 }
                 if (geomInverseOk) {
                     std::unordered_map<int64_t, int32_t> boneIndexByModel;
-                    for (const auto& cluster : boneClustersIt->second)
+                    for (const auto& cluster : boneClustersIt->second) {
                         boneIndexByModel[cluster.boneModelId] =
                             cluster.boneIndex;
+                        fileBoneIndexByModel[cluster.boneModelId] =
+                            cluster.boneIndex;
+                    }
                     for (const auto& cluster : boneClustersIt->second) {
                         std::array<float, 16> boneWorldArr{};
                         std::unordered_set<int64_t> visiting;
@@ -1917,6 +1922,286 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         geomIds.push_back(geomId);
     }
     AssignFbxMaterials(roots, geomIds, &result.mesh, materialInfos, &result);
+
+    // S4: FBX animation stacks -> clips for the skeleton's bone models.
+    // Curve times are FBX ticks (46186158000 per second); per-axis curves
+    // are resampled onto the union of their key times (linear).
+    if (!result.mesh.bones.empty()) {
+        std::unordered_map<int64_t, const FbxNode*> nodeById;
+        for (const auto& child : objects->children) {
+            for (const auto& prop : child.props) {
+                int64_t id = 0;
+                if (PropInt64Value(prop, &id)) {
+                    nodeById[id] = &child;
+                    break;
+                }
+            }
+        }
+        std::unordered_map<int64_t, std::vector<int64_t>> ooAdjacent;
+        for (const auto& [childId, parentId] : parentByChild) {
+            ooAdjacent[childId].push_back(parentId);
+            ooAdjacent[parentId].push_back(childId);
+        }
+        struct OpLink {
+            int64_t child = 0;
+            int64_t parent = 0;
+            std::string prop;
+        };
+        std::vector<OpLink> opLinks;
+        for (const auto& root : roots) {
+            if (root.name != "Connections") continue;
+            for (const auto& c : root.children) {
+                if (c.name != "C" || c.props.size() < 4) continue;
+                std::string kind;
+                std::string propName;
+                int64_t childId = 0;
+                int64_t parentId = 0;
+                if (PropStringValue(c.props[0], &kind) && kind == "OP" &&
+                    PropInt64Value(c.props[1], &childId) &&
+                    PropInt64Value(c.props[2], &parentId) &&
+                    PropStringValue(c.props[3], &propName))
+                    opLinks.push_back({childId, parentId, propName});
+            }
+        }
+        const std::unordered_map<int64_t, int32_t>& fileBoneByModel =
+            fileBoneIndexByModel;
+        constexpr double kTicksPerSecond = 46186158000.0;
+        struct AxisCurve {
+            std::vector<double> times;
+            std::vector<double> values;
+        };
+        // Bind-local TRS per bone: fallback for axes a stack never
+        // animates (resampled keys must not zero a bind offset).
+        struct BindLocalTrs {
+            float pos[3] = {0, 0, 0};
+            float rotDeg[3] = {0, 0, 0};
+            float scale[3] = {1, 1, 1};
+        };
+        std::vector<BindLocalTrs> bindLocals(result.mesh.bones.size());
+        for (size_t bi = 0; bi < result.mesh.bones.size(); ++bi) {
+            const BoneIR& bone = result.mesh.bones[bi];
+            glm::mat4 local = glm::make_mat4(bone.bindWorld);
+            if (bone.parent >= 0 &&
+                bone.parent < static_cast<int32_t>(result.mesh.bones.size()) &&
+                bone.parent != static_cast<int32_t>(bi)) {
+                const glm::mat4 parentBind = glm::make_mat4(
+                    result.mesh.bones[static_cast<size_t>(bone.parent)]
+                        .bindWorld);
+                if (std::abs(glm::determinant(parentBind)) > 1e-12f)
+                    local = glm::inverse(parentBind) * local;
+            }
+            BindLocalTrs& out = bindLocals[bi];
+            out.pos[0] = local[3][0];
+            out.pos[1] = local[3][1];
+            out.pos[2] = local[3][2];
+            out.scale[0] = glm::length(glm::vec3(local[0]));
+            out.scale[1] = glm::length(glm::vec3(local[1]));
+            out.scale[2] = glm::length(glm::vec3(local[2]));
+            glm::vec3 c0 = local[0];
+            if (glm::determinant(glm::mat3(local[0], local[1], local[2])) <
+                0.0f) {
+                out.scale[0] = -out.scale[0];
+                c0 = -c0;
+            }
+            const auto unit = [](const glm::vec3& v, float len) {
+                return len > 1e-12f ? v / len : glm::vec3(0.0f);
+            };
+            const glm::mat3 m(unit(c0, std::abs(out.scale[0])),
+                              unit(glm::vec3(local[1]),
+                                   std::abs(out.scale[1])),
+                              unit(glm::vec3(local[2]),
+                                   std::abs(out.scale[2])));
+            const float sy = std::clamp(-m[0][2], -1.0f, 1.0f);
+            const float ry = std::asin(sy);
+            float rx = 0.0f;
+            float rz = 0.0f;
+            if (std::abs(sy) < 0.9999f) {
+                rx = std::atan2(m[1][2], m[2][2]);
+                rz = std::atan2(m[0][1], m[0][0]);
+            } else {
+                rz = std::atan2(-m[1][0], m[1][1]);
+            }
+            constexpr float kRadToDeg = 57.29577951308232f;
+            out.rotDeg[0] = rx * kRadToDeg;
+            out.rotDeg[1] = ry * kRadToDeg;
+            out.rotDeg[2] = rz * kRadToDeg;
+        }
+        int stackOrdinal = 0;
+        for (const auto& stackNode : objects->children) {
+            if (stackNode.name != "AnimationStack") continue;
+            int64_t stackId = 0;
+            bool haveStack = false;
+            for (const auto& prop : stackNode.props) {
+                if (PropInt64Value(prop, &stackId)) { haveStack = true; break; }
+            }
+            if (!haveStack) continue;
+            AnimationClipIR clip;
+            {
+                std::string name;
+                for (const auto& prop : stackNode.props) {
+                    if (PropStringValue(prop, &name)) {
+                        name = FbxStripAtNul(name);
+                        break;
+                    }
+                }
+                clip.name = name.empty()
+                                ? "Take" + std::to_string(stackOrdinal)
+                                : name;
+            }
+            ++stackOrdinal;
+            // (bone, channel) -> axis -> curve
+            std::map<std::pair<int32_t, std::string>,
+                     std::array<AxisCurve, 3>>
+                channels;
+            const auto stackLayers = ooAdjacent[stackId];
+            for (int64_t layerId : stackLayers) {
+                const auto layerIt = nodeById.find(layerId);
+                if (layerIt == nodeById.end() ||
+                    layerIt->second->name != "AnimationLayer")
+                    continue;
+                for (int64_t curveNodeId : ooAdjacent[layerId]) {
+                    const auto cnIt = nodeById.find(curveNodeId);
+                    if (cnIt == nodeById.end() ||
+                        cnIt->second->name != "AnimationCurveNode")
+                        continue;
+                    // Model links for this curve node.
+                    struct ModelLink { int32_t bone; std::string channel; };
+                    std::vector<ModelLink> modelLinks;
+                    for (const auto& link : opLinks) {
+                        int64_t modelId = 0;
+                        if (link.child == curveNodeId)
+                            modelId = link.parent;
+                        else if (link.parent == curveNodeId)
+                            modelId = link.child;
+                        else
+                            continue;
+                        std::string channel;
+                        if (link.prop == "Lcl Translation")
+                            channel = "position";
+                        else if (link.prop == "Lcl Rotation")
+                            channel = "rotation";
+                        else if (link.prop == "Lcl Scaling")
+                            channel = "scale";
+                        else
+                            continue;
+                        const auto boneIt = fileBoneByModel.find(modelId);
+                        if (boneIt != fileBoneByModel.end())
+                            modelLinks.push_back({boneIt->second, channel});
+                    }
+                    if (modelLinks.empty()) continue;
+                    for (const auto& curveChild : cnIt->second->children) {
+                        if (curveChild.name != "AnimationCurve") continue;
+                        int64_t curveId = 0;
+                        for (const auto& prop : curveChild.props) {
+                            if (PropInt64Value(prop, &curveId)) break;
+                        }
+                        int axis = -1;
+                        for (const auto& link : opLinks) {
+                            const bool touches =
+                                (link.child == curveId &&
+                                 link.parent == curveNodeId) ||
+                                (link.parent == curveId &&
+                                 link.child == curveNodeId);
+                            if (!touches || link.prop.empty()) continue;
+                            const char last = link.prop.back();
+                            if (last == 'X') axis = 0;
+                            else if (last == 'Y') axis = 1;
+                            else if (last == 'Z') axis = 2;
+                            if (axis >= 0) break;
+                        }
+                        if (axis < 0) {
+                            std::string curveName;
+                            for (const auto& prop : curveChild.props) {
+                                if (PropStringValue(prop, &curveName)) {
+                                    curveName = FbxStripAtNul(curveName);
+                                    break;
+                                }
+                            }
+                            if (curveName == "X") axis = 0;
+                            else if (curveName == "Y") axis = 1;
+                            else if (curveName == "Z") axis = 2;
+                        }
+                        if (axis < 0) continue;
+                        std::vector<int64_t> ticks;
+                        std::vector<double> values;
+                        if (const FbxNode* timesNode =
+                                FindChild(curveChild, "KeyTimeValues");
+                            timesNode && !timesNode->props.empty())
+                            DecodeFbxArray(timesNode->props.front(), false,
+                                           nullptr, &ticks);
+                        if (const FbxNode* valuesNode =
+                                FindChild(curveChild, "KeyValueFloat");
+                            valuesNode && !valuesNode->props.empty())
+                            DecodeFbxArray(valuesNode->props.front(), true,
+                                           &values, nullptr);
+                        if (ticks.empty() || ticks.size() != values.size())
+                            continue;
+                        AxisCurve axisCurve;
+                        axisCurve.times.reserve(ticks.size());
+                        for (int64_t tick : ticks)
+                            axisCurve.times.push_back(
+                                static_cast<double>(tick) / kTicksPerSecond);
+                        axisCurve.values = values;
+                        for (const auto& modelLink : modelLinks) {
+                            channels[{modelLink.bone, modelLink.channel}]
+                                    [static_cast<size_t>(axis)] =
+                                axisCurve;
+                        }
+                    }
+                }
+            }
+            const auto sampleAxis = [](const AxisCurve& curve, double t,
+                                         double fallback) {
+                if (curve.times.empty()) return fallback;
+                if (t <= curve.times.front()) return curve.values.front();
+                if (t >= curve.times.back()) return curve.values.back();
+                const size_t hi = static_cast<size_t>(
+                    std::upper_bound(curve.times.begin(), curve.times.end(), t) -
+                    curve.times.begin());
+                const double t0 = curve.times[hi - 1];
+                const double t1 = curve.times[hi];
+                const double alpha = (t1 > t0) ? (t - t0) / (t1 - t0) : 0.0;
+                return curve.values[hi - 1] +
+                       (curve.values[hi] - curve.values[hi - 1]) * alpha;
+            };
+            for (auto& [boneChannel, axes] : channels) {
+                AnimationTrackIR track;
+                track.bone = boneChannel.first;
+                track.property = boneChannel.second;
+                std::vector<double> unionTimes;
+                for (const auto& axis : axes)
+                    unionTimes.insert(unionTimes.end(), axis.times.begin(),
+                                      axis.times.end());
+                std::sort(unionTimes.begin(), unionTimes.end());
+                unionTimes.erase(
+                    std::unique(unionTimes.begin(), unionTimes.end()),
+                    unionTimes.end());
+                const BindLocalTrs& bindLocal =
+                    bindLocals[static_cast<size_t>(track.bone)];
+                const float* fallbackAxes =
+                    track.property == "scale"
+                        ? bindLocal.scale
+                        : (track.property == "rotation" ? bindLocal.rotDeg
+                                                        : bindLocal.pos);
+                for (double t : unionTimes) {
+                    AnimationTrackIR::Key key;
+                    key.time = static_cast<float>(t);
+                    for (int axis = 0; axis < 3; ++axis) {
+                        key.value[axis] = static_cast<float>(sampleAxis(
+                            axes[static_cast<size_t>(axis)], t,
+                            static_cast<double>(fallbackAxes[axis])));
+                    }
+                    track.keys.push_back(key);
+                    clip.duration =
+                        std::max(clip.duration, static_cast<float>(t));
+                }
+                if (!track.keys.empty())
+                    clip.tracks.push_back(std::move(track));
+            }
+            if (!clip.tracks.empty())
+                result.mesh.animations.push_back(std::move(clip));
+        }
+    }
     if (result.mesh.vertices.empty() || result.mesh.indices.empty()) {
         FailWith(&result, kCodeFbxStructure, "fbx", "no triangles produced");
         return result;

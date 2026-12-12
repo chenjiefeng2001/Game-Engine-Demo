@@ -6,6 +6,7 @@
 #include "Engine/Animation/Skeleton.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <cmath>
 #include <cstring>
 
 namespace Engine {
@@ -114,12 +115,39 @@ namespace Engine {
     }
 
     void Skeleton::ResetToBindPose() {
-        for (auto& bone : m_Bones) {
-            // 在绑定姿势下，localPoseMatrix 为单位矩阵，
-            // 因为 currentPoseMatrix = inverseBindMatrix（即骨骼的绑定世界矩阵）
-            // 而 localPoseMatrix = parentWorld^{-1} * currentPoseMatrix
-            // 简单地设置 localPoseMatrix = identity，用 bindMatrix 构建
-            bone.localPoseMatrix.Identity();
+        // Bind convention (as used by the loader/sandbox callers):
+        // Bone::bindMatrix IS the bind world matrix, and
+        // inverseBindMatrix = inverse(bindMatrix). At bind pose
+        // currentPoseMatrix must equal bindMatrix so that
+        // skinning = bind * inverse(bind) = identity. Therefore the
+        // bind local pose is bindMatrix for roots and
+        // inverse(parentBind) * bindMatrix for children. The previous
+        // identity local pose only produced identity skinning when
+        // every bind world matrix was itself identity.
+        for (size_t i = 0; i < m_Bones.size(); ++i) {
+            Bone& bone = m_Bones[i];
+            const glm::mat4 bind =
+                glm::make_mat4(bone.bindMatrix.Data());
+            glm::mat4 local = bind;
+            const int32 parent = bone.parentIndex;
+            if (parent >= 0 && parent != static_cast<int32>(i) &&
+                parent < static_cast<int32>(m_Bones.size())) {
+                const glm::mat4 parentBind =
+                    glm::make_mat4(m_Bones[parent].bindMatrix.Data());
+                if (std::abs(glm::determinant(parentBind)) > 1e-12f) {
+                    local = glm::inverse(parentBind) * bind;
+                }
+            }
+            bool finite = true;
+            const float* elems = glm::value_ptr(local);
+            for (int k = 0; k < 16; ++k)
+                finite = finite && std::isfinite(elems[k]);
+            if (finite) {
+                std::memcpy(bone.localPoseMatrix.Data(),
+                            glm::value_ptr(local), sizeof(float32) * 16);
+            } else {
+                bone.localPoseMatrix.Identity();
+            }
         }
         UpdateWorldPoses();
     }

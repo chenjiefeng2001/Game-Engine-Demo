@@ -1385,6 +1385,164 @@ void BuildGltfSkeleton(ParserState& s) {
     s.out->bones = std::move(bones);
 }
 
+// Quaternion (xyzw) -> XYZ-order euler degrees matching the runtime
+// pose composition R = Rz * Ry * Rx (AnimationPose::ComposeMatrix).
+std::array<float, 3> QuatToEulerXyzDegrees(float x, float y, float z,
+                                           float w) {
+    // glm::quat scalar constructor order is (w, x, y, z).
+    const glm::mat3 m = glm::mat3_cast(glm::quat(w, x, y, z));
+    const float sy = std::clamp(-m[0][2], -1.0f, 1.0f);
+    const float ry = std::asin(sy);
+    float rx = 0.0f;
+    float rz = 0.0f;
+    if (std::abs(sy) < 0.9999f) {
+        rx = std::atan2(m[1][2], m[2][2]);
+        rz = std::atan2(m[0][1], m[0][0]);
+    } else {
+        rz = std::atan2(-m[1][0], m[1][1]);
+    }
+    constexpr float kRadToDeg = 57.29577951308232f;
+    return {rx * kRadToDeg, ry * kRadToDeg, rz * kRadToDeg};
+}
+
+// S4: glTF animations -> IR clips. Only skins[0] joints are bindable;
+// channels targeting non-joint nodes are skipped with a warning.
+void BuildGltfAnimations(ParserState& s) {
+    if (!s.sawSkinAttributes || s.out->bones.empty() ||
+        !s.out->animations.empty())
+        return;
+    const Json& doc = *s.doc;
+    if (!doc.contains("animations") || !doc["animations"].is_array() ||
+        !doc.contains("skins") || !doc["skins"].is_array() ||
+        doc["skins"].empty())
+        return;
+    const Json& skin = doc["skins"][0];
+    if (!skin.is_object() || !skin.contains("joints") ||
+        !skin["joints"].is_array())
+        return;
+    std::unordered_map<uint32_t, int32_t> boneOfNode;
+    {
+        int32_t boneIndex = 0;
+        for (const auto& joint : skin["joints"]) {
+            if (!joint.is_number_unsigned()) return;
+            boneOfNode[joint.get<uint32_t>()] = boneIndex++;
+        }
+    }
+
+    const Json& anims = doc["animations"];
+    const size_t clipCount = std::min<size_t>(anims.size(), 256);
+    for (size_t ci = 0; ci < clipCount; ++ci) {
+        const Json& anim = anims[ci];
+        if (!anim.is_object() || !anim.contains("channels") ||
+            !anim["channels"].is_array() || !anim.contains("samplers") ||
+            !anim["samplers"].is_array())
+            continue;
+        AnimationClipIR clip;
+        clip.name = anim.contains("name") && anim["name"].is_string()
+                        ? anim["name"].get<std::string>()
+                        : "animation" + std::to_string(ci);
+        std::unordered_map<std::string, AnimationTrackIR*> trackByKey;
+        for (const auto& channel : anim["channels"]) {
+            if (!channel.is_object() || !channel.contains("sampler") ||
+                !channel.contains("target"))
+                continue;
+            uint32_t samplerIdx = 0;
+            if (!GetU32(channel, "sampler", &samplerIdx) ||
+                samplerIdx >= CountOf(anim["samplers"]))
+                continue;
+            const Json& sampler = anim["samplers"][samplerIdx];
+            const Json& target = channel["target"];
+            if (!target.is_object() || !target.contains("node") ||
+                !target.contains("path") || !target["path"].is_string())
+                continue;
+            const std::string path = target["path"].get<std::string>();
+            if (path != "translation" && path != "rotation" &&
+                path != "scale")
+                continue;
+            uint32_t nodeIdx = 0;
+            if (!GetU32(target, "node", &nodeIdx))
+                continue;
+            const auto boneIt = boneOfNode.find(nodeIdx);
+            if (boneIt == boneOfNode.end())
+                continue;
+            std::string interpolation = "LINEAR";
+            if (sampler.contains("interpolation") &&
+                sampler["interpolation"].is_string())
+                interpolation = sampler["interpolation"].get<std::string>();
+            if (interpolation == "CUBICSPLINE") {
+                Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                     "animations",
+                     "CUBICSPLINE channel skipped in v1");
+                continue;
+            }
+            uint32_t inputIdx = 0, outputIdx = 0;
+            if (!GetU32(sampler, "input", &inputIdx) ||
+                !GetU32(sampler, "output", &outputIdx))
+                continue;
+            std::vector<float> times;
+            uint32_t timeCount = 0;
+            if (!ResolveFloatAttribute<1>(s, inputIdx, &times, &timeCount,
+                                          "animations.sampler.input"))
+                continue;
+            std::vector<float> values;
+            uint32_t valueCount = 0;
+            const uint32_t components = path == "rotation" ? 4u : 3u;
+            const bool resolved = components == 4
+                ? ResolveFloatAttribute<4>(s, outputIdx, &values, &valueCount,
+                                           "animations.sampler.output")
+                : ResolveFloatAttribute<3>(s, outputIdx, &values, &valueCount,
+                                           "animations.sampler.output");
+            if (!resolved || valueCount != timeCount || timeCount == 0)
+                continue;
+            // IR/evaluator property names: translation -> position.
+            const std::string property =
+                path == "translation" ? "position" : path;
+            const std::string trackKey =
+                std::to_string(boneIt->second) + "|" + property;
+            auto trackIt = trackByKey.find(trackKey);
+            if (trackIt == trackByKey.end()) {
+                AnimationTrackIR track;
+                track.bone = boneIt->second;
+                track.property = property;
+                clip.tracks.push_back(std::move(track));
+                trackIt = trackByKey.emplace(
+                    trackKey, &clip.tracks.back()).first;
+            }
+            AnimationTrackIR& track = *trackIt->second;
+            for (uint32_t ki = 0; ki < timeCount; ++ki) {
+                AnimationTrackIR::Key key;
+                key.time = times[ki];
+                if (path == "rotation") {
+                    const auto euler = QuatToEulerXyzDegrees(
+                        values[ki * 4], values[ki * 4 + 1],
+                        values[ki * 4 + 2], values[ki * 4 + 3]);
+                    key.value[0] = euler[0];
+                    key.value[1] = euler[1];
+                    key.value[2] = euler[2];
+                } else {
+                    key.value[0] = values[ki * 3];
+                    key.value[1] = values[ki * 3 + 1];
+                    key.value[2] = values[ki * 3 + 2];
+                }
+                track.keys.push_back(key);
+            }
+        }
+        float duration = 0.0f;
+        for (auto& track : clip.tracks) {
+            std::stable_sort(track.keys.begin(), track.keys.end(),
+                             [](const auto& a, const auto& b) {
+                                 return a.time < b.time;
+                             });
+            for (const auto& key : track.keys)
+                duration = std::max(duration, key.time);
+        }
+        if (clip.tracks.empty())
+            continue;
+        clip.duration = duration;
+        s.out->animations.push_back(std::move(clip));
+    }
+}
+
 bool TraverseScenes(ParserState& s) {
     const Json& doc = *s.doc;
     if (!doc.contains("scenes") || !doc["scenes"].is_array() ||
@@ -1479,6 +1637,7 @@ ImportResult GltfParser::ParseGlb(std::vector<uint8_t> fileBytes,
     if (!ParseMaterials(s, true)) return result;
     if (!TraverseScenes(s)) return result;
     BuildGltfSkeleton(s);
+    BuildGltfAnimations(s);
     result.ok = !HasError(result.diagnostics);
     return result;
 }
@@ -1524,6 +1683,7 @@ ImportResult GltfParser::ParseGltfJson(std::vector<uint8_t> fileBytes,
     if (!ParseMaterials(s, false)) return result;
     if (!TraverseScenes(s)) return result;
     BuildGltfSkeleton(s);
+    BuildGltfAnimations(s);
     result.ok = !HasError(result.diagnostics);
     return result;
 }

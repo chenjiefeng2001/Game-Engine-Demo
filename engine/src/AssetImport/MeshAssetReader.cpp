@@ -72,7 +72,7 @@ bool ReadStringArray(const Json& j, std::vector<std::string>* out) {
 const std::set<std::string>& AllowedRootKeys() {
     static const std::set<std::string> keys = {
         "format", "formatVersion", "sourceFile", "vertices", "indices",
-        "primitives", "materialNames", "imageUris", "bones"};
+        "primitives", "materialNames", "imageUris", "bones", "animations"};
     return keys;
 }
 
@@ -370,6 +370,96 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
                             where + ".bindWorld/.inverseBind invalid");
             }
             out.bones.push_back(std::move(bone));
+        }
+    }
+
+    // ── animations (v2, optional) ────────────────────────────────────────
+    if (doc.contains("animations")) {
+        if (version < kSkinnedMeshAssetFormatVersion) {
+            return Fail(kCodeMeshAssetInvalid,
+                        "animations require formatVersion 2");
+        }
+        const Json& clips = doc["animations"];
+        if (!clips.is_array() || clips.size() > 256) {
+            return Fail(kCodeMeshAssetInvalid,
+                        "animations must be a bounded array");
+        }
+        for (size_t ci = 0; ci < clips.size(); ++ci) {
+            const Json& clipJson = clips[ci];
+            const std::string where = "animations[" + std::to_string(ci) + "]";
+            if (!clipJson.is_object() ||
+                !clipJson.contains("name") || !clipJson["name"].is_string() ||
+                !clipJson.contains("duration") ||
+                !clipJson["duration"].is_number() ||
+                !clipJson.contains("tracks") || !clipJson["tracks"].is_array()) {
+                return Fail(kCodeMeshAssetInvalid, where + " invalid");
+            }
+            MeshAssetAnimation clip;
+            clip.name = clipJson["name"].get<std::string>();
+            clip.duration = clipJson["duration"].get<float>();
+            if (!std::isfinite(clip.duration) || clip.duration < 0.0f) {
+                return Fail(kCodeMeshAssetInvalid, where + ".duration invalid");
+            }
+            const Json& tracks = clipJson["tracks"];
+            for (size_t ti = 0; ti < tracks.size(); ++ti) {
+                const Json& trackJson = tracks[ti];
+                const std::string trackWhere =
+                    where + ".tracks[" + std::to_string(ti) + "]";
+                if (!trackJson.is_object() ||
+                    !trackJson.contains("bone") ||
+                    !trackJson["bone"].is_number_integer() ||
+                    !trackJson.contains("property") ||
+                    !trackJson["property"].is_string() ||
+                    !trackJson.contains("keys") ||
+                    !trackJson["keys"].is_array()) {
+                    return Fail(kCodeMeshAssetInvalid, trackWhere + " invalid");
+                }
+                MeshAssetAnimationTrack track;
+                const int64_t boneIndex = trackJson["bone"].get<int64_t>();
+                if (boneIndex < 0 ||
+                    boneIndex >= static_cast<int64_t>(out.bones.size())) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                trackWhere + ".bone out of range");
+                }
+                track.bone = static_cast<int32_t>(boneIndex);
+                track.property = trackJson["property"].get<std::string>();
+                if (track.property != "position" &&
+                    track.property != "rotation" &&
+                    track.property != "scale") {
+                    return Fail(kCodeMeshAssetInvalid,
+                                trackWhere + ".property invalid");
+                }
+                const Json& keys = trackJson["keys"];
+                if (keys.size() > kMaxTotalVertices) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                trackWhere + ".keys exceeds limit");
+                }
+                for (const auto& keyJson : keys) {
+                    if (!keyJson.is_object() || !keyJson.contains("time") ||
+                        !keyJson["time"].is_number() ||
+                        !keyJson.contains("value")) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    trackWhere + ".keys[] invalid");
+                    }
+                    MeshAssetAnimationTrack::Key key;
+                    const float time = keyJson["time"].get<float>();
+                    if (!std::isfinite(time) || time < 0.0f ||
+                        !ReadFloatArray(keyJson["value"], key.value, 3)) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    trackWhere + ".keys[] invalid");
+                    }
+                    key.time = time;
+                    bool finite = true;
+                    for (float v : key.value) finite = finite && std::isfinite(v);
+                    if (!finite) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    trackWhere + ".keys[] invalid");
+                    }
+                    track.keys.push_back(key);
+                }
+                clip.tracks.push_back(std::move(track));
+            }
+            out.animations.push_back(std::move(clip));
         }
     }
 

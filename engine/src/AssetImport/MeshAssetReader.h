@@ -47,6 +47,24 @@ struct MeshAssetBone
     float inverseBind[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };
 
+struct MeshAssetAnimationTrack
+{
+    int32_t bone = -1;
+    std::string property;
+    struct Key {
+        float time = 0.0f;
+        float value[3] = {0, 0, 0};
+    };
+    std::vector<Key> keys;
+};
+
+struct MeshAssetAnimation
+{
+    std::string name;
+    float duration = 0.0f;
+    std::vector<MeshAssetAnimationTrack> tracks;
+};
+
 struct MeshAsset
 {
     uint32_t formatVersion = 0;
@@ -55,6 +73,7 @@ struct MeshAsset
     std::vector<uint32_t> indices;
     std::vector<MeshAssetSpan> primitives;
     std::vector<MeshAssetBone> bones; // v2 skeleton (empty = unskinned)
+    std::vector<MeshAssetAnimation> animations; // v2 clips (empty = none)
     std::vector<std::string> materialNames;
     std::vector<MeshAssetImageRef> images;
 };

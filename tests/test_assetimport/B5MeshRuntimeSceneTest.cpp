@@ -377,12 +377,37 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     ir.materials.push_back(mat);
     BoneIR hips;
     hips.name = "Hips";
+    for (int d : {0, 5, 10, 15}) {
+        hips.bindWorld[d] = 1.0f;
+        hips.inverseBind[d] = 1.0f;
+    }
     BoneIR spine;
     spine.name = "Spine";
     spine.parent = 0;
+    for (int d : {0, 5, 10, 15}) {
+        spine.bindWorld[d] = 1.0f;
+        spine.inverseBind[d] = 1.0f;
+    }
     spine.bindWorld[13] = 1.0f;
     spine.inverseBind[13] = -1.0f;
     ir.bones = {hips, spine};
+
+    // S4 clip: Hips lifts +2Y over 1s; Spine rotates 90° about Z.
+    AnimationClipIR clip;
+    clip.name = "Lift";
+    clip.duration = 1.0f;
+    AnimationTrackIR hipsPos;
+    hipsPos.bone = 0;
+    hipsPos.property = "position";
+    hipsPos.keys.push_back(AnimationTrackIR::Key{0.0f, {0, 0, 0}});
+    hipsPos.keys.push_back(AnimationTrackIR::Key{1.0f, {0, 2, 0}});
+    AnimationTrackIR spineRot;
+    spineRot.bone = 1;
+    spineRot.property = "rotation";
+    spineRot.keys.push_back(AnimationTrackIR::Key{0.0f, {0, 0, 0}});
+    spineRot.keys.push_back(AnimationTrackIR::Key{1.0f, {0, 0, 90}});
+    clip.tracks = {hipsPos, spineRot};
+    ir.animations = {clip};
 
     Project project;
     project.BuildFull(kMeshPath, SerializeMeshAssetJson(ir));
@@ -415,6 +440,28 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     ASSERT_NE(entry, nullptr);
     ASSERT_TRUE(entry->skeleton != nullptr);
     EXPECT_EQ(entry->skeleton->GetBoneCount(), 2u);
+
+    // S4: first clip attached paused and carried on the entry.
+    ASSERT_EQ(entry->animations.size(), 1u);
+    ASSERT_TRUE(skin->GetAnimation() != nullptr);
+    EXPECT_EQ(skin->GetAnimation()->GetName(), "Lift");
+    EXPECT_FLOAT_EQ(skin->GetAnimation()->GetDuration(), 1.0f);
+    EXPECT_FALSE(skin->GetAnimation()->IsPlaying());
+
+    // Bind-time scrub must be identity skinning for both bones.
+    skin->ScrubTo(0.0f);
+    ASSERT_EQ(skin->GetSkinningMatrices().size(), 2u);
+    EXPECT_NEAR(skin->GetSkinningMatrices()[0].Data()[13], 0.0f, 1e-3f);
+    EXPECT_NEAR(skin->GetSkinningMatrices()[1].Data()[13], 0.0f, 1e-3f);
+
+    // End of clip: Hips local T(0,2,0); Spine local keeps bind-local
+    // T(0,1,0) (no position channel) with Rz90.
+    // Spine skinning translation = (0,3,0) + Rz90*(0,-1,0) = (1,3,0).
+    skin->ScrubTo(1.0f);
+    const auto& mats = skin->GetSkinningMatrices();
+    EXPECT_NEAR(mats[0].Data()[13], 2.0f, 1e-3f);
+    EXPECT_NEAR(mats[1].Data()[12], 1.0f, 1e-3f);
+    EXPECT_NEAR(mats[1].Data()[13], 3.0f, 1e-3f);
 }
 
 TEST(MeshRuntimeSceneGLTest, PerEntityMaterialOverrideResolvesAndClears) {

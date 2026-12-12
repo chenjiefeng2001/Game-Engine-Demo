@@ -7,6 +7,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace Engine {
@@ -14,6 +16,60 @@ namespace Engine {
     // ============================================================
     // 从动画时间线求值
     // ============================================================
+
+namespace {
+
+// Bind-local TRS of a bone: bindMatrix is the bind world matrix, so the
+// bind local pose is the same composition ResetToBindPose uses.
+void DecomposeBindLocal(const Skeleton& skeleton, int32 boneIndex,
+                        Vec3& outPos, Vec3& outEulerDeg, Vec3& outScale) {
+    outPos = Vec3(0.0f, 0.0f, 0.0f);
+    outEulerDeg = Vec3(0.0f, 0.0f, 0.0f);
+    outScale = Vec3(1.0f, 1.0f, 1.0f);
+    const Bone& bone = skeleton.GetBone(boneIndex);
+    glm::mat4 local = glm::make_mat4(bone.bindMatrix.Data());
+    const int32 parent = bone.parentIndex;
+    if (parent >= 0 && parent != boneIndex &&
+        parent < static_cast<int32>(skeleton.GetBoneCount())) {
+        const glm::mat4 parentBind =
+            glm::make_mat4(skeleton.GetBone(parent).bindMatrix.Data());
+        if (std::abs(glm::determinant(parentBind)) > 1e-12f)
+            local = glm::inverse(parentBind) * local;
+    }
+    outPos = Vec3(local[3].x, local[3].y, local[3].z);
+    outScale = Vec3(glm::length(glm::vec3(local[0])),
+                    glm::length(glm::vec3(local[1])),
+                    glm::length(glm::vec3(local[2])));
+    glm::vec3 c0 = local[0];
+    glm::vec3 c1 = local[1];
+    glm::vec3 c2 = local[2];
+    if (glm::determinant(glm::mat3(c0, c1, c2)) < 0.0f) {
+        outScale.x = -outScale.x;
+        c0 = -c0;
+    }
+    const auto normalizeOr = [](const glm::vec3& v, float len) {
+        return len > 1e-12f ? v / len : glm::vec3(0.0f);
+    };
+    const glm::mat3 rot(normalizeOr(c0, std::abs(outScale.x)),
+                        normalizeOr(c1, std::abs(outScale.y)),
+                        normalizeOr(c2, std::abs(outScale.z)));
+    // XYZ euler degrees matching ComposeMatrix's R = Rz * Ry * Rx.
+    const glm::mat3 m = rot;
+    const float sy = std::clamp(-m[0][2], -1.0f, 1.0f);
+    const float ry = std::asin(sy);
+    float rx = 0.0f;
+    float rz = 0.0f;
+    if (std::abs(sy) < 0.9999f) {
+        rx = std::atan2(m[1][2], m[2][2]);
+        rz = std::atan2(m[0][1], m[0][0]);
+    } else {
+        rz = std::atan2(-m[1][0], m[1][1]);
+    }
+    constexpr float kRadToDeg = 57.29577951308232f;
+    outEulerDeg = Vec3(rx * kRadToDeg, ry * kRadToDeg, rz * kRadToDeg);
+}
+
+} // namespace
 
     void AnimationPose::EvaluateFromTimeline(const AnimationLocalTimeline& timeLine) {
         if (!m_Skeleton) return;
@@ -26,9 +82,13 @@ namespace Engine {
             const Bone& bone = m_Skeleton->GetBone(i);
             const std::string& boneName = bone.name;
 
-            // 查找 position / rotation / scale 轨道
+            // 查找 position / rotation / scale 轨道。Tracks carry absolute
+            // local TRS, so a missing channel must fall back to the bone's
+            // bind-local value — not to zero/identity, which would collapse
+            // a rotation-only bone onto its parent's origin.
             bool hasPos = false, hasRot = false, hasScale = false;
-            Vec3 pos, rot, scale(1.0f, 1.0f, 1.0f);
+            Vec3 pos, rot, scale;
+            DecomposeBindLocal(*m_Skeleton, i, pos, rot, scale);
 
             const AnimationTrack* posTrack = timeLine.GetFloatTrack(boneName + ".position");
             if (posTrack && !posTrack->IsEmpty()) {

@@ -145,6 +145,71 @@ TEST(SkinningS1Test, BonesRequireV2AndValidParents) {
     EXPECT_FALSE(read.ok);
 }
 
+TEST(SkinningS1Test, AnimationsRoundTripThroughV2) {
+    MeshImportIR ir = MakeSkinnedIr();
+    BoneIR root;
+    root.name = "Hips";
+    BoneIR child;
+    child.name = "Spine";
+    child.parent = 0;
+    ir.bones = {root, child};
+
+    AnimationClipIR clip;
+    clip.name = "Walk";
+    clip.duration = 1.5f;
+    AnimationTrackIR pos;
+    pos.bone = 0;
+    pos.property = "position";
+    pos.keys.push_back(AnimationTrackIR::Key{0.0f, {0.0f, 0.0f, 0.0f}});
+    pos.keys.push_back(AnimationTrackIR::Key{1.5f, {0.0f, 2.0f, 0.0f}});
+    AnimationTrackIR rot;
+    rot.bone = 1;
+    rot.property = "rotation";
+    rot.keys.push_back(AnimationTrackIR::Key{0.5f, {0.0f, 0.0f, 90.0f}});
+    clip.tracks = {pos, rot};
+    ir.animations = {clip};
+
+    const std::string text = SerializeMeshAssetJson(ir);
+    EXPECT_NE(text.find("\"animations\""), std::string::npos);
+    EXPECT_NE(text.find("\"formatVersion\":2"), std::string::npos);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    ASSERT_TRUE(read.ok) << read.error;
+    ASSERT_EQ(read.mesh.animations.size(), 1u);
+    const MeshAssetAnimation& got = read.mesh.animations[0];
+    EXPECT_EQ(got.name, "Walk");
+    EXPECT_FLOAT_EQ(got.duration, 1.5f);
+    ASSERT_EQ(got.tracks.size(), 2u);
+    EXPECT_EQ(got.tracks[0].bone, 0);
+    EXPECT_EQ(got.tracks[0].property, "position");
+    ASSERT_EQ(got.tracks[0].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(got.tracks[0].keys[1].time, 1.5f);
+    EXPECT_FLOAT_EQ(got.tracks[0].keys[1].value[1], 2.0f);
+    EXPECT_EQ(got.tracks[1].bone, 1);
+    EXPECT_EQ(got.tracks[1].property, "rotation");
+    ASSERT_EQ(got.tracks[1].keys.size(), 1u);
+    EXPECT_FLOAT_EQ(got.tracks[1].keys[0].value[2], 90.0f);
+}
+
+TEST(SkinningS1Test, AnimationTrackBoneOutOfRangeIsRejected) {
+    MeshImportIR ir = MakeSkinnedIr();
+    BoneIR root;
+    root.name = "Hips";
+    ir.bones = {root};
+    AnimationClipIR clip;
+    clip.name = "Bad";
+    clip.duration = 1.0f;
+    AnimationTrackIR track;
+    track.bone = 7;
+    track.property = "position";
+    track.keys.push_back(AnimationTrackIR::Key{0.0f, {0.0f, 0.0f, 0.0f}});
+    clip.tracks = {track};
+    ir.animations = {clip};
+
+    const std::string text = SerializeMeshAssetJson(ir);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    EXPECT_FALSE(read.ok) << "bone index 7 with 1 bone must be rejected";
+}
+
 TEST(SkinningS1Test, ShortBoneArraysAreRejected) {
     std::string text = SerializeMeshAssetJson(MakeSkinnedIr());
     const std::string from = "[0,2,0,0]";
