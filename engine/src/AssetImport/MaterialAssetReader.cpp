@@ -59,7 +59,8 @@ bool ReadTextureRef(const Json& j, MaterialTextureRef* out,
                     const char* where) {
     if (!j.is_object()) return false;
     static const std::set<std::string> keys = {"present", "imageIndex",
-                                               "assetPath", "uvTransform"};
+                                               "assetPath", "uvTransform",
+                                               "texCoord"};
     for (const auto& item : j.items()) {
         if (keys.find(item.key()) == keys.end()) return false;
     }
@@ -73,6 +74,10 @@ bool ReadTextureRef(const Json& j, MaterialTextureRef* out,
     if (j.contains("assetPath")) {
         if (!j["assetPath"].is_string()) return false;
         out->assetPath = j["assetPath"].get<std::string>();
+    }
+    if (j.contains("texCoord")) {
+        if (!ReadU32(j["texCoord"], &out->texCoord) || out->texCoord > 1)
+            return false;
     }
     if (j.contains("uvTransform")) {
         const Json& uv = j["uvTransform"];

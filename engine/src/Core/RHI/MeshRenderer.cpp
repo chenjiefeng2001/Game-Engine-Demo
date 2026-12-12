@@ -70,7 +70,7 @@ namespace Engine {
             const_cast<uint32_t*>(indices.data()),
             static_cast<uint32_t>(indices.size()));
         if (!vbo || !ibo) return nullptr;
-        const VertexAttribute attributes[7] = {
+        const VertexAttribute attributes[8] = {
             {0, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, position)},
             {1, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, normal)},
             {2, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, texCoord)},
@@ -78,8 +78,9 @@ namespace Engine {
             {4, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneIndices)},
             {5, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneWeights)},
             {14, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, color)},
+            {15, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, uv1)},
         };
-        vao->AddVertexBuffer(vbo, attributes, 7);
+        vao->AddVertexBuffer(vbo, attributes, 8);
         vao->SetIndexBuffer(ibo);
         m_SkinnedVertexArrays[&skinnedMesh] = vao;
         return vao;
@@ -106,7 +107,7 @@ namespace Engine {
             const_cast<uint32_t*>(indices.data()),
             static_cast<uint32_t>(indices.size()));
         if (!vbo || !ibo) return nullptr;
-        const VertexAttribute attributes[7] = {
+        const VertexAttribute attributes[8] = {
             {0, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, position)},
             {1, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, normal)},
             {2, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, texCoord)},
@@ -114,8 +115,9 @@ namespace Engine {
             {4, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneIndices)},
             {5, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneWeights)},
             {14, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, color)},
+            {15, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, uv1)},
         };
-        vao->AddVertexBuffer(vbo, attributes, 7);
+        vao->AddVertexBuffer(vbo, attributes, 8);
         for (uint32_t t = 0; t < morphs.targetCount; ++t) {
             const Vec3* deltas = morphs.TargetDeltas(t);
             auto deltaVbo = m_Factory.CreateVertexBuffer(
@@ -205,14 +207,15 @@ namespace Engine {
             const_cast<uint32_t*>(indices.data()),
             static_cast<uint32_t>(indices.size()));
         if (!vbo || !ibo) return nullptr;
-        const VertexAttribute attributes[5] = {
+        const VertexAttribute attributes[6] = {
             {0, 3, sizeof(Vertex3D), offsetof(Vertex3D, position)},
             {1, 3, sizeof(Vertex3D), offsetof(Vertex3D, normal)},
             {2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord)},
             {3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent)},
             {14, 4, sizeof(Vertex3D), offsetof(Vertex3D, color)},
+            {15, 2, sizeof(Vertex3D), offsetof(Vertex3D, uv1)},
         };
-        vao->AddVertexBuffer(vbo, attributes, 5);
+        vao->AddVertexBuffer(vbo, attributes, 6);
         for (uint32_t t = 0; t < morphs.targetCount; ++t) {
             const Vec3* deltas = morphs.TargetDeltas(t);
             auto deltaVbo = m_Factory.CreateVertexBuffer(
@@ -367,6 +370,16 @@ namespace Engine {
                     break;
                 }
             }
+            shader.SetInt("u_BaseUvSet",
+                          slot0.material.baseColor.present
+                              ? static_cast<int>(
+                                    slot0.material.baseColor.texCoord)
+                              : 0);
+            shader.SetInt("u_NormalUvSet",
+                          slot0.material.normal.present
+                              ? static_cast<int>(
+                                    slot0.material.normal.texCoord)
+                              : 0);
             if (chosen) {
                 shader.SetVec2("u_UvOffset", chosen->uvOffset);
                 shader.SetVec2("u_UvScale", chosen->uvScale);
@@ -923,6 +936,8 @@ namespace Engine {
                 m_Shader->SetVec2("u_UvScale", kUvOne);
                 m_Shader->SetFloat("u_UvRotation", 0.0f);
                 m_Shader->SetVec2("u_UvCenter", kUvZero);
+                m_Shader->SetInt("u_BaseUvSet", 0);
+                m_Shader->SetInt("u_NormalUvSet", 0);
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1240,6 +1255,8 @@ namespace Engine {
                 m_Shader->SetVec2("u_UvScale", kUvOne);
                 m_Shader->SetFloat("u_UvRotation", 0.0f);
                 m_Shader->SetVec2("u_UvCenter", kUvZero);
+                m_Shader->SetInt("u_BaseUvSet", 0);
+                m_Shader->SetInt("u_NormalUvSet", 0);
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1399,14 +1416,15 @@ namespace Engine {
         // RHI 顶点数组
         auto va = m_Factory.CreateVertexArray_RHI();
 
-        RHI::RHIVertexAttribute attributes[5] = {
+        RHI::RHIVertexAttribute attributes[6] = {
             {0, 3, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, position))},
             {1, 3, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, normal))},
             {2, 2, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, texCoord))},
             {3, 3, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, tangent))},
             {14, 4, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, color))},
+            {15, 2, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, uv1))},
         };
-        va->AddVertexBuffer(vb, attributes, 5);
+        va->AddVertexBuffer(vb, attributes, 6);
         va->SetIndexBuffer(ib);
 
         CachedMeshData_RHI cached;

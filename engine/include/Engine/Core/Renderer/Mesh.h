@@ -20,6 +20,7 @@ namespace Engine {
         Vec2 texCoord;
         Vec3 tangent = {0, 0, 0};   // 切线（用于法线贴图）
         Vec4 color = Vec4(1.0f, 1.0f, 1.0f, 1.0f); // 顶点色（loc14），默认白
+        Vec2 uv1 = {0.0f, 0.0f};                   // 第二 UV 集（loc15）
     };
 
     /**

@@ -464,6 +464,43 @@ TEST(FbxParserTest, BinaryTextureReferenceFillsBaseColorSlot) {
     EXPECT_EQ(r.mesh.primitives[0].materialIndex, 0u);
 }
 
+TEST(FbxParserTest, BinarySecondUvLayerFillsUv1) {
+    NodeSpec uvLayer1{"LayerElementUV", {},
+                      {NodeSpec{"UV",
+                                {FloatArrayProp({0, 0, 1, 0, 1, 1, 0, 1})}, {}},
+                       NodeSpec{"UVIndex", {IntArrayProp({0, 1, 2, 3})}, {}}}};
+    NodeSpec uvLayer2{"LayerElementUV", {},
+                      {NodeSpec{"UV",
+                                {FloatArrayProp({0, 1, 1, 1, 0, 0, 0, 0})}, {}},
+                       NodeSpec{"UVIndex", {IntArrayProp({3, 2, 1, 0})}, {}}}};
+    auto quad = GeometryNode(FloatArrayProp({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}),
+                             {0, 1, 2, -4}, nullptr, &uvLayer1);
+    quad.children.push_back(uvLayer2);
+    auto bytes = BuildFbx(false, 7400,
+                          {NodeSpec{"Objects", {}, {quad}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].code + " " +
+                                    r.diagnostics[0].message);
+    ASSERT_GE(r.mesh.vertices.size(), 4u);
+    bool sawUv1 = false;
+    for (const auto& v : r.mesh.vertices) {
+        EXPECT_TRUE(v.flags & Engine::AssetImport::kVertexFlagUvValid);
+        if (v.flags & Engine::AssetImport::kVertexFlagUv2Valid) {
+            sawUv1 = true;
+            // Second layer values are corners of the unit square; any
+            // emitted vertex must carry one of them (V-flipped).
+            EXPECT_LE(v.uv1[0], 1.0f);
+            EXPECT_LE(v.uv1[1], 1.0f);
+        }
+    }
+    EXPECT_TRUE(sawUv1);
+    // Corner 0 uses uv1 index 3 -> source (0,0) -> flipped (0,1).
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv1[0], 0.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv1[1], 1.0f);
+}
+
 TEST(FbxParserTest, AsciiVideoTextureReferenceFillsNormalSlot) {
     const std::string text =
         "; FBX 7.4.0 project file\n"

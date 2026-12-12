@@ -21,6 +21,8 @@ Json TexRef(const TextureReferenceIR& ref) {
                                                    : 0xFFFFFFFFull}});
     if (!ref.resolvedAssetPath.empty())
         j["assetPath"] = ref.resolvedAssetPath;
+    if (ref.texCoord != 0)
+        j["texCoord"] = static_cast<uint64_t>(ref.texCoord);
     if (ref.hasUvTransform) {
         j["uvTransform"] = Json::object({
             {"offset", Json::array({ref.uvOffset[0], ref.uvOffset[1]})},
@@ -39,7 +41,8 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                    !ir.morphTargets.empty();
     if (!hasSkin)
         for (const ImportVertex& v : ir.vertices)
-            if (v.flags & (kVertexFlagSkinValid | kVertexFlagColorValid)) {
+            if (v.flags & (kVertexFlagSkinValid | kVertexFlagColorValid |
+                           kVertexFlagUv2Valid)) {
                 hasSkin = true;
                 break;
             }
@@ -72,6 +75,11 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                     static_cast<double>(v.color[1]),
                     static_cast<double>(v.color[2]),
                     static_cast<double>(v.color[3])});
+            }
+            if (v.flags & kVertexFlagUv2Valid) {
+                jv["uv1"] = Json::array({
+                    static_cast<double>(v.uv1[0]),
+                    static_cast<double>(v.uv1[1])});
             }
         }
         verts.push_back(jv);

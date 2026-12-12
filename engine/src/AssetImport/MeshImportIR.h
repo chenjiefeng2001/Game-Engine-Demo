@@ -32,6 +32,7 @@ struct ImportVertex
     uint32_t boneIndices[4] = {0, 0, 0, 0};
     float boneWeights[4] = {0, 0, 0, 0};
     float color[4] = {1, 1, 1, 1}; // vertex color (kVertexFlagColorValid)
+    float uv1[2] = {0, 0}; // second UV set (kVertexFlagUv2Valid)
     uint8_t flags = 0;
 };
 
@@ -40,6 +41,7 @@ inline constexpr uint8_t kVertexFlagTangentValid = 1 << 1;
 inline constexpr uint8_t kVertexFlagUvValid = 1 << 2;
 inline constexpr uint8_t kVertexFlagSkinValid = 1 << 3;
 inline constexpr uint8_t kVertexFlagColorValid = 1 << 4;
+inline constexpr uint8_t kVertexFlagUv2Valid = 1 << 5;
 
 struct MeshPrimitiveIR
 {
@@ -53,6 +55,7 @@ struct MeshPrimitiveIR
 enum class AlphaModeIR : uint8_t { Opaque = 0, Mask = 1, Blend = 2 };
 
 struct TextureReferenceIR { uint32_t imageIndex = 0xFFFFFFFFu; bool present = false;
+    uint32_t texCoord = 0; // UV set index (0 or 1 supported)
     // B4: committed texture asset path filled by the model-import commit flow
     // before material serialization; empty in raw parser output.
     std::string resolvedAssetPath;

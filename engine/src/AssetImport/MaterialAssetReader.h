@@ -14,6 +14,7 @@ struct MaterialTextureRef
 {
     bool present = false;
     uint32_t imageIndex = 0xFFFFFFFFu;
+    uint32_t texCoord = 0; // UV set index (0 or 1)
     std::string assetPath; // empty when absent; binding requires it when present
     bool hasUvTransform = false;
     float uvOffset[2] = {0, 0};

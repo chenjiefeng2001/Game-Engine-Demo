@@ -22,6 +22,7 @@ struct MeshAssetVertex
     uint32_t boneIndices[4] = {0, 0, 0, 0}; // v2 skinning (zero when absent)
     float boneWeights[4] = {0, 0, 0, 0};
     float color[4] = {1, 1, 1, 1}; // v2 vertex color (white when absent)
+    float uv1[2] = {0, 0}; // second UV set (zero when absent)
     uint8_t flags = 0; // kVertexFlag* bits (MeshImportIR.h); unknown bits rejected
 };
 
