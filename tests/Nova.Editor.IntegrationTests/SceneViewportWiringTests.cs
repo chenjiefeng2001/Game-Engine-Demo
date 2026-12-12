@@ -2158,6 +2158,47 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Multi_selection_inspector_edits_all_nodes_as_one_transaction()
+    {
+        using var fixture = new Fixture();
+        var document = fixture.Workspace.Document;
+        var nodes = document.AllNodes()
+            .Where(node => !ReferenceEquals(node, document.Root))
+            .Take(2)
+            .ToArray();
+        Assert.AreEqual(2, nodes.Length);
+        var (first, second) = (nodes[0], nodes[1]);
+
+        // Diverge the values so the shared row must report mixed.
+        Assert.IsTrue(fixture.Workspace.TryEditProperty(
+            first.Id, "position.x", 1.0d).Success);
+        Assert.IsTrue(fixture.Workspace.TryEditProperty(
+            second.Id, "position.x", 2.0d).Success);
+        var undoBefore = fixture.Workspace.History.UndoCount;
+
+        fixture.Workspace.Selection.SetSelection(
+            new[] { first.Id, second.Id }, first.Id);
+
+        var row = fixture.ViewModel.Properties
+            .OfType<PropertyRowViewModel>()
+            .First(candidate => candidate.Key == "position.x");
+        Assert.IsTrue(row.IsMixed, "differing values must read as mixed");
+        Assert.IsTrue(row.Label.EndsWith(" *", StringComparison.Ordinal));
+
+        row.NumberValue = 9.0d;
+
+        Assert.AreEqual(9.0d, first.GetProperty("position.x"));
+        Assert.AreEqual(9.0d, second.GetProperty("position.x"));
+        Assert.AreEqual(undoBefore + 1, fixture.Workspace.History.UndoCount,
+            "the batch edit must be one composite undo entry");
+        Assert.IsFalse(row.IsMixed);
+
+        fixture.Workspace.History.Undo();
+        Assert.AreEqual(1.0d, first.GetProperty("position.x"));
+        Assert.AreEqual(2.0d, second.GetProperty("position.x"));
+    }
+
+    [TestMethod]
     public void Animation_scrub_toggle_is_gated_and_adopts_native_state()
     {
         using var legacy = new Fixture();

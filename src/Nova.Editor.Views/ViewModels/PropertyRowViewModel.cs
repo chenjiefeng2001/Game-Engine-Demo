@@ -25,6 +25,8 @@ public sealed class PropertyRowViewModel : ObservableObject
     private readonly PropertyDefinition _definition;
     private readonly SceneDocument _document;
     private readonly Guid _contextId;
+    private readonly IReadOnlyList<SceneNode>? _batchNodes;
+    private bool _isMixed;
 
     private bool _suppress;
     private double? _numberValue;
@@ -38,15 +40,20 @@ public sealed class PropertyRowViewModel : ObservableObject
     private double? _rectWidth;
     private double? _rectHeight;
 
-    public PropertyRowViewModel(EditorWorkspace workspace, SceneNode node, PropertyDefinition definition)
+    public PropertyRowViewModel(EditorWorkspace workspace, SceneNode node, PropertyDefinition definition,
+        IReadOnlyList<SceneNode>? batchNodes = null)
     {
         _workspace = workspace;
         _node = node;
         _definition = definition;
         _document = workspace.Document;
         _contextId = workspace.Document.ContextId;
+        _batchNodes = batchNodes;
         RefreshFromModel();
     }
+
+    /// <summary>True while other batch targets hold a different value.</summary>
+    public bool IsMixed => _isMixed;
 
     /// <summary>
     /// True only while this row still belongs to the document, node instance and
@@ -59,7 +66,9 @@ public sealed class PropertyRowViewModel : ObservableObject
            && ReferenceEquals(_workspace.Document.Find(_node.Id), _node);
 
     public string Key => _definition.Key;
-    public string Label => _definition.Label;
+    public string Label => _isMixed
+        ? _definition.Label + " *"
+        : _definition.Label;
 
     /// <summary>Enum option lists are not repeated under the editor anymore.</summary>
     public string Description => string.Empty;
@@ -399,6 +408,9 @@ public sealed class PropertyRowViewModel : ObservableObject
             _suppress = false;
         }
 
+        _isMixed = ComputeIsMixed(value);
+        Raise(nameof(IsMixed));
+        Raise(nameof(Label));
         Raise(nameof(NumberValue));
         Raise(nameof(IntegerValue));
         Raise(nameof(TextValue));
@@ -413,6 +425,19 @@ public sealed class PropertyRowViewModel : ObservableObject
         Raise(nameof(ColorBrush));
         Raise(nameof(IsAssetMissing));
         Raise(nameof(AssetStatus));
+    }
+
+    private bool ComputeIsMixed(object? primaryValue)
+    {
+        if (_batchNodes is not { Count: > 1 })
+            return false;
+        foreach (var node in _batchNodes)
+        {
+            if (!ReferenceEquals(node, _node) &&
+                !Equals(node.GetProperty(Key), primaryValue))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -496,6 +521,22 @@ public sealed class PropertyRowViewModel : ObservableObject
             Error = NovaStrings.Get("inspector.error.stale-row");
             RefreshValueOnly();
             return false;
+        }
+
+        if (_batchNodes is { Count: > 1 })
+        {
+            // Multi-select commit: one composite undo entry for the batch.
+            var batchResult = _workspace.TryEditProperties(
+                _batchNodes, Key, value, _document);
+            if (!batchResult.Success)
+            {
+                Error = batchResult.Message ?? NovaStrings.Get("inspector.error.stale-row");
+                RefreshValueOnly();
+                return false;
+            }
+            Error = null;
+            RefreshFromModel();
+            return true;
         }
 
         var result = _workspace.TryEditProperty(_node.Id, Key, value, _document, _node);
