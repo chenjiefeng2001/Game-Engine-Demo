@@ -170,6 +170,72 @@ namespace Engine {
         shader.SetInt("u_MorphCount", 0);
     }
 
+    std::shared_ptr<VertexArray> MeshRenderer::GetOrCreateStaticMorphVao(
+        const Mesh& mesh, const MorphSet& morphs) {
+        const auto key = std::make_pair(&mesh, &morphs);
+        const auto cached = m_StaticMorphVertexArrays.find(key);
+        if (cached != m_StaticMorphVertexArrays.end())
+            return cached->second;
+        const auto& vertices = mesh.GetVertices();
+        const auto& indices = mesh.GetIndices();
+        if (vertices.empty() || indices.empty() || !morphs.IsValid() ||
+            morphs.vertexCount != vertices.size())
+            return nullptr;
+        auto vao = m_Factory.CreateVertexArray();
+        if (!vao) return nullptr;
+        auto vbo = m_Factory.CreateVertexBuffer(
+            reinterpret_cast<float*>(
+                const_cast<Vertex3D*>(vertices.data())),
+            static_cast<uint32_t>(vertices.size() * sizeof(Vertex3D)));
+        auto ibo = m_Factory.CreateIndexBuffer(
+            const_cast<uint32_t*>(indices.data()),
+            static_cast<uint32_t>(indices.size()));
+        if (!vbo || !ibo) return nullptr;
+        const VertexAttribute attributes[4] = {
+            {0, 3, sizeof(Vertex3D), offsetof(Vertex3D, position)},
+            {1, 3, sizeof(Vertex3D), offsetof(Vertex3D, normal)},
+            {2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord)},
+            {3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent)},
+        };
+        vao->AddVertexBuffer(vbo, attributes, 4);
+        for (uint32_t t = 0; t < morphs.targetCount; ++t) {
+            const Vec3* deltas = morphs.TargetDeltas(t);
+            auto deltaVbo = m_Factory.CreateVertexBuffer(
+                reinterpret_cast<float*>(const_cast<Vec3*>(deltas)),
+                static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
+            if (!deltaVbo) return nullptr;
+            const VertexAttribute morphAttr = {
+                static_cast<int>(6 + t), 3, sizeof(Vec3), 0};
+            vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
+        }
+        vao->SetIndexBuffer(ibo);
+        m_StaticMorphVertexArrays[key] = vao;
+        return vao;
+    }
+
+    std::shared_ptr<VertexArray> MeshRenderer::BeginStaticMorphDraw(
+        MeshComponent* meshComp, SkinningComponent* skin, Shader& shader) {
+        if (!meshComp || !skin || !skin->GetMorphSet() ||
+            !skin->GetMorphSet()->IsValid() || skin->GetMorphCount() == 0)
+            return nullptr;
+        const auto mesh = meshComp->GetMesh();
+        if (!mesh || skin->GetMorphSet()->vertexCount !=
+                          mesh->GetVertices().size())
+            return nullptr;
+        auto vao = GetOrCreateStaticMorphVao(*mesh, *skin->GetMorphSet());
+        if (!vao) return nullptr;
+        shader.SetInt("u_SkinningEnabled", 0);
+        shader.SetInt("u_MorphCount",
+                      static_cast<int>(skin->GetMorphCount()));
+        for (uint32_t t = 0; t < skin->GetMorphCount(); ++t) {
+            shader.SetFloat(
+                ("u_MorphWeights[" + std::to_string(t) + "]").c_str(),
+                skin->GetMorphWeights()[t]);
+        }
+        vao->Bind();
+        return vao;
+    }
+
     std::shared_ptr<const MeshGpuResource> MeshRenderer::GetOrCreateGpuMesh(
         const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity) {
         if (!mesh || !mesh->IsValid()) return nullptr;
@@ -670,8 +736,15 @@ namespace Engine {
                 drewSkinned = true;
             }
             if (!drewSkinned) {
-                gpu->GetVertexArray()->Bind();
-                m_Context.DrawIndexed(gpu->GetVertexArray());
+                if (auto morphVao = BeginStaticMorphDraw(
+                        mc, obj->GetComponent<SkinningComponent>(),
+                        *m_DepthShader)) {
+                    m_Context.DrawIndexed(morphVao);
+                    EndSkinnedDraw(*m_DepthShader);
+                } else {
+                    gpu->GetVertexArray()->Bind();
+                    m_Context.DrawIndexed(gpu->GetVertexArray());
+                }
             }
         }
 
@@ -729,8 +802,15 @@ namespace Engine {
                 drewSkinned = true;
             }
             if (!drewSkinned) {
-                gpu->GetVertexArray()->Bind();
-                m_Context.DrawIndexed(gpu->GetVertexArray());
+                if (auto morphVao = BeginStaticMorphDraw(
+                        meshComp, obj->GetComponent<SkinningComponent>(),
+                        *m_DepthShader)) {
+                    m_Context.DrawIndexed(morphVao);
+                    EndSkinnedDraw(*m_DepthShader);
+                } else {
+                    gpu->GetVertexArray()->Bind();
+                    m_Context.DrawIndexed(gpu->GetVertexArray());
+                }
             }
         }
 
@@ -797,6 +877,17 @@ namespace Engine {
                 drewSkinned = true;
             }
             if (drewSkinned) {
+                continue;
+            }
+            if (auto morphVao = BeginStaticMorphDraw(
+                    meshComp, obj->GetComponent<SkinningComponent>(),
+                    *m_Shader)) {
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
+                else
+                    ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                m_Context.DrawIndexed(morphVao);
+                EndSkinnedDraw(*m_Shader);
                 continue;
             }
             if (gpu->Spans().empty()) {
@@ -1098,6 +1189,17 @@ namespace Engine {
             if (drewSkinned) {
                 continue;
             }
+            if (auto morphVao = BeginStaticMorphDraw(
+                    meshComp, obj->GetComponent<SkinningComponent>(),
+                    *m_Shader)) {
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
+                else
+                    ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                m_Context.DrawIndexed(morphVao);
+                EndSkinnedDraw(*m_Shader);
+                continue;
+            }
             if (gpu->Spans().empty()) {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);
@@ -1171,6 +1273,15 @@ namespace Engine {
                 drewSkinned = true;
             }
             if (drewSkinned) continue;
+
+            if (auto morphVao = BeginStaticMorphDraw(
+                    meshComp, obj->GetComponent<SkinningComponent>(),
+                    *shader)) {
+                m_Context.DrawIndexed(morphVao);
+                EndSkinnedDraw(*shader);
+                ++draws;
+                continue;
+            }
 
             gpu->GetVertexArray()->Bind();
             if (gpu->Spans().empty()) {
@@ -1459,6 +1570,22 @@ namespace Engine {
                         static_cast<int32_t>(outExtraction.skinning.size());
                     outExtraction.skinning.push_back(
                         std::move(snapshot));
+                } else if (skin->GetMorphSet() &&
+                           skin->GetMorphSet()->IsValid() &&
+                           skin->GetMorphCount() > 0) {
+                    // Morph-only snapshot (no skeleton): static mesh +
+                    // morph weights frozen at extraction time.
+                    RHI::SkinningSnapshot snapshot;
+                    snapshot.staticMesh = mesh;
+                    snapshot.morphSet = skin->GetMorphSet();
+                    snapshot.morphCount = skin->GetMorphCount();
+                    for (uint32_t t = 0; t < snapshot.morphCount; ++t)
+                        snapshot.morphWeights[t] =
+                            skin->GetMorphWeights()[t];
+                    pkt.skinningIndex =
+                        static_cast<int32_t>(outExtraction.skinning.size());
+                    outExtraction.skinning.push_back(
+                        std::move(snapshot));
                 }
             }
 
@@ -1588,6 +1715,33 @@ namespace Engine {
                         }
                         skinnedVao->Bind();
                         m_Context.DrawIndexed(skinnedVao);
+                        EndSkinnedDraw(*m_Shader);
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (!drewSkinned && pkt.skinningIndex >= 0 &&
+                pkt.skinningIndex <
+                    static_cast<int32_t>(extraction.skinning.size())) {
+                const auto& snapshot =
+                    extraction.skinning[static_cast<size_t>(
+                        pkt.skinningIndex)];
+                if (!snapshot.skinnedMesh && snapshot.staticMesh &&
+                    snapshot.morphSet && snapshot.morphSet->IsValid() &&
+                    snapshot.morphCount > 0) {
+                    if (auto morphVao = GetOrCreateStaticMorphVao(
+                            *snapshot.staticMesh, *snapshot.morphSet)) {
+                        m_Shader->SetInt("u_SkinningEnabled", 0);
+                        m_Shader->SetInt("u_MorphCount",
+                                         static_cast<int>(snapshot.morphCount));
+                        for (uint32_t t = 0; t < snapshot.morphCount; ++t) {
+                            m_Shader->SetFloat(
+                                ("u_MorphWeights[" + std::to_string(t) + "]")
+                                    .c_str(),
+                                snapshot.morphWeights[t]);
+                        }
+                        morphVao->Bind();
+                        m_Context.DrawIndexed(morphVao);
                         EndSkinnedDraw(*m_Shader);
                         drewSkinned = true;
                     }

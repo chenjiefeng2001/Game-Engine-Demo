@@ -498,6 +498,78 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
         << "runtime-attached skinning must detach when mesh goes static";
 }
 
+TEST(MeshRuntimeSceneGLTest, MorphOnlyMeshAttachesMorphComponent) {
+    using namespace Engine::AssetImport;
+    MeshImportIR ir;
+    ir.sourceFile = "morph.obj";
+    ImportVertex a;
+    a.position[0] = 0.0f;
+    a.normal[2] = 1.0f;
+    a.flags |= kVertexFlagNormalValid;
+    ImportVertex b;
+    b.position[0] = 1.0f;
+    b.normal[2] = 1.0f;
+    b.flags |= kVertexFlagNormalValid;
+    ImportVertex c;
+    c.position[1] = 1.0f;
+    c.normal[2] = 1.0f;
+    c.flags |= kVertexFlagNormalValid;
+    ir.vertices = {a, b, c};
+    ir.indices = {0, 1, 2};
+    MeshPrimitiveIR prim;
+    prim.firstIndex = 0;
+    prim.indexCount = 3;
+    prim.nodeName = "Root";
+    prim.materialIndex = 0;
+    for (int i = 0; i < 16; ++i)
+        prim.sourceTransform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    ir.primitives.push_back(prim);
+    MaterialIR mat;
+    mat.name = "MatA";
+    ir.materials.push_back(mat);
+    MorphTargetIR morphTarget;
+    morphTarget.positionDeltas = {{0.0f, 1.0f, 0.0f},
+                                  {0.0f, 1.0f, 0.0f},
+                                  {0.0f, 1.0f, 0.0f}};
+    ir.morphTargets = {morphTarget};
+    ir.morphDefaultWeights = {0.25f};
+    AnimationClipIR clip;
+    clip.name = "MorphOnly";
+    clip.duration = 1.0f;
+    MorphTrackIR mtrack;
+    mtrack.target = 0;
+    mtrack.keys.push_back(MorphTrackIR::Key{0.0f, 0.0f});
+    mtrack.keys.push_back(MorphTrackIR::Key{1.0f, 0.75f});
+    clip.morphTracks = {mtrack};
+    ir.animations = {clip};
+
+    Project project;
+    project.BuildFull(kMeshPath, SerializeMeshAssetJson(ir));
+    ASSERT_TRUE(project.Publish());
+    RuntimeFixture fx;
+    ASSERT_TRUE(fx.Setup(project)) << fx.gl.FailStep();
+
+    Scene scene;
+    auto* mc = AddMesh(scene, "MorphOnly", project.meshGuid);
+    const MeshRuntimeScene::SyncStats stats = fx.runtime.Sync(scene);
+    EXPECT_EQ(stats.loaded, 1u);
+    ASSERT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready)
+        << mc->GetRuntimeError();
+
+    auto* owner = mc->GetOwner();
+    ASSERT_NE(owner, nullptr);
+    auto* skin = owner->GetComponent<SkinningComponent>();
+    ASSERT_NE(skin, nullptr) << "morph-only mesh must attach a component";
+    EXPECT_EQ(skin->GetSkeleton(), nullptr);
+    ASSERT_TRUE(skin->GetMorphSet() != nullptr);
+    EXPECT_EQ(skin->GetMorphCount(), 1u);
+    ASSERT_TRUE(skin->GetAnimation() != nullptr);
+    EXPECT_EQ(skin->GetAnimation()->GetName(), "MorphOnly");
+
+    skin->ScrubTo(1.0f);
+    EXPECT_FLOAT_EQ(skin->GetMorphWeights()[0], 0.75f);
+}
+
 TEST(MeshRuntimeSceneGLTest, PerEntityMaterialOverrideResolvesAndClears) {
     Project project;
     project.BuildFull();

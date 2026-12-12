@@ -61,8 +61,7 @@ namespace Engine {
                     ? m_MorphSet->defaultWeights[t]
                     : 0.0f;
         }
-        if (m_Skeleton)
-            EvaluatePose();
+        EvaluatePose();
     }
 
     // ============================================================
@@ -78,7 +77,7 @@ namespace Engine {
     // ============================================================
 
     void SkinningComponent::AdvanceAnimation(float32 dt) {
-        if (!m_Animation || !m_Skeleton)
+        if (!m_Animation)
             return;
 
         // 1. 推进动画时间线（计算轨道值）
@@ -89,30 +88,29 @@ namespace Engine {
     }
 
     void SkinningComponent::ScrubTo(float32 time) {
-        if (!m_Animation || !m_Skeleton)
+        if (!m_Animation)
             return;
         m_Animation->Seek(time);
         EvaluatePose();
     }
 
     void SkinningComponent::EvaluatePose() {
-        if (!m_Skeleton || !m_PoseEvaluator)
-            return;
+        if (m_Skeleton && m_PoseEvaluator) {
+            // 1. 从动画时间线求值骨骼的局部姿势矩阵（localPoseMatrix）
+            //    轨道命名约定：轨道名称 = "BoneName.property"
+            //    如 "Hips.position", "Spine.rotation", "Head.scale"
+            if (m_Animation) {
+                m_PoseEvaluator->EvaluateFromTimeline(*m_Animation);
+            }
 
-        // 1. 从动画时间线求值骨骼的局部姿势矩阵（localPoseMatrix）
-        //    轨道命名约定：轨道名称 = "BoneName.property"
-        //    如 "Hips.position", "Spine.rotation", "Head.scale"
-        if (m_Animation) {
-            m_PoseEvaluator->EvaluateFromTimeline(*m_Animation);
+            // 2. 递归计算世界矩阵和蒙皮矩阵
+            //    - 对每个骨骼：currentPoseMatrix = parentWorld * localPoseMatrix
+            //    - 对每个骨骼：skinningMatrix = currentPoseMatrix * inverseBindMatrix
+            m_Skeleton->UpdateWorldPoses();
+
+            // 3. 同步蒙皮矩阵缓存
+            m_SkinningMatrices = m_Skeleton->GetSkinningMatrices();
         }
-
-        // 2. 递归计算世界矩阵和蒙皮矩阵
-        //    - 对每个骨骼：currentPoseMatrix = parentWorld * localPoseMatrix
-        //    - 对每个骨骼：skinningMatrix = currentPoseMatrix * inverseBindMatrix
-        m_Skeleton->UpdateWorldPoses();
-
-        // 3. 同步蒙皮矩阵缓存
-        m_SkinningMatrices = m_Skeleton->GetSkinningMatrices();
 
         // 4. Morph weights from "$morph{t}" float tracks (or defaults).
         if (m_MorphSet && m_MorphSet->IsValid()) {

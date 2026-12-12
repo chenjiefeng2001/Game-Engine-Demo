@@ -145,6 +145,32 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             std::make_shared<SkinnedMesh>(std::move(skinnedVertices),
                                           read.mesh.indices);
 
+    }
+
+    if (!read.mesh.morphTargets.empty()) {
+        auto morphs = std::make_shared<MorphSet>();
+        morphs->targetCount = static_cast<uint32_t>(std::min<size_t>(
+            read.mesh.morphTargets.size(), MorphSet::kMaxTargets));
+        morphs->vertexCount =
+            static_cast<uint32_t>(read.mesh.vertices.size());
+        morphs->deltas.resize(
+            static_cast<size_t>(morphs->targetCount) * morphs->vertexCount);
+        for (uint32_t t = 0; t < morphs->targetCount; ++t) {
+            const auto& target = read.mesh.morphTargets[t];
+            if (target.deltas.size() != morphs->vertexCount)
+                continue;
+            for (uint32_t vi = 0; vi < morphs->vertexCount; ++vi) {
+                const auto& d = target.deltas[vi];
+                morphs->deltas[static_cast<size_t>(t) * morphs->vertexCount +
+                               vi] = Vec3(d[0], d[1], d[2]);
+            }
+            if (t < read.mesh.morphDefaultWeights.size())
+                morphs->defaultWeights[t] =
+                    read.mesh.morphDefaultWeights[t];
+        }
+        if (morphs->IsValid())
+            result.morphs = std::move(morphs);
+    }
         // S4 clips: track names use the skeleton's deduplicated bone
         // names ("<Bone>.<property>"), values are absolute local TRS
         // (position units, rotation euler degrees, scale) — exactly
@@ -160,15 +186,17 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             for (const auto& track : clip.tracks) {
                 if (track.keys.empty())
                     continue;
+                if (!result.skeleton)
+                    continue;
                 if (track.bone < 0 ||
-                    track.bone >= static_cast<int32_t>(skeleton->GetBoneCount())) {
+                    track.bone >= static_cast<int32_t>(result.skeleton->GetBoneCount())) {
                     return Fail(std::move(result),
                                 MeshRuntimeStatus::InvalidAsset,
                                 "ANIMATION_BONE_INDEX_OUT_OF_RANGE: " +
                                     resolved.assetPath);
                 }
                 const std::string& boneName =
-                    skeleton->GetBone(track.bone).name;
+                    result.skeleton->GetBone(track.bone).name;
                 AnimationTrack& target =
                     timeline->AddFloatTrack(boneName + "." + track.property);
                 target.SetPropertyType(AnimationPropertyType::Vec3);
@@ -198,32 +226,7 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             if (anyTrack)
                 result.animations.push_back(std::move(timeline));
         }
-    }
 
-    if (!read.mesh.morphTargets.empty()) {
-        auto morphs = std::make_shared<MorphSet>();
-        morphs->targetCount = static_cast<uint32_t>(std::min<size_t>(
-            read.mesh.morphTargets.size(), MorphSet::kMaxTargets));
-        morphs->vertexCount =
-            static_cast<uint32_t>(read.mesh.vertices.size());
-        morphs->deltas.resize(
-            static_cast<size_t>(morphs->targetCount) * morphs->vertexCount);
-        for (uint32_t t = 0; t < morphs->targetCount; ++t) {
-            const auto& target = read.mesh.morphTargets[t];
-            if (target.deltas.size() != morphs->vertexCount)
-                continue;
-            for (uint32_t vi = 0; vi < morphs->vertexCount; ++vi) {
-                const auto& d = target.deltas[vi];
-                morphs->deltas[static_cast<size_t>(t) * morphs->vertexCount +
-                               vi] = Vec3(d[0], d[1], d[2]);
-            }
-            if (t < read.mesh.morphDefaultWeights.size())
-                morphs->defaultWeights[t] =
-                    read.mesh.morphDefaultWeights[t];
-        }
-        if (morphs->IsValid())
-            result.morphs = std::move(morphs);
-    }
 
     AssetImport::MaterialAssetIo io;
     io.readBytes = [&resolver](const std::string& path,

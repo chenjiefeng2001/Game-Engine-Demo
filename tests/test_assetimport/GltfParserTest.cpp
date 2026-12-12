@@ -632,7 +632,7 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     EXPECT_FLOAT_EQ(cubic.tracks[0].keys.back().time, 1.0f);
 }
 
-TEST(GltfParserTest, MorphTargetsBakeStaticWeightsIntoVertices) {
+TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
     BuiltDoc built = MakeDefaultTriangle(false);
     auto& bin = built.bin;
     while (bin.size() % 4 != 0) bin.push_back(0); // float alignment
@@ -652,6 +652,34 @@ TEST(GltfParserTest, MorphTargetsBakeStaticWeightsIntoVertices) {
     built.doc["meshes"][0]["weights"] = Json::array({0.5});
     built.doc["meshes"][0]["primitives"][0]["targets"] =
         Json::array({Json::object({{"POSITION", accIndex}})});
+    // Morph-only animation: weights channel on the mesh node (no skin).
+    const uint32_t timesOffset2 = static_cast<uint32_t>(bin.size());
+    AppendFloat(bin, 0.0f);
+    AppendFloat(bin, 1.0f);
+    const uint32_t weightsOffset2 = static_cast<uint32_t>(bin.size());
+    AppendFloat(bin, 0.25f);
+    AppendFloat(bin, 1.0f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bv2 = static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", timesOffset2}, {"byteLength", 8}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", weightsOffset2}, {"byteLength", 8}}));
+    const uint32_t timesAcc2 =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bv2}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bv2 + 1}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}}));
+    built.doc["animations"] = Json::array({Json::object({
+        {"name", "MorphOnly"},
+        {"channels",
+         Json::array({Json::object(
+             {{"sampler", 0},
+              {"target", Json::object({{"node", 0}, {"path", "weights"}})}})})},
+        {"samplers",
+         Json::array({Json::object({{"input", timesAcc2},
+                                    {"output", timesAcc2 + 1}})})}})});
     built.json = built.doc.dump();
 
     ScopedTempDir dir;
@@ -665,9 +693,20 @@ TEST(GltfParserTest, MorphTargetsBakeStaticWeightsIntoVertices) {
         return all;
     }();
     ASSERT_EQ(result.mesh.vertices.size(), 3u);
-    EXPECT_NEAR(result.mesh.vertices[0].position[1], 0.5f, 1e-6f); // -0.5+0.5*2
-    EXPECT_NEAR(result.mesh.vertices[1].position[1], 1.5f, 1e-6f); // -0.5+0.5*4
-    EXPECT_NEAR(result.mesh.vertices[2].position[0], 1.0f, 1e-6f);
+    // Dynamic storage: base positions untouched, deltas kept.
+    ASSERT_EQ(result.mesh.morphTargets.size(), 1u);
+    ASSERT_EQ(result.mesh.morphTargets[0].positionDeltas.size(), 3u);
+    EXPECT_FLOAT_EQ(result.mesh.morphTargets[0].positionDeltas[1][1], 4.0f);
+    EXPECT_NEAR(result.mesh.vertices[0].position[1], -0.5f, 1e-6f);
+    EXPECT_NEAR(result.mesh.vertices[1].position[1], -0.5f, 1e-6f);
+    EXPECT_NEAR(result.mesh.vertices[2].position[0], 0.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(result.mesh.morphDefaultWeights[0], 0.5f);
+    // Morph-only clip built without any skin.
+    ASSERT_EQ(result.mesh.animations.size(), 1u);
+    ASSERT_EQ(result.mesh.animations[0].morphTracks.size(), 1u);
+    ASSERT_EQ(result.mesh.animations[0].morphTracks[0].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(
+        result.mesh.animations[0].morphTracks[0].keys[1].value, 1.0f);
 }
 
 TEST(GltfParserTest, UnpairedSkinAttributesAreDroppedWithWarning) {

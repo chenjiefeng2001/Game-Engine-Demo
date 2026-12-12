@@ -21,6 +21,7 @@
 #include <vector>
 
 namespace Engine {
+class Mesh;
 namespace RHI {
 
 // ════════════════════════════════════════════════════════════
@@ -124,6 +125,8 @@ struct RenderPacket {
 /// extraction time. Indexed by RenderPacket::skinningIndex.
 struct SkinningSnapshot {
     std::shared_ptr<SkinnedMesh> skinnedMesh;
+    // Morph-only snapshots carry the static mesh instead (no skeleton).
+    std::shared_ptr<Engine::Mesh> staticMesh;
     std::vector<Mat4> boneMatrices;
     std::shared_ptr<Engine::MorphSet> morphSet;
     float morphWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};

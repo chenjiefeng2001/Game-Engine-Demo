@@ -106,6 +106,25 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
                 return;
             auto* skin = owner->GetComponent<SkinningComponent>();
             if (!entry.skeleton || !entry.skinnedMesh) {
+                if (entry.morphs && entry.morphs->IsValid()) {
+                    // Morph-only asset: runtime component carries the
+                    // morph set + first clip without any skeleton.
+                    if (!skin) {
+                        skin = owner->AddComponent<SkinningComponent>();
+                        if (skin)
+                            skin->SetRuntimeAttached(true);
+                    }
+                    if (skin) {
+                        if (skin->GetMorphSet() != entry.morphs)
+                            skin->SetMorphSet(entry.morphs);
+                        skin->SetRuntimeAttached(true);
+                        if (!skin->GetAnimation() &&
+                            !entry.animations.empty())
+                            skin->SetAnimation(entry.animations.front());
+                        skin->EvaluatePose();
+                    }
+                    return;
+                }
                 // The committed mesh stopped being skinned: detach a
                 // runtime-attached component so the stale skinned mesh
                 // is not drawn over the new static one. User-authored

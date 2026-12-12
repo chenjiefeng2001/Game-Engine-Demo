@@ -1071,17 +1071,16 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         s.sawSkinAttributes = true;
     }
 
-    // Morph targets: POSITION deltas on skinned primitives are stored
-    // for dynamic (GPU) morphing; everything else bakes statically at
-    // mesh.weights (unskinned primitives, targets beyond the dynamic
-    // cap, and all NORMAL deltas). Deltas are read in local space here;
-    // the world bake below applies to baked positions only — stored
-    // deltas are transformed by the vertex loop's world matrix there.
+    // Morph targets: POSITION deltas are stored for dynamic (GPU)
+    // morphing on both skinned and unskinned primitives (up to the
+    // dynamic cap); targets beyond the cap bake statically at
+    // mesh.weights, as do all NORMAL deltas. Deltas are read in local
+    // space here; the world bake below applies to baked positions
+    // only — stored deltas are transformed by the vertex loop there.
     constexpr size_t kMaxDynamicMorphTargets = 8;
     std::vector<std::vector<float>> storedMorphDeltas;
     if (prim.contains("targets") && prim["targets"].is_array() &&
         !prim["targets"].empty()) {
-        const bool skinnedPrimitive = hasJoints && hasWeights;
         std::vector<double> morphWeights;
         if (mesh.contains("weights") && mesh["weights"].is_array()) {
             for (const auto& w : mesh["weights"])
@@ -1116,8 +1115,7 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             if (GetU32(target, "POSITION", &posDeltaIdx)) {
                 std::vector<float> deltas;
                 if (readDeltas("POSITION", &deltas)) {
-                    if (skinnedPrimitive &&
-                        ti < kMaxDynamicMorphTargets) {
+                    if (ti < kMaxDynamicMorphTargets) {
                         storedMorphDeltas[ti] = std::move(deltas);
                         if (s.out->morphDefaultWeights.empty()) {
                             for (double w : morphWeights)
@@ -1125,11 +1123,10 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                                     static_cast<float>(w));
                         }
                     } else {
-                        if (skinnedPrimitive)
-                            Diag(s, ImportSeverity::Warning,
-                                 kCodeMorphDropped, loc,
-                                 "morph target beyond dynamic cap baked "
-                                 "statically");
+                        Diag(s, ImportSeverity::Warning,
+                             kCodeMorphDropped, loc,
+                             "morph target beyond dynamic cap baked "
+                             "statically");
                         const float w = static_cast<float>(weight);
                         if (w != 0.0f) {
                             for (size_t vi = 0; vi < positions.size(); ++vi)
@@ -1561,24 +1558,24 @@ std::array<float, 3> QuatToEulerXyzDegrees(float x, float y, float z,
 // S4: glTF animations -> IR clips. Only skins[0] joints are bindable;
 // channels targeting non-joint nodes are skipped with a warning.
 void BuildGltfAnimations(ParserState& s) {
-    if (!s.sawSkinAttributes || s.out->bones.empty() ||
-        !s.out->animations.empty())
+    if (!s.out->animations.empty())
         return;
     const Json& doc = *s.doc;
-    if (!doc.contains("animations") || !doc["animations"].is_array() ||
-        !doc.contains("skins") || !doc["skins"].is_array() ||
-        doc["skins"].empty())
+    if (!doc.contains("animations") || !doc["animations"].is_array())
         return;
-    const Json& skin = doc["skins"][0];
-    if (!skin.is_object() || !skin.contains("joints") ||
-        !skin["joints"].is_array())
-        return;
+    // Bone tracks need a built skeleton; weights (morph) tracks do not.
+    const bool haveSkeleton = s.sawSkinAttributes && !s.out->bones.empty();
     std::unordered_map<uint32_t, int32_t> boneOfNode;
-    {
-        int32_t boneIndex = 0;
-        for (const auto& joint : skin["joints"]) {
-            if (!joint.is_number_unsigned()) return;
-            boneOfNode[joint.get<uint32_t>()] = boneIndex++;
+    if (haveSkeleton && doc.contains("skins") && doc["skins"].is_array() &&
+        !doc["skins"].empty()) {
+        const Json& skin = doc["skins"][0];
+        if (skin.is_object() && skin.contains("joints") &&
+            skin["joints"].is_array()) {
+            int32_t boneIndex = 0;
+            for (const auto& joint : skin["joints"]) {
+                if (!joint.is_number_unsigned()) return;
+                boneOfNode[joint.get<uint32_t>()] = boneIndex++;
+            }
         }
     }
 
