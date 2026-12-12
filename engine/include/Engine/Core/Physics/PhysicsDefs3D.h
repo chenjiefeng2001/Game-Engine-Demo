@@ -131,6 +131,15 @@ namespace Engine {
         void*  userData     = nullptr;
     };
 
+    /// Category/mask/group collision rule (mirrors the 2D
+    /// ShouldCollide semantics in PhysicsDefs.h).
+    inline bool ShouldCollide3D(uint16 catA, uint16 maskA, int32 groupA,
+                                uint16 catB, uint16 maskB, int32 groupB) {
+        if (groupA > 0 && groupA == groupB) return true;
+        if (groupA < 0 && groupA == groupB) return false;
+        return (catA & maskB) != 0 && (catB & maskA) != 0;
+    }
+
     // ════════════════════════════════════════════════
     // 碰撞结果
     // ════════════════════════════════════════════════

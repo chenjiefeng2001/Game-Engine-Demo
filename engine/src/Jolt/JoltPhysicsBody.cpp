@@ -244,15 +244,13 @@ void JoltPhysicsBody::SetShape(const ShapeDef3D& shapeDef) {
     }
 }
 
-// ── v5.0: SetCollisionFilter 通过 SetObjectLayer 正确实现在 BroadPhase 层面更新 ──
+// ── v5.0: SetCollisionFilter 更新逐体 category/mask 注册表 ──
+// The world's SimShapeFilter reads the registry during Step, so this
+// must be called outside Step (same constraint as other body mutations).
 void JoltPhysicsBody::SetCollisionFilter(uint16 categoryBits, uint16 maskBits, int32 groupIndex) {
-    (void)categoryBits;
-    (void)maskBits;
-    (void)groupIndex;
-    // Jolt 使用 ObjectLayer 系统而不是 category/mask bits
-    // 运行时修改 Layer 需要调用 BodyInterface::SetObjectLayer
-    // 此处预留：上层应通过 PhysicsLayers.h 的 ObjectLayer 枚举直接设置
-    // 具体用法：GetBodyInterface().SetObjectLayer(m_BodyID, newLayer);
+    if (m_World)
+        m_World->SetBodyCollisionFilter(m_BodyID, categoryBits, maskBits,
+                                        groupIndex);
 }
 
 void JoltPhysicsBody::SetActive(bool active) {

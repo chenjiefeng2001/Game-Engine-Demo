@@ -158,6 +158,56 @@ TEST(PhysicsRuntime3DGate, CapsuleDynamicFalls) {
     EXPECT_GT(body->GetTransform().GetPosition().y, 0.5f);
 }
 
+TEST(PhysicsRuntime3DGate, CategoryMaskMismatchFallsThroughGround) {
+    // Ground and ball live on disjoint category/mask pairs: the ball
+    // must fall through the ground instead of resting on it.
+    Scene scene;
+    auto ground = AddObject(scene, "Ground", 0.0f, 0.0f, 0.0f);
+    auto* groundCollider = AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+    groundCollider->SetCategory(0x0002);
+    groundCollider->SetMask(0x0002);
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    auto* ballCollider = AddSphere3D(*body, 0.5f);
+    ballCollider->SetCategory(0x0001);
+    ballCollider->SetMask(0x0001);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error)) << error;
+    ASSERT_EQ(runtime.GetBodyCount(), 2u);
+
+    StepFrames(runtime, 120);
+    EXPECT_LT(body->GetTransform().GetPosition().y, -2.0f)
+        << "disjoint category/mask pairs must not collide";
+    runtime.Stop();
+}
+
+TEST(PhysicsRuntime3DGate, CategoryMaskMatchRestsOnGround) {
+    // Matching masks collide again (control for the fall-through test).
+    Scene scene;
+    auto ground = AddObject(scene, "Ground", 0.0f, 0.0f, 0.0f);
+    auto* groundCollider = AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+    groundCollider->SetCategory(0x0004);
+    groundCollider->SetMask(0xFFFF);
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    auto* ballCollider = AddSphere3D(*body, 0.5f);
+    ballCollider->SetCategory(0x0001);
+    ballCollider->SetMask(0x0004);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error)) << error;
+    ASSERT_EQ(runtime.GetBodyCount(), 2u);
+
+    StepFrames(runtime, 180);
+    const float endY = body->GetTransform().GetPosition().y;
+    EXPECT_GT(endY, 0.8f) << "matching masks must rest on the ground";
+    EXPECT_LT(endY, 1.3f);
+    runtime.Stop();
+}
+
 TEST(PhysicsRuntime3DGate, StopAndRestartAndInvalidDelta) {
     Scene scene;
     auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
