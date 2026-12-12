@@ -29,6 +29,8 @@ public:
         int64_t revision = 0;
         std::string assetPath;
         std::shared_ptr<Mesh> mesh;
+        std::shared_ptr<class Skeleton> skeleton;
+        std::shared_ptr<class SkinnedMesh> skinnedMesh;
         MeshGpuResourceKey key;
         std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;
         uint32_t spanCount = 0;

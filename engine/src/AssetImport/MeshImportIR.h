@@ -78,12 +78,24 @@ struct TextureImageIR
     uint32_t sourceImageIndex = 0xFFFFFFFFu; // document images[] position
 };
 
+// One skeleton bone in bind space (S2): bindWorld maps bone-local points
+// to the baked vertex space the weights were authored against;
+// inverseBind is its inverse. Parent indexes into MeshImportIR::bones.
+struct BoneIR
+{
+    std::string name;
+    int32_t parent = -1;
+    float bindWorld[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float inverseBind[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+
 struct MeshImportIR
 {
     std::string sourceFile;
     std::vector<ImportVertex> vertices;          // world-space baked, CCW preserved
     std::vector<uint32_t> indices;
     std::vector<MeshPrimitiveIR> primitives;     // source/traversal order preserved
+    std::vector<BoneIR> bones;                   // S2: empty unless skinning data present
     std::vector<MaterialIR> materials;           // source material slot order preserved
     std::vector<TextureImageIR> images;          // only images referenced by materials
     // B4: parallel to images[] by index; non-empty = GLB bufferView-embedded

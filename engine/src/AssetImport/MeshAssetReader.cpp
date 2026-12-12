@@ -72,7 +72,7 @@ bool ReadStringArray(const Json& j, std::vector<std::string>* out) {
 const std::set<std::string>& AllowedRootKeys() {
     static const std::set<std::string> keys = {
         "format", "formatVersion", "sourceFile", "vertices", "indices",
-        "primitives", "materialNames", "imageUris"};
+        "primitives", "materialNames", "imageUris", "bones"};
     return keys;
 }
 
@@ -322,6 +322,55 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
     // without indices are rejected above (end > size would fire).
     if (out.indices.empty() && !out.primitives.empty()) {
         return Fail(kCodeMeshAssetInvalid, "primitives without indices");
+    }
+
+    // ── bones (v2, optional) ─────────────────────────────────────────────
+    if (doc.contains("bones")) {
+        if (version < kSkinnedMeshAssetFormatVersion) {
+            return Fail(kCodeMeshAssetInvalid,
+                        "bones require formatVersion 2");
+        }
+        const Json& bones = doc["bones"];
+        if (!bones.is_array() || bones.size() > kMaxTotalVertices) {
+            return Fail(kCodeMeshAssetInvalid, "bones must be a bounded array");
+        }
+        out.bones.reserve(bones.size());
+        for (size_t i = 0; i < bones.size(); ++i) {
+            const Json& b = bones[i];
+            const std::string where = "bones[" + std::to_string(i) + "]";
+            if (!b.is_object()) {
+                return Fail(kCodeMeshAssetInvalid, where + " must be an object");
+            }
+            static const std::set<std::string> bkeys = {
+                "name", "parent", "bindWorld", "inverseBind"};
+            for (const auto& item : b.items()) {
+                if (bkeys.find(item.key()) == bkeys.end()) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                where + " has unknown field '" + item.key() + "'");
+                }
+            }
+            MeshAssetBone bone;
+            if (!b.contains("name") || !b["name"].is_string()) {
+                return Fail(kCodeMeshAssetInvalid, where + ".name invalid");
+            }
+            bone.name = b["name"].get<std::string>();
+            int64_t parent = 0;
+            if (!b.contains("parent") || !b["parent"].is_number_integer() ||
+                (parent = b["parent"].get<int64_t>()) < -1 ||
+                parent >= static_cast<int64_t>(bones.size()) ||
+                parent == static_cast<int64_t>(i)) {
+                return Fail(kCodeMeshAssetInvalid, where + ".parent invalid");
+            }
+            bone.parent = static_cast<int32_t>(parent);
+            if (!b.contains("bindWorld") ||
+                !ReadFloatArray(b["bindWorld"], bone.bindWorld, 16) ||
+                !b.contains("inverseBind") ||
+                !ReadFloatArray(b["inverseBind"], bone.inverseBind, 16)) {
+                return Fail(kCodeMeshAssetInvalid,
+                            where + ".bindWorld/.inverseBind invalid");
+            }
+            out.bones.push_back(std::move(bone));
+        }
     }
 
     // ── imageUris ────────────────────────────────────────────────────────

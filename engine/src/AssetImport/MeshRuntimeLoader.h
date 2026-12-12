@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Engine/Animation/Skeleton.h"
+#include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Core/Content/MeshAssetResolver.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
@@ -26,6 +28,11 @@ struct MeshRuntimeLoadResult {
     std::string assetPath;
     std::string absolutePath;
     std::shared_ptr<Mesh> mesh;
+    // S2: present only when the committed mesh carries a skeleton. The
+    // static draw path ignores them until the S3 skinned branch ships;
+    // the skeleton overlay (bit 11) already reads the attached pose.
+    std::shared_ptr<Skeleton> skeleton;
+    std::shared_ptr<SkinnedMesh> skinnedMesh;
     MeshGpuResourceKey key;
     std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;
     uint32_t spanCount = 0;

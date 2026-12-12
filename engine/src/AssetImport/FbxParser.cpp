@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1160,6 +1162,7 @@ std::array<float, 16> ComposeModelLocal(const FbxNode& model) {
 // bone indices are local to the geometry's Skin deformer cluster order.
 struct FbxClusterSkin {
     int boneIndex = -1;
+    int64_t boneModelId = 0;
     std::vector<int64_t> indexes;
     std::vector<double> weights;
 };
@@ -1645,6 +1648,7 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         }
     }
     std::unordered_map<int64_t, std::array<float, 16>> localByModel;
+    std::unordered_map<int64_t, std::string> modelNames;
     for (const auto& child : objects->children) {
         if (child.name != "Model") continue;
         int64_t modelId = 0;
@@ -1655,7 +1659,15 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 break;
             }
         }
-        if (haveId) localByModel[modelId] = ComposeModelLocal(child);
+        if (!haveId) continue;
+        localByModel[modelId] = ComposeModelLocal(child);
+        for (const auto& prop : child.props) {
+            std::string text;
+            if (PropStringValue(prop, &text)) {
+                modelNames[modelId] = FbxStripAtNul(text);
+                break;
+            }
+        }
     }
     std::unordered_map<int64_t, std::array<float, 16>> worldByModel;
     std::function<bool(int64_t, std::unordered_set<int64_t>&,
@@ -1787,6 +1799,7 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             if (geomIt == geomBySkin.end()) continue;
             FbxClusterSkin skin;
             skin.boneIndex = nextBoneBySkin[geomIt->second]++;
+            skin.boneModelId = boneModelByCluster[raw.id];
             skin.indexes = raw.indexes;
             skin.weights = raw.weights;
             clustersByGeom[geomIt->second].push_back(std::move(skin));
@@ -1813,6 +1826,85 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 return result;
             }
             modelMatrix = world.data();
+        }
+        // S2: the first skinned geometry defines the file's skeleton in
+        // baked (geometry-world) space: bindWorld = G^-1 * BoneWorld,
+        // inverseBind = inverse(bindWorld). Later skins keep their S1
+        // weights with geometry-local indices (documented limitation).
+        if (result.mesh.bones.empty()) {
+            const auto boneClustersIt = clustersByGeom.find(geomId);
+            if (boneClustersIt != clustersByGeom.end() &&
+                !boneClustersIt->second.empty()) {
+                std::array<float, 16> geomWorld{};
+                MatIdentity(geomWorld.data());
+                if (modelMatrix)
+                    std::memcpy(geomWorld.data(), modelMatrix,
+                                sizeof(float) * 16);
+                const glm::mat4 geomWorldGlm =
+                    glm::make_mat4(geomWorld.data());
+                glm::mat4 geomInverse{};
+                bool geomInverseOk = true;
+                try {
+                    geomInverse = glm::inverse(geomWorldGlm);
+                } catch (...) {
+                    geomInverseOk = false;
+                }
+                if (geomInverseOk) {
+                    std::unordered_map<int64_t, int32_t> boneIndexByModel;
+                    for (const auto& cluster : boneClustersIt->second)
+                        boneIndexByModel[cluster.boneModelId] =
+                            cluster.boneIndex;
+                    for (const auto& cluster : boneClustersIt->second) {
+                        std::array<float, 16> boneWorldArr{};
+                        std::unordered_set<int64_t> visiting;
+                        if (!solveWorld(cluster.boneModelId, visiting,
+                                        &boneWorldArr)) {
+                            FailWith(&result, kCodeFbxStructure, child.name,
+                                     "bone model connection cycle");
+                            return result;
+                        }
+                        const glm::mat4 boneWorldGlm =
+                            glm::make_mat4(boneWorldArr.data());
+                        const glm::mat4 bindWorld =
+                            geomInverse * boneWorldGlm;
+                        const glm::mat4 inverseBind = glm::inverse(bindWorld);
+                        BoneIR bone;
+                        const auto nameIt =
+                            modelNames.find(cluster.boneModelId);
+                        bone.name = nameIt != modelNames.end() &&
+                                            !nameIt->second.empty()
+                                        ? nameIt->second
+                                        : "bone" + std::to_string(
+                                                       cluster.boneIndex);
+                        int32_t parent = -1;
+                        {
+                            std::unordered_set<int64_t> seen;
+                            int64_t cursor = cluster.boneModelId;
+                            while (true) {
+                                const auto parentIt =
+                                    parentByChild.find(cursor);
+                                if (parentIt == parentByChild.end() ||
+                                    !seen.insert(parentIt->second).second)
+                                    break;
+                                const auto found =
+                                    boneIndexByModel.find(parentIt->second);
+                                if (found != boneIndexByModel.end()) {
+                                    parent = found->second;
+                                    break;
+                                }
+                                cursor = parentIt->second;
+                            }
+                        }
+                        bone.parent = parent;
+                        std::memcpy(bone.bindWorld, glm::value_ptr(bindWorld),
+                                    sizeof(float) * 16);
+                        std::memcpy(bone.inverseBind,
+                                    glm::value_ptr(inverseBind),
+                                    sizeof(float) * 16);
+                        result.mesh.bones.push_back(std::move(bone));
+                    }
+                }
+            }
         }
         const auto clustersIt = clustersByGeom.find(geomId);
         const std::vector<FbxClusterSkin>* geomClusters =

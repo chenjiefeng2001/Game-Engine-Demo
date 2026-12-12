@@ -5,6 +5,10 @@
 
 #include "Engine/Core/Content/RevisionStore.h"
 #include "Engine/Core/RHI/MeshRenderer.h"
+#include "MeshImportIR.h"
+
+#include <cstring>
+#include <unordered_set>
 #include "Engine/Core/RHI/TextureGpuResource.h"
 #include "Engine/Core/Renderer/Mesh.h"
 
@@ -73,6 +77,57 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
     if (!upload.ok) {
         return Fail(std::move(result), MeshRuntimeStatus::InvalidAsset,
                     upload.error);
+    }
+
+    // S2 skeleton build: bones arrive in weight-index order; duplicate
+    // names are disambiguated so Skeleton's name map cannot collapse two
+    // bones into one index.
+    if (!read.mesh.bones.empty()) {
+        auto skeleton = std::make_shared<Skeleton>();
+        std::unordered_set<std::string> usedNames;
+        for (const auto& bone : read.mesh.bones) {
+            std::string name = bone.name.empty()
+                                   ? "bone"
+                                   : bone.name;
+            if (!usedNames.insert(name).second)
+                name += "#" + std::to_string(usedNames.size());
+            Mat4 bindWorld;
+            std::memcpy(bindWorld.data, bone.bindWorld, sizeof(float) * 16);
+            skeleton->AddBone(Bone(name, bone.parent, bindWorld));
+        }
+        for (const auto& vertex : read.mesh.vertices) {
+            if (!(vertex.flags & AssetImport::kVertexFlagSkinValid))
+                continue;
+            for (uint32_t boneIndex : vertex.boneIndices) {
+                if (boneIndex >= read.mesh.bones.size()) {
+                    return Fail(std::move(result),
+                                MeshRuntimeStatus::InvalidAsset,
+                                "SKIN_BONE_INDEX_OUT_OF_RANGE: " +
+                                    resolved.assetPath);
+                }
+            }
+        }
+        std::vector<SkinnedVertex> skinnedVertices;
+        skinnedVertices.reserve(read.mesh.vertices.size());
+        for (const auto& vertex : read.mesh.vertices) {
+            SkinnedVertex sv;
+            sv.position = Vec3(vertex.position[0], vertex.position[1],
+                               vertex.position[2]);
+            sv.normal = Vec3(vertex.normal[0], vertex.normal[1],
+                             vertex.normal[2]);
+            sv.texCoord = Vec2(vertex.uv0[0], vertex.uv0[1]);
+            sv.tangent = Vec3(vertex.tangent[0], vertex.tangent[1],
+                              vertex.tangent[2]);
+            for (int c = 0; c < 4; ++c) {
+                sv.boneIndices[c] = vertex.boneIndices[c];
+                sv.boneWeights[c] = vertex.boneWeights[c];
+            }
+            skinnedVertices.push_back(sv);
+        }
+        result.skeleton = skeleton;
+        result.skinnedMesh =
+            std::make_shared<SkinnedMesh>(std::move(skinnedVertices),
+                                          read.mesh.indices);
     }
 
     AssetImport::MaterialAssetIo io;

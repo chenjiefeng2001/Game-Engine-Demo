@@ -3,6 +3,7 @@
 #include "../test_content/StubGraphicsFactory.h"
 
 #include "AssetImport/MaterialRuntimeBinding.h"
+#include "AssetImport/MeshAssetWriter.h"
 #include "AssetImport/MeshRuntimeLoader.h"
 #include "Engine/Core/Content/ContentAsset.h"
 #include "Engine/Core/Content/MeshAssetResolver.h"
@@ -10,6 +11,7 @@
 #include "Engine/Core/Content/SceneSerializerV1.h"
 #include "Engine/Core/RenderResources/TextureManager.h"
 #include "Engine/Core/Content/RevisionStore.h"
+#include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RHI/MeshRenderer.h"
@@ -338,6 +340,81 @@ TEST(MeshRuntimeSceneGLTest, ReadyLoadsCpuGpuAndMaterialBinding) {
     EXPECT_EQ(fx.renderer->GpuMeshCountForTesting(), 1u);
     EXPECT_EQ(fx.renderer->GetMeshMaterialBindingForTesting(entry->key),
               entry->binding);
+}
+
+TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
+    using namespace Engine::AssetImport;
+    MeshImportIR ir;
+    ir.sourceFile = "skin.obj";
+    ImportVertex a;
+    a.position[0] = 0.0f;
+    a.normal[2] = 1.0f;
+    a.boneIndices[0] = 0;
+    a.boneWeights[0] = 1.0f;
+    a.flags |= kVertexFlagNormalValid | kVertexFlagSkinValid;
+    ImportVertex b;
+    b.position[0] = 1.0f;
+    b.normal[2] = 1.0f;
+    b.boneIndices[0] = 1;
+    b.boneWeights[0] = 1.0f;
+    b.flags |= kVertexFlagNormalValid | kVertexFlagSkinValid;
+    ImportVertex c;
+    c.position[1] = 1.0f;
+    c.normal[2] = 1.0f;
+    c.flags |= kVertexFlagNormalValid;
+    ir.vertices = {a, b, c};
+    ir.indices = {0, 1, 2};
+    MeshPrimitiveIR prim;
+    prim.firstIndex = 0;
+    prim.indexCount = 3;
+    prim.nodeName = "Root";
+    prim.materialIndex = 0;
+    for (int i = 0; i < 16; ++i)
+        prim.sourceTransform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    ir.primitives.push_back(prim);
+    MaterialIR mat;
+    mat.name = "MatA";
+    ir.materials.push_back(mat);
+    BoneIR hips;
+    hips.name = "Hips";
+    BoneIR spine;
+    spine.name = "Spine";
+    spine.parent = 0;
+    spine.bindWorld[13] = 1.0f;
+    spine.inverseBind[13] = -1.0f;
+    ir.bones = {hips, spine};
+
+    Project project;
+    project.BuildFull(kMeshPath, SerializeMeshAssetJson(ir));
+    ASSERT_TRUE(project.Publish());
+    RuntimeFixture fx;
+    ASSERT_TRUE(fx.Setup(project)) << fx.gl.FailStep();
+
+    Scene scene;
+    auto* mc = AddMesh(scene, "Skinned", project.meshGuid);
+    const MeshRuntimeScene::SyncStats stats = fx.runtime.Sync(scene);
+    EXPECT_EQ(stats.loaded, 1u);
+    ASSERT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready)
+        << mc->GetRuntimeError();
+
+    auto* owner = mc->GetOwner();
+    ASSERT_NE(owner, nullptr);
+    auto* skin = owner->GetComponent<SkinningComponent>();
+    ASSERT_NE(skin, nullptr) << "skinned mesh must attach SkinningComponent";
+    ASSERT_TRUE(skin->GetSkeleton() != nullptr);
+    EXPECT_EQ(skin->GetSkeleton()->GetBoneCount(), 2u);
+    EXPECT_EQ(skin->GetSkeleton()->GetBone(1).parentIndex, 0);
+    ASSERT_TRUE(skin->GetSkinnedMesh() != nullptr);
+    EXPECT_EQ(skin->GetSkinnedMesh()->GetVertexCount(), 3u);
+    EXPECT_EQ(skin->GetSkinnedMesh()->GetVertices()[0].boneIndices[0], 0u);
+    EXPECT_FLOAT_EQ(skin->GetSkinnedMesh()->GetVertices()[1].boneWeights[0],
+                    1.0f);
+
+    const MeshRuntimeScene::Entry* entry =
+        fx.runtime.FindForTesting(project.meshGuid);
+    ASSERT_NE(entry, nullptr);
+    ASSERT_TRUE(entry->skeleton != nullptr);
+    EXPECT_EQ(entry->skeleton->GetBoneCount(), 2u);
 }
 
 TEST(MeshRuntimeSceneGLTest, PerEntityMaterialOverrideResolvesAndClears) {

@@ -664,6 +664,16 @@ TEST(FbxParserTest, BinarySkinClustersPopulateBoneWeights) {
     EXPECT_FLOAT_EQ(v1.boneWeights[0], 1.0f);
     const auto& v2 = r.mesh.vertices[2];
     EXPECT_EQ(v2.flags & Engine::AssetImport::kVertexFlagSkinValid, 0u);
+
+    // S2 skeleton: both LimbNode models in cluster document order,
+    // identity binds (no model transforms in this fixture).
+    ASSERT_EQ(r.mesh.bones.size(), 2u);
+    EXPECT_EQ(r.mesh.bones[0].name, "BoneA");
+    EXPECT_EQ(r.mesh.bones[1].name, "BoneB");
+    EXPECT_EQ(r.mesh.bones[0].parent, -1);
+    EXPECT_EQ(r.mesh.bones[1].parent, -1);
+    EXPECT_FLOAT_EQ(r.mesh.bones[0].bindWorld[0], 1.0f);
+    EXPECT_FLOAT_EQ(r.mesh.bones[0].inverseBind[0], 1.0f);
 }
 
 TEST(FbxParserTest, TruncatedBinaryFailsClosed) {

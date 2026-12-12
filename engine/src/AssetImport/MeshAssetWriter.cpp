@@ -28,9 +28,10 @@ Json TexRef(const TextureReferenceIR& ref) {
 
 std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
     Json doc;
-    bool hasSkin = false;
-    for (const ImportVertex& v : ir.vertices)
-        if (v.flags & kVertexFlagSkinValid) { hasSkin = true; break; }
+    bool hasSkin = !ir.bones.empty();
+    if (!hasSkin)
+        for (const ImportVertex& v : ir.vertices)
+            if (v.flags & kVertexFlagSkinValid) { hasSkin = true; break; }
     doc["format"] = "mesh";
     doc["formatVersion"] =
         hasSkin ? kSkinnedMeshAssetFormatVersion : kMeshAssetFormatVersion;
@@ -77,6 +78,18 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
         prims.push_back(jp);
     }
     doc["primitives"] = prims;
+    if (!ir.bones.empty()) {
+        Json bones = Json::array();
+        for (const BoneIR& bone : ir.bones) {
+            Json jb = Json::object();
+            jb["name"] = bone.name;
+            jb["parent"] = static_cast<int64_t>(bone.parent);
+            jb["bindWorld"] = Mat16(bone.bindWorld);
+            jb["inverseBind"] = Mat16(bone.inverseBind);
+            bones.push_back(jb);
+        }
+        doc["bones"] = bones;
+    }
     Json mats = Json::array();
     for (const MaterialIR& m : ir.materials) {
         mats.push_back(m.name);

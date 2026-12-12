@@ -3,6 +3,7 @@
 #include "AssetImport/MaterialRuntimeBinding.h"
 #include "AssetImport/MeshRuntimeLoader.h"
 
+#include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/RHI/MeshRenderer.h"
 #include "Engine/Core/RHI/TextureGpuResource.h"
@@ -92,6 +93,26 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
     SyncStats stats;
     if (!HasDependencies()) return stats;
 
+    // S2: attach (or refresh) the skinning binding on the component's
+    // owner whenever the committed mesh carries a skeleton. The draw
+    // path stays static until S3; the bind pose already drives the
+    // skeleton overlay (bit 11).
+    const auto attachSkinning =
+        [](MeshComponent* mc, const Entry& entry) {
+            if (!entry.skeleton || !entry.skinnedMesh || !mc)
+                return;
+            GameObject* owner = mc->GetOwner();
+            if (!owner)
+                return;
+            auto* skin = owner->GetComponent<SkinningComponent>();
+            if (!skin)
+                skin = owner->AddComponent<SkinningComponent>();
+            if (skin && skin->GetSkeleton() != entry.skeleton) {
+                skin->SetSkeleton(entry.skeleton);
+                skin->SetSkinnedMesh(entry.skinnedMesh);
+            }
+        };
+
     std::unordered_map<std::string, std::vector<MeshComponent*>> components;
     std::vector<MeshComponent*> unbound;
     std::vector<MeshComponent*> all;
@@ -119,6 +140,7 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
                                     existing->second.spanCount,
                                     existing->second.materialSlotCount,
                                     existing->second.warnings);
+                attachSkinning(mc, existing->second);
             }
             m_Failures.erase(key);
             ++stats.reused;
@@ -158,6 +180,8 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
         entry.revision = loaded.revision;
         entry.assetPath = loaded.assetPath;
         entry.mesh = loaded.mesh;
+        entry.skeleton = loaded.skeleton;
+        entry.skinnedMesh = loaded.skinnedMesh;
         entry.key = loaded.key;
         entry.binding = loaded.binding;
         entry.spanCount = loaded.spanCount;
@@ -170,6 +194,7 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
             mc->SetRuntimeReady(guid, entry.revision, entry.assetPath,
                                 entry.mesh, entry.spanCount,
                                 entry.materialSlotCount, entry.warnings);
+            attachSkinning(mc, entry);
         }
         ++stats.loaded;
     }
