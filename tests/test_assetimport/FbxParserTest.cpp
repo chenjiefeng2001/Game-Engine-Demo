@@ -716,17 +716,26 @@ TEST(FbxParserTest, BinaryAnimationStackPopulatesClips) {
         {}};
     constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
     auto curve = [](int64_t id, std::vector<int64_t> times,
-                    std::vector<double> values) {
-        return NodeSpec{
+                    std::vector<double> values,
+                    std::vector<double> tangentIn = {},
+                    std::vector<double> tangentOut = {}) {
+        NodeSpec node{
             "AnimationCurve",
             {Int64Prop(id), StringProp("AnimCurve")},
             {NodeSpec{"KeyTimeValues", {Int64ArrayProp(times)}, {}},
              NodeSpec{"KeyValueFloat", {DoubleArrayProp(values)}, {}}}};
+        if (!tangentIn.empty())
+            node.children.push_back(
+                NodeSpec{"KeyTangentIn", {DoubleArrayProp(tangentIn)}, {}});
+        if (!tangentOut.empty())
+            node.children.push_back(
+                NodeSpec{"KeyTangentOut", {DoubleArrayProp(tangentOut)}, {}});
+        return node;
     };
     NodeSpec transNode{
         "AnimationCurveNode",
         {Int64Prop(930), StringProp("AnimCurveNode")},
-        {curve(931, {0, kSec}, {0.0, 2.0}),
+        {curve(931, {0, kSec}, {0.0, 2.0}, {0.0, 0.0}, {8.0, 0.0}),
          curve(932, {0, kSec / 2, kSec}, {0.0, 1.5, 3.0})}};
     NodeSpec rotNode{
         "AnimationCurveNode",
@@ -776,14 +785,18 @@ TEST(FbxParserTest, BinaryAnimationStackPopulatesClips) {
     // Channels map-ordered by (bone, property): position before rotation.
     EXPECT_EQ(clip.tracks[0].bone, 0);
     EXPECT_EQ(clip.tracks[0].property, "position");
-    ASSERT_EQ(clip.tracks[0].keys.size(), 3u); // union of axis key times
+    // X axis has tangents: segment subdivided 8x and Hermite-sampled.
+    // Union with Y keys gives 9 keys at 0,.125,...,.5,...,1.
+    ASSERT_EQ(clip.tracks[0].keys.size(), 9u);
     EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].time, 0.0f);
-    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].time, 0.5f);
-    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[0], 1.0f); // X resampled
-    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[1], 1.5f);
-    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[2], 5.0f); // Z = bind local
-    EXPECT_FLOAT_EQ(clip.tracks[0].keys[2].value[0], 2.0f);
-    EXPECT_FLOAT_EQ(clip.tracks[0].keys[2].value[1], 3.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].time, 0.125f);
+    EXPECT_NEAR(clip.tracks[0].keys[1].value[0], 0.8515625f, 1e-4f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[4].time, 0.5f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[4].value[0], 2.0f); // Hermite mid (linear would be 1.0)
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[4].value[1], 1.5f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[4].value[2], 5.0f); // Z = bind local
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[8].value[0], 2.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[8].value[1], 3.0f);
     EXPECT_EQ(clip.tracks[1].bone, 0);
     EXPECT_EQ(clip.tracks[1].property, "rotation");
     ASSERT_EQ(clip.tracks[1].keys.size(), 2u);
