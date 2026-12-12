@@ -1,0 +1,182 @@
+/**
+ * @file PhysicsRuntime3DTest.cpp
+ * @brief GameObject 3D 物理运行时门禁（真实 Jolt World）
+ *
+ * 覆盖：动态球下落静止、Collider-only 静态、RigidBody-only 无 body、
+ * 2D 形状失败关闭、Kinematic 同步、MotionType 变异重建、Stop/重启、
+ * 固定步进与非法 dt。
+ */
+
+#include <gtest/gtest.h>
+
+#include "Engine/Core/GameObject/ColliderComponent.h"
+#include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/RigidBodyComponent.h"
+#include "Engine/Core/Physics/PhysicsRuntime3D.h"
+#include "Engine/Core/Scene/Scene.h"
+
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <string>
+
+using namespace Engine;
+
+namespace {
+
+std::shared_ptr<GameObject> AddObject(Scene& scene, const char* name,
+                                      float x, float y, float z) {
+    auto go = std::make_shared<GameObject>(name);
+    go->GetTransform().SetPosition(x, y, z);
+    scene.AddObject(go);
+    return go;
+}
+
+ColliderComponent* AddBox3D(GameObject& go, float hx, float hy, float hz) {
+    auto* collider = static_cast<ColliderComponent*>(
+        go.AddComponentByName("Collider"));
+    collider->SetShape(ColliderShape::Box3D);
+    collider->SetHalfExtents(hx, hy);
+    collider->SetHalfExtentsZ(hz);
+    return collider;
+}
+
+ColliderComponent* AddSphere3D(GameObject& go, float radius) {
+    auto* collider = static_cast<ColliderComponent*>(
+        go.AddComponentByName("Collider"));
+    collider->SetShape(ColliderShape::Sphere3D);
+    collider->SetRadius(radius);
+    return collider;
+}
+
+RigidBodyComponent* AddRigidBody(GameObject& go, RigidBodyMotionType type) {
+    auto* rb = static_cast<RigidBodyComponent*>(
+        go.AddComponentByName("RigidBody"));
+    rb->SetMotionType(type);
+    return rb;
+}
+
+void StepFrames(PhysicsRuntime3D& runtime, int frames, float dt = 1.0f / 60.0f) {
+    for (int i = 0; i < frames; ++i) {
+        std::string error;
+        ASSERT_TRUE(runtime.Step(dt, &error)) << error;
+    }
+}
+
+} // namespace
+
+TEST(PhysicsRuntime3DGate, DynamicSphereFallsAndRestsOnStaticBox) {
+    Scene scene;
+    auto ground = AddObject(scene, "Ground", 0.0f, 0.0f, 0.0f);
+    AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error)) << error;
+    EXPECT_EQ(runtime.GetBodyCount(), 2u);
+
+    const float startY = body->GetTransform().GetPosition().y;
+    StepFrames(runtime, 180);
+    const float endY = body->GetTransform().GetPosition().y;
+    EXPECT_LT(endY, startY);
+    EXPECT_GT(endY, 0.8f) << "dynamic sphere must rest on the ground";
+    EXPECT_LT(endY, 1.3f) << "rest height ~ ground top (0.5) + radius (0.5)";
+    EXPECT_NEAR(ground->GetTransform().GetPosition().y, 0.0f, 1e-5f);
+
+    runtime.Stop();
+    EXPECT_FALSE(runtime.IsRunning());
+    EXPECT_EQ(runtime.GetBodyCount(), 0u);
+}
+
+TEST(PhysicsRuntime3DGate, ColliderOnlyRemainsStaticAnd2DShapesFailClosed) {
+    Scene scene;
+    auto ground = AddObject(scene, "Ground", 1.0f, 2.0f, 3.0f);
+    AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+    auto circle2d = AddObject(scene, "Circle2D", 0.0f, 0.0f, 0.0f);
+    auto* c2 = static_cast<ColliderComponent*>(
+        circle2d->AddComponentByName("Collider"));
+    c2->SetShape(ColliderShape::Circle);
+    c2->SetRadius(0.5f);
+    AddRigidBody(*circle2d, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    EXPECT_EQ(runtime.GetBodyCount(), 1u) << "2D shape must not create a body";
+    StepFrames(runtime, 60);
+    EXPECT_NEAR(ground->GetTransform().GetPosition().y, 2.0f, 1e-5f);
+    EXPECT_NEAR(circle2d->GetTransform().GetPosition().y, 0.0f, 1e-5f);
+}
+
+TEST(PhysicsRuntime3DGate, KinematicBodyFollowsTransform) {
+    Scene scene;
+    auto body = AddObject(scene, "Kinematic", 0.0f, 1.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Kinematic);
+
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    body->GetTransform().SetPosition(2.0f, 1.0f, 0.0f);
+    StepFrames(runtime, 1);
+    EXPECT_NEAR(body->GetTransform().GetPosition().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(body->GetTransform().GetPosition().y, 1.0f, 1e-4f);
+}
+
+TEST(PhysicsRuntime3DGate, MotionTypeMutationRebuildsBody) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    auto* rb = AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    ASSERT_TRUE(rb->SetMotionType(RigidBodyMotionType::Static));
+    StepFrames(runtime, 60);
+    EXPECT_NEAR(body->GetTransform().GetPosition().y, 3.0f, 1e-4f)
+        << "Static mutation must rebuild the body and stop falling";
+}
+
+TEST(PhysicsRuntime3DGate, CapsuleDynamicFalls) {
+    Scene scene;
+    auto ground = AddObject(scene, "Ground", 0.0f, 0.0f, 0.0f);
+    AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    auto* collider = static_cast<ColliderComponent*>(
+        body->AddComponentByName("Collider"));
+    collider->SetShape(ColliderShape::Capsule3D);
+    collider->SetRadius(0.4f);
+    collider->SetCapsuleHeight(1.4f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    EXPECT_EQ(runtime.GetBodyCount(), 2u);
+    StepFrames(runtime, 180);
+    EXPECT_LT(body->GetTransform().GetPosition().y, 3.0f);
+    EXPECT_GT(body->GetTransform().GetPosition().y, 0.5f);
+}
+
+TEST(PhysicsRuntime3DGate, StopAndRestartAndInvalidDelta) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+    StepFrames(runtime, 30);
+    runtime.Stop();
+    EXPECT_EQ(runtime.GetBodyCount(), 0u);
+
+    ASSERT_TRUE(runtime.Start(scene));
+    EXPECT_EQ(runtime.GetBodyCount(), 1u);
+    std::string error;
+    EXPECT_FALSE(runtime.Step(-1.0f, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(runtime.Step(std::numeric_limits<float>::quiet_NaN(), &error));
+    EXPECT_TRUE(runtime.Step(1.0f / 60.0f, &error)) << error;
+    runtime.Stop();
+    EXPECT_EQ(runtime.GetBodyCount(), 0u);
+}

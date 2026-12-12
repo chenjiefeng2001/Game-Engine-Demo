@@ -167,6 +167,8 @@ bool JoltPhysicsWorld::Init(const PhysicsWorldConfig3D& config) {
 
     // ── JobSystem 适配器 ──
     m_JobSystemAdapter = new JoltJobSystemAdapter();
+    m_ThreadPool = std::make_unique<JPH::JobSystemThreadPool>();
+    m_ThreadPool->Init(2048, 8, -1);
 
     // ── Layer 映射 ──
     uint32 numLayers = static_cast<uint32>(ObjectLayer::COUNT);
@@ -225,6 +227,14 @@ bool JoltPhysicsWorld::Init(const PhysicsWorldConfig3D& config) {
 }
 
 void JoltPhysicsWorld::Shutdown() {
+    // Destroy the Jolt PhysicsSystem (and its bodies/shapes) FIRST,
+    // while types/factory are still registered and before releasing
+    // the filter/listener objects it references. Placement-new leaves
+    // a valid empty system for the member destructor / re-Init.
+    // (Idempotent: destroying an empty system is a no-op.)
+    m_PhysicsSystem.~PhysicsSystem();
+    new (&m_PhysicsSystem) JPH::PhysicsSystem();
+    m_ThreadPool.reset();
     delete m_ContactListener;
     m_ContactListener = nullptr;
     delete m_ObjectLayerFilter;
@@ -242,7 +252,7 @@ void JoltPhysicsWorld::Step(float32 dt, int32 collisionSteps) {
         static_cast<float>(dt),
         collisionSteps,
         m_TempAllocator,
-        m_JobSystemAdapter
+        m_ThreadPool.get()
     );
 }
 

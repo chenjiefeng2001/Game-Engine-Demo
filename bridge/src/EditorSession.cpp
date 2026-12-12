@@ -37,6 +37,7 @@
 #include <Engine/Core/GameObject/SpriteComponent.h>
 #include <Engine/Core/RHI/RenderQueue.h>
 #include <Engine/Core/Physics/PhysicsRuntime2D.h>
+#include <Engine/Core/Physics/PhysicsRuntime3D.h>
 #include <Engine/Core/Scene/Scene.h>
 #include <Engine/Core/Log.h>
 #include <Engine/Scripting/GameplayAPI.h>
@@ -5151,6 +5152,10 @@ bool EditorSession::Play(int32_t assetIndex) {
             m_Physics->Stop();
             m_Physics.reset();
         }
+        if (m_Physics3D) {
+            m_Physics3D->Stop();
+            m_Physics3D.reset();
+        }
         m_Runtime.reset();
         m_RuntimeScriptPath.clear();
         m_Playing.store(false);
@@ -5181,6 +5186,15 @@ bool EditorSession::Play(int32_t assetIndex) {
             return Fail("play: physics init failed: " + physicsError);
         }
 
+        // 3D physics on the same runtime scene (3D shapes only).
+        auto physics3d = std::make_unique<Engine::PhysicsRuntime3D>();
+        if (!physics3d->Start(*rt, &physicsError)) {
+            m_RuntimeError = physicsError;
+            m_RuntimeScriptPath.clear();
+            PublishRuntimeState();
+            return Fail("play: physics3D init failed: " + physicsError);
+        }
+
         // ── 绑定 GameplayAPI 到运行场景并登记句柄 ──
         Engine::Scripting::GameplayAPI::Reset();
         Engine::Scripting::GameplayAPI::SetScene(rt.get());
@@ -5206,6 +5220,7 @@ bool EditorSession::Play(int32_t assetIndex) {
 
         m_Runtime = std::move(rt);
         m_Physics = std::move(physics);
+        m_Physics3D = std::move(physics3d);
         m_Playing.store(true);
         PublishRuntimeState();
         // The embedded Application is headless: this only updates the legacy
@@ -5262,6 +5277,10 @@ void EditorSession::Stop() {
         m_Physics->Stop();
         m_Physics.reset();
     }
+    if (m_Physics3D) {
+        m_Physics3D->Stop();
+        m_Physics3D.reset();
+    }
     m_Runtime.reset();
     m_RuntimeScriptPath.clear();
     m_Playing.store(false);
@@ -5283,6 +5302,14 @@ bool EditorSession::RuntimeTick(float dt) {
         std::string physicsError;
         if (!m_Physics->Step(dt, &physicsError)) {
             m_RuntimeError = "physics: " + physicsError;
+            Stop();
+            return false;
+        }
+    }
+    if (m_Physics3D) {
+        std::string physicsError;
+        if (!m_Physics3D->Step(dt, &physicsError)) {
+            m_RuntimeError = "physics3D: " + physicsError;
             Stop();
             return false;
         }

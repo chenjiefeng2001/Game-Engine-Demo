@@ -1,0 +1,186 @@
+#include "Engine/Core/Physics/PhysicsRuntime3D.h"
+
+#include "Engine/Core/GameObject/ColliderComponent.h"
+#include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/Physics/IPhysicsBody3D.h"
+#include "Engine/Core/Physics/PhysicsColliderAdapter3D.h"
+#include "Engine/Core/Scene/Scene.h"
+#include "Engine/Jolt/JoltPhysicsWorld.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
+#include <utility>
+
+namespace Engine {
+
+namespace {
+
+    void CollectObjects(const GameObject& go,
+                        std::vector<std::shared_ptr<GameObject>>& out) {
+        for (const auto& child : go.GetChildren()) {
+            if (!child) continue;
+            out.push_back(child);
+            CollectObjects(*child, out);
+        }
+    }
+
+    std::vector<std::shared_ptr<GameObject>> SnapshotScene(Scene& scene) {
+        std::vector<std::shared_ptr<GameObject>> objects;
+        for (const auto& object : scene.GetObjects()) {
+            if (!object) continue;
+            objects.push_back(object);
+            CollectObjects(*object, objects);
+        }
+        return objects;
+    }
+
+} // namespace
+
+PhysicsRuntime3D::PhysicsRuntime3D() = default;
+
+PhysicsRuntime3D::~PhysicsRuntime3D() {
+    Stop();
+}
+
+bool PhysicsRuntime3D::Start(Scene& scene, std::string* error) {
+    Stop();
+    m_LastError.clear();
+
+
+    PhysicsWorldConfig3D config;
+    const Vec2 gravity2d = scene.GetGravity();
+    config.gravity = {gravity2d.x, gravity2d.y, 0.0f};
+
+    auto world = std::make_shared<JoltPhysicsWorld>();
+    if (!world || !world->Init(config)) {
+        m_LastError = "cannot create 3D physics world";
+        if (error) *error = m_LastError;
+        return false;
+    }
+
+    auto adapter = std::make_unique<PhysicsColliderAdapter3D>();
+    adapter->SetWorld(world);
+    m_World = std::move(world);
+    m_Adapter = std::move(adapter);
+    m_Scene = &scene;
+    m_Accumulator = 0.0f;
+    m_Running = true;
+
+    RefreshObservations();
+    return true;
+}
+
+void PhysicsRuntime3D::Stop() {
+    if (m_Adapter) {
+        for (auto& weak : m_Observed) {
+            if (auto object = weak.lock())
+                m_Adapter->UnobserveGameObject(*object);
+        }
+        m_Adapter->ReleaseWorld();
+        m_Adapter.reset();
+    }
+    if (m_World)
+        m_World.reset(); // destructor runs Shutdown in safe order
+
+    m_Observed.clear();
+    m_Accumulator = 0.0f;
+    m_Scene = nullptr;
+    m_Running = false;
+}
+
+bool PhysicsRuntime3D::Step(float32 realDt, std::string* error) {
+    if (!m_Running || !m_World || !m_Adapter) {
+        m_LastError = "physics3D runtime is not running";
+        if (error) *error = m_LastError;
+        return false;
+    }
+    if (!std::isfinite(realDt) || realDt < 0.0f) {
+        m_LastError = "invalid physics frame delta";
+        if (error) *error = m_LastError;
+        return false;
+    }
+
+    RefreshObservations();
+
+    m_Accumulator += (std::min)(realDt, kMaxFrameDt);
+    int32 steps = static_cast<int32>(m_Accumulator / kFixedDt);
+    steps = (std::min)(steps, kMaxSubSteps);
+    if (steps <= 0) return true;
+
+    SyncKinematicBodies();
+    for (int32 i = 0; i < steps; ++i)
+        m_World->Step(kFixedDt, 1);
+    m_Accumulator -= static_cast<float32>(steps) * kFixedDt;
+    if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;
+
+    SyncPhysicsToTransforms();
+    return true;
+}
+
+size_t PhysicsRuntime3D::GetBodyCount() const {
+    return m_Adapter ? m_Adapter->GetBodyCount() : 0u;
+}
+
+void PhysicsRuntime3D::RefreshObservations() {
+    if (!m_Scene || !m_Adapter) return;
+
+    const auto objects = SnapshotScene(*m_Scene);
+    std::unordered_set<GameObject*> live;
+    live.reserve(objects.size());
+    for (const auto& object : objects) live.insert(object.get());
+
+    m_Observed.erase(
+        std::remove_if(m_Observed.begin(), m_Observed.end(),
+                       [&live](const std::weak_ptr<GameObject>& weak) {
+                           auto object = weak.lock();
+                           return !object ||
+                                  live.find(object.get()) == live.end();
+                       }),
+        m_Observed.end());
+
+    std::unordered_set<GameObject*> observed;
+    observed.reserve(m_Observed.size());
+    for (const auto& weak : m_Observed) {
+        if (auto object = weak.lock()) observed.insert(object.get());
+    }
+
+    for (const auto& object : objects) {
+        GameObject* raw = object.get();
+        if (observed.find(raw) != observed.end()) continue;
+        m_Adapter->ObserveGameObject(*object);
+        m_Observed.push_back(object);
+    }
+}
+
+void PhysicsRuntime3D::SyncKinematicBodies() {
+    for (const auto& weak : m_Observed) {
+        auto object = weak.lock();
+        if (!object) continue;
+        auto* collider = dynamic_cast<ColliderComponent*>(
+            object->GetComponentByName("Collider"));
+        if (!collider) continue;
+        IPhysicsBody3D* body = m_Adapter->GetBody(*collider);
+        if (!body || body->GetType() != BodyType3D::Kinematic) continue;
+        body->SetPosition(object->GetTransform().GetPosition());
+        body->SetRotation(object->GetTransform().GetRotationEuler());
+    }
+}
+
+void PhysicsRuntime3D::SyncPhysicsToTransforms() {
+    for (const auto& weak : m_Observed) {
+        auto object = weak.lock();
+        if (!object) continue;
+        auto* collider = dynamic_cast<ColliderComponent*>(
+            object->GetComponentByName("Collider"));
+        if (!collider) continue;
+        IPhysicsBody3D* body = m_Adapter->GetBody(*collider);
+        if (!body || body->GetType() == BodyType3D::Static) continue;
+        const Vec3 position = body->GetPosition();
+        object->GetTransform().SetPosition(position.x, position.y,
+                                           position.z);
+        object->GetTransform().SetRotationQuat(body->GetRotationQuat());
+    }
+}
+
+} // namespace Engine

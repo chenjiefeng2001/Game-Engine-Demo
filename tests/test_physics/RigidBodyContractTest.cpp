@@ -223,9 +223,9 @@ TEST(T1A_RigidBodyContract, FieldOwnershipNoDuplicateStorage) {
             << "RigidBody must not duplicate property: " << name;
     }
 
-    // Collider 契约保持不变（8 个属性）
-    EXPECT_EQ(collider->GetPropertyCount(), 8u);
-    EXPECT_EQ(PropertyNames(*collider).size(), 8u);
+    // Collider 契约（10 个属性：3D 形状加入 halfZ/capsuleHeight）
+    EXPECT_EQ(collider->GetPropertyCount(), 10u);
+    EXPECT_EQ(PropertyNames(*collider).size(), 10u);
 }
 
 TEST(T1A_RigidBodyContract, MissingSemanticsProduceNoImplicitBody) {

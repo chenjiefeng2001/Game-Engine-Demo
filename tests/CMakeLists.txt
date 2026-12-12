@@ -46,6 +46,7 @@ add_executable(test_physics
     test_physics/ColliderBindingTest.cpp
     test_physics/RigidBodyContractTest.cpp
     test_physics/PhysicsRuntime2DTest.cpp
+    test_physics/PhysicsRuntime3DTest.cpp
     main.cpp
 )
 target_link_libraries(test_physics PRIVATE ${COMMON_LIBS})

@@ -44,6 +44,7 @@
 namespace Engine {
 class Application;
 class PhysicsRuntime2D;
+class PhysicsRuntime3D;
 }
 
 namespace editor_bridge {
@@ -422,6 +423,7 @@ private:
     Engine::Scripting::ScriptInstance m_Inst;   ///< 运行态导演脚本实例
     std::shared_ptr<Engine::Scene> m_Runtime;    ///< 运行态场景（编辑场景克隆）
     std::unique_ptr<Engine::PhysicsRuntime2D> m_Physics; ///< 运行态 2D 物理（Play 生命周期）
+    std::unique_ptr<Engine::PhysicsRuntime3D> m_Physics3D; ///< 运行态 3D 物理（Play 生命周期）
     std::string m_RuntimeScriptPath;             ///< 当前运行脚本的绝对路径
     std::atomic<bool> m_Playing{false};
     std::atomic<bool> m_RuntimeScenePresent{false};
