@@ -19,6 +19,7 @@ namespace Engine {
         Vec3 normal;
         Vec2 texCoord;
         Vec3 tangent = {0, 0, 0};   // 切线（用于法线贴图）
+        Vec4 color = Vec4(1.0f, 1.0f, 1.0f, 1.0f); // 顶点色（loc14），默认白
     };
 
     /**

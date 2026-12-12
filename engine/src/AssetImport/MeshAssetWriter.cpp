@@ -32,7 +32,10 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                    !ir.morphTargets.empty();
     if (!hasSkin)
         for (const ImportVertex& v : ir.vertices)
-            if (v.flags & kVertexFlagSkinValid) { hasSkin = true; break; }
+            if (v.flags & (kVertexFlagSkinValid | kVertexFlagColorValid)) {
+                hasSkin = true;
+                break;
+            }
     doc["format"] = "mesh";
     doc["formatVersion"] =
         hasSkin ? kSkinnedMeshAssetFormatVersion : kMeshAssetFormatVersion;
@@ -56,6 +59,13 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                 static_cast<double>(v.boneWeights[1]),
                 static_cast<double>(v.boneWeights[2]),
                 static_cast<double>(v.boneWeights[3])});
+            if (v.flags & kVertexFlagColorValid) {
+                jv["color"] = Json::array({
+                    static_cast<double>(v.color[0]),
+                    static_cast<double>(v.color[1]),
+                    static_cast<double>(v.color[2]),
+                    static_cast<double>(v.color[3])});
+            }
         }
         verts.push_back(jv);
     }

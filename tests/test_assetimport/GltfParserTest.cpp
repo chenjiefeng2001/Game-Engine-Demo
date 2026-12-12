@@ -655,6 +655,39 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     EXPECT_FLOAT_EQ(cubic.tracks[0].keys.back().time, 1.0f);
 }
 
+TEST(GltfParserTest, ColorZeroFloatVec3ParsesIntoIr) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t colorOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", colorOffset}, {"byteLength", 36}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    built.doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = accIndex;
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(HasDiag(result, kCodeVertexColorDropped));
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(result.mesh.vertices[0].flags & kVertexFlagColorValid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[0], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].color[1], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[2], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[3], 1.0f);
+}
+
 TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
     BuiltDoc built = MakeDefaultTriangle(false);
     auto& bin = built.bin;

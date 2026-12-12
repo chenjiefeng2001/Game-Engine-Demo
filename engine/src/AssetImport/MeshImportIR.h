@@ -31,6 +31,7 @@ struct ImportVertex
     // ignore them.
     uint32_t boneIndices[4] = {0, 0, 0, 0};
     float boneWeights[4] = {0, 0, 0, 0};
+    float color[4] = {1, 1, 1, 1}; // vertex color (kVertexFlagColorValid)
     uint8_t flags = 0;
 };
 
@@ -38,6 +39,7 @@ inline constexpr uint8_t kVertexFlagNormalValid = 1 << 0;
 inline constexpr uint8_t kVertexFlagTangentValid = 1 << 1;
 inline constexpr uint8_t kVertexFlagUvValid = 1 << 2;
 inline constexpr uint8_t kVertexFlagSkinValid = 1 << 3;
+inline constexpr uint8_t kVertexFlagColorValid = 1 << 4;
 
 struct MeshPrimitiveIR
 {

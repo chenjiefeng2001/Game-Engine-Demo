@@ -134,6 +134,8 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             sv.texCoord = Vec2(vertex.uv0[0], vertex.uv0[1]);
             sv.tangent = Vec3(vertex.tangent[0], vertex.tangent[1],
                               vertex.tangent[2]);
+            sv.color = Vec4(vertex.color[0], vertex.color[1],
+                            vertex.color[2], vertex.color[3]);
             for (int c = 0; c < 4; ++c) {
                 sv.boneIndices[c] = vertex.boneIndices[c];
                 sv.boneWeights[c] = vertex.boneWeights[c];

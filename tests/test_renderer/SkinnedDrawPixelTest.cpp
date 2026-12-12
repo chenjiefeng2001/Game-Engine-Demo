@@ -929,4 +929,119 @@ TEST(SkinnedDrawPixelTest, StaticMorphMovesRenderedPixels) {
     glfwTerminate();
 }
 
+// Vertex colors: RGB corners interpolate to a mid-grey center (not
+// white), proving loc14 feeds the fragment base color.
+TEST(SkinnedDrawPixelTest, VertexColorsTintCenterPixel) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "VertexColor", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    std::vector<Engine::Vertex3D> verts;
+    const Engine::Vec3 positions[3] = {Engine::Vec3(-1, -1, 0),
+                                       Engine::Vec3(1, -1, 0),
+                                       Engine::Vec3(0, 1, 0)};
+    const Engine::Vec4 colors[3] = {Engine::Vec4(1, 0, 0, 1),
+                                    Engine::Vec4(0, 1, 0, 1),
+                                    Engine::Vec4(0, 0, 1, 1)};
+    for (int i = 0; i < 3; ++i) {
+        Engine::Vertex3D v;
+        v.position = positions[i];
+        v.normal = Engine::Vec3(0, 0, 1);
+        v.color = colors[i];
+        verts.push_back(v);
+    }
+    auto go = std::make_shared<GameObject>("Colored");
+    auto* mc = go->AddComponent<MeshComponent>();
+    mc->SetMesh(std::make_shared<Engine::Mesh>(
+        verts, std::vector<uint32_t>{0, 1, 2}));
+    std::vector<GameObject*> objects{go.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetAmbientColor({1.0f, 1.0f, 1.0f});
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    glfwMakeContextCurrent(window);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.Viewport(0, 0, kSize, kSize);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    renderer.Render(objects);
+    gl.Finish();
+    std::array<uint8_t, 4> center{0, 0, 0, 0};
+    gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                  center.data());
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const int r = center[0], g = center[1], b = center[2];
+    EXPECT_GT(std::min({r, g, b}), 30)
+        << "center must be lit, got " << r << "," << g << "," << b;
+    EXPECT_LT(std::max({r, g, b}), 190)
+        << "RGB interpolation must dim the center below white, got " << r
+        << "," << g << "," << b;
+    EXPECT_LE(std::abs(r - g), 25) << "channels must roughly agree at center";
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 } // namespace

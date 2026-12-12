@@ -142,7 +142,7 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         }
         static const std::set<std::string> vkeys = {
             "position", "normal", "uv0", "tangent", "flags",
-            "boneIndices", "boneWeights"};
+            "boneIndices", "boneWeights", "color"};
         for (const auto& item : v.items()) {
             if (vkeys.find(item.key()) == vkeys.end()) {
                 return Fail(kCodeMeshAssetInvalid,
@@ -171,7 +171,8 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         }
         constexpr uint32_t kKnownFlags =
             kVertexFlagNormalValid | kVertexFlagTangentValid |
-            kVertexFlagUvValid | kVertexFlagSkinValid;
+            kVertexFlagUvValid | kVertexFlagSkinValid |
+            kVertexFlagColorValid;
         if (flags > kKnownFlags) {
             return Fail(kCodeMeshAssetInvalid, where + ".flags has unknown bits");
         }
@@ -207,6 +208,19 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
                 return Fail(kCodeMeshAssetInvalid,
                             where + ".boneIndices/.boneWeights invalid");
             }
+        }
+        const bool hasColor = v.contains("color");
+        if ((vertex.flags & kVertexFlagColorValid) != 0 && !hasColor) {
+            return Fail(kCodeMeshAssetInvalid,
+                        where + ".flags claims color without color array");
+        }
+        if (hasColor) {
+            if (!ReadFloatArray(v["color"], vertex.color, 4)) {
+                return Fail(kCodeMeshAssetInvalid,
+                            where + ".color invalid");
+            }
+            vertex.flags = static_cast<uint8_t>(vertex.flags |
+                                                 kVertexFlagColorValid);
         }
         out.vertices.push_back(vertex);
     }

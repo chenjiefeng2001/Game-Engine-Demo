@@ -11,7 +11,7 @@ namespace Engine::AssetImport {
 // reader never touches GL, caches, components, or the asset registry.
 //
 // Vertex validity flags are preserved in a dedicated CPU field; they are NOT
-// mapped into the 44-byte Vertex3D layout (runtime mapping is a later gate).
+// mapped into the 60-byte Vertex3D layout (runtime mapping is a later gate).
 
 struct MeshAssetVertex
 {
@@ -21,6 +21,7 @@ struct MeshAssetVertex
     float tangent[3] = {0, 0, 0};
     uint32_t boneIndices[4] = {0, 0, 0, 0}; // v2 skinning (zero when absent)
     float boneWeights[4] = {0, 0, 0, 0};
+    float color[4] = {1, 1, 1, 1}; // v2 vertex color (white when absent)
     uint8_t flags = 0; // kVertexFlag* bits (MeshImportIR.h); unknown bits rejected
 };
 

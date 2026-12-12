@@ -587,6 +587,52 @@ bool ResolveFloatAttribute(ParserState& s, uint32_t accessorIndex,
     return true;
 }
 
+// COLOR_0: float VEC3/VEC4 or normalized ubyte/ushort VEC3/VEC4.
+bool ResolveColorAttribute(ParserState& s, uint32_t accessorIndex,
+                           std::vector<std::array<float, 4>>* out,
+                           uint32_t* outCount, const std::string& location) {
+    if (accessorIndex == 0xFFFFFFFFu) {
+        *outCount = 0;
+        return true;
+    }
+    AccessorView v;
+    if (!ResolveAccessor(s, accessorIndex, &v, location, true))
+        return false;
+    if (v.componentCount != 3 && v.componentCount != 4) {
+        Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported, location,
+             "COLOR_0 requires VEC3 or VEC4 components");
+        return false;
+    }
+    if (v.componentType != kComponentTypeFloat &&
+        v.componentType != kComponentTypeByte &&
+        v.componentType != kComponentTypeUShort) {
+        Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported, location,
+             "COLOR_0 requires FLOAT or normalized integer components");
+        return false;
+    }
+    const size_t stride = static_cast<size_t>(v.componentCount) *
+                          ComponentSize(v.componentType);
+    out->assign(v.count, {1.0f, 1.0f, 1.0f, 1.0f});
+    for (uint32_t i = 0; i < v.count; ++i) {
+        const uint8_t* row = v.data + static_cast<size_t>(i) * stride;
+        for (uint32_t c = 0; c < v.componentCount; ++c) {
+            float value = 0.0f;
+            if (v.componentType == kComponentTypeFloat) {
+                std::memcpy(&value, row + c * 4, 4);
+            } else if (v.componentType == kComponentTypeByte) {
+                value = static_cast<float>(row[c]) / 255.0f;
+            } else {
+                uint16_t raw = 0;
+                std::memcpy(&raw, row + c * 2, 2);
+                value = static_cast<float>(raw) / 65535.0f;
+            }
+            (*out)[i][c] = value;
+        }
+    }
+    *outCount = v.count;
+    return true;
+}
+
 bool ResolveIndices(ParserState& s, uint32_t accessorIndex,
                     std::vector<uint32_t>* out, uint32_t* outCount,
                     const std::string& location) {
@@ -999,9 +1045,9 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     }
     const Json& attrs = prim["attributes"];
     for (const auto& a : attrs.items()) {
-        if (a.key().rfind("COLOR_", 0) == 0) {
+        if (a.key().rfind("COLOR_", 0) == 0 && a.key() != "COLOR_0") {
             Diag(s, ImportSeverity::Warning, kCodeVertexColorDropped, loc,
-                 "vertex colors dropped in v1");
+                 "additional vertex color sets dropped in v1");
         } else if (a.key().rfind("TEXCOORD_", 0) == 0 && a.key() != "TEXCOORD_0") {
             Diag(s, ImportSeverity::Error, kCodeTexCoordSetUnsupported, loc,
                  "multi-UV sets unsupported in v1: " + a.key());
@@ -1036,6 +1082,18 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                                   LocJoin(loc, "TEXCOORD_0"))) return false;
     if (!ResolveFloatAttribute<4>(s, tanIdx, &tangents, &tanCount,
                                   LocJoin(loc, "TANGENT"))) return false;
+    uint32_t colorIdx = 0xFFFFFFFFu;
+    GetU32(attrs, "COLOR_0", &colorIdx);
+    std::vector<std::array<float, 4>> colors;
+    uint32_t colorCount = 0;
+    if (!ResolveColorAttribute(s, colorIdx, &colors, &colorCount,
+                               LocJoin(loc, "COLOR_0")))
+        return false;
+    if (colorCount != 0 && colorCount != posCount) {
+        Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
+             "COLOR_0 count differs from POSITION");
+        return false;
+    }
     if (nrmCount != 0 && nrmCount != posCount) {
         Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
              "NORMAL count differs from POSITION");
@@ -1243,6 +1301,10 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             v.uv0[0] = uvs[vi * 2];
             v.uv0[1] = 1.0f - uvs[vi * 2 + 1]; // single conversion point (C-3)
             v.flags |= kVertexFlagUvValid;
+        }
+        if (colorCount == posCount && posCount > 0) {
+            for (int c = 0; c < 4; ++c) v.color[c] = colors[vi][c];
+            v.flags |= kVertexFlagColorValid;
         }
         if (tanCount == posCount) {
             v.tangent[0] = tangents[vi * 4];

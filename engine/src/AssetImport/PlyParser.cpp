@@ -119,6 +119,7 @@ struct PlyColumns {
     int x = -1, y = -1, z = -1;
     int nx = -1, ny = -1, nz = -1;
     int u = -1, v = -1;
+    int r = -1, g = -1, b = -1, a = -1;
     bool hasNormals = false;
     bool hasUv = false;
     bool hasColor = false;
@@ -128,6 +129,7 @@ struct PlyData {
     std::vector<std::array<double, 3>> positions;
     std::vector<std::array<double, 3>> normals; // empty when absent
     std::vector<std::array<double, 2>> uvs;     // empty when absent
+    std::vector<std::array<double, 4>> colors;  // empty when absent
     std::vector<std::vector<int64_t>> faces;
 };
 
@@ -146,6 +148,16 @@ bool StoreVertexRow(const std::vector<double>& row, const PlyColumns& cols,
         out->normals.push_back({at(cols.nx), at(cols.ny), at(cols.nz)});
     if (cols.hasUv)
         out->uvs.push_back({at(cols.u), at(cols.v)});
+    if (cols.hasColor) {
+        // PLY colors are usually uchar 0..255 read as doubles; float
+        // colors already in [0,1] pass through (heuristic per value).
+        const auto scaled = [](double value) {
+            return value > 1.0 ? value / 255.0 : value;
+        };
+        out->colors.push_back({scaled(at(cols.r)), scaled(at(cols.g)),
+                               scaled(at(cols.b)),
+                               cols.a >= 0 ? scaled(at(cols.a)) : 1.0});
+    }
     return true;
 }
 
@@ -503,6 +515,15 @@ ImportResult PlyParser::ParsePly(std::vector<uint8_t> bytes) {
                 prop.name == "diffuse_green" || prop.name == "diffuse_blue")
                 cols.hasColor = true;
         }
+        cols.r = findScalar("red");
+        if (cols.r < 0) cols.r = findScalar("diffuse_red");
+        cols.g = findScalar("green");
+        if (cols.g < 0) cols.g = findScalar("diffuse_green");
+        cols.b = findScalar("blue");
+        if (cols.b < 0) cols.b = findScalar("diffuse_blue");
+        cols.a = findScalar("alpha");
+        if (cols.a < 0) cols.a = findScalar("opacity");
+        cols.hasColor = cols.r >= 0 && cols.g >= 0 && cols.b >= 0;
         const int nx = findScalar("nx");
         const int ny = findScalar("ny");
         const int nz = findScalar("nz");
@@ -526,11 +547,7 @@ ImportResult PlyParser::ParsePly(std::vector<uint8_t> bytes) {
             cols.hasUv = true;
         }
     }
-    if (cols.hasColor) {
-        result.diagnostics.push_back(
-            {ImportSeverity::Warning, kCodeVertexColorDropped, "vertex",
-             "PLY vertex colors have no IR channel and are dropped"});
-    }
+    // Vertex colors (when complete RGB present) flow into the IR.
 
     PlyData data;
     const bool ok = format == "ascii"
@@ -565,6 +582,12 @@ ImportResult PlyParser::ParsePly(std::vector<uint8_t> bytes) {
                 // Same single V conversion point as OBJ (B1 protocol).
                 v.uv0[1] = 1.0f - static_cast<float>(data.uvs[i][1]);
                 v.flags |= kVertexFlagUvValid;
+            }
+            if (cols.hasColor && i < data.colors.size()) {
+                const auto& col = data.colors[i];
+                for (int c = 0; c < 4; ++c)
+                    v.color[c] = static_cast<float>(col[c]);
+                v.flags |= kVertexFlagColorValid;
             }
             ir.vertices.push_back(v);
         }
@@ -648,6 +671,14 @@ ImportResult PlyParser::ParsePly(std::vector<uint8_t> bytes) {
                         v.uv0[0] = static_cast<float>(uv[0]);
                         v.uv0[1] = 1.0f - static_cast<float>(uv[1]);
                         v.flags |= kVertexFlagUvValid;
+                    }
+                    if (cols.hasColor &&
+                        static_cast<size_t>(tri[c]) < data.colors.size()) {
+                        const auto& col =
+                            data.colors[static_cast<size_t>(tri[c])];
+                        for (int cc = 0; cc < 4; ++cc)
+                            v.color[cc] = static_cast<float>(col[cc]);
+                        v.flags |= kVertexFlagColorValid;
                     }
                     ir.indices.push_back(
                         static_cast<uint32_t>(ir.vertices.size()));

@@ -193,6 +193,30 @@ TEST(SkinningS1Test, AnimationsRoundTripThroughV2) {
     EXPECT_FLOAT_EQ(got.tracks[1].keys[0].value[2], 90.0f);
 }
 
+TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
+    MeshImportIR ir = MakeSkinnedIr();
+    ir.vertices[0].color[0] = 1.0f;
+    ir.vertices[0].color[1] = 0.0f;
+    ir.vertices[0].color[2] = 0.0f;
+    ir.vertices[0].color[3] = 1.0f;
+    ir.vertices[0].flags |= kVertexFlagColorValid;
+    ir.vertices[1].color[1] = 1.0f;
+    ir.vertices[1].flags |= kVertexFlagColorValid;
+
+    const std::string text = SerializeMeshAssetJson(ir);
+    EXPECT_NE(text.find("\"color\""), std::string::npos);
+    EXPECT_NE(text.find("\"formatVersion\":2"), std::string::npos);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    ASSERT_TRUE(read.ok) << read.error;
+    ASSERT_EQ(read.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(read.mesh.vertices[0].flags & kVertexFlagColorValid);
+    EXPECT_FLOAT_EQ(read.mesh.vertices[0].color[0], 1.0f);
+    EXPECT_FLOAT_EQ(read.mesh.vertices[0].color[1], 0.0f);
+    EXPECT_FLOAT_EQ(read.mesh.vertices[1].color[1], 1.0f);
+    EXPECT_EQ(read.mesh.vertices[2].flags & kVertexFlagColorValid, 0u);
+    EXPECT_FLOAT_EQ(read.mesh.vertices[2].color[0], 1.0f);
+}
+
 TEST(SkinningS1Test, MorphTargetsAndTracksRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     BoneIR root;

@@ -1,6 +1,7 @@
 #version 460 core
 in vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;
 in vec2 v_TexCoord;in float v_Displacement;in vec4 v_LightSpacePos;
+in vec4 v_VertexColor;
 out vec4 FragColor;
 
 uniform sampler2D u_Texture;uniform bool u_HasTexture;uniform vec4 u_ObjectColor;
@@ -141,6 +142,7 @@ void main(){
     vec2 uv=ParallaxOffset(u_HeightMap,v_TexCoord,vTS);
     vec3 N=GetNormal(uv);vec3 V=normalize(u_ViewPos-v_WorldPos);
     vec4 base=u_HasTexture?texture(u_Texture,uv):u_ObjectColor;
+    base*=v_VertexColor;
     float ao=1.0;if(u_SSAOEnabled)ao=mix(1.0,texture(u_SSAOMap,gl_FragCoord.xy/textureSize(u_SSAOMap,0)).r,u_SSAOStrength);
     float roughness=clamp(u_Roughness,0.045,1.0);
     float metallic=clamp(u_Metallic,0.0,1.0);
