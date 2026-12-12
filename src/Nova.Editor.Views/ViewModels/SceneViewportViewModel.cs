@@ -130,6 +130,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private SceneNode? _inspectedNode;
     private MeshVertexData? _inspectedVertex;
     private int _inspectedVertexIndex = -1;
+    private bool _meshEditEnabled;
+    private MeshElementMode _meshEditMode = MeshElementMode.Vertex;
+    private SceneNode? _meshEditNode;
+    private readonly HashSet<int> _meshEditVertices = [];
+    private readonly HashSet<(int, int)> _meshEditEdges = [];
+    private readonly HashSet<int> _meshEditFaces = [];
+    private readonly Dictionary<int, Vector3> _meshEditOffsets = [];
+    private string _meshEditStatus = string.Empty;
+    private float _meshEditDeltaX;
+    private float _meshEditDeltaY;
+    private float _meshEditDeltaZ;
     private bool _animationScrubEnabled;
     private float _animationScrubTime;
     private float _animationScrubDuration;
@@ -202,6 +213,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             Raise(nameof(SceneCountsText));
             // v1.59: clip choices belong to the primary selection.
             RefreshAnimationClips();
+            if (_meshEditNode is not null &&
+                (_workspace.Selection.SelectedId is not { } selected ||
+                 !selected.Equals(_meshEditNode.Id)))
+                ClearMeshEditSelection();
         };
         _onDocumentChanged = (_, _) =>
         {
@@ -2316,6 +2331,318 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             vertex.Position.X, vertex.Position.Y, vertex.Position.Z,
             vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z,
             vertex.Uv.X, vertex.Uv.Y));
+        return true;
+    }
+
+    /// <summary>Mesh element picking mode while mesh edit is enabled.</summary>
+    public enum MeshElementMode
+    {
+        Vertex,
+        Edge,
+        Face,
+    }
+
+    /// <summary>
+    /// Session-scoped mesh editing: click-pick elements on the selected
+    /// mesh and move them by a local delta. Moves mutate the runtime
+    /// mesh in memory only (never written to the asset file); they are
+    /// not part of document undo. Mutually exclusive with the read-only
+    /// vertex probe.
+    /// </summary>
+    public bool MeshEditEnabled
+    {
+        get => _meshEditEnabled;
+        set
+        {
+            if (!Set(ref _meshEditEnabled, value))
+                return;
+            if (value)
+            {
+                if (_vertexInspectEnabled)
+                    VertexInspectEnabled = false;
+            }
+            else
+            {
+                ClearMeshEditSelection();
+            }
+        }
+    }
+
+    public MeshElementMode MeshEditMode => _meshEditMode;
+
+    public bool MeshEditVertexMode
+    {
+        get => _meshEditMode == MeshElementMode.Vertex;
+        set => SetMeshEditMode(value, MeshElementMode.Vertex);
+    }
+
+    public bool MeshEditEdgeMode
+    {
+        get => _meshEditMode == MeshElementMode.Edge;
+        set => SetMeshEditMode(value, MeshElementMode.Edge);
+    }
+
+    public bool MeshEditFaceMode
+    {
+        get => _meshEditMode == MeshElementMode.Face;
+        set => SetMeshEditMode(value, MeshElementMode.Face);
+    }
+
+    private void SetMeshEditMode(bool on, MeshElementMode mode)
+    {
+        if (!on || _meshEditMode == mode)
+            return;
+        _meshEditMode = mode;
+        Raise(nameof(MeshEditVertexMode));
+        Raise(nameof(MeshEditEdgeMode));
+        Raise(nameof(MeshEditFaceMode));
+        Raise(nameof(MeshEditSelectedCount));
+        UpdateMeshEditStatus();
+    }
+
+    public int MeshEditSelectedCount => _meshEditMode switch
+    {
+        MeshElementMode.Edge => _meshEditEdges.Count,
+        MeshElementMode.Face => _meshEditFaces.Count,
+        _ => _meshEditVertices.Count,
+    };
+
+    public bool HasMeshEditSelection => MeshEditSelectedCount > 0;
+
+    public string MeshEditStatus => _meshEditStatus;
+
+    public bool HasMeshEditStatus =>
+        !string.IsNullOrEmpty(_meshEditStatus);
+
+    public float MeshEditDeltaX
+    {
+        get => _meshEditDeltaX;
+        set => Set(ref _meshEditDeltaX, value);
+    }
+
+    public float MeshEditDeltaY
+    {
+        get => _meshEditDeltaY;
+        set => Set(ref _meshEditDeltaY, value);
+    }
+
+    public float MeshEditDeltaZ
+    {
+        get => _meshEditDeltaZ;
+        set => Set(ref _meshEditDeltaZ, value);
+    }
+
+    public bool SupportsMeshEdit => Capabilities.SupportsMeshEdit;
+
+    private void SetMeshEditStatus(string status)
+    {
+        if (Set(ref _meshEditStatus, status, nameof(MeshEditStatus)))
+            Raise(nameof(HasMeshEditStatus));
+    }
+
+    private void UpdateMeshEditStatus()
+    {
+        SetMeshEditStatus(_meshEditMode switch
+        {
+            MeshElementMode.Edge => NovaStrings.Format(
+                "viewport.meshedit.selected-edge", MeshEditSelectedCount),
+            MeshElementMode.Face => NovaStrings.Format(
+                "viewport.meshedit.selected-face", MeshEditSelectedCount),
+            _ => NovaStrings.Format(
+                "viewport.meshedit.selected-vertex", MeshEditSelectedCount),
+        });
+    }
+
+    /// <summary>Clears element selection (and applied-move offsets).</summary>
+    public void ClearMeshEditSelection()
+    {
+        _meshEditVertices.Clear();
+        _meshEditEdges.Clear();
+        _meshEditFaces.Clear();
+        _meshEditOffsets.Clear();
+        _meshEditNode = null;
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        SetMeshEditStatus(string.Empty);
+    }
+
+    /// <summary>
+    /// Picks the mesh element under a screen point in the current mode.
+    /// Additive toggles the element; non-additive replaces the mode's
+    /// selection. Vertex picks also move the inspect marker.
+    /// </summary>
+    public bool PickMeshElementAt(SceneNode node, Vector2 screenPoint,
+        float[] viewProjection, float paneWidth, float paneHeight,
+        bool additive)
+    {
+        if (!_meshEditEnabled)
+            return false;
+        _ = MeshBoundsProvider; // ensures the concrete provider exists
+        if (_meshBoundsProvider is null ||
+            !_meshBoundsProvider.TryLoadMeshTriangles(node, out var vertices,
+                out var indices))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var world = TransformGizmoMath.WorldTransform(node);
+        var worldPositions = new Vector3[vertices.Count];
+        for (var i = 0; i < vertices.Count; i++)
+        {
+            worldPositions[i] = world.Position + Vector3.Transform(
+                vertices[i].Position * world.Scale, world.Rotation);
+        }
+        var picked = false;
+        switch (_meshEditMode)
+        {
+            case MeshElementMode.Vertex:
+                if (TransformGizmoMath.TryFindNearestVertex(worldPositions,
+                        viewProjection, paneWidth, paneHeight, screenPoint,
+                        24f, out var vertexIndex))
+                {
+                    if (!additive)
+                        _meshEditVertices.Clear();
+                    if (!_meshEditVertices.Add(vertexIndex) && additive)
+                        _meshEditVertices.Remove(vertexIndex);
+                    _inspectedNode = node;
+                    _inspectedVertex = vertices[vertexIndex];
+                    _inspectedVertexIndex = vertexIndex;
+                    Raise(nameof(HasInspectedVertex));
+                    Raise(nameof(InspectedVertexWorld));
+                    picked = true;
+                }
+                break;
+            case MeshElementMode.Edge:
+                if (indices.Count == 0)
+                {
+                    SetMeshEditStatus(NovaStrings.Get(
+                        "viewport.meshedit.notriangles"));
+                    return false;
+                }
+                if (TransformGizmoMath.TryFindNearestEdge(worldPositions,
+                        indices, viewProjection, paneWidth, paneHeight,
+                        screenPoint, 24f, out var edge))
+                {
+                    if (!additive)
+                        _meshEditEdges.Clear();
+                    if (!_meshEditEdges.Add(edge) && additive)
+                        _meshEditEdges.Remove(edge);
+                    picked = true;
+                }
+                break;
+            default:
+                if (indices.Count == 0)
+                {
+                    SetMeshEditStatus(NovaStrings.Get(
+                        "viewport.meshedit.notriangles"));
+                    return false;
+                }
+                if (TransformGizmoMath.TryFindNearestFace(worldPositions,
+                        indices, viewProjection, paneWidth, paneHeight,
+                        screenPoint, 24f, out var faceIndex))
+                {
+                    if (!additive)
+                        _meshEditFaces.Clear();
+                    if (!_meshEditFaces.Add(faceIndex) && additive)
+                        _meshEditFaces.Remove(faceIndex);
+                    picked = true;
+                }
+                break;
+        }
+        if (!picked)
+        {
+            SetMeshEditStatus(NovaStrings.Get("viewport.meshedit.none"));
+            return false;
+        }
+        _meshEditNode = node;
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        UpdateMeshEditStatus();
+        return true;
+    }
+
+    /// <summary>
+    /// Applies the local-space delta to every vertex of the current
+    /// element selection through op 121. Session-only: positions are
+    /// mutated on the runtime mesh, never written back to the asset.
+    /// </summary>
+    public bool ApplyMeshEditMove()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            !HasMeshEditSelection)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return false;
+        _ = MeshBoundsProvider;
+        if (_meshBoundsProvider is null ||
+            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
+                out var vertices, out var indices))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        if (_workspace.SceneProjection is not { } projection ||
+            !projection.TryGetNativeId(_meshEditNode.Id, out var sceneId) ||
+            sceneId == 0)
+            return false;
+        var affected = new HashSet<int>();
+        switch (_meshEditMode)
+        {
+            case MeshElementMode.Vertex:
+                affected.UnionWith(_meshEditVertices);
+                break;
+            case MeshElementMode.Edge:
+                foreach (var (a, b) in _meshEditEdges)
+                {
+                    affected.Add(a);
+                    affected.Add(b);
+                }
+                break;
+            default:
+                foreach (var face in _meshEditFaces)
+                {
+                    if (face * 3 + 2 < indices.Count)
+                    {
+                        affected.Add(indices[face * 3]);
+                        affected.Add(indices[face * 3 + 1]);
+                        affected.Add(indices[face * 3 + 2]);
+                    }
+                }
+                break;
+        }
+        if (affected.Count == 0)
+            return false;
+        var delta = new Vector3(_meshEditDeltaX, _meshEditDeltaY,
+            _meshEditDeltaZ);
+        var moves = new List<(int Index, Vector3 Position)>();
+        foreach (var index in affected)
+        {
+            if (index < 0 || index >= vertices.Count)
+                continue;
+            var offset = _meshEditOffsets.TryGetValue(index, out var off)
+                ? off
+                : Vector3.Zero;
+            moves.Add((index, vertices[index].Position + offset + delta));
+        }
+        if (moves.Count == 0 ||
+            !source.SetMeshVertexPositions(sceneId, moves))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.move-failed"));
+            return false;
+        }
+        foreach (var index in affected)
+        {
+            var offset = _meshEditOffsets.TryGetValue(index, out var off)
+                ? off
+                : Vector3.Zero;
+            _meshEditOffsets[index] = offset + delta;
+        }
+        SetMeshEditStatus(NovaStrings.Format("viewport.meshedit.moved",
+            moves.Count));
         return true;
     }
 

@@ -163,6 +163,11 @@ public interface ISceneViewportCapabilities
     /// clips. Default false keeps non-record implementers compatible.
     /// </summary>
     bool SupportsAnimationClipSelection => false;
+    /// <summary>
+    /// v1.60: op 121 moves mesh vertices of one entity (mesh edit mode).
+    /// Default false keeps non-record implementers compatible.
+    /// </summary>
+    bool SupportsMeshEdit => false;
 }
 
 public sealed record SceneViewportCapabilities(
@@ -208,7 +213,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsAnimationScrub = false,
     bool SupportsRenderedView = false,
     bool SupportsAnimationTransport = false,
-    bool SupportsAnimationClipSelection = false) : ISceneViewportCapabilities
+    bool SupportsAnimationClipSelection = false,
+    bool SupportsMeshEdit = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -487,6 +493,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostAnimationTransport with { SupportsAnimationClipSelection = true };
 
     /// <summary>
+    /// v1.60 profile: the clip-selection surface plus op 121 for
+    /// session-scoped mesh vertex editing.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostMeshEdit { get; } =
+        EngineHostClipSelection with { SupportsMeshEdit = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -521,6 +534,7 @@ public sealed record SceneViewportCapabilities(
                                          Has(117) && Has(118),
             SupportsAnimationClipSelection = SupportsAnimationClipSelection &&
                                              Has(119) && Has(120),
+            SupportsMeshEdit = SupportsMeshEdit && Has(121),
         };
     }
 
@@ -530,7 +544,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 59) && opCount >= 121
+        => abiVersion >= ((1 << 16) | 60) && opCount >= 122
+               ? EngineHostMeshEdit
+           : abiVersion >= ((1 << 16) | 59) && opCount >= 121
                ? EngineHostClipSelection
            : abiVersion >= ((1 << 16) | 58) && opCount >= 119
                ? EngineHostAnimationTransport

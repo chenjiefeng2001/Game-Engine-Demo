@@ -860,6 +860,126 @@ public static class TransformGizmoMath
         return found;
     }
 
+    /// <summary>
+    /// Nearest projected triangle edge to a screen point within a pixel
+    /// radius (mesh edit-mode picking). Edges are the unique triangle
+    /// sides; ties keep the first.
+    /// </summary>
+    public static bool TryFindNearestEdge(
+        IReadOnlyList<Vector3> worldPositions, IReadOnlyList<int> indices,
+        float[]? viewProjection, float width, float height,
+        Vector2 screenPoint, float radiusPixels,
+        out (int A, int B) edge)
+    {
+        edge = default;
+        if (viewProjection is null || radiusPixels < 0f ||
+            indices.Count < 3)
+            return false;
+        var screens = new Vector2[worldPositions.Count];
+        var valid = new bool[worldPositions.Count];
+        for (var i = 0; i < worldPositions.Count; i++)
+            valid[i] = TryProject(viewProjection, worldPositions[i], width,
+                height, out screens[i]);
+        var seen = new HashSet<long>();
+        var best = radiusPixels * radiusPixels;
+        var found = false;
+        for (var t = 0; t + 2 < indices.Count; t += 3)
+        {
+            for (var e = 0; e < 3; e++)
+            {
+                var a = indices[t + e];
+                var b = indices[t + (e + 1) % 3];
+                if (a < 0 || b < 0 || a >= screens.Length ||
+                    b >= screens.Length || a == b || !valid[a] || !valid[b])
+                    continue;
+                var key = ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
+                if (!seen.Add(key))
+                    continue;
+                var d = DistancePointToSegmentSquared(
+                    screenPoint, screens[a], screens[b]);
+                if (d <= best)
+                {
+                    best = d;
+                    edge = (Math.Min(a, b), Math.Max(a, b));
+                    found = true;
+                }
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Triangle containing the screen point (projected barycentric);
+    /// falls back to the nearest centroid within the pixel radius.
+    /// </summary>
+    public static bool TryFindNearestFace(
+        IReadOnlyList<Vector3> worldPositions, IReadOnlyList<int> indices,
+        float[]? viewProjection, float width, float height,
+        Vector2 screenPoint, float radiusPixels, out int faceIndex)
+    {
+        faceIndex = -1;
+        if (viewProjection is null || radiusPixels < 0f ||
+            indices.Count < 3)
+            return false;
+        var screens = new Vector2[worldPositions.Count];
+        var valid = new bool[worldPositions.Count];
+        for (var i = 0; i < worldPositions.Count; i++)
+            valid[i] = TryProject(viewProjection, worldPositions[i], width,
+                height, out screens[i]);
+        var best = radiusPixels * radiusPixels;
+        var found = false;
+        var faceCount = indices.Count / 3;
+        for (var f = 0; f < faceCount; f++)
+        {
+            var a = indices[f * 3];
+            var b = indices[f * 3 + 1];
+            var c = indices[f * 3 + 2];
+            if (a < 0 || b < 0 || c < 0 || a >= screens.Length ||
+                b >= screens.Length || c >= screens.Length ||
+                !valid[a] || !valid[b] || !valid[c])
+                continue;
+            if (PointInTriangle(screenPoint, screens[a], screens[b],
+                    screens[c]))
+            {
+                faceIndex = f;
+                return true;
+            }
+            var centroid = (screens[a] + screens[b] + screens[c]) / 3f;
+            var d = (centroid - screenPoint).LengthSquared();
+            if (d <= best)
+            {
+                best = d;
+                faceIndex = f;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private static float DistancePointToSegmentSquared(
+        Vector2 point, Vector2 a, Vector2 b)
+    {
+        var ab = b - a;
+        var lengthSquared = ab.LengthSquared();
+        var t = lengthSquared > 0f
+            ? Math.Clamp(Vector2.Dot(point - a, ab) / lengthSquared, 0f, 1f)
+            : 0f;
+        var closest = a + ab * t;
+        return (point - closest).LengthSquared();
+    }
+
+    private static bool PointInTriangle(Vector2 p, Vector2 a, Vector2 b,
+        Vector2 c)
+    {
+        float Cross(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;
+        var d1 = Cross(b - a, p - a);
+        var d2 = Cross(c - b, p - b);
+        var d3 = Cross(a - c, p - c);
+        var hasNegative = d1 < 0f || d2 < 0f || d3 < 0f;
+        var hasPositive = d1 > 0f || d2 > 0f || d3 > 0f;
+        return !(hasNegative && hasPositive);
+    }
+
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
     {
@@ -915,21 +1035,6 @@ public static class TransformGizmoMath
             return PlanePoint(axes, axisA, axisB);
         return PlanePoint(axes, axisA, axisB) +
                Vector2.Normalize(second) * (handle * 0.34f);
-    }
-
-    private static bool PointInTriangle(
-        Vector2 point, Vector2 a, Vector2 b, Vector2 c)
-    {
-        static float Sign(Vector2 p1, Vector2 p2, Vector2 p3)
-            => (p1.X - p3.X) * (p2.Y - p3.Y) -
-               (p2.X - p3.X) * (p1.Y - p3.Y);
-
-        var d1 = Sign(point, a, b);
-        var d2 = Sign(point, b, c);
-        var d3 = Sign(point, c, a);
-        var hasNegative = d1 < 0f || d2 < 0f || d3 < 0f;
-        var hasPositive = d1 > 0f || d2 > 0f || d3 > 0f;
-        return !(hasNegative && hasPositive);
     }
 
     private static float DistanceToSegment(Vector2 point, Vector2 a, Vector2 b)

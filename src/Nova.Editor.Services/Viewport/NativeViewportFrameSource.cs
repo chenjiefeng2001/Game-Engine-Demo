@@ -388,6 +388,10 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SetAnimationClip(ulong entityId, int clipIndex)
         => !_disposed && _session.SetAnimationClip(entityId, clipIndex);
 
+    public bool SetMeshVertexPositions(ulong entityId,
+        IReadOnlyList<(int Index, System.Numerics.Vector3 Position)> moves)
+        => !_disposed && _session.SetMeshVertexPositions(entityId, moves);
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

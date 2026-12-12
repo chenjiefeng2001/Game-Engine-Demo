@@ -688,7 +688,10 @@ typedef int32_t EngineHostStage;
 /// v1.58 -> v1.59: additive Fetch-only op 119 GET_ANIMATION_CLIPS plus
 /// Dispatch op 120 SET_ANIMATION_CLIP for per-entity clip selection.
 /// Ops 0..118 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 59)
+/// v1.59 -> v1.60: additive Dispatch op 121 SET_MESH_VERTEX_POSITIONS
+/// (JSON batch of absolute local vertex positions; session-scoped mesh
+/// editing). Ops 0..119 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 60)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1081,7 +1084,12 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// scene entity id. Activates that clip on the entity's
     /// SkinningComponent and re-evaluates the pose.
     ENGINE_HOST_OP_SET_ANIMATION_CLIP = 120,
-    ENGINE_HOST_OP_COUNT = 121
+    /// v1.60 additive Dispatch: strArg = JSON
+    /// {"entity":<sceneEntityId>,"moves":[[index,x,y,z],...]} applied
+    /// all-or-nothing to the entity's runtime mesh (session-scoped;
+    /// never written to the asset file).
+    ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS = 121,
+    ENGINE_HOST_OP_COUNT = 122
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

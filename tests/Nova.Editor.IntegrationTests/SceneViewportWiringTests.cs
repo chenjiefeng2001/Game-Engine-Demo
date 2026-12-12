@@ -2321,6 +2321,51 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_element_picking_finds_edge_and_face()
+    {
+        var identity = new float[]
+        {
+            1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+        };
+        var verts = new[]
+        {
+            new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f),
+            new Vector3(1f, 1f, 0f), new Vector3(0f, 1f, 0f),
+        };
+        var indices = new[] { 0, 1, 2, 0, 2, 3 };
+
+        // Identity VP maps world [0,1] to screen [50,100]: tri0 covers
+        // (50,50),(100,50),(100,0); point (85,35) is inside it.
+        Assert.IsTrue(TransformGizmoMath.TryFindNearestFace(verts, indices,
+            identity, 100f, 100f, new Vector2(85f, 35f), 24f, out var face));
+        Assert.AreEqual(0, face);
+
+        // Shared diagonal (0,2) midpoint projects to (75,25).
+        Assert.IsTrue(TransformGizmoMath.TryFindNearestEdge(verts, indices,
+            identity, 100f, 100f, new Vector2(77f, 27f), 24f, out var edge));
+        Assert.AreEqual((0, 2), edge);
+    }
+
+    [TestMethod]
+    public void Mesh_edit_pick_reports_unavailable_without_mesh_data()
+    {
+        using var fixture = new Fixture();
+        var node = fixture.Workspace.Document.Root.Children.First();
+        var identity = new float[]
+        {
+            1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+        };
+        fixture.Scene.MeshEditEnabled = true;
+        Assert.IsFalse(fixture.Scene.PickMeshElementAt(node!,
+            new Vector2(50f, 50f), identity, 100f, 100f, false));
+        Assert.IsFalse(fixture.Scene.HasMeshEditSelection);
+        fixture.Scene.MeshEditEnabled = false;
+        Assert.AreEqual(string.Empty, fixture.Scene.MeshEditStatus);
+    }
+
+    [TestMethod]
     public void Animation_timeline_panel_is_registered_on_demand()
     {
         using var fixture = new Fixture();

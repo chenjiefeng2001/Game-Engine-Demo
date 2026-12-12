@@ -558,6 +558,34 @@ public sealed class AssetMeshBoundsProviderTests
         Assert.AreEqual(new Vector3(-1f, 0f, 0f), vertices[0].Position);
         Assert.AreEqual(new Vector3(0f, 1f, 0f), vertices[1].Normal);
         Assert.AreEqual(new Vector2(0.5f, 0.25f), vertices[1].Uv);
+
+        Assert.IsTrue(provider.TryLoadMeshTriangles(node, out _, out var indices));
+        CollectionAssert.AreEqual(new[] { 0, 1, 1 }, indices.ToArray());
+    }
+
+    [TestMethod]
+    public void Obj_faces_are_loaded_as_triangles()
+    {
+        File.WriteAllText(Path.Combine(_root, "models", "quad.obj"),
+            "v 0 0 0\n" +
+            "v 1 0 0\n" +
+            "v 1 1 0\n" +
+            "v 0 1 0\n" +
+            "f 1 2 3 4\n" +
+            "f -4 -3 -2\n");
+        var catalog = new AssetCatalog(_root);
+        catalog.Rebuild();
+        var provider = new AssetMeshBoundsProvider(catalog);
+
+        var node = Node();
+        node.AttachComponent(SceneComponentTypes.Mesh);
+        node.SetProperty("mesh.asset", "models/quad.obj");
+        Assert.IsTrue(provider.TryLoadMeshTriangles(node, out var vertices,
+            out var indices));
+        Assert.AreEqual(4, vertices.Count);
+        // Quad fan (0,1,2)(0,2,3) + negative-index tri (0,1,2).
+        CollectionAssert.AreEqual(new[] { 0, 1, 2, 0, 2, 3, 0, 1, 2 },
+            indices.ToArray());
     }
 
     [TestMethod]

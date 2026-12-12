@@ -90,7 +90,28 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     public bool TryLoadMeshVertices(SceneNode node,
         out IReadOnlyList<MeshVertexData> vertices)
     {
+        return TryLoadMeshGeometry(node, out vertices,
+            out _);
+    }
+
+    /// <summary>
+    /// Loads vertices plus triangle indices for mesh-element picking
+    /// (edit mode). Committed .mesh and OBJ sources provide indices;
+    /// PLY currently reports vertices with an empty index list.
+    /// </summary>
+    public bool TryLoadMeshTriangles(SceneNode node,
+        out IReadOnlyList<MeshVertexData> vertices,
+        out IReadOnlyList<int> indices)
+    {
+        return TryLoadMeshGeometry(node, out vertices, out indices);
+    }
+
+    private bool TryLoadMeshGeometry(SceneNode node,
+        out IReadOnlyList<MeshVertexData> vertices,
+        out IReadOnlyList<int> indices)
+    {
         vertices = Array.Empty<MeshVertexData>();
+        indices = Array.Empty<int>();
         if (!TryGetMeshAsset(node, out var assetPath))
             return false;
         var record = _catalog.FindByRelativePath(assetPath);
@@ -105,14 +126,17 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
             cached.StampTicks == stamp && cached.Size == size)
         {
             vertices = cached.Vertices;
+            indices = cached.Indices ?? (IReadOnlyList<int>)Array.Empty<int>();
             return true;
         }
-        if (!TryReadVertices(record.FullPath, out var loaded) ||
+        if (!TryReadVertices(record.FullPath, out var loaded,
+                out var loadedIndices) ||
             loaded.Count == 0 || loaded.Count > MaxInspectVertices)
             return false;
         _vertexCache[record.RelativePath] =
-            new CachedVertices(stamp, size, loaded);
+            new CachedVertices(stamp, size, loaded, loadedIndices);
         vertices = loaded;
+        indices = loadedIndices;
         return true;
     }
 
@@ -120,21 +144,23 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         new(StringComparer.OrdinalIgnoreCase);
 
     private static bool TryReadVertices(string fullPath,
-        out List<MeshVertexData> vertices)
+        out List<MeshVertexData> vertices, out List<int> indices)
     {
         vertices = new List<MeshVertexData>();
+        indices = new List<int>();
         var extension = Path.GetExtension(fullPath);
         try
         {
             if (string.Equals(extension, ".obj",
                     StringComparison.OrdinalIgnoreCase))
-                return TryReadObjVertices(fullPath, vertices);
+                return TryReadObjVertices(fullPath, vertices, indices);
             if (string.Equals(extension, ".ply",
                     StringComparison.OrdinalIgnoreCase))
                 return TryReadPlyVertices(fullPath, out vertices);
             if (string.Equals(extension, ".mesh",
                     StringComparison.OrdinalIgnoreCase))
-                return TryReadCommittedMeshVertices(fullPath, vertices);
+                return TryReadCommittedMeshVertices(fullPath, vertices,
+                    indices);
         }
         catch (IOException)
         {
@@ -152,11 +178,12 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
     }
 
     private static bool TryReadObjVertices(string fullPath,
-        List<MeshVertexData> vertices)
+        List<MeshVertexData> vertices, List<int> indices)
     {
         var positions = new List<Vector3>();
         var normals = new List<Vector3>();
         var uvs = new List<Vector2>();
+        var faces = new List<int[]>();
         try
         {
             foreach (var line in File.ReadLines(fullPath))
@@ -197,6 +224,26 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                             CultureInfo.InvariantCulture, out var v))
                         uvs.Add(new Vector2(u, 1.0f - v));
                 }
+                else if (trimmed.StartsWith("f ", StringComparison.Ordinal))
+                {
+                    var face = new List<int>();
+                    var valid = parts.Length >= 4;
+                    for (var pi = 1; pi < parts.Length && valid; pi++)
+                    {
+                        var token = parts[pi].Split('/');
+                        if (!int.TryParse(token[0],
+                                NumberStyles.Integer,
+                                CultureInfo.InvariantCulture, out var raw) ||
+                            raw == 0)
+                        {
+                            valid = false;
+                            break;
+                        }
+                        face.Add(raw > 0 ? raw - 1 : positions.Count + raw);
+                    }
+                    if (valid && face.Count >= 3)
+                        faces.Add(face.ToArray());
+                }
             }
         }
         catch (IOException)
@@ -214,11 +261,25 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                 i < normals.Count ? normals[i] : default,
                 i < uvs.Count ? uvs[i] : default));
         }
+        foreach (var face in faces)
+        {
+            var inRange = true;
+            foreach (var index in face)
+                inRange = inRange && index >= 0 && index < positions.Count;
+            if (!inRange)
+                continue;
+            for (var i = 1; i + 1 < face.Length; i++)
+            {
+                indices.Add(face[0]);
+                indices.Add(face[i]);
+                indices.Add(face[i + 1]);
+            }
+        }
         return vertices.Count > 0;
     }
 
     private static bool TryReadCommittedMeshVertices(string fullPath,
-        List<MeshVertexData> vertices)
+        List<MeshVertexData> vertices, List<int> indices)
     {
         var info = new FileInfo(fullPath);
         if (!info.Exists || info.Length > MaxBufferBytes)
@@ -256,6 +317,26 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
                 uv = new Vector2(u, v);
             vertices.Add(new MeshVertexData(
                 new Vector3(x, y, z), normal, uv));
+        }
+        if (document.RootElement.TryGetProperty("indices",
+                out var indexArray) &&
+            indexArray.ValueKind == JsonValueKind.Array &&
+            indexArray.GetArrayLength() % 3 == 0)
+        {
+            var parsed = new List<int>();
+            var inRange = true;
+            foreach (var item in indexArray.EnumerateArray())
+            {
+                if (!item.TryGetInt32(out var index) || index < 0 ||
+                    index >= vertices.Count)
+                {
+                    inRange = false;
+                    break;
+                }
+                parsed.Add(index);
+            }
+            if (inRange)
+                indices.AddRange(parsed);
         }
         return vertices.Count > 0;
     }
@@ -1325,5 +1406,6 @@ public sealed class AssetMeshBoundsProvider(AssetCatalog catalog)
         long StampTicks, long Size, Vector3 Min, Vector3 Max);
 
     private readonly record struct CachedVertices(
-        long StampTicks, long Size, List<MeshVertexData> Vertices);
+        long StampTicks, long Size, List<MeshVertexData> Vertices,
+        List<int>? Indices);
 }
