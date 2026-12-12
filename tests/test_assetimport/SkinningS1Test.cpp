@@ -109,6 +109,42 @@ TEST(SkinningS1Test, V1ReaderRejectsSkinFlagWithoutBoneArrays) {
         << "skin flag without bone arrays must be rejected, got: " << rejected.error;
 }
 
+TEST(SkinningS1Test, BonesRoundTripThroughV2) {
+    MeshImportIR ir = MakeSkinnedIr();
+    BoneIR root;
+    root.name = "Hips";
+    root.parent = -1;
+    BoneIR child;
+    child.name = "Spine";
+    child.parent = 0;
+    child.bindWorld[13] = 1.0f;      // translation y=1 (column-major)
+    child.inverseBind[13] = -1.0f;
+    ir.bones = {root, child};
+
+    const std::string text = SerializeMeshAssetJson(ir);
+    EXPECT_NE(text.find("\"bones\""), std::string::npos);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    ASSERT_TRUE(read.ok) << read.error;
+    ASSERT_EQ(read.mesh.bones.size(), 2u);
+    EXPECT_EQ(read.mesh.bones[0].name, "Hips");
+    EXPECT_EQ(read.mesh.bones[0].parent, -1);
+    EXPECT_EQ(read.mesh.bones[1].name, "Spine");
+    EXPECT_EQ(read.mesh.bones[1].parent, 0);
+    EXPECT_FLOAT_EQ(read.mesh.bones[1].bindWorld[13], 1.0f);
+    EXPECT_FLOAT_EQ(read.mesh.bones[1].inverseBind[13], -1.0f);
+}
+
+TEST(SkinningS1Test, BonesRequireV2AndValidParents) {
+    MeshImportIR ir = MakeSkinnedIr();
+    BoneIR bone;
+    bone.name = "Bad";
+    bone.parent = 7; // out of range
+    ir.bones = {bone};
+    const std::string text = SerializeMeshAssetJson(ir);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    EXPECT_FALSE(read.ok);
+}
+
 TEST(SkinningS1Test, ShortBoneArraysAreRejected) {
     std::string text = SerializeMeshAssetJson(MakeSkinnedIr());
     const std::string from = "[0,2,0,0]";

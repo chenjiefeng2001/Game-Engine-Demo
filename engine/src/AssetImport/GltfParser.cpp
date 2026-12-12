@@ -8,6 +8,10 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace Engine::AssetImport {
 
@@ -22,6 +26,11 @@ constexpr uint32_t kComponentTypeFloat = 5126;
 constexpr uint32_t kPrimitiveModeTriangles = 4;
 constexpr uint32_t kMaterialNone = 0xFFFFFFFFu;
 
+struct MatCM
+{
+    float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+
 struct ParserState
 {
     const Json* doc = nullptr;
@@ -34,6 +43,8 @@ struct ParserState
     std::vector<ImportDiagnostic>* diag = nullptr;
     size_t totalInstancedVertices = 0;
     uint32_t totalInstancedPrimitives = 0;
+    std::unordered_map<uint32_t, MatCM> nodeWorlds;
+    bool sawSkinAttributes = false;
 
     size_t BufferSize(uint32_t bufferIndex) const {
         if (glbMode && bufferIndex == 0) return glbBinSize;
@@ -845,10 +856,6 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
 
 // ── column-major 4x4 math (contract section 5) ──────────────────────────
 
-struct MatCM
-{
-    float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-};
 
 void MatFromMatrixField(const Json& node, MatCM* out, ParserState& s,
                         const std::string& loc) {
@@ -1058,6 +1065,7 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                  "JOINTS_0/WEIGHTS_0 count differs from POSITION");
             return false;
         }
+        s.sawSkinAttributes = true;
     }
 
     uint32_t indicesCount = 0;
@@ -1206,6 +1214,7 @@ bool TraverseNode(ParserState& s, uint32_t nodeIdx, const MatCM& parentWorld,
     else MakeTRS(node, &local, s, loc);
     MatCM world;
     MatMultiply(world, parentWorld, local);
+    s.nodeWorlds[nodeIdx] = world;
 
     if (node.contains("mesh")) {
         uint32_t meshIdx = 0;
@@ -1244,6 +1253,136 @@ bool TraverseNode(ParserState& s, uint32_t nodeIdx, const MatCM& parentWorld,
         }
     }
     return true;
+}
+
+// S2: builds the single file skeleton from skins[0] when skin attributes
+// were seen. Problems degrade loudly (warning + no bones) instead of
+// failing the whole import; vertex weights stay as authored.
+void BuildGltfSkeleton(ParserState& s) {
+    if (!s.sawSkinAttributes || !s.out->bones.empty())
+        return;
+    const Json& doc = *s.doc;
+    if (!doc.contains("skins") || !doc["skins"].is_array() ||
+        doc["skins"].empty())
+        return;
+    const Json& skin = doc["skins"][0];
+    if (!skin.is_object() || !skin.contains("joints") ||
+        !skin["joints"].is_array() || skin["joints"].empty())
+        return;
+    const Json& jointsArr = skin["joints"];
+    if (jointsArr.size() > kMaxTotalVertices)
+        return;
+    if (!doc.contains("nodes") || !doc["nodes"].is_array())
+        return;
+    const Json& nodes = doc["nodes"];
+
+    std::vector<float> ibm;
+    uint32_t ibmCount = 0;
+    bool haveIbm = false;
+    if (skin.contains("inverseBindMatrices")) {
+        uint32_t ibmIdx = 0;
+        if (!GetU32(skin, "inverseBindMatrices", &ibmIdx) ||
+            !ResolveFloatAttribute<16>(s, ibmIdx, &ibm, &ibmCount,
+                                       "skins[0].inverseBindMatrices") ||
+            ibmCount != jointsArr.size()) {
+            Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                 "skins[0].inverseBindMatrices",
+                 "inverse bind matrices unusable; skeleton dropped");
+            return;
+        }
+        haveIbm = true;
+    }
+
+    std::unordered_map<uint32_t, uint32_t> parentOf;
+    for (uint32_t ni = 0; ni < CountOf(nodes); ++ni) {
+        const Json& node = nodes[ni];
+        if (node.is_object() && node.contains("children") &&
+            node["children"].is_array()) {
+            for (const auto& child : node["children"])
+                if (child.is_number_unsigned())
+                    parentOf[child.get<uint32_t>()] = ni;
+        }
+    }
+
+    std::unordered_map<uint32_t, int32_t> jointIndexOf;
+    std::vector<uint32_t> jointNodes;
+    jointNodes.reserve(jointsArr.size());
+    for (const auto& joint : jointsArr) {
+        if (!joint.is_number_unsigned()) {
+            Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                 "skins[0].joints", "non-integer joint index; skeleton dropped");
+            return;
+        }
+        const uint32_t nodeIdx = joint.get<uint32_t>();
+        if (nodeIdx >= CountOf(nodes)) {
+            Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                 "skins[0].joints", "joint node out of range; skeleton dropped");
+            return;
+        }
+        jointIndexOf[nodeIdx] = static_cast<int32_t>(jointNodes.size());
+        jointNodes.push_back(nodeIdx);
+    }
+
+    std::vector<BoneIR> bones;
+    bones.reserve(jointNodes.size());
+    std::unordered_set<std::string> usedNames;
+    for (size_t ji = 0; ji < jointNodes.size(); ++ji) {
+        const uint32_t nodeIdx = jointNodes[ji];
+        const Json& node = nodes[nodeIdx];
+        BoneIR bone;
+        bone.name = node.contains("name") && node["name"].is_string()
+                        ? node["name"].get<std::string>()
+                        : "joint" + std::to_string(ji);
+        if (bone.name.empty() || !usedNames.insert(bone.name).second)
+            bone.name = "joint" + std::to_string(ji);
+        // Parent = nearest joint ancestor in the node hierarchy.
+        bone.parent = -1;
+        {
+            std::unordered_set<uint32_t> seen;
+            uint32_t cursor = nodeIdx;
+            while (true) {
+                const auto pit = parentOf.find(cursor);
+                if (pit == parentOf.end() || !seen.insert(pit->second).second)
+                    break;
+                const auto jit = jointIndexOf.find(pit->second);
+                if (jit != jointIndexOf.end()) {
+                    bone.parent = jit->second;
+                    break;
+                }
+                cursor = pit->second;
+            }
+        }
+        if (haveIbm) {
+            std::memcpy(bone.inverseBind, &ibm[ji * 16], sizeof(float) * 16);
+            const glm::mat4 inv = glm::make_mat4(bone.inverseBind);
+            const glm::mat4 bind = glm::inverse(inv);
+            std::memcpy(bone.bindWorld, glm::value_ptr(bind),
+                        sizeof(float) * 16);
+        } else {
+            const auto wit = s.nodeWorlds.find(nodeIdx);
+            if (wit == s.nodeWorlds.end()) {
+                Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                     "skins[0].joints",
+                     "joint node was never traversed; skeleton dropped");
+                return;
+            }
+            std::memcpy(bone.bindWorld, wit->second.m, sizeof(float) * 16);
+            const glm::mat4 bind = glm::make_mat4(bone.bindWorld);
+            const glm::mat4 inv = glm::inverse(bind);
+            std::memcpy(bone.inverseBind, glm::value_ptr(inv),
+                        sizeof(float) * 16);
+        }
+        bool finite = true;
+        for (float v : bone.bindWorld) finite = finite && std::isfinite(v);
+        for (float v : bone.inverseBind) finite = finite && std::isfinite(v);
+        if (!finite) {
+            Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                 "skins[0].joints", "non-finite bind matrix; skeleton dropped");
+            return;
+        }
+        bones.push_back(std::move(bone));
+    }
+    s.out->bones = std::move(bones);
 }
 
 bool TraverseScenes(ParserState& s) {
@@ -1339,6 +1478,7 @@ ImportResult GltfParser::ParseGlb(std::vector<uint8_t> fileBytes,
     if (!ParseBuffers(s)) return result;
     if (!ParseMaterials(s, true)) return result;
     if (!TraverseScenes(s)) return result;
+    BuildGltfSkeleton(s);
     result.ok = !HasError(result.diagnostics);
     return result;
 }
@@ -1383,6 +1523,7 @@ ImportResult GltfParser::ParseGltfJson(std::vector<uint8_t> fileBytes,
     if (!ParseBuffers(s)) return result;
     if (!ParseMaterials(s, false)) return result;
     if (!TraverseScenes(s)) return result;
+    BuildGltfSkeleton(s);
     result.ok = !HasError(result.diagnostics);
     return result;
 }

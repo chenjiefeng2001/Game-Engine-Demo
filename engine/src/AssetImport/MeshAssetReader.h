@@ -39,6 +39,14 @@ struct MeshAssetImageRef
     std::string mimeType;
 };
 
+struct MeshAssetBone
+{
+    std::string name;
+    int32_t parent = -1;
+    float bindWorld[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float inverseBind[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+
 struct MeshAsset
 {
     uint32_t formatVersion = 0;
@@ -46,6 +54,7 @@ struct MeshAsset
     std::vector<MeshAssetVertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<MeshAssetSpan> primitives;
+    std::vector<MeshAssetBone> bones; // v2 skeleton (empty = unskinned)
     std::vector<std::string> materialNames;
     std::vector<MeshAssetImageRef> images;
 };

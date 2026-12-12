@@ -308,6 +308,73 @@ TEST(GltfParserTest, JointAndWeightAttributesPopulateSkinData) {
     EXPECT_EQ(v2.flags & kVertexFlagSkinValid, 0u);
 }
 
+TEST(GltfParserTest, SkinJointsBuildSkeletonFromNodeHierarchy) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    // Append JOINTS_0/WEIGHTS_0 accessors + a joint node hierarchy + skin.
+    // Default triangle buffer layout is recomputed here from the builder:
+    // positions(36) normals(36) uvs(24) indices(6) = 102 bytes.
+    auto& bin = built.bin;
+    const uint32_t jointsOffset = static_cast<uint32_t>(bin.size());
+    const uint8_t joints[12] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    bin.insert(bin.end(), joints, joints + 12);
+    while (bin.size() % 4 != 0) bin.push_back(0); // float alignment
+    const uint32_t weightsOffset = static_cast<uint32_t>(bin.size());
+    const float weights[12] = {1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 0, 0, 0, 1};
+    for (float f : weights) AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0},
+                      {"byteOffset", jointsOffset},
+                      {"byteLength", 12}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0},
+                      {"byteOffset", weightsOffset},
+                      {"byteLength", 48}}));
+    const uint32_t jointsAcc =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", 4}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}));
+    const uint32_t weightsAcc = jointsAcc + 1;
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", 5}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}));
+    auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
+    attrs["JOINTS_0"] = jointsAcc;
+    attrs["WEIGHTS_0"] = weightsAcc;
+    // Hierarchy: root mesh node -> Hips (translated +5y) -> Spine.
+    built.doc["nodes"][0]["children"] = Json::array({1});
+    built.doc["nodes"].push_back(
+        Json::object({{"name", "Hips"},
+                      {"translation", Json::array({0.0, 5.0, 0.0})},
+                      {"children", Json::array({2})}}));
+    built.doc["nodes"].push_back(
+        Json::object({{"name", "Spine"},
+                      {"translation", Json::array({0.0, 1.0, 0.0})}}));
+    built.doc["skins"] = Json::array(
+        {Json::object({{"joints", Json::array({1, 2})}, {"skeleton", 1}})});
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << (result.diagnostics.empty()
+                                   ? ""
+                                   : result.diagnostics[0].message);
+    ASSERT_EQ(result.mesh.bones.size(), 2u);
+    EXPECT_EQ(result.mesh.bones[0].name, "Hips");
+    EXPECT_EQ(result.mesh.bones[0].parent, -1);
+    EXPECT_EQ(result.mesh.bones[1].name, "Spine");
+    EXPECT_EQ(result.mesh.bones[1].parent, 0);
+    // Hips world = translation (0,5,0); Spine world = (0,6,0).
+    EXPECT_FLOAT_EQ(result.mesh.bones[0].bindWorld[13], 5.0f);
+    EXPECT_FLOAT_EQ(result.mesh.bones[1].bindWorld[13], 6.0f);
+    EXPECT_FLOAT_EQ(result.mesh.bones[1].inverseBind[13], -6.0f);
+    // Vertex weights still landed.
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(result.mesh.vertices[1].flags & kVertexFlagSkinValid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].boneWeights[0], 0.5f);
+}
+
 TEST(GltfParserTest, UnpairedSkinAttributesAreDroppedWithWarning) {
     BuiltDoc built = MakeDefaultTriangle(false);
     built.doc["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = 0;
