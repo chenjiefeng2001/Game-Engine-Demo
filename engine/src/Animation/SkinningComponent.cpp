@@ -208,19 +208,26 @@ namespace Engine {
         if (json.contains("skeleton") && json["skeleton"].is_array()) {
             auto sk = std::make_shared<Skeleton>();
             bool ok = true;
-            for (const auto& bj : json["skeleton"]) {
+            const auto& bonesJson = json["skeleton"];
+            for (size_t i = 0; i < bonesJson.size() && ok; ++i) {
+                const auto& bj = bonesJson[i];
                 if (!bj.contains("name") || !bj.contains("bind")) { ok = false; break; }
                 Mat4 bind;
                 if (!ReadMat4(bj, "bind", bind)) { ok = false; break; }
                 const std::string name = bj["name"].get<std::string>();
                 const int32 parent = bj.value("parent", -1);
-                if (parent < 0) {
-                    sk->AddRootBone(name, bind);
-                } else {
-                    // 按索引引用父骨骼：这里用名称链重建，保持父子关系
-                    const Bone& pb = sk->GetBone(parent);
-                    sk->AddBone(name, pb.name, bind);
+                // Preserve serialized order/indices exactly: parents may
+                // appear after children (glTF joint order), so rebuild
+                // by index via AddBone(Bone) instead of by parent name.
+                if (parent < -1 ||
+                    parent >= static_cast<int32>(bonesJson.size()) ||
+                    parent == static_cast<int32>(i)) {
+                    ok = false;
+                    break;
                 }
+                const int32 added =
+                    sk->AddBone(Bone(name, parent, bind));
+                ok = added == static_cast<int32>(i);
             }
             if (ok) SetSkeleton(std::move(sk));
         }

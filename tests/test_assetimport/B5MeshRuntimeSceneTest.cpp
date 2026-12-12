@@ -462,6 +462,17 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     EXPECT_NEAR(mats[0].Data()[13], 2.0f, 1e-3f);
     EXPECT_NEAR(mats[1].Data()[12], 1.0f, 1e-3f);
     EXPECT_NEAR(mats[1].Data()[13], 3.0f, 1e-3f);
+
+    // Switching the bound asset to a static mesh must detach the
+    // runtime-attached SkinningComponent (no stale skinned draw).
+    project.PublishMeshOnly(kMeshPath2, MeshJson("MatA", 5.0f),
+                            project.meshGuid);
+    const MeshRuntimeScene::SyncStats switched = fx.runtime.Sync(scene);
+    EXPECT_EQ(switched.loaded, 1u);
+    ASSERT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready)
+        << mc->GetRuntimeError();
+    EXPECT_EQ(owner->GetComponent<SkinningComponent>(), nullptr)
+        << "runtime-attached skinning must detach when mesh goes static";
 }
 
 TEST(MeshRuntimeSceneGLTest, PerEntityMaterialOverrideResolvesAndClears) {
