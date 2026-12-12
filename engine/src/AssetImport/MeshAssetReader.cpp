@@ -72,7 +72,8 @@ bool ReadStringArray(const Json& j, std::vector<std::string>* out) {
 const std::set<std::string>& AllowedRootKeys() {
     static const std::set<std::string> keys = {
         "format", "formatVersion", "sourceFile", "vertices", "indices",
-        "primitives", "materialNames", "imageUris", "bones", "animations"};
+        "primitives", "materialNames", "imageUris", "bones", "animations",
+        "morphTargets", "morphDefaultWeights"};
     return keys;
 }
 
@@ -373,6 +374,69 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         }
     }
 
+    // ── morphTargets (v2, optional) ──────────────────────────────────────
+    if (doc.contains("morphTargets")) {
+        if (version < kSkinnedMeshAssetFormatVersion) {
+            return Fail(kCodeMeshAssetInvalid,
+                        "morphTargets require formatVersion 2");
+        }
+        const Json& targets = doc["morphTargets"];
+        if (!targets.is_array() || targets.size() > 8) {
+            return Fail(kCodeMeshAssetInvalid,
+                        "morphTargets must be a bounded array");
+        }
+        for (size_t ti = 0; ti < targets.size(); ++ti) {
+            const Json& targetJson = targets[ti];
+            const std::string where =
+                "morphTargets[" + std::to_string(ti) + "]";
+            if (!targetJson.is_object() ||
+                !targetJson.contains("positions") ||
+                !targetJson["positions"].is_array() ||
+                targetJson["positions"].size() != out.vertices.size() * 3) {
+                return Fail(kCodeMeshAssetInvalid,
+                            where + " positions must align with vertices");
+            }
+            MeshAssetMorphTarget target;
+            target.deltas.reserve(out.vertices.size());
+            const Json& flat = targetJson["positions"];
+            for (size_t vi = 0; vi < out.vertices.size(); ++vi) {
+                std::array<float, 3> delta{};
+                bool finite = true;
+                for (int c = 0; c < 3; ++c) {
+                    const Json& component = flat[vi * 3 + c];
+                    if (!component.is_number()) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    where + " positions must be numbers");
+                    }
+                    delta[static_cast<size_t>(c)] =
+                        component.get<float>();
+                    finite = finite && std::isfinite(delta[static_cast<size_t>(c)]);
+                }
+                if (!finite) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                where + " positions must be finite");
+                }
+                target.deltas.push_back(delta);
+            }
+            out.morphTargets.push_back(std::move(target));
+        }
+        if (doc.contains("morphDefaultWeights")) {
+            const Json& defaults = doc["morphDefaultWeights"];
+            if (!defaults.is_array() || defaults.size() > 8) {
+                return Fail(kCodeMeshAssetInvalid,
+                            "morphDefaultWeights must be a bounded array");
+            }
+            for (const auto& entry : defaults) {
+                if (!entry.is_number() ||
+                    !std::isfinite(entry.get<float>())) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                "morphDefaultWeights must be finite numbers");
+                }
+                out.morphDefaultWeights.push_back(entry.get<float>());
+            }
+        }
+    }
+
     // ── animations (v2, optional) ────────────────────────────────────────
     if (doc.contains("animations")) {
         if (version < kSkinnedMeshAssetFormatVersion) {
@@ -472,6 +536,71 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
                     track.keys.push_back(key);
                 }
                 clip.tracks.push_back(std::move(track));
+            }
+            if (clipJson.contains("morphTracks")) {
+                const Json& morphTracks = clipJson["morphTracks"];
+                if (!morphTracks.is_array()) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                where + ".morphTracks invalid");
+                }
+                for (size_t mi = 0; mi < morphTracks.size(); ++mi) {
+                    const Json& mtrackJson = morphTracks[mi];
+                    const std::string mwhere =
+                        where + ".morphTracks[" + std::to_string(mi) + "]";
+                    if (!mtrackJson.is_object() ||
+                        !mtrackJson.contains("target") ||
+                        !mtrackJson["target"].is_number_integer() ||
+                        !mtrackJson.contains("keys") ||
+                        !mtrackJson["keys"].is_array() ||
+                        mtrackJson["keys"].size() > kMaxTotalVertices) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    mwhere + " invalid");
+                    }
+                    MeshAssetMorphTrack mtrack;
+                    const int64_t targetIndex =
+                        mtrackJson["target"].get<int64_t>();
+                    if (targetIndex < 0 ||
+                        targetIndex >=
+                            static_cast<int64_t>(out.morphTargets.size())) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    mwhere + ".target out of range");
+                    }
+                    mtrack.target = static_cast<int32_t>(targetIndex);
+                    if (mtrackJson.contains("interpolation")) {
+                        if (!mtrackJson["interpolation"].is_string()) {
+                            return Fail(kCodeMeshAssetInvalid,
+                                        mwhere + ".interpolation invalid");
+                        }
+                        const std::string mode =
+                            mtrackJson["interpolation"].get<std::string>();
+                        if (mode == "STEP") {
+                            mtrack.interpolation = 1;
+                        } else if (mode != "LINEAR") {
+                            return Fail(kCodeMeshAssetInvalid,
+                                        mwhere + ".interpolation invalid");
+                        }
+                    }
+                    for (const auto& keyJson : mtrackJson["keys"]) {
+                        if (!keyJson.is_object() ||
+                            !keyJson.contains("time") ||
+                            !keyJson["time"].is_number() ||
+                            !keyJson.contains("value") ||
+                            !keyJson["value"].is_number()) {
+                            return Fail(kCodeMeshAssetInvalid,
+                                        mwhere + ".keys[] invalid");
+                        }
+                        MeshAssetMorphTrack::Key key;
+                        key.time = keyJson["time"].get<float>();
+                        key.value = keyJson["value"].get<float>();
+                        if (!std::isfinite(key.time) || key.time < 0.0f ||
+                            !std::isfinite(key.value)) {
+                            return Fail(kCodeMeshAssetInvalid,
+                                        mwhere + ".keys[] invalid");
+                        }
+                        mtrack.keys.push_back(key);
+                    }
+                    clip.morphTracks.push_back(std::move(mtrack));
+                }
             }
             out.animations.push_back(std::move(clip));
         }

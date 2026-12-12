@@ -46,6 +46,7 @@ MeshRuntimeLoadResult Fail(MeshRuntimeLoadResult result,
     result.mesh.reset();
     result.skeleton.reset();
     result.skinnedMesh.reset();
+    result.morphs.reset();
     result.animations.clear();
     result.binding.reset();
     return result;
@@ -180,9 +181,48 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
                 }
                 anyTrack = true;
             }
+            for (const auto& mtrack : clip.morphTracks) {
+                if (mtrack.keys.empty() || mtrack.target < 0 ||
+                    mtrack.target >=
+                        static_cast<int32_t>(MorphSet::kMaxTargets))
+                    continue;
+                AnimationTrack& mtarget = timeline->AddFloatTrack(
+                    "$morph" + std::to_string(mtrack.target));
+                if (mtrack.interpolation == 1)
+                    mtarget.SetInterpolation(AnimationInterpolation::Step);
+                for (const auto& key : mtrack.keys)
+                    mtarget.AddKeyFrame(
+                        KeyFrameFloat{key.time, key.value});
+                anyTrack = true;
+            }
             if (anyTrack)
                 result.animations.push_back(std::move(timeline));
         }
+    }
+
+    if (!read.mesh.morphTargets.empty()) {
+        auto morphs = std::make_shared<MorphSet>();
+        morphs->targetCount = static_cast<uint32_t>(std::min<size_t>(
+            read.mesh.morphTargets.size(), MorphSet::kMaxTargets));
+        morphs->vertexCount =
+            static_cast<uint32_t>(read.mesh.vertices.size());
+        morphs->deltas.resize(
+            static_cast<size_t>(morphs->targetCount) * morphs->vertexCount);
+        for (uint32_t t = 0; t < morphs->targetCount; ++t) {
+            const auto& target = read.mesh.morphTargets[t];
+            if (target.deltas.size() != morphs->vertexCount)
+                continue;
+            for (uint32_t vi = 0; vi < morphs->vertexCount; ++vi) {
+                const auto& d = target.deltas[vi];
+                morphs->deltas[static_cast<size_t>(t) * morphs->vertexCount +
+                               vi] = Vec3(d[0], d[1], d[2]);
+            }
+            if (t < read.mesh.morphDefaultWeights.size())
+                morphs->defaultWeights[t] =
+                    read.mesh.morphDefaultWeights[t];
+        }
+        if (morphs->IsValid())
+            result.morphs = std::move(morphs);
     }
 
     AssetImport::MaterialAssetIo io;

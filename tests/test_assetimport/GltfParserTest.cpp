@@ -479,6 +479,12 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     for (float f : {0.0f, 0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 8.0f, 0.0f, 0.0f,
                     0.0f, 0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0.0f})
         AppendFloat(bin, f);
+    const uint32_t morphDeltaOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {1.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 3.0f})
+        AppendFloat(bin, f);
+    const uint32_t morphWeightsOffset = static_cast<uint32_t>(bin.size());
+    AppendFloat(bin, 0.25f);
+    AppendFloat(bin, 1.0f);
     built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
     const uint32_t bvBase =
         static_cast<uint32_t>(built.doc["bufferViews"].size());
@@ -494,6 +500,10 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
         Json::object({{"buffer", 0}, {"byteOffset", rotOffset}, {"byteLength", 32}}));
     built.doc["bufferViews"].push_back(
         Json::object({{"buffer", 0}, {"byteOffset", cubicOffset}, {"byteLength", 72}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", morphDeltaOffset}, {"byteLength", 36}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", morphWeightsOffset}, {"byteLength", 8}}));
     const uint32_t accBase =
         static_cast<uint32_t>(built.doc["accessors"].size());
     built.doc["accessors"].push_back(Json::object(
@@ -508,14 +518,23 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
         {{"bufferView", bvBase + 4}, {"componentType", 5126}, {"count", 2}, {"type", "VEC4"}}));
     built.doc["accessors"].push_back(Json::object(
         {{"bufferView", bvBase + 5}, {"componentType", 5126}, {"count", 6}, {"type", "VEC3"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 6}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 7}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}}));
     const uint32_t weightsAcc = accBase + 1;
     const uint32_t timesAcc = accBase + 2;
     const uint32_t transAcc = accBase + 3;
     const uint32_t rotAcc = accBase + 4;
     const uint32_t cubicAcc = accBase + 5;
+    const uint32_t morphDeltaAcc = accBase + 6;
+    const uint32_t morphWeightsAcc = accBase + 7;
     auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
     attrs["JOINTS_0"] = accBase;
     attrs["WEIGHTS_0"] = weightsAcc;
+    built.doc["meshes"][0]["primitives"][0]["targets"] =
+        Json::array({Json::object({{"POSITION", morphDeltaAcc}})});
+    built.doc["meshes"][0]["weights"] = Json::array({0.25});
     built.doc["nodes"][0]["children"] = Json::array({1});
     built.doc["nodes"].push_back(
         Json::object({{"name", "Hips"},
@@ -557,7 +576,8 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
              Json::object({{"input", timesAcc},
                            {"output", cubicAcc},
                            {"interpolation", "CUBICSPLINE"}}),
-             Json::object({{"input", timesAcc}, {"output", transAcc}})})}});
+             Json::object({{"input", timesAcc},
+                           {"output", morphWeightsAcc}})})}});
     built.doc["animations"] = Json::array({liftClip, cubicClip});
     built.json = built.doc.dump();
 
@@ -570,7 +590,13 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
                                    : result.diagnostics[0].message);
     ASSERT_EQ(result.mesh.bones.size(), 2u);
     ASSERT_EQ(result.mesh.animations.size(), 2u);
-    EXPECT_TRUE(HasDiag(result, kCodeMorphDropped));
+    // Dynamic morph storage (skinned primitive): deltas kept, base not baked.
+    ASSERT_EQ(result.mesh.morphTargets.size(), 1u);
+    ASSERT_EQ(result.mesh.morphTargets[0].positionDeltas.size(), 3u);
+    EXPECT_FLOAT_EQ(result.mesh.morphTargets[0].positionDeltas[1][1], 2.0f);
+    EXPECT_FLOAT_EQ(result.mesh.morphDefaultWeights[0], 0.25f);
+    EXPECT_NEAR(result.mesh.vertices[0].position[1], -0.5f, 1e-6f)
+        << "skinned morph deltas must not bake into base positions";
     const AnimationClipIR& clip = result.mesh.animations[0];
     EXPECT_EQ(clip.name, "Lift");
     EXPECT_FLOAT_EQ(clip.duration, 1.0f);
@@ -587,6 +613,13 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     EXPECT_NEAR(clip.tracks[1].keys[1].value[0], 0.0f, 1e-2f);
     EXPECT_EQ(clip.tracks[1].interpolation, 1) << "STEP sampler must map";
 
+    ASSERT_EQ(result.mesh.animations[1].morphTracks.size(), 1u);
+    EXPECT_EQ(result.mesh.animations[1].morphTracks[0].target, 0);
+    ASSERT_EQ(result.mesh.animations[1].morphTracks[0].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(
+        result.mesh.animations[1].morphTracks[0].keys[0].value, 0.25f);
+    EXPECT_FLOAT_EQ(
+        result.mesh.animations[1].morphTracks[0].keys[1].value, 1.0f);
     const AnimationClipIR& cubic = result.mesh.animations[1];
     EXPECT_EQ(cubic.name, "Cubic");
     ASSERT_EQ(cubic.tracks.size(), 1u);

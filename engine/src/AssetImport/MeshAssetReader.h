@@ -59,11 +59,28 @@ struct MeshAssetAnimationTrack
     std::vector<Key> keys;
 };
 
+struct MeshAssetMorphTrack
+{
+    int32_t target = 0;
+    int32_t interpolation = 0; // 0=Linear, 1=Step
+    struct Key {
+        float time = 0.0f;
+        float value = 0.0f;
+    };
+    std::vector<Key> keys;
+};
+
 struct MeshAssetAnimation
 {
     std::string name;
     float duration = 0.0f;
     std::vector<MeshAssetAnimationTrack> tracks;
+    std::vector<MeshAssetMorphTrack> morphTracks;
+};
+
+struct MeshAssetMorphTarget
+{
+    std::vector<std::array<float, 3>> deltas; // per-vertex, vertex-aligned
 };
 
 struct MeshAsset
@@ -75,6 +92,8 @@ struct MeshAsset
     std::vector<MeshAssetSpan> primitives;
     std::vector<MeshAssetBone> bones; // v2 skeleton (empty = unskinned)
     std::vector<MeshAssetAnimation> animations; // v2 clips (empty = none)
+    std::vector<MeshAssetMorphTarget> morphTargets; // dynamic morphs
+    std::vector<float> morphDefaultWeights;
     std::vector<std::string> materialNames;
     std::vector<MeshAssetImageRef> images;
 };

@@ -11,7 +11,9 @@
 #include "Engine/Rendering/ShadowMapper.h"
 #include "Engine/Rendering/IBLBaker.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
+#include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 
@@ -371,6 +373,24 @@ namespace AssetImport { struct MeshMaterialBinding; }
         std::unordered_map<const class SkinnedMesh*,
                            std::shared_ptr<class VertexArray>>
             m_SkinnedVertexArrays;
+
+        // Morph VAO cache: skinned layout + per-target delta buffers
+        // (loc6..), keyed by (mesh, morph set) identity.
+        std::shared_ptr<class VertexArray> GetOrCreateMorphVao(
+            const class SkinnedMesh& skinnedMesh,
+            const class MorphSet& morphs);
+        std::map<std::pair<const class SkinnedMesh*, const class MorphSet*>,
+                 std::shared_ptr<class VertexArray>>
+            m_MorphVertexArrays;
+
+        // Shared skinned-draw setup for every pass: validates the
+        // binding (skeleton + mesh, <=64 bones), uploads bone matrices
+        // and morph weights, binds the (morph) VAO. Returns the VAO to
+        // draw or nullptr when the static path should be used. Caller
+        // must EndSkinnedDraw(shader) after drawing.
+        std::shared_ptr<class VertexArray> BeginSkinnedDraw(
+            class SkinningComponent* skin, class Shader& shader);
+        static void EndSkinnedDraw(class Shader& shader);
         MeshGpuCache m_GpuMeshCache;
         std::unordered_map<MeshGpuResourceKey,
                            std::shared_ptr<const AssetImport::MeshMaterialBinding>,

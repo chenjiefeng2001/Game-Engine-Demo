@@ -122,6 +122,7 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
             if (skin && skin->GetSkeleton() != entry.skeleton) {
                 skin->SetSkeleton(entry.skeleton);
                 skin->SetSkinnedMesh(entry.skinnedMesh);
+                skin->SetMorphSet(entry.morphs);
                 skin->SetRuntimeAttached(true);
                 // S4: attach the first clip (paused — editor scrub seeks
                 // it; there is no play transport in the editor yet).
@@ -132,6 +133,8 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
                        !entry.animations.empty()) {
                 skin->SetAnimation(entry.animations.front());
             }
+            if (skin && skin->GetMorphSet() != entry.morphs)
+                skin->SetMorphSet(entry.morphs);
         };
 
     std::unordered_map<std::string, std::vector<MeshComponent*>> components;
@@ -203,6 +206,7 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
         entry.mesh = loaded.mesh;
         entry.skeleton = loaded.skeleton;
         entry.skinnedMesh = loaded.skinnedMesh;
+        entry.morphs = loaded.morphs;
         entry.animations = loaded.animations;
         entry.key = loaded.key;
         entry.binding = loaded.binding;

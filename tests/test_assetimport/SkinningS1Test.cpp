@@ -193,6 +193,56 @@ TEST(SkinningS1Test, AnimationsRoundTripThroughV2) {
     EXPECT_FLOAT_EQ(got.tracks[1].keys[0].value[2], 90.0f);
 }
 
+TEST(SkinningS1Test, MorphTargetsAndTracksRoundTripThroughV2) {
+    MeshImportIR ir = MakeSkinnedIr();
+    BoneIR root;
+    root.name = "Hips";
+    ir.bones = {root};
+    MorphTargetIR target;
+    target.positionDeltas = {{0.0f, 1.0f, 0.0f},
+                             {0.0f, 2.0f, 0.0f},
+                             {3.0f, 0.0f, 0.0f}};
+    ir.morphTargets = {target};
+    ir.morphDefaultWeights = {0.25f};
+
+    AnimationClipIR clip;
+    clip.name = "Morph";
+    clip.duration = 1.0f;
+    MorphTrackIR mtrack;
+    mtrack.target = 0;
+    mtrack.keys.push_back(MorphTrackIR::Key{0.0f, 0.25f});
+    mtrack.keys.push_back(MorphTrackIR::Key{1.0f, 1.0f});
+    clip.morphTracks = {mtrack};
+    ir.animations = {clip};
+
+    const std::string text = SerializeMeshAssetJson(ir);
+    EXPECT_NE(text.find("\"morphTargets\""), std::string::npos);
+    EXPECT_NE(text.find("\"morphTracks\""), std::string::npos);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    ASSERT_TRUE(read.ok) << read.error;
+    ASSERT_EQ(read.mesh.morphTargets.size(), 1u);
+    ASSERT_EQ(read.mesh.morphTargets[0].deltas.size(), 3u);
+    EXPECT_FLOAT_EQ(read.mesh.morphTargets[0].deltas[1][1], 2.0f);
+    ASSERT_EQ(read.mesh.morphDefaultWeights.size(), 1u);
+    EXPECT_FLOAT_EQ(read.mesh.morphDefaultWeights[0], 0.25f);
+    ASSERT_EQ(read.mesh.animations.size(), 1u);
+    ASSERT_EQ(read.mesh.animations[0].morphTracks.size(), 1u);
+    EXPECT_EQ(read.mesh.animations[0].morphTracks[0].target, 0);
+    ASSERT_EQ(read.mesh.animations[0].morphTracks[0].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(read.mesh.animations[0].morphTracks[0].keys[1].value,
+                    1.0f);
+}
+
+TEST(SkinningS1Test, MisalignedMorphDeltasAreRejected) {
+    MeshImportIR ir = MakeSkinnedIr();
+    MorphTargetIR target;
+    target.positionDeltas = {{0.0f, 1.0f, 0.0f}}; // 1 delta, 3 vertices
+    ir.morphTargets = {target};
+    const std::string text = SerializeMeshAssetJson(ir);
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    EXPECT_FALSE(read.ok);
+}
+
 TEST(SkinningS1Test, UnknownInterpolationIsRejected) {
     MeshImportIR ir = MakeSkinnedIr();
     BoneIR root;

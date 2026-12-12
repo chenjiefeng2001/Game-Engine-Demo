@@ -52,6 +52,19 @@ namespace Engine {
         m_SkinnedMesh = std::move(mesh);
     }
 
+    void SkinningComponent::SetMorphSet(std::shared_ptr<MorphSet> morphs) {
+        m_MorphSet = std::move(morphs);
+        for (uint32_t t = 0; t < MorphSet::kMaxTargets; ++t) {
+            m_MorphWeights[t] =
+                (m_MorphSet && t < m_MorphSet->targetCount &&
+                 m_MorphSet->IsValid())
+                    ? m_MorphSet->defaultWeights[t]
+                    : 0.0f;
+        }
+        if (m_Skeleton)
+            EvaluatePose();
+    }
+
     // ============================================================
     // 动画
     // ============================================================
@@ -100,6 +113,23 @@ namespace Engine {
 
         // 3. 同步蒙皮矩阵缓存
         m_SkinningMatrices = m_Skeleton->GetSkinningMatrices();
+
+        // 4. Morph weights from "$morph{t}" float tracks (or defaults).
+        if (m_MorphSet && m_MorphSet->IsValid()) {
+            for (uint32_t t = 0; t < m_MorphSet->targetCount; ++t) {
+                float w = m_MorphSet->defaultWeights[t];
+                if (m_Animation) {
+                    if (const AnimationTrack* track =
+                            m_Animation->GetFloatTrack(
+                                "$morph" + std::to_string(t))) {
+                        if (!track->IsEmpty())
+                            w = track->EvaluateFloat(
+                                m_Animation->GetLocalTime());
+                    }
+                }
+                m_MorphWeights[t] = w;
+            }
+        }
     }
 
     // ============================================================
@@ -165,6 +195,21 @@ namespace Engine {
             mv["vertices"] = std::move(verts);
             mv["indices"]  = m_SkinnedMesh->GetIndices();
             json["skinnedMesh"] = std::move(mv);
+        }
+
+        if (m_MorphSet && m_MorphSet->IsValid()) {
+            nlohmann::json mj;
+            mj["targetCount"] = m_MorphSet->targetCount;
+            mj["vertexCount"] = m_MorphSet->vertexCount;
+            nlohmann::json defaults = nlohmann::json::array();
+            for (uint32_t t = 0; t < m_MorphSet->targetCount; ++t)
+                defaults.push_back(m_MorphSet->defaultWeights[t]);
+            mj["defaults"] = std::move(defaults);
+            nlohmann::json deltas = nlohmann::json::array();
+            for (const Vec3& d : m_MorphSet->deltas)
+                deltas.push_back({d.x, d.y, d.z});
+            mj["deltas"] = std::move(deltas);
+            json["morphSet"] = std::move(mj);
         }
 
         if (m_Animation) {
@@ -324,6 +369,32 @@ namespace Engine {
                     m_Animation->Seek(aj["localTime"].get<float>());
                 if (aj.value("playing", false)) m_Animation->Play();
             }
+        }
+
+        // Morph set (deltas + defaults; weights re-derive from tracks)
+        if (json.contains("morphSet") && json["morphSet"].is_object()) {
+            const auto& mj = json["morphSet"];
+            auto morphs = std::make_shared<MorphSet>();
+            morphs->targetCount = mj.value("targetCount", 0u);
+            morphs->vertexCount = mj.value("vertexCount", 0u);
+            if (mj.contains("defaults") && mj["defaults"].is_array()) {
+                const auto& defaults = mj["defaults"];
+                for (uint32_t t = 0;
+                     t < MorphSet::kMaxTargets && t < defaults.size(); ++t)
+                    morphs->defaultWeights[t] = defaults[t].get<float>();
+            }
+            if (mj.contains("deltas") && mj["deltas"].is_array()) {
+                morphs->deltas.reserve(mj["deltas"].size());
+                for (const auto& dj : mj["deltas"]) {
+                    if (!dj.is_array() || dj.size() < 3)
+                        continue;
+                    morphs->deltas.push_back(Vec3(dj[0].get<float>(),
+                                                  dj[1].get<float>(),
+                                                  dj[2].get<float>()));
+                }
+            }
+            if (morphs->IsValid())
+                SetMorphSet(std::move(morphs));
         }
 
         // 让克隆体立即拥有有效姿势与蒙皮矩阵

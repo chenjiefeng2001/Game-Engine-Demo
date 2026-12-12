@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Animation/AnimationLocalTimeline.h"
+#include "Engine/Animation/MorphSet.h"
 #include "Engine/Animation/Skeleton.h"
 #include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Core/Content/MeshAssetResolver.h"
@@ -34,6 +35,7 @@ struct MeshRuntimeLoadResult {
     // the skeleton overlay (bit 11) already reads the attached pose.
     std::shared_ptr<Skeleton> skeleton;
     std::shared_ptr<SkinnedMesh> skinnedMesh;
+    std::shared_ptr<MorphSet> morphs; // dynamic morphs (<=4 targets consumed)
     // S4: source animation clips as scrub-ready timelines (paused; the
     // first is attached to the SkinningComponent, the rest are carried
     // for future clip selection).

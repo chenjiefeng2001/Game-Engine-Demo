@@ -11,6 +11,7 @@
  * v2 RenderCommand 扩展：添加工厂函数从旧版 RenderCommand + Handle 创建。
  */
 
+#include "Engine/Animation/MorphSet.h"
 #include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Core/RHI/Handle.h"
 #include "Engine/Core/RHI/RenderCommand.h"
@@ -124,6 +125,9 @@ struct RenderPacket {
 struct SkinningSnapshot {
     std::shared_ptr<SkinnedMesh> skinnedMesh;
     std::vector<Mat4> boneMatrices;
+    std::shared_ptr<Engine::MorphSet> morphSet;
+    float morphWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    uint32_t morphCount = 0;
 };
 
 struct SceneExtraction {
