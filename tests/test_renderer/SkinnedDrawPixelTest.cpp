@@ -334,4 +334,161 @@ TEST(SkinnedDrawPixelTest, DepthPrePassDeformsBothPasses) {
     glfwTerminate();
 }
 
+// Object-ID pick pass must rasterize the scrubbed pose, not the bind
+// pose: at bind the center pixel carries the entity id, after
+// ScrubTo(1.0) the center has no hit (sentinel survives).
+TEST(SkinnedDrawPixelTest, ObjectIdPassUsesScrubbedPose) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "SkinnedPick", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto pickShader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/mesh_pick.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/pick.frag"));
+    ASSERT_TRUE(pickShader && pickShader->GetNativeHandle() != 0)
+        << "mesh_pick program failed to compile/link";
+
+    // FBO: attachment 0 unused RGBA8 (pick.frag writes location 1),
+    // attachment 1 RGBA32I for the integer entity id.
+    uint32_t fbo = 0, color0 = 0, ids = 0, depth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &color0);
+    gl.BindTexture(GL_TEXTURE_2D, color0);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, color0, 0);
+    gl.GenTextures(1, &ids);
+    gl.BindTexture(GL_TEXTURE_2D, ids);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32I, kSize, kSize, 0, GL_RGBA_INTEGER,
+                  GL_INT, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+                            GL_TEXTURE_2D, ids, 0);
+    gl.GenRenderbuffers(1, &depth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, depth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, depth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    auto skeleton = std::make_shared<Engine::Skeleton>();
+    skeleton->AddRootBone("root", Engine::Mat4());
+    auto timeline =
+        std::make_shared<Engine::AnimationLocalTimeline>("lift");
+    auto& track = timeline->AddFloatTrack("root.position");
+    track.SetPropertyType(Engine::AnimationPropertyType::Vec3);
+    track.AddKeyFrame(Engine::KeyFrameVec3{0.0f, Engine::Vec3(0, 0, 0)});
+    track.AddKeyFrame(Engine::KeyFrameVec3{1.0f, Engine::Vec3(0, 2.5f, 0)});
+    timeline->SetDuration(1.0f);
+    timeline->Play();
+
+    const std::array<Engine::Vec3, 3> positions = {
+        Engine::Vec3(-1, -1, 0), Engine::Vec3(1, -1, 0),
+        Engine::Vec3(0, 1, 0)};
+    std::vector<Engine::SkinnedVertex> skinnedVertices;
+    std::vector<Engine::Vertex3D> staticVertices;
+    for (const auto& p : positions) {
+        Engine::SkinnedVertex sv;
+        sv.position = p;
+        sv.normal = Engine::Vec3(0, 0, 1);
+        sv.texCoord = Engine::Vec2(0, 0);
+        sv.boneWeights[0] = 1.0f;
+        skinnedVertices.push_back(sv);
+        Engine::Vertex3D v;
+        v.position = p;
+        v.normal = Engine::Vec3(0, 0, 1);
+        staticVertices.push_back(v);
+    }
+    auto skinnedMesh = std::make_shared<Engine::SkinnedMesh>(
+        skinnedVertices, std::vector<uint32_t>{0, 1, 2});
+
+    auto go = std::make_shared<GameObject>("SkinnedPick");
+    auto* mc = go->AddComponent<MeshComponent>();
+    mc->SetMesh(std::make_shared<Engine::Mesh>(
+        staticVertices, std::vector<uint32_t>{0, 1, 2}));
+    auto* skin = go->AddComponent<Engine::SkinningComponent>();
+    ASSERT_NE(skin, nullptr);
+    skin->SetSkeleton(skeleton);
+    skin->SetSkinnedMesh(skinnedMesh);
+    skin->SetAnimation(timeline);
+    std::vector<GameObject*> objects{go.get()};
+    const int expectedId = static_cast<int>(go->GetID());
+    ASSERT_GT(expectedId, 0);
+
+    MeshRenderer renderer(*factory, *context);
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    auto drawCenterId = [&]() {
+        glfwMakeContextCurrent(window);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        const GLenum buffers[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+        gl.DrawBuffers(2, buffers);
+        gl.Viewport(0, 0, kSize, kSize);
+        const GLint sentinel[4] = {-7, -7, -7, -7};
+        gl.ClearBufferiv(GL_COLOR, 1, sentinel);
+        gl.ClearDepth(0.0); // reverse-Z camera
+        gl.Clear(GL_DEPTH_BUFFER_BIT);
+        gl.Enable(GL_DEPTH_TEST);
+        gl.DepthFunc(GL_GREATER);
+        const uint32_t draws = renderer.RenderObjectIds(objects, pickShader);
+        EXPECT_EQ(draws, 1u);
+        gl.Finish();
+        gl.ReadBuffer(GL_COLOR_ATTACHMENT1);
+        GLint out = 0;
+        gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RED_INTEGER, GL_INT,
+                      &out);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        return static_cast<int>(out);
+    };
+
+    skin->ScrubTo(0.0f);
+    const int bindId = drawCenterId();
+    skin->ScrubTo(1.0f);
+    const int scrubbedId = drawCenterId();
+
+    EXPECT_EQ(bindId, expectedId)
+        << "bind-pose pick must hit the entity (pick shader constant?)";
+    EXPECT_EQ(scrubbedId, -7)
+        << "scrubbed pick center must miss (sentinel), got " << scrubbedId;
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &color0);
+    gl.DeleteTextures(1, &ids);
+    gl.DeleteRenderbuffers(1, &depth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 } // namespace

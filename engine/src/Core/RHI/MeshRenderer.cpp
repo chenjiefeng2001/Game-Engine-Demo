@@ -1117,6 +1117,30 @@ namespace Engine {
             const int entityId = static_cast<int>(obj->GetID());
             shader->SetInt("u_EntityID", entityId > 0 ? entityId : -1);
 
+            // Pick footprints track the drawn pose: skinned objects
+            // rasterize through the bone VAO when the pick shader
+            // consumes the skinning uniforms (missing ones are ignored).
+            bool drewSkinned = false;
+            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
+                const auto& boneMatrices = skin->GetSkinningMatrices();
+                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
+                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    if (auto skinnedVao =
+                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
+                        shader->SetInt("u_SkinningEnabled", 1);
+                        shader->SetMat4Array(
+                            "u_BoneMatrices", boneMatrices[0].Data(),
+                            static_cast<uint32_t>(boneMatrices.size()));
+                        skinnedVao->Bind();
+                        m_Context.DrawIndexed(skinnedVao);
+                        shader->SetInt("u_SkinningEnabled", 0);
+                        ++draws;
+                        drewSkinned = true;
+                    }
+                }
+            }
+            if (drewSkinned) continue;
+
             gpu->GetVertexArray()->Bind();
             if (gpu->Spans().empty()) {
                 m_Context.DrawIndexed(gpu->GetVertexArray());
