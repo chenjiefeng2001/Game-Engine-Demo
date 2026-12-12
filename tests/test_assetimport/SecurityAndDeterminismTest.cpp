@@ -155,7 +155,7 @@ TEST(AssetImportSecurityTest, ExternalBufferMissing) {
     EXPECT_TRUE(HasDiag(r, kCodeExternalBufferReadFail));
 }
 
-TEST(AssetImportSecurityTest, SparseAccessorRejected) {
+TEST(AssetImportSecurityTest, SparseMalformedFailsClosed) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["accessors"][0]["sparse"] = Json::object();
@@ -164,10 +164,10 @@ TEST(AssetImportSecurityTest, SparseAccessorRejected) {
     dir.Write("tri.bin", built.bin.data(), built.bin.size());
     const ImportResult r = GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
     EXPECT_FALSE(r.ok);
-    EXPECT_TRUE(HasDiag(r, kCodeSparseUnsupported));
+    EXPECT_TRUE(HasDiag(r, kCodeMissingField));
 }
 
-TEST(AssetImportSecurityTest, InterleavedBufferViewRejected) {
+TEST(AssetImportSecurityTest, InterleavedOutOfRangeFailsClosed) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["bufferViews"][0]["byteStride"] = 20;
@@ -176,7 +176,7 @@ TEST(AssetImportSecurityTest, InterleavedBufferViewRejected) {
     dir.Write("tri.bin", built.bin.data(), built.bin.size());
     const ImportResult r = GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
     EXPECT_FALSE(r.ok);
-    EXPECT_TRUE(HasDiag(r, kCodeInterleavedUnsupported));
+    EXPECT_TRUE(HasDiag(r, kCodeAccessorBounds));
 }
 
 TEST(AssetImportSecurityTest, PositionRequiresFloatComponent) {

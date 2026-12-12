@@ -45,6 +45,10 @@ struct ParserState
     uint32_t totalInstancedPrimitives = 0;
     std::unordered_map<uint32_t, MatCM> nodeWorlds;
     bool sawSkinAttributes = false;
+    // Materialized (de-interleaved / sparse-applied) accessor payloads,
+    // cached by accessor index; inner buffers keep stable heap storage.
+    std::vector<std::vector<uint8_t>> materialized;
+    std::unordered_map<uint32_t, size_t> materializedByAccessor;
 
     size_t BufferSize(uint32_t bufferIndex) const {
         if (glbMode && bufferIndex == 0) return glbBinSize;
@@ -373,11 +377,6 @@ bool ResolveAccessor(ParserState& s, uint32_t accessorIndex, AccessorView* view,
         Diag(s, ImportSeverity::Error, kCodeValueInvalid, location, "accessor entry is not an object");
         return false;
     }
-    if (acc.contains("sparse")) {
-        Diag(s, ImportSeverity::Error, kCodeSparseUnsupported, location,
-             "sparse accessors unsupported in v1");
-        return false;
-    }
     uint32_t count = 0;
     if (!GetU32(acc, "count", &count) || count == 0) {
         Diag(s, ImportSeverity::Error, kCodeMissingField, LocJoin(location, "count"),
@@ -407,81 +406,259 @@ bool ResolveAccessor(ParserState& s, uint32_t accessorIndex, AccessorView* view,
             return false;
         }
     }
-    uint32_t viewIdx = 0;
-    if (!GetU32(acc, "bufferView", &viewIdx)) {
-        Diag(s, ImportSeverity::Error, kCodeMissingField, LocJoin(location, ".bufferView"),
-             "bufferView missing (sparse excluded in v1)");
-        return false;
-    }
-    const Json& doc2 = *s.doc;
-    if (!doc2.contains("bufferViews") || !doc2["bufferViews"].is_array() ||
-        viewIdx >= CountOf(doc2["bufferViews"])) {
-        Diag(s, ImportSeverity::Error, kCodeBufferViewBounds, LocJoin(location, ".bufferView"),
-             "bufferView index out of range");
-        return false;
-    }
-    const Json& viewJson = doc2["bufferViews"][viewIdx];
-    if (!viewJson.is_object()) {
-        Diag(s, ImportSeverity::Error, kCodeValueInvalid, Loc("bufferViews", viewIdx),
-             "bufferView entry is not an object");
-        return false;
-    }
-    uint32_t bufferIdx = 0;
-    if (!GetU32(viewJson, "buffer", &bufferIdx)) {
-        Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
-             Loc("bufferViews", viewIdx), "buffer reference missing");
-        return false;
-    }
-    if (bufferIdx >= s.buffers.size()) {
-        Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
-             Loc("bufferViews", viewIdx), "buffer reference out of range");
-        return false;
-    }
-    uint32_t viewOffset = 0;
-    GetU32(viewJson, "byteOffset", &viewOffset);
-    uint32_t viewLen = 0;
-    if (!GetU32(viewJson, "byteLength", &viewLen) || viewLen == 0) {
-        Diag(s, ImportSeverity::Error, kCodeMissingField,
-             LocJoin(Loc("bufferViews", viewIdx), "byteLength"),
-             "byteLength missing or zero");
-        return false;
-    }
-    uint32_t stride = 0;
-    GetU32(viewJson, "byteStride", &stride);
-    if (stride != 0) {
-        Diag(s, ImportSeverity::Error, kCodeInterleavedUnsupported,
-             Loc("bufferViews", viewIdx),
-             "interleaved (non-zero byteStride) views unsupported in v1");
-        return false;
-    }
-    const size_t bufSize = s.BufferSize(bufferIdx);
-    const uint64_t viewOff64 = static_cast<uint64_t>(viewOffset);
-    const uint64_t viewLen64 = static_cast<uint64_t>(viewLen);
-    if (viewOff64 + viewLen64 > static_cast<uint64_t>(bufSize)) {
-        Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
-             Loc("bufferViews", viewIdx), "bufferView range exceeds buffer size");
-        return false;
-    }
-    uint32_t accOffset = 0;
-    GetU32(acc, "byteOffset", &accOffset);
     const uint32_t comps = ComponentsOf(typeStr);
     const uint32_t compSize = ComponentSize(compType);
-    const size_t byteStart = static_cast<size_t>(viewOffset) + static_cast<size_t>(accOffset);
-    if (compSize > 0 && byteStart % compSize != 0) {
+    const size_t elemSize = static_cast<size_t>(comps) * compSize;
+
+    // Sparse overlay structure (validated when materializing).
+    const bool hasSparse = acc.contains("sparse");
+    uint32_t sparseCount = 0;
+    uint32_t sparseIndexView = 0xFFFFFFFFu, sparseIndexOffset = 0;
+    uint32_t sparseIndexType = 0;
+    uint32_t sparseValueView = 0xFFFFFFFFu, sparseValueOffset = 0;
+    if (hasSparse) {
+        const Json& sparse = acc["sparse"];
+        if (!sparse.is_object() ||
+            !GetU32(sparse, "count", &sparseCount) || sparseCount == 0 ||
+            sparseCount > count) {
+            Diag(s, ImportSeverity::Error, kCodeMissingField,
+                 LocJoin(location, "sparse.count"),
+                 "sparse count missing/zero/exceeds accessor count");
+            return false;
+        }
+        const Json* indices = sparse.contains("indices") &&
+                                      sparse["indices"].is_object()
+                                  ? &sparse["indices"]
+                                  : nullptr;
+        const Json* values = sparse.contains("values") &&
+                                     sparse["values"].is_object()
+                                 ? &sparse["values"]
+                                 : nullptr;
+        if (!indices || !values ||
+            !GetU32(*indices, "bufferView", &sparseIndexView) ||
+            !GetU32(*indices, "componentType", &sparseIndexType) ||
+            (sparseIndexType != 5121 && sparseIndexType != 5123 &&
+             sparseIndexType != 5125) ||
+            !GetU32(*values, "bufferView", &sparseValueView)) {
+            Diag(s, ImportSeverity::Error, kCodeMissingField,
+                 LocJoin(location, "sparse"),
+                 "sparse indices/values malformed");
+            return false;
+        }
+        GetU32(*indices, "byteOffset", &sparseIndexOffset);
+        GetU32(*values, "byteOffset", &sparseValueOffset);
+    }
+
+    const auto cachedIt = s.materializedByAccessor.find(accessorIndex);
+    if (cachedIt != s.materializedByAccessor.end()) {
+        const std::vector<uint8_t>& owned =
+            s.materialized[cachedIt->second];
+        view->data = owned.data();
+        view->byteCount = owned.size();
+        view->componentType = compType;
+        view->componentCount = comps;
+        view->count = count;
+        view->normalized = normalizedFlag;
+        return true;
+    }
+
+    const bool hasView = acc.contains("bufferView");
+    if (!hasView && !hasSparse) {
+        Diag(s, ImportSeverity::Error, kCodeMissingField, LocJoin(location, ".bufferView"),
+             "bufferView missing");
+        return false;
+    }
+
+    uint32_t viewIdx = 0;
+    uint32_t stride = 0;
+    uint32_t viewStartValue = 0;
+    size_t byteStart = 0;
+    uint32_t viewLen = 0;
+    const uint8_t* baseData = nullptr;
+    if (hasView) {
+        if (!GetU32(acc, "bufferView", &viewIdx)) {
+            Diag(s, ImportSeverity::Error, kCodeMissingField, LocJoin(location, ".bufferView"),
+                 "bufferView missing");
+            return false;
+        }
+        const Json& doc2 = *s.doc;
+        if (!doc2.contains("bufferViews") || !doc2["bufferViews"].is_array() ||
+            viewIdx >= CountOf(doc2["bufferViews"])) {
+            Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
+                 LocJoin(location, ".bufferView"), "bufferView index out of range");
+            return false;
+        }
+        const Json& viewJson = doc2["bufferViews"][viewIdx];
+        if (!viewJson.is_object()) {
+            Diag(s, ImportSeverity::Error, kCodeValueInvalid, Loc("bufferViews", viewIdx),
+                 "bufferView entry is not an object");
+            return false;
+        }
+        uint32_t bufferIdx = 0;
+        if (!GetU32(viewJson, "buffer", &bufferIdx)) {
+            Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
+                 Loc("bufferViews", viewIdx), "buffer reference missing");
+            return false;
+        }
+        if (bufferIdx >= s.buffers.size() && !(s.glbMode && bufferIdx == 0)) {
+            Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
+                 Loc("bufferViews", viewIdx), "buffer reference out of range");
+            return false;
+        }
+        uint32_t viewOffset = 0;
+        GetU32(viewJson, "byteOffset", &viewOffset);
+        viewStartValue = viewOffset;
+        if (!GetU32(viewJson, "byteLength", &viewLen) || viewLen == 0) {
+            Diag(s, ImportSeverity::Error, kCodeMissingField,
+                 LocJoin(Loc("bufferViews", viewIdx), "byteLength"),
+                 "byteLength missing or zero");
+            return false;
+        }
+        GetU32(viewJson, "byteStride", &stride);
+        const size_t bufSize = s.BufferSize(bufferIdx);
+        if (static_cast<uint64_t>(viewOffset) + static_cast<uint64_t>(viewLen) >
+            static_cast<uint64_t>(bufSize)) {
+            Diag(s, ImportSeverity::Error, kCodeBufferViewBounds,
+                 Loc("bufferViews", viewIdx), "bufferView range exceeds buffer size");
+            return false;
+        }
+        uint32_t accOffset = 0;
+        GetU32(acc, "byteOffset", &accOffset);
+        byteStart = static_cast<size_t>(viewOffset) + static_cast<size_t>(accOffset);
+        if (compSize > 0 && byteStart % compSize != 0) {
+            Diag(s, ImportSeverity::Error, kCodeBadAlignment, location,
+                 "accessor byteOffset misaligned to component size");
+            return false;
+        }
+        baseData = s.BufferData(bufferIdx);
+        view->componentType = compType;
+        view->componentCount = comps;
+        view->count = count;
+        view->normalized = normalizedFlag;
+        // Keep accOffset for range math below via byteStart-viewOffset.
+        if (!hasSparse && (stride == 0 || stride == elemSize)) {
+            const size_t byteLen = static_cast<size_t>(count) * elemSize;
+            if (static_cast<uint64_t>(accOffset) + static_cast<uint64_t>(byteLen) >
+                static_cast<uint64_t>(viewLen)) {
+                Diag(s, ImportSeverity::Error, kCodeAccessorBounds, location,
+                     "accessor byte range exceeds bufferView");
+                return false;
+            }
+            view->data = baseData + byteStart;
+            view->byteCount = byteLen;
+            return true;
+        }
+    }
+
+    // Materialize: de-interleave and/or apply sparse overlay into a
+    // packed owned buffer (cached per accessor).
+    if (stride != 0 && stride < elemSize) {
+        Diag(s, ImportSeverity::Error, kCodeValueInvalid, location,
+             "byteStride smaller than element size");
+        return false;
+    }
+    if (stride != 0 && compSize > 0 && stride % compSize != 0) {
         Diag(s, ImportSeverity::Error, kCodeBadAlignment, location,
-             "accessor byteOffset misaligned to component size");
+             "byteStride misaligned to component size");
         return false;
     }
-    const size_t elems = static_cast<size_t>(count) * comps;
-    const size_t byteLen = elems * compSize;
-    if (static_cast<uint64_t>(accOffset) + static_cast<uint64_t>(byteLen) >
-        static_cast<uint64_t>(viewLen)) {
-        Diag(s, ImportSeverity::Error, kCodeAccessorBounds, location,
-             "accessor byte range exceeds bufferView");
-        return false;
+    std::vector<uint8_t> owned(static_cast<size_t>(count) * elemSize, 0);
+    if (hasView) {
+        const size_t strideEff = stride != 0 ? stride : elemSize;
+        const uint64_t lastEnd = static_cast<uint64_t>(byteStart) +
+                                 static_cast<uint64_t>(count - 1) * strideEff +
+                                 elemSize;
+        const uint64_t viewWindowEnd =
+            static_cast<uint64_t>(viewStartValue) + viewLen;
+        if (!baseData || lastEnd > viewWindowEnd) {
+            Diag(s, ImportSeverity::Error, kCodeAccessorBounds, location,
+                 "accessor byte range exceeds bufferView");
+            return false;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            std::memcpy(owned.data() + static_cast<size_t>(i) * elemSize,
+                        baseData + byteStart +
+                            static_cast<size_t>(i) * strideEff,
+                        elemSize);
+        }
     }
-    view->data = s.BufferData(bufferIdx) + byteStart;
-    view->byteCount = byteLen;
+    if (hasSparse) {
+        const auto sparseViewBytes = [&](uint32_t viewIndex,
+                                         uint32_t byteOffset, size_t need,
+                                         const uint8_t** outData,
+                                         const char* what) {
+            const Json& doc3 = *s.doc;
+            if (!doc3.contains("bufferViews") ||
+                !doc3["bufferViews"].is_array() || viewIndex >= CountOf(doc3["bufferViews"])) {
+                Diag(s, ImportSeverity::Error, kCodeBufferViewBounds, location,
+                     std::string(what) + " bufferView out of range");
+                return false;
+            }
+            const Json& vj = doc3["bufferViews"][viewIndex];
+            uint32_t bufIdx = 0, vOff = 0, vLen = 0;
+            if (!vj.is_object() || !GetU32(vj, "buffer", &bufIdx) ||
+                !(bufIdx < s.buffers.size() || (s.glbMode && bufIdx == 0)) ||
+                !GetU32(vj, "byteLength", &vLen) || vLen == 0) {
+                Diag(s, ImportSeverity::Error, kCodeBufferViewBounds, location,
+                     std::string(what) + " bufferView malformed");
+                return false;
+            }
+            GetU32(vj, "byteOffset", &vOff);
+            if (static_cast<uint64_t>(byteOffset) + need >
+                static_cast<uint64_t>(vLen)) {
+                Diag(s, ImportSeverity::Error, kCodeAccessorBounds, location,
+                     std::string(what) + " range exceeds bufferView");
+                return false;
+            }
+            const uint8_t* base = s.BufferData(bufIdx);
+            if (!base) {
+                Diag(s, ImportSeverity::Error, kCodeBufferViewBounds, location,
+                     std::string(what) + " buffer data unavailable");
+                return false;
+            }
+            *outData = base + vOff + byteOffset;
+            return true;
+        };
+        const size_t indexSize = sparseIndexType == 5121 ? 1
+                                 : sparseIndexType == 5123 ? 2 : 4;
+        const uint8_t* indexData = nullptr;
+        if (!sparseViewBytes(sparseIndexView, sparseIndexOffset,
+                             static_cast<size_t>(sparseCount) * indexSize,
+                             &indexData, "sparse indices"))
+            return false;
+        const uint8_t* valueData = nullptr;
+        if (!sparseViewBytes(sparseValueView, sparseValueOffset,
+                             static_cast<size_t>(sparseCount) * elemSize,
+                             &valueData, "sparse values"))
+            return false;
+        for (uint32_t k = 0; k < sparseCount; ++k) {
+            uint32_t indexValue = 0;
+            if (indexSize == 1) {
+                indexValue = indexData[k];
+            } else if (indexSize == 2) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, indexData + static_cast<size_t>(k) * 2, 2);
+                indexValue = raw;
+            } else {
+                std::memcpy(&indexValue,
+                            indexData + static_cast<size_t>(k) * 4, 4);
+            }
+            if (indexValue >= count) {
+                Diag(s, ImportSeverity::Error, kCodeAccessorBounds, location,
+                     "sparse index out of range");
+                return false;
+            }
+            std::memcpy(owned.data() +
+                            static_cast<size_t>(indexValue) * elemSize,
+                        valueData + static_cast<size_t>(k) * elemSize,
+                        elemSize);
+        }
+    }
+    s.materialized.push_back(std::move(owned));
+    const size_t slot = s.materialized.size() - 1;
+    s.materializedByAccessor[accessorIndex] = slot;
+    view->data = s.materialized[slot].data();
+    view->byteCount = s.materialized[slot].size();
     view->componentType = compType;
     view->componentCount = comps;
     view->count = count;
