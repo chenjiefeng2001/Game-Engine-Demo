@@ -34,6 +34,7 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 
 #include <memory>
@@ -120,6 +121,9 @@ private:
     // ── Jolt 内部对象 ──
     JPH::TempAllocatorImpl*        m_TempAllocator   = nullptr;
     JoltJobSystemAdapter*          m_JobSystemAdapter = nullptr;
+    // Jolt's own thread pool drives Step (the custom Engine-JS adapter
+    // crashed under dynamic stepping; see PhysicsRuntime3D gate tests).
+    std::unique_ptr<JPH::JobSystemThreadPool> m_ThreadPool;
     JPH::PhysicsSystem             m_PhysicsSystem;
 
     // BroadPhase / ObjectLayer 映射
