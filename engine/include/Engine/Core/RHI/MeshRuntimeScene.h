@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Animation/MorphSet.h"
 #include "Engine/Core/Content/MeshAssetResolver.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
@@ -31,6 +32,7 @@ public:
         std::shared_ptr<Mesh> mesh;
         std::shared_ptr<class Skeleton> skeleton;
         std::shared_ptr<class SkinnedMesh> skinnedMesh;
+        std::shared_ptr<MorphSet> morphs;
         std::vector<std::shared_ptr<class AnimationLocalTimeline>> animations;
         MeshGpuResourceKey key;
         std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;

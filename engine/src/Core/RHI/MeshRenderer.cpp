@@ -84,6 +84,92 @@ namespace Engine {
         return vao;
     }
 
+    std::shared_ptr<VertexArray> MeshRenderer::GetOrCreateMorphVao(
+        const SkinnedMesh& skinnedMesh, const MorphSet& morphs) {
+        const auto key = std::make_pair(&skinnedMesh, &morphs);
+        const auto cached = m_MorphVertexArrays.find(key);
+        if (cached != m_MorphVertexArrays.end())
+            return cached->second;
+        const auto& vertices = skinnedMesh.GetVertices();
+        const auto& indices = skinnedMesh.GetIndices();
+        if (vertices.empty() || indices.empty() || !morphs.IsValid() ||
+            morphs.vertexCount != vertices.size())
+            return nullptr;
+        auto vao = m_Factory.CreateVertexArray();
+        if (!vao) return nullptr;
+        auto vbo = m_Factory.CreateVertexBuffer(
+            reinterpret_cast<float*>(
+                const_cast<SkinnedVertex*>(vertices.data())),
+            static_cast<uint32_t>(vertices.size() * sizeof(SkinnedVertex)));
+        auto ibo = m_Factory.CreateIndexBuffer(
+            const_cast<uint32_t*>(indices.data()),
+            static_cast<uint32_t>(indices.size()));
+        if (!vbo || !ibo) return nullptr;
+        const VertexAttribute attributes[6] = {
+            {0, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, position)},
+            {1, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, normal)},
+            {2, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, texCoord)},
+            {3, 3, sizeof(SkinnedVertex), offsetof(SkinnedVertex, tangent)},
+            {4, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneIndices)},
+            {5, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneWeights)},
+        };
+        vao->AddVertexBuffer(vbo, attributes, 6);
+        for (uint32_t t = 0; t < morphs.targetCount; ++t) {
+            const Vec3* deltas = morphs.TargetDeltas(t);
+            auto deltaVbo = m_Factory.CreateVertexBuffer(
+                reinterpret_cast<float*>(
+                    const_cast<Vec3*>(deltas)),
+                static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
+            if (!deltaVbo) return nullptr;
+            const VertexAttribute morphAttr = {
+                static_cast<int>(6 + t), 3, sizeof(Vec3), 0};
+            vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
+        }
+        vao->SetIndexBuffer(ibo);
+        m_MorphVertexArrays[key] = vao;
+        return vao;
+    }
+
+    std::shared_ptr<VertexArray> MeshRenderer::BeginSkinnedDraw(
+        SkinningComponent* skin, Shader& shader) {
+        if (!skin || !skin->GetSkeleton() || !skin->GetSkinnedMesh())
+            return nullptr;
+        const auto& boneMatrices = skin->GetSkinningMatrices();
+        if (boneMatrices.empty() || boneMatrices.size() > 64)
+            return nullptr;
+        const MorphSet* morphs =
+            skin->GetMorphSet() && skin->GetMorphSet()->IsValid() &&
+                    skin->GetMorphCount() > 0
+                ? skin->GetMorphSet().get()
+                : nullptr;
+        std::shared_ptr<VertexArray> vao;
+        uint32_t morphCount = 0;
+        if (morphs) {
+            vao = GetOrCreateMorphVao(*skin->GetSkinnedMesh(), *morphs);
+            if (vao)
+                morphCount = skin->GetMorphCount();
+        }
+        if (!vao)
+            vao = GetOrCreateSkinnedVao(*skin->GetSkinnedMesh());
+        if (!vao) return nullptr;
+        shader.SetInt("u_SkinningEnabled", 1);
+        shader.SetMat4Array("u_BoneMatrices", boneMatrices[0].Data(),
+                            static_cast<uint32_t>(boneMatrices.size()));
+        shader.SetInt("u_MorphCount", static_cast<int>(morphCount));
+        for (uint32_t t = 0; t < morphCount; ++t) {
+            shader.SetFloat(
+                ("u_MorphWeights[" + std::to_string(t) + "]").c_str(),
+                skin->GetMorphWeights()[t]);
+        }
+        vao->Bind();
+        return vao;
+    }
+
+    void MeshRenderer::EndSkinnedDraw(Shader& shader) {
+        shader.SetInt("u_SkinningEnabled", 0);
+        shader.SetInt("u_MorphCount", 0);
+    }
+
     std::shared_ptr<const MeshGpuResource> MeshRenderer::GetOrCreateGpuMesh(
         const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity) {
         if (!mesh || !mesh->IsValid()) return nullptr;
@@ -577,22 +663,11 @@ namespace Engine {
             // map (same 64-bone shader budget as the main pass); objects
             // without a usable binding keep the static depth draw.
             bool drewSkinned = false;
-            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
-                const auto& boneMatrices = skin->GetSkinningMatrices();
-                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
-                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
-                    if (auto skinnedVao =
-                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
-                        m_DepthShader->SetInt("u_SkinningEnabled", 1);
-                        m_DepthShader->SetMat4Array(
-                            "u_BoneMatrices", boneMatrices[0].Data(),
-                            static_cast<uint32_t>(boneMatrices.size()));
-                        skinnedVao->Bind();
-                        m_Context.DrawIndexed(skinnedVao);
-                        m_DepthShader->SetInt("u_SkinningEnabled", 0);
-                        drewSkinned = true;
-                    }
-                }
+            if (auto skinnedVao = BeginSkinnedDraw(
+                    obj->GetComponent<SkinningComponent>(), *m_DepthShader)) {
+                m_Context.DrawIndexed(skinnedVao);
+                EndSkinnedDraw(*m_DepthShader);
+                drewSkinned = true;
             }
             if (!drewSkinned) {
                 gpu->GetVertexArray()->Bind();
@@ -647,22 +722,11 @@ namespace Engine {
             // Pass 1 skins exactly when pass 2 below will — deformed
             // depth with static color (or vice versa) would fail EQUAL.
             bool drewSkinned = false;
-            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
-                const auto& boneMatrices = skin->GetSkinningMatrices();
-                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
-                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
-                    if (auto skinnedVao =
-                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
-                        m_DepthShader->SetInt("u_SkinningEnabled", 1);
-                        m_DepthShader->SetMat4Array(
-                            "u_BoneMatrices", boneMatrices[0].Data(),
-                            static_cast<uint32_t>(boneMatrices.size()));
-                        skinnedVao->Bind();
-                        m_Context.DrawIndexed(skinnedVao);
-                        m_DepthShader->SetInt("u_SkinningEnabled", 0);
-                        drewSkinned = true;
-                    }
-                }
+            if (auto skinnedVao = BeginSkinnedDraw(
+                    obj->GetComponent<SkinningComponent>(), *m_DepthShader)) {
+                m_Context.DrawIndexed(skinnedVao);
+                EndSkinnedDraw(*m_DepthShader);
+                drewSkinned = true;
             }
             if (!drewSkinned) {
                 gpu->GetVertexArray()->Bind();
@@ -722,26 +786,15 @@ namespace Engine {
             // deformed vertices. Pass 1 wrote the same deformation, so
             // the EQUAL depth test keeps exactly the deformed surface.
             bool drewSkinned = false;
-            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
-                const auto& boneMatrices = skin->GetSkinningMatrices();
-                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
-                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
-                    if (auto skinnedVao =
-                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
-                        if (materialOverride)
-                            ApplyMaterialBinding(*materialOverride, *m_Shader);
-                        else
-                            ApplyMeshMaterialBinding(*gpu, *m_Shader);
-                        m_Shader->SetInt("u_SkinningEnabled", 1);
-                        m_Shader->SetMat4Array(
-                            "u_BoneMatrices", boneMatrices[0].Data(),
-                            static_cast<uint32_t>(boneMatrices.size()));
-                        skinnedVao->Bind();
-                        m_Context.DrawIndexed(skinnedVao);
-                        m_Shader->SetInt("u_SkinningEnabled", 0);
-                        drewSkinned = true;
-                    }
-                }
+            if (auto skinnedVao = BeginSkinnedDraw(
+                    obj->GetComponent<SkinningComponent>(), *m_Shader)) {
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
+                else
+                    ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                m_Context.DrawIndexed(skinnedVao);
+                EndSkinnedDraw(*m_Shader);
+                drewSkinned = true;
             }
             if (drewSkinned) {
                 continue;
@@ -1032,26 +1085,15 @@ namespace Engine {
             // the bone-attribute VAO. Falls back to static when the
             // skeleton exceeds the shader's 64-matrix array.
             bool drewSkinned = false;
-            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
-                const auto& boneMatrices = skin->GetSkinningMatrices();
-                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
-                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
-                    if (auto skinnedVao =
-                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
-                        if (materialOverride)
-                            ApplyMaterialBinding(*materialOverride, *m_Shader);
-                        else
-                            ApplyMeshMaterialBinding(*gpu, *m_Shader);
-                        m_Shader->SetInt("u_SkinningEnabled", 1);
-                        m_Shader->SetMat4Array(
-                            "u_BoneMatrices", boneMatrices[0].Data(),
-                            static_cast<uint32_t>(boneMatrices.size()));
-                        skinnedVao->Bind();
-                        m_Context.DrawIndexed(skinnedVao);
-                        m_Shader->SetInt("u_SkinningEnabled", 0);
-                        drewSkinned = true;
-                    }
-                }
+            if (auto skinnedVao = BeginSkinnedDraw(
+                    obj->GetComponent<SkinningComponent>(), *m_Shader)) {
+                if (materialOverride)
+                    ApplyMaterialBinding(*materialOverride, *m_Shader);
+                else
+                    ApplyMeshMaterialBinding(*gpu, *m_Shader);
+                m_Context.DrawIndexed(skinnedVao);
+                EndSkinnedDraw(*m_Shader);
+                drewSkinned = true;
             }
             if (drewSkinned) {
                 continue;
@@ -1121,23 +1163,12 @@ namespace Engine {
             // rasterize through the bone VAO when the pick shader
             // consumes the skinning uniforms (missing ones are ignored).
             bool drewSkinned = false;
-            if (auto* skin = obj->GetComponent<SkinningComponent>()) {
-                const auto& boneMatrices = skin->GetSkinningMatrices();
-                if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
-                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
-                    if (auto skinnedVao =
-                            GetOrCreateSkinnedVao(*skin->GetSkinnedMesh())) {
-                        shader->SetInt("u_SkinningEnabled", 1);
-                        shader->SetMat4Array(
-                            "u_BoneMatrices", boneMatrices[0].Data(),
-                            static_cast<uint32_t>(boneMatrices.size()));
-                        skinnedVao->Bind();
-                        m_Context.DrawIndexed(skinnedVao);
-                        shader->SetInt("u_SkinningEnabled", 0);
-                        ++draws;
-                        drewSkinned = true;
-                    }
-                }
+            if (auto skinnedVao = BeginSkinnedDraw(
+                    obj->GetComponent<SkinningComponent>(), *shader)) {
+                m_Context.DrawIndexed(skinnedVao);
+                EndSkinnedDraw(*shader);
+                ++draws;
+                drewSkinned = true;
             }
             if (drewSkinned) continue;
 
@@ -1419,6 +1450,11 @@ namespace Engine {
                     RHI::SkinningSnapshot snapshot;
                     snapshot.skinnedMesh = skin->GetSkinnedMesh();
                     snapshot.boneMatrices = boneMatrices;
+                    snapshot.morphSet = skin->GetMorphSet();
+                    snapshot.morphCount = skin->GetMorphCount();
+                    for (uint32_t t = 0; t < snapshot.morphCount; ++t)
+                        snapshot.morphWeights[t] =
+                            skin->GetMorphWeights()[t];
                     pkt.skinningIndex =
                         static_cast<int32_t>(outExtraction.skinning.size());
                     outExtraction.skinning.push_back(
@@ -1523,17 +1559,36 @@ namespace Engine {
                         pkt.skinningIndex)];
                 if (snapshot.skinnedMesh && !snapshot.boneMatrices.empty() &&
                     snapshot.boneMatrices.size() <= 64) {
-                    if (auto skinnedVao =
-                            GetOrCreateSkinnedVao(*snapshot.skinnedMesh)) {
+                    const bool useMorph =
+                        snapshot.morphSet && snapshot.morphSet->IsValid() &&
+                        snapshot.morphCount > 0;
+                    auto skinnedVao = useMorph
+                        ? GetOrCreateMorphVao(*snapshot.skinnedMesh,
+                                              *snapshot.morphSet)
+                        : GetOrCreateSkinnedVao(*snapshot.skinnedMesh);
+                    const uint32_t morphCount =
+                        (useMorph && skinnedVao) ? snapshot.morphCount : 0;
+                    if (!skinnedVao && useMorph)
+                        skinnedVao =
+                            GetOrCreateSkinnedVao(*snapshot.skinnedMesh);
+                    if (skinnedVao) {
                         m_Shader->SetInt("u_SkinningEnabled", 1);
                         m_Shader->SetMat4Array(
                             "u_BoneMatrices",
                             snapshot.boneMatrices[0].Data(),
                             static_cast<uint32_t>(
                                 snapshot.boneMatrices.size()));
+                        m_Shader->SetInt("u_MorphCount",
+                                         static_cast<int>(morphCount));
+                        for (uint32_t t = 0; t < morphCount; ++t) {
+                            m_Shader->SetFloat(
+                                ("u_MorphWeights[" + std::to_string(t) + "]")
+                                    .c_str(),
+                                snapshot.morphWeights[t]);
+                        }
                         skinnedVao->Bind();
                         m_Context.DrawIndexed(skinnedVao);
-                        m_Shader->SetInt("u_SkinningEnabled", 0);
+                        EndSkinnedDraw(*m_Shader);
                         drewSkinned = true;
                     }
                 }

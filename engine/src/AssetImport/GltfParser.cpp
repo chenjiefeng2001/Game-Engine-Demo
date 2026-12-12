@@ -1071,53 +1071,87 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         s.sawSkinAttributes = true;
     }
 
-    // Morph targets: bake the mesh's static weights into the base
-    // POSITION/NORMAL deltas (in local space, before the world bake
-    // below). Dynamic morph animation (weights channels) is not
-    // supported by the runtime in v1 — BuildGltfAnimations warns.
+    // Morph targets: POSITION deltas on skinned primitives are stored
+    // for dynamic (GPU) morphing; everything else bakes statically at
+    // mesh.weights (unskinned primitives, targets beyond the dynamic
+    // cap, and all NORMAL deltas). Deltas are read in local space here;
+    // the world bake below applies to baked positions only — stored
+    // deltas are transformed by the vertex loop's world matrix there.
+    constexpr size_t kMaxDynamicMorphTargets = 8;
+    std::vector<std::vector<float>> storedMorphDeltas;
     if (prim.contains("targets") && prim["targets"].is_array() &&
         !prim["targets"].empty()) {
+        const bool skinnedPrimitive = hasJoints && hasWeights;
         std::vector<double> morphWeights;
         if (mesh.contains("weights") && mesh["weights"].is_array()) {
             for (const auto& w : mesh["weights"])
                 if (w.is_number()) morphWeights.push_back(w.get<double>());
         }
         const Json& targets = prim["targets"];
+        storedMorphDeltas.resize(
+            std::min(targets.size(), kMaxDynamicMorphTargets));
         for (size_t ti = 0; ti < targets.size(); ++ti) {
             const double weight =
                 ti < morphWeights.size() ? morphWeights[ti] : 0.0;
-            if (weight == 0.0)
-                continue;
             const Json& target = targets[ti];
             if (!target.is_object())
                 continue;
-            const auto applyDelta = [&](const char* field,
-                                        std::vector<float>* base,
-                                        uint32_t baseCount) {
+            const auto readDeltas = [&](const char* field,
+                                        std::vector<float>* deltas) {
                 uint32_t deltaIdx = 0xFFFFFFFFu;
                 if (!GetU32(target, field, &deltaIdx))
-                    return;
-                std::vector<float> deltas;
+                    return false;
                 uint32_t deltaCount = 0;
                 if (!ResolveFloatAttribute<3>(
-                        s, deltaIdx, &deltas, &deltaCount,
+                        s, deltaIdx, deltas, &deltaCount,
                         LocJoin(loc, "targets")) ||
-                    deltaCount != baseCount) {
+                    deltaCount != posCount) {
                     Diag(s, ImportSeverity::Warning, kCodeMorphDropped, loc,
                          "morph delta unusable; target dropped");
-                    return;
+                    return false;
                 }
-                const float w = static_cast<float>(weight);
-                for (size_t vi = 0; vi < base->size(); ++vi)
-                    (*base)[vi] += w * deltas[vi];
+                return true;
             };
-            applyDelta("POSITION", &positions, posCount);
-            if (nrmCount == posCount)
-                applyDelta("NORMAL", &normals, nrmCount);
+            uint32_t posDeltaIdx = 0xFFFFFFFFu;
+            if (GetU32(target, "POSITION", &posDeltaIdx)) {
+                std::vector<float> deltas;
+                if (readDeltas("POSITION", &deltas)) {
+                    if (skinnedPrimitive &&
+                        ti < kMaxDynamicMorphTargets) {
+                        storedMorphDeltas[ti] = std::move(deltas);
+                        if (s.out->morphDefaultWeights.empty()) {
+                            for (double w : morphWeights)
+                                s.out->morphDefaultWeights.push_back(
+                                    static_cast<float>(w));
+                        }
+                    } else {
+                        if (skinnedPrimitive)
+                            Diag(s, ImportSeverity::Warning,
+                                 kCodeMorphDropped, loc,
+                                 "morph target beyond dynamic cap baked "
+                                 "statically");
+                        const float w = static_cast<float>(weight);
+                        if (w != 0.0f) {
+                            for (size_t vi = 0; vi < positions.size(); ++vi)
+                                positions[vi] += w * deltas[vi];
+                        }
+                    }
+                }
+            }
+            if (weight != 0.0 && nrmCount == posCount) {
+                std::vector<float> normalDeltas;
+                if (readDeltas("NORMAL", &normalDeltas)) {
+                    const float w = static_cast<float>(weight);
+                    for (size_t vi = 0; vi < normals.size(); ++vi)
+                        normals[vi] += w * normalDeltas[vi];
+                }
+            }
             if (target.contains("TANGENT"))
                 Diag(s, ImportSeverity::Warning, kCodeMorphDropped, loc,
                      "morph tangent deltas ignored in v1");
         }
+        if (storedMorphDeltas.empty())
+            storedMorphDeltas.clear();
     }
 
     uint32_t indicesCount = 0;
@@ -1232,6 +1266,27 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             }
         }
         out.vertices.push_back(v);
+        if (!storedMorphDeltas.empty() || !out.morphTargets.empty()) {
+            while (out.morphTargets.size() < storedMorphDeltas.size()) {
+                MorphTargetIR nt;
+                nt.positionDeltas.assign(vertexBase, {0.0f, 0.0f, 0.0f});
+                out.morphTargets.push_back(std::move(nt));
+            }
+            for (size_t t = 0; t < out.morphTargets.size(); ++t) {
+                std::array<float, 3> delta = {0.0f, 0.0f, 0.0f};
+                if (t < storedMorphDeltas.size() &&
+                    storedMorphDeltas[t].size() >= (vi + 1) * 3) {
+                    const float localDelta[3] = {
+                        storedMorphDeltas[t][vi * 3],
+                        storedMorphDeltas[t][vi * 3 + 1],
+                        storedMorphDeltas[t][vi * 3 + 2]};
+                    float worldDelta[3];
+                    TransformDirection(world, localDelta, worldDelta);
+                    delta = {worldDelta[0], worldDelta[1], worldDelta[2]};
+                }
+                out.morphTargets[t].positionDeltas.push_back(delta);
+            }
+        }
     }
     for (const uint32_t value : localIndices) {
         out.indices.push_back(vertexBase + value);
@@ -1554,22 +1609,84 @@ void BuildGltfAnimations(ParserState& s) {
                 !target.contains("path") || !target["path"].is_string())
                 continue;
             const std::string path = target["path"].get<std::string>();
-            if (path == "weights") {
-                // Morph-target animation has no runtime representation
-                // in v1 (static mesh.weights are baked at the primitive).
-                Diag(s, ImportSeverity::Warning, kCodeMorphDropped,
-                     "animations",
-                     "morph weights animation unsupported in v1; scaled "
-                     "static weights only");
-                continue;
-            }
             if (path != "translation" && path != "rotation" &&
-                path != "scale")
+                path != "scale" && path != "weights")
                 continue;
             uint32_t nodeIdx = 0;
             if (!GetU32(target, "node", &nodeIdx))
                 continue;
             const auto boneIt = boneOfNode.find(nodeIdx);
+            if (path == "weights") {
+                // Dynamic morph weights -> per-target scalar tracks.
+                std::string wInterp = "LINEAR";
+                if (sampler.contains("interpolation") &&
+                    sampler["interpolation"].is_string())
+                    wInterp = sampler["interpolation"].get<std::string>();
+                if (wInterp == "CUBICSPLINE") {
+                    Diag(s, ImportSeverity::Warning, kCodeMorphDropped,
+                         "animations",
+                         "CUBICSPLINE weights channel skipped in v1");
+                    continue;
+                }
+                uint32_t morphCount = 0;
+                if (doc.contains("nodes") && doc["nodes"].is_array() &&
+                    nodeIdx < CountOf(doc["nodes"])) {
+                    const Json& wnode = doc["nodes"][nodeIdx];
+                    uint32_t meshIdx = 0xFFFFFFFFu;
+                    if (wnode.is_object() && GetU32(wnode, "mesh", &meshIdx) &&
+                        doc.contains("meshes") && doc["meshes"].is_array() &&
+                        meshIdx < CountOf(doc["meshes"])) {
+                        const Json& wmesh = doc["meshes"][meshIdx];
+                        if (wmesh.is_object() && wmesh.contains("primitives") &&
+                            wmesh["primitives"].is_array()) {
+                            for (const auto& wp : wmesh["primitives"]) {
+                                if (wp.is_object() && wp.contains("targets") &&
+                                    wp["targets"].is_array())
+                                    morphCount = std::max(
+                                        morphCount,
+                                        static_cast<uint32_t>(
+                                            wp["targets"].size()));
+                            }
+                        }
+                    }
+                }
+                if (morphCount == 0) {
+                    Diag(s, ImportSeverity::Warning, kCodeMorphDropped,
+                         "animations",
+                         "weights channel on node without morph targets");
+                    continue;
+                }
+                uint32_t wInput = 0, wOutput = 0;
+                if (!GetU32(sampler, "input", &wInput) ||
+                    !GetU32(sampler, "output", &wOutput))
+                    continue;
+                std::vector<float> wTimes, wValues;
+                uint32_t wTimeCount = 0, wValueCount = 0;
+                if (!ResolveFloatAttribute<1>(
+                        s, wInput, &wTimes, &wTimeCount,
+                        "animations.sampler.input") ||
+                    !ResolveFloatAttribute<1>(
+                        s, wOutput, &wValues, &wValueCount,
+                        "animations.sampler.output") ||
+                    wTimeCount == 0 ||
+                    wValueCount != wTimeCount * morphCount)
+                    continue;
+                for (uint32_t t = 0; t < morphCount; ++t) {
+                    MorphTrackIR mtrack;
+                    mtrack.target = static_cast<int32_t>(t);
+                    mtrack.interpolation = wInterp == "STEP" ? 1 : 0;
+                    for (uint32_t ki = 0; ki < wTimeCount; ++ki) {
+                        MorphTrackIR::Key key;
+                        key.time = wTimes[ki];
+                        key.value = wValues[static_cast<size_t>(ki) *
+                                                morphCount +
+                                            t];
+                        mtrack.keys.push_back(key);
+                    }
+                    clip.morphTracks.push_back(std::move(mtrack));
+                }
+                continue;
+            }
             if (boneIt == boneOfNode.end())
                 continue;
             std::string interpolation = "LINEAR";
@@ -1691,7 +1808,15 @@ void BuildGltfAnimations(ParserState& s) {
             for (const auto& key : track.keys)
                 duration = std::max(duration, key.time);
         }
-        if (clip.tracks.empty())
+        for (auto& mtrack : clip.morphTracks) {
+            std::stable_sort(mtrack.keys.begin(), mtrack.keys.end(),
+                             [](const auto& a, const auto& b) {
+                                 return a.time < b.time;
+                             });
+            for (const auto& key : mtrack.keys)
+                duration = std::max(duration, key.time);
+        }
+        if (clip.tracks.empty() && clip.morphTracks.empty())
             continue;
         clip.duration = duration;
         s.out->animations.push_back(std::move(clip));

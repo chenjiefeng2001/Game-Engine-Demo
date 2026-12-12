@@ -28,7 +28,8 @@ Json TexRef(const TextureReferenceIR& ref) {
 
 std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
     Json doc;
-    bool hasSkin = !ir.bones.empty() || !ir.animations.empty();
+    bool hasSkin = !ir.bones.empty() || !ir.animations.empty() ||
+                   !ir.morphTargets.empty();
     if (!hasSkin)
         for (const ImportVertex& v : ir.vertices)
             if (v.flags & kVertexFlagSkinValid) { hasSkin = true; break; }
@@ -114,9 +115,45 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                 tracks.push_back(jt);
             }
             jc["tracks"] = tracks;
+            if (!clip.morphTracks.empty()) {
+                Json morphTracks = Json::array();
+                for (const MorphTrackIR& mtrack : clip.morphTracks) {
+                    Json jm = Json::object();
+                    jm["target"] = static_cast<int64_t>(mtrack.target);
+                    jm["interpolation"] =
+                        mtrack.interpolation == 1 ? "STEP" : "LINEAR";
+                    Json mkeys = Json::array();
+                    for (const auto& key : mtrack.keys) {
+                        Json jk = Json::object();
+                        jk["time"] = static_cast<double>(key.time);
+                        jk["value"] = static_cast<double>(key.value);
+                        mkeys.push_back(jk);
+                    }
+                    jm["keys"] = mkeys;
+                    morphTracks.push_back(jm);
+                }
+                jc["morphTracks"] = morphTracks;
+            }
             clips.push_back(jc);
         }
         doc["animations"] = clips;
+    }
+    if (!ir.morphTargets.empty()) {
+        Json targets = Json::array();
+        for (const MorphTargetIR& target : ir.morphTargets) {
+            Json flat = Json::array();
+            for (const auto& delta : target.positionDeltas)
+                for (float component : delta)
+                    flat.push_back(static_cast<double>(component));
+            targets.push_back(Json::object({{"positions", flat}}));
+        }
+        doc["morphTargets"] = targets;
+        if (!ir.morphDefaultWeights.empty()) {
+            Json defaults = Json::array();
+            for (float w : ir.morphDefaultWeights)
+                defaults.push_back(static_cast<double>(w));
+            doc["morphDefaultWeights"] = defaults;
+        }
     }
     Json mats = Json::array();
     for (const MaterialIR& m : ir.materials) {

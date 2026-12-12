@@ -408,7 +408,18 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     spineRot.keys.push_back(AnimationTrackIR::Key{0.0f, {0, 0, 0}});
     spineRot.keys.push_back(AnimationTrackIR::Key{1.0f, {0, 0, 90}});
     clip.tracks = {hipsPos, spineRot};
+    MorphTrackIR morphTrack;
+    morphTrack.target = 0;
+    morphTrack.keys.push_back(MorphTrackIR::Key{0.0f, 0.0f});
+    morphTrack.keys.push_back(MorphTrackIR::Key{1.0f, 0.75f});
+    clip.morphTracks = {morphTrack};
     ir.animations = {clip};
+    MorphTargetIR morphTarget;
+    morphTarget.positionDeltas = {{0.0f, 1.0f, 0.0f},
+                                  {0.0f, 1.0f, 0.0f},
+                                  {0.0f, 1.0f, 0.0f}};
+    ir.morphTargets = {morphTarget};
+    ir.morphDefaultWeights = {0.25f};
 
     Project project;
     project.BuildFull(kMeshPath, SerializeMeshAssetJson(ir));
@@ -454,9 +465,13 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
                   ->GetFloatTrack("Spine.rotation")
                   ->GetInterpolation(),
               Engine::AnimationInterpolation::Step);
+    ASSERT_TRUE(entry->morphs != nullptr && entry->morphs->IsValid());
+    EXPECT_EQ(entry->morphs->targetCount, 1u);
+    ASSERT_TRUE(skin->GetMorphSet() != nullptr);
 
     // Bind-time scrub must be identity skinning for both bones.
     skin->ScrubTo(0.0f);
+    EXPECT_FLOAT_EQ(skin->GetMorphWeights()[0], 0.0f);
     ASSERT_EQ(skin->GetSkinningMatrices().size(), 2u);
     EXPECT_NEAR(skin->GetSkinningMatrices()[0].Data()[13], 0.0f, 1e-3f);
     EXPECT_NEAR(skin->GetSkinningMatrices()[1].Data()[13], 0.0f, 1e-3f);
@@ -469,6 +484,7 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     EXPECT_NEAR(mats[0].Data()[13], 2.0f, 1e-3f);
     EXPECT_NEAR(mats[1].Data()[12], 1.0f, 1e-3f);
     EXPECT_NEAR(mats[1].Data()[13], 3.0f, 1e-3f);
+    EXPECT_FLOAT_EQ(skin->GetMorphWeights()[0], 0.75f);
 
     // Switching the bound asset to a static mesh must detach the
     // runtime-attached SkinningComponent (no stale skinned draw).

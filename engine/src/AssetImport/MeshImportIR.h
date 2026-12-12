@@ -2,6 +2,7 @@
 
 #include "ImportDiagnostic.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -108,6 +109,29 @@ struct AnimationClipIR
     std::string name;
     float duration = 0.0f;
     std::vector<AnimationTrackIR> tracks;
+    std::vector<struct MorphTrackIR> morphTracks;
+};
+
+// Dynamic morph weight track (glTF "weights" channel): scalar keys for
+// one morph target index.
+struct MorphTrackIR
+{
+    int32_t target = 0;
+    int32_t interpolation = 0; // 0=Linear, 1=Step
+    struct Key {
+        float time = 0.0f;
+        float value = 0.0f;
+    };
+    std::vector<Key> keys;
+};
+
+// One morph target's per-vertex position deltas in local (pre-world)
+// space, aligned 1:1 with MeshImportIR::vertices (zeros where a
+// primitive does not carry this target). Only populated for skinned
+// primitives; unskinned morphs bake statically at import instead.
+struct MorphTargetIR
+{
+    std::vector<std::array<float, 3>> positionDeltas;
 };
 
 struct MeshImportIR
@@ -118,6 +142,8 @@ struct MeshImportIR
     std::vector<MeshPrimitiveIR> primitives;     // source/traversal order preserved
     std::vector<BoneIR> bones;                   // S2: empty unless skinning data present
     std::vector<AnimationClipIR> animations;     // S4: clips in source order
+    std::vector<MorphTargetIR> morphTargets;     // dynamic morphs (skinned only)
+    std::vector<float> morphDefaultWeights;      // per-target static weights
     std::vector<MaterialIR> materials;           // source material slot order preserved
     std::vector<TextureImageIR> images;          // only images referenced by materials
     // B4: parallel to images[] by index; non-empty = GLB bufferView-embedded

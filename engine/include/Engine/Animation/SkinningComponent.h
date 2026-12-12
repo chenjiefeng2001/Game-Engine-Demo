@@ -41,6 +41,7 @@
  */
 
 #include "Engine/Core/GameObject/Component.h"
+#include "Engine/Animation/MorphSet.h"
 #include "Engine/Animation/Skeleton.h"
 #include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Animation/AnimationPose.h"
@@ -87,6 +88,15 @@ namespace Engine {
         // again when the asset stops being skinned. Not serialized.
         void SetRuntimeAttached(bool attached) noexcept { m_RuntimeAttached = attached; }
         bool IsRuntimeAttached() const noexcept { return m_RuntimeAttached; }
+
+        // ── Morph targets ──
+        void SetMorphSet(std::shared_ptr<MorphSet> morphs);
+        std::shared_ptr<MorphSet> GetMorphSet() const noexcept { return m_MorphSet; }
+        bool HasMorphSet() const noexcept { return m_MorphSet != nullptr; }
+        const float* GetMorphWeights() const noexcept { return m_MorphWeights; }
+        uint32_t GetMorphCount() const noexcept {
+            return m_MorphSet ? m_MorphSet->targetCount : 0;
+        }
 
         // ── 动画 ──
         void SetAnimation(std::shared_ptr<AnimationLocalTimeline> animation);
@@ -143,6 +153,8 @@ namespace Engine {
         std::shared_ptr<Skeleton>                m_Skeleton;
         std::shared_ptr<SkinnedMesh>             m_SkinnedMesh;
         std::shared_ptr<AnimationLocalTimeline>  m_Animation;
+        std::shared_ptr<MorphSet>                m_MorphSet;
+        float m_MorphWeights[MorphSet::kMaxTargets] = {0.0f, 0.0f, 0.0f, 0.0f};
         std::unique_ptr<AnimationPose>           m_PoseEvaluator;
 
         // 蒙皮矩阵缓存（与 Skeleton 骨骼一一对应）
