@@ -3643,6 +3643,43 @@ void EngineHost::RecordEditFailure(const std::string& diagnostic) {
     SetDiagnostic(diagnostic.c_str());
 }
 
+namespace {
+
+// Shared mesh-edit payload resolution: {"entity":<sceneId>, ...} ->
+// edit-scene object + its runtime mesh. Returns false with `error` set.
+bool ResolveMeshEditTarget(Engine::Scene* scene,
+                           const nlohmann::json& payload,
+                           Engine::GameObject** objectOut,
+                           std::shared_ptr<Engine::Mesh>* meshOut,
+                           std::string* error) {
+    if (!payload.is_object() || !payload.contains("entity") ||
+        !payload["entity"].is_number_unsigned()) {
+        *error = "malformed payload (entity missing)";
+        return false;
+    }
+    if (!scene) {
+        *error = "no edit scene";
+        return false;
+    }
+    auto* object = FindSceneObjectById(
+        *scene, payload["entity"].get<uint64_t>());
+    if (!object) {
+        *error = "entity not found";
+        return false;
+    }
+    auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+    auto mesh = meshComp ? meshComp->GetMesh() : nullptr;
+    if (!mesh) {
+        *error = "entity has no mesh";
+        return false;
+    }
+    *objectOut = object;
+    *meshOut = std::move(mesh);
+    return true;
+}
+
+} // namespace
+
 int32_t EngineHost::ExecuteSessionOp(int32_t op,
                                      int32_t arg0,
                                      int32_t arg1,
@@ -4197,6 +4234,183 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
                 Engine::Vec3(move.x, move.y, move.z);
         }
         mesh->SetVertices(std::move(vertices));
+        return 0;
+    }
+    case ENGINE_HOST_OP_DELETE_MESH_FACES: {
+        if (!strArg || std::strlen(strArg) > 1024 * 1024)
+            return fail("delete mesh faces: payload missing or oversized");
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(strArg);
+        } catch (...) {
+            return fail("delete mesh faces: invalid JSON payload");
+        }
+        if (!payload.contains("faces") || !payload["faces"].is_array() ||
+            payload["faces"].empty() || payload["faces"].size() > 65536)
+            return fail("delete mesh faces: malformed payload");
+        if (!m_Session)
+            return fail("delete mesh faces: no editor session");
+        Engine::GameObject* object = nullptr;
+        std::shared_ptr<Engine::Mesh> mesh;
+        std::string error;
+        if (!ResolveMeshEditTarget(m_Session->GetEditScene(), payload,
+                                   &object, &mesh, &error))
+            return fail(("delete mesh faces: " + error).c_str());
+        const auto& oldIndices = mesh->GetIndices();
+        const size_t faceCount = oldIndices.size() / 3;
+        std::unordered_set<uint32_t> dead;
+        for (const auto& entry : payload["faces"]) {
+            if (!entry.is_number_unsigned())
+                return fail("delete mesh faces: malformed face entry");
+            const uint64_t face = entry.get<uint64_t>();
+            if (face >= faceCount)
+                return fail("delete mesh faces: face out of range");
+            dead.insert(static_cast<uint32_t>(face));
+        }
+        std::vector<uint32_t> kept;
+        kept.reserve(oldIndices.size());
+        for (size_t f = 0; f < faceCount; ++f) {
+            if (dead.count(static_cast<uint32_t>(f)) != 0)
+                continue;
+            kept.push_back(oldIndices[f * 3]);
+            kept.push_back(oldIndices[f * 3 + 1]);
+            kept.push_back(oldIndices[f * 3 + 2]);
+        }
+        mesh->SetIndices(std::move(kept));
+        mesh->SetSpans({});
+        return 0;
+    }
+    case ENGINE_HOST_OP_DELETE_MESH_VERTICES: {
+        if (!strArg || std::strlen(strArg) > 1024 * 1024)
+            return fail("delete mesh vertices: payload missing or oversized");
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(strArg);
+        } catch (...) {
+            return fail("delete mesh vertices: invalid JSON payload");
+        }
+        if (!payload.contains("vertices") ||
+            !payload["vertices"].is_array() ||
+            payload["vertices"].empty() || payload["vertices"].size() > 65536)
+            return fail("delete mesh vertices: malformed payload");
+        if (!m_Session)
+            return fail("delete mesh vertices: no editor session");
+        Engine::GameObject* object = nullptr;
+        std::shared_ptr<Engine::Mesh> mesh;
+        std::string error;
+        if (!ResolveMeshEditTarget(m_Session->GetEditScene(), payload,
+                                   &object, &mesh, &error))
+            return fail(("delete mesh vertices: " + error).c_str());
+        const size_t vertexCount = mesh->GetVertices().size();
+        std::unordered_set<uint32_t> dead;
+        for (const auto& entry : payload["vertices"]) {
+            if (!entry.is_number_unsigned())
+                return fail("delete mesh vertices: malformed vertex entry");
+            const uint64_t vertex = entry.get<uint64_t>();
+            if (vertex >= vertexCount)
+                return fail("delete mesh vertices: vertex out of range");
+            dead.insert(static_cast<uint32_t>(vertex));
+        }
+        std::vector<int64_t> remap(vertexCount, -1);
+        std::vector<Engine::Vertex3D> keptVerts;
+        keptVerts.reserve(vertexCount - dead.size());
+        for (size_t i = 0; i < vertexCount; ++i) {
+            if (dead.count(static_cast<uint32_t>(i)) != 0)
+                continue;
+            remap[i] = static_cast<int64_t>(keptVerts.size());
+            keptVerts.push_back(mesh->GetVertices()[i]);
+        }
+        const auto& oldIndices = mesh->GetIndices();
+        std::vector<uint32_t> kept;
+        for (size_t f = 0; f + 2 < oldIndices.size(); f += 3) {
+            const int64_t a = remap[oldIndices[f]];
+            const int64_t b = remap[oldIndices[f + 1]];
+            const int64_t c = remap[oldIndices[f + 2]];
+            if (a < 0 || b < 0 || c < 0)
+                continue;
+            kept.push_back(static_cast<uint32_t>(a));
+            kept.push_back(static_cast<uint32_t>(b));
+            kept.push_back(static_cast<uint32_t>(c));
+        }
+        mesh->SetVertices(std::move(keptVerts));
+        mesh->SetIndices(std::move(kept));
+        mesh->SetSpans({});
+        return 0;
+    }
+    case ENGINE_HOST_OP_EXTRUDE_MESH_FACES: {
+        if (!strArg || std::strlen(strArg) > 1024 * 1024)
+            return fail("extrude mesh faces: payload missing or oversized");
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(strArg);
+        } catch (...) {
+            return fail("extrude mesh faces: invalid JSON payload");
+        }
+        if (!payload.contains("faces") || !payload["faces"].is_array() ||
+            payload["faces"].empty() || payload["faces"].size() > 65536 ||
+            !payload.contains("offset") ||
+            !payload["offset"].is_array() || payload["offset"].size() != 3 ||
+            !payload["offset"][0].is_number() ||
+            !payload["offset"][1].is_number() ||
+            !payload["offset"][2].is_number())
+            return fail("extrude mesh faces: malformed payload");
+        const float ox = payload["offset"][0].get<float>();
+        const float oy = payload["offset"][1].get<float>();
+        const float oz = payload["offset"][2].get<float>();
+        if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz))
+            return fail("extrude mesh faces: offset must be finite");
+        if (!m_Session)
+            return fail("extrude mesh faces: no editor session");
+        Engine::GameObject* object = nullptr;
+        std::shared_ptr<Engine::Mesh> mesh;
+        std::string error;
+        if (!ResolveMeshEditTarget(m_Session->GetEditScene(), payload,
+                                   &object, &mesh, &error))
+            return fail(("extrude mesh faces: " + error).c_str());
+        const auto& oldIndices = mesh->GetIndices();
+        const size_t faceCount = oldIndices.size() / 3;
+        std::vector<uint32_t> faces;
+        for (const auto& entry : payload["faces"]) {
+            if (!entry.is_number_unsigned())
+                return fail("extrude mesh faces: malformed face entry");
+            const uint64_t face = entry.get<uint64_t>();
+            if (face >= faceCount)
+                return fail("extrude mesh faces: face out of range");
+            faces.push_back(static_cast<uint32_t>(face));
+        }
+        std::vector<Engine::Vertex3D> vertices = mesh->GetVertices();
+        std::vector<uint32_t> indices = oldIndices;
+        for (const uint32_t face : faces) {
+            const uint32_t a = oldIndices[face * 3];
+            const uint32_t b = oldIndices[face * 3 + 1];
+            const uint32_t c = oldIndices[face * 3 + 2];
+            const uint32_t na = static_cast<uint32_t>(vertices.size());
+            for (const uint32_t src : {a, b, c}) {
+                Engine::Vertex3D nv = vertices[src];
+                nv.position.x += ox;
+                nv.position.y += oy;
+                nv.position.z += oz;
+                vertices.push_back(nv);
+            }
+            const auto addSide = [&](uint32_t x, uint32_t y, uint32_t nx,
+                                     uint32_t ny) {
+                indices.push_back(x);
+                indices.push_back(y);
+                indices.push_back(ny);
+                indices.push_back(x);
+                indices.push_back(ny);
+                indices.push_back(nx);
+            };
+            indices.push_back(na);
+            indices.push_back(na + 1);
+            indices.push_back(na + 2);
+            addSide(a, b, na, na + 1);
+            addSide(b, c, na + 1, na + 2);
+            addSide(c, a, na + 2, na);
+        }
+        mesh->SetVertices(std::move(vertices));
+        mesh->SetIndices(std::move(indices));
+        mesh->SetSpans({});
         return 0;
     }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {

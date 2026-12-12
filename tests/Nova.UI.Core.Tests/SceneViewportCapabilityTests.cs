@@ -278,6 +278,15 @@ public sealed class SceneViewportCapabilityTests
         noClips[119 / 64] &= ~(1ul << (119 % 64));
         Assert.IsFalse(clipSel.WithOpMask(noClips).SupportsAnimationClipSelection);
 
+        // v1.61 keeps the mesh-edit profile (ops 122-124 topology).
+        var meshEdit61 = SceneViewportCapabilities.FromAbi((1 << 16) | 61, 125);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMeshEdit, meshEdit61);
+        Assert.IsTrue(meshEdit61.SupportsMeshEdit);
+        var fullMask125 = new ulong[4];
+        for (var op = 0; op < 125; op++)
+            fullMask125[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(meshEdit61, meshEdit61.WithOpMask(fullMask125));
+
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,
             SceneViewportRenderMode.ToViewMode("Rendered"));

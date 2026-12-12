@@ -976,6 +976,13 @@
                             <Button Content="{loc:Text viewport.meshedit.move}"
                                     Click="OnApplyMeshEditMoveClick"
                                     IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.delete}"
+                                    Click="OnDeleteMeshSelectionClick"
+                                    IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.extrude}"
+                                    Click="OnExtrudeMeshSelectionClick"
+                                    IsEnabled="{Binding MeshEditFaceMode}"
+                                    IsVisible="{Binding MeshEditEnabled}" />
                             <TextBlock Text="{Binding MeshEditStatus}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasMeshEditStatus}" />
