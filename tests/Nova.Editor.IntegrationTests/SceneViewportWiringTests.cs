@@ -2345,6 +2345,15 @@ public sealed class SceneViewportWiringTests
         Assert.IsTrue(TransformGizmoMath.TryFindNearestEdge(verts, indices,
             identity, 100f, 100f, new Vector2(77f, 27f), 24f, out var edge));
         Assert.AreEqual((0, 2), edge);
+
+        // Screen ray through (75,25) with identity VP hits z=0 at
+        // world (0.5, 0.5, 0) (NDC x=0.5, y=0.5).
+        Assert.IsTrue(TransformGizmoMath.TryScreenRay(identity,
+            new Vector2(75f, 25f), 100f, 100f, out var origin,
+            out var direction));
+        Assert.IsTrue(TransformGizmoMath.TryIntersectRayPlane(origin,
+            direction, Vector3.Zero, new Vector3(0f, 0f, 1f), out var hit));
+        Assert.AreEqual(new Vector3(0.5f, 0.5f, 0f), hit);
     }
 
     [TestMethod]

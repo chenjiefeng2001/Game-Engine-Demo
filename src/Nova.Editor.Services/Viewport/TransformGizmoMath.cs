@@ -980,6 +980,57 @@ public static class TransformGizmoMath
         return !(hasNegative && hasPositive);
     }
 
+    /// <summary>
+    /// World ray through a screen point (canonical top-left pixels,
+    /// matching TryProjectWorld). The view-projection is inverted as a
+    /// row-vector matrix (its storage is column-major for column
+    /// vectors), unprojecting near/far NDC depths.
+    /// </summary>
+    public static bool TryScreenRay(float[]? viewProjection, Vector2 screen,
+        float width, float height, out Vector3 origin, out Vector3 direction)
+    {
+        origin = default;
+        direction = default;
+        if (viewProjection is null || viewProjection.Length < 16 ||
+            width < 1f || height < 1f)
+            return false;
+        var m = new Matrix4x4(
+            viewProjection[0], viewProjection[1], viewProjection[2], viewProjection[3],
+            viewProjection[4], viewProjection[5], viewProjection[6], viewProjection[7],
+            viewProjection[8], viewProjection[9], viewProjection[10], viewProjection[11],
+            viewProjection[12], viewProjection[13], viewProjection[14], viewProjection[15]);
+        if (!Matrix4x4.Invert(m, out var inv))
+            return false;
+        var ndcX = (screen.X / width) * 2f - 1f;
+        var ndcY = 1f - (screen.Y / height) * 2f;
+        var near = Vector4.Transform(new Vector4(ndcX, ndcY, 0f, 1f), inv);
+        var far = Vector4.Transform(new Vector4(ndcX, ndcY, 1f, 1f), inv);
+        if (!float.IsFinite(near.W) || !float.IsFinite(far.W) ||
+            Math.Abs(near.W) < 1e-9f || Math.Abs(far.W) < 1e-9f)
+            return false;
+        origin = new Vector3(near.X / near.W, near.Y / near.W, near.Z / near.W);
+        var farPoint = new Vector3(far.X / far.W, far.Y / far.W, far.Z / far.W);
+        direction = farPoint - origin;
+        var length = direction.Length();
+        if (!float.IsFinite(length) || length < 1e-9f)
+            return false;
+        direction /= length;
+        return true;
+    }
+
+    public static bool TryIntersectRayPlane(Vector3 origin, Vector3 direction,
+        Vector3 planePoint, Vector3 planeNormal, out Vector3 hit)
+    {
+        hit = default;
+        var denom = Vector3.Dot(direction, planeNormal);
+        if (Math.Abs(denom) < 1e-9f)
+            return false;
+        var t = Vector3.Dot(planePoint - origin, planeNormal) / denom;
+        hit = origin + direction * t;
+        return float.IsFinite(hit.X) && float.IsFinite(hit.Y) &&
+               float.IsFinite(hit.Z);
+    }
+
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
     {

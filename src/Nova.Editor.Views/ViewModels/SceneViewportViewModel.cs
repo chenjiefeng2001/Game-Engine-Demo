@@ -2414,6 +2414,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     public bool HasMeshEditStatus =>
         !string.IsNullOrEmpty(_meshEditStatus);
 
+    /// <summary>Node owning the current element selection (edit mode).</summary>
+    public SceneNode? MeshEditNode => _meshEditNode;
+
     public float MeshEditDeltaX
     {
         get => _meshEditDeltaX;
@@ -2588,7 +2591,36 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             !projection.TryGetNativeId(_meshEditNode.Id, out var sceneId) ||
             sceneId == 0)
             return false;
-        var affected = new HashSet<int>();
+        var delta = new Vector3(_meshEditDeltaX, _meshEditDeltaY,
+            _meshEditDeltaZ);
+        if (!TryBuildMeshEditMoves(delta, vertices, indices,
+                out var moves, out var affected))
+            return false;
+        if (moves.Count == 0 ||
+            !source.SetMeshVertexPositions(sceneId, moves))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.move-failed"));
+            return false;
+        }
+        foreach (var index in affected)
+        {
+            var offset = _meshEditOffsets.TryGetValue(index, out var off)
+                ? off
+                : Vector3.Zero;
+            _meshEditOffsets[index] = offset + delta;
+        }
+        SetMeshEditStatus(NovaStrings.Format("viewport.meshedit.moved",
+            moves.Count));
+        return true;
+    }
+
+    private bool TryBuildMeshEditMoves(Vector3 localDelta,
+        IReadOnlyList<MeshVertexData> vertices, IReadOnlyList<int> indices,
+        out List<(int Index, Vector3 Position)> moves,
+        out HashSet<int> affected)
+    {
+        affected = new HashSet<int>();
         switch (_meshEditMode)
         {
             case MeshElementMode.Vertex:
@@ -2613,11 +2645,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 }
                 break;
         }
-        if (affected.Count == 0)
-            return false;
-        var delta = new Vector3(_meshEditDeltaX, _meshEditDeltaY,
-            _meshEditDeltaZ);
-        var moves = new List<(int Index, Vector3 Position)>();
+        moves = new List<(int, Vector3)>();
         foreach (var index in affected)
         {
             if (index < 0 || index >= vertices.Count)
@@ -2625,25 +2653,122 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
                 ? off
                 : Vector3.Zero;
-            moves.Add((index, vertices[index].Position + offset + delta));
+            moves.Add((index, vertices[index].Position + offset + localDelta));
         }
-        if (moves.Count == 0 ||
-            !source.SetMeshVertexPositions(sceneId, moves))
-        {
-            SetMeshEditStatus(
-                NovaStrings.Get("viewport.meshedit.move-failed"));
+        return moves.Count > 0;
+    }
+
+    private bool TryResolveMeshEditGeometry(
+        out IReadOnlyList<MeshVertexData> vertices,
+        out IReadOnlyList<int> indices, out ulong sceneId)
+    {
+        vertices = Array.Empty<MeshVertexData>();
+        indices = Array.Empty<int>();
+        sceneId = 0;
+        if (_meshEditNode is null)
             return false;
+        _ = MeshBoundsProvider;
+        if (_meshBoundsProvider is null ||
+            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
+                out vertices, out indices))
+            return false;
+        return _workspace.SceneProjection is { } projection &&
+               projection.TryGetNativeId(_meshEditNode.Id, out sceneId) &&
+               sceneId != 0;
+    }
+
+    /// <summary>
+    /// World positions of the current selection's expanded vertices
+    /// (provider base + committed offsets through the node transform),
+    /// plus their centroid. Used for drag anchoring and markers.
+    /// </summary>
+    public bool TryGetMeshEditSelectionWorld(out int[] indices,
+        out Vector3[] worldPositions, out Vector3 centroid)
+    {
+        indices = Array.Empty<int>();
+        worldPositions = Array.Empty<Vector3>();
+        centroid = default;
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            !HasMeshEditSelection)
+            return false;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var triIndices,
+                out _))
+            return false;
+        if (!TryBuildMeshEditMoves(Vector3.Zero, vertices, triIndices,
+                out var moves, out _))
+            return false;
+        var world = TransformGizmoMath.WorldTransform(_meshEditNode);
+        indices = new int[moves.Count];
+        worldPositions = new Vector3[moves.Count];
+        var sum = Vector3.Zero;
+        for (var i = 0; i < moves.Count; i++)
+        {
+            indices[i] = moves[i].Index;
+            worldPositions[i] = world.Position + Vector3.Transform(
+                moves[i].Position * world.Scale, world.Rotation);
+            sum += worldPositions[i];
         }
+        centroid = sum / Math.Max(1, moves.Count);
+        return moves.Count > 0;
+    }
+
+    /// <summary>
+    /// Drag preview: sends absolute positions including the drag delta
+    /// without committing offsets. Returns false when unsupported.
+    /// </summary>
+    public bool PreviewMeshEditMove(Vector3 localDelta)
+    {
+        if (!_meshEditEnabled || !HasMeshEditSelection)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return false;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
+            return false;
+        if (!TryBuildMeshEditMoves(localDelta, vertices, indices,
+                out var moves, out _))
+            return false;
+        return source.SetMeshVertexPositions(sceneId, moves);
+    }
+
+    /// <summary>Commits a previewed drag delta into the offset ledger.</summary>
+    public void CommitMeshEditMove(Vector3 localDelta)
+    {
+        if (!_meshEditEnabled || _meshEditNode is null)
+            return;
+        _ = MeshBoundsProvider;
+        if (_meshBoundsProvider is null ||
+            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
+                out var vertices, out var triIndices))
+            return;
+        if (!TryBuildMeshEditMoves(Vector3.Zero, vertices, triIndices,
+                out _, out var affected))
+            return;
         foreach (var index in affected)
         {
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
                 ? off
                 : Vector3.Zero;
-            _meshEditOffsets[index] = offset + delta;
+            _meshEditOffsets[index] = offset + localDelta;
         }
-        SetMeshEditStatus(NovaStrings.Format("viewport.meshedit.moved",
-            moves.Count));
-        return true;
+        UpdateMeshEditStatus();
+    }
+
+    /// <summary>Re-sends committed positions, undoing any preview.</summary>
+    public void CancelMeshEditPreview()
+    {
+        if (!_meshEditEnabled || !HasMeshEditSelection)
+            return;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
+            return;
+        if (TryBuildMeshEditMoves(Vector3.Zero, vertices, indices,
+                out var moves, out _))
+            source.SetMeshVertexPositions(sceneId, moves);
     }
 
     /// <summary>
