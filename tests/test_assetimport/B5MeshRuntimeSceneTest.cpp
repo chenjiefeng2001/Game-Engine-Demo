@@ -418,6 +418,9 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     morphTarget.positionDeltas = {{0.0f, 1.0f, 0.0f},
                                   {0.0f, 1.0f, 0.0f},
                                   {0.0f, 1.0f, 0.0f}};
+    morphTarget.normalDeltas = {{0.0f, 0.0f, 1.0f},
+                                {0.0f, 0.0f, 1.0f},
+                                {0.0f, 0.0f, 1.0f}};
     ir.morphTargets = {morphTarget};
     ir.morphDefaultWeights = {0.25f};
 
@@ -467,6 +470,8 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
               Engine::AnimationInterpolation::Step);
     ASSERT_TRUE(entry->morphs != nullptr && entry->morphs->IsValid());
     EXPECT_EQ(entry->morphs->targetCount, 1u);
+    EXPECT_TRUE(entry->morphs->HasNormalDeltas());
+    EXPECT_FLOAT_EQ(entry->morphs->TargetNormalDeltas(0)[1].z, 1.0f);
     ASSERT_TRUE(skin->GetMorphSet() != nullptr);
 
     // Bind-time scrub must be identity skinning for both bones.
@@ -531,6 +536,9 @@ TEST(MeshRuntimeSceneGLTest, MorphOnlyMeshAttachesMorphComponent) {
     morphTarget.positionDeltas = {{0.0f, 1.0f, 0.0f},
                                   {0.0f, 1.0f, 0.0f},
                                   {0.0f, 1.0f, 0.0f}};
+    morphTarget.normalDeltas = {{0.0f, 0.0f, 1.0f},
+                                {0.0f, 0.0f, 1.0f},
+                                {0.0f, 0.0f, 1.0f}};
     ir.morphTargets = {morphTarget};
     ir.morphDefaultWeights = {0.25f};
     AnimationClipIR clip;

@@ -418,6 +418,35 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
                 }
                 target.deltas.push_back(delta);
             }
+            if (targetJson.contains("normals")) {
+                const Json& flatNormals = targetJson["normals"];
+                if (!flatNormals.is_array() ||
+                    flatNormals.size() != out.vertices.size() * 3) {
+                    return Fail(kCodeMeshAssetInvalid,
+                                where + " normals must align with vertices");
+                }
+                target.normalDeltas.reserve(out.vertices.size());
+                for (size_t vi = 0; vi < out.vertices.size(); ++vi) {
+                    std::array<float, 3> delta{};
+                    bool finite = true;
+                    for (int c = 0; c < 3; ++c) {
+                        const Json& component = flatNormals[vi * 3 + c];
+                        if (!component.is_number()) {
+                            return Fail(kCodeMeshAssetInvalid,
+                                        where + " normals must be numbers");
+                        }
+                        delta[static_cast<size_t>(c)] =
+                            component.get<float>();
+                        finite = finite &&
+                                 std::isfinite(delta[static_cast<size_t>(c)]);
+                    }
+                    if (!finite) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    where + " normals must be finite");
+                    }
+                    target.normalDeltas.push_back(delta);
+                }
+            }
             out.morphTargets.push_back(std::move(target));
         }
         if (doc.contains("morphDefaultWeights")) {

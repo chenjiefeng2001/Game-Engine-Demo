@@ -640,18 +640,27 @@ TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
     // Deltas: v0 +2Y, v1 +4Y, v2 +2X; weight 0.5 via mesh.weights.
     for (float f : {0.0f, 2.0f, 0.0f, 0.0f, 4.0f, 0.0f, 2.0f, 0.0f, 0.0f})
         AppendFloat(bin, f);
+    const uint32_t normalDeltaOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f})
+        AppendFloat(bin, f);
     built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
     const uint32_t bvIndex =
         static_cast<uint32_t>(built.doc["bufferViews"].size());
     built.doc["bufferViews"].push_back(
         Json::object({{"buffer", 0}, {"byteOffset", deltaOffset}, {"byteLength", 36}}));
+    const uint32_t normalBvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0}, {"byteOffset", normalDeltaOffset}, {"byteLength", 36}}));
     const uint32_t accIndex =
         static_cast<uint32_t>(built.doc["accessors"].size());
     built.doc["accessors"].push_back(Json::object(
         {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", normalBvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
     built.doc["meshes"][0]["weights"] = Json::array({0.5});
-    built.doc["meshes"][0]["primitives"][0]["targets"] =
-        Json::array({Json::object({{"POSITION", accIndex}})});
+    built.doc["meshes"][0]["primitives"][0]["targets"] = Json::array(
+        {Json::object({{"POSITION", accIndex}, {"NORMAL", accIndex + 1}})});
     // Morph-only animation: weights channel on the mesh node (no skin).
     const uint32_t timesOffset2 = static_cast<uint32_t>(bin.size());
     AppendFloat(bin, 0.0f);
@@ -697,6 +706,10 @@ TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
     ASSERT_EQ(result.mesh.morphTargets.size(), 1u);
     ASSERT_EQ(result.mesh.morphTargets[0].positionDeltas.size(), 3u);
     EXPECT_FLOAT_EQ(result.mesh.morphTargets[0].positionDeltas[1][1], 4.0f);
+    ASSERT_EQ(result.mesh.morphTargets[0].normalDeltas.size(), 3u);
+    EXPECT_FLOAT_EQ(result.mesh.morphTargets[0].normalDeltas[1][0], 1.0f);
+    EXPECT_NEAR(result.mesh.vertices[1].normal[0], 0.0f, 1e-6f)
+        << "normal deltas must not bake into base normals";
     EXPECT_NEAR(result.mesh.vertices[0].position[1], -0.5f, 1e-6f);
     EXPECT_NEAR(result.mesh.vertices[1].position[1], -0.5f, 1e-6f);
     EXPECT_NEAR(result.mesh.vertices[2].position[0], 0.0f, 1e-6f);

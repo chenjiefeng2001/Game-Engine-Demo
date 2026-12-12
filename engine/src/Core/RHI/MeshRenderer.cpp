@@ -125,6 +125,18 @@ namespace Engine {
                 static_cast<int>(6 + t), 3, sizeof(Vec3), 0};
             vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
         }
+        if (morphs.HasNormalDeltas()) {
+            for (uint32_t t = 0; t < morphs.targetCount; ++t) {
+                const Vec3* ndeltas = morphs.TargetNormalDeltas(t);
+                auto deltaVbo = m_Factory.CreateVertexBuffer(
+                    reinterpret_cast<float*>(const_cast<Vec3*>(ndeltas)),
+                    static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
+                if (!deltaVbo) return nullptr;
+                const VertexAttribute morphAttr = {
+                    static_cast<int>(10 + t), 3, sizeof(Vec3), 0};
+                vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
+            }
+        }
         vao->SetIndexBuffer(ibo);
         m_MorphVertexArrays[key] = vao;
         return vao;
@@ -207,6 +219,18 @@ namespace Engine {
             const VertexAttribute morphAttr = {
                 static_cast<int>(6 + t), 3, sizeof(Vec3), 0};
             vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
+        }
+        if (morphs.HasNormalDeltas()) {
+            for (uint32_t t = 0; t < morphs.targetCount; ++t) {
+                const Vec3* ndeltas = morphs.TargetNormalDeltas(t);
+                auto deltaVbo = m_Factory.CreateVertexBuffer(
+                    reinterpret_cast<float*>(const_cast<Vec3*>(ndeltas)),
+                    static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
+                if (!deltaVbo) return nullptr;
+                const VertexAttribute morphAttr = {
+                    static_cast<int>(10 + t), 3, sizeof(Vec3), 0};
+                vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
+            }
         }
         vao->SetIndexBuffer(ibo);
         m_StaticMorphVertexArrays[key] = vao;

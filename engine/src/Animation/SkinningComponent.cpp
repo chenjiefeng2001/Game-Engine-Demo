@@ -207,6 +207,12 @@ namespace Engine {
             for (const Vec3& d : m_MorphSet->deltas)
                 deltas.push_back({d.x, d.y, d.z});
             mj["deltas"] = std::move(deltas);
+            if (m_MorphSet->HasNormalDeltas()) {
+                nlohmann::json ndeltas = nlohmann::json::array();
+                for (const Vec3& d : m_MorphSet->normalDeltas)
+                    ndeltas.push_back({d.x, d.y, d.z});
+                mj["normalDeltas"] = std::move(ndeltas);
+            }
             json["morphSet"] = std::move(mj);
         }
 
@@ -390,6 +396,22 @@ namespace Engine {
                                                   dj[1].get<float>(),
                                                   dj[2].get<float>()));
                 }
+            }
+            if (mj.contains("normalDeltas") &&
+                mj["normalDeltas"].is_array()) {
+                morphs->normalDeltas.reserve(
+                    mj["normalDeltas"].size());
+                for (const auto& dj : mj["normalDeltas"]) {
+                    if (!dj.is_array() || dj.size() < 3)
+                        continue;
+                    morphs->normalDeltas.push_back(Vec3(
+                        dj[0].get<float>(), dj[1].get<float>(),
+                        dj[2].get<float>()));
+                }
+                if (morphs->normalDeltas.size() !=
+                    static_cast<size_t>(morphs->targetCount) *
+                        morphs->vertexCount)
+                    morphs->normalDeltas.clear();
             }
             if (morphs->IsValid())
                 SetMorphSet(std::move(morphs));

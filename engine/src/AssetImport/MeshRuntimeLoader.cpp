@@ -155,6 +155,18 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             static_cast<uint32_t>(read.mesh.vertices.size());
         morphs->deltas.resize(
             static_cast<size_t>(morphs->targetCount) * morphs->vertexCount);
+        bool anyNormals = false;
+        for (uint32_t t = 0; t < morphs->targetCount; ++t) {
+            anyNormals = anyNormals ||
+                         read.mesh.morphTargets[t].normalDeltas.size() ==
+                             morphs->vertexCount;
+        }
+        if (anyNormals) {
+            morphs->normalDeltas.assign(
+                static_cast<size_t>(morphs->targetCount) *
+                    morphs->vertexCount,
+                Vec3(0.0f, 0.0f, 0.0f));
+        }
         for (uint32_t t = 0; t < morphs->targetCount; ++t) {
             const auto& target = read.mesh.morphTargets[t];
             if (target.deltas.size() != morphs->vertexCount)
@@ -163,6 +175,15 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
                 const auto& d = target.deltas[vi];
                 morphs->deltas[static_cast<size_t>(t) * morphs->vertexCount +
                                vi] = Vec3(d[0], d[1], d[2]);
+            }
+            if (morphs->HasNormalDeltas() &&
+                target.normalDeltas.size() == morphs->vertexCount) {
+                for (uint32_t vi = 0; vi < morphs->vertexCount; ++vi) {
+                    const auto& d = target.normalDeltas[vi];
+                    morphs->normalDeltas[
+                        static_cast<size_t>(t) * morphs->vertexCount + vi] =
+                        Vec3(d[0], d[1], d[2]);
+                }
             }
             if (t < read.mesh.morphDefaultWeights.size())
                 morphs->defaultWeights[t] =
