@@ -479,6 +479,14 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     for (float f : {0.0f, 0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 8.0f, 0.0f, 0.0f,
                     0.0f, 0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0.0f})
         AppendFloat(bin, f);
+    const uint32_t cubicRotOffset = static_cast<uint32_t>(bin.size());
+    // Rotation CUBICSPLINE triplets (xyzw): identity keys, out-tangent
+    // z=2 on key0 -> Hermite midpoint quat (0,0,0.25,1) normalized,
+    // i.e. 2*atan(0.25) ~= 28.07 degrees about Z.
+    for (float f : {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+                    0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f})
+        AppendFloat(bin, f);
     const uint32_t morphDeltaOffset = static_cast<uint32_t>(bin.size());
     for (float f : {1.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 3.0f})
         AppendFloat(bin, f);
@@ -504,6 +512,8 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
         Json::object({{"buffer", 0}, {"byteOffset", morphDeltaOffset}, {"byteLength", 36}}));
     built.doc["bufferViews"].push_back(
         Json::object({{"buffer", 0}, {"byteOffset", morphWeightsOffset}, {"byteLength", 8}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", cubicRotOffset}, {"byteLength", 96}}));
     const uint32_t accBase =
         static_cast<uint32_t>(built.doc["accessors"].size());
     built.doc["accessors"].push_back(Json::object(
@@ -529,6 +539,9 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     const uint32_t cubicAcc = accBase + 5;
     const uint32_t morphDeltaAcc = accBase + 6;
     const uint32_t morphWeightsAcc = accBase + 7;
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 8}, {"componentType", 5126}, {"count", 6}, {"type", "VEC4"}}));
+    const uint32_t cubicRotAcc = accBase + 8;
     auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
     attrs["JOINTS_0"] = accBase;
     attrs["WEIGHTS_0"] = weightsAcc;
@@ -570,14 +583,20 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
                                                     {"path", "translation"}})}}),
              Json::object({{"sampler", 1},
                            {"target", Json::object({{"node", 0},
-                                                    {"path", "weights"}})}})})},
+                                                    {"path", "weights"}})}}),
+             Json::object({{"sampler", 2},
+                           {"target", Json::object({{"node", 2},
+                                                    {"path", "rotation"}})}})})},
         {"samplers",
          Json::array({
              Json::object({{"input", timesAcc},
                            {"output", cubicAcc},
                            {"interpolation", "CUBICSPLINE"}}),
              Json::object({{"input", timesAcc},
-                           {"output", morphWeightsAcc}})})}});
+                           {"output", morphWeightsAcc}}),
+             Json::object({{"input", timesAcc},
+                           {"output", cubicRotAcc},
+                           {"interpolation", "CUBICSPLINE"}})})}});
     built.doc["animations"] = Json::array({liftClip, cubicClip});
     built.json = built.doc.dump();
 
@@ -622,7 +641,11 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
         result.mesh.animations[1].morphTracks[0].keys[1].value, 1.0f);
     const AnimationClipIR& cubic = result.mesh.animations[1];
     EXPECT_EQ(cubic.name, "Cubic");
-    ASSERT_EQ(cubic.tracks.size(), 1u);
+    ASSERT_EQ(cubic.tracks.size(), 2u);
+    EXPECT_EQ(cubic.tracks[1].property, "rotation");
+    ASSERT_GE(cubic.tracks[1].keys.size(), 9u);
+    EXPECT_NEAR(cubic.tracks[1].keys[4].value[2], 28.07f, 0.05f);
+    EXPECT_NEAR(cubic.tracks[1].keys[4].value[0], 0.0f, 1e-3f);
     EXPECT_EQ(cubic.tracks[0].interpolation, 0) << "resampled cubic is linear";
     ASSERT_GE(cubic.tracks[0].keys.size(), 9u);
     const auto& mid = cubic.tracks[0].keys[4];
