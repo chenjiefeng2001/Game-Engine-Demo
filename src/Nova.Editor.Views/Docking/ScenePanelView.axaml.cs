@@ -129,6 +129,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private int _cyclePendingFrames;
     private ViewportSnapDetail? _snapDetail;
     private bool _gizmoDragging;
+    private bool _meshEditDragging;
+    private Vector3 _meshEditDragPlanePoint;
+    private Vector3 _meshEditDragPlaneNormal;
+    private Vector3 _meshEditDragStartHit;
+    private Vector3 _meshEditDragLastDelta;
+    private bool _meshEditDragApplied;
+    private readonly List<Avalonia.Controls.Shapes.Ellipse> _meshEditMarkers = [];
     private GizmoHit _gizmoHit;
     private Point _gizmoStartPointer;
     private Point _gizmoLastPointer;
@@ -1505,6 +1512,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
 
         if (point.Properties.IsLeftButtonPressed &&
+            _viewModel is { MeshEditEnabled: true, HasMeshEditSelection: true } &&
+            TryBeginMeshEditDrag(point.Position))
+        {
+            e.Pointer.Capture(ViewportCanvas);
+            e.Handled = true;
+            return;
+        }
+
+        if (point.Properties.IsLeftButtonPressed &&
             TryBeginGizmoDrag(point.Position, e.KeyModifiers))
         {
             e.Pointer.Capture(ViewportCanvas);
@@ -1539,6 +1555,74 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _pickArmed = true;
             _focusClickCount = e.ClickCount;
         }
+    }
+
+    private bool TryBeginMeshEditDrag(Point position)
+    {
+        if (_viewModel is not { } sceneVm ||
+            !TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight))
+            return false;
+        if (!sceneVm.TryGetMeshEditSelectionWorld(out _,
+                out var worldPositions, out var centroid))
+            return false;
+        var point = new Vector2((float)(position.X - paneX),
+            (float)(position.Y - paneY));
+        if (!TransformGizmoMath.TryFindNearestVertex(worldPositions,
+                _viewProjection, (float)paneWidth, (float)paneHeight, point,
+                12f, out _))
+            return false;
+        if (!TransformGizmoMath.TryScreenRay(_viewProjection, point,
+                (float)paneWidth, (float)paneHeight, out var origin,
+                out var direction) ||
+            !TransformGizmoMath.TryIntersectRayPlane(origin, direction,
+                centroid, direction, out var hit))
+            return false;
+        _meshEditDragging = true;
+        _meshEditDragPlanePoint = centroid;
+        _meshEditDragPlaneNormal = direction;
+        _meshEditDragStartHit = hit;
+        _meshEditDragLastDelta = Vector3.Zero;
+        _meshEditDragApplied = false;
+        return true;
+    }
+
+    private void UpdateMeshEditDrag(Point position)
+    {
+        if (_viewModel is not { MeshEditEnabled: true } sceneVm ||
+            sceneVm.MeshEditNode is not { } node)
+        {
+            _viewModel?.CancelMeshEditPreview();
+            _meshEditDragging = false;
+            return;
+        }
+        if (!TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight))
+            return;
+        var point = new Vector2((float)(position.X - paneX),
+            (float)(position.Y - paneY));
+        if (!TransformGizmoMath.TryScreenRay(_viewProjection, point,
+                (float)paneWidth, (float)paneHeight, out var origin,
+                out var direction) ||
+            !TransformGizmoMath.TryIntersectRayPlane(origin, direction,
+                _meshEditDragPlanePoint, _meshEditDragPlaneNormal,
+                out var hit))
+            return;
+        var world = sceneVm.MeshEditNode is { } editNode
+            ? TransformGizmoMath.WorldTransform(editNode)
+            : default;
+        var worldDelta = hit - _meshEditDragStartHit;
+        var localDelta = Vector3.Transform(
+            new Vector3(worldDelta.X / world.Scale.X,
+                        worldDelta.Y / world.Scale.Y,
+                        worldDelta.Z / world.Scale.Z),
+            Quaternion.Inverse(world.Rotation));
+        _meshEditDragApplied =
+            sceneVm.PreviewMeshEditMove(localDelta) || _meshEditDragApplied;
+        _meshEditDragLastDelta = localDelta;
+        _ = node;
     }
 
     private bool TryBeginGizmoDrag(Point position, KeyModifiers modifiers)
@@ -2578,6 +2662,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        if (_meshEditDragging)
+        {
+            UpdateMeshEditDrag(point.Position);
+            return;
+        }
+
         if (_orbiting)
         {
             var delta = point.Position - _lastPointer;
@@ -2688,8 +2778,58 @@ public partial class ScenePanelView : UserControl, IDockPanelView
                 (float)paneWidth, (float)paneHeight);
     }
 
+    private void UpdateMeshEditMarkers()
+    {
+        if (VertexInspectMarker.Parent is not Canvas parent)
+            return;
+        double paneX = 0, paneY = 0, paneWidth = 0, paneHeight = 0;
+        Vector3[]? worldPositions = null;
+        var show = !_disposed && _viewModel is { MeshEditEnabled: true, HasMeshEditSelection: true } &&
+            TryGetActiveViewProjection(_viewProjection) &&
+            TryGetActivePane(out paneX, out paneY,
+                out paneWidth, out paneHeight) &&
+            _viewModel.TryGetMeshEditSelectionWorld(out _,
+                out worldPositions, out _);
+        var count = show ? (worldPositions?.Length ?? 0) : 0;
+        while (_meshEditMarkers.Count < count)
+        {
+            Avalonia.Media.IBrush stroke = Avalonia.Media.Brushes.Orange;
+            if (this.TryGetResource("Nova.Brush.color.accent", null,
+                    out var accent) &&
+                accent is Avalonia.Media.IBrush accentBrush)
+                stroke = accentBrush;
+            var marker = new Avalonia.Controls.Shapes.Ellipse
+            {
+                Width = 9,
+                Height = 9,
+                Stroke = stroke,
+                StrokeThickness = 2,
+                Fill = Avalonia.Media.Brushes.Transparent,
+                IsVisible = false,
+            };
+            parent.Children.Add(marker);
+            _meshEditMarkers.Add(marker);
+        }
+        for (var i = 0; i < _meshEditMarkers.Count; i++)
+        {
+            var marker = _meshEditMarkers[i];
+            if (i >= count ||
+                !TransformGizmoMath.TryProjectWorld(_viewProjection,
+                    worldPositions![i], (float)paneWidth, (float)paneHeight,
+                    out var local))
+            {
+                marker.IsVisible = false;
+                continue;
+            }
+            Canvas.SetLeft(marker, local.X + paneX - 4.5);
+            Canvas.SetTop(marker, local.Y + paneY - 4.5);
+            marker.IsVisible = true;
+        }
+    }
+
     private void UpdateVertexInspectOverlay()
     {
+        UpdateMeshEditMarkers();
         if (_disposed || _viewModel is null ||
             !_viewModel.HasInspectedVertex ||
             _viewModel.InspectedVertexWorld is not { } world ||
@@ -3245,6 +3385,19 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (_gizmoDragging)
         {
             CommitGizmoDrag();
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_meshEditDragging)
+        {
+            if (_meshEditDragApplied)
+                _viewModel?.CommitMeshEditMove(_meshEditDragLastDelta);
+            else
+                _viewModel?.CancelMeshEditPreview();
+            _meshEditDragging = false;
+            _meshEditDragApplied = false;
             e.Pointer.Capture(null);
             e.Handled = true;
             return;
