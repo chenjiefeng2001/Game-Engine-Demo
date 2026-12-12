@@ -24,12 +24,19 @@ struct ImportVertex
     float normal[3] = {0, 0, 0};
     float uv0[2] = {0, 0};
     float tangent[3] = {0, 0, 0};
+    // Skinning (S1 data plumbing): up to 4 bone influences, weights
+    // renormalized to sum 1 when kVertexFlagSkinValid is set. Bone indices
+    // are only meaningful together with a skeleton (S2); bind-pose renders
+    // ignore them.
+    uint32_t boneIndices[4] = {0, 0, 0, 0};
+    float boneWeights[4] = {0, 0, 0, 0};
     uint8_t flags = 0;
 };
 
 inline constexpr uint8_t kVertexFlagNormalValid = 1 << 0;
 inline constexpr uint8_t kVertexFlagTangentValid = 1 << 1;
 inline constexpr uint8_t kVertexFlagUvValid = 1 << 2;
+inline constexpr uint8_t kVertexFlagSkinValid = 1 << 3;
 
 struct MeshPrimitiveIR
 {

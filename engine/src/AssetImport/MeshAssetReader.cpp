@@ -110,7 +110,8 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         return Fail(kCodeMeshAssetUnsupportedVersion,
                     "formatVersion is not an unsigned integer");
     }
-    if (version != kMeshAssetFormatVersion) {
+    if (version != kMeshAssetFormatVersion &&
+        version != kSkinnedMeshAssetFormatVersion) {
         return Fail(kCodeMeshAssetUnsupportedVersion,
                     "unsupported formatVersion " + std::to_string(version));
     }
@@ -138,8 +139,9 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         if (!v.is_object()) {
             return Fail(kCodeMeshAssetInvalid, where + " must be an object");
         }
-        static const std::set<std::string> vkeys = {"position", "normal",
-                                                    "uv0", "tangent", "flags"};
+        static const std::set<std::string> vkeys = {
+            "position", "normal", "uv0", "tangent", "flags",
+            "boneIndices", "boneWeights"};
         for (const auto& item : v.items()) {
             if (vkeys.find(item.key()) == vkeys.end()) {
                 return Fail(kCodeMeshAssetInvalid,
@@ -168,11 +170,43 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         }
         constexpr uint32_t kKnownFlags =
             kVertexFlagNormalValid | kVertexFlagTangentValid |
-            kVertexFlagUvValid;
+            kVertexFlagUvValid | kVertexFlagSkinValid;
         if (flags > kKnownFlags) {
             return Fail(kCodeMeshAssetInvalid, where + ".flags has unknown bits");
         }
         vertex.flags = static_cast<uint8_t>(flags);
+        const bool hasBones = v.contains("boneIndices");
+        const bool hasWeights = v.contains("boneWeights");
+        if (hasBones != hasWeights) {
+            return Fail(kCodeMeshAssetInvalid,
+                        where + ".boneIndices/.boneWeights must appear together");
+        }
+        if ((vertex.flags & kVertexFlagSkinValid) != 0 && !hasBones) {
+            return Fail(kCodeMeshAssetInvalid,
+                        where + ".flags claims skinning without bone arrays");
+        }
+        if (hasBones) {
+            const Json& boneIdx = v["boneIndices"];
+            const Json& boneW = v["boneWeights"];
+            bool bonesOk = boneIdx.is_array() && boneIdx.size() == 4 &&
+                           boneW.is_array() && boneW.size() == 4;
+            if (bonesOk) {
+                for (size_t c = 0; c < 4; ++c) {
+                    uint32_t boneIndex = 0;
+                    if (!ReadU32Strict(boneIdx[c], &boneIndex) ||
+                        !boneW[c].is_number()) {
+                        bonesOk = false;
+                        break;
+                    }
+                    vertex.boneIndices[c] = boneIndex;
+                    vertex.boneWeights[c] = boneW[c].get<float>();
+                }
+            }
+            if (!bonesOk) {
+                return Fail(kCodeMeshAssetInvalid,
+                            where + ".boneIndices/.boneWeights invalid");
+            }
+        }
         out.vertices.push_back(vertex);
     }
 

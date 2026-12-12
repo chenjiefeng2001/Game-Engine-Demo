@@ -19,6 +19,8 @@ struct MeshAssetVertex
     float normal[3] = {0, 0, 0};
     float uv0[2] = {0, 0};
     float tangent[3] = {0, 0, 0};
+    uint32_t boneIndices[4] = {0, 0, 0, 0}; // v2 skinning (zero when absent)
+    float boneWeights[4] = {0, 0, 0, 0};
     uint8_t flags = 0; // kVertexFlag* bits (MeshImportIR.h); unknown bits rejected
 };
 

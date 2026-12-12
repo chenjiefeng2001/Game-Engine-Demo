@@ -226,7 +226,8 @@ TEST(MeshAssetReaderNegativeTest, WrongFormat) {
 
 TEST(MeshAssetReaderNegativeTest, UnsupportedVersion) {
     const std::string base = BaseTriangleJson();
-    ExpectFail(Mutate(base, [](Json& j) { j["formatVersion"] = 2; }),
+    // v2 is supported since the skinning S1 plumbing; v3 is not.
+    ExpectFail(Mutate(base, [](Json& j) { j["formatVersion"] = 3; }),
                kCodeMeshAssetUnsupportedVersion);
 }
 
