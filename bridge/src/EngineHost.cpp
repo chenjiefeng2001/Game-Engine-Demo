@@ -4144,6 +4144,61 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         skin->EvaluatePose();
         return 0;
     }
+    case ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS: {
+        // Session-scoped mesh editing: absolute local positions applied
+        // all-or-nothing to the entity's runtime mesh (shared data, so
+        // every instance of the asset deforms; never persisted).
+        if (!strArg || std::strlen(strArg) > 1024 * 1024)
+            return fail("set mesh vertices: payload missing or oversized");
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(strArg);
+        } catch (...) {
+            return fail("set mesh vertices: invalid JSON payload");
+        }
+        if (!payload.is_object() || !payload.contains("entity") ||
+            !payload["entity"].is_number_unsigned() ||
+            !payload.contains("moves") || !payload["moves"].is_array() ||
+            payload["moves"].empty() || payload["moves"].size() > 4096)
+            return fail("set mesh vertices: malformed payload");
+        if (!m_Session)
+            return fail("set mesh vertices: no editor session");
+        Engine::Scene* scene = m_Session->GetEditScene();
+        if (!scene)
+            return fail("set mesh vertices: no edit scene");
+        const uint64_t entityId = payload["entity"].get<uint64_t>();
+        auto* object = FindSceneObjectById(*scene, entityId);
+        if (!object)
+            return fail("set mesh vertices: entity not found");
+        auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+        auto mesh = meshComp ? meshComp->GetMesh() : nullptr;
+        if (!mesh)
+            return fail("set mesh vertices: entity has no mesh");
+        struct Move { size_t index; float x, y, z; };
+        std::vector<Move> moves;
+        moves.reserve(payload["moves"].size());
+        for (const auto& entry : payload["moves"]) {
+            if (!entry.is_array() || entry.size() != 4 ||
+                !entry[0].is_number_unsigned() || !entry[1].is_number() ||
+                !entry[2].is_number() || !entry[3].is_number())
+                return fail("set mesh vertices: malformed move entry");
+            const uint64_t index = entry[0].get<uint64_t>();
+            const float x = entry[1].get<float>();
+            const float y = entry[2].get<float>();
+            const float z = entry[3].get<float>();
+            if (index >= mesh->GetVertices().size() ||
+                !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+                return fail("set mesh vertices: move out of range");
+            moves.push_back({static_cast<size_t>(index), x, y, z});
+        }
+        std::vector<Engine::Vertex3D> vertices = mesh->GetVertices();
+        for (const Move& move : moves) {
+            vertices[move.index].position =
+                Engine::Vec3(move.x, move.y, move.z);
+        }
+        mesh->SetVertices(std::move(vertices));
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {
         if (!m_Application)
             return failPresentation("set render exposure: runtime unavailable");

@@ -408,6 +408,14 @@ public interface IViewportFrameSource
     /// <summary>v1.59 (op 120): activate one clip on an entity.</summary>
     bool SetAnimationClip(ulong entityId, int clipIndex) => false;
 
+    /// <summary>
+    /// v1.60 (op 121): absolute local vertex positions for one entity
+    /// (session-scoped mesh editing). Offline/fake sources stay inert.
+    /// </summary>
+    bool SetMeshVertexPositions(ulong entityId,
+        IReadOnlyList<(int Index, System.Numerics.Vector3 Position)> moves)
+        => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

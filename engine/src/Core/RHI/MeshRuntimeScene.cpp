@@ -176,6 +176,17 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
         auto existing = m_Entries.find(key);
         if (existing != m_Entries.end() &&
             existing->second.revision == currentRevision) {
+            // Session mesh edits mutate vertex payloads in place; the
+            // digest-keyed GPU resource rolls to a new key. Rebind so
+            // material binding follows the edited payload.
+            if (auto gpu = m_Renderer->EnsureGpuMesh(
+                    existing->second.mesh,
+                    MeshComponent::FoldGuid(guid));
+                gpu && !(gpu->Key() == existing->second.key)) {
+                existing->second.key = gpu->Key();
+                m_Renderer->SetMeshMaterialBinding(existing->second.key,
+                                                   existing->second.binding);
+            }
             for (MeshComponent* mc : list) {
                 mc->SetRuntimeReady(guid, existing->second.revision,
                                     existing->second.assetPath,

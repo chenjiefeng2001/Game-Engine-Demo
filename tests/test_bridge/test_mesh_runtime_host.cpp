@@ -971,6 +971,48 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
             }
         }
 
+        // -- v1.60 mesh vertex positions -----------------------------------
+        {
+            EXPECT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS, 0, 0,
+                          "not json", nullptr, nullptr, nullptr, &result),
+                      -1);
+            EXPECT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS, 0, 0,
+                          "{\"entity\":999999999,\"moves\":[[0,9,9,9]]}",
+                          nullptr, nullptr, nullptr, &result),
+                      -1);
+            if (Engine::Scene* scene =
+                    engineHost->PresentationSceneForTesting()) {
+                for (auto* object : scene->GetAllEntities()) {
+                    if (!object || object->GetSceneEntityId() == 0)
+                        continue;
+                    const std::string payload =
+                        "{\"entity\":" +
+                        std::to_string(object->GetSceneEntityId()) +
+                        ",\"moves\":[[0,9,9,9],[99,0,0,0]]}";
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host,
+                                  ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS,
+                                  0, 0, payload.c_str(), nullptr, nullptr,
+                                  nullptr, &result),
+                              -1)
+                        << "out-of-range index must reject all-or-nothing";
+                    const std::string payloadOk =
+                        "{\"entity\":" +
+                        std::to_string(object->GetSceneEntityId()) +
+                        ",\"moves\":[[0,9,9,9]]}";
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host,
+                                  ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS,
+                                  0, 0, payloadOk.c_str(), nullptr, nullptr,
+                                  nullptr, &result),
+                              0);
+                    break;
+                }
+            }
+        }
+
         ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
                                       0, 0, nullptr, nullptr, nullptr,

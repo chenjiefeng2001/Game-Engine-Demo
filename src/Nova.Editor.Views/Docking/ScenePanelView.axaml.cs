@@ -2659,7 +2659,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     /// </summary>
     private void TryInspectPickedVertex(UiId managedId)
     {
-        if (_viewModel is not { VertexInspectEnabled: true } ||
+        if (_viewModel is not { } sceneVm ||
+            !(sceneVm.VertexInspectEnabled || sceneVm.MeshEditEnabled) ||
             !TryGetActiveViewProjection(_viewProjection) ||
             !TryGetActivePane(out var paneX, out var paneY,
                 out var paneWidth, out var paneHeight))
@@ -2677,10 +2678,14 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
         if (node is null)
             return;
-        _viewModel.InspectVertexAt(node,
-            new Vector2((float)(_pickOrigin.X - paneX),
-                (float)(_pickOrigin.Y - paneY)),
-            _viewProjection, (float)paneWidth, (float)paneHeight);
+        var point = new Vector2((float)(_pickOrigin.X - paneX),
+            (float)(_pickOrigin.Y - paneY));
+        if (sceneVm.MeshEditEnabled)
+            sceneVm.PickMeshElementAt(node, point, _viewProjection,
+                (float)paneWidth, (float)paneHeight, _pickAdditive);
+        else
+            sceneVm.InspectVertexAt(node, point, _viewProjection,
+                (float)paneWidth, (float)paneHeight);
     }
 
     private void UpdateVertexInspectOverlay()
@@ -3975,6 +3980,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnAnimationRestartClick(object? sender, RoutedEventArgs e)
         => _viewModel?.RestartAnimationTransport();
+
+    private void OnApplyMeshEditMoveClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.ApplyMeshEditMove();
 
     private async void OnScreenshotClick(object? sender, RoutedEventArgs e)
     {

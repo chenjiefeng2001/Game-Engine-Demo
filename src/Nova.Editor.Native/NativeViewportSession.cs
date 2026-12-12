@@ -174,6 +174,8 @@ public sealed class NativeViewportSession : IDisposable
                                               HasOp(117) && HasOp(118);
     public bool SupportsAnimationClipSelection => AbiVersion >= ((1 << 16) | 59) &&
                                                   HasOp(119) && HasOp(120);
+    public bool SupportsMeshEdit => AbiVersion >= ((1 << 16) | 60) &&
+                                    HasOp(121);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -2002,6 +2004,41 @@ public sealed class NativeViewportSession : IDisposable
             ? -1
             : (int)header.ActiveIndex;
         return true;
+    }
+
+    /// <summary>v1.60 op-121: absolute local vertex positions for one entity.</summary>
+    public bool SetMeshVertexPositions(ulong entityId,
+        IReadOnlyList<(int Index, System.Numerics.Vector3 Position)> moves)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshEdit || entityId == 0 ||
+            moves.Count == 0 || moves.Count > 4096)
+            return false;
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"entity\":");
+        payload.Append(entityId.ToString(invariant));
+        payload.Append(",\"moves\":[");
+        for (var i = 0; i < moves.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            var move = moves[i];
+            payload.Append('[');
+            payload.Append(move.Index.ToString(invariant));
+            payload.Append(',');
+            payload.Append(move.Position.X.ToString("R", invariant));
+            payload.Append(',');
+            payload.Append(move.Position.Y.ToString("R", invariant));
+            payload.Append(',');
+            payload.Append(move.Position.Z.ToString("R", invariant));
+            payload.Append(']');
+        }
+        payload.Append("]}");
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetMeshVertexPositions, 0, 0,
+            payload.ToString(), null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
     /// <summary>v1.59 op-120: activate one clip on an entity's skinning mesh.</summary>

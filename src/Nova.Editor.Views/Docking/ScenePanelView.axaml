@@ -953,6 +953,32 @@
                             <TextBlock Text="{Binding VertexInspectStatus}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding HasVertexInspectStatus}" />
+                            <CheckBox Content="{loc:Text viewport.meshedit.toggle}"
+                                      IsChecked="{Binding MeshEditEnabled, Mode=TwoWay}"
+                                      IsVisible="{Binding SupportsMeshEdit}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8"
+                                        IsVisible="{Binding MeshEditEnabled}">
+                              <RadioButton Content="{loc:Text viewport.meshedit.vertex}"
+                                           GroupName="MeshEditMode"
+                                           IsChecked="{Binding MeshEditVertexMode, Mode=TwoWay}" />
+                              <RadioButton Content="{loc:Text viewport.meshedit.edge}"
+                                           GroupName="MeshEditMode"
+                                           IsChecked="{Binding MeshEditEdgeMode, Mode=TwoWay}" />
+                              <RadioButton Content="{loc:Text viewport.meshedit.face}"
+                                           GroupName="MeshEditMode"
+                                           IsChecked="{Binding MeshEditFaceMode, Mode=TwoWay}" />
+                            </StackPanel>
+                            <nova:NovaVector3Field
+                                X="{Binding MeshEditDeltaX, Mode=TwoWay}"
+                                Y="{Binding MeshEditDeltaY, Mode=TwoWay}"
+                                Z="{Binding MeshEditDeltaZ, Mode=TwoWay}"
+                                IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.move}"
+                                    Click="OnApplyMeshEditMoveClick"
+                                    IsVisible="{Binding MeshEditEnabled}" />
+                            <TextBlock Text="{Binding MeshEditStatus}"
+                                       Classes="nova-muted"
+                                       IsVisible="{Binding HasMeshEditStatus}" />
                             <CheckBox Content="{loc:Text viewport.animscrub.toggle}"
                                       IsChecked="{Binding AnimationScrubEnabled, Mode=TwoWay}"
                                       IsVisible="{Binding SupportsAnimationScrub}" />
