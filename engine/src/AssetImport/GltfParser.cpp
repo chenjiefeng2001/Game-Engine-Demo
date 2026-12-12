@@ -1728,23 +1728,22 @@ void BuildGltfAnimations(ParserState& s) {
             if (!resolved || timeCount == 0)
                 continue;
             if (cubic) {
-                if (path == "rotation") {
-                    Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
-                         "animations",
-                         "CUBICSPLINE rotation channel skipped in v1");
-                    continue;
-                }
                 if (valueCount != 3 * timeCount)
                     continue;
                 // Resample the cubic Hermite segments (glTF tangents are
-                // scaled by segment duration) into linear keys.
+                // scaled by segment duration) into linear keys. For
+                // rotation the spec blends quaternion components
+                // Hermite-wise and normalizes the result (Appendix C).
+                const uint32_t comps = components;
                 std::vector<float> sampledTimes;
                 std::vector<float> sampledValues;
                 sampledTimes.reserve(static_cast<size_t>(timeCount) * 8);
-                sampledValues.reserve(static_cast<size_t>(timeCount) * 24);
+                sampledValues.reserve(static_cast<size_t>(timeCount) * 8 *
+                                      comps);
                 const auto triplet = [&](uint32_t key, uint32_t slot,
                                          uint32_t comp) {
-                    return values[(static_cast<size_t>(key) * 3 + slot) * 3 +
+                    return values[(static_cast<size_t>(key) * 3 + slot) *
+                                      comps +
                                   comp];
                 };
                 for (uint32_t ki = 0; ki + 1 < timeCount; ++ki) {
@@ -1760,17 +1759,33 @@ void BuildGltfAnimations(ParserState& s) {
                         const float h01 = -2 * u3 + 3 * u2;
                         const float h11 = u3 - u2;
                         sampledTimes.push_back(t0 + u * dt);
-                        for (uint32_t c = 0; c < 3; ++c) {
-                            sampledValues.push_back(
+                        float blended[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                        for (uint32_t c = 0; c < comps; ++c) {
+                            blended[c] =
                                 h00 * triplet(ki, 1, c) +
                                 h10 * dt * triplet(ki, 2, c) +
                                 h01 * triplet(ki + 1, 1, c) +
-                                h11 * dt * triplet(ki + 1, 0, c));
+                                h11 * dt * triplet(ki + 1, 0, c);
                         }
+                        if (comps == 4) {
+                            const float len = std::sqrt(
+                                blended[0] * blended[0] +
+                                blended[1] * blended[1] +
+                                blended[2] * blended[2] +
+                                blended[3] * blended[3]);
+                            if (len > 1e-12f) {
+                                for (float& v : blended) v /= len;
+                            } else {
+                                for (uint32_t c = 0; c < 4; ++c)
+                                    blended[c] = triplet(ki, 1, c);
+                            }
+                        }
+                        for (uint32_t c = 0; c < comps; ++c)
+                            sampledValues.push_back(blended[c]);
                     }
                 }
                 sampledTimes.push_back(times.back());
-                for (uint32_t c = 0; c < 3; ++c)
+                for (uint32_t c = 0; c < comps; ++c)
                     sampledValues.push_back(
                         triplet(timeCount - 1, 1, c));
                 times = std::move(sampledTimes);
