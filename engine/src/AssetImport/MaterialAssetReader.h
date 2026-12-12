@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Engine::AssetImport {
 
@@ -14,6 +15,11 @@ struct MaterialTextureRef
     bool present = false;
     uint32_t imageIndex = 0xFFFFFFFFu;
     std::string assetPath; // empty when absent; binding requires it when present
+    bool hasUvTransform = false;
+    float uvOffset[2] = {0, 0};
+    float uvScale[2] = {1, 1};
+    float uvRotation = 0.0f;
+    float uvCenter[2] = {0, 0};
 };
 
 struct MaterialAsset

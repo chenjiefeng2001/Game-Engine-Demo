@@ -21,6 +21,13 @@ Json TexRef(const TextureReferenceIR& ref) {
                                                    : 0xFFFFFFFFull}});
     if (!ref.resolvedAssetPath.empty())
         j["assetPath"] = ref.resolvedAssetPath;
+    if (ref.hasUvTransform) {
+        j["uvTransform"] = Json::object({
+            {"offset", Json::array({ref.uvOffset[0], ref.uvOffset[1]})},
+            {"rotation", static_cast<double>(ref.uvRotation)},
+            {"scale", Json::array({ref.uvScale[0], ref.uvScale[1]})},
+            {"center", Json::array({ref.uvCenter[0], ref.uvCenter[1]})}});
+    }
     return j;
 }
 

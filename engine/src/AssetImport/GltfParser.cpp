@@ -232,6 +232,8 @@ void ValidateExtensions(ParserState& s) {
     const Json& doc = *s.doc;
     if (doc.contains("extensionsRequired") && doc["extensionsRequired"].is_array()) {
         for (const auto& e : doc["extensionsRequired"]) {
+            if (e.is_string() && e.get<std::string>() == "KHR_texture_transform")
+                continue; // supported (per-texture UV transform)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -241,6 +243,8 @@ void ValidateExtensions(ParserState& s) {
     }
     if (doc.contains("extensionsUsed") && doc["extensionsUsed"].is_array()) {
         for (const auto& e : doc["extensionsUsed"]) {
+            if (e.is_string() && e.get<std::string>() == "KHR_texture_transform")
+                continue; // supported (per-texture UV transform)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -810,6 +814,48 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                 }
                 ref.imageIndex = static_cast<uint32_t>(imgIdx);
                 ref.present = true;
+                if (jref.contains("extensions") &&
+                    jref["extensions"].is_object() &&
+                    jref["extensions"].contains("KHR_texture_transform")) {
+                    const Json& xt =
+                        jref["extensions"]["KHR_texture_transform"];
+                    bool xtOk = xt.is_object();
+                    const auto readPair = [&](const char* field,
+                                              float* dst) {
+                        if (!xt.contains(field)) return true;
+                        const Json& arr = xt[field];
+                        if (!arr.is_array() || arr.size() != 2) return false;
+                        for (int i = 0; i < 2; ++i) {
+                            if (!arr[i].is_number()) return false;
+                            dst[i] = static_cast<float>(arr[i].get<double>());
+                            if (!std::isfinite(dst[i])) return false;
+                        }
+                        return true;
+                    };
+                    float rotation = 0.0f;
+                    if (xtOk && xt.contains("rotation")) {
+                        if (!xt["rotation"].is_number()) {
+                            xtOk = false;
+                        } else {
+                            rotation = static_cast<float>(
+                                xt["rotation"].get<double>());
+                            xtOk = std::isfinite(rotation);
+                        }
+                    }
+                    if (xtOk) {
+                        xtOk = readPair("offset", ref.uvOffset) &&
+                               readPair("scale", ref.uvScale) &&
+                               readPair("center", ref.uvCenter);
+                    }
+                    if (xtOk) {
+                        ref.uvRotation = rotation;
+                        ref.hasUvTransform = true;
+                    } else {
+                        Diag(s, ImportSeverity::Warning, kCodeValueInvalid,
+                             loc + "." + spec.subject,
+                             "malformed KHR_texture_transform ignored");
+                    }
+                }
                 switch (spec.subject[0]) {
                     case 'b': mat.baseColor = ref; break;
                     case 'm': mat.metallicRoughness = ref; break;

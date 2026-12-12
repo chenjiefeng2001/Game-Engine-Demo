@@ -409,7 +409,22 @@ TEST(FbxParserTest, BinaryTextureReferenceFillsBaseColorSlot) {
                       StringProp(std::string("wood") + '\0' + '\x01' +
                                   "Texture")},
                      {NodeSpec{"FileName",
-                               {StringProp("textures\\wood.png")}, {}}}};
+                               {StringProp("textures\\wood.png")}, {}},
+                      NodeSpec{"Properties70", {},
+                               {NodeSpec{"P",
+                                         {StringProp("UVTranslation"),
+                                          StringProp("UVTranslation"),
+                                          StringProp("A"),
+                                          DoubleScalarProp(0.25),
+                                          DoubleScalarProp(0.5)},
+                                         {}},
+                                NodeSpec{"P",
+                                         {StringProp("UVScaling"),
+                                          StringProp("UVScaling"),
+                                          StringProp("A"),
+                                          DoubleScalarProp(2.0),
+                                          DoubleScalarProp(3.0)},
+                                         {}}}}}};
     NodeSpec connections{"Connections", {},
                          {NodeSpec{"C",
                                   {StringProp("OP"), Int64Prop(777),
@@ -434,6 +449,13 @@ TEST(FbxParserTest, BinaryTextureReferenceFillsBaseColorSlot) {
     ASSERT_EQ(r.mesh.materials.size(), 1u);
     EXPECT_TRUE(r.mesh.materials[0].baseColor.present);
     EXPECT_EQ(r.mesh.materials[0].baseColor.imageIndex, 0u);
+    // FBX placement converted into engine UV space (V-flip aware):
+    // offset=(tx, 1-sy-ty)=(0.25,-2.5), scale=(2,3).
+    ASSERT_TRUE(r.mesh.materials[0].baseColor.hasUvTransform);
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColor.uvOffset[0], 0.25f);
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColor.uvOffset[1], -2.5f);
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColor.uvScale[0], 2.0f);
+    EXPECT_FLOAT_EQ(r.mesh.materials[0].baseColor.uvScale[1], 3.0f);
     // Raw parser output leaves resolvedAssetPath to the commit flow.
     EXPECT_TRUE(r.mesh.materials[0].baseColor.resolvedAssetPath.empty());
     ASSERT_EQ(r.mesh.images.size(), 1u);

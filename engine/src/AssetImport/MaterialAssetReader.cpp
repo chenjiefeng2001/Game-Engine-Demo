@@ -59,7 +59,7 @@ bool ReadTextureRef(const Json& j, MaterialTextureRef* out,
                     const char* where) {
     if (!j.is_object()) return false;
     static const std::set<std::string> keys = {"present", "imageIndex",
-                                               "assetPath"};
+                                               "assetPath", "uvTransform"};
     for (const auto& item : j.items()) {
         if (keys.find(item.key()) == keys.end()) return false;
     }
@@ -73,6 +73,35 @@ bool ReadTextureRef(const Json& j, MaterialTextureRef* out,
     if (j.contains("assetPath")) {
         if (!j["assetPath"].is_string()) return false;
         out->assetPath = j["assetPath"].get<std::string>();
+    }
+    if (j.contains("uvTransform")) {
+        const Json& uv = j["uvTransform"];
+        if (!uv.is_object()) return false;
+        static const std::set<std::string> uvKeys = {
+            "offset", "rotation", "scale", "center"};
+        for (const auto& item : uv.items())
+            if (uvKeys.find(item.key()) == uvKeys.end()) return false;
+        const auto readPair = [&](const char* field, float* dst) {
+            if (!uv.contains(field)) return true;
+            const Json& arr = uv[field];
+            if (!arr.is_array() || arr.size() != 2) return false;
+            for (int i = 0; i < 2; ++i) {
+                if (!arr[i].is_number()) return false;
+                dst[i] = arr[i].get<float>();
+                if (!std::isfinite(dst[i])) return false;
+            }
+            return true;
+        };
+        if (!readPair("offset", out->uvOffset) ||
+            !readPair("scale", out->uvScale) ||
+            !readPair("center", out->uvCenter))
+            return false;
+        if (uv.contains("rotation")) {
+            if (!uv["rotation"].is_number()) return false;
+            out->uvRotation = uv["rotation"].get<float>();
+            if (!std::isfinite(out->uvRotation)) return false;
+        }
+        out->hasUvTransform = true;
     }
     return true;
 }

@@ -5,6 +5,8 @@ in vec4 v_VertexColor;
 out vec4 FragColor;
 
 uniform sampler2D u_Texture;uniform bool u_HasTexture;uniform vec4 u_ObjectColor;
+uniform vec2 u_UvOffset=vec2(0.0);uniform vec2 u_UvScale=vec2(1.0);
+uniform float u_UvRotation=0.0;uniform vec2 u_UvCenter=vec2(0.0);
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
 uniform float u_ParallaxScale=0.05,u_Shininess=32,u_SpecularStrength=0.5;
@@ -139,7 +141,13 @@ void main(){
     vec3 vTS=normalize(vec3(dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Tangent)),
         dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Bitangent)),
         dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Normal))));
-    vec2 uv=ParallaxOffset(u_HeightMap,v_TexCoord,vTS);
+    vec2 texUv=v_TexCoord;
+    {
+        float cosR=cos(u_UvRotation);float sinR=sin(u_UvRotation);
+        vec2 centered=texUv*u_UvScale-u_UvCenter;
+        texUv=vec2(centered.x*cosR-centered.y*sinR,centered.x*sinR+centered.y*cosR)+u_UvCenter+u_UvOffset;
+    }
+    vec2 uv=ParallaxOffset(u_HeightMap,texUv,vTS);
     vec3 N=GetNormal(uv);vec3 V=normalize(u_ViewPos-v_WorldPos);
     vec4 base=u_HasTexture?texture(u_Texture,uv):u_ObjectColor;
     base*=v_VertexColor;
