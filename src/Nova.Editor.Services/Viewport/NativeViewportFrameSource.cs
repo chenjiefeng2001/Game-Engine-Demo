@@ -406,6 +406,14 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
     public bool SaveMeshAsset(ulong entityId)
         => !_disposed && _session.SaveMeshAsset(entityId);
 
+    public bool ReplaceMeshGeometry(ulong entityId,
+        IReadOnlyList<System.Numerics.Vector3> positions,
+        IReadOnlyList<System.Numerics.Vector3> normals,
+        IReadOnlyList<System.Numerics.Vector2> uvs,
+        IReadOnlyList<int> indices)
+        => !_disposed && _session.ReplaceMeshGeometry(entityId, positions,
+            normals, uvs, indices);
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

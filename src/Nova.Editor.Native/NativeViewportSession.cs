@@ -178,6 +178,7 @@ public sealed class NativeViewportSession : IDisposable
                                     HasOp(121) && HasOp(122) && HasOp(123) &&
                                     HasOp(124);
     public bool SupportsMeshSave => SupportsMeshEdit && HasOp(125);
+    public bool SupportsMeshUndo => SupportsMeshEdit && HasOp(126);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -2134,6 +2135,70 @@ public sealed class NativeViewportSession : IDisposable
             entityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             null, null, null, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>v1.63 op-126: whole-geometry replace (undo/redo restore).</summary>
+    public bool ReplaceMeshGeometry(ulong entityId,
+        IReadOnlyList<System.Numerics.Vector3> positions,
+        IReadOnlyList<System.Numerics.Vector3> normals,
+        IReadOnlyList<System.Numerics.Vector2> uvs,
+        IReadOnlyList<int> indices)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshUndo || entityId == 0 ||
+            positions.Count == 0 || positions.Count > (1 << 20) ||
+            normals.Count != positions.Count || uvs.Count != positions.Count ||
+            indices.Count % 3 != 0 || indices.Count > (3 << 20))
+            return false;
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"entity\":");
+        payload.Append(entityId.ToString(invariant));
+        AppendVector3Array(payload, ",\"positions\":[", positions, invariant);
+        AppendVector3Array(payload, ",\"normals\":[", normals, invariant);
+        payload.Append(",\"uvs\":[");
+        for (var i = 0; i < uvs.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            payload.Append('[');
+            payload.Append(uvs[i].X.ToString("R", invariant));
+            payload.Append(',');
+            payload.Append(uvs[i].Y.ToString("R", invariant));
+            payload.Append(']');
+        }
+        payload.Append("],\"indices\":[");
+        for (var i = 0; i < indices.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            payload.Append(indices[i].ToString(invariant));
+        }
+        payload.Append("]}");
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpReplaceMeshGeometry, 0, 0,
+            payload.ToString(), null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    private static void AppendVector3Array(System.Text.StringBuilder payload,
+        string field, IReadOnlyList<System.Numerics.Vector3> values,
+        System.Globalization.CultureInfo invariant)
+    {
+        payload.Append(field);
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            payload.Append('[');
+            payload.Append(values[i].X.ToString("R", invariant));
+            payload.Append(',');
+            payload.Append(values[i].Y.ToString("R", invariant));
+            payload.Append(',');
+            payload.Append(values[i].Z.ToString("R", invariant));
+            payload.Append(']');
+        }
+        payload.Append(']');
     }
 
     /// <summary>v1.59 op-120: activate one clip on an entity's skinning mesh.</summary>

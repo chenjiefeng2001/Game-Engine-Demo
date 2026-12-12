@@ -616,6 +616,11 @@ public static class TextCatalogFactory
         yield return New("viewport.meshedit.save", "Save mesh edits");
         yield return New("viewport.meshedit.saved", "Mesh edits saved");
         yield return New("viewport.meshedit.save-failed", "Mesh save failed");
+        yield return New("viewport.meshedit.undo", "Undo edit");
+        yield return New("viewport.meshedit.redo", "Redo edit");
+        yield return New("viewport.meshedit.undone", "Edit undone");
+        yield return New("viewport.meshedit.redone", "Edit redone");
+        yield return New("viewport.meshedit.undo-failed", "Mesh undo/redo failed");
         yield return New("viewport.animscrub.toggle", "Scrub animation");
         yield return New("viewport.animtransport.play", "Play animation");
         yield return New("viewport.animtransport.loop", "Loop animation");

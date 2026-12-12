@@ -140,6 +140,11 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private SceneNode? _meshEditCacheNode;
     private List<MeshVertexData>? _meshEditCachedVertices;
     private List<int>? _meshEditCachedIndices;
+    private readonly MeshEditHistory<MeshEditSnapshot> _meshEditHistory = new();
+
+    private sealed record MeshEditSnapshot(
+        List<MeshVertexData> Vertices, List<int> Indices,
+        Dictionary<int, Vector3> Offsets);
     private string _meshEditStatus = string.Empty;
     private float _meshEditDeltaX;
     private float _meshEditDeltaY;
@@ -2443,6 +2448,29 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public bool SupportsMeshSave => Capabilities.SupportsMeshSave;
 
+    public bool SupportsMeshUndo => Capabilities.SupportsMeshUndo;
+
+    public bool CanUndoMeshEdit => _meshEditHistory.CanUndo;
+
+    public bool CanRedoMeshEdit => _meshEditHistory.CanRedo;
+
+    private void RaiseMeshEditHistoryState()
+    {
+        Raise(nameof(CanUndoMeshEdit));
+        Raise(nameof(CanRedoMeshEdit));
+    }
+
+    private MeshEditSnapshot CaptureMeshEditSnapshot()
+        => new(new List<MeshVertexData>(_meshEditCachedVertices!),
+            new List<int>(_meshEditCachedIndices!),
+            new Dictionary<int, Vector3>(_meshEditOffsets));
+
+    private void RecordMeshEditUndo(MeshEditSnapshot before)
+    {
+        _meshEditHistory.Record(before);
+        RaiseMeshEditHistoryState();
+    }
+
     /// <summary>Save button visibility: edit mode on and host can write back.</summary>
     public bool MeshEditSaveVisible => _meshEditEnabled && SupportsMeshSave;
 
@@ -2476,6 +2504,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _meshEditCacheNode = null;
         _meshEditCachedVertices = null;
         _meshEditCachedIndices = null;
+        _meshEditHistory.Clear();
+        RaiseMeshEditHistoryState();
         Raise(nameof(MeshEditSelectedCount));
         Raise(nameof(HasMeshEditSelection));
         SetMeshEditStatus(string.Empty);
@@ -2590,24 +2620,19 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var source = _workspace.ViewportFrameSource;
         if (source is null || !source.Capabilities.SupportsMeshEdit)
             return false;
-        _ = MeshBoundsProvider;
-        if (_meshBoundsProvider is null ||
-            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
-                out var vertices, out var indices))
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
         {
             SetMeshEditStatus(
                 NovaStrings.Get("viewport.meshedit.unavailable"));
             return false;
         }
-        if (_workspace.SceneProjection is not { } projection ||
-            !projection.TryGetNativeId(_meshEditNode.Id, out var sceneId) ||
-            sceneId == 0)
-            return false;
         var delta = new Vector3(_meshEditDeltaX, _meshEditDeltaY,
             _meshEditDeltaZ);
         if (!TryBuildMeshEditMoves(delta, vertices, indices,
                 out var moves, out var affected))
             return false;
+        var before = CaptureMeshEditSnapshot();
         if (moves.Count == 0 ||
             !source.SetMeshVertexPositions(sceneId, moves))
         {
@@ -2615,6 +2640,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 NovaStrings.Get("viewport.meshedit.move-failed"));
             return false;
         }
+        RecordMeshEditUndo(before);
         foreach (var index in affected)
         {
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
@@ -2778,14 +2804,17 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         if (!_meshEditEnabled || _meshEditNode is null)
             return;
-        _ = MeshBoundsProvider;
-        if (_meshBoundsProvider is null ||
-            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
-                out var vertices, out var triIndices))
+        if (!TryLoadMeshEditGeometry(out var vertices, out var triIndices))
             return;
         if (!TryBuildMeshEditMoves(Vector3.Zero, vertices, triIndices,
                 out _, out var affected))
             return;
+        if (localDelta == Vector3.Zero)
+        {
+            UpdateMeshEditStatus();
+            return;
+        }
+        var before = CaptureMeshEditSnapshot();
         foreach (var index in affected)
         {
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
@@ -2793,6 +2822,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 : Vector3.Zero;
             _meshEditOffsets[index] = offset + localDelta;
         }
+        RecordMeshEditUndo(before);
         UpdateMeshEditStatus();
     }
 
@@ -2833,6 +2863,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 NovaStrings.Get("viewport.meshedit.unavailable"));
             return false;
         }
+        var beforeDelete = CaptureMeshEditSnapshot();
         var cachedVerts = _meshEditCachedVertices!;
         var cachedIndices = _meshEditCachedIndices!;
         var faceCount = indices.Count / 3;
@@ -2921,6 +2952,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 NovaStrings.Get("viewport.meshedit.topology-failed"));
             return false;
         }
+        RecordMeshEditUndo(beforeDelete);
         _meshEditVertices.Clear();
         _meshEditEdges.Clear();
         _meshEditFaces.Clear();
@@ -2970,6 +3002,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var faces = _meshEditFaces
             .Where(f => f >= 0 && f * 3 + 2 < indices.Count)
             .OrderBy(f => f).ToList();
+        var beforeExtrude = CaptureMeshEditSnapshot();
         if (faces.Count == 0 ||
             !source.ExtrudeMeshFaces(sceneId, faces, offset))
         {
@@ -2997,11 +3030,103 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             }
         }
         cachedVerts.AddRange(appendedRecords);
+        RecordMeshEditUndo(beforeExtrude);
         _meshEditFaces.Clear();
         Raise(nameof(MeshEditSelectedCount));
         Raise(nameof(HasMeshEditSelection));
         SetMeshEditStatus(NovaStrings.Format(
             "viewport.meshedit.extruded", faces.Count));
+        return true;
+    }
+
+    /// <summary>
+    /// Restores the geometry snapshot taken before the last committed
+    /// edit (op 126 whole-geometry replace). Session-only: the stack
+    /// lives in the VM and is not part of document undo.
+    /// </summary>
+    public bool UndoMeshEdit()
+        => TryRestoreMeshEditSnapshot(undo: true);
+
+    public bool RedoMeshEdit()
+        => TryRestoreMeshEditSnapshot(undo: false);
+
+    private bool TryRestoreMeshEditSnapshot(bool undo)
+    {
+        if (!_meshEditEnabled || _meshEditNode is null)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshUndo)
+            return false;
+        if (undo ? !CanUndoMeshEdit : !CanRedoMeshEdit)
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.undo-failed"));
+            return false;
+        }
+        if (!TryResolveMeshEditGeometry(out _, out _, out var sceneId))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var current = CaptureMeshEditSnapshot();
+        var target = current;
+        bool popped;
+        if (undo)
+        {
+            popped = _meshEditHistory.TryPopUndo(out var undoTarget, current);
+            if (popped)
+                target = undoTarget;
+        }
+        else
+        {
+            popped = _meshEditHistory.TryPopRedo(out var redoTarget, current);
+            if (popped)
+                target = redoTarget;
+        }
+        if (!popped)
+            return false;
+        var positions = new Vector3[target.Vertices.Count];
+        var normals = new Vector3[target.Vertices.Count];
+        var uvs = new Vector2[target.Vertices.Count];
+        for (var i = 0; i < target.Vertices.Count; i++)
+        {
+            var offset = target.Offsets.TryGetValue(i, out var off)
+                ? off
+                : Vector3.Zero;
+            positions[i] = target.Vertices[i].Position + offset;
+            normals[i] = target.Vertices[i].Normal;
+            uvs[i] = target.Vertices[i].Uv;
+        }
+        if (!source.ReplaceMeshGeometry(sceneId, positions, normals, uvs,
+                target.Indices))
+        {
+            // Roll the stacks back so the user can retry: popping the
+            // opposite stack returns `target` to the source stack and
+            // drops the `current` transfer.
+            if (undo)
+                _ = _meshEditHistory.TryPopRedo(out _, target);
+            else
+                _ = _meshEditHistory.TryPopUndo(out _, target);
+            RaiseMeshEditHistoryState();
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.undo-failed"));
+            return false;
+        }
+        _meshEditCachedVertices = new List<MeshVertexData>(target.Vertices);
+        _meshEditCachedIndices = new List<int>(target.Indices);
+        _meshEditOffsets.Clear();
+        foreach (var (k, v) in target.Offsets)
+            _meshEditOffsets[k] = v;
+        _meshEditVertices.Clear();
+        _meshEditEdges.Clear();
+        _meshEditFaces.Clear();
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        RaiseMeshEditHistoryState();
+        SetMeshEditStatus(undo
+            ? NovaStrings.Get("viewport.meshedit.undone")
+            : NovaStrings.Get("viewport.meshedit.redone"));
         return true;
     }
 

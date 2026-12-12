@@ -4245,6 +4245,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnSaveMeshEditsClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SaveMeshEdits();
 
+    private void OnUndoMeshEditClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.UndoMeshEdit();
+
+    private void OnRedoMeshEditClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.RedoMeshEdit();
+
     private async void OnScreenshotClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)
