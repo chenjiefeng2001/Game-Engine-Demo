@@ -862,6 +862,89 @@ TEST(FbxParserTest, BinaryAnimationStackPopulatesClips) {
     EXPECT_FLOAT_EQ(clip.tracks[1].keys[1].value[0], 90.0f);
 }
 
+TEST(FbxParserTest, BinaryAnimationPerKeyInterpConstantThenLinear) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec skin{"Deformer", {Int64Prop(900), StringProp("Skin")}, {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Lcl Translation"),
+                             StringProp("Lcl Translation"), StringProp("A"),
+                             DoubleScalarProp(0), DoubleScalarProp(2),
+                             DoubleScalarProp(5)},
+                            {}}}}}};
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // X curve: keys (0s,0) (1s,2) (2s,5); segment 0 CONSTANT, segment 1
+    // LINEAR. KeyInterpValues are per-key outgoing modes.
+    NodeSpec curveX{
+        "AnimationCurve",
+        {Int64Prop(931), StringProp("AnimCurve")},
+        {NodeSpec{"KeyTimeValues",
+                  {Int64ArrayProp({0, kSec, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 2.0, 5.0})}, {}},
+         NodeSpec{"KeyInterpValues", {IntArrayProp({0, 1, 1})}, {}}}};
+    NodeSpec transNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {curveX}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345), conn("OO", 901, 900),
+         conn("OP", 910, 901, "TransformLink"), conn("OO", 921, 920),
+         conn("OO", 930, 921), conn("OP", 930, 910, "Lcl Translation"),
+         conn("OP", 931, 930, "d|X")}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    skin, clusterBone0, boneModel0, stack, layer,
+                    transNode}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& clip = r.mesh.animations[0];
+    ASSERT_EQ(clip.tracks.size(), 1u);
+    EXPECT_EQ(clip.tracks[0].property, "position");
+    // Constant segment bakes a near-end hold sample: 0, ~0.999, 1, 2.
+    ASSERT_EQ(clip.tracks[0].keys.size(), 4u);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].value[0], 0.0f);
+    EXPECT_NEAR(clip.tracks[0].keys[1].time, 0.999f, 1e-4f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[0], 0.0f)
+        << "constant segment must hold the first value";
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[2].time, 1.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[2].value[0], 2.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[3].time, 2.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[3].value[0], 5.0f);
+    // Unanimated axes fall back to the bind-local translation (0,2,5).
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].value[1], 2.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].value[2], 5.0f);
+}
+
 TEST(FbxParserTest, BinarySkinUnderTranslatedParentStaysExactAtBind) {
     NodeSpec clusterBone0{
         "Deformer",
