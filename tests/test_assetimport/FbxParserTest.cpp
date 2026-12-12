@@ -790,6 +790,71 @@ TEST(FbxParserTest, BinaryAnimationStackPopulatesClips) {
     EXPECT_FLOAT_EQ(clip.tracks[1].keys[1].value[0], 90.0f);
 }
 
+TEST(FbxParserTest, BinarySkinUnderTranslatedParentStaysExactAtBind) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec clusterBone1{
+        "Deformer",
+        {Int64Prop(902), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.75})}, {}}}};
+    NodeSpec skin{"Deformer", {Int64Prop(900), StringProp("Skin")}, {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {}};
+    NodeSpec boneModel1{
+        "Model",
+        {Int64Prop(911),
+         StringProp(std::string("BoneB") + '\0' + '\x01' + "LimbNode")},
+        {}};
+    // Non-bone armature parent carrying +10X above BoneA only.
+    NodeSpec armature{
+        "Model",
+        {Int64Prop(950),
+         StringProp(std::string("Armature") + '\0' + '\x01' + "Model")},
+        {NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Lcl Translation"),
+                             StringProp("Lcl Translation"), StringProp("A"),
+                             DoubleScalarProp(10), DoubleScalarProp(0),
+                             DoubleScalarProp(0)},
+                            {}}}}}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345), conn("OO", 901, 900), conn("OO", 902, 900),
+         conn("OP", 910, 901, "TransformLink"),
+         conn("OP", 911, 902, "TransformLink"), conn("OO", 910, 950)}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    skin, clusterBone0, clusterBone1, boneModel0, boneModel1,
+                    armature}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.bones.size(), 2u);
+    // Ancestor +10X folded out of BoneA's bindWorld (evaluator space):
+    // unadjusted it would carry bindWorld[12] == 10.
+    EXPECT_FLOAT_EQ(r.mesh.bones[0].bindWorld[12], 0.0f);
+    EXPECT_FLOAT_EQ(r.mesh.bones[0].inverseBind[12], 0.0f);
+    EXPECT_FLOAT_EQ(r.mesh.bones[1].bindWorld[12], 0.0f);
+}
+
 TEST(FbxParserTest, TruncatedBinaryFailsClosed) {
     auto bytes = BuildFbx(false, 7400,
                           {NodeSpec{"Objects", {},
