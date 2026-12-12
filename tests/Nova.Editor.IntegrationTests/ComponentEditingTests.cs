@@ -41,6 +41,58 @@ public sealed class ComponentEditingTests
         Assert.AreEqual(0.5d, player.GetProperty("collider.radius"));
     }
 
+    private static (SceneNode First, SceneNode Second) TwoSampleNodes(
+        EditorWorkspace workspace)
+    {
+        var player = workspace.Document.Find(new UiId("entity.player"))!;
+        var other = workspace.Document.AllNodes()
+            .First(node => node.Id != player.Id &&
+                           !ReferenceEquals(node, workspace.Document.Root));
+        return (player, other);
+    }
+
+    [TestMethod]
+    public void Batch_edit_applies_to_all_nodes_as_one_undo_entry()
+    {
+        var workspace = CreateWorkspace();
+        var (first, second) = TwoSampleNodes(workspace);
+        var undoBefore = workspace.History.UndoCount;
+
+        var result = workspace.TryEditProperties(
+            new[] { first, second }, "position.x", 7.5d, workspace.Document);
+
+        Assert.IsTrue(result.Success, result.Message);
+        Assert.AreEqual(7.5d, first.GetProperty("position.x"));
+        Assert.AreEqual(7.5d, second.GetProperty("position.x"));
+        Assert.AreEqual(undoBefore + 1, workspace.History.UndoCount,
+            "the whole batch must be a single composite undo entry");
+
+        workspace.History.Undo();
+        Assert.AreNotEqual(7.5d, first.GetProperty("position.x"));
+        Assert.AreNotEqual(7.5d, second.GetProperty("position.x"));
+    }
+
+    [TestMethod]
+    public void Batch_edit_is_all_or_nothing_on_validation_failure()
+    {
+        var workspace = CreateWorkspace();
+        var (first, second) = TwoSampleNodes(workspace);
+        var firstBefore = first.GetProperty("position.x");
+        var secondBefore = second.GetProperty("position.x");
+        var undoBefore = workspace.History.UndoCount;
+
+        // "position.x" is numeric; a non-numeric payload fails coercion for
+        // every target, so nothing may be applied.
+        var result = workspace.TryEditProperties(
+            new[] { first, second }, "position.x", "not-a-number",
+            workspace.Document);
+
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual(firstBefore, first.GetProperty("position.x"));
+        Assert.AreEqual(secondBefore, second.GetProperty("position.x"));
+        Assert.AreEqual(undoBefore, workspace.History.UndoCount);
+    }
+
     [TestMethod]
     public void Remove_component_restores_values_and_card_order_on_undo()
     {

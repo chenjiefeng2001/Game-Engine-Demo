@@ -1270,45 +1270,18 @@ public sealed class EditorWorkspace
                 right.SelectedCategories, StringComparer.OrdinalIgnoreCase);
     }
 
-    public CommandResult TryEditProperty(
-        UiId nodeId,
+    /// <summary>
+    /// Validates and coerces one property edit into an undoable command.
+    /// Returns null on success (with <paramref name="command"/> null when
+    /// the value is unchanged), or the failure to surface verbatim.
+    /// </summary>
+    private CommandResult? TryBuildEditCommand(
+        SceneNode node,
         string key,
         object? input,
-        SceneDocument? expectedDocument = null,
-        SceneNode? expectedNode = null)
+        out IUndoableCommand? command)
     {
-        if (!IsOpen)
-            return Fail("edit rejected: no project is open");
-        if (!CanEditScene)
-            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
-
-        // H1: a row captured before a scene switch/undo must never write into
-        // the replacement document or a recycled node id.
-        if (expectedDocument is not null &&
-            (!ReferenceEquals(Document, expectedDocument)
-             || SessionId != expectedDocument.ContextId
-             || Document.ContextId != expectedDocument.ContextId))
-        {
-            return Fail(StaleEditMessage);
-        }
-        if (expectedNode is not null &&
-            (expectedNode.Id != nodeId
-             || !ReferenceEquals(Document.Find(expectedNode.Id), expectedNode)))
-        {
-            return Fail(StaleEditMessage);
-        }
-
-        var node = Document.Find(nodeId);
-        if (node is null)
-        {
-            // External deletion: never let the Inspector keep writing to a dead
-            // target. Clear selection so the projection also drops the stale row.
-            if (Selection.SelectedId == nodeId)
-                Selection.Clear();
-
-            return Fail($"edit {key}: node '{nodeId}' no longer exists");
-        }
-
+        command = null;
         var definition = SceneNodeSchema.Find(node, key);
         if (definition is null)
             return Fail($"edit {key}: property is not in the {node.Type} schema");
@@ -1353,7 +1326,7 @@ public sealed class EditorWorkspace
         if (!definition.TryCoerce(input, out var value, out var error))
             return Fail(error ?? "invalid value");
 
-        var command = new EditPropertyCommand(
+        var built = new EditPropertyCommand(
             Document,
             node,
             key,
@@ -1361,15 +1334,108 @@ public sealed class EditorWorkspace
             (id, propertyKey, applied) =>
                 UiState.Set(id, $"property.{propertyKey}", applied),
             ex => LogProjectionFailure(ex));
+        if (!built.CanExecute())
+            return null; // unchanged: success with no command to run
+        command = built;
+        return null;
+    }
 
-        if (!command.CanExecute())
+    public CommandResult TryEditProperty(
+        UiId nodeId,
+        string key,
+        object? input,
+        SceneDocument? expectedDocument = null,
+        SceneNode? expectedNode = null)
+    {
+        if (!IsOpen)
+            return Fail("edit rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+
+        // H1: a row captured before a scene switch/undo must never write into
+        // the replacement document or a recycled node id.
+        if (expectedDocument is not null &&
+            (!ReferenceEquals(Document, expectedDocument)
+             || SessionId != expectedDocument.ContextId
+             || Document.ContextId != expectedDocument.ContextId))
+        {
+            return Fail(StaleEditMessage);
+        }
+        if (expectedNode is not null &&
+            (expectedNode.Id != nodeId
+             || !ReferenceEquals(Document.Find(expectedNode.Id), expectedNode)))
+        {
+            return Fail(StaleEditMessage);
+        }
+
+        var node = Document.Find(nodeId);
+        if (node is null)
+        {
+            // External deletion: never let the Inspector keep writing to a dead
+            // target. Clear selection so the projection also drops the stale row.
+            if (Selection.SelectedId == nodeId)
+                Selection.Clear();
+
+            return Fail($"edit {key}: node '{nodeId}' no longer exists");
+        }
+
+        var failure = TryBuildEditCommand(node, key, input, out var command);
+        if (failure.HasValue)
+            return failure.Value;
+        if (command is null)
         {
             PublishProperty(node, key, node.GetProperty(key));
             return CommandResult.Ok("unchanged");
         }
 
         History.Execute(command);
-        Log.Info($"{node.Name}.{key} = {Format(value)}");
+        Log.Info($"{node.Name}.{key} edit applied");
+        return CommandResult.Ok();
+    }
+
+    /// <summary>
+    /// Multi-select inspector editing: validates and coerces the same key
+    /// for every target first; any failure aborts the whole batch without
+    /// executing. Success runs one composite undo entry.
+    /// </summary>
+    public CommandResult TryEditProperties(
+        IReadOnlyList<SceneNode> nodes,
+        string key,
+        object? input,
+        SceneDocument expectedDocument)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        ArgumentNullException.ThrowIfNull(expectedDocument);
+        if (!IsOpen)
+            return Fail("edit rejected: no project is open");
+        if (!CanEditScene)
+            return IsSavingScene ? Fail("edit rejected: scene save is in progress") : RejectRuntimeEdit();
+        if (!ReferenceEquals(Document, expectedDocument)
+            || SessionId != expectedDocument.ContextId
+            || Document.ContextId != expectedDocument.ContextId)
+        {
+            return Fail(StaleEditMessage);
+        }
+        if (nodes.Count == 0)
+            return CommandResult.Ok("unchanged");
+
+        var commands = new List<IUndoableCommand>();
+        foreach (var node in nodes)
+        {
+            if (!ReferenceEquals(Document.Find(node.Id), node))
+                return Fail(StaleEditMessage);
+            var failure = TryBuildEditCommand(node, key, input, out var command);
+            if (failure.HasValue)
+                return failure.Value;
+            if (command is not null)
+                commands.Add(command);
+        }
+        if (commands.Count == 0)
+            return CommandResult.Ok("unchanged");
+
+        History.Execute(new CompositeCommand(
+            "Edit properties", Document.ContextId, commands));
+        Log.Info($"batch edit {key} applied to {commands.Count} node(s)");
         return CommandResult.Ok();
     }
 

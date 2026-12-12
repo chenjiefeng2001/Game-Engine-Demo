@@ -2153,6 +2153,7 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         AddableComponents.Clear();
         _inspectorSchemaSignature = string.Empty;
         _selectionSignature = string.Empty;
+        _inspectorCommonTypes = null;
         _selectedNode = null;
         _pendingAssetTarget = null;
         Raise(nameof(SelectedNode));
@@ -2205,7 +2206,11 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         var signature = sceneNode is null
             ? _workspace.SessionId.ToString("N")
             : _workspace.SessionId.ToString("N") + "|" + sceneNode.Id.Value
-              + "|" + sceneNode.Name + "|" + sceneNode.Type;
+              + "|" + sceneNode.Name + "|" + sceneNode.Type
+              + "|sel=" + string.Join(",",
+                  _workspace.Selection.SelectedIds
+                      .Select(id => id.Value)
+                      .OrderBy(value => value, StringComparer.Ordinal));
         if (string.Equals(signature, _selectionSignature, StringComparison.Ordinal)
             && (_selectedNode is null) == (sceneNode is null))
         {
@@ -2247,12 +2252,23 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Components.Clear();
         AddableComponents.Clear();
         var node = _selectedNode.Node;
-        var definitions = SceneNodeSchema.ForNode(node);
+        var selectedNodes = GetLiveSelectedNodes(node);
+        var multi = selectedNodes.Count > 1;
+        _inspectorCommonTypes = multi
+            ? CommonComponentTypes(selectedNodes)
+            : null;
+        var definitions = multi
+            ? IntersectDefinitions(selectedNodes)
+            : SceneNodeSchema.ForNode(node);
         foreach (var definition in definitions)
-            Properties.Add(new PropertyRowViewModel(_workspace, node, definition));
+        {
+            Properties.Add(new PropertyRowViewModel(_workspace, node, definition,
+                multi ? selectedNodes : null));
+        }
 
         BuildComponents();
-        RebuildAddableComponents();
+        if (!multi)
+            RebuildAddableComponents();
         _inspectorSchemaSignature = InspectorSchemaSignature(node);
         RaiseInspectorState();
     }
@@ -2296,6 +2312,56 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
         Raise(nameof(PrefabConflictText));
     }
 
+    private HashSet<string>? _inspectorCommonTypes;
+
+    /// <summary>Live selected nodes with the primary first (dead ids dropped).</summary>
+    private List<SceneNode> GetLiveSelectedNodes(SceneNode primary)
+    {
+        var result = new List<SceneNode> { primary };
+        foreach (var id in _workspace.Selection.SelectedIds)
+        {
+            if (id.Equals(primary.Id))
+                continue;
+            if (_workspace.Document.Find(id) is { } node)
+                result.Add(node);
+        }
+        return result;
+    }
+
+    /// <summary>Schema definitions present on every selected node (multi-edit).</summary>
+    private static IReadOnlyList<PropertyDefinition> IntersectDefinitions(
+        IReadOnlyList<SceneNode> nodes)
+    {
+        var common = new HashSet<string>(
+            SceneNodeSchema.ForNode(nodes[0]).Select(definition => definition.Key),
+            StringComparer.Ordinal);
+        for (var i = 1; i < nodes.Count; i++)
+        {
+            var keys = new HashSet<string>(
+                SceneNodeSchema.ForNode(nodes[i])
+                    .Select(definition => definition.Key),
+                StringComparer.Ordinal);
+            common.IntersectWith(keys);
+        }
+        return SceneNodeSchema.ForNode(nodes[0])
+            .Where(definition => common.Contains(definition.Key))
+            .ToArray();
+    }
+
+    /// <summary>Component types attached (or defaulted) on every selected node.</summary>
+    private static HashSet<string> CommonComponentTypes(
+        IReadOnlyList<SceneNode> nodes)
+    {
+        static IReadOnlyList<string> TypesOf(SceneNode node)
+            => node.Components.Count > 0
+                ? node.Components
+                : SceneNodeSchema.DefaultComponentsFor(node.Type);
+        var common = new HashSet<string>(TypesOf(nodes[0]), StringComparer.Ordinal);
+        for (var i = 1; i < nodes.Count; i++)
+            common.IntersectWith(TypesOf(nodes[i]));
+        return common;
+    }
+
     /// <summary>
     /// Projects the node's attached component contracts into inspector cards.
     /// Card order is the node's component order (Transform first), and each card
@@ -2319,6 +2385,9 @@ public sealed class EditorShellViewModel : ObservableObject, IDisposable
             : SceneNodeSchema.DefaultComponentsFor(node.Type);
         foreach (var componentType in componentTypes)
         {
+            if (_inspectorCommonTypes is not null &&
+                !_inspectorCommonTypes.Contains(componentType))
+                continue;
             var descriptor = ComponentRegistry.Find(componentType);
             var rows = new List<object>();
 
