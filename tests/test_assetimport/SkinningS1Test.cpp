@@ -1,3 +1,4 @@
+#include "AssetImport/MaterialAssetReader.h"
 #include "AssetImport/MeshAssetReader.h"
 #include "AssetImport/MeshAssetWriter.h"
 #include "AssetImport/MeshImportIR.h"
@@ -191,6 +192,34 @@ TEST(SkinningS1Test, AnimationsRoundTripThroughV2) {
     EXPECT_EQ(got.tracks[0].interpolation, 0);
     ASSERT_EQ(got.tracks[1].keys.size(), 1u);
     EXPECT_FLOAT_EQ(got.tracks[1].keys[0].value[2], 90.0f);
+}
+
+TEST(SkinningS1Test, UvTransformRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "Mat";
+    mat.baseColor.present = true;
+    mat.baseColor.imageIndex = 0;
+    mat.baseColor.resolvedAssetPath = "textures/wood.png";
+    mat.baseColor.hasUvTransform = true;
+    mat.baseColor.uvOffset[0] = 0.25f;
+    mat.baseColor.uvOffset[1] = 0.5f;
+    mat.baseColor.uvScale[0] = 2.0f;
+    mat.baseColor.uvScale[1] = 3.0f;
+    mat.baseColor.uvRotation = 1.5708f;
+    mat.baseColor.uvCenter[0] = 0.5f;
+    mat.baseColor.uvCenter[1] = 0.5f;
+
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"uvTransform\""), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    ASSERT_TRUE(read.material.baseColor.hasUvTransform);
+    EXPECT_FLOAT_EQ(read.material.baseColor.uvOffset[0], 0.25f);
+    EXPECT_FLOAT_EQ(read.material.baseColor.uvScale[1], 3.0f);
+    EXPECT_NEAR(read.material.baseColor.uvRotation, 1.5708f, 1e-6f);
+    EXPECT_FLOAT_EQ(read.material.baseColor.uvCenter[1], 0.5f);
+    EXPECT_FALSE(read.material.normal.hasUvTransform);
 }
 
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {

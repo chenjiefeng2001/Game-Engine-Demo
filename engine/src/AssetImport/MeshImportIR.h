@@ -55,7 +55,14 @@ enum class AlphaModeIR : uint8_t { Opaque = 0, Mask = 1, Blend = 2 };
 struct TextureReferenceIR { uint32_t imageIndex = 0xFFFFFFFFu; bool present = false;
     // B4: committed texture asset path filled by the model-import commit flow
     // before material serialization; empty in raw parser output.
-    std::string resolvedAssetPath; };
+    std::string resolvedAssetPath;
+    // Optional UV transform (glTF KHR_texture_transform / FBX texture
+    // placement): uv' = offset + center + R(rotation)*(scale*uv - center).
+    bool hasUvTransform = false;
+    float uvOffset[2] = {0, 0};
+    float uvScale[2] = {1, 1};
+    float uvRotation = 0.0f;
+    float uvCenter[2] = {0, 0}; };
 
 struct MaterialIR
 {

@@ -352,6 +352,35 @@ namespace Engine {
         // component fields are only the fallback when no material is bound.
         shader.SetFloat("u_Roughness", slot0.material.roughnessFactor);
         shader.SetFloat("u_Metallic", slot0.material.metallicFactor);
+        // Single material-level UV transform (baseColor's when present,
+        // else the first transformed reference): always written so a
+        // previous material's transform cannot leak into this draw.
+        {
+            const AssetImport::MaterialTextureRef* refs[5] = {
+                &slot0.material.baseColor, &slot0.material.normal,
+                &slot0.material.occlusion, &slot0.material.emissive,
+                &slot0.material.metallicRoughness};
+            const AssetImport::MaterialTextureRef* chosen = nullptr;
+            for (const auto* ref : refs) {
+                if (ref->present && ref->hasUvTransform) {
+                    chosen = ref;
+                    break;
+                }
+            }
+            if (chosen) {
+                shader.SetVec2("u_UvOffset", chosen->uvOffset);
+                shader.SetVec2("u_UvScale", chosen->uvScale);
+                shader.SetFloat("u_UvRotation", chosen->uvRotation);
+                shader.SetVec2("u_UvCenter", chosen->uvCenter);
+            } else {
+                static const float kZero[2] = {0.0f, 0.0f};
+                static const float kOne[2] = {1.0f, 1.0f};
+                shader.SetVec2("u_UvOffset", kZero);
+                shader.SetVec2("u_UvScale", kOne);
+                shader.SetFloat("u_UvRotation", 0.0f);
+                shader.SetVec2("u_UvCenter", kZero);
+            }
+        }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
             shader.SetInt("u_Texture", 0);
@@ -886,6 +915,15 @@ namespace Engine {
 
             // Per-entity Material override wins over the mesh-derived slots in
             // the depth-prepass color pass exactly as it does in Render().
+            // UV transform defaults (identity); binding may override.
+            {
+                static const float kUvZero[2] = {0.0f, 0.0f};
+                static const float kUvOne[2] = {1.0f, 1.0f};
+                m_Shader->SetVec2("u_UvOffset", kUvZero);
+                m_Shader->SetVec2("u_UvScale", kUvOne);
+                m_Shader->SetFloat("u_UvRotation", 0.0f);
+                m_Shader->SetVec2("u_UvCenter", kUvZero);
+            }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
                             Vec3(modelGlm[3].x, modelGlm[3].y, modelGlm[3].z));
@@ -1194,6 +1232,15 @@ namespace Engine {
             // A per-entity Material override owns the PBR/texture uniforms for
             // every span of this mesh; otherwise the mesh-derived per-slot
             // binding applies as before.
+            // UV transform defaults (identity); binding may override.
+            {
+                static const float kUvZero[2] = {0.0f, 0.0f};
+                static const float kUvOne[2] = {1.0f, 1.0f};
+                m_Shader->SetVec2("u_UvOffset", kUvZero);
+                m_Shader->SetVec2("u_UvScale", kUvOne);
+                m_Shader->SetFloat("u_UvRotation", 0.0f);
+                m_Shader->SetVec2("u_UvCenter", kUvZero);
+            }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
                             Vec3(worldMatrix.data[12], worldMatrix.data[13],

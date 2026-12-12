@@ -890,10 +890,17 @@ std::string FbxNormalizeSlashes(std::string path) {
 // preferred over FileName). A texture's own filename child wins; otherwise
 // the Video node connected OO into it supplies the path. Embedded media (a
 // Content child) is reported through `embeddedUnsupported` and unresolved.
+struct FbxUvTransform {
+    float offset[2] = {0.0f, 0.0f};
+    float scale[2] = {1.0f, 1.0f};
+};
+
 void CollectFbxTexturePaths(const FbxNode& objects,
                             const std::vector<FbxNode>& roots,
                             std::unordered_map<int64_t, std::string>* byTextureId,
-                            bool* embeddedUnsupported) {
+                            bool* embeddedUnsupported,
+                            std::unordered_map<int64_t, FbxUvTransform>*
+                                uvTransforms = nullptr) {
     // Video id -> texture id via OO connections (video contained by texture).
     std::unordered_map<int64_t, int64_t> textureByVideo;
     for (const auto& root : roots) {
@@ -934,6 +941,42 @@ void CollectFbxTexturePaths(const FbxNode& objects,
             }
         }
         if (!haveId) continue;
+        if (uvTransforms && child.name == "Texture") {
+            if (const FbxNode* props70 = FindChild(child, "Properties70")) {
+                FbxUvTransform transform;
+                bool any = false;
+                double fbxOffset[2] = {0.0, 0.0};
+                double fbxScale[2] = {1.0, 1.0};
+                for (const auto& p : props70->children) {
+                    if (p.name != "P" || p.props.size() < 4) continue;
+                    std::string pname;
+                    if (!PropStringValue(p.props[0], &pname)) continue;
+                    double* target = nullptr;
+                    if (pname == "UVTranslation") target = fbxOffset;
+                    else if (pname == "UVScaling") target = fbxScale;
+                    else continue;
+                    int axis = 0;
+                    for (size_t i = 3; i < p.props.size() && axis < 2; ++i) {
+                        std::vector<double> values;
+                        if (PropNumericValues(p.props[i], &values) &&
+                            !values.empty())
+                            target[axis++] = values[0];
+                    }
+                    any = true;
+                }
+                if (any) {
+                    // FBX placement -> engine UV space (vertices already
+                    // V-flipped at import): x' = sx*x + tx,
+                    // y' = 1 - (sy*v + ty) = sy*v' + (1 - sy - ty).
+                    transform.offset[0] = static_cast<float>(fbxOffset[0]);
+                    transform.offset[1] =
+                        static_cast<float>(1.0 - fbxScale[1] - fbxOffset[1]);
+                    transform.scale[0] = static_cast<float>(fbxScale[0]);
+                    transform.scale[1] = static_cast<float>(fbxScale[1]);
+                    (*uvTransforms)[id] = transform;
+                }
+            }
+        }
         if (FindChild(child, "Content")) {
             *embeddedUnsupported = true;
             continue;
@@ -1014,9 +1057,10 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
     }
     if (!objectsNode || !connectionsNode) return;
     std::unordered_map<int64_t, std::string> texturePaths;
+    std::unordered_map<int64_t, FbxUvTransform> uvTransforms;
     bool embeddedUnsupported = false;
     CollectFbxTexturePaths(*objectsNode, roots, &texturePaths,
-                           &embeddedUnsupported);
+                           &embeddedUnsupported, &uvTransforms);
     if (embeddedUnsupported) {
         result->diagnostics.push_back(
             {ImportSeverity::Warning, kCodeFbxUnsupported, "Objects",
@@ -1066,6 +1110,14 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
         }
         slot->present = true;
         slot->imageIndex = imageIndex;
+        if (const auto uvIt = uvTransforms.find(textureId);
+            uvIt != uvTransforms.end()) {
+            slot->hasUvTransform = true;
+            slot->uvOffset[0] = uvIt->second.offset[0];
+            slot->uvOffset[1] = uvIt->second.offset[1];
+            slot->uvScale[0] = uvIt->second.scale[0];
+            slot->uvScale[1] = uvIt->second.scale[1];
+        }
         // resolvedAssetPath stays empty in raw parser output; the model
         // import commit flow fills it with the committed texture path.
     }

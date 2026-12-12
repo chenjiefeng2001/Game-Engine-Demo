@@ -183,6 +183,52 @@ TEST(GltfParserTest, GlbEmbeddedTriangleAndBufferViewImage) {
     EXPECT_EQ(result.mesh.images[0].uri, std::string(""));
 }
 
+TEST(GltfParserTest, KhrTextureTransformParsesIntoReference) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
+    built.doc["images"] = Json::array({Json::object(
+        {{"bufferView", built.doc["bufferViews"].size()},
+         {"mimeType", "image/png"}})});
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0},
+         {"byteOffset", static_cast<uint32_t>(built.bin.size())},
+         {"byteLength", 16}}));
+    built.doc["textures"] =
+        Json::array({Json::object({{"source", 0}})});
+    built.doc["extensionsUsed"] =
+        Json::array({"KHR_texture_transform"});
+    built.doc["materials"][0]["pbrMetallicRoughness"] = Json::object(
+        {{"baseColorTexture",
+          Json::object({
+              {"index", 0},
+              {"texCoord", 0},
+              {"extensions",
+               Json::object({{"KHR_texture_transform",
+                              Json::object({
+                                  {"offset", Json::array({0.25, 0.5})},
+                                  {"rotation", 1.5708},
+                                  {"scale", Json::array({2.0, 3.0})},
+                                  {"center", Json::array({0.5, 0.5})}})}})}})}});
+    built.json = built.doc.dump();
+    std::vector<uint8_t> binAndImage = built.bin;
+    for (int i = 0; i < 16; ++i) binAndImage.push_back(0xFF);
+
+    const std::vector<uint8_t> glb = MakeGlb(built.json, binAndImage);
+    const ImportResult result = GltfParser::ParseGlb(glb, "");
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& ref = result.mesh.materials[0].baseColor;
+    ASSERT_TRUE(ref.present);
+    ASSERT_TRUE(ref.hasUvTransform);
+    EXPECT_FLOAT_EQ(ref.uvOffset[0], 0.25f);
+    EXPECT_FLOAT_EQ(ref.uvOffset[1], 0.5f);
+    EXPECT_FLOAT_EQ(ref.uvScale[0], 2.0f);
+    EXPECT_FLOAT_EQ(ref.uvScale[1], 3.0f);
+    EXPECT_NEAR(ref.uvRotation, 1.5708f, 1e-5f);
+    EXPECT_FLOAT_EQ(ref.uvCenter[0], 0.5f);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
