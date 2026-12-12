@@ -613,6 +613,9 @@ public static class TextCatalogFactory
         yield return New("viewport.meshedit.extruded", "{0} faces extruded");
         yield return New("viewport.meshedit.topology-failed", "Topology edit failed");
         yield return New("viewport.meshedit.extrude-face-only", "Extrude needs face mode");
+        yield return New("viewport.meshedit.save", "Save mesh edits");
+        yield return New("viewport.meshedit.saved", "Mesh edits saved");
+        yield return New("viewport.meshedit.save-failed", "Mesh save failed");
         yield return New("viewport.animscrub.toggle", "Scrub animation");
         yield return New("viewport.animtransport.play", "Play animation");
         yield return New("viewport.animtransport.loop", "Loop animation");

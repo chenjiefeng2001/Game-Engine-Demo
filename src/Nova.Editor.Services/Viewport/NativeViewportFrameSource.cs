@@ -403,6 +403,9 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         System.Numerics.Vector3 offset)
         => !_disposed && _session.ExtrudeMeshFaces(entityId, faces, offset);
 
+    public bool SaveMeshAsset(ulong entityId)
+        => !_disposed && _session.SaveMeshAsset(entityId);
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

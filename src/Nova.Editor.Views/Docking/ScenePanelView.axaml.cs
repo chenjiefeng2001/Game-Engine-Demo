@@ -4143,6 +4143,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnExtrudeMeshSelectionClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ExtrudeMeshSelection();
 
+    private void OnSaveMeshEditsClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.SaveMeshEdits();
+
     private async void OnScreenshotClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)

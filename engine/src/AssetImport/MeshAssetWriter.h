@@ -7,6 +7,8 @@
 
 namespace Engine::AssetImport {
 
+struct MeshAsset;
+
 // Deterministic JSON serialization of the import IR as *asset bytes* (B3
 // staging outputs). Reader/deserializer intentionally deferred to B5
 // (runtime mesh loading); byte-determinism tests cover the writer.
@@ -20,4 +22,10 @@ constexpr uint32_t kSkinnedMeshAssetFormatVersion = 2;
 std::string SerializeMeshAssetJson(const MeshImportIR& ir);
 std::string SerializeMaterialAssetJson(const MaterialIR& material,
                                        uint32_t slot);
+
+// Edit writeback: converts a retained runtime MeshAsset (with session
+// edits applied) back to IR for SerializeMeshAssetJson. Lossy by
+// design: GLB-embedded image bufferViews (uri/mime kept); material
+// texture detail lives in separate .material assets, preserved by name.
+MeshImportIR MeshAssetToImportIR(const MeshAsset& asset);
 } // namespace Engine::AssetImport

@@ -168,6 +168,11 @@ public interface ISceneViewportCapabilities
     /// Default false keeps non-record implementers compatible.
     /// </summary>
     bool SupportsMeshEdit => false;
+    /// <summary>
+    /// v1.62: op 125 writes session mesh edits back to the committed
+    /// mesh asset. Default false keeps non-record implementers compatible.
+    /// </summary>
+    bool SupportsMeshSave => false;
 }
 
 public sealed record SceneViewportCapabilities(
@@ -214,7 +219,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsRenderedView = false,
     bool SupportsAnimationTransport = false,
     bool SupportsAnimationClipSelection = false,
-    bool SupportsMeshEdit = false) : ISceneViewportCapabilities
+    bool SupportsMeshEdit = false,
+    bool SupportsMeshSave = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -500,6 +506,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostClipSelection with { SupportsMeshEdit = true };
 
     /// <summary>
+    /// v1.62 profile: the mesh-edit surface plus op 125, which writes
+    /// session mesh edits back to the committed mesh asset.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostMeshSave { get; } =
+        EngineHostMeshEdit with { SupportsMeshSave = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -534,7 +547,9 @@ public sealed record SceneViewportCapabilities(
                                          Has(117) && Has(118),
             SupportsAnimationClipSelection = SupportsAnimationClipSelection &&
                                              Has(119) && Has(120),
-            SupportsMeshEdit = SupportsMeshEdit && Has(121),
+            SupportsMeshEdit = SupportsMeshEdit && Has(121) && Has(122) &&
+                               Has(123) && Has(124),
+            SupportsMeshSave = SupportsMeshSave && Has(125),
         };
     }
 
@@ -544,7 +559,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 61) && opCount >= 125
+        => abiVersion >= ((1 << 16) | 62) && opCount >= 126
+               ? EngineHostMeshSave
+           : abiVersion >= ((1 << 16) | 61) && opCount >= 125
                ? EngineHostMeshEdit
            : abiVersion >= ((1 << 16) | 60) && opCount >= 122
                ? EngineHostMeshEdit

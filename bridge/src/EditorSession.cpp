@@ -1077,6 +1077,18 @@ bool EditorSession::ApplySceneProjection(const std::string& projectionJson,
     return true;
 }
 
+bool EditorSession::SaveMeshAssetFile(const std::string& assetPath,
+                                      const std::string& bytes) {
+    const std::string absolute = ResolveAssetPath(assetPath);
+    if (absolute.empty())
+        return Fail("save mesh asset: cannot resolve path '" + assetPath + "'");
+    const auto written =
+        Engine::Content::WriteFileAtomic(absolute, bytes);
+    if (!written.ok)
+        return Fail("save mesh asset: write failed: " + written.diagnostic);
+    return SaveProject();
+}
+
 bool EditorSession::SaveProject() {
     if (m_RecoveryRequired)
         return Fail("save blocked: RecoveryRequired (explicit recovery required)");

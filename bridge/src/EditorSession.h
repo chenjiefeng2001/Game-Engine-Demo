@@ -72,6 +72,11 @@ public:
                            const std::string& scenePath);
     bool SaveProject();
 
+    /// Mesh edit writeback: atomically replace a committed mesh asset
+    /// file, then publish a new revision via SaveProject.
+    bool SaveMeshAssetFile(const std::string& assetPath,
+                           const std::string& bytes);
+
     int32_t GetEntityCount() const;
     int32_t GetAssetCount() const { return static_cast<int32_t>(m_Reg.Count()); }
     int32_t CreateEntity(const char* name);

@@ -177,6 +177,7 @@ public sealed class NativeViewportSession : IDisposable
     public bool SupportsMeshEdit => AbiVersion >= ((1 << 16) | 60) &&
                                     HasOp(121) && HasOp(122) && HasOp(123) &&
                                     HasOp(124);
+    public bool SupportsMeshSave => SupportsMeshEdit && HasOp(125);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -2120,6 +2121,19 @@ public sealed class NativeViewportSession : IDisposable
         payload.Append("]}");
         return DispatchMeshEditJson(EditorBridgeApi.OpExtrudeMeshFaces,
             payload.ToString());
+    }
+
+    /// <summary>v1.62 op-125: write session mesh edits back to the asset.</summary>
+    public bool SaveMeshAsset(ulong entityId)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshSave || entityId == 0)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSaveMeshAsset, 0, 0,
+            entityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
     /// <summary>v1.59 op-120: activate one clip on an entity's skinning mesh.</summary>

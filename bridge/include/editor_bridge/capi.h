@@ -694,7 +694,10 @@ typedef int32_t EngineHostStage;
 /// v1.60 -> v1.61: additive Dispatch ops 122 DELETE_MESH_FACES,
 /// 123 DELETE_MESH_VERTICES and 124 EXTRUDE_MESH_FACES (JSON payloads).
 /// Ops 0..121 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 61)
+/// v1.61 -> v1.62: additive Dispatch op 125 SAVE_MESH_ASSET (writes the
+/// retained edited mesh asset back to its committed file + publishes).
+/// Ops 0..124 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 62)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1099,7 +1102,9 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.61 additive Dispatch: JSON {"entity":id,"faces":[...],
     /// "offset":[x,y,z]}.
     ENGINE_HOST_OP_EXTRUDE_MESH_FACES = 124,
-    ENGINE_HOST_OP_COUNT = 125
+    /// v1.62 additive Dispatch: strArg = decimal scene entity id.
+    ENGINE_HOST_OP_SAVE_MESH_ASSET = 125,
+    ENGINE_HOST_OP_COUNT = 126
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

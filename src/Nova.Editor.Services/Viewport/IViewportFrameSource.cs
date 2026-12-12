@@ -425,6 +425,9 @@ public interface IViewportFrameSource
     bool ExtrudeMeshFaces(ulong entityId, IReadOnlyList<int> faces,
         System.Numerics.Vector3 offset) => false;
 
+    /// <summary>v1.62 (op 125): write session mesh edits back to the asset.</summary>
+    bool SaveMeshAsset(ulong entityId) => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

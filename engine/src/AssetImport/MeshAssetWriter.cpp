@@ -1,4 +1,5 @@
 #include "MeshAssetWriter.h"
+#include "MeshAssetReader.h"
 
 #include <nlohmann/json.hpp>
 
@@ -229,6 +230,99 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     doc["emissiveTexture"] = TexRef(material.emissive);
     doc["metallicRoughnessTexture"] = TexRef(material.metallicRoughness);
     return doc.dump();
+}
+
+MeshImportIR MeshAssetToImportIR(const MeshAsset& asset) {
+    MeshImportIR ir;
+    ir.sourceFile = asset.sourceFile;
+    ir.vertices.reserve(asset.vertices.size());
+    for (const MeshAssetVertex& v : asset.vertices) {
+        ImportVertex vertex;
+        for (int c = 0; c < 3; ++c) {
+            vertex.position[c] = v.position[c];
+            vertex.normal[c] = v.normal[c];
+            vertex.tangent[c] = v.tangent[c];
+        }
+        for (int c = 0; c < 2; ++c)
+            vertex.uv0[c] = v.uv0[c];
+        for (int c = 0; c < 4; ++c) {
+            vertex.boneIndices[c] = v.boneIndices[c];
+            vertex.boneWeights[c] = v.boneWeights[c];
+            vertex.color[c] = v.color[c];
+        }
+        for (int c = 0; c < 2; ++c)
+            vertex.uv1[c] = v.uv1[c];
+        vertex.flags = v.flags;
+        ir.vertices.push_back(vertex);
+    }
+    ir.indices = asset.indices;
+    for (const MeshAssetSpan& span : asset.primitives) {
+        MeshPrimitiveIR prim;
+        prim.firstIndex = span.firstIndex;
+        prim.indexCount = span.indexCount;
+        prim.materialIndex = span.materialIndex;
+        prim.nodeName = span.nodeName;
+        for (int i = 0; i < 16; ++i)
+            prim.sourceTransform[i] = span.sourceTransform[i];
+        ir.primitives.push_back(prim);
+    }
+    for (const MeshAssetBone& bone : asset.bones) {
+        BoneIR copy;
+        copy.name = bone.name;
+        copy.parent = bone.parent;
+        for (int i = 0; i < 16; ++i) {
+            copy.bindWorld[i] = bone.bindWorld[i];
+            copy.inverseBind[i] = bone.inverseBind[i];
+        }
+        ir.bones.push_back(copy);
+    }
+    for (const MeshAssetAnimation& clipAsset : asset.animations) {
+        AnimationClipIR clip;
+        clip.name = clipAsset.name;
+        clip.duration = clipAsset.duration;
+        for (const MeshAssetAnimationTrack& trackAsset : clipAsset.tracks) {
+            AnimationTrackIR track;
+            track.bone = trackAsset.bone;
+            track.property = trackAsset.property;
+            track.interpolation = trackAsset.interpolation;
+            for (const auto& key : trackAsset.keys) {
+                AnimationTrackIR::Key copyKey;
+                copyKey.time = key.time;
+                for (int c = 0; c < 3; ++c)
+                    copyKey.value[c] = key.value[c];
+                track.keys.push_back(copyKey);
+            }
+            clip.tracks.push_back(std::move(track));
+        }
+        for (const MeshAssetMorphTrack& mtrackAsset : clipAsset.morphTracks) {
+            MorphTrackIR mtrack;
+            mtrack.target = mtrackAsset.target;
+            mtrack.interpolation = mtrackAsset.interpolation;
+            for (const auto& key : mtrackAsset.keys)
+                mtrack.keys.push_back({key.time, key.value});
+            clip.morphTracks.push_back(std::move(mtrack));
+        }
+        ir.animations.push_back(std::move(clip));
+    }
+    for (const MeshAssetMorphTarget& target : asset.morphTargets) {
+        MorphTargetIR copy;
+        copy.positionDeltas = target.deltas;
+        copy.normalDeltas = target.normalDeltas;
+        ir.morphTargets.push_back(std::move(copy));
+    }
+    ir.morphDefaultWeights = asset.morphDefaultWeights;
+    for (const std::string& name : asset.materialNames) {
+        MaterialIR material;
+        material.name = name;
+        ir.materials.push_back(material);
+    }
+    for (const auto& image : asset.images) {
+        TextureImageIR copy;
+        copy.uri = image.uri;
+        copy.mimeType = image.mimeType;
+        ir.images.push_back(copy);
+    }
+    return ir;
 }
 
 } // namespace Engine::AssetImport
