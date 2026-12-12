@@ -2227,6 +2227,44 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Animation_transport_gates_adopts_and_restarts()
+    {
+        using var legacy = new Fixture(animScrub: true);
+        Assert.IsFalse(legacy.Scene.SupportsAnimationTransport);
+        legacy.Scene.AnimationTransportPlaying = true;
+        Assert.AreEqual(0, legacy.Source.TransportSetCalls,
+            "a pre-v1.58 host must never receive op 117");
+
+        using var modern = new Fixture(animScrub: true, animTransport: true);
+        Assert.IsTrue(modern.Scene.SupportsAnimationTransport);
+
+        modern.Scene.AnimationTransportPlaying = true;
+        Assert.AreEqual(1, modern.Source.TransportSetCalls);
+        Assert.IsTrue(modern.Source.LastTransportPlaying);
+        Assert.IsTrue(modern.Scene.AnimationTransportPlaying);
+        Assert.IsTrue(modern.Scene.AnimationScrubEnabled,
+            "native play enables the scrub lock; the VM adopts it");
+
+        modern.Scene.AnimationTransportLoop = true;
+        Assert.IsTrue(modern.Source.LastTransportLoop);
+
+        // Host-advanced time is adopted on refresh (slider follows play).
+        modern.Source.ScrubStateTime = 1.75f;
+        modern.Scene.RefreshAnimationTransportState();
+        Assert.AreEqual(1.75f, modern.Scene.AnimationScrubTime, 1e-4f);
+
+        // Restart seeks to zero and plays.
+        Assert.IsTrue(modern.Scene.RestartAnimationTransport());
+        Assert.AreEqual(0f, modern.Source.LastScrubTime, 1e-4f);
+        Assert.IsTrue(modern.Source.LastTransportPlaying);
+
+        // Turning the scrub lock off pauses the transport natively;
+        // the VM adopts playing=false through the refresh chain.
+        modern.Scene.AnimationScrubEnabled = false;
+        Assert.IsFalse(modern.Scene.AnimationTransportPlaying);
+    }
+
+    [TestMethod]
     public void Vertex_inspect_toggle_gates_and_reports_unavailable_honestly()
     {
         using var fixture = new Fixture();
@@ -2908,7 +2946,8 @@ public sealed class SceneViewportWiringTests
             bool editorScripts = false,
             bool shadow = false,
             bool animScrub = false,
-            bool renderedView = false)
+            bool renderedView = false,
+            bool animTransport = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -2934,6 +2973,7 @@ public sealed class SceneViewportWiringTests
                 SupportsShadow = shadow,
                 SupportsAnimationScrub = animScrub,
                 SupportsRenderedView = renderedView,
+                SupportsAnimationTransport = animTransport,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3272,6 +3312,12 @@ public sealed class SceneViewportWiringTests
         public bool LastScrubEnabled { get; private set; }
         public float LastScrubTime { get; private set; }
 
+        public bool TransportStatePlaying { get; set; }
+        public bool TransportStateLoop { get; set; }
+        public int TransportSetCalls { get; private set; }
+        public bool LastTransportPlaying { get; private set; }
+        public bool LastTransportLoop { get; private set; }
+
         public int RenderExposureSetCalls { get; private set; }
         public float LastRenderExposure { get; private set; } = 1.0f;
 
@@ -3289,6 +3335,32 @@ public sealed class SceneViewportWiringTests
             LastScrubTime = timeSeconds;
             ScrubStateEnabled = enabled;
             ScrubStateTime = timeSeconds;
+            if (!enabled)
+                TransportStatePlaying = false; // native: scrub-off pauses
+            return true;
+        }
+
+        public bool SetAnimationTransport(bool playing, bool loop, float speed)
+        {
+            TransportSetCalls++;
+            LastTransportPlaying = playing;
+            LastTransportLoop = loop;
+            TransportStatePlaying = playing;
+            TransportStateLoop = loop;
+            if (playing)
+                ScrubStateEnabled = true; // native: play enables scrub lock
+            return true;
+        }
+
+        public bool TryGetAnimationTransportState(out bool playing,
+            out bool loop, out float speed, out float timeSeconds,
+            out float durationSeconds)
+        {
+            playing = TransportStatePlaying;
+            loop = TransportStateLoop;
+            speed = 1f;
+            timeSeconds = ScrubStateTime;
+            durationSeconds = ScrubStateDuration;
             return true;
         }
 

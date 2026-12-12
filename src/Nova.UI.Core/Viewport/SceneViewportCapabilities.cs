@@ -152,6 +152,12 @@ public interface ISceneViewportCapabilities
     /// exposure slider stay hidden there.
     /// </summary>
     bool SupportsRenderedView { get; }
+    /// <summary>
+    /// v1.58: ops 117/118 drive the edit-mode animation transport
+    /// (play/pause/loop over the scrub channel). Default false keeps
+    /// non-record implementers source-compatible.
+    /// </summary>
+    bool SupportsAnimationTransport => false;
 }
 
 public sealed record SceneViewportCapabilities(
@@ -195,7 +201,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsShadow = false,
     bool SupportsTransformOverrides = false,
     bool SupportsAnimationScrub = false,
-    bool SupportsRenderedView = false) : ISceneViewportCapabilities
+    bool SupportsRenderedView = false,
+    bool SupportsAnimationTransport = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -460,6 +467,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostAnimationScrub with { SupportsRenderedView = true };
 
     /// <summary>
+    /// v1.58 profile: the Rendered-view surface plus ops 117/118 for
+    /// the edit-mode animation transport.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostAnimationTransport { get; } =
+        EngineHostRenderedView with { SupportsAnimationTransport = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -490,6 +504,8 @@ public sealed record SceneViewportCapabilities(
             SupportsAnimationScrub = SupportsAnimationScrub && Has(114) &&
                                      Has(115),
             SupportsRenderedView = SupportsRenderedView && Has(116),
+            SupportsAnimationTransport = SupportsAnimationTransport &&
+                                         Has(117) && Has(118),
         };
     }
 
@@ -499,7 +515,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 57) && opCount >= 117
+        => abiVersion >= ((1 << 16) | 58) && opCount >= 119
+               ? EngineHostAnimationTransport
+           : abiVersion >= ((1 << 16) | 57) && opCount >= 117
                ? EngineHostRenderedView
           : abiVersion >= ((1 << 16) | 56) && opCount >= 116
                ? EngineHostAnimationScrub

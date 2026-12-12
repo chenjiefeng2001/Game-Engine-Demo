@@ -1916,6 +1916,9 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
             // acked projection patch for this frame (and every frame
             // until cleared at drag end).
             ApplyTransformOverrides(frameScene);
+            // v1.58: transport advances the scrub clock (edit scene is
+            // not ticked), then the v1.56 scrub lock applies the pose.
+            AdvanceAnimationTransport(frameScene, effectiveDt);
             // v1.56: edit-mode animation scrub lock (no-op while disabled).
             ApplyAnimationScrub(frameScene);
             // ── HRC-3 P1.1 根因修复（B1）────────────────────────────────────────
@@ -3427,6 +3430,42 @@ void EngineHost::ApplyAnimationScrub(Engine::Scene* scene) {
     }
 }
 
+float EngineHost::AdvanceTransportTime(float timeSeconds, float dtSeconds,
+                                       float speed, float durationSeconds,
+                                       bool loop, bool& playing) {
+    if (!playing)
+        return timeSeconds;
+    if (durationSeconds <= 0.0f || !std::isfinite(durationSeconds)) {
+        playing = false;
+        return timeSeconds;
+    }
+    const float step =
+        std::max(0.0f, dtSeconds) * std::max(0.0f, speed);
+    float next = timeSeconds + step;
+    if (next >= durationSeconds) {
+        if (loop) {
+            next = std::fmod(next, durationSeconds);
+        } else {
+            next = durationSeconds;
+            playing = false;
+        }
+    }
+    return next;
+}
+
+void EngineHost::AdvanceAnimationTransport(Engine::Scene* scene,
+                                           float dtSeconds) {
+    if (!m_AnimationTransportPlaying || !scene || !m_Session ||
+        scene != m_Session->GetEditScene())
+        return;
+    const float duration = MaxEditSceneAnimationDuration(scene);
+    bool playing = m_AnimationTransportPlaying;
+    m_AnimationScrubTime = AdvanceTransportTime(
+        m_AnimationScrubTime, dtSeconds, m_AnimationTransportSpeed,
+        duration, m_AnimationTransportLoop, playing);
+    m_AnimationTransportPlaying = playing;
+}
+
 float EngineHost::MaxEditSceneAnimationDuration(Engine::Scene* scene) {
     float duration = 0.0f;
     if (!scene) return duration;
@@ -3477,7 +3516,9 @@ bool EngineHost::IsFetchOnlyOp(int32_t op) noexcept {
             // v1.55: the capability mask only ever leaves through Fetch.
             op == ENGINE_HOST_OP_GET_OP_CAPABILITIES ||
             // v1.56: scrub state is a pure query.
-            op == ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE;
+            op == ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE ||
+            // v1.58: transport state is a pure query.
+            op == ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE;
 }
 
 int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
@@ -3571,6 +3612,8 @@ int32_t EngineHost::FetchCapacityForOp(int32_t op) noexcept {
         return static_cast<int32_t>(sizeof(OpCapabilitiesV1));
     case ENGINE_HOST_OP_GET_ANIMATION_SCRUB_STATE:
         return static_cast<int32_t>(sizeof(AnimationScrubStateV1));
+    case ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE:
+        return static_cast<int32_t>(sizeof(AnimationTransportStateV1));
     case ENGINE_HOST_OP_GET_SCENE_PROJECTION_STATE:
         return static_cast<int32_t>(sizeof(SceneProjectionStateV1));
     default:
@@ -4052,6 +4095,21 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
             m_AnimationScrubTime = floatArg[0];
         }
         m_AnimationScrubEnabled = arg0 != 0;
+        if (!m_AnimationScrubEnabled)
+            m_AnimationTransportPlaying = false;
+        return 0;
+    }
+    case ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT: {
+        if ((arg0 != 0 && arg0 != 1) || (arg1 != 0 && arg1 != 1))
+            return fail("set animation transport: flags must be 0 or 1");
+        if (!floatArg || !std::isfinite(floatArg[0]) || floatArg[0] <= 0.0f ||
+            floatArg[0] > 10.0f)
+            return fail("set animation transport: speed outside (0, 10]");
+        m_AnimationTransportPlaying = arg0 != 0;
+        m_AnimationTransportLoop = arg1 != 0;
+        m_AnimationTransportSpeed = floatArg[0];
+        if (m_AnimationTransportPlaying)
+            m_AnimationScrubEnabled = true;
         return 0;
     }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {
@@ -4485,6 +4543,23 @@ int32_t EngineHost::ExecuteFetchOp(int32_t op,
         state.struct_size = sizeof(state);
         state.version = 1;
         state.enabled = m_AnimationScrubEnabled ? 1u : 0u;
+        state.time_seconds = m_AnimationScrubTime;
+        if (m_Session)
+            state.duration_seconds =
+                MaxEditSceneAnimationDuration(m_Session->GetEditScene());
+        std::memcpy(outBuffer, &state, sizeof(state));
+        return static_cast<int32_t>(sizeof(state));
+    }
+    case ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE: {
+        if (capacity <
+            static_cast<int32_t>(sizeof(AnimationTransportStateV1)))
+            return fail("get animation transport state: output buffer too small");
+        AnimationTransportStateV1 state{};
+        state.struct_size = sizeof(state);
+        state.version = 1;
+        state.playing = m_AnimationTransportPlaying ? 1u : 0u;
+        state.loop = m_AnimationTransportLoop ? 1u : 0u;
+        state.speed = m_AnimationTransportSpeed;
         state.time_seconds = m_AnimationScrubTime;
         if (m_Session)
             state.duration_seconds =

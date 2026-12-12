@@ -849,6 +849,81 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
         EXPECT_EQ(scrubOn.enabled, 1u);
         EXPECT_FLOAT_EQ(scrubOn.time_seconds, 0.75f);
 
+        // -- v1.58 animation transport ------------------------------------
+        {
+            float speed2[1] = {2.0f};
+            EXPECT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE,
+                          0, 0, nullptr, nullptr, nullptr, nullptr, &result),
+                      -1);
+            EXPECT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT, 2, 0,
+                          nullptr, nullptr, nullptr, speed2, &result),
+                      -1);
+            float speed0[1] = {0.0f};
+            EXPECT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT, 1, 1,
+                          nullptr, nullptr, nullptr, speed0, &result),
+                      -1);
+            ASSERT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT, 1, 1,
+                          nullptr, nullptr, nullptr, speed2, &result),
+                      0);
+            AnimationTransportStateV1 transport{};
+            ASSERT_GT(EngineHost_Fetch(
+                          host, ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE,
+                          0, nullptr, nullptr, nullptr,
+                          reinterpret_cast<uint8_t*>(&transport),
+                          static_cast<int32_t>(sizeof(transport)), &result),
+                      0);
+            EXPECT_EQ(transport.playing, 1u);
+            EXPECT_EQ(transport.loop, 1u);
+            EXPECT_FLOAT_EQ(transport.speed, 2.0f);
+            EXPECT_FLOAT_EQ(transport.time_seconds, 0.75f);
+            EXPECT_FLOAT_EQ(transport.duration_seconds,
+                            scrubOn.duration_seconds);
+
+            // Pure advance math: clamp+stop, loop wrap, empty, speed.
+            bool playing = true;
+            EXPECT_FLOAT_EQ(editor_bridge::EngineHost::AdvanceTransportTime(
+                                0.9f, 0.2f, 1.0f, 1.0f, false, playing),
+                            1.0f);
+            EXPECT_FALSE(playing);
+            playing = true;
+            EXPECT_NEAR(editor_bridge::EngineHost::AdvanceTransportTime(
+                            0.9f, 0.2f, 1.0f, 1.0f, true, playing),
+                        0.1f, 1e-5f);
+            EXPECT_TRUE(playing);
+            EXPECT_FLOAT_EQ(editor_bridge::EngineHost::AdvanceTransportTime(
+                                0.5f, 0.2f, 1.0f, 0.0f, true, playing),
+                            0.5f);
+            EXPECT_FALSE(playing);
+            playing = true;
+            EXPECT_FLOAT_EQ(editor_bridge::EngineHost::AdvanceTransportTime(
+                                0.0f, 0.25f, 2.0f, 10.0f, false, playing),
+                            0.5f);
+            EXPECT_TRUE(playing);
+
+            // Disabling the scrub lock pauses the transport.
+            ASSERT_EQ(EngineHost_Dispatch(
+                          host, ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT, 1, 0,
+                          nullptr, nullptr, nullptr, speed2, &result),
+                      0);
+            ASSERT_EQ(EngineHost_Dispatch(host,
+                                          ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
+                                          0, 0, nullptr, nullptr, nullptr,
+                                          scrubTime, &result),
+                      0);
+            AnimationTransportStateV1 paused{};
+            ASSERT_GT(EngineHost_Fetch(
+                          host, ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE,
+                          0, nullptr, nullptr, nullptr,
+                          reinterpret_cast<uint8_t*>(&paused),
+                          static_cast<int32_t>(sizeof(paused)), &result),
+                      0);
+            EXPECT_EQ(paused.playing, 0u);
+        }
+
         ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
         ASSERT_EQ(EngineHost_Dispatch(host, ENGINE_HOST_OP_SET_ANIMATION_SCRUB,
                                       0, 0, nullptr, nullptr, nullptr,

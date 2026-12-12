@@ -352,6 +352,23 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             out enabled, out timeSeconds, out durationSeconds);
     }
 
+    public bool SetAnimationTransport(bool playing, bool loop, float speed)
+        => !_disposed && _session.SetAnimationTransport(playing, loop, speed);
+
+    public bool TryGetAnimationTransportState(out bool playing,
+        out bool loop, out float speed, out float timeSeconds,
+        out float durationSeconds)
+    {
+        playing = false;
+        loop = false;
+        speed = 1f;
+        timeSeconds = 0f;
+        durationSeconds = 0f;
+        return !_disposed && _session.TryGetAnimationTransportState(
+            out playing, out loop, out speed, out timeSeconds,
+            out durationSeconds);
+    }
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {
