@@ -135,6 +135,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private float _animationScrubDuration;
     private bool _animationTransportPlaying;
     private bool _animationTransportLoop;
+    private float _animationTransportSpeed = 1.0f;
     private IReadOnlyList<AnimationClipChoice> _animationClips =
         Array.Empty<AnimationClipChoice>();
     private int _animationClipActiveIndex = -1;
@@ -5429,6 +5430,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Transport time-scale (op 117 speed, host range (0, 10]). Local
+    /// edits clamp into that range; host-reported values are adopted
+    /// verbatim on refresh so other clients are never fought.
+    /// </summary>
+    public float AnimationTransportSpeed
+    {
+        get => _animationTransportSpeed;
+        set
+        {
+            var previous = _animationTransportSpeed;
+            var clamped = Math.Clamp(value, 0.1f, 10.0f);
+            if (!Set(ref _animationTransportSpeed, clamped))
+                return;
+            if (Capabilities.SupportsAnimationTransport &&
+                !ApplyAnimationTransport())
+                Set(ref _animationTransportSpeed, previous,
+                    nameof(AnimationTransportSpeed));
+        }
+    }
+
+    /// <summary>
     /// Adopts the native transport state (and, through it, the scrub
     /// time/duration) from op 118 + op 115.
     /// </summary>
@@ -5438,11 +5460,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (source is null || !source.Capabilities.SupportsAnimationTransport)
             return;
         if (!source.TryGetAnimationTransportState(out var playing,
-                out var loop, out _, out _, out _))
+                out var loop, out var speed, out _, out _))
             return;
         Set(ref _animationTransportPlaying, playing,
             nameof(AnimationTransportPlaying));
         Set(ref _animationTransportLoop, loop, nameof(AnimationTransportLoop));
+        if (float.IsFinite(speed) && speed > 0f)
+            Set(ref _animationTransportSpeed, speed,
+                nameof(AnimationTransportSpeed));
         RefreshAnimationScrubState();
     }
 
@@ -5468,7 +5493,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (source is null || !source.Capabilities.SupportsAnimationTransport)
             return false;
         if (!source.SetAnimationTransport(_animationTransportPlaying,
-                _animationTransportLoop, 1.0f))
+                _animationTransportLoop, _animationTransportSpeed))
             return false;
         RefreshAnimationTransportState();
         return true;
