@@ -28,8 +28,12 @@ Json TexRef(const TextureReferenceIR& ref) {
 
 std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
     Json doc;
+    bool hasSkin = false;
+    for (const ImportVertex& v : ir.vertices)
+        if (v.flags & kVertexFlagSkinValid) { hasSkin = true; break; }
     doc["format"] = "mesh";
-    doc["formatVersion"] = kMeshAssetFormatVersion;
+    doc["formatVersion"] =
+        hasSkin ? kSkinnedMeshAssetFormatVersion : kMeshAssetFormatVersion;
     doc["sourceFile"] = ir.sourceFile;
     Json verts = Json::array();
     for (const ImportVertex& v : ir.vertices) {
@@ -39,6 +43,18 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
         jv["uv0"] = Vec2(v.uv0);
         jv["tangent"] = Vec3(v.tangent);
         jv["flags"] = static_cast<uint64_t>(v.flags);
+        if (hasSkin) {
+            jv["boneIndices"] = Json::array({
+                static_cast<uint64_t>(v.boneIndices[0]),
+                static_cast<uint64_t>(v.boneIndices[1]),
+                static_cast<uint64_t>(v.boneIndices[2]),
+                static_cast<uint64_t>(v.boneIndices[3])});
+            jv["boneWeights"] = Json::array({
+                static_cast<double>(v.boneWeights[0]),
+                static_cast<double>(v.boneWeights[1]),
+                static_cast<double>(v.boneWeights[2]),
+                static_cast<double>(v.boneWeights[3])});
+        }
         verts.push_back(jv);
     }
     doc["vertices"] = verts;

@@ -1156,9 +1156,18 @@ std::array<float, 16> ComposeModelLocal(const FbxNode& model) {
     return out;
 }
 
+// One FBX Cluster's skin influences for a geometry (S1 data plumbing):
+// bone indices are local to the geometry's Skin deformer cluster order.
+struct FbxClusterSkin {
+    int boneIndex = -1;
+    std::vector<int64_t> indexes;
+    std::vector<double> weights;
+};
+
 bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                      ImportResult* result, size_t* totalVertices,
-                     int64_t* outId, const float* modelMatrix) {
+                     int64_t* outId, const float* modelMatrix,
+                     const std::vector<FbxClusterSkin>* clusters = nullptr) {
     int64_t geomId = 0;
     for (const auto& prop : geom.props) {
         if (PropInt64Value(prop, &geomId)) break;
@@ -1183,6 +1192,59 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
         return false;
     }
     const size_t controlCount = controlPoints.size() / 3;
+
+    // Skin influences per control point (top-4 renormalized), built once
+    // from the geometry's clusters when present.
+    struct SkinTop4 {
+        int32_t bone[4] = {-1, -1, -1, -1};
+        float weight[4] = {0, 0, 0, 0};
+        bool any = false;
+    };
+    std::vector<SkinTop4> skinByControl;
+    if (clusters && !clusters->empty()) {
+        std::vector<std::vector<std::pair<int32_t, double>>> perControl(
+            controlCount);
+        for (const auto& cluster : *clusters) {
+            if (cluster.indexes.size() != cluster.weights.size()) {
+                FailWith(result, kCodeFbxStructure, geom.name,
+                         "cluster Indexes/Weights length mismatch");
+                return false;
+            }
+            for (size_t i = 0; i < cluster.indexes.size(); ++i) {
+                const int64_t control = cluster.indexes[i];
+                if (control < 0 ||
+                    static_cast<size_t>(control) >= controlCount) {
+                    FailWith(result, kCodeFbxStructure, geom.name,
+                             "cluster index out of range");
+                    return false;
+                }
+                if (std::isfinite(cluster.weights[i]) &&
+                    cluster.weights[i] > 0.0)
+                    perControl[static_cast<size_t>(control)].push_back(
+                        {cluster.boneIndex, cluster.weights[i]});
+            }
+        }
+        skinByControl.resize(controlCount);
+        for (size_t control = 0; control < controlCount; ++control) {
+            auto& influences = perControl[control];
+            if (influences.empty()) continue;
+            std::stable_sort(influences.begin(), influences.end(),
+                             [](const auto& a, const auto& b) {
+                                 return a.second > b.second;
+                             });
+            double sum = 0.0;
+            const size_t take = std::min<size_t>(influences.size(), 4);
+            for (size_t i = 0; i < take; ++i) sum += influences[i].second;
+            if (sum <= 0.0) continue;
+            auto& top = skinByControl[control];
+            for (size_t i = 0; i < take; ++i) {
+                top.bone[i] = influences[i].first;
+                top.weight[i] =
+                    static_cast<float>(influences[i].second / sum);
+            }
+            top.any = true;
+        }
+    }
 
     if (modelMatrix) {
         for (size_t i = 0; i + 2 < controlPoints.size(); i += 3) {
@@ -1407,6 +1469,18 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             vertex.uv0[1] = static_cast<float>(1.0 - v);
             vertex.flags = static_cast<uint8_t>(vertex.flags | kVertexFlagUvValid);
         }
+        if (!skinByControl.empty()) {
+            const auto& skin = skinByControl[static_cast<size_t>(control)];
+            if (skin.any) {
+                for (int c = 0; c < 4; ++c) {
+                    vertex.boneIndices[c] =
+                        skin.bone[c] >= 0 ? static_cast<uint32_t>(skin.bone[c]) : 0u;
+                    vertex.boneWeights[c] = skin.weight[c];
+                }
+                vertex.flags =
+                    static_cast<uint8_t>(vertex.flags | kVertexFlagSkinValid);
+            }
+        }
         const uint32_t index = static_cast<uint32_t>(ir->vertices.size());
         dedupe[key] = index;
         ir->vertices.push_back(vertex);
@@ -1617,6 +1691,108 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         return true;
     };
 
+    // Skin clusters per geometry (S1 data plumbing): Skin deformer OO-linked
+    // to its Geometry, Cluster OO-linked to its Skin, and each Cluster
+    // OP-linked ("TransformLink") to its LimbNode model. OO edges are
+    // treated as undirected here because exporters vary the written
+    // direction; bone indices follow Objects document order per skin.
+    std::unordered_map<int64_t, std::vector<FbxClusterSkin>> clustersByGeom;
+    {
+        std::unordered_set<int64_t> geometryIds;
+        std::unordered_set<int64_t> skinIds;
+        struct RawCluster {
+            int64_t id = 0;
+            std::vector<int64_t> indexes;
+            std::vector<double> weights;
+        };
+        std::vector<RawCluster> rawClusters;
+        std::unordered_set<int64_t> clusterIdSet;
+        for (const auto& child : objects->children) {
+            int64_t nodeId = 0;
+            bool haveId = false;
+            for (const auto& prop : child.props) {
+                if (PropInt64Value(prop, &nodeId)) { haveId = true; break; }
+            }
+            if (!haveId) continue;
+            if (child.name == "Geometry") {
+                geometryIds.insert(nodeId);
+            } else if (child.name == "Deformer") {
+                bool isSkin = false;
+                bool isCluster = false;
+                for (const auto& prop : child.props) {
+                    std::string text;
+                    if (PropStringValue(prop, &text)) {
+                        const std::string stripped = FbxStripAtNul(text);
+                        if (stripped == "Skin") isSkin = true;
+                        if (stripped == "Cluster") isCluster = true;
+                    }
+                }
+                if (isSkin) {
+                    skinIds.insert(nodeId);
+                } else if (isCluster) {
+                    RawCluster raw;
+                    raw.id = nodeId;
+                    if (const FbxNode* idxNode = FindChild(child, "Indexes");
+                        idxNode && !idxNode->props.empty())
+                        DecodeFbxArray(idxNode->props.front(), false, nullptr,
+                                       &raw.indexes);
+                    if (const FbxNode* wNode = FindChild(child, "Weights");
+                        wNode && !wNode->props.empty())
+                        DecodeFbxArray(wNode->props.front(), true, &raw.weights,
+                                       nullptr);
+                    rawClusters.push_back(std::move(raw));
+                    clusterIdSet.insert(nodeId);
+                }
+            }
+        }
+        std::unordered_map<int64_t, int64_t> geomBySkin;
+        std::unordered_map<int64_t, int64_t> skinByCluster;
+        for (const auto& [childId, parentId] : parentByChild) {
+            if (geometryIds.count(childId) && skinIds.count(parentId))
+                geomBySkin[parentId] = childId;
+            if (geometryIds.count(parentId) && skinIds.count(childId))
+                geomBySkin[childId] = parentId;
+            if (clusterIdSet.count(childId) && skinIds.count(parentId))
+                skinByCluster[childId] = parentId;
+            if (clusterIdSet.count(parentId) && skinIds.count(childId))
+                skinByCluster[parentId] = childId;
+        }
+        std::unordered_map<int64_t, int64_t> boneModelByCluster;
+        for (const auto& root : roots) {
+            if (root.name != "Connections") continue;
+            for (const auto& c : root.children) {
+                if (c.name != "C" || c.props.size() < 4) continue;
+                std::string kind;
+                std::string propName;
+                int64_t childId = 0;
+                int64_t parentId = 0;
+                if (PropStringValue(c.props[0], &kind) && kind == "OP" &&
+                    PropInt64Value(c.props[1], &childId) &&
+                    PropInt64Value(c.props[2], &parentId) &&
+                    PropStringValue(c.props[3], &propName) &&
+                    propName.find("TransformLink") != std::string::npos) {
+                    if (clusterIdSet.count(childId))
+                        boneModelByCluster[childId] = parentId;
+                    else if (clusterIdSet.count(parentId))
+                        boneModelByCluster[parentId] = childId;
+                }
+            }
+        }
+        std::unordered_map<int64_t, int> nextBoneBySkin;
+        for (const auto& raw : rawClusters) {
+            const auto skinIt = skinByCluster.find(raw.id);
+            if (skinIt == skinByCluster.end()) continue;
+            if (!boneModelByCluster.count(raw.id)) continue;
+            const auto geomIt = geomBySkin.find(skinIt->second);
+            if (geomIt == geomBySkin.end()) continue;
+            FbxClusterSkin skin;
+            skin.boneIndex = nextBoneBySkin[geomIt->second]++;
+            skin.indexes = raw.indexes;
+            skin.weights = raw.weights;
+            clustersByGeom[geomIt->second].push_back(std::move(skin));
+        }
+    }
+
     size_t totalVertices = 0;
     std::vector<int64_t> geomIds;
     for (const auto& child : objects->children) {
@@ -1638,8 +1814,13 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             }
             modelMatrix = world.data();
         }
+        const auto clustersIt = clustersByGeom.find(geomId);
+        const std::vector<FbxClusterSkin>* geomClusters =
+            clustersIt != clustersByGeom.end() && !clustersIt->second.empty()
+                ? &clustersIt->second
+                : nullptr;
         if (!ProcessGeometry(child, &result.mesh, &result, &totalVertices,
-                             &geomId, modelMatrix))
+                             &geomId, modelMatrix, geomClusters))
             return result;
         geomIds.push_back(geomId);
     }

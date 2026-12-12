@@ -320,6 +320,7 @@ struct AccessorView
     uint32_t componentType = 0;
     uint32_t componentCount = 0;
     uint32_t count = 0;
+    bool normalized = false;
 };
 
 uint32_t ComponentSize(uint32_t componentType) {
@@ -341,7 +342,7 @@ uint32_t ComponentsOf(const std::string& type) {
 }
 
 bool ResolveAccessor(ParserState& s, uint32_t accessorIndex, AccessorView* view,
-                     const std::string& location) {
+                     const std::string& location, bool allowNormalized = false) {
     const Json& doc = *s.doc;
     if (!doc.contains("accessors") || !doc["accessors"].is_array() ||
         accessorIndex >= CountOf(doc["accessors"])) {
@@ -377,12 +378,16 @@ bool ResolveAccessor(ParserState& s, uint32_t accessorIndex, AccessorView* view,
              "unknown accessor type");
         return false;
     }
+    bool normalizedFlag = false;
     if (acc.contains("normalized") && acc["normalized"].is_boolean() &&
         acc["normalized"].get<bool>() && compType != kComponentTypeFloat) {
-        Diag(s, ImportSeverity::Error, kCodeAttrNormalizedUnsupported,
-             LocJoin(location, "normalized"),
-             "normalized integer accessors unsupported in v1");
-        return false;
+        normalizedFlag = true;
+        if (!allowNormalized) {
+            Diag(s, ImportSeverity::Error, kCodeAttrNormalizedUnsupported,
+                 LocJoin(location, "normalized"),
+                 "normalized integer accessors unsupported in v1");
+            return false;
+        }
     }
     uint32_t viewIdx = 0;
     if (!GetU32(acc, "bufferView", &viewIdx)) {
@@ -462,6 +467,83 @@ bool ResolveAccessor(ParserState& s, uint32_t accessorIndex, AccessorView* view,
     view->componentType = compType;
     view->componentCount = comps;
     view->count = count;
+    view->normalized = normalizedFlag;
+    return true;
+}
+
+// JOINTS_0 (unsigned byte/short VEC4) + WEIGHTS_0 (float or normalized
+// unsigned VEC4) for the S1 skinning data plumbing. Pairing/count rules
+// are enforced by the caller.
+bool ResolveSkinAttributes(ParserState& s, uint32_t jointsIndex,
+                           uint32_t weightsIndex,
+                           std::vector<std::array<uint32_t, 4>>* joints,
+                           std::vector<std::array<float, 4>>* weights,
+                           uint32_t* outCount,
+                           const std::string& location) {
+    AccessorView jv;
+    if (!ResolveAccessor(s, jointsIndex, &jv, LocJoin(location, "JOINTS_0"),
+                         true))
+        return false;
+    if (jv.componentCount != 4 ||
+        (jv.componentType != kComponentTypeByte &&
+         jv.componentType != kComponentTypeUShort)) {
+        Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported,
+             LocJoin(location, "JOINTS_0"),
+             "JOINTS_0 requires unsigned byte/short VEC4");
+        return false;
+    }
+    AccessorView wv;
+    if (!ResolveAccessor(s, weightsIndex, &wv, LocJoin(location, "WEIGHTS_0"),
+                         true))
+        return false;
+    if (wv.componentCount != 4) {
+        Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported,
+             LocJoin(location, "WEIGHTS_0"), "WEIGHTS_0 requires VEC4");
+        return false;
+    }
+    if (jv.count != wv.count) {
+        Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, location,
+             "JOINTS_0 count differs from WEIGHTS_0");
+        return false;
+    }
+    joints->resize(jv.count);
+    weights->resize(wv.count);
+    for (uint32_t i = 0; i < jv.count; ++i) {
+        if (jv.componentType == kComponentTypeByte) {
+            const uint8_t* row = jv.data + static_cast<size_t>(i) * 4;
+            for (int c = 0; c < 4; ++c)
+                (*joints)[i][c] = row[c];
+        } else {
+            const uint8_t* row = jv.data + static_cast<size_t>(i) * 8;
+            for (int c = 0; c < 4; ++c) {
+                uint16_t v = 0;
+                std::memcpy(&v, row + c * 2, 2);
+                (*joints)[i][c] = v;
+            }
+        }
+        if (wv.componentType == kComponentTypeFloat) {
+            std::memcpy((*weights)[i].data(),
+                        wv.data + static_cast<size_t>(i) * 16,
+                        sizeof(float) * 4);
+        } else if (wv.componentType == kComponentTypeByte && wv.normalized) {
+            const uint8_t* row = wv.data + static_cast<size_t>(i) * 4;
+            for (int c = 0; c < 4; ++c)
+                (*weights)[i][c] = row[c] / 255.0f;
+        } else if (wv.componentType == kComponentTypeUShort && wv.normalized) {
+            const uint8_t* row = wv.data + static_cast<size_t>(i) * 8;
+            for (int c = 0; c < 4; ++c) {
+                uint16_t v = 0;
+                std::memcpy(&v, row + c * 2, 2);
+                (*weights)[i][c] = v / 65535.0f;
+            }
+        } else {
+            Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported,
+                 LocJoin(location, "WEIGHTS_0"),
+                 "WEIGHTS_0 requires FLOAT or normalized unsigned components");
+            return false;
+        }
+    }
+    *outCount = jv.count;
     return true;
 }
 
@@ -926,6 +1008,13 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     GetU32(attrs, "NORMAL", &nrmIdx);
     GetU32(attrs, "TANGENT", &tanIdx);
     GetU32(attrs, "TEXCOORD_0", &uvIdx);
+    uint32_t jointsIdx = 0xFFFFFFFFu, weightsIdx = 0xFFFFFFFFu;
+    GetU32(attrs, "JOINTS_0", &jointsIdx);
+    GetU32(attrs, "WEIGHTS_0", &weightsIdx);
+    if (attrs.contains("JOINTS_1") || attrs.contains("WEIGHTS_1")) {
+        Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped, loc,
+             "second skin attribute set dropped in v1");
+    }
 
     std::vector<float> positions, normals, uvs, tangents;
     uint32_t posCount = 0, nrmCount = 0, uvCount = 0, tanCount = 0;
@@ -951,6 +1040,24 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
              "TANGENT count differs from POSITION");
         return false;
+    }
+    std::vector<std::array<uint32_t, 4>> joints;
+    std::vector<std::array<float, 4>> weights;
+    uint32_t skinCount = 0;
+    const bool hasJoints = jointsIdx != 0xFFFFFFFFu;
+    const bool hasWeights = weightsIdx != 0xFFFFFFFFu;
+    if (hasJoints != hasWeights) {
+        Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped, loc,
+             "JOINTS_0/WEIGHTS_0 must appear together; skin data dropped");
+    } else if (hasJoints) {
+        if (!ResolveSkinAttributes(s, jointsIdx, weightsIdx, &joints,
+                                   &weights, &skinCount, loc))
+            return false;
+        if (skinCount != posCount) {
+            Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
+                 "JOINTS_0/WEIGHTS_0 count differs from POSITION");
+            return false;
+        }
     }
 
     uint32_t indicesCount = 0;
@@ -1047,6 +1154,21 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             if (w != 1.0f && w != -1.0f) {
                 Diag(s, ImportSeverity::Warning, kCodeTangentW, loc,
                      "tangent w not ±1 (handedness ignored in v1)");
+            }
+        }
+        if (skinCount == posCount && posCount > 0) {
+            float clamped[4] = {};
+            float sum = 0.0f;
+            for (int c = 0; c < 4; ++c) {
+                clamped[c] = std::max(0.0f, weights[vi][c]);
+                sum += clamped[c];
+            }
+            if (sum > 0.0f && std::isfinite(sum)) {
+                for (int c = 0; c < 4; ++c) {
+                    v.boneIndices[c] = joints[vi][c];
+                    v.boneWeights[c] = clamped[c] / sum;
+                }
+                v.flags |= kVertexFlagSkinValid;
             }
         }
         out.vertices.push_back(v);

@@ -600,6 +600,72 @@ TEST(FbxParserTest, AsciiModelTranslationBakesIntoVertices) {
     EXPECT_FLOAT_EQ(r.mesh.vertices[1].position[0], 6.0f);
 }
 
+TEST(FbxParserTest, BinarySkinClustersPopulateBoneWeights) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec clusterBone1{
+        "Deformer",
+        {Int64Prop(902), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.75})}, {}}}};
+    NodeSpec skin{"Deformer",
+                  {Int64Prop(900), StringProp("Skin")},
+                  {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {}};
+    NodeSpec boneModel1{
+        "Model",
+        {Int64Prop(911),
+         StringProp(std::string("BoneB") + '\0' + '\x01' + "LimbNode")},
+        {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345),          // Skin <-> Geometry
+         conn("OO", 901, 900),            // Cluster <-> Skin
+         conn("OO", 902, 900),
+         conn("OP", 910, 901, "TransformLink"),
+         conn("OP", 911, 902, "TransformLink")}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                {0, 1, -3}),
+                   skin, clusterBone0, clusterBone1, boneModel0, boneModel1}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    const auto& v0 = r.mesh.vertices[0];
+    EXPECT_TRUE(v0.flags & Engine::AssetImport::kVertexFlagSkinValid);
+    // Influences are stored dominant-first (weight descending).
+    EXPECT_EQ(v0.boneIndices[0], 1u);
+    EXPECT_EQ(v0.boneIndices[1], 0u);
+    EXPECT_FLOAT_EQ(v0.boneWeights[0], 0.75f);
+    EXPECT_FLOAT_EQ(v0.boneWeights[1], 0.25f);
+    const auto& v1 = r.mesh.vertices[1];
+    EXPECT_TRUE(v1.flags & Engine::AssetImport::kVertexFlagSkinValid);
+    EXPECT_EQ(v1.boneIndices[0], 0u);
+    EXPECT_FLOAT_EQ(v1.boneWeights[0], 1.0f);
+    const auto& v2 = r.mesh.vertices[2];
+    EXPECT_EQ(v2.flags & Engine::AssetImport::kVertexFlagSkinValid, 0u);
+}
+
 TEST(FbxParserTest, TruncatedBinaryFailsClosed) {
     auto bytes = BuildFbx(false, 7400,
                           {NodeSpec{"Objects", {},
