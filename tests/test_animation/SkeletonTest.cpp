@@ -450,6 +450,36 @@ TEST(SkinningRuntimeReachability, RotationOnlyBoneKeepsBindLocalTranslation)
     EXPECT_NEAR(spun(1, 3), 2.0f, 1e-3f);
 }
 
+// 9.94: binds already folded into evaluator space (ancestors above the
+// root joint removed) stay exact at bind with authored local clips.
+TEST(SkinningRuntimeReachability, ArmatureAdjustedBindsStayExactAtBind)
+{
+    auto skel = std::make_shared<Skeleton>();
+    skel->AddRootBone("hips", Translation(0, 5, 0));
+    skel->AddBone("spine", "hips", Translation(0, 6, 0));
+
+    auto tl = std::make_shared<AnimationLocalTimeline>("lift");
+    AnimationTrack& pos = tl->AddFloatTrack("hips.position");
+    pos.SetPropertyType(AnimationPropertyType::Vec3);
+    pos.AddKeyFrame(KeyFrameVec3{0.0f, Vec3(0, 5, 0)});
+    pos.AddKeyFrame(KeyFrameVec3{1.0f, Vec3(0, 6, 0)});
+    tl->SetDuration(1.0f);
+    tl->Play();
+
+    auto obj = std::make_shared<GameObject>("adjusted");
+    auto* skin = obj->AddComponent<SkinningComponent>();
+    skin->SetSkeleton(skel);
+    skin->SetAnimation(tl);
+
+    skin->ScrubTo(0.0f);
+    EXPECT_NEAR(skel->GetSkinningMatrices()[0](1, 3), 0.0f, 1e-4f);
+    EXPECT_NEAR(skel->GetSkinningMatrices()[1](1, 3), 0.0f, 1e-4f);
+
+    skin->ScrubTo(1.0f);
+    EXPECT_NEAR(skel->GetSkinningMatrices()[0](1, 3), 1.0f, 1e-4f);
+    EXPECT_NEAR(skel->GetSkinningMatrices()[1](1, 3), 1.0f, 1e-4f);
+}
+
 // 3) 组件缓存必须与骨架一致（EvaluatePose 的最后一步是同步缓存）。
 TEST(SkinningRuntimeReachability, ComponentCacheMatchesSkeletonAfterUpdate)
 {

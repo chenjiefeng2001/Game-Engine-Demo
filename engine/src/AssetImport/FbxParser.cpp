@@ -1908,6 +1908,78 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                                     sizeof(float) * 16);
                         result.mesh.bones.push_back(std::move(bone));
                     }
+                    // Evaluator-space adjustment: the pose evaluator's
+                    // root local is the root bone model's own Lcl
+                    // transform, excluding ancestors above it. Fold that
+                    // ancestor world (expressed in baked space) out of
+                    // every bone's bindWorld so bind pose stays exact
+                    // under a transformed armature parent. Identity
+                    // ancestors are a no-op.
+                    {
+                        const size_t bonesBase =
+                            result.mesh.bones.size() -
+                            boneClustersIt->second.size();
+                        std::unordered_map<int32_t, glm::mat4> adjustByRoot;
+                        for (size_t bi = 0;
+                             bi < boneClustersIt->second.size(); ++bi) {
+                            int32_t root = static_cast<int32_t>(bi);
+                            std::unordered_set<int32_t> seen;
+                            while (result.mesh.bones[bonesBase +
+                                                    static_cast<size_t>(root)]
+                                      .parent >= 0 &&
+                                   seen.insert(root).second) {
+                                root = result.mesh.bones[bonesBase +
+                                                         static_cast<size_t>(root)]
+                                           .parent;
+                            }
+                            auto adjIt = adjustByRoot.find(root);
+                            if (adjIt == adjustByRoot.end()) {
+                                glm::mat4 adjustment(1.0f);
+                                const int64_t rootModel =
+                                    boneClustersIt->second
+                                        [static_cast<size_t>(root)]
+                                            .boneModelId;
+                                const auto pit =
+                                    parentByChild.find(rootModel);
+                                if (pit != parentByChild.end() &&
+                                    pit->second != rootModel) {
+                                    std::array<float, 16> parentWorld{};
+                                    MatIdentity(parentWorld.data());
+                                    std::unordered_set<int64_t> visiting;
+                                    if (solveWorld(pit->second, visiting,
+                                                   &parentWorld)) {
+                                        const glm::mat4 aBaked =
+                                            geomInverse *
+                                            glm::make_mat4(parentWorld.data());
+                                        if (std::abs(glm::determinant(aBaked)) >
+                                            1e-12f)
+                                            adjustment = glm::inverse(aBaked);
+                                    }
+                                }
+                                adjIt = adjustByRoot.emplace(root, adjustment)
+                                            .first;
+                            }
+                            BoneIR& bone =
+                                result.mesh.bones[bonesBase + bi];
+                            const glm::mat4 adjusted =
+                                adjIt->second *
+                                glm::make_mat4(bone.bindWorld);
+                            const glm::mat4 invAdjusted =
+                                glm::inverse(adjusted);
+                            bool finite = true;
+                            const float* adjElems = glm::value_ptr(adjusted);
+                            for (int k = 0; k < 16; ++k)
+                                finite = finite && std::isfinite(adjElems[k]);
+                            if (finite) {
+                                std::memcpy(bone.bindWorld,
+                                            glm::value_ptr(adjusted),
+                                            sizeof(float) * 16);
+                                std::memcpy(bone.inverseBind,
+                                            glm::value_ptr(invAdjusted),
+                                            sizeof(float) * 16);
+                            }
+                        }
+                    }
                 }
             }
         }

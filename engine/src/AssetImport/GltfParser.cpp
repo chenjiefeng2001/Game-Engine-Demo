@@ -349,6 +349,9 @@ uint32_t ComponentsOf(const std::string& type) {
     if (type == "VEC2") return 2;
     if (type == "VEC3") return 3;
     if (type == "VEC4") return 4;
+    if (type == "MAT2") return 4;
+    if (type == "MAT3") return 9;
+    if (type == "MAT4") return 16; // inverseBindMatrices accessor type
     return 0;
 }
 
@@ -1381,6 +1384,52 @@ void BuildGltfSkeleton(ParserState& s) {
             return;
         }
         bones.push_back(std::move(bone));
+    }
+    // Evaluator-space adjustment: the pose evaluator's root local is the
+    // root joint's own local TRS, excluding ancestors above it (mesh /
+    // armature nodes). Fold that ancestor world out of bindWorld so
+    // bind pose stays exact under a transformed armature. Identity
+    // ancestors are a no-op.
+    {
+        std::unordered_map<int32_t, glm::mat4> adjustByRoot;
+        for (size_t bi = 0; bi < bones.size(); ++bi) {
+            int32_t root = static_cast<int32_t>(bi);
+            std::unordered_set<int32_t> seen;
+            while (bones[static_cast<size_t>(root)].parent >= 0 &&
+                   seen.insert(root).second)
+                root = bones[static_cast<size_t>(root)].parent;
+            auto adjIt = adjustByRoot.find(root);
+            if (adjIt == adjustByRoot.end()) {
+                glm::mat4 adjustment(1.0f);
+                const uint32_t rootNode =
+                    jointNodes[static_cast<size_t>(root)];
+                const auto pit = parentOf.find(rootNode);
+                if (pit != parentOf.end()) {
+                    const auto wit = s.nodeWorlds.find(pit->second);
+                    if (wit != s.nodeWorlds.end()) {
+                        const glm::mat4 aWorld =
+                            glm::make_mat4(wit->second.m);
+                        if (std::abs(glm::determinant(aWorld)) > 1e-12f)
+                            adjustment = glm::inverse(aWorld);
+                    }
+                }
+                adjIt = adjustByRoot.emplace(root, adjustment).first;
+            }
+            BoneIR& bone = bones[bi];
+            const glm::mat4 adjusted =
+                adjIt->second * glm::make_mat4(bone.bindWorld);
+            const glm::mat4 invAdjusted = glm::inverse(adjusted);
+            bool finite = true;
+            const float* adjElems = glm::value_ptr(adjusted);
+            for (int k = 0; k < 16; ++k)
+                finite = finite && std::isfinite(adjElems[k]);
+            if (finite) {
+                std::memcpy(bone.bindWorld, glm::value_ptr(adjusted),
+                            sizeof(float) * 16);
+                std::memcpy(bone.inverseBind, glm::value_ptr(invAdjusted),
+                            sizeof(float) * 16);
+            }
+        }
     }
     s.out->bones = std::move(bones);
 }
