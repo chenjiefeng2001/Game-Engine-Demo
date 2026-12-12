@@ -701,6 +701,73 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     EXPECT_FLOAT_EQ(cubic.tracks[0].keys.back().time, 1.0f);
 }
 
+TEST(GltfParserTest, InterleavedPositionsDeinterleave) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t offset = static_cast<uint32_t>(bin.size());
+    // stride 24: position xyz + padding xyz per vertex.
+    const float interleaved[18] = {
+        -0.5f, -0.5f, 0.0f, 9.0f, 9.0f, 9.0f,
+        0.5f, -0.5f, 0.0f, 9.0f, 9.0f, 9.0f,
+        0.0f, 0.5f, 0.0f, 9.0f, 9.0f, 9.0f};
+    for (float f : interleaved) AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0}, {"byteOffset", offset}, {"byteLength", 72}, {"byteStride", 24}}));
+    built.doc["accessors"][0]["bufferView"] = bvIndex;
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].position[0], -0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].position[0], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].position[1], 0.5f);
+}
+
+TEST(GltfParserTest, SparseOverlayReplacesOnePosition) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t indexOffset = static_cast<uint32_t>(bin.size());
+    AppendU16(bin, 1);
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t valueOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {9.0f, 9.0f, 9.0f}) AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t indexBv =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0}, {"byteOffset", indexOffset}, {"byteLength", 2}}));
+    const uint32_t valueBv =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0}, {"byteOffset", valueOffset}, {"byteLength", 12}}));
+    built.doc["accessors"][0]["sparse"] = Json::object({
+        {"count", 1},
+        {"indices",
+         Json::object({{"bufferView", indexBv}, {"componentType", 5123}})},
+        {"values", Json::object({{"bufferView", valueBv}})}});
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].position[0], -0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].position[0], 9.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].position[1], 9.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].position[1], 0.5f);
+}
+
 TEST(GltfParserTest, ColorZeroFloatVec3ParsesIntoIr) {
     BuiltDoc built = MakeDefaultTriangle(false);
     auto& bin = built.bin;
