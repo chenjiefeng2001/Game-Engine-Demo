@@ -392,6 +392,17 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         IReadOnlyList<(int Index, System.Numerics.Vector3 Position)> moves)
         => !_disposed && _session.SetMeshVertexPositions(entityId, moves);
 
+    public bool DeleteMeshFaces(ulong entityId, IReadOnlyList<int> faces)
+        => !_disposed && _session.DeleteMeshFaces(entityId, faces);
+
+    public bool DeleteMeshVertices(ulong entityId,
+        IReadOnlyList<int> vertices)
+        => !_disposed && _session.DeleteMeshVertices(entityId, vertices);
+
+    public bool ExtrudeMeshFaces(ulong entityId, IReadOnlyList<int> faces,
+        System.Numerics.Vector3 offset)
+        => !_disposed && _session.ExtrudeMeshFaces(entityId, faces, offset);
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

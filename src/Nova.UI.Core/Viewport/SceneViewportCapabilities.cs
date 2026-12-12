@@ -544,7 +544,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 60) && opCount >= 122
+        => abiVersion >= ((1 << 16) | 61) && opCount >= 125
+               ? EngineHostMeshEdit
+           : abiVersion >= ((1 << 16) | 60) && opCount >= 122
                ? EngineHostMeshEdit
            : abiVersion >= ((1 << 16) | 59) && opCount >= 121
                ? EngineHostClipSelection

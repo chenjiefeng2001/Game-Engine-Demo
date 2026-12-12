@@ -137,6 +137,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private readonly HashSet<(int, int)> _meshEditEdges = [];
     private readonly HashSet<int> _meshEditFaces = [];
     private readonly Dictionary<int, Vector3> _meshEditOffsets = [];
+    private SceneNode? _meshEditCacheNode;
+    private List<MeshVertexData>? _meshEditCachedVertices;
+    private List<int>? _meshEditCachedIndices;
     private string _meshEditStatus = string.Empty;
     private float _meshEditDeltaX;
     private float _meshEditDeltaY;
@@ -2464,6 +2467,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         _meshEditFaces.Clear();
         _meshEditOffsets.Clear();
         _meshEditNode = null;
+        _meshEditCacheNode = null;
+        _meshEditCachedVertices = null;
+        _meshEditCachedIndices = null;
         Raise(nameof(MeshEditSelectedCount));
         Raise(nameof(HasMeshEditSelection));
         SetMeshEditStatus(string.Empty);
@@ -2480,10 +2486,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         if (!_meshEditEnabled)
             return false;
-        _ = MeshBoundsProvider; // ensures the concrete provider exists
-        if (_meshBoundsProvider is null ||
-            !_meshBoundsProvider.TryLoadMeshTriangles(node, out var vertices,
-                out var indices))
+        if (!ReferenceEquals(_meshEditNode, node))
+            ClearMeshEditSelection();
+        _meshEditNode = node;
+        if (!TryLoadMeshEditGeometry(out var vertices, out var indices))
         {
             SetMeshEditStatus(
                 NovaStrings.Get("viewport.meshedit.unavailable"));
@@ -2658,6 +2664,40 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         return moves.Count > 0;
     }
 
+    /// <summary>
+    /// Geometry cache for the edit session: loaded once per node from
+    /// the provider, then mirrored through topology edits so picks and
+    /// moves keep addressing the runtime mesh the host mutated.
+    /// </summary>
+    private bool TryLoadMeshEditGeometry(
+        out IReadOnlyList<MeshVertexData> vertices,
+        out IReadOnlyList<int> indices)
+    {
+        vertices = Array.Empty<MeshVertexData>();
+        indices = Array.Empty<int>();
+        if (_meshEditNode is null)
+            return false;
+        if (ReferenceEquals(_meshEditCacheNode, _meshEditNode) &&
+            _meshEditCachedVertices is not null &&
+            _meshEditCachedIndices is not null)
+        {
+            vertices = _meshEditCachedVertices;
+            indices = _meshEditCachedIndices;
+            return true;
+        }
+        _ = MeshBoundsProvider;
+        if (_meshBoundsProvider is null ||
+            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
+                out var loadedVertices, out var loadedIndices))
+            return false;
+        _meshEditCachedVertices = new List<MeshVertexData>(loadedVertices);
+        _meshEditCachedIndices = new List<int>(loadedIndices);
+        _meshEditCacheNode = _meshEditNode;
+        vertices = _meshEditCachedVertices;
+        indices = _meshEditCachedIndices;
+        return true;
+    }
+
     private bool TryResolveMeshEditGeometry(
         out IReadOnlyList<MeshVertexData> vertices,
         out IReadOnlyList<int> indices, out ulong sceneId)
@@ -2665,15 +2705,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         vertices = Array.Empty<MeshVertexData>();
         indices = Array.Empty<int>();
         sceneId = 0;
-        if (_meshEditNode is null)
-            return false;
-        _ = MeshBoundsProvider;
-        if (_meshBoundsProvider is null ||
-            !_meshBoundsProvider.TryLoadMeshTriangles(_meshEditNode,
-                out vertices, out indices))
+        if (!TryLoadMeshEditGeometry(out vertices, out indices))
             return false;
         return _workspace.SceneProjection is { } projection &&
-               projection.TryGetNativeId(_meshEditNode.Id, out sceneId) &&
+               projection.TryGetNativeId(_meshEditNode!.Id, out sceneId) &&
                sceneId != 0;
     }
 
@@ -2769,6 +2804,199 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (TryBuildMeshEditMoves(Vector3.Zero, vertices, indices,
                 out var moves, out _))
             source.SetMeshVertexPositions(sceneId, moves);
+    }
+
+    /// <summary>
+    /// Deletes the current selection's topology through ops 122/123:
+    /// faces (Face mode, or faces touching selected edges in Edge mode)
+    /// or vertices (Vertex mode). The managed geometry cache mirrors
+    /// the native mutation; offsets remap/drop accordingly.
+    /// </summary>
+    public bool DeleteMeshSelection()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            !HasMeshEditSelection)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return false;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var cachedVerts = _meshEditCachedVertices!;
+        var cachedIndices = _meshEditCachedIndices!;
+        var faceCount = indices.Count / 3;
+        List<int> deleteFaces = [];
+        List<int> deleteVertices = [];
+        switch (_meshEditMode)
+        {
+            case MeshElementMode.Vertex:
+                deleteVertices = _meshEditVertices
+                    .Where(i => i >= 0 && i < vertices.Count)
+                    .OrderBy(i => i).ToList();
+                break;
+            case MeshElementMode.Edge:
+                for (var f = 0; f < faceCount; f++)
+                {
+                    var corners = new[]
+                    {
+                        indices[f * 3], indices[f * 3 + 1], indices[f * 3 + 2],
+                    };
+                    var hit = false;
+                    for (var e = 0; e < 3 && !hit; e++)
+                    {
+                        var a = Math.Min(corners[e], corners[(e + 1) % 3]);
+                        var b = Math.Max(corners[e], corners[(e + 1) % 3]);
+                        hit = _meshEditEdges.Contains((a, b));
+                    }
+                    if (hit)
+                        deleteFaces.Add(f);
+                }
+                break;
+            default:
+                deleteFaces = _meshEditFaces
+                    .Where(f => f >= 0 && f < faceCount)
+                    .OrderBy(f => f).ToList();
+                break;
+        }
+        var ok = false;
+        var deletedCount = 0;
+        if (_meshEditMode == MeshElementMode.Vertex)
+        {
+            if (deleteVertices.Count == 0)
+                return false;
+            ok = source.DeleteMeshVertices(sceneId, deleteVertices);
+            if (ok)
+            {
+                deletedCount = deleteVertices.Count;
+                var deleteSet = new HashSet<int>(deleteVertices);
+                var newIndices = MeshTopology.DeleteVertices(
+                    cachedIndices, cachedVerts.Count, deleteSet,
+                    out var remap);
+                var newVerts = new List<MeshVertexData>();
+                var newOffsets = new Dictionary<int, Vector3>();
+                for (var i = 0; i < cachedVerts.Count; i++)
+                {
+                    if (remap[i] < 0)
+                        continue;
+                    newVerts.Add(cachedVerts[i]);
+                    if (_meshEditOffsets.TryGetValue(i, out var off))
+                        newOffsets[remap[i]] = off;
+                }
+                cachedIndices.Clear();
+                cachedIndices.AddRange(newIndices);
+                _meshEditCachedVertices = newVerts;
+                _meshEditOffsets.Clear();
+                foreach (var (k, v) in newOffsets)
+                    _meshEditOffsets[k] = v;
+            }
+        }
+        else
+        {
+            if (deleteFaces.Count == 0)
+                return false;
+            ok = source.DeleteMeshFaces(sceneId, deleteFaces);
+            if (ok)
+            {
+                deletedCount = deleteFaces.Count;
+                var newIndices = MeshTopology.DeleteFaces(cachedIndices,
+                    new HashSet<int>(deleteFaces));
+                cachedIndices.Clear();
+                cachedIndices.AddRange(newIndices);
+            }
+        }
+        if (!ok)
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.topology-failed"));
+            return false;
+        }
+        _meshEditVertices.Clear();
+        _meshEditEdges.Clear();
+        _meshEditFaces.Clear();
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        SetMeshEditStatus(_meshEditMode == MeshElementMode.Vertex
+            ? NovaStrings.Format("viewport.meshedit.deleted-vertices",
+                deletedCount)
+            : NovaStrings.Format("viewport.meshedit.deleted-faces",
+                deletedCount));
+        return true;
+    }
+
+    /// <summary>
+    /// Extrudes selected faces by the delta fields (Face mode only)
+    /// through op 124; the geometry cache mirrors caps and sides.
+    /// </summary>
+    public bool ExtrudeMeshSelection()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            _meshEditMode != MeshElementMode.Face ||
+            _meshEditFaces.Count == 0)
+        {
+            if (_meshEditEnabled && _meshEditMode != MeshElementMode.Face)
+                SetMeshEditStatus(NovaStrings.Get(
+                    "viewport.meshedit.extrude-face-only"));
+            return false;
+        }
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return false;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var offset = new Vector3(_meshEditDeltaX, _meshEditDeltaY,
+            _meshEditDeltaZ);
+        if (offset == Vector3.Zero)
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.topology-failed"));
+            return false;
+        }
+        var faces = _meshEditFaces
+            .Where(f => f >= 0 && f * 3 + 2 < indices.Count)
+            .OrderBy(f => f).ToList();
+        if (faces.Count == 0 ||
+            !source.ExtrudeMeshFaces(sceneId, faces, offset))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.topology-failed"));
+            return false;
+        }
+        var cachedVerts = _meshEditCachedVertices!;
+        var cachedIndices = _meshEditCachedIndices!;
+        var sourceVerts = cachedVerts.ToArray();
+        var snapshotIndices = cachedIndices.ToArray();
+        _ = MeshTopology.ExtrudeFaces(
+            sourceVerts.Select(v => v.Position).ToArray(), cachedIndices,
+            faces, offset);
+        var appendedRecords = new List<MeshVertexData>();
+        foreach (var face in faces)
+        {
+            for (var c = 0; c < 3; c++)
+            {
+                var srcIndex = snapshotIndices[face * 3 + c];
+                appendedRecords.Add(sourceVerts[srcIndex] with
+                {
+                    Position = sourceVerts[srcIndex].Position + offset,
+                });
+            }
+        }
+        cachedVerts.AddRange(appendedRecords);
+        _meshEditFaces.Clear();
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        SetMeshEditStatus(NovaStrings.Format(
+            "viewport.meshedit.extruded", faces.Count));
+        return true;
     }
 
     /// <summary>

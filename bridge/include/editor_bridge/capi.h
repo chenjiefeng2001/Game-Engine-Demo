@@ -691,7 +691,10 @@ typedef int32_t EngineHostStage;
 /// v1.59 -> v1.60: additive Dispatch op 121 SET_MESH_VERTEX_POSITIONS
 /// (JSON batch of absolute local vertex positions; session-scoped mesh
 /// editing). Ops 0..119 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 60)
+/// v1.60 -> v1.61: additive Dispatch ops 122 DELETE_MESH_FACES,
+/// 123 DELETE_MESH_VERTICES and 124 EXTRUDE_MESH_FACES (JSON payloads).
+/// Ops 0..121 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 61)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1089,7 +1092,14 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// all-or-nothing to the entity's runtime mesh (session-scoped;
     /// never written to the asset file).
     ENGINE_HOST_OP_SET_MESH_VERTEX_POSITIONS = 121,
-    ENGINE_HOST_OP_COUNT = 122
+    /// v1.61 additive Dispatch: JSON {"entity":id,"faces":[...]}.
+    ENGINE_HOST_OP_DELETE_MESH_FACES = 122,
+    /// v1.61 additive Dispatch: JSON {"entity":id,"vertices":[...]}.
+    ENGINE_HOST_OP_DELETE_MESH_VERTICES = 123,
+    /// v1.61 additive Dispatch: JSON {"entity":id,"faces":[...],
+    /// "offset":[x,y,z]}.
+    ENGINE_HOST_OP_EXTRUDE_MESH_FACES = 124,
+    ENGINE_HOST_OP_COUNT = 125
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

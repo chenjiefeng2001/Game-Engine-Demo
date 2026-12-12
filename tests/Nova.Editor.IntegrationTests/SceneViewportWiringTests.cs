@@ -2357,6 +2357,38 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_topology_delete_and_extrude_mirror_native()
+    {
+        var positions = new[]
+        {
+            new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f),
+            new Vector3(1f, 1f, 0f), new Vector3(0f, 1f, 0f),
+        };
+        var indices = new List<int> { 0, 1, 2, 0, 2, 3 };
+
+        CollectionAssert.AreEqual(new[] { 0, 1, 2 },
+            MeshTopology.DeleteFaces(indices, new HashSet<int> { 1 }));
+
+        var afterDelete = MeshTopology.DeleteVertices(indices, 4,
+            new HashSet<int> { 1 }, out var remap);
+        CollectionAssert.AreEqual(new[] { 0, 1, 2 }, afterDelete);
+        CollectionAssert.AreEqual(new[] { 0, -1, 1, 2 }, remap);
+        Assert.AreEqual(3, MeshTopology.CompactPositions(positions,
+            new HashSet<int> { 1 }, remap).Count);
+
+        var extruded = new List<int>(indices);
+        var appended = MeshTopology.ExtrudeFaces(positions, extruded,
+            new[] { 0 }, new Vector3(0f, 0f, 2f));
+        Assert.AreEqual(3, appended.Count);
+        Assert.AreEqual(new Vector3(0f, 0f, 2f), appended[0]);
+        Assert.AreEqual(6 + 3 + 18, extruded.Count);
+        CollectionAssert.AreEqual(new[] { 4, 5, 6 },
+            extruded.Skip(6).Take(3).ToArray());
+        CollectionAssert.AreEqual(new[] { 0, 1, 5, 0, 5, 4 },
+            extruded.Skip(9).Take(6).ToArray());
+    }
+
+    [TestMethod]
     public void Mesh_edit_pick_reports_unavailable_without_mesh_data()
     {
         using var fixture = new Fixture();

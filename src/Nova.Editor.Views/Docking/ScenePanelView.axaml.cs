@@ -4137,6 +4137,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnApplyMeshEditMoveClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ApplyMeshEditMove();
 
+    private void OnDeleteMeshSelectionClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.DeleteMeshSelection();
+
+    private void OnExtrudeMeshSelectionClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.ExtrudeMeshSelection();
+
     private async void OnScreenshotClick(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)

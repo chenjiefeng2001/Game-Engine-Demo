@@ -175,7 +175,8 @@ public sealed class NativeViewportSession : IDisposable
     public bool SupportsAnimationClipSelection => AbiVersion >= ((1 << 16) | 59) &&
                                                   HasOp(119) && HasOp(120);
     public bool SupportsMeshEdit => AbiVersion >= ((1 << 16) | 60) &&
-                                    HasOp(121);
+                                    HasOp(121) && HasOp(122) && HasOp(123) &&
+                                    HasOp(124);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -2039,6 +2040,86 @@ public sealed class NativeViewportSession : IDisposable
             _host, EditorBridgeApi.OpSetMeshVertexPositions, 0, 0,
             payload.ToString(), null, null, null, ref result);
         return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    private bool DispatchMeshEditJson(int op, string payload)
+    {
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, op, 0, 0, payload, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    private static string MeshEditListPayload(ulong entityId, string field,
+        IReadOnlyList<int> values)
+    {
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"entity\":");
+        payload.Append(entityId.ToString(invariant));
+        payload.Append(",\"");
+        payload.Append(field);
+        payload.Append("\":[");
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            payload.Append(values[i].ToString(invariant));
+        }
+        payload.Append("]}");
+        return payload.ToString();
+    }
+
+    /// <summary>v1.61 op-122: delete faces by triangle index.</summary>
+    public bool DeleteMeshFaces(ulong entityId, IReadOnlyList<int> faces)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshEdit || entityId == 0 ||
+            faces.Count == 0 || faces.Count > 65536)
+            return false;
+        return DispatchMeshEditJson(EditorBridgeApi.OpDeleteMeshFaces,
+            MeshEditListPayload(entityId, "faces", faces));
+    }
+
+    /// <summary>v1.61 op-123: delete vertices (faces remapped).</summary>
+    public bool DeleteMeshVertices(ulong entityId,
+        IReadOnlyList<int> vertices)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshEdit || entityId == 0 ||
+            vertices.Count == 0 || vertices.Count > 65536)
+            return false;
+        return DispatchMeshEditJson(EditorBridgeApi.OpDeleteMeshVertices,
+            MeshEditListPayload(entityId, "vertices", vertices));
+    }
+
+    /// <summary>v1.61 op-124: extrude faces by a local offset vector.</summary>
+    public bool ExtrudeMeshFaces(ulong entityId, IReadOnlyList<int> faces,
+        System.Numerics.Vector3 offset)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshEdit || entityId == 0 ||
+            faces.Count == 0 || faces.Count > 65536 ||
+            !float.IsFinite(offset.X) || !float.IsFinite(offset.Y) ||
+            !float.IsFinite(offset.Z))
+            return false;
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"entity\":");
+        payload.Append(entityId.ToString(invariant));
+        payload.Append(",\"faces\":[");
+        for (var i = 0; i < faces.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            payload.Append(faces[i].ToString(invariant));
+        }
+        payload.Append("],\"offset\":[");
+        payload.Append(offset.X.ToString("R", invariant));
+        payload.Append(',');
+        payload.Append(offset.Y.ToString("R", invariant));
+        payload.Append(',');
+        payload.Append(offset.Z.ToString("R", invariant));
+        payload.Append("]}");
+        return DispatchMeshEditJson(EditorBridgeApi.OpExtrudeMeshFaces,
+            payload.ToString());
     }
 
     /// <summary>v1.59 op-120: activate one clip on an entity's skinning mesh.</summary>

@@ -416,6 +416,15 @@ public interface IViewportFrameSource
         IReadOnlyList<(int Index, System.Numerics.Vector3 Position)> moves)
         => false;
 
+    /// <summary>v1.61 (ops 122-124): mesh topology edits (session-scoped).</summary>
+    bool DeleteMeshFaces(ulong entityId, IReadOnlyList<int> faces) => false;
+
+    bool DeleteMeshVertices(ulong entityId, IReadOnlyList<int> vertices)
+        => false;
+
+    bool ExtrudeMeshFaces(ulong entityId, IReadOnlyList<int> faces,
+        System.Numerics.Vector3 offset) => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;
