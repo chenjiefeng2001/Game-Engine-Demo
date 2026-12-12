@@ -142,7 +142,7 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         }
         static const std::set<std::string> vkeys = {
             "position", "normal", "uv0", "tangent", "flags",
-            "boneIndices", "boneWeights", "color"};
+            "boneIndices", "boneWeights", "color", "uv1"};
         for (const auto& item : v.items()) {
             if (vkeys.find(item.key()) == vkeys.end()) {
                 return Fail(kCodeMeshAssetInvalid,
@@ -172,7 +172,7 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
         constexpr uint32_t kKnownFlags =
             kVertexFlagNormalValid | kVertexFlagTangentValid |
             kVertexFlagUvValid | kVertexFlagSkinValid |
-            kVertexFlagColorValid;
+            kVertexFlagColorValid | kVertexFlagUv2Valid;
         if (flags > kKnownFlags) {
             return Fail(kCodeMeshAssetInvalid, where + ".flags has unknown bits");
         }
@@ -221,6 +221,18 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
             }
             vertex.flags = static_cast<uint8_t>(vertex.flags |
                                                  kVertexFlagColorValid);
+        }
+        const bool hasUv1 = v.contains("uv1");
+        if ((vertex.flags & kVertexFlagUv2Valid) != 0 && !hasUv1) {
+            return Fail(kCodeMeshAssetInvalid,
+                        where + ".flags claims uv1 without uv1 array");
+        }
+        if (hasUv1) {
+            if (!ReadFloatArray(v["uv1"], vertex.uv1, 2)) {
+                return Fail(kCodeMeshAssetInvalid, where + ".uv1 invalid");
+            }
+            vertex.flags = static_cast<uint8_t>(vertex.flags |
+                                                 kVertexFlagUv2Valid);
         }
         out.vertices.push_back(vertex);
     }

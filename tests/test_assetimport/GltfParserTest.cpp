@@ -801,6 +801,38 @@ TEST(GltfParserTest, ColorZeroFloatVec3ParsesIntoIr) {
     EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[3], 1.0f);
 }
 
+TEST(GltfParserTest, TexCoordOneParsesIntoUv1) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t uv1Offset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", uv1Offset}, {"byteLength", 24}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC2"}}));
+    built.doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] =
+        accIndex;
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(result.mesh.vertices[0].flags & kVertexFlagUv2Valid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv1[0], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv1[1], 1.0f); // v flipped 1-0
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].uv1[1], 0.0f);  // v flipped 1-1
+}
+
 TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
     BuiltDoc built = MakeDefaultTriangle(false);
     auto& bin = built.bin;

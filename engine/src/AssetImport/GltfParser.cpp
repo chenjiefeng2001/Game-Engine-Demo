@@ -973,11 +973,12 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     return false;
                 }
                 GetU32(jref, "texCoord", &coord);
-                if (coord != 0) {
+                if (coord > 1) {
                     Diag(s, ImportSeverity::Error, kCodeTexCoordSetUnsupported, loc,
-                         "multi-UV sets unsupported in v1");
+                         "UV sets beyond _1 unsupported in v1");
                     return false;
                 }
+                ref.texCoord = coord;
                 if (texIdx >= imageOfTexture.size()) {
                     Diag(s, ImportSeverity::Error, kCodeTexImageMissing, loc,
                          "texture index out of range");
@@ -1271,9 +1272,10 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         if (a.key().rfind("COLOR_", 0) == 0 && a.key() != "COLOR_0") {
             Diag(s, ImportSeverity::Warning, kCodeVertexColorDropped, loc,
                  "additional vertex color sets dropped in v1");
-        } else if (a.key().rfind("TEXCOORD_", 0) == 0 && a.key() != "TEXCOORD_0") {
+        } else if (a.key().rfind("TEXCOORD_", 0) == 0 &&
+                   a.key() != "TEXCOORD_0" && a.key() != "TEXCOORD_1") {
             Diag(s, ImportSeverity::Error, kCodeTexCoordSetUnsupported, loc,
-                 "multi-UV sets unsupported in v1: " + a.key());
+                 "UV sets beyond _1 unsupported in v1: " + a.key());
             return false;
         }
     }
@@ -1287,6 +1289,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     GetU32(attrs, "NORMAL", &nrmIdx);
     GetU32(attrs, "TANGENT", &tanIdx);
     GetU32(attrs, "TEXCOORD_0", &uvIdx);
+    uint32_t uv1Idx = 0xFFFFFFFFu;
+    GetU32(attrs, "TEXCOORD_1", &uv1Idx);
     uint32_t jointsIdx = 0xFFFFFFFFu, weightsIdx = 0xFFFFFFFFu;
     GetU32(attrs, "JOINTS_0", &jointsIdx);
     GetU32(attrs, "WEIGHTS_0", &weightsIdx);
@@ -1295,14 +1299,16 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
              "second skin attribute set dropped in v1");
     }
 
-    std::vector<float> positions, normals, uvs, tangents;
-    uint32_t posCount = 0, nrmCount = 0, uvCount = 0, tanCount = 0;
+    std::vector<float> positions, normals, uvs, tangents, uv1s;
+    uint32_t posCount = 0, nrmCount = 0, uvCount = 0, tanCount = 0, uv1Count = 0;
     if (!ResolveFloatAttribute<3>(s, posIdx, &positions, &posCount,
                                   LocJoin(loc, "POSITION"))) return false;
     if (!ResolveFloatAttribute<3>(s, nrmIdx, &normals, &nrmCount,
                                   LocJoin(loc, "NORMAL"))) return false;
     if (!ResolveFloatAttribute<2>(s, uvIdx, &uvs, &uvCount,
                                   LocJoin(loc, "TEXCOORD_0"))) return false;
+    if (!ResolveFloatAttribute<2>(s, uv1Idx, &uv1s, &uv1Count,
+                                  LocJoin(loc, "TEXCOORD_1"))) return false;
     if (!ResolveFloatAttribute<4>(s, tanIdx, &tangents, &tanCount,
                                   LocJoin(loc, "TANGENT"))) return false;
     uint32_t colorIdx = 0xFFFFFFFFu;
@@ -1330,6 +1336,11 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     if (tanCount != 0 && tanCount != posCount) {
         Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
              "TANGENT count differs from POSITION");
+        return false;
+    }
+    if (uv1Count != 0 && uv1Count != posCount) {
+        Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
+             "TEXCOORD_1 count differs from POSITION");
         return false;
     }
     std::vector<std::array<uint32_t, 4>> joints;
@@ -1524,6 +1535,11 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             v.uv0[0] = uvs[vi * 2];
             v.uv0[1] = 1.0f - uvs[vi * 2 + 1]; // single conversion point (C-3)
             v.flags |= kVertexFlagUvValid;
+        }
+        if (uv1Count == posCount && posCount > 0) {
+            v.uv1[0] = uv1s[vi * 2];
+            v.uv1[1] = 1.0f - uv1s[vi * 2 + 1];
+            v.flags |= kVertexFlagUv2Valid;
         }
         if (colorCount == posCount && posCount > 0) {
             for (int c = 0; c < 4; ++c) v.color[c] = colors[vi][c];

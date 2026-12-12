@@ -201,6 +201,7 @@ TEST(SkinningS1Test, UvTransformRoundTripsThroughMaterialAsset) {
     mat.baseColor.imageIndex = 0;
     mat.baseColor.resolvedAssetPath = "textures/wood.png";
     mat.baseColor.hasUvTransform = true;
+    mat.baseColor.texCoord = 1;
     mat.baseColor.uvOffset[0] = 0.25f;
     mat.baseColor.uvOffset[1] = 0.5f;
     mat.baseColor.uvScale[0] = 2.0f;
@@ -220,6 +221,7 @@ TEST(SkinningS1Test, UvTransformRoundTripsThroughMaterialAsset) {
     EXPECT_NEAR(read.material.baseColor.uvRotation, 1.5708f, 1e-6f);
     EXPECT_FLOAT_EQ(read.material.baseColor.uvCenter[1], 0.5f);
     EXPECT_FALSE(read.material.normal.hasUvTransform);
+    EXPECT_EQ(read.material.baseColor.texCoord, 1u);
 }
 
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {

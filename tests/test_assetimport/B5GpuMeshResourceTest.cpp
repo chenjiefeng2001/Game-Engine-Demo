@@ -77,9 +77,9 @@ TEST(MeshGpuAdapterTest, MapsVertexFieldsAndFlags) {
         EXPECT_FLOAT_EQ(dst.texCoord.x, src.uv0[0]);
         EXPECT_FLOAT_EQ(dst.tangent.z, src.tangent[2]);
         EXPECT_EQ(r.input.vertexFlags[i], src.flags);
-        // Vertex3D is 60B (incl. loc14 color); flags are kept OUT of the
-        // GPU vertex layout.
-        EXPECT_EQ(sizeof(Vertex3D), 60u);
+        // Vertex3D is 68B (incl. loc14 color + loc15 uv1); flags are
+        // kept OUT of the GPU vertex layout.
+        EXPECT_EQ(sizeof(Vertex3D), 68u);
     }
     EXPECT_TRUE(r.input.indices == asset.indices);
     ASSERT_EQ(r.input.spans.size(), asset.primitives.size());
