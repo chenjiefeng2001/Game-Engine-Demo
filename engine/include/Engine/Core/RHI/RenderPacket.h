@@ -11,10 +11,12 @@
  * v2 RenderCommand 扩展：添加工厂函数从旧版 RenderCommand + Handle 创建。
  */
 
+#include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Core/RHI/Handle.h"
 #include "Engine/Core/RHI/RenderCommand.h"
 #include <cstdint>
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 namespace Engine {
@@ -76,6 +78,9 @@ struct RenderPacket {
     SortKey sortKey;
     uint32_t layerMask;    // 可见性遮罩
 
+    // Skinning snapshot index into SceneExtraction::skinning (-1 = static).
+    int32_t skinningIndex = -1;
+
     /// 从旧版 RenderCommand 转换（填充适量默认值）
     static RenderPacket FromRenderCommand(const RenderCommand& cmd,
                                           MeshHandle mesh,
@@ -104,6 +109,7 @@ struct RenderPacket {
         // 排序键（默认深度 0，后续可按需调整）
         pkt.sortKey       = SortKey::Make(false, 0, 0.0f);
         pkt.layerMask     = cmd.layerMask;
+        pkt.skinningIndex = -1;
         return pkt;
     }
 };
@@ -112,14 +118,28 @@ struct RenderPacket {
 // SceneExtraction — 场景提取结果（每帧构建）
 // ════════════════════════════════════════════════════════════
 
+/// One skinning snapshot per skinned packet: the skinned mesh (kept
+/// alive for the extraction's lifetime) and its bone matrices at
+/// extraction time. Indexed by RenderPacket::skinningIndex.
+struct SkinningSnapshot {
+    std::shared_ptr<SkinnedMesh> skinnedMesh;
+    std::vector<Mat4> boneMatrices;
+};
+
 struct SceneExtraction {
     /// 所有提取的渲染包
     std::vector<RenderPacket> packets;
 
+    /// Skinning snapshots referenced by packet skinningIndex.
+    std::vector<SkinningSnapshot> skinning;
+
     /// 使用的线性分配器（临时内存，每帧重置）
     /// 使用 vector 的 push_back，后续可替换为 LinearAllocator
 
-    void Clear() { packets.clear(); }
+    void Clear() {
+        packets.clear();
+        skinning.clear();
+    }
 
     // 排序：按 SortKey 升序
     void Sort() {
