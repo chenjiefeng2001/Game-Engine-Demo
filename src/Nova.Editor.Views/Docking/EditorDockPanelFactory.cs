@@ -22,7 +22,8 @@ public sealed class EditorDockPanelFactory : IDockPanelViewFactory
            || instance == DockPanelIds.Console
            || instance == DockPanelIds.Assets
            || instance == DockPanelIds.Measurements
-           || instance == DockPanelIds.ScriptLog;
+           || instance == DockPanelIds.ScriptLog
+           || instance == DockPanelIds.AnimationTimeline;
 
     public IDockPanelView Create(PanelInstanceId instance)
     {
@@ -40,6 +41,8 @@ public sealed class EditorDockPanelFactory : IDockPanelViewFactory
             return new MeasurementsPanelView(_viewModel);
         if (instance == DockPanelIds.ScriptLog)
             return new ScriptLogPanelView(_viewModel);
+        if (instance == DockPanelIds.AnimationTimeline)
+            return new AnimationTimelinePanelView(_viewModel);
 
         throw new InvalidOperationException(
             $"No editor panel is registered for '{instance}'.");

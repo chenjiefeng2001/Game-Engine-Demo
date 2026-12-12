@@ -5508,6 +5508,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public bool HasAnimationClips => _animationClips.Count > 0;
 
+    public bool HasNoAnimationClips => _animationClips.Count == 0;
+
     /// <summary>
     /// Active clip index (-1 = none). Edits push op 120 for the primary
     /// selection and re-read the host's active index.
@@ -5556,6 +5558,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     {
         Set(ref _animationClips, clips, nameof(AnimationClips));
         Raise(nameof(HasAnimationClips));
+        Raise(nameof(HasNoAnimationClips));
         Set(ref _animationClipActiveIndex, activeIndex,
             nameof(AnimationClipActiveIndex));
     }
