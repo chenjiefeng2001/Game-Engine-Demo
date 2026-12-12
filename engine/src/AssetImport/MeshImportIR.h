@@ -132,6 +132,9 @@ struct MorphTrackIR
 struct MorphTargetIR
 {
     std::vector<std::array<float, 3>> positionDeltas;
+    // Normal deltas, kept vertex-aligned with positionDeltas (zeros
+    // where the source target carries no NORMAL attribute).
+    std::vector<std::array<float, 3>> normalDeltas;
 };
 
 struct MeshImportIR

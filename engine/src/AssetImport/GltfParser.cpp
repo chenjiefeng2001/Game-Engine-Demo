@@ -1079,6 +1079,7 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     // only — stored deltas are transformed by the vertex loop there.
     constexpr size_t kMaxDynamicMorphTargets = 8;
     std::vector<std::vector<float>> storedMorphDeltas;
+    std::vector<std::vector<float>> storedMorphNormalDeltas;
     if (prim.contains("targets") && prim["targets"].is_array() &&
         !prim["targets"].empty()) {
         std::vector<double> morphWeights;
@@ -1088,6 +1089,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         }
         const Json& targets = prim["targets"];
         storedMorphDeltas.resize(
+            std::min(targets.size(), kMaxDynamicMorphTargets));
+        storedMorphNormalDeltas.resize(
             std::min(targets.size(), kMaxDynamicMorphTargets));
         for (size_t ti = 0; ti < targets.size(); ++ti) {
             const double weight =
@@ -1135,12 +1138,17 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                     }
                 }
             }
-            if (weight != 0.0 && nrmCount == posCount) {
+            if (nrmCount == posCount) {
                 std::vector<float> normalDeltas;
                 if (readDeltas("NORMAL", &normalDeltas)) {
-                    const float w = static_cast<float>(weight);
-                    for (size_t vi = 0; vi < normals.size(); ++vi)
-                        normals[vi] += w * normalDeltas[vi];
+                    if (ti < kMaxDynamicMorphTargets) {
+                        storedMorphNormalDeltas[ti] =
+                            std::move(normalDeltas);
+                    } else if (weight != 0.0) {
+                        const float w = static_cast<float>(weight);
+                        for (size_t vi = 0; vi < normals.size(); ++vi)
+                            normals[vi] += w * normalDeltas[vi];
+                    }
                 }
             }
             if (target.contains("TANGENT"))
@@ -1267,21 +1275,30 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             while (out.morphTargets.size() < storedMorphDeltas.size()) {
                 MorphTargetIR nt;
                 nt.positionDeltas.assign(vertexBase, {0.0f, 0.0f, 0.0f});
+                nt.normalDeltas.assign(vertexBase, {0.0f, 0.0f, 0.0f});
                 out.morphTargets.push_back(std::move(nt));
             }
             for (size_t t = 0; t < out.morphTargets.size(); ++t) {
-                std::array<float, 3> delta = {0.0f, 0.0f, 0.0f};
-                if (t < storedMorphDeltas.size() &&
-                    storedMorphDeltas[t].size() >= (vi + 1) * 3) {
-                    const float localDelta[3] = {
-                        storedMorphDeltas[t][vi * 3],
-                        storedMorphDeltas[t][vi * 3 + 1],
-                        storedMorphDeltas[t][vi * 3 + 2]};
-                    float worldDelta[3];
-                    TransformDirection(world, localDelta, worldDelta);
-                    delta = {worldDelta[0], worldDelta[1], worldDelta[2]};
-                }
-                out.morphTargets[t].positionDeltas.push_back(delta);
+                const auto transformDelta =
+                    [&](const std::vector<std::vector<float>>& stored) {
+                        std::array<float, 3> delta = {0.0f, 0.0f, 0.0f};
+                        if (t < stored.size() &&
+                            stored[t].size() >= (vi + 1) * 3) {
+                            const float localDelta[3] = {
+                                stored[t][vi * 3],
+                                stored[t][vi * 3 + 1],
+                                stored[t][vi * 3 + 2]};
+                            float worldDelta[3];
+                            TransformDirection(world, localDelta, worldDelta);
+                            delta = {worldDelta[0], worldDelta[1],
+                                     worldDelta[2]};
+                        }
+                        return delta;
+                    };
+                out.morphTargets[t].positionDeltas.push_back(
+                    transformDelta(storedMorphDeltas));
+                out.morphTargets[t].normalDeltas.push_back(
+                    transformDelta(storedMorphNormalDeltas));
             }
         }
     }

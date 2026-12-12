@@ -202,6 +202,9 @@ TEST(SkinningS1Test, MorphTargetsAndTracksRoundTripThroughV2) {
     target.positionDeltas = {{0.0f, 1.0f, 0.0f},
                              {0.0f, 2.0f, 0.0f},
                              {3.0f, 0.0f, 0.0f}};
+    target.normalDeltas = {{0.0f, 0.0f, 1.0f},
+                           {0.0f, 1.0f, 0.0f},
+                           {1.0f, 0.0f, 0.0f}};
     ir.morphTargets = {target};
     ir.morphDefaultWeights = {0.25f};
 
@@ -223,6 +226,8 @@ TEST(SkinningS1Test, MorphTargetsAndTracksRoundTripThroughV2) {
     ASSERT_EQ(read.mesh.morphTargets.size(), 1u);
     ASSERT_EQ(read.mesh.morphTargets[0].deltas.size(), 3u);
     EXPECT_FLOAT_EQ(read.mesh.morphTargets[0].deltas[1][1], 2.0f);
+    ASSERT_EQ(read.mesh.morphTargets[0].normalDeltas.size(), 3u);
+    EXPECT_FLOAT_EQ(read.mesh.morphTargets[0].normalDeltas[1][1], 1.0f);
     ASSERT_EQ(read.mesh.morphDefaultWeights.size(), 1u);
     EXPECT_FLOAT_EQ(read.mesh.morphDefaultWeights[0], 0.25f);
     ASSERT_EQ(read.mesh.animations.size(), 1u);

@@ -4,6 +4,8 @@ layout(location=2)in vec2 aTexCoord;layout(location=3)in vec3 aTangent;
 layout(location=4)in ivec4 a_BoneIndices;layout(location=5)in vec4 a_BoneWeights;
 layout(location=6)in vec3 a_Morph0;layout(location=7)in vec3 a_Morph1;
 layout(location=8)in vec3 a_Morph2;layout(location=9)in vec3 a_Morph3;
+layout(location=10)in vec3 a_MorphN0;layout(location=11)in vec3 a_MorphN1;
+layout(location=12)in vec3 a_MorphN2;layout(location=13)in vec3 a_MorphN3;
 uniform mat4 u_Model,u_View,u_Projection,u_NormalMatrix,u_MVP;
 uniform mat4 u_LightSpaceMatrix;uniform float u_DisplacementStrength=0;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -19,8 +21,13 @@ void main(){
     if(u_MorphCount>1)morphPos+=u_MorphWeights[1]*a_Morph1;
     if(u_MorphCount>2)morphPos+=u_MorphWeights[2]*a_Morph2;
     if(u_MorphCount>3)morphPos+=u_MorphWeights[3]*a_Morph3;
+    vec3 morphNormal=aNormal;
+    if(u_MorphCount>0)morphNormal+=u_MorphWeights[0]*a_MorphN0;
+    if(u_MorphCount>1)morphNormal+=u_MorphWeights[1]*a_MorphN1;
+    if(u_MorphCount>2)morphNormal+=u_MorphWeights[2]*a_MorphN2;
+    if(u_MorphCount>3)morphNormal+=u_MorphWeights[3]*a_MorphN3;
     vec3 modelPos=morphPos;
-    vec3 modelNormal=aNormal;
+    vec3 modelNormal=morphNormal;
     vec3 modelTangent=aTangent;
     if(u_SkinningEnabled!=0){
         float ws=a_BoneWeights.x+a_BoneWeights.y+a_BoneWeights.z+a_BoneWeights.w;
@@ -30,7 +37,7 @@ void main(){
                  +u_BoneMatrices[a_BoneIndices.z]*wts.z
                  +u_BoneMatrices[a_BoneIndices.w]*wts.w;
         modelPos=(skin*vec4(morphPos,1.0)).xyz;
-        modelNormal=mat3(skin)*aNormal;
+        modelNormal=mat3(skin)*morphNormal;
         modelTangent=mat3(skin)*aTangent;
     }
     vec4 worldPos=u_Model*vec4(modelPos,1);

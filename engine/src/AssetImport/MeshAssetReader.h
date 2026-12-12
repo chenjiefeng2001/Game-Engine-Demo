@@ -81,6 +81,7 @@ struct MeshAssetAnimation
 struct MeshAssetMorphTarget
 {
     std::vector<std::array<float, 3>> deltas; // per-vertex, vertex-aligned
+    std::vector<std::array<float, 3>> normalDeltas; // empty = none
 };
 
 struct MeshAsset

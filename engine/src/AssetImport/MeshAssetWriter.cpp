@@ -145,7 +145,19 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
             for (const auto& delta : target.positionDeltas)
                 for (float component : delta)
                     flat.push_back(static_cast<double>(component));
-            targets.push_back(Json::object({{"positions", flat}}));
+            Json entry = Json::object({{"positions", flat}});
+            bool anyNormal = false;
+            for (const auto& delta : target.normalDeltas)
+                for (float component : delta)
+                    anyNormal = anyNormal || component != 0.0f;
+            if (anyNormal) {
+                Json flatNormals = Json::array();
+                for (const auto& delta : target.normalDeltas)
+                    for (float component : delta)
+                        flatNormals.push_back(static_cast<double>(component));
+                entry["normals"] = flatNormals;
+            }
+            targets.push_back(entry);
         }
         doc["morphTargets"] = targets;
         if (!ir.morphDefaultWeights.empty()) {
