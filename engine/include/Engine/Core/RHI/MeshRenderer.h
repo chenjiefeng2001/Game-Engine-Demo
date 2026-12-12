@@ -391,6 +391,17 @@ namespace AssetImport { struct MeshMaterialBinding; }
         std::shared_ptr<class VertexArray> BeginSkinnedDraw(
             class SkinningComponent* skin, class Shader& shader);
         static void EndSkinnedDraw(class Shader& shader);
+
+        // Static (unskinned) morph draw: morph VAO keyed by
+        // (Mesh, MorphSet); Begin sets morph uniforms + binds.
+        std::shared_ptr<class VertexArray> GetOrCreateStaticMorphVao(
+            const class Mesh& mesh, const class MorphSet& morphs);
+        std::map<std::pair<const class Mesh*, const class MorphSet*>,
+                 std::shared_ptr<class VertexArray>>
+            m_StaticMorphVertexArrays;
+        std::shared_ptr<class VertexArray> BeginStaticMorphDraw(
+            class MeshComponent* meshComp, class SkinningComponent* skin,
+            class Shader& shader);
         MeshGpuCache m_GpuMeshCache;
         std::unordered_map<MeshGpuResourceKey,
                            std::shared_ptr<const AssetImport::MeshMaterialBinding>,

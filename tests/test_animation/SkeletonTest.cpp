@@ -480,6 +480,35 @@ TEST(SkinningRuntimeReachability, ArmatureAdjustedBindsStayExactAtBind)
     EXPECT_NEAR(skel->GetSkinningMatrices()[1](1, 3), 1.0f, 1e-4f);
 }
 
+// Morph-only component (no skeleton): scrubbing still evaluates weights.
+TEST(SkinningRuntimeReachability, MorphOnlyScrubEvaluatesWeightsWithoutSkeleton)
+{
+    auto morphs = std::make_shared<MorphSet>();
+    morphs->targetCount = 1;
+    morphs->vertexCount = 2;
+    morphs->deltas = {Vec3(0, 1, 0), Vec3(0, 2, 0)};
+    morphs->defaultWeights[0] = 0.25f;
+    ASSERT_TRUE(morphs->IsValid());
+
+    auto tl = std::make_shared<AnimationLocalTimeline>("morph");
+    AnimationTrack& track = tl->AddFloatTrack("$morph0");
+    track.AddKeyFrame(KeyFrameFloat{0.0f, 0.0f});
+    track.AddKeyFrame(KeyFrameFloat{1.0f, 1.0f});
+    tl->SetDuration(1.0f);
+    tl->Play();
+
+    auto obj = std::make_shared<GameObject>("morphonly");
+    auto* skin = obj->AddComponent<SkinningComponent>();
+    skin->SetMorphSet(morphs);
+    skin->SetAnimation(tl);
+    EXPECT_FLOAT_EQ(skin->GetMorphWeights()[0], 0.25f) << "default before scrub";
+
+    skin->ScrubTo(1.0f);
+    EXPECT_FLOAT_EQ(skin->GetMorphWeights()[0], 1.0f);
+    skin->ScrubTo(0.0f);
+    EXPECT_FLOAT_EQ(skin->GetMorphWeights()[0], 0.0f);
+}
+
 // 3) 组件缓存必须与骨架一致（EvaluatePose 的最后一步是同步缓存）。
 TEST(SkinningRuntimeReachability, ComponentCacheMatchesSkeletonAfterUpdate)
 {
