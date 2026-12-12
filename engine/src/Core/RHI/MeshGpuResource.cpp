@@ -14,7 +14,8 @@ namespace Engine {
 
 namespace {
 
-static_assert(sizeof(Vertex3D) == 44, "Vertex3D ABI is frozen at 44 bytes");
+static_assert(sizeof(Vertex3D) == 60,
+              "Vertex3D ABI is frozen at 60 bytes (incl. loc14 color)");
 static_assert(offsetof(Vertex3D, position) == 0, "Vertex3D position offset");
 static_assert(offsetof(Vertex3D, normal) == 12, "Vertex3D normal offset");
 static_assert(offsetof(Vertex3D, texCoord) == 24, "Vertex3D texCoord offset");
@@ -195,13 +196,14 @@ std::shared_ptr<const MeshGpuResource> MeshGpuCache::Acquire(
         static_cast<uint32_t>(indices.size()));
     if (!ibo || Injected(MeshGpuUploadStage::AfterIndexBuffer)) return nullptr;
 
-    VertexAttribute attributes[4] = {
+    VertexAttribute attributes[5] = {
         {0, 3, sizeof(Vertex3D), offsetof(Vertex3D, position)},
         {1, 3, sizeof(Vertex3D), offsetof(Vertex3D, normal)},
         {2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord)},
         {3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent)},
+        {14, 4, sizeof(Vertex3D), offsetof(Vertex3D, color)},
     };
-    vao->AddVertexBuffer(vbo, attributes, 4);
+    vao->AddVertexBuffer(vbo, attributes, 5);
     vao->SetIndexBuffer(ibo);
     if (Injected(MeshGpuUploadStage::AfterAttributeConfig)) return nullptr;
 

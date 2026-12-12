@@ -36,6 +36,7 @@ namespace Engine {
         // ── 蒙皮数据 ──
         uint32  boneIndices[4] = {0, 0, 0, 0};  ///< 影响的骨骼索引
         float32 boneWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f}; ///< 对应权重
+        Vec4    color = Vec4(1.0f, 1.0f, 1.0f, 1.0f); ///< 顶点色（loc14）
 
         SkinnedVertex() = default;
 

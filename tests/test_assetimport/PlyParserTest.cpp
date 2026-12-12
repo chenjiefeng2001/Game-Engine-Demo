@@ -124,7 +124,7 @@ TEST(PlyParserTest, AsciiWithoutNormalsGetsFlatShading) {
     EXPECT_FLOAT_EQ(r.mesh.vertices[0].normal[0], 0.0f);
 }
 
-TEST(PlyParserTest, BinaryLittleEndianWithColorWarning) {
+TEST(PlyParserTest, BinaryLittleEndianWithColorsParsed) {
     std::vector<uint8_t> bytes = BytesOf(
         "ply\n"
         "format binary_little_endian 1.0\n"
@@ -153,9 +153,14 @@ TEST(PlyParserTest, BinaryLittleEndianWithColorWarning) {
     AppendU8(&bytes, 2);
     const ImportResult r = Parse(bytes);
     ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
-    EXPECT_TRUE(HasCode(r, Engine::AssetImport::kCodeVertexColorDropped));
+    EXPECT_FALSE(HasCode(r, Engine::AssetImport::kCodeVertexColorDropped));
     ASSERT_EQ(r.mesh.vertices.size(), 3u);
     EXPECT_FLOAT_EQ(r.mesh.vertices[1].position[0], 1.0f);
+    EXPECT_TRUE(r.mesh.vertices[0].flags &
+                Engine::AssetImport::kVertexFlagColorValid);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].color[0], 1.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].color[1], 0.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].color[3], 1.0f);
     EXPECT_EQ(r.mesh.indices.size(), 3u);
 }
 

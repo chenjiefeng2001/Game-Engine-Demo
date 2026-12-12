@@ -310,7 +310,7 @@ TEST(AssetImportSecurityTest, NodeDepthLimit) {
     EXPECT_TRUE(HasDiag(r, kCodeLimitNodeDepth));
 }
 
-TEST(AssetImportSecurityTest, VertexColorDroppedWarning) {
+TEST(AssetImportSecurityTest, VertexColorParsesIntoIr) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] =
@@ -321,7 +321,9 @@ TEST(AssetImportSecurityTest, VertexColorDroppedWarning) {
     const ImportResult r =
         GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
     ASSERT_TRUE(r.ok);
-    EXPECT_TRUE(HasDiag(r, kCodeVertexColorDropped));
+    EXPECT_FALSE(HasDiag(r, kCodeVertexColorDropped));
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(r.mesh.vertices[0].flags & kVertexFlagColorValid);
 }
 
 // ── determinism ──────────────────────────────────────────────────────────
