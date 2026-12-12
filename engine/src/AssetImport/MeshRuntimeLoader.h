@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Animation/AnimationLocalTimeline.h"
 #include "Engine/Animation/Skeleton.h"
 #include "Engine/Animation/SkinnedMesh.h"
 #include "Engine/Core/Content/MeshAssetResolver.h"
@@ -33,6 +34,10 @@ struct MeshRuntimeLoadResult {
     // the skeleton overlay (bit 11) already reads the attached pose.
     std::shared_ptr<Skeleton> skeleton;
     std::shared_ptr<SkinnedMesh> skinnedMesh;
+    // S4: source animation clips as scrub-ready timelines (paused; the
+    // first is attached to the SkinningComponent, the rest are carried
+    // for future clip selection).
+    std::vector<std::shared_ptr<AnimationLocalTimeline>> animations;
     MeshGpuResourceKey key;
     std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;
     uint32_t spanCount = 0;

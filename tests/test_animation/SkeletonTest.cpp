@@ -393,6 +393,63 @@ TEST(SkinningRuntimeReachability, ScrubToSeeksPoseWithoutSceneUpdate)
     EXPECT_NEAR(rig.skeleton->GetSkinningMatrices()[0](1, 3), 5.0f, 1e-3f);
 }
 
+// S4 前置修复：ResetToBindPose 对非单位绑定世界矩阵必须给出单位蒙皮矩阵。
+// 绑定世界：root=T(0,0,0), mid=T(0,2,0), tip=T(0,3,0)（均为世界位置）。
+TEST(SkeletonTest, ResetToBindPoseYieldsIdentitySkinningForRealBinds)
+{
+    Skeleton s;
+    s.AddRootBone("root", Translation(0, 0, 0));
+    s.AddBone("mid", "root", Translation(0, 2, 0));
+    s.AddBone("tip", "mid", Translation(0, 3, 0));
+
+    s.ResetToBindPose();
+
+    const auto& sm = s.GetSkinningMatrices();
+    ASSERT_EQ(sm.size(), 3u);
+    for (size_t i = 0; i < sm.size(); ++i) {
+        EXPECT_NEAR(sm[i](1, 3), 0.0f, 1e-4f) << "bone " << i << " must be identity at bind";
+        EXPECT_NEAR(sm[i](0, 0), 1.0f, 1e-4f) << "bone " << i;
+    }
+    // Bind locals compose to the bind worlds: mid local = T(0,2,0),
+    // tip local = T(0,1,0).
+    EXPECT_NEAR(s.GetBone(1).localPoseMatrix(1, 3), 2.0f, 1e-4f);
+    EXPECT_NEAR(s.GetBone(2).localPoseMatrix(1, 3), 1.0f, 1e-4f);
+    EXPECT_NEAR(s.GetBone(2).currentPoseMatrix(1, 3), 3.0f, 1e-4f);
+}
+
+// S4 前置修复：仅 rotation 通道的骨骼，缺失的 position 通道必须回退到
+// 绑定局部位置而非 (0,0,0)（否则骨骼塌回父原点）。
+TEST(SkinningRuntimeReachability, RotationOnlyBoneKeepsBindLocalTranslation)
+{
+    auto skel = std::make_shared<Skeleton>();
+    skel->AddRootBone("root", Translation(0, 0, 0));
+    skel->AddBone("child", "root", Translation(0, 2, 0));
+
+    auto tl = std::make_shared<AnimationLocalTimeline>("spin");
+    AnimationTrack& rot = tl->AddFloatTrack("child.rotation");
+    rot.SetPropertyType(AnimationPropertyType::Vec3);
+    rot.AddKeyFrame(KeyFrameVec3{0.0f, Vec3(0, 0, 0)});
+    rot.AddKeyFrame(KeyFrameVec3{1.0f, Vec3(0, 0, 90.0f)});
+    tl->SetDuration(1.0f);
+    tl->Play();
+
+    auto obj = std::make_shared<GameObject>("spinny");
+    auto* skin = obj->AddComponent<SkinningComponent>();
+    skin->SetSkeleton(skel);
+    skin->SetAnimation(tl);
+
+    skin->ScrubTo(0.0f);
+    const Mat4& atBind = skel->GetSkinningMatrices()[1];
+    EXPECT_NEAR(atBind(1, 3), 0.0f, 1e-3f) << "bind pose skinning must be identity";
+
+    skin->ScrubTo(1.0f);
+    // local = T(0,2,0) * Rz90; skinning = local * T(0,-2,0):
+    // translation = (0,2,0) + Rz90*(0,-2,0) = (2,2,0).
+    const Mat4& spun = skel->GetSkinningMatrices()[1];
+    EXPECT_NEAR(spun(0, 3), 2.0f, 1e-3f);
+    EXPECT_NEAR(spun(1, 3), 2.0f, 1e-3f);
+}
+
 // 3) 组件缓存必须与骨架一致（EvaluatePose 的最后一步是同步缓存）。
 TEST(SkinningRuntimeReachability, ComponentCacheMatchesSkeletonAfterUpdate)
 {

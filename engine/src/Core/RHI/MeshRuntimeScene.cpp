@@ -110,6 +110,14 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
             if (skin && skin->GetSkeleton() != entry.skeleton) {
                 skin->SetSkeleton(entry.skeleton);
                 skin->SetSkinnedMesh(entry.skinnedMesh);
+                // S4: attach the first clip (paused — editor scrub seeks
+                // it; there is no play transport in the editor yet).
+                skin->SetAnimation(entry.animations.empty()
+                                       ? nullptr
+                                       : entry.animations.front());
+            } else if (skin && !skin->GetAnimation() &&
+                       !entry.animations.empty()) {
+                skin->SetAnimation(entry.animations.front());
             }
         };
 
@@ -182,6 +190,7 @@ MeshRuntimeScene::SyncStats MeshRuntimeScene::Sync(Scene& scene) {
         entry.mesh = loaded.mesh;
         entry.skeleton = loaded.skeleton;
         entry.skinnedMesh = loaded.skinnedMesh;
+        entry.animations = loaded.animations;
         entry.key = loaded.key;
         entry.binding = loaded.binding;
         entry.spanCount = loaded.spanCount;

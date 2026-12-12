@@ -100,6 +100,16 @@ std::vector<uint8_t> CompressedFloatArrayProp(const uint8_t* zlibBytes,
     return out;
 }
 
+std::vector<uint8_t> Int64ArrayProp(const std::vector<int64_t>& values) {
+    std::vector<uint8_t> out;
+    out.push_back('l');
+    AppendU32(&out, static_cast<uint32_t>(values.size()));
+    AppendU32(&out, 0);
+    AppendU32(&out, static_cast<uint32_t>(values.size() * 8));
+    for (int64_t v : values) AppendI64(&out, v);
+    return out;
+}
+
 std::vector<uint8_t> IntArrayProp(const std::vector<int32_t>& values) {
     std::vector<uint8_t> out;
     out.push_back('i');
@@ -674,6 +684,110 @@ TEST(FbxParserTest, BinarySkinClustersPopulateBoneWeights) {
     EXPECT_EQ(r.mesh.bones[1].parent, -1);
     EXPECT_FLOAT_EQ(r.mesh.bones[0].bindWorld[0], 1.0f);
     EXPECT_FLOAT_EQ(r.mesh.bones[0].inverseBind[0], 1.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationStackPopulatesClips) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec clusterBone1{
+        "Deformer",
+        {Int64Prop(902), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.75})}, {}}}};
+    NodeSpec skin{"Deformer", {Int64Prop(900), StringProp("Skin")}, {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Lcl Translation"),
+                             StringProp("Lcl Translation"), StringProp("A"),
+                             DoubleScalarProp(0), DoubleScalarProp(2),
+                             DoubleScalarProp(5)},
+                            {}}}}}};
+    NodeSpec boneModel1{
+        "Model",
+        {Int64Prop(911),
+         StringProp(std::string("BoneB") + '\0' + '\x01' + "LimbNode")},
+        {}};
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    auto curve = [](int64_t id, std::vector<int64_t> times,
+                    std::vector<double> values) {
+        return NodeSpec{
+            "AnimationCurve",
+            {Int64Prop(id), StringProp("AnimCurve")},
+            {NodeSpec{"KeyTimeValues", {Int64ArrayProp(times)}, {}},
+             NodeSpec{"KeyValueFloat", {DoubleArrayProp(values)}, {}}}};
+    };
+    NodeSpec transNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {curve(931, {0, kSec}, {0.0, 2.0}),
+         curve(932, {0, kSec / 2, kSec}, {0.0, 1.5, 3.0})}};
+    NodeSpec rotNode{
+        "AnimationCurveNode",
+        {Int64Prop(940), StringProp("AnimCurveNode")},
+        {curve(942, {0, kSec}, {0.0, 90.0})}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345), conn("OO", 901, 900), conn("OO", 902, 900),
+         conn("OP", 910, 901, "TransformLink"),
+         conn("OP", 911, 902, "TransformLink"),
+         conn("OO", 921, 920), conn("OO", 930, 921), conn("OO", 940, 921),
+         conn("OP", 930, 910, "Lcl Translation"),
+         conn("OP", 940, 910, "Lcl Rotation"),
+         conn("OP", 931, 930, "d|X"), conn("OP", 932, 930, "d|Y"),
+         conn("OP", 942, 940, "d|X")}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    skin, clusterBone0, clusterBone1, boneModel0, boneModel1,
+                    stack, layer, transNode, rotNode}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.bones.size(), 2u);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& clip = r.mesh.animations[0];
+    EXPECT_EQ(clip.name, "Take1");
+    EXPECT_FLOAT_EQ(clip.duration, 1.0f);
+    ASSERT_EQ(clip.tracks.size(), 2u);
+    // Channels map-ordered by (bone, property): position before rotation.
+    EXPECT_EQ(clip.tracks[0].bone, 0);
+    EXPECT_EQ(clip.tracks[0].property, "position");
+    ASSERT_EQ(clip.tracks[0].keys.size(), 3u); // union of axis key times
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].time, 0.5f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[0], 1.0f); // X resampled
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[1], 1.5f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[1].value[2], 5.0f); // Z = bind local
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[2].value[0], 2.0f);
+    EXPECT_FLOAT_EQ(clip.tracks[0].keys[2].value[1], 3.0f);
+    EXPECT_EQ(clip.tracks[1].bone, 0);
+    EXPECT_EQ(clip.tracks[1].property, "rotation");
+    ASSERT_EQ(clip.tracks[1].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(clip.tracks[1].keys[1].value[0], 90.0f);
 }
 
 TEST(FbxParserTest, TruncatedBinaryFailsClosed) {

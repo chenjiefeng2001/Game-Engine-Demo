@@ -28,7 +28,7 @@ Json TexRef(const TextureReferenceIR& ref) {
 
 std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
     Json doc;
-    bool hasSkin = !ir.bones.empty();
+    bool hasSkin = !ir.bones.empty() || !ir.animations.empty();
     if (!hasSkin)
         for (const ImportVertex& v : ir.vertices)
             if (v.flags & kVertexFlagSkinValid) { hasSkin = true; break; }
@@ -89,6 +89,32 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
             bones.push_back(jb);
         }
         doc["bones"] = bones;
+    }
+    if (!ir.animations.empty()) {
+        Json clips = Json::array();
+        for (const AnimationClipIR& clip : ir.animations) {
+            Json jc = Json::object();
+            jc["name"] = clip.name;
+            jc["duration"] = static_cast<double>(clip.duration);
+            Json tracks = Json::array();
+            for (const AnimationTrackIR& track : clip.tracks) {
+                Json jt = Json::object();
+                jt["bone"] = static_cast<int64_t>(track.bone);
+                jt["property"] = track.property;
+                Json keys = Json::array();
+                for (const auto& key : track.keys) {
+                    Json jk = Json::object();
+                    jk["time"] = static_cast<double>(key.time);
+                    jk["value"] = Vec3(key.value);
+                    keys.push_back(jk);
+                }
+                jt["keys"] = keys;
+                tracks.push_back(jt);
+            }
+            jc["tracks"] = tracks;
+            clips.push_back(jc);
+        }
+        doc["animations"] = clips;
     }
     Json mats = Json::array();
     for (const MaterialIR& m : ir.materials) {
