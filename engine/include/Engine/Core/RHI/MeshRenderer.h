@@ -363,6 +363,14 @@ namespace AssetImport { struct MeshMaterialBinding; }
 
         std::shared_ptr<const MeshGpuResource> GetOrCreateGpuMesh(
             const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity = 0);
+
+        // S3 skinned draw cache: bone-attributed VAOs keyed by the
+        // SkinnedMesh identity (kept alive by the owning component).
+        std::shared_ptr<class VertexArray> GetOrCreateSkinnedVao(
+            const class SkinnedMesh& skinnedMesh);
+        std::unordered_map<const class SkinnedMesh*,
+                           std::shared_ptr<class VertexArray>>
+            m_SkinnedVertexArrays;
         MeshGpuCache m_GpuMeshCache;
         std::unordered_map<MeshGpuResourceKey,
                            std::shared_ptr<const AssetImport::MeshMaterialBinding>,
