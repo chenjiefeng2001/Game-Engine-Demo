@@ -133,6 +133,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private bool _animationScrubEnabled;
     private float _animationScrubTime;
     private float _animationScrubDuration;
+    private bool _animationTransportPlaying;
+    private bool _animationTransportLoop;
     private float _renderExposure = 1.0f;
     private string _iblSourcePath = string.Empty;
     private string _iblSourceDraft = string.Empty;
@@ -3296,6 +3298,9 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         RefreshShadowState();
         // v1.56: adopt the engine-global scrub state the same way.
         RefreshAnimationScrubState();
+        // v1.58: adopt the engine-global transport state the same way.
+        RefreshAnimationTransportState();
+        Raise(nameof(SupportsAnimationTransport));
         Raise(nameof(SupportsAnimationScrub));
         Raise(nameof(SupportsRenderedView));
         Raise(nameof(SupportsShadow));
@@ -5368,6 +5373,94 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 _animationScrubTime))
             return false;
         RefreshAnimationScrubState();
+        // Disabling the scrub lock pauses the native transport; adopt it.
+        if (source.Capabilities.SupportsAnimationTransport)
+            RefreshAnimationTransportState();
+        return true;
+    }
+
+    /// <summary>v1.58: op 117/118 edit-mode animation transport surface.</summary>
+    public bool SupportsAnimationTransport => Capabilities.SupportsAnimationTransport;
+
+    /// <summary>
+    /// Transport playing flag. The native host is authoritative: the
+    /// setter pushes op 117 and re-reads the real state (writing scrub
+    /// enabled when playing starts, pausing at clip end, etc.).
+    /// </summary>
+    public bool AnimationTransportPlaying
+    {
+        get => _animationTransportPlaying;
+        set
+        {
+            var previous = _animationTransportPlaying;
+            if (!Set(ref _animationTransportPlaying, value))
+                return;
+            if (Capabilities.SupportsAnimationTransport &&
+                !ApplyAnimationTransport())
+                Set(ref _animationTransportPlaying, previous,
+                    nameof(AnimationTransportPlaying));
+        }
+    }
+
+    /// <summary>Loop at clip end instead of stopping (op 117 arg1).</summary>
+    public bool AnimationTransportLoop
+    {
+        get => _animationTransportLoop;
+        set
+        {
+            var previous = _animationTransportLoop;
+            if (!Set(ref _animationTransportLoop, value))
+                return;
+            if (Capabilities.SupportsAnimationTransport &&
+                !ApplyAnimationTransport())
+                Set(ref _animationTransportLoop, previous,
+                    nameof(AnimationTransportLoop));
+        }
+    }
+
+    /// <summary>
+    /// Adopts the native transport state (and, through it, the scrub
+    /// time/duration) from op 118 + op 115.
+    /// </summary>
+    public void RefreshAnimationTransportState()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsAnimationTransport)
+            return;
+        if (!source.TryGetAnimationTransportState(out var playing,
+                out var loop, out _, out _, out _))
+            return;
+        Set(ref _animationTransportPlaying, playing,
+            nameof(AnimationTransportPlaying));
+        Set(ref _animationTransportLoop, loop, nameof(AnimationTransportLoop));
+        RefreshAnimationScrubState();
+    }
+
+    /// <summary>
+    /// Restart playback from t=0: enables the scrub lock at time zero
+    /// (op 114), then starts the transport (op 117). Returns false on
+    /// hosts without the surface; state is re-read from the host.
+    /// </summary>
+    public bool RestartAnimationTransport()
+    {
+        if (!Capabilities.SupportsAnimationTransport)
+            return false;
+        AnimationScrubEnabled = true;
+        AnimationScrubTime = 0f;
+        AnimationTransportPlaying = true;
+        RefreshAnimationTransportState();
+        return _animationTransportPlaying;
+    }
+
+    private bool ApplyAnimationTransport()
+    {
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsAnimationTransport)
+            return false;
+        if (!source.SetAnimationTransport(_animationTransportPlaying,
+                _animationTransportLoop, 1.0f))
+            return false;
+        RefreshAnimationTransportState();
         return true;
     }
 

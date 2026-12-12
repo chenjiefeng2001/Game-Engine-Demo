@@ -170,6 +170,8 @@ public sealed class NativeViewportSession : IDisposable
                                           HasOp(114) && HasOp(115);
     public bool SupportsRenderedView => AbiVersion >= ((1 << 16) | 57) &&
                                         HasOp(116);
+    public bool SupportsAnimationTransport => AbiVersion >= ((1 << 16) | 58) &&
+                                              HasOp(117) && HasOp(118);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -1899,6 +1901,53 @@ public sealed class NativeViewportSession : IDisposable
         if (header.StructSize != 24 || header.Version != 1)
             return false;
         enabled = header.Enabled != 0;
+        timeSeconds = header.TimeSeconds;
+        durationSeconds = header.DurationSeconds;
+        return true;
+    }
+
+    /// <summary>v1.58 op-117: edit-mode animation transport drive.</summary>
+    public bool SetAnimationTransport(bool playing, bool loop, float speed)
+    {
+        if (!IsOpen || _disposed || !SupportsAnimationTransport ||
+            !float.IsFinite(speed) || speed <= 0f || speed > 10f)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetAnimationTransport,
+            playing ? 1 : 0, loop ? 1 : 0,
+            null, null, null, new[] { speed }, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
+    }
+
+    /// <summary>v1.58 op-118: transport state (play/loop/speed/time/duration).</summary>
+    public bool TryGetAnimationTransportState(out bool playing,
+        out bool loop, out float speed, out float timeSeconds,
+        out float durationSeconds)
+    {
+        playing = false;
+        loop = false;
+        speed = 1f;
+        timeSeconds = 0f;
+        durationSeconds = 0f;
+        if (!IsOpen || _disposed || !SupportsAnimationTransport)
+            return false;
+
+        var buffer = new byte[32];
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Fetch(
+            _host, EditorBridgeApi.OpGetAnimationTransportState, 0,
+            null, null, null, buffer, buffer.Length, ref result);
+        if (code < buffer.Length || result.Status != EditorBridgeApi.StatusSuccess)
+            return false;
+
+        var header = System.Runtime.InteropServices.MemoryMarshal.Read<
+            EditorBridgeApi.AnimationTransportStateV1Header>(buffer);
+        if (header.StructSize != 32 || header.Version != 1)
+            return false;
+        playing = header.Playing != 0;
+        loop = header.Loop != 0;
+        speed = header.Speed;
         timeSeconds = header.TimeSeconds;
         durationSeconds = header.DurationSeconds;
         return true;

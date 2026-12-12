@@ -962,6 +962,15 @@
                                     IsEnabled="{Binding AnimationScrubEnabled}"
                                     IsVisible="{Binding SupportsAnimationScrub}"
                                     AutomationProperties.Name="{loc:Text viewport.animscrub.toggle}" />
+                            <CheckBox Content="{loc:Text viewport.animtransport.play}"
+                                      IsChecked="{Binding AnimationTransportPlaying, Mode=TwoWay}"
+                                      IsVisible="{Binding SupportsAnimationTransport}" />
+                            <CheckBox Content="{loc:Text viewport.animtransport.loop}"
+                                      IsChecked="{Binding AnimationTransportLoop, Mode=TwoWay}"
+                                      IsVisible="{Binding SupportsAnimationTransport}" />
+                            <Button Content="{loc:Text viewport.animtransport.restart}"
+                                    Click="OnAnimationRestartClick"
+                                    IsVisible="{Binding SupportsAnimationTransport}" />
                             <TextBlock Text="{loc:Text viewport.rendered.exposure}"
                                        Classes="nova-muted"
                                        IsVisible="{Binding SupportsRenderedView}" />

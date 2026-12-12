@@ -370,6 +370,25 @@ public interface IViewportFrameSource
     /// </summary>
     bool SetRenderExposure(float exposure) => false;
 
+    /// <summary>
+    /// v1.58 (op 117): edit-mode animation transport (play/loop/speed
+    /// over the scrub channel). Offline/fake sources stay inert.
+    /// </summary>
+    bool SetAnimationTransport(bool playing, bool loop, float speed)
+        => false;
+
+    /// <summary>v1.58 (op 118): transport state summary.</summary>
+    bool TryGetAnimationTransportState(out bool playing, out bool loop,
+        out float speed, out float timeSeconds, out float durationSeconds)
+    {
+        playing = false;
+        loop = false;
+        speed = 1f;
+        timeSeconds = 0f;
+        durationSeconds = 0f;
+        return false;
+    }
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

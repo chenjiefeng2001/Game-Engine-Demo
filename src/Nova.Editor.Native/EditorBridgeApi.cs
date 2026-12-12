@@ -37,12 +37,14 @@ namespace Nova.Editor.Native;
 /// v1.55 adds op 113 GET_OP_CAPABILITIES returning the implemented-op
 /// bitmask for per-op probing (count 113 -> 114); v1.56 adds ops 114/115
 /// for edit-mode animation scrubbing (count 114 -> 116); v1.57 adds op 116
-/// SET_RENDER_EXPOSURE for the Rendered view mode (count 116 -> 117).
+/// SET_RENDER_EXPOSURE for the Rendered view mode (count 116 -> 117);
+/// v1.58 adds ops 117/118 for the edit-mode animation transport
+/// (count 117 -> 119).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 57;
-    public const int OpCount = 117;
+    public const int ExpectedAbiVersion = (1 << 16) | 58;
+    public const int OpCount = 119;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -128,6 +130,8 @@ public static class EditorBridgeApi
     public const int OpSetAnimationScrub = 114;
     public const int OpGetAnimationScrubState = 115;
     public const int OpSetRenderExposure = 116;
+    public const int OpSetAnimationTransport = 117;
+    public const int OpGetAnimationTransportState = 118;
 
     /// <summary>v1.52: editor script result JSON capacity.</summary>
     public const int EditorScriptResultBytes = 65536;
@@ -447,6 +451,20 @@ public static class EditorBridgeApi
         public uint Reserved;
         public float TimeSeconds;
         public float DurationSeconds;
+    }
+
+    /// <summary>v1.58: AnimationTransportStateV1 mirror (32B).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AnimationTransportStateV1Header
+    {
+        public uint StructSize;
+        public uint Version;
+        public uint Playing;
+        public uint Loop;
+        public float Speed;
+        public float TimeSeconds;
+        public float DurationSeconds;
+        public uint Reserved;
     }
 
     /// <summary>v1.50: LightProbeStateV1 mirror (24B).</summary>

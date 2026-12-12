@@ -681,7 +681,11 @@ typedef int32_t EngineHostStage;
 /// v1.56 -> v1.57: additive Dispatch op 116 SET_RENDER_EXPOSURE and the
 /// Rendered view mode (ViewMode 21) with ACES + sRGB output. Ops 0..115
 /// and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 57)
+/// v1.57 -> v1.58: additive Dispatch op 117 SET_ANIMATION_TRANSPORT plus
+/// Fetch-only op 118 GET_ANIMATION_TRANSPORT_STATE for edit-mode clip
+/// playback transport (play/pause/loop/speed over the scrub channel).
+/// Ops 0..116 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 58)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1059,7 +1063,14 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.57 additive Dispatch: floatArg[0] = filmic exposure for the
     /// Rendered view mode (finite, [0.05, 16]); other modes ignore it.
     ENGINE_HOST_OP_SET_RENDER_EXPOSURE = 116,
-    ENGINE_HOST_OP_COUNT = 117
+    /// v1.58 additive Dispatch: edit-mode animation transport.
+    /// arg0 = playing (0/1), arg1 = loop (0/1), floatArg[0] = speed
+    /// (finite, (0, 10]). Playing also enables the op-114 scrub lock so
+    /// the advancing time is applied to edit-scene skinning poses.
+    ENGINE_HOST_OP_SET_ANIMATION_TRANSPORT = 117,
+    /// v1.58 additive Fetch-only: AnimationTransportStateV1 (32B).
+    ENGINE_HOST_OP_GET_ANIMATION_TRANSPORT_STATE = 118,
+    ENGINE_HOST_OP_COUNT = 119
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。
@@ -1398,6 +1409,20 @@ typedef struct AnimationScrubStateV1 {
     float    time_seconds;         ///< current scrub time
     float    duration_seconds;     ///< longest attached clip duration
 } AnimationScrubStateV1;
+
+/// v1.58 additive: edit-mode animation transport state. `time_seconds`
+/// mirrors the op-115 scrub time; `duration_seconds` is the longest
+/// attached clip duration in the edit scene (0 = nothing to play).
+typedef struct AnimationTransportStateV1 {
+    uint32_t struct_size;          ///< sizeof == 32
+    uint32_t version;              ///< 1
+    uint32_t playing;              ///< transport advancing
+    uint32_t loop;                 ///< wrap at duration instead of stopping
+    float    speed;                ///< time-scale multiplier
+    float    time_seconds;         ///< current transport/scrub time
+    float    duration_seconds;     ///< longest attached clip duration
+    uint32_t reserved;             ///< 0
+} AnimationTransportStateV1;
 
 typedef struct SceneProjectionStateV1 {
     uint32_t struct_size;          ///< sizeof == 40

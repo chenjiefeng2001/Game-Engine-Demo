@@ -502,6 +502,10 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             // cannot freeze gameplay. The panel still owns presentation.
             if (_source.TransportState != TransportState.Playing)
                 _source.TryPump(delta);
+            // v1.58: while the edit-mode transport plays, adopt the
+            // host-advanced time so the scrub slider follows playback.
+            if (_viewModel is { AnimationTransportPlaying: true })
+                _viewModel.RefreshAnimationTransportState();
         }
 
         _lastFrameTime = timestamp;
@@ -3968,6 +3972,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void OnApplyIblSourceClick(object? sender, RoutedEventArgs e)
         => _viewModel?.ApplyIblSource();
+
+    private void OnAnimationRestartClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.RestartAnimationTransport();
 
     private async void OnScreenshotClick(object? sender, RoutedEventArgs e)
     {

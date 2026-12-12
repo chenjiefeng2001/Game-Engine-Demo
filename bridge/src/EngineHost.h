@@ -282,6 +282,11 @@ public:
     uint64_t ResolveSceneEntityIdForObjectId(uint32_t objectId) const noexcept;
     ENGINE_HOST_P1_TEST_SEAM Engine::Scene* PresentationSceneForTesting() noexcept;
 
+    // v1.58: pure transport math, public for direct unit tests.
+    ENGINE_HOST_P1_TEST_SEAM static float AdvanceTransportTime(
+        float timeSeconds, float dtSeconds, float speed,
+        float durationSeconds, bool loop, bool& playing);
+
     /// P6-1B B5-G4: native observation seam for the runtime mesh map.
     /// Returns Ready/entry key when loaded, or the cached failure status.
     ENGINE_HOST_P1_TEST_SEAM bool QueryRuntimeMeshForTesting(
@@ -875,6 +880,13 @@ private:
     float m_AnimationScrubTime = 0.0f;
     void ApplyAnimationScrub(Engine::Scene* scene);
     float MaxEditSceneAnimationDuration(Engine::Scene* scene);
+    // v1.58: edit-mode animation transport (ops 117/118). The host owns
+    // the advancing clock (the edit scene is not ticked); Advance* adds
+    // dt*speed to the scrub time each presented frame.
+    bool m_AnimationTransportPlaying = false;
+    bool m_AnimationTransportLoop = false;
+    float m_AnimationTransportSpeed = 1.0f;
+    void AdvanceAnimationTransport(Engine::Scene* scene, float dtSeconds);
     std::unique_ptr<Engine::TextureGpuCache> m_TextureGpuCache;
 
     mutable std::mutex m_Mutex;

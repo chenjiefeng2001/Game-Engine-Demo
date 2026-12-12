@@ -248,6 +248,21 @@ public sealed class SceneViewportCapabilityTests
         noExposure[116 / 64] &= ~(1ul << (116 % 64));
         Assert.IsFalse(rendered.WithOpMask(noExposure).SupportsRenderedView);
 
+        // v1.58 adds ops 117/118 (edit-mode animation transport).
+        var transport = SceneViewportCapabilities.FromAbi((1 << 16) | 58, 119);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostAnimationTransport,
+            transport);
+        Assert.IsTrue(transport.SupportsAnimationTransport);
+        Assert.IsTrue(transport.SupportsRenderedView);
+        Assert.IsFalse(rendered.SupportsAnimationTransport);
+        var fullMask119 = new ulong[4];
+        for (var op = 0; op < 119; op++)
+            fullMask119[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(transport, transport.WithOpMask(fullMask119));
+        var noTransport = (ulong[])fullMask119.Clone();
+        noTransport[118 / 64] &= ~(1ul << (118 % 64));
+        Assert.IsFalse(transport.WithOpMask(noTransport).SupportsAnimationTransport);
+
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,
             SceneViewportRenderMode.ToViewMode("Rendered"));
