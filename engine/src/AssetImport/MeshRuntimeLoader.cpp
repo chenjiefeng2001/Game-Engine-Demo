@@ -171,6 +171,8 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
                 AnimationTrack& target =
                     timeline->AddFloatTrack(boneName + "." + track.property);
                 target.SetPropertyType(AnimationPropertyType::Vec3);
+                if (track.interpolation == 1)
+                    target.SetInterpolation(AnimationInterpolation::Step);
                 for (const auto& key : track.keys) {
                     target.AddKeyFrame(KeyFrameVec3{
                         key.time,

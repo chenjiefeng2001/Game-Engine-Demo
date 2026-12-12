@@ -165,6 +165,7 @@ TEST(SkinningS1Test, AnimationsRoundTripThroughV2) {
     AnimationTrackIR rot;
     rot.bone = 1;
     rot.property = "rotation";
+    rot.interpolation = 1; // Step
     rot.keys.push_back(AnimationTrackIR::Key{0.5f, {0.0f, 0.0f, 90.0f}});
     clip.tracks = {pos, rot};
     ir.animations = {clip};
@@ -186,8 +187,35 @@ TEST(SkinningS1Test, AnimationsRoundTripThroughV2) {
     EXPECT_FLOAT_EQ(got.tracks[0].keys[1].value[1], 2.0f);
     EXPECT_EQ(got.tracks[1].bone, 1);
     EXPECT_EQ(got.tracks[1].property, "rotation");
+    EXPECT_EQ(got.tracks[1].interpolation, 1);
+    EXPECT_EQ(got.tracks[0].interpolation, 0);
     ASSERT_EQ(got.tracks[1].keys.size(), 1u);
     EXPECT_FLOAT_EQ(got.tracks[1].keys[0].value[2], 90.0f);
+}
+
+TEST(SkinningS1Test, UnknownInterpolationIsRejected) {
+    MeshImportIR ir = MakeSkinnedIr();
+    BoneIR root;
+    root.name = "Hips";
+    ir.bones = {root};
+    AnimationClipIR clip;
+    clip.name = "Bad";
+    clip.duration = 1.0f;
+    AnimationTrackIR track;
+    track.bone = 0;
+    track.property = "position";
+    track.interpolation = 1;
+    track.keys.push_back(AnimationTrackIR::Key{0.0f, {0.0f, 0.0f, 0.0f}});
+    clip.tracks = {track};
+    ir.animations = {clip};
+
+    std::string text = SerializeMeshAssetJson(ir);
+    const std::string from = "\"STEP\"";
+    const size_t at = text.find(from);
+    ASSERT_NE(at, std::string::npos);
+    text.replace(at, from.size(), "\"CUBIC\"");
+    const MeshAssetReadResult read = ReadMeshAssetJson(ToBytes(text));
+    EXPECT_FALSE(read.ok);
 }
 
 TEST(SkinningS1Test, AnimationTrackBoneOutOfRangeIsRejected) {

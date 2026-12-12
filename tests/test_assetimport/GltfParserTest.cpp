@@ -473,6 +473,12 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     const float s45 = 0.70710678f;
     for (float f : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, s45, s45})
         AppendFloat(bin, f);
+    const uint32_t cubicOffset = static_cast<uint32_t>(bin.size());
+    // CUBICSPLINE triplets (in, value, out) per key: p0=(0,5,0) out=(8,0,0);
+    // key1 in=(0,0,0) p1=(0,5,0). Hermite midpoint x = 0.125*8 = 1.
+    for (float f : {0.0f, 0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 8.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0.0f})
+        AppendFloat(bin, f);
     built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
     const uint32_t bvBase =
         static_cast<uint32_t>(built.doc["bufferViews"].size());
@@ -486,6 +492,8 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
         Json::object({{"buffer", 0}, {"byteOffset", transOffset}, {"byteLength", 24}}));
     built.doc["bufferViews"].push_back(
         Json::object({{"buffer", 0}, {"byteOffset", rotOffset}, {"byteLength", 32}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", cubicOffset}, {"byteLength", 72}}));
     const uint32_t accBase =
         static_cast<uint32_t>(built.doc["accessors"].size());
     built.doc["accessors"].push_back(Json::object(
@@ -498,10 +506,13 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
         {{"bufferView", bvBase + 3}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}}));
     built.doc["accessors"].push_back(Json::object(
         {{"bufferView", bvBase + 4}, {"componentType", 5126}, {"count", 2}, {"type", "VEC4"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvBase + 5}, {"componentType", 5126}, {"count", 6}, {"type", "VEC3"}}));
     const uint32_t weightsAcc = accBase + 1;
     const uint32_t timesAcc = accBase + 2;
     const uint32_t transAcc = accBase + 3;
     const uint32_t rotAcc = accBase + 4;
+    const uint32_t cubicAcc = accBase + 5;
     auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
     attrs["JOINTS_0"] = accBase;
     attrs["WEIGHTS_0"] = weightsAcc;
@@ -515,7 +526,7 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
                       {"translation", Json::array({0.0, 1.0, 0.0})}}));
     built.doc["skins"] = Json::array(
         {Json::object({{"joints", Json::array({1, 2})}, {"skeleton", 1}})});
-    built.doc["animations"] = Json::array({Json::object({
+    Json liftClip = Json::object({
         {"name", "Lift"},
         {"channels",
          Json::array({
@@ -526,8 +537,28 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
                            {"target", Json::object({{"node", 2},
                                                     {"path", "rotation"}})}})})},
         {"samplers",
-         Json::array({Json::object({{"input", timesAcc}, {"output", transAcc}}),
-                      Json::object({{"input", timesAcc}, {"output", rotAcc}})})}})});
+         Json::array({
+             Json::object({{"input", timesAcc}, {"output", transAcc}}),
+             Json::object({{"input", timesAcc},
+                           {"output", rotAcc},
+                           {"interpolation", "STEP"}})})}});
+    Json cubicClip = Json::object({
+        {"name", "Cubic"},
+        {"channels",
+         Json::array({
+             Json::object({{"sampler", 0},
+                           {"target", Json::object({{"node", 1},
+                                                    {"path", "translation"}})}}),
+             Json::object({{"sampler", 1},
+                           {"target", Json::object({{"node", 0},
+                                                    {"path", "weights"}})}})})},
+        {"samplers",
+         Json::array({
+             Json::object({{"input", timesAcc},
+                           {"output", cubicAcc},
+                           {"interpolation", "CUBICSPLINE"}}),
+             Json::object({{"input", timesAcc}, {"output", transAcc}})})}});
+    built.doc["animations"] = Json::array({liftClip, cubicClip});
     built.json = built.doc.dump();
 
     ScopedTempDir dir;
@@ -538,7 +569,8 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
                                    ? ""
                                    : result.diagnostics[0].message);
     ASSERT_EQ(result.mesh.bones.size(), 2u);
-    ASSERT_EQ(result.mesh.animations.size(), 1u);
+    ASSERT_EQ(result.mesh.animations.size(), 2u);
+    EXPECT_TRUE(HasDiag(result, kCodeMorphDropped));
     const AnimationClipIR& clip = result.mesh.animations[0];
     EXPECT_EQ(clip.name, "Lift");
     EXPECT_FLOAT_EQ(clip.duration, 1.0f);
@@ -553,6 +585,56 @@ TEST(GltfParserTest, AnimationsBuildClipsFromChannels) {
     ASSERT_EQ(clip.tracks[1].keys.size(), 2u);
     EXPECT_NEAR(clip.tracks[1].keys[1].value[2], 90.0f, 1e-2f);
     EXPECT_NEAR(clip.tracks[1].keys[1].value[0], 0.0f, 1e-2f);
+    EXPECT_EQ(clip.tracks[1].interpolation, 1) << "STEP sampler must map";
+
+    const AnimationClipIR& cubic = result.mesh.animations[1];
+    EXPECT_EQ(cubic.name, "Cubic");
+    ASSERT_EQ(cubic.tracks.size(), 1u);
+    EXPECT_EQ(cubic.tracks[0].interpolation, 0) << "resampled cubic is linear";
+    ASSERT_GE(cubic.tracks[0].keys.size(), 9u);
+    const auto& mid = cubic.tracks[0].keys[4];
+    EXPECT_FLOAT_EQ(mid.time, 0.5f);
+    EXPECT_NEAR(mid.value[0], 1.0f, 1e-4f);
+    EXPECT_FLOAT_EQ(mid.value[1], 5.0f);
+    EXPECT_FLOAT_EQ(cubic.tracks[0].keys.back().time, 1.0f);
+}
+
+TEST(GltfParserTest, MorphTargetsBakeStaticWeightsIntoVertices) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0); // float alignment
+    const uint32_t deltaOffset = static_cast<uint32_t>(bin.size());
+    // Deltas: v0 +2Y, v1 +4Y, v2 +2X; weight 0.5 via mesh.weights.
+    for (float f : {0.0f, 2.0f, 0.0f, 0.0f, 4.0f, 0.0f, 2.0f, 0.0f, 0.0f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", deltaOffset}, {"byteLength", 36}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    built.doc["meshes"][0]["weights"] = Json::array({0.5});
+    built.doc["meshes"][0]["primitives"][0]["targets"] =
+        Json::array({Json::object({{"POSITION", accIndex}})});
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string all;
+        for (const auto& d : result.diagnostics)
+            all += d.code + ": " + d.message + "; ";
+        return all;
+    }();
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_NEAR(result.mesh.vertices[0].position[1], 0.5f, 1e-6f); // -0.5+0.5*2
+    EXPECT_NEAR(result.mesh.vertices[1].position[1], 1.5f, 1e-6f); // -0.5+0.5*4
+    EXPECT_NEAR(result.mesh.vertices[2].position[0], 1.0f, 1e-6f);
 }
 
 TEST(GltfParserTest, UnpairedSkinAttributesAreDroppedWithWarning) {

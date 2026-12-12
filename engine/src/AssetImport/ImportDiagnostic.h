@@ -105,6 +105,7 @@ inline constexpr const char* kCodeFbxStructure = "FBX_STRUCTURE_INVALID";
 inline constexpr const char* kCodeFbxUnsupported = "FBX_UNSUPPORTED_V1";
 inline constexpr const char* kCodeFbxInflate = "FBX_INFLATE_FAIL";
 inline constexpr const char* kCodeSkinWeightsDropped = "SKIN_WEIGHTS_DROPPED";
+inline constexpr const char* kCodeMorphDropped = "MORPH_TARGET_DROPPED";
 inline constexpr const char* kCodePlyBadMagic = "PLY_BAD_MAGIC";
 inline constexpr const char* kCodePlyStructure = "PLY_STRUCTURE_INVALID";
 inline constexpr const char* kCodePlyIndexOutOfRange = "PLY_INDEX_OUT_OF_RANGE";

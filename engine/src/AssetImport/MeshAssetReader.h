@@ -51,6 +51,7 @@ struct MeshAssetAnimationTrack
 {
     int32_t bone = -1;
     std::string property;
+    int32_t interpolation = 0; // 0=Linear, 1=Step
     struct Key {
         float time = 0.0f;
         float value[3] = {0, 0, 0};
