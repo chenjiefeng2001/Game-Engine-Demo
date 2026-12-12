@@ -22,4 +22,10 @@ public static class DockPanelIds
     /// Opened on demand like Measurements; shows Lua editor script output.
     /// </summary>
     public static readonly PanelInstanceId ScriptLog = new("editor.scriptlog");
+
+    /// <summary>
+    /// Opened on demand like Measurements; edit-mode animation timeline
+    /// (clip selection, scrub playhead and playback transport).
+    /// </summary>
+    public static readonly PanelInstanceId AnimationTimeline = new("editor.animation-timeline");
 }

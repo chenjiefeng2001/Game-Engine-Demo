@@ -80,6 +80,9 @@
         <MenuItem x:Name="ScriptLogMenuItem"
                   Header="{loc:Text shell.view.script-log}"
                   Click="OnScriptLogMenuClick" />
+        <MenuItem x:Name="AnimationTimelineMenuItem"
+                  Header="{loc:Text shell.view.animation-timeline}"
+                  Click="OnAnimationTimelineMenuClick" />
         <Separator />
         <MenuItem x:Name="ViewportMenu" Header="{loc:Text shell.view.viewport}">
           <MenuItem Header="{loc:Text viewport.context.focus}"

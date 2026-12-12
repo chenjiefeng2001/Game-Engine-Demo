@@ -2321,6 +2321,18 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Animation_timeline_panel_is_registered_on_demand()
+    {
+        using var fixture = new Fixture();
+        var factory = new Nova.Editor.Views.Docking.EditorDockPanelFactory(
+            fixture.ViewModel);
+        Assert.AreEqual("editor.animation-timeline",
+            Nova.UI.Core.Docking.DockPanelIds.AnimationTimeline.ToString());
+        Assert.IsTrue(factory.CanCreate(
+            Nova.UI.Core.Docking.DockPanelIds.AnimationTimeline));
+    }
+
+    [TestMethod]
     public void Vertex_inspect_toggle_gates_and_reports_unavailable_honestly()
     {
         using var fixture = new Fixture();

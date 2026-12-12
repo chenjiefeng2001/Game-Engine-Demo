@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Nova.UI.Avalonia.Localization"
+             xmlns:nova="using:Nova.UI.Controls"
+             xmlns:vm="using:Nova.Editor.Views.ViewModels"
+             x:Class="Nova.Editor.Views.Docking.AnimationTimelinePanelView"
+             x:CompileBindings="True"
+             x:DataType="vm:SceneViewportViewModel">
+  <Border Classes="nova-panel" Padding="0" ClipToBounds="True">
+    <DockPanel>
+      <Border DockPanel.Dock="Top"
+              Padding="8,6"
+              Background="{DynamicResource Nova.Brush.color.bg.panel}"
+              BorderBrush="{DynamicResource Nova.Brush.color.border}"
+              BorderThickness="0,0,0,1">
+        <TextBlock Classes="nova-muted"
+                   VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis"
+                   Text="{loc:Text panel.animationtimeline.title}" />
+      </Border>
+
+      <Grid>
+        <TextBlock x:Name="EmptyStateText"
+                   Text="{loc:Text panel.animationtimeline.empty}"
+                   Classes="nova-muted"
+                   TextWrapping="Wrap"
+                   Margin="10"
+                   IsVisible="{Binding HasNoAnimationClips}" />
+        <ScrollViewer x:Name="TimelineScroll"
+                      IsVisible="{Binding HasAnimationClips}">
+          <StackPanel Margin="10" Spacing="8">
+            <ComboBox ItemsSource="{Binding AnimationClips}"
+                      SelectedIndex="{Binding AnimationClipActiveIndex, Mode=TwoWay}"
+                      AutomationProperties.Name="{loc:Text viewport.animclip.label}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding Display}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <CheckBox Content="{loc:Text viewport.animscrub.toggle}"
+                      IsChecked="{Binding AnimationScrubEnabled, Mode=TwoWay}"
+                      IsVisible="{Binding SupportsAnimationScrub}" />
+            <Slider Minimum="0"
+                    Maximum="{Binding AnimationScrubSliderMaximum}"
+                    Value="{Binding AnimationScrubTime, Mode=TwoWay}"
+                    IsEnabled="{Binding AnimationScrubEnabled}"
+                    IsVisible="{Binding SupportsAnimationScrub}"
+                    AutomationProperties.Name="{loc:Text viewport.animscrub.toggle}" />
+            <nova:NovaGrid ColumnDefinitions="Auto,Auto,Auto"
+                           ColumnSpacing="{DynamicResource Nova.Number.spacing.xs}"
+                           IsVisible="{Binding SupportsAnimationScrub}">
+              <TextBlock Grid.Column="0" Classes="nova-muted"
+                         Text="{Binding AnimationScrubTime, StringFormat='{}{0:0.00}s'}" />
+              <TextBlock Grid.Column="1" Classes="nova-muted"
+                         Text="{loc:Text viewport.animscrub.separator}" />
+              <TextBlock Grid.Column="2" Classes="nova-muted"
+                         Text="{Binding AnimationScrubDuration, StringFormat='{}{0:0.00}s'}" />
+            </nova:NovaGrid>
+
+            <CheckBox Content="{loc:Text viewport.animtransport.play}"
+                      IsChecked="{Binding AnimationTransportPlaying, Mode=TwoWay}"
+                      IsVisible="{Binding SupportsAnimationTransport}" />
+            <CheckBox Content="{loc:Text viewport.animtransport.loop}"
+                      IsChecked="{Binding AnimationTransportLoop, Mode=TwoWay}"
+                      IsVisible="{Binding SupportsAnimationTransport}" />
+            <Button Content="{loc:Text viewport.animtransport.restart}"
+                    Click="OnRestartClick"
+                    HorizontalAlignment="Left"
+                    IsVisible="{Binding SupportsAnimationTransport}" />
+            <TextBlock Classes="nova-muted"
+                       Text="{loc:Text viewport.animtransport.speed}"
+                       IsVisible="{Binding SupportsAnimationTransport}" />
+            <Slider Minimum="0.1" Maximum="4"
+                    Value="{Binding AnimationTransportSpeed, Mode=TwoWay}"
+                    IsVisible="{Binding SupportsAnimationTransport}"
+                    AutomationProperties.Name="{loc:Text viewport.animtransport.speed}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+  </Border>
+</UserControl>

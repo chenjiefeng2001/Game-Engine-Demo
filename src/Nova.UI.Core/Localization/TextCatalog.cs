@@ -150,6 +150,7 @@ public static class TextCatalogFactory
         yield return New("shell.view.toggle-console", "_Console");
         yield return New("shell.view.measurements", "_Measurements");
         yield return New("shell.view.script-log", "Script _Log");
+        yield return New("shell.view.animation-timeline", "Animation _Timeline");
         yield return New("shell.view.viewport", "_Viewport");
         yield return New("shell.toolbar.layout", "Layout");
         yield return New("shell.toolbar.layout.tip", "Layout options");
@@ -191,6 +192,9 @@ public static class TextCatalogFactory
         yield return New("panel.assets.title", "Assets");
         yield return New("panel.measurements.title", "Measurements");
         yield return New("panel.scriptlog.title", "Script Log");
+        yield return New("panel.animationtimeline.title", "Animation Timeline");
+        yield return New("panel.animationtimeline.empty",
+            "Select a skinned or morph-animated entity to scrub its clips.");
         yield return New("panel.scriptlog.empty", "No script output yet. Run a Lua editor script from the Assets panel.");
         yield return New("viewport.scriptlog.clear", "Clear");
         yield return New("panel.measurements.empty", "No measurements yet. Turn on Measure and click surface points in the viewport.");
@@ -595,6 +599,7 @@ public static class TextCatalogFactory
         yield return New("viewport.animtransport.restart", "Restart animation");
         yield return New("viewport.animclip.label", "Animation clip");
         yield return New("viewport.animtransport.speed", "Playback speed");
+        yield return New("viewport.animscrub.separator", " / ");
         yield return New("viewport.screenshot.title", "Save viewport PNG");
         yield return New("viewport.screenshot.saved", "Saved {0}");
         yield return New("viewport.screenshot.failed", "Screenshot failed");

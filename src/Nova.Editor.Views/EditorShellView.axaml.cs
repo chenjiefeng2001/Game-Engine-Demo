@@ -557,6 +557,28 @@ public partial class EditorShellView : UserControl, IDisposable
         UpdateDockState();
     }
 
+    private void OnAnimationTimelineMenuClick(object? sender, RoutedEventArgs e)
+    {
+        if (DockWorkspace is not { IsDisposed: false } dock)
+            return;
+
+        var result = dock.OpenPanel(DockPanelIds.AnimationTimeline);
+        if (!result.Success)
+        {
+            if (ViewModel is not null)
+                ViewModel.StatusText = result.Diagnostic;
+            return;
+        }
+
+        if (dock.Workspace.MainRoot.TryFindPanel(
+                DockPanelIds.AnimationTimeline, out var group, out _))
+        {
+            dock.ActivateTab(group!.Id, DockPanelIds.AnimationTimeline);
+        }
+
+        UpdateDockState();
+    }
+
     private void OnMeasurementsMenuClick(object? sender, RoutedEventArgs e)
     {
         if (DockWorkspace is not { IsDisposed: false } dock)
