@@ -1071,6 +1071,55 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         s.sawSkinAttributes = true;
     }
 
+    // Morph targets: bake the mesh's static weights into the base
+    // POSITION/NORMAL deltas (in local space, before the world bake
+    // below). Dynamic morph animation (weights channels) is not
+    // supported by the runtime in v1 — BuildGltfAnimations warns.
+    if (prim.contains("targets") && prim["targets"].is_array() &&
+        !prim["targets"].empty()) {
+        std::vector<double> morphWeights;
+        if (mesh.contains("weights") && mesh["weights"].is_array()) {
+            for (const auto& w : mesh["weights"])
+                if (w.is_number()) morphWeights.push_back(w.get<double>());
+        }
+        const Json& targets = prim["targets"];
+        for (size_t ti = 0; ti < targets.size(); ++ti) {
+            const double weight =
+                ti < morphWeights.size() ? morphWeights[ti] : 0.0;
+            if (weight == 0.0)
+                continue;
+            const Json& target = targets[ti];
+            if (!target.is_object())
+                continue;
+            const auto applyDelta = [&](const char* field,
+                                        std::vector<float>* base,
+                                        uint32_t baseCount) {
+                uint32_t deltaIdx = 0xFFFFFFFFu;
+                if (!GetU32(target, field, &deltaIdx))
+                    return;
+                std::vector<float> deltas;
+                uint32_t deltaCount = 0;
+                if (!ResolveFloatAttribute<3>(
+                        s, deltaIdx, &deltas, &deltaCount,
+                        LocJoin(loc, "targets")) ||
+                    deltaCount != baseCount) {
+                    Diag(s, ImportSeverity::Warning, kCodeMorphDropped, loc,
+                         "morph delta unusable; target dropped");
+                    return;
+                }
+                const float w = static_cast<float>(weight);
+                for (size_t vi = 0; vi < base->size(); ++vi)
+                    (*base)[vi] += w * deltas[vi];
+            };
+            applyDelta("POSITION", &positions, posCount);
+            if (nrmCount == posCount)
+                applyDelta("NORMAL", &normals, nrmCount);
+            if (target.contains("TANGENT"))
+                Diag(s, ImportSeverity::Warning, kCodeMorphDropped, loc,
+                     "morph tangent deltas ignored in v1");
+        }
+    }
+
     uint32_t indicesCount = 0;
     std::vector<uint32_t> localIndices;
     if (prim.contains("indices")) {
@@ -1505,6 +1554,15 @@ void BuildGltfAnimations(ParserState& s) {
                 !target.contains("path") || !target["path"].is_string())
                 continue;
             const std::string path = target["path"].get<std::string>();
+            if (path == "weights") {
+                // Morph-target animation has no runtime representation
+                // in v1 (static mesh.weights are baked at the primitive).
+                Diag(s, ImportSeverity::Warning, kCodeMorphDropped,
+                     "animations",
+                     "morph weights animation unsupported in v1; scaled "
+                     "static weights only");
+                continue;
+            }
             if (path != "translation" && path != "rotation" &&
                 path != "scale")
                 continue;
@@ -1518,12 +1576,7 @@ void BuildGltfAnimations(ParserState& s) {
             if (sampler.contains("interpolation") &&
                 sampler["interpolation"].is_string())
                 interpolation = sampler["interpolation"].get<std::string>();
-            if (interpolation == "CUBICSPLINE") {
-                Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
-                     "animations",
-                     "CUBICSPLINE channel skipped in v1");
-                continue;
-            }
+            const bool cubic = interpolation == "CUBICSPLINE";
             uint32_t inputIdx = 0, outputIdx = 0;
             if (!GetU32(sampler, "input", &inputIdx) ||
                 !GetU32(sampler, "output", &outputIdx))
@@ -1541,8 +1594,60 @@ void BuildGltfAnimations(ParserState& s) {
                                            "animations.sampler.output")
                 : ResolveFloatAttribute<3>(s, outputIdx, &values, &valueCount,
                                            "animations.sampler.output");
-            if (!resolved || valueCount != timeCount || timeCount == 0)
+            if (!resolved || timeCount == 0)
                 continue;
+            if (cubic) {
+                if (path == "rotation") {
+                    Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped,
+                         "animations",
+                         "CUBICSPLINE rotation channel skipped in v1");
+                    continue;
+                }
+                if (valueCount != 3 * timeCount)
+                    continue;
+                // Resample the cubic Hermite segments (glTF tangents are
+                // scaled by segment duration) into linear keys.
+                std::vector<float> sampledTimes;
+                std::vector<float> sampledValues;
+                sampledTimes.reserve(static_cast<size_t>(timeCount) * 8);
+                sampledValues.reserve(static_cast<size_t>(timeCount) * 24);
+                const auto triplet = [&](uint32_t key, uint32_t slot,
+                                         uint32_t comp) {
+                    return values[(static_cast<size_t>(key) * 3 + slot) * 3 +
+                                  comp];
+                };
+                for (uint32_t ki = 0; ki + 1 < timeCount; ++ki) {
+                    const float t0 = times[ki];
+                    const float dt = times[ki + 1] - t0;
+                    for (uint32_t step = 0; step < 8; ++step) {
+                        const float u =
+                            static_cast<float>(step) / 8.0f;
+                        const float u2 = u * u;
+                        const float u3 = u2 * u;
+                        const float h00 = 2 * u3 - 3 * u2 + 1;
+                        const float h10 = u3 - 2 * u2 + u;
+                        const float h01 = -2 * u3 + 3 * u2;
+                        const float h11 = u3 - u2;
+                        sampledTimes.push_back(t0 + u * dt);
+                        for (uint32_t c = 0; c < 3; ++c) {
+                            sampledValues.push_back(
+                                h00 * triplet(ki, 1, c) +
+                                h10 * dt * triplet(ki, 2, c) +
+                                h01 * triplet(ki + 1, 1, c) +
+                                h11 * dt * triplet(ki + 1, 0, c));
+                        }
+                    }
+                }
+                sampledTimes.push_back(times.back());
+                for (uint32_t c = 0; c < 3; ++c)
+                    sampledValues.push_back(
+                        triplet(timeCount - 1, 1, c));
+                times = std::move(sampledTimes);
+                values = std::move(sampledValues);
+                timeCount = static_cast<uint32_t>(times.size());
+            } else if (valueCount != timeCount) {
+                continue;
+            }
             // IR/evaluator property names: translation -> position.
             const std::string property =
                 path == "translation" ? "position" : path;
@@ -1553,6 +1658,7 @@ void BuildGltfAnimations(ParserState& s) {
                 AnimationTrackIR track;
                 track.bone = boneIt->second;
                 track.property = property;
+                track.interpolation = interpolation == "STEP" ? 1 : 0;
                 clip.tracks.push_back(std::move(track));
                 trackIt = trackByKey.emplace(
                     trackKey, &clip.tracks.back()).first;

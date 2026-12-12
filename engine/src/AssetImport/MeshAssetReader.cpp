@@ -429,6 +429,20 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
                     return Fail(kCodeMeshAssetInvalid,
                                 trackWhere + ".property invalid");
                 }
+                if (trackJson.contains("interpolation")) {
+                    if (!trackJson["interpolation"].is_string()) {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    trackWhere + ".interpolation invalid");
+                    }
+                    const std::string mode =
+                        trackJson["interpolation"].get<std::string>();
+                    if (mode == "STEP") {
+                        track.interpolation = 1;
+                    } else if (mode != "LINEAR") {
+                        return Fail(kCodeMeshAssetInvalid,
+                                    trackWhere + ".interpolation invalid");
+                    }
+                }
                 const Json& keys = trackJson["keys"];
                 if (keys.size() > kMaxTotalVertices) {
                     return Fail(kCodeMeshAssetInvalid,

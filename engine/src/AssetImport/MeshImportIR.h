@@ -95,6 +95,7 @@ struct AnimationTrackIR
 {
     int32_t bone = -1;
     std::string property; // "position" | "rotation" | "scale"
+    int32_t interpolation = 0; // 0=Linear, 1=Step
     struct Key {
         float time = 0.0f;
         float value[3] = {0, 0, 0};

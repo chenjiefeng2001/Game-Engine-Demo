@@ -101,6 +101,8 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                 Json jt = Json::object();
                 jt["bone"] = static_cast<int64_t>(track.bone);
                 jt["property"] = track.property;
+                jt["interpolation"] =
+                    track.interpolation == 1 ? "STEP" : "LINEAR";
                 Json keys = Json::array();
                 for (const auto& key : track.keys) {
                     Json jk = Json::object();

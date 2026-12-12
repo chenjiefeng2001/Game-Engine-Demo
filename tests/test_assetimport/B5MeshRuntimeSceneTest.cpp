@@ -404,6 +404,7 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     AnimationTrackIR spineRot;
     spineRot.bone = 1;
     spineRot.property = "rotation";
+    spineRot.interpolation = 1; // Step
     spineRot.keys.push_back(AnimationTrackIR::Key{0.0f, {0, 0, 0}});
     spineRot.keys.push_back(AnimationTrackIR::Key{1.0f, {0, 0, 90}});
     clip.tracks = {hipsPos, spineRot};
@@ -447,6 +448,12 @@ TEST(MeshRuntimeSceneGLTest, SkinnedMeshAttachesSkeletonOnSync) {
     EXPECT_EQ(skin->GetAnimation()->GetName(), "Lift");
     EXPECT_FLOAT_EQ(skin->GetAnimation()->GetDuration(), 1.0f);
     EXPECT_FALSE(skin->GetAnimation()->IsPlaying());
+    ASSERT_NE(skin->GetAnimation()->GetFloatTrack("Spine.rotation"),
+              nullptr);
+    EXPECT_EQ(skin->GetAnimation()
+                  ->GetFloatTrack("Spine.rotation")
+                  ->GetInterpolation(),
+              Engine::AnimationInterpolation::Step);
 
     // Bind-time scrub must be identity skinning for both bones.
     skin->ScrubTo(0.0f);
