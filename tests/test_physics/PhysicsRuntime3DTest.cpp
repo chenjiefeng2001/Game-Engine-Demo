@@ -14,6 +14,7 @@
 #include "Engine/Core/GameObject/RigidBodyComponent.h"
 #include "Engine/Core/Physics/PhysicsRuntime3D.h"
 #include "Engine/Core/Scene/Scene.h"
+#include "Engine/Jolt/JoltPhysicsWorld.h"
 
 #include <cmath>
 #include <limits>
@@ -206,6 +207,57 @@ TEST(PhysicsRuntime3DGate, CategoryMaskMatchRestsOnGround) {
     EXPECT_GT(endY, 0.8f) << "matching masks must rest on the ground";
     EXPECT_LT(endY, 1.3f);
     runtime.Stop();
+}
+
+TEST(PhysicsRuntime3DGate, QueriesRespectCategoryMask) {
+    JoltPhysicsWorld world;
+    PhysicsWorldConfig3D config;
+    config.gravity = {0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(world.Init(config));
+
+    BodyDef3D boxDef;
+    boxDef.type = BodyType3D::Static;
+    boxDef.position = {0.0f, 0.0f, 0.0f};
+    boxDef.shape.type = ShapeType3D::Box;
+    boxDef.shape.boxHalfExtents = {1.0f, 1.0f, 1.0f};
+    boxDef.categoryBits = 0x0002;
+    auto box = world.CreateBody(boxDef);
+    ASSERT_NE(box, nullptr);
+
+    BodyDef3D ballDef;
+    ballDef.type = BodyType3D::Static;
+    ballDef.position = {0.0f, 3.0f, 0.0f};
+    ballDef.shape.type = ShapeType3D::Sphere;
+    ballDef.shape.sphereRadius = 0.5f;
+    ballDef.categoryBits = 0x0001;
+    auto ball = world.CreateBody(ballDef);
+    ASSERT_NE(ball, nullptr);
+
+    const Vec3 from{0.0f, 5.0f, 0.0f};
+    const Vec3 to{0.0f, -5.0f, 0.0f};
+    const auto all = world.RayCast(from, to);
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_EQ(all[0].body, ball.get()) << "nearest hit is the sphere";
+    const auto boxOnly = world.RayCast(from, to, 0x0002);
+    ASSERT_EQ(boxOnly.size(), 1u);
+    EXPECT_EQ(boxOnly[0].body, box.get())
+        << "mask 0x0002 must skip the sphere and reach the box";
+    EXPECT_TRUE(world.RayCast(from, to, 0x0004).empty());
+
+    const Vec3 origin{0.0f, 0.0f, 0.0f};
+    const Vec3 half{1.0f, 1.0f, 1.0f};
+    EXPECT_EQ(world.QueryAABB(origin, half).size(), 1u);
+    EXPECT_EQ(world.QueryAABB(origin, half, 0x0002).size(), 1u);
+    EXPECT_TRUE(world.QueryAABB(origin, half, 0x0001).empty());
+
+    const Vec3 ballCenter{0.0f, 3.0f, 0.0f};
+    EXPECT_EQ(world.QuerySphere(ballCenter, 1.0f).size(), 1u);
+    EXPECT_EQ(world.QuerySphere(ballCenter, 1.0f, 0x0001).size(), 1u);
+    EXPECT_TRUE(world.QuerySphere(ballCenter, 1.0f, 0x0002).empty());
+
+    world.DestroyBody(box.get());
+    world.DestroyBody(ball.get());
+    world.Shutdown();
 }
 
 TEST(PhysicsRuntime3DGate, StopAndRestartAndInvalidDelta) {

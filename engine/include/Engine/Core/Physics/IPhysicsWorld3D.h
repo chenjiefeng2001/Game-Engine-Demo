@@ -85,9 +85,12 @@ namespace Engine {
          * @param from 起点（世界空间）
          * @param to   终点（世界空间）
          * @return 按距离排序的所有被击中物体
+         * @param categoryMask 查询掩码：仅返回 categoryBits 与之相交的刚体；
+         *        0xFFFF（默认）不过滤，与旧行为一致。
          */
         virtual std::vector<RayCastResult3D> RayCast(const Vec3& from,
-                                                       const Vec3& to) = 0;
+                                                       const Vec3& to,
+                                                       uint16 categoryMask = 0xFFFF) = 0;
 
         /**
          * @brief 范围查询（AABB）
@@ -96,7 +99,8 @@ namespace Engine {
          * @return 包围盒与查询区域重叠的所有物体
          */
         virtual std::vector<IPhysicsBody3D*> QueryAABB(const Vec3& center,
-                                                         const Vec3& halfSize) = 0;
+                                                         const Vec3& halfSize,
+                                                         uint16 categoryMask = 0xFFFF) = 0;
 
         /**
          * @brief 球体重叠查询
@@ -105,7 +109,8 @@ namespace Engine {
          * @return 与球体重叠的所有物体
          */
         virtual std::vector<IPhysicsBody3D*> QuerySphere(const Vec3& center,
-                                                           float32 radius) = 0;
+                                                           float32 radius,
+                                                           uint16 categoryMask = 0xFFFF) = 0;
 
         // ── 重力 ──
         virtual void  SetGravity(const Vec3& gravity) = 0;

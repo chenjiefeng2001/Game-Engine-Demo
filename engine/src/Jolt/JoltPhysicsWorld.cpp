@@ -245,9 +245,13 @@ void JoltPhysicsWorld::Shutdown() {
     m_ShapeFilter = nullptr;
     m_BodyFilters.clear();
     delete m_ObjectLayerFilter;
+    m_ObjectLayerFilter = nullptr;
     delete m_ObjectVsBPFilter;
+    m_ObjectVsBPFilter = nullptr;
     delete m_BPInterface;
+    m_BPInterface = nullptr;
     delete m_JobSystemAdapter;
+    m_JobSystemAdapter = nullptr;
     delete m_TempAllocator;
     m_TempAllocator = nullptr;
     m_JobSystemAdapter = nullptr;
@@ -481,8 +485,30 @@ bool JoltPhysicsWorld::IsBodyValid(uint64 bodyID) {
     return lock.Succeeded() && lock.GetBody().IsInBroadPhase();
 }
 
+bool JoltPhysicsWorld::CategoryMaskBodyFilter::ShouldCollide(
+    const JPH::BodyID& inBodyID) const {
+    if (m_Mask == 0xFFFF)
+        return true;
+    const auto it = m_Registry->find(inBodyID.GetIndex());
+    const uint16 category = it != m_Registry->end() ? it->second.categoryBits
+                                                   : 0x0001;
+    return (category & m_Mask) != 0;
+}
+
+bool JoltPhysicsWorld::CategoryMatchesQuery(JPH::BodyID id,
+                                            uint16 categoryMask) const {
+    if (categoryMask == 0xFFFF)
+        return true;
+    const auto it = m_BodyFilters.find(id.GetIndex());
+    const uint16 category = it != m_BodyFilters.end()
+                                ? it->second.categoryBits
+                                : 0x0001;
+    return (category & categoryMask) != 0;
+}
+
 // ── 查询 ──
-std::vector<RayCastResult3D> JoltPhysicsWorld::RayCast(const Vec3& from, const Vec3& to) {
+std::vector<RayCastResult3D> JoltPhysicsWorld::RayCast(const Vec3& from, const Vec3& to,
+                                                       uint16 categoryMask) {
     std::vector<RayCastResult3D> results;
     JPH::RRayCast ray(JPH::Vec3(from.x, from.y, from.z), JPH::Vec3(to.x - from.x, to.y - from.y, to.z - from.z));
     JPH::RayCastSettings settings;
@@ -503,7 +529,10 @@ std::vector<RayCastResult3D> JoltPhysicsWorld::RayCast(const Vec3& from, const V
     };
 
     RayCollector collector;
-    m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, settings, collector);
+    CategoryMaskBodyFilter bodyFilter(&m_BodyFilters, categoryMask);
+    m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(
+        ray, settings, collector, JPH::BroadPhaseLayerFilter{},
+        JPH::ObjectLayerFilter{}, bodyFilter);
 
     if (collector.Hit()) {
         RayCastResult3D result;
@@ -525,7 +554,8 @@ std::vector<RayCastResult3D> JoltPhysicsWorld::RayCast(const Vec3& from, const V
     return results;
 }
 
-std::vector<IPhysicsBody3D*> JoltPhysicsWorld::QueryAABB(const Vec3& center, const Vec3& halfSize) {
+std::vector<IPhysicsBody3D*> JoltPhysicsWorld::QueryAABB(const Vec3& center, const Vec3& halfSize,
+                                                           uint16 categoryMask) {
     std::vector<IPhysicsBody3D*> results;
 
     JPH::AABox box(
@@ -550,6 +580,8 @@ std::vector<IPhysicsBody3D*> JoltPhysicsWorld::QueryAABB(const Vec3& center, con
     m_PhysicsSystem.GetBroadPhaseQuery().CollideAABox(box, collector);
 
     for (const JPH::BodyID& bodyID : collector.mHits) {
+        if (!CategoryMatchesQuery(bodyID, categoryMask))
+            continue;
         uint64 id = BodyIDToU64(bodyID);
         IPhysicsBody3D* body = GetBodyByID(id);
         if (body) results.push_back(body);
@@ -559,7 +591,7 @@ std::vector<IPhysicsBody3D*> JoltPhysicsWorld::QueryAABB(const Vec3& center, con
 
 // ── v4.0: 精确 QuerySphere（使用窄阶段 CollideShape 替代 AABB 近似） ──
 std::vector<IPhysicsBody3D*> JoltPhysicsWorld::QuerySphere(
-    const Vec3& center, float32 radius)
+    const Vec3& center, float32 radius, uint16 categoryMask)
 {
     std::vector<IPhysicsBody3D*> results;
 
@@ -580,11 +612,13 @@ std::vector<IPhysicsBody3D*> JoltPhysicsWorld::QuerySphere(
     settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
 
     // 使用窄阶段精确形状碰撞检测
+    CategoryMaskBodyFilter bodyFilter(&m_BodyFilters, categoryMask);
     m_PhysicsSystem.GetNarrowPhaseQuery().CollideShape(
         &sphere, JPH::Vec3::sReplicate(1.0f),
         centerTransform, settings,
         JPH::RVec3::sZero(),
-        collector);
+        collector, JPH::BroadPhaseLayerFilter{},
+        JPH::ObjectLayerFilter{}, bodyFilter);
 
     for (const JPH::BodyID& bodyID : collector.mHits) {
         uint64 id = BodyIDToU64(bodyID);
