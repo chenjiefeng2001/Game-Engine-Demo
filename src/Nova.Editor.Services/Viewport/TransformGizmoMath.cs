@@ -1128,6 +1128,35 @@ public static class TransformGizmoMath
         return (point - (a + ab * t)).Length();
     }
 
+    /// <summary>
+    /// Indices of world points whose projection falls inside the
+    /// inclusive screen rectangle (min/max may be given in any order).
+    /// Points behind the camera fail projection and are skipped.
+    /// </summary>
+    public static bool TryFindPointsInRect(float[]? viewProjection,
+        IReadOnlyList<Vector3> worldPoints, float width, float height,
+        Vector2 min, Vector2 max, List<int> hits)
+    {
+        hits.Clear();
+        if (viewProjection is null || viewProjection.Length < 16 ||
+            width < 1f || height < 1f)
+            return false;
+        var loX = Math.Min(min.X, max.X);
+        var hiX = Math.Max(min.X, max.X);
+        var loY = Math.Min(min.Y, max.Y);
+        var hiY = Math.Max(min.Y, max.Y);
+        for (var i = 0; i < worldPoints.Count; i++)
+        {
+            if (!TryProjectWorld(viewProjection, worldPoints[i], width,
+                    height, out var screen))
+                continue;
+            if (screen.X >= loX && screen.X <= hiX &&
+                screen.Y >= loY && screen.Y <= hiY)
+                hits.Add(i);
+        }
+        return hits.Count > 0;
+    }
+
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
     {
