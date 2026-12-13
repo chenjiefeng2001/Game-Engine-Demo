@@ -83,6 +83,8 @@ uniform vec2 u_ThickUvOffset=vec2(0.0);uniform vec2 u_ThickUvScale=vec2(1.0);
 uniform float u_ThickUvRotation=0.0;uniform vec2 u_ThickUvCenter=vec2(0.0);
 uniform sampler2D u_TransmissionFrame;uniform int u_HasTransmissionFrame=0;
 uniform vec2 u_ViewportSize=vec2(1.0);
+uniform float u_Ior=1.5;
+uniform mat4 u_Model;uniform mat4 u_View;uniform mat4 u_Projection;
 uniform sampler2D u_ClearcoatRoughnessMap;uniform bool u_HasClearcoatRoughnessMap=false;
 uniform int u_ClearcoatRoughnessUvSet=0;
 uniform vec2 u_ClearcoatRoughUvOffset=vec2(0.0);uniform vec2 u_ClearcoatRoughUvScale=vec2(1.0);
@@ -565,13 +567,20 @@ void main(){
     }
     result+=direct;
     if(u_HasTransmissionFrame!=0&&transmissionAmount>0.0){
-        vec2 screenUv=gl_FragCoord.xy/max(u_ViewportSize,vec2(1.0));
-        float maxLod=float(max(textureQueryLevels(u_TransmissionFrame)-1,0));
-        vec3 transmitted=textureLod(u_TransmissionFrame,screenUv,roughness*maxLod).rgb;
-        vec3 attenuation=exp(-(vec3(1.0)-u_AttenuationColor)*transThickness/max(u_AttenuationDistance,1e-4));
+        // Refracted ray through the volume (three.js getIBLVolumeRefraction
+        // structure, linear mip sampling instead of bicubic).
+        vec3 refrDir=refract(-V,N,1.0/max(u_Ior,1.0));
+        vec3 modelScale=vec3(length(u_Model[0].xyz),length(u_Model[1].xyz),length(u_Model[2].xyz));
+        vec3 transRay=refrDir*transThickness*modelScale;
+        vec4 ndcPos=u_Projection*u_View*vec4(v_WorldPos+transRay,1.0);
+        vec2 refrUv=ndcPos.xy/max(ndcPos.w,1e-6)*0.5+0.5;
+        float lod=log2(float(textureSize(u_TransmissionFrame,0).x))
+            *roughness*clamp(u_Ior*2.0-2.0,0.0,1.0);
+        vec3 transmitted=textureLod(u_TransmissionFrame,refrUv,lod).rgb;
+        vec3 attenuation=exp(log(max(u_AttenuationColor,vec3(1e-6)))
+            *(length(transRay)/max(u_AttenuationDistance,1e-4)));
         result*=(1.0-transmissionAmount);
         result+=transmitted*attenuation*transmissionAmount;
-
     }
     {
         vec3 emissiveTerm=u_Emissive;
