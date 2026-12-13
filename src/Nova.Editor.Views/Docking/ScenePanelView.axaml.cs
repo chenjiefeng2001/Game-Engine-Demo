@@ -107,6 +107,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private bool _marqueeArmed;
     private Point _marqueeOrigin;
     private Point _marqueeCurrent;
+    private bool _meshMarqueeArmed;
+    private Point _meshMarqueeOrigin;
+    private Point _meshMarqueeCurrent;
+    private bool _meshMarqueeAdditive;
+    private bool _meshMarqueeToggle;
     private int _marqueePendingFrames;
     private bool _marqueeAdditive;
     private bool _marqueeToggle;
@@ -1532,6 +1537,23 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         }
 
         if (point.Properties.IsLeftButtonPressed &&
+            _viewModel is { MeshEditEnabled: true, MeshEditNode: not null } &&
+            _source is { Capabilities.SupportsMeshEdit: true })
+        {
+            // Mesh-edit box select owns the left press (the drag/gizmo
+            // attempts above already declined); a sub-threshold release
+            // falls back to the ordinary element click-pick.
+            _meshMarqueeArmed = true;
+            _meshMarqueeOrigin = point.Position;
+            _meshMarqueeCurrent = point.Position;
+            _meshMarqueeAdditive = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            _meshMarqueeToggle = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            e.Pointer.Capture(ViewportCanvas);
+            e.Handled = true;
+            return;
+        }
+
+        if (point.Properties.IsLeftButtonPressed &&
             _source is { Capabilities.SupportsRegionPick: true } &&
             !_pickArmed)
         {
@@ -2722,6 +2744,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        if (_meshMarqueeArmed)
+        {
+            _meshMarqueeCurrent = point.Position;
+            UpdateMeshMarqueeOverlay();
+            return;
+        }
+
         if (_marqueeArmed)
         {
             _marqueeCurrent = point.Position;
@@ -3341,6 +3370,40 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         return cache;
     }
 
+    private void UpdateMeshMarqueeOverlay()
+    {
+        var x = Math.Min(_meshMarqueeOrigin.X, _meshMarqueeCurrent.X);
+        var y = Math.Min(_meshMarqueeOrigin.Y, _meshMarqueeCurrent.Y);
+        MarqueeOverlay.IsVisible = true;
+        MarqueeOverlay.Margin = new Thickness(x, y, 0, 0);
+        MarqueeOverlay.Width = Math.Abs(_meshMarqueeCurrent.X - _meshMarqueeOrigin.X);
+        MarqueeOverlay.Height = Math.Abs(_meshMarqueeCurrent.Y - _meshMarqueeOrigin.Y);
+        GesturePolyline.IsVisible = false;
+    }
+
+    private void CommitMeshMarquee(Point release)
+    {
+        if (_viewModel is not { MeshEditEnabled: true, MeshEditNode: { } node }
+            sceneVm ||
+            !TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight))
+            return;
+        var originPane = new Vector2((float)(_meshMarqueeOrigin.X - paneX),
+            (float)(_meshMarqueeOrigin.Y - paneY));
+        if (Distance(release, _meshMarqueeOrigin) <= 4d)
+        {
+            sceneVm.PickMeshElementAt(node, originPane, _viewProjection,
+                (float)paneWidth, (float)paneHeight, _meshMarqueeAdditive);
+            return;
+        }
+        var currentPane = new Vector2((float)(release.X - paneX),
+            (float)(release.Y - paneY));
+        sceneVm.SelectMeshElementsInRect(originPane, currentPane,
+            _viewProjection, (float)paneWidth, (float)paneHeight,
+            _meshMarqueeAdditive, _meshMarqueeToggle);
+    }
+
     private void UpdateMarqueeOverlay()
     {
         if (_marqueeShape == SceneViewportSelectionShape.Box)
@@ -3410,6 +3473,7 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _focusClickCount = 0;
         _focusOnPick = false;
         _marqueeArmed = false;
+        _meshMarqueeArmed = false;
         _marqueePendingFrames = 0;
         _altClickPending = false;
         _cyclePickPending = false;
@@ -3517,6 +3581,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             // The ruler consumed the press; do not run the selection fallback
             // and keep the last result message visible.
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_meshMarqueeArmed)
+        {
+            _meshMarqueeArmed = false;
+            MarqueeOverlay.IsVisible = false;
+            GesturePolyline.IsVisible = false;
+            CommitMeshMarquee(e.GetPosition(ViewportCanvas));
             e.Pointer.Capture(null);
             e.Handled = true;
             return;

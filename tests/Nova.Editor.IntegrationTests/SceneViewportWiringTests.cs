@@ -2357,6 +2357,37 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_rect_pick_finds_projected_points()
+    {
+        var identity = new float[]
+        {
+            1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+        };
+        // Identity VP over 100x100: (0,0)->(50,50), (1,1)->(100,0),
+        // (-1,-1)->(0,100).
+        var points = new[]
+        {
+            new Vector3(0f, 0f, 0f), new Vector3(1f, 1f, 0f),
+            new Vector3(-1f, -1f, 0f),
+        };
+        var hits = new List<int>();
+        Assert.IsTrue(TransformGizmoMath.TryFindPointsInRect(identity,
+            points, 100f, 100f, new Vector2(40f, 40f), new Vector2(60f, 60f),
+            hits));
+        CollectionAssert.AreEqual(new[] { 0 }, hits);
+        // Reversed corners normalize.
+        Assert.IsTrue(TransformGizmoMath.TryFindPointsInRect(identity,
+            points, 100f, 100f, new Vector2(110f, 110f),
+            new Vector2(-10f, -10f), hits));
+        CollectionAssert.AreEqual(new[] { 0, 1, 2 }, hits);
+        Assert.IsFalse(TransformGizmoMath.TryFindPointsInRect(identity,
+            points, 100f, 100f, new Vector2(200f, 200f),
+            new Vector2(210f, 210f), hits));
+        Assert.AreEqual(0, hits.Count);
+    }
+
+    [TestMethod]
     public void Mesh_axis_drag_math_constrains_to_axis()
     {
         var identity = new float[]
