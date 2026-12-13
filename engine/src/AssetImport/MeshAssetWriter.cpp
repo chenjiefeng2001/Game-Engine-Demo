@@ -224,6 +224,8 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.alphaMode == AlphaModeIR::Mask) am = "MASK";
     else if (material.alphaMode == AlphaModeIR::Blend) am = "BLEND";
     doc["alphaMode"] = am;
+    if (material.unlit)
+        doc["unlit"] = true;
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);

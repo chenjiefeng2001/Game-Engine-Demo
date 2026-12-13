@@ -431,6 +431,7 @@ namespace Engine {
         // glTF metallic-roughness (G=roughness, B=metallic), occlusion
         // (R multiplies AO) and emissive (factor x map) texture slots.
         shader.SetVec3("u_Emissive", slot0.material.emissiveFactor);
+        shader.SetInt("u_UnlitMaterial", slot0.material.unlit ? 1 : 0);
         if (slot0.metallicRoughness.gpu &&
             slot0.metallicRoughness.gpu->IsValid()) {
             slot0.metallicRoughness.gpu->GetTexture()->Bind(10);
@@ -972,6 +973,7 @@ namespace Engine {
             {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_UnlitMaterial", 0);
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
@@ -1013,6 +1015,7 @@ namespace Engine {
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
                 static const float kUvZero3[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kUvZero3);
+                m_Shader->SetInt("u_UnlitMaterial", 0);
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1288,6 +1291,7 @@ namespace Engine {
             {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_UnlitMaterial", 0);
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
@@ -1363,6 +1367,7 @@ namespace Engine {
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
                 static const float kUvZero3[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kUvZero3);
+                m_Shader->SetInt("u_UnlitMaterial", 0);
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1637,6 +1642,7 @@ namespace Engine {
             {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_UnlitMaterial", 0);
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
@@ -1903,6 +1909,7 @@ namespace Engine {
             {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_UnlitMaterial", 0);
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);

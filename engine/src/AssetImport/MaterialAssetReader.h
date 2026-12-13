@@ -32,6 +32,7 @@ struct MaterialAsset
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
     float emissiveFactor[3] = {0, 0, 0};
+    bool unlit = false;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND
     MaterialTextureRef baseColor;

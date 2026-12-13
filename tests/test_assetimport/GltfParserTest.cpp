@@ -266,6 +266,33 @@ TEST(GltfParserTest, TexCoordBeyond1DropsWithWarningInsteadOfRejecting) {
         << "texture referencing UV set 2 must drop, not clamp or reject";
 }
 
+TEST(GltfParserTest, KhrMaterialsUnlitParsesAndIsAcceptedAsRequired) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["extensionsUsed"] =
+        Json::array({"KHR_materials_unlit"});
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_unlit"});
+    built.doc["materials"][0] = Json::object(
+        {{"name", "unlit-mat"},
+         {"extensions",
+          Json::object({{"KHR_materials_unlit", Json::object()}})}});
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    EXPECT_TRUE(result.mesh.materials[0].unlit);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
@@ -1045,7 +1072,7 @@ TEST(GltfParserTest, UnusedExtensionsUsedProducesWarningOnly) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["extensionsUsed"] =
-        Json::array({"KHR_materials_unlit"});
+        Json::array({"KHR_materials_clearcoat"});
     built.json = built.doc.dump();
     ScopedTempDir dir;
     dir.Write("tri.bin", built.bin.data(), built.bin.size());

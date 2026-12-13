@@ -129,7 +129,7 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "format", "formatVersion", "slot", "name", "baseColorFactor",
         "metallicFactor", "roughnessFactor", "emissiveFactor", "alphaCutoff",
         "alphaMode", "baseColorTexture", "normalTexture", "occlusionTexture",
-        "emissiveTexture", "metallicRoughnessTexture"};
+        "emissiveTexture", "metallicRoughnessTexture", "unlit"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -176,6 +176,11 @@ MaterialAssetReadResult ReadMaterialAssetJson(
     else if (alpha == "BLEND") out.alphaMode = 2;
     else return Fail(kCodeMaterialAssetInvalid,
                      "unknown alphaMode '" + alpha + "'");
+    if (doc.contains("unlit")) {
+        if (!doc["unlit"].is_boolean())
+            return Fail(kCodeMaterialAssetInvalid, "unlit invalid");
+        out.unlit = doc["unlit"].get<bool>();
+    }
 
     if (!ReadTextureRef(doc.contains("baseColorTexture")
                             ? doc["baseColorTexture"]
