@@ -3105,8 +3105,50 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         float[]? viewProjection, float paneWidth, float paneHeight,
         bool additive, bool toggle)
     {
-        if (!_meshEditEnabled || _meshEditNode is null ||
-            viewProjection is null)
+        if (viewProjection is null)
+            return false;
+        if (!TryBuildMeshEditCandidates(out var points, out var vertexIds,
+                out var edgeKeys, out var faceIds))
+            return false;
+        var hits = new List<int>();
+        _ = TransformGizmoMath.TryFindPointsInRect(viewProjection, points,
+            paneWidth, paneHeight, min, max, hits);
+        ApplyMeshEditCandidateHits(hits, vertexIds, edgeKeys, faceIds,
+            additive, toggle);
+        return true;
+    }
+
+    /// <summary>
+    /// Circle select: unions every element whose representative point
+    /// projects within the brush radius (pane pixels) of the center.
+    /// Painting semantics: always additive.
+    /// </summary>
+    public bool SelectMeshElementsInCircle(Vector2 center, float radius,
+        float[]? viewProjection, float paneWidth, float paneHeight)
+    {
+        if (viewProjection is null)
+            return false;
+        if (!TryBuildMeshEditCandidates(out var points, out var vertexIds,
+                out var edgeKeys, out var faceIds))
+            return false;
+        var hits = new List<int>();
+        _ = TransformGizmoMath.TryFindPointsInCircle(viewProjection, points,
+            paneWidth, paneHeight, center, radius, hits);
+        ApplyMeshEditCandidateHits(hits, vertexIds, edgeKeys, faceIds,
+            additive: true, toggle: false);
+        return true;
+    }
+
+    private bool TryBuildMeshEditCandidates(out List<Vector3> points,
+        out List<int> vertexIds, out List<(int A, int B)> edgeKeys,
+        out List<int> faceIds)
+    {
+        var localPoints = new List<Vector3>();
+        points = localPoints;
+        vertexIds = [];
+        edgeKeys = [];
+        faceIds = [];
+        if (!_meshEditEnabled || _meshEditNode is null)
             return false;
         if (!TryLoadMeshEditGeometry(out var vertices, out var indices))
             return false;
@@ -3120,18 +3162,20 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 (vertices[i].Position + offset) * world.Scale,
                 world.Rotation);
         }
-        var points = new List<Vector3>();
         void AddPoint(Vector3 localFinalSum, int count)
         {
             var local = localFinalSum / count;
-            points.Add(world.Position + Vector3.Transform(
+            localPoints.Add(world.Position + Vector3.Transform(
                 local * world.Scale, world.Rotation));
         }
         switch (_meshEditMode)
         {
             case MeshElementMode.Vertex:
                 for (var i = 0; i < vertices.Count; i++)
-                    points.Add(Final(i));
+                {
+                    localPoints.Add(Final(i));
+                    vertexIds.Add(i);
+                }
                 break;
             case MeshElementMode.Edge:
                 // Edge candidates are the distinct undirected edges.
@@ -3145,8 +3189,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                         if (a < 0 || b < 0 || a >= vertices.Count ||
                             b >= vertices.Count)
                             continue;
-                        if (!seen.Add((Math.Min(a, b), Math.Max(a, b))))
+                        var key = (Math.Min(a, b), Math.Max(a, b));
+                        if (!seen.Add(key))
                             continue;
+                        edgeKeys.Add(key);
                         var localA = vertices[a].Position +
                             (_meshEditOffsets.TryGetValue(a, out var oa)
                                 ? oa : Vector3.Zero);
@@ -3166,6 +3212,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                     if (a < 0 || b < 0 || c < 0 || a >= vertices.Count ||
                         b >= vertices.Count || c >= vertices.Count)
                         continue;
+                    faceIds.Add(f / 3);
                     var sum = Vector3.Zero;
                     foreach (var i in new[] { a, b, c })
                     {
@@ -3177,9 +3224,13 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 }
                 break;
         }
-        var hits = new List<int>();
-        _ = TransformGizmoMath.TryFindPointsInRect(viewProjection, points,
-            paneWidth, paneHeight, min, max, hits);
+        return true;
+    }
+
+    private void ApplyMeshEditCandidateHits(List<int> hits,
+        List<int> vertexIds, List<(int A, int B)> edgeKeys, List<int> faceIds,
+        bool additive, bool toggle)
+    {
         if (!additive && !toggle)
         {
             _meshEditVertices.Clear();
@@ -3190,52 +3241,23 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             case MeshElementMode.Vertex:
                 foreach (var hit in hits)
-                    ToggleOrAdd(_meshEditVertices, hit, toggle);
+                    if (hit < vertexIds.Count)
+                        ToggleOrAdd(_meshEditVertices, vertexIds[hit], toggle);
                 break;
             case MeshElementMode.Edge:
-                {
-                    var edgeList = new List<(int, int)>();
-                    var seen = new HashSet<(int, int)>();
-                    for (var f = 0; f + 2 < indices.Count; f += 3)
-                    {
-                        for (var e = 0; e < 3; e++)
-                        {
-                            var a = indices[f + e];
-                            var b = indices[f + (e + 1) % 3];
-                            if (a < 0 || b < 0 || a >= vertices.Count ||
-                                b >= vertices.Count)
-                                continue;
-                            var key = (Math.Min(a, b), Math.Max(a, b));
-                            if (seen.Add(key))
-                                edgeList.Add(key);
-                        }
-                    }
-                    foreach (var hit in hits)
-                        if (hit < edgeList.Count)
-                            ToggleOrAdd(_meshEditEdges, edgeList[hit], toggle);
-                    break;
-                }
+                foreach (var hit in hits)
+                    if (hit < edgeKeys.Count)
+                        ToggleOrAdd(_meshEditEdges, edgeKeys[hit], toggle);
+                break;
             default:
-                var faceOrdinal = -1;
-                var faceIndex = 0;
-                for (var f = 0; f + 2 < indices.Count; f += 3, faceIndex++)
-                {
-                    var a = indices[f];
-                    var b = indices[f + 1];
-                    var c = indices[f + 2];
-                    if (a < 0 || b < 0 || c < 0 || a >= vertices.Count ||
-                        b >= vertices.Count || c >= vertices.Count)
-                        continue;
-                    faceOrdinal++;
-                    if (hits.Contains(faceOrdinal))
-                        ToggleOrAdd(_meshEditFaces, faceIndex, toggle);
-                }
+                foreach (var hit in hits)
+                    if (hit < faceIds.Count)
+                        ToggleOrAdd(_meshEditFaces, faceIds[hit], toggle);
                 break;
         }
         Raise(nameof(MeshEditSelectedCount));
         Raise(nameof(HasMeshEditSelection));
         UpdateMeshEditStatus();
-        return true;
     }
 
     private static void ToggleOrAdd<T>(HashSet<T> set, T item, bool toggle)
