@@ -455,6 +455,8 @@ void main(){
     // original single authored term. The fallback contributes diffuse
     // irradiance only and is muted for metals to stay energy-honest.
     vec3 ambient;
+    vec3 sheenIndirect=vec3(0.0);
+    vec3 coatIndirect=vec3(0.0);
     if(u_HasIBL){
         float NdotV=max(dot(N,V),1e-4);
         vec3 F=FresnelSchlickRoughness(NdotV,F0,roughness);
@@ -480,15 +482,15 @@ void main(){
         vec3 specularIBL=prefiltered*(F*brdf.x+brdf.y);
         ambient=(kD*diffuse+specularIBL)*ao;
         if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0)
-            ambient+=irradiance*sheenColor*IBLSheenBRDF(N,V,sheenRoughness)*ao;
+            sheenIndirect+=irradiance*sheenColor*IBLSheenBRDF(N,V,sheenRoughness)*ao;
         if(coatAmount>0.0){
             vec3 coatRefl=reflect(-V,coatN);
             float coatMaxLod=float(max(textureQueryLevels(u_PrefilterMap)-1,1));
             vec3 coatRad=textureLod(u_PrefilterMap,coatRefl,coatRoughness*coatMaxLod).rgb*u_IBLIntensity;
             float coatNdotV=max(dot(coatN,V),0.0);
             vec2 coatBrdf=texture(u_BRDFLUT,vec2(coatNdotV,coatRoughness)).rg;
-            vec3 coatF=FresnelSchlickRoughness(coatNdotV,vec3(0.04)*coatAmount,coatRoughness);
-            ambient+=coatRad*(coatF*coatBrdf.x+coatBrdf.y)*ao;
+            vec3 coatF=FresnelSchlickRoughness(coatNdotV,vec3(0.04),coatRoughness);
+            coatIndirect+=coatRad*(coatF*coatBrdf.x+coatBrdf.y)*ao;
         }
     }else{
         ambient=u_AmbientColor*base.rgb*ao*(1.0-metallic);
@@ -515,6 +517,8 @@ void main(){
     }
     vec3 result=ambient;
     vec3 direct=vec3(0.0);
+    vec3 sheenDirect=vec3(0.0);
+    vec3 coatDirect=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
         direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic,anisoAt,anisoAb,anisoT,anisoB,iridFresnel,iridescence);
         if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0){
@@ -526,7 +530,7 @@ void main(){
                 float sheenV=V_Neubelt(max(dot(N,V),0.0),sheenNL);
                 float sheenDist=length(u_LightPos[i]-v_WorldPos);
                 float sheenAtten=1/(1+0.07*sheenDist+0.03*sheenDist*sheenDist);
-                direct+=sheenColor*(sheenD*sheenV)*u_LightColor[i]*u_LightIntensity[i]*sheenNL*sheenAtten;
+                sheenDirect+=sheenColor*(sheenD*sheenV)*u_LightColor[i]*u_LightIntensity[i]*sheenNL*sheenAtten;
             }
         }
         if(coatAmount>0.0){
@@ -540,11 +544,16 @@ void main(){
                 float coatDist=DistributionGGX(max(dot(coatN,H),0.0),coatRoughness);
                 float coatGeom=GeometrySmith(coatNdotV,coatNdotL,coatRoughness);
                 vec3 coatF=FresnelSchlick(max(dot(V,H),0.0),vec3(0.04));
-                direct+=(coatDist*coatGeom*coatF)/max(4.0*coatNdotV*coatNdotL,1e-4)
-                    *coatAmount*u_LightColor[i]*u_LightIntensity[i]*coatNdotL*coatAtten;
+                coatDirect+=(coatDist*coatGeom*coatF)/max(4.0*coatNdotV*coatNdotL,1e-4)
+                    *u_LightColor[i]*u_LightIntensity[i]*coatNdotL*coatAtten;
             }
         }}
-    if(u_ShadowEnabled&&u_LightCount>0)direct*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
+    if(u_ShadowEnabled&&u_LightCount>0){
+        float shadowFactor=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
+        direct*=shadowFactor;
+        sheenDirect*=shadowFactor;
+        coatDirect*=shadowFactor;
+    }
     result+=direct;
     if(u_HasTransmissionFrame!=0&&transmissionAmount>0.0){
         vec2 screenUv=gl_FragCoord.xy/max(u_ViewportSize,vec2(1.0));
@@ -563,6 +572,19 @@ void main(){
             emissiveTerm*=texture(u_EmissiveMap,u_EmissiveUvSet==1?emiUv1:emiUv0).rgb;
         }
         result+=emissiveTerm;
+    }
+    // Sheen/clearcoat energy compensation (three.js r160): the base
+    // layer is dimmed by each topping layer's share, then the layer
+    // terms are added back scaled by their amount.
+    {
+        float sheenMax=max(max(sheenColor.r,sheenColor.g),sheenColor.b);
+        float sheenEnergyComp=1.0-0.157*sheenMax;
+        result=result*sheenEnergyComp+sheenDirect+sheenIndirect;
+    }
+    if(coatAmount>0.0){
+        float dotNVcc=clamp(dot(coatN,V),0.0,1.0);
+        vec3 Fcc=vec3(0.04)+(vec3(1.0)-vec3(0.04))*pow(clamp(1.0-dotNVcc,0.0,1.0),5.0);
+        result=result*(1.0-coatAmount*Fcc)+(coatDirect+coatIndirect)*coatAmount;
     }
     // KHR_materials_unlit: final color is the base color term alone.
     if(u_UnlitMaterial!=0)result=base.rgb;
