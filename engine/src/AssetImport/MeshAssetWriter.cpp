@@ -224,6 +224,8 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.alphaMode == AlphaModeIR::Mask) am = "MASK";
     else if (material.alphaMode == AlphaModeIR::Blend) am = "BLEND";
     doc["alphaMode"] = am;
+    if (material.doubleSided)
+        doc["doubleSided"] = true;
     if (material.unlit)
         doc["unlit"] = true;
     if (material.specularFactor != 1.0f)

@@ -502,6 +502,31 @@ TEST(GltfParserTest, KhrMaterialsSpecGlossScalarConversion) {
         << "spec-gloss textures warn (scalar conversion only)";
 }
 
+TEST(GltfParserTest, DoubleSidedParsesWithDefaultFalse) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["materials"][0] = Json::object(
+        {{"name", "ds-mat"}, {"doubleSided", true}});
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    EXPECT_TRUE(result.mesh.materials[0].doubleSided);
+
+    BuiltDoc built2 = MakeTriangleGltf(d, false);
+    built2.json = built2.doc.dump();
+    ScopedTempDir dir2;
+    dir2.Write("tri.bin", built2.bin.data(), built2.bin.size());
+    const ImportResult result2 =
+        GltfParser::ParseGltfJson(ToBytes(built2.json), dir2.Path());
+    ASSERT_TRUE(result2.ok);
+    ASSERT_EQ(result2.mesh.materials.size(), 1u);
+    EXPECT_FALSE(result2.mesh.materials[0].doubleSided);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);

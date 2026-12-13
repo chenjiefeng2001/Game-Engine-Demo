@@ -470,6 +470,7 @@ namespace Engine {
                             slot0.material.clearcoatRoughnessFactor);
             shader.SetFloat("u_ClearcoatNormalScale",
                             slot0.material.clearcoatNormalScale);
+        shader.SetInt("u_DoubleSided", slot0.material.doubleSided ? 1 : 0);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -1080,6 +1081,7 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
@@ -1162,6 +1164,7 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
@@ -1478,6 +1481,7 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
@@ -1594,6 +1598,7 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
@@ -1909,6 +1914,7 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
@@ -2216,6 +2222,7 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);

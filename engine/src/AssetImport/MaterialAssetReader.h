@@ -45,6 +45,7 @@ struct MaterialAsset
     MaterialTextureRef clearcoatTexture;
     MaterialTextureRef clearcoatRoughnessTexture;
     MaterialTextureRef clearcoatNormalTexture;
+    bool doubleSided = false;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND
     MaterialTextureRef baseColor;

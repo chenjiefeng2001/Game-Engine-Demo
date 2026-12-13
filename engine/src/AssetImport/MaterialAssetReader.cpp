@@ -134,7 +134,8 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "specularTexture", "specularColorTexture", "ior",
         "clearcoatFactor", "clearcoatRoughnessFactor",
         "clearcoatNormalScale", "clearcoatTexture",
-        "clearcoatRoughnessTexture", "clearcoatNormalTexture"};
+        "clearcoatRoughnessTexture", "clearcoatNormalTexture",
+        "doubleSided"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -172,6 +173,11 @@ MaterialAssetReadResult ReadMaterialAssetJson(
     if (!doc.contains("alphaCutoff") ||
         !ReadFloat(doc["alphaCutoff"], &out.alphaCutoff))
         return Fail(kCodeMaterialAssetInvalid, "alphaCutoff invalid");
+    if (doc.contains("doubleSided")) {
+        if (!doc["doubleSided"].is_boolean())
+            return Fail(kCodeMaterialAssetInvalid, "doubleSided invalid");
+        out.doubleSided = doc["doubleSided"].get<bool>();
+    }
     std::string alpha;
     if (!doc.contains("alphaMode") || !doc["alphaMode"].is_string())
         return Fail(kCodeMaterialAssetInvalid, "alphaMode invalid");

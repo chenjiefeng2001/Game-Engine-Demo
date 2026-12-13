@@ -957,6 +957,15 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
             for (int i = 0; i < 3; ++i)
                 mat.emissiveFactor[i] = static_cast<float>(ef[i].get<double>());
         }
+        if (jm.contains("doubleSided")) {
+            if (!jm["doubleSided"].is_boolean()) {
+                Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                     LocJoin(loc, "doubleSided"),
+                     "doubleSided must be a boolean");
+                return false;
+            }
+            mat.doubleSided = jm["doubleSided"].get<bool>();
+        }
         if (jm.contains("ior")) {
             if (!jm["ior"].is_number()) {
                 Diag(s, ImportSeverity::Error, kCodeValueInvalid,

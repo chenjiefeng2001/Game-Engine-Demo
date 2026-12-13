@@ -126,7 +126,7 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
     {
         std::ofstream f(root / materialPath, std::ios::binary | std::ios::trunc);
         const std::string bytes =
-            R"JSON({"format":"material","formatVersion":1,"slot":0,"name":"PreviewRed","baseColorFactor":[1,0,0,1],"metallicFactor":0,"roughnessFactor":0.9,"emissiveFactor":[0,0,0],"alphaCutoff":0.5,"alphaMode":"OPAQUE","baseColorTexture":{"present":false},"normalTexture":{"present":false},"occlusionTexture":{"present":false},"emissiveTexture":{"present":false},"metallicRoughnessTexture":{"present":false}})JSON";
+            R"JSON({"format":"material","formatVersion":1,"slot":0,"name":"PreviewRed","baseColorFactor":[1,0,0,1],"metallicFactor":0,"roughnessFactor":0.9,"emissiveFactor":[0,0,0],"alphaCutoff":0.5,"alphaMode":"OPAQUE","doubleSided":true,"baseColorTexture":{"present":false},"normalTexture":{"present":false},"occlusionTexture":{"present":false},"emissiveTexture":{"present":false},"metallicRoughnessTexture":{"present":false}})JSON";
         f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     }
     ContentRegistry registry;

@@ -88,6 +88,7 @@ struct MaterialIR
     TextureReferenceIR clearcoatTexture;
     TextureReferenceIR clearcoatRoughnessTexture;
     TextureReferenceIR clearcoatNormalTexture;
+    bool doubleSided = false;
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;
     TextureReferenceIR baseColor;
