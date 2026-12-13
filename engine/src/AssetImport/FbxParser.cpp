@@ -999,20 +999,28 @@ void CollectFbxTexturePaths(const FbxNode& objects,
             if (!content->props.empty()) {
                 const FbxProp& prop = content->props.front();
                 // 'c' array prop: [count][encoding][byteLength][data];
-                // only uncompressed (encoding 0) media is decoded.
+                // encoding 0 (raw) and 1 (zlib) media are decoded.
                 if (prop.type == 'c' && !prop.hasOwned && prop.payload &&
                     prop.payloadSize >= 12) {
                     uint32_t count = 0, encoding = 0, compLen = 0;
                     std::memcpy(&count, prop.payload, 4);
                     std::memcpy(&encoding, prop.payload + 4, 4);
                     std::memcpy(&compLen, prop.payload + 8, 4);
-                    const size_t dataLen =
-                        encoding == 0 ? count : compLen;
-                    if (encoding == 0 && dataLen > 0 &&
-                        dataLen <= (64u << 20) &&
-                        12 + dataLen <= prop.payloadSize)
+                    if (encoding == 0 && count > 0 &&
+                        count <= (64u << 20) &&
+                        12 + static_cast<size_t>(count) <= prop.payloadSize)
                         bytes.assign(prop.payload + 12,
-                                     prop.payload + 12 + dataLen);
+                                     prop.payload + 12 + count);
+                    else if (encoding == 1 && compLen > 0 &&
+                             12 + static_cast<size_t>(compLen) <=
+                                 prop.payloadSize &&
+                             count <= (64u << 20)) {
+                        std::vector<uint8_t> inflated;
+                        if (InflateZlib(prop.payload + 12, compLen, count,
+                                        &inflated) &&
+                            inflated.size() == count)
+                            bytes = std::move(inflated);
+                    }
                 }
             }
             if (!bytes.empty() && embeddedBytes) {

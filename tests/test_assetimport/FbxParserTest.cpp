@@ -650,6 +650,80 @@ TEST(FbxParserTest, EmbeddedVideoMediaBytesBecomeImage) {
     EXPECT_EQ(r.mesh.imageBytes[0], payload);
 }
 
+TEST(FbxParserTest, CompressedEmbeddedVideoMediaInflates) {
+    NodeSpec material{"Material",
+                      {StringProp(std::string("Mat") + '\0' + '\x01' +
+                                      "Material"),
+                       Int64Prop(777)},
+                      {}};
+    NodeSpec texture{"Texture",
+                     {Int64Prop(555),
+                      StringProp(std::string("tex") + '\0' + '\x01' +
+                                  "Texture")},
+                     {}};
+    const std::vector<uint8_t> payload = {0x89, 0x50, 0x4E, 0x47,
+                                          0x0D, 0x0A, 0x1A, 0x0A,
+                                          0xDE, 0xAD, 0xBE, 0xEF};
+    // Minimal zlib stream: header + one final stored block + Adler32.
+    std::vector<uint8_t> zlibBytes = {0x78, 0x01, 0x01};
+    const uint16_t len = static_cast<uint16_t>(payload.size());
+    const uint16_t nlen = static_cast<uint16_t>(~len);
+    for (int i = 0; i < 2; ++i)
+        zlibBytes.push_back(static_cast<uint8_t>(len >> (8 * i)));
+    for (int i = 0; i < 2; ++i)
+        zlibBytes.push_back(static_cast<uint8_t>(nlen >> (8 * i)));
+    zlibBytes.insert(zlibBytes.end(), payload.begin(), payload.end());
+    uint32_t a = 1, b = 0;
+    for (uint8_t byte : payload) {
+        a = (a + byte) % 65521;
+        b = (b + a) % 65521;
+    }
+    const uint32_t adler = (b << 16) | a;
+    for (int i = 3; i >= 0; --i)
+        zlibBytes.push_back(static_cast<uint8_t>(adler >> (8 * i)));
+    std::vector<uint8_t> contentProp;
+    contentProp.push_back('c');
+    AppendU32(&contentProp, static_cast<uint32_t>(payload.size()));
+    AppendU32(&contentProp, 1);
+    AppendU32(&contentProp, static_cast<uint32_t>(zlibBytes.size()));
+    contentProp.insert(contentProp.end(), zlibBytes.begin(), zlibBytes.end());
+    NodeSpec video{"Video",
+                   {Int64Prop(556),
+                    StringProp(std::string("vid") + '\0' + '\x01' + "Video")},
+                   {NodeSpec{"Content", {contentProp}, {}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                  {StringProp("OO"), Int64Prop(556),
+                                   Int64Prop(555)},
+                                  {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(555),
+                                    Int64Prop(777),
+                                    StringProp("DiffuseColor")},
+                                   {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(777),
+                                    Int64Prop(12345),
+                                    StringProp("Material::")},
+                                   {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    material, texture, video}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    EXPECT_FALSE(HasCode(r, Engine::AssetImport::kCodeFbxUnsupported));
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_TRUE(r.mesh.materials[0].baseColor.present);
+    ASSERT_EQ(r.mesh.imageBytes.size(), 1u);
+    EXPECT_EQ(r.mesh.imageBytes[0], payload);
+}
+
 TEST(FbxParserTest, BinaryModelTransformsBakeIntoVertices) {
     auto lcl = [](const char* name, double x, double y, double z) {
         return NodeSpec{"P",
