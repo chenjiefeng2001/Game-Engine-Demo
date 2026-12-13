@@ -44,6 +44,8 @@
 - **Box2D 3.1** 2D 物理模拟（刚体、碰撞、关节）
 - **Bare2D** 纯 CPU 2D 物理引擎（自制，1302 行完整物理管线）
 - **动画系统**（骨骼蒙皮、混合树、IK、动画状态机、重定向）
+- **glTF/FBX 资产管线**（蒙皮/动画/morph/顶点色/双 UV 集；PBR 材质覆盖 KHR_texture_transform、specular、ior、emissive_strength、clearcoat、sheen、anisotropy、iridescence、transmission+volume、pbrSpecGloss、unlit、doubleSided；FBX 逐键插值与内嵌媒体）
+- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑：元素选择、拖拽/轴向手柄、拓扑删除/挤出/边分裂、撤销栈、写回资产）
 - **OpenAL Soft** 3D 空间音频
 - **Dear ImGui + ImGuizmo** 编辑器界面
 - **nlohmann/json** 场景序列化
@@ -428,7 +430,7 @@ cmake --build build --target AudioPhysicsSandbox
 - 实体：`GameObject` — 组件化 `shared_ptr<Component>` 容器
 - 变换：`TransformComponent`（Quat）+ `TransformSystem`（版本号批处理）
 - 事件：`EventBus` — 类型安全 Pub/Sub
-- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.29 / 90 ops，详见 `docs/Project-Gap-Register.md`）
+- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.64 / 128 ops，详见 `docs/Project-Gap-Register.md`）
 
 ### `ECS` 分支（实验性）
 **ECS 架构实验分支** — 使用 Archetype-based 数据导向设计，同步 master 分支所有物理改进。
@@ -568,9 +570,9 @@ dotnet run --project src/Nova.Editor.App/Nova.Editor.App.csproj
 dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 ```
 
-当前交付状态（Debug，已验证）：`test_bridge` 197/197、`test_debugdraw` 33/33、
-UI Core 207/207、UI Controls 119/119、Performance 15/15、非 real-process Integration
-254/254；real-process 全量 28/28（两次干净批次），FastSmoke 4/4（约 1 分钟）。
+当前交付状态（Debug，已验证）：`test_bridge` 237/237、`test_assetimport` 223/223、
+`test_physics` 80/80、UI Core 292/292、非 real-process Integration 758/758
+（过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
 - 交付/差距台账：[docs/Project-Gap-Register.md](docs/Project-Gap-Register.md)
