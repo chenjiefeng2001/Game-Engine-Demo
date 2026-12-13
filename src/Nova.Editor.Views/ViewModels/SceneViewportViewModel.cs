@@ -3040,6 +3040,62 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Splits selected edges at their midpoints through op 127 (Edge
+    /// mode only); the geometry cache and offset ledger mirror the
+    /// native retriangulation.
+    /// </summary>
+    public bool SplitMeshEdges()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            _meshEditMode != MeshElementMode.Edge ||
+            _meshEditEdges.Count == 0)
+        {
+            if (_meshEditEnabled && _meshEditMode != MeshElementMode.Edge)
+                SetMeshEditStatus(NovaStrings.Get(
+                    "viewport.meshedit.split-edge-only"));
+            return false;
+        }
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return false;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var edges = _meshEditEdges
+            .Where(e => e.Item1 >= 0 && e.Item2 >= 0 &&
+                        e.Item1 < vertices.Count && e.Item2 < vertices.Count)
+            .OrderBy(e => e.Item1).ThenBy(e => e.Item2).ToList();
+        if (edges.Count == 0)
+            return false;
+        var before = CaptureMeshEditSnapshot();
+        if (!source.SplitMeshEdges(sceneId, edges))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.topology-failed"));
+            return false;
+        }
+        var cachedVerts = _meshEditCachedVertices!;
+        var cachedIndices = _meshEditCachedIndices!;
+        var appended = MeshTopology.SplitEdges(cachedVerts, cachedIndices,
+            new HashSet<(int, int)>(edges), _meshEditOffsets,
+            out var appendedOffsets);
+        cachedVerts.AddRange(appended);
+        foreach (var (k, v) in appendedOffsets)
+            _meshEditOffsets[k] = v;
+        RecordMeshEditUndo(before);
+        _meshEditEdges.Clear();
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        SetMeshEditStatus(NovaStrings.Format(
+            "viewport.meshedit.split", edges.Count));
+        return true;
+    }
+
+    /// <summary>
     /// Restores the geometry snapshot taken before the last committed
     /// edit (op 126 whole-geometry replace). Session-only: the stack
     /// lives in the VM and is not part of document undo.

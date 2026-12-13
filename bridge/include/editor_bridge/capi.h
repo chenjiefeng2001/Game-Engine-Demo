@@ -699,7 +699,9 @@ typedef int32_t EngineHostStage;
 /// Ops 0..124 and structs stay frozen.
 /// v1.62 -> v1.63: additive Dispatch op 126 REPLACE_MESH_GEOMETRY
 /// (whole-geometry restore for mesh-edit undo/redo). Ops 0..125 frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 63)
+/// v1.63 -> v1.64: additive Dispatch op 127 SPLIT_MESH_EDGES (midpoint
+/// edge split for mesh editing). Ops 0..126 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 64)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1109,7 +1111,9 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     /// v1.63 additive Dispatch: JSON {"entity":id,"positions":[...],
     /// "normals":[...],"uvs":[...],"indices":[...]}.
     ENGINE_HOST_OP_REPLACE_MESH_GEOMETRY = 126,
-    ENGINE_HOST_OP_COUNT = 127
+    /// v1.64 additive Dispatch: JSON {"entity":id,"edges":[[a,b],...]}.
+    ENGINE_HOST_OP_SPLIT_MESH_EDGES = 127,
+    ENGINE_HOST_OP_COUNT = 128
 };
 
 /// HRC-3 P2：presentation frame packet 的静态容量常量（编译期，非 ABI 结构）。

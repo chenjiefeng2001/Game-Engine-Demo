@@ -111,6 +111,114 @@ public static class MeshTopology
         return appended;
     }
 
+    /// <summary>
+    /// Splits edges at their midpoints: each requested edge gains one
+    /// new vertex (appended in face-traversal order: faces ascending,
+    /// per-face edges (0,1),(1,2),(2,0)) and every touched face is
+    /// retriangulated around the midpoints. Appended records average
+    /// endpoint normals (normalized) and UVs; their base position is the
+    /// cache-position midpoint, and <paramref name="appendedOffsets"/>
+    /// carries the extra offset making base+offset equal the midpoint
+    /// of the endpoints' final (offset-applied) positions. The native
+    /// op127 handler mirrors this ordering and triangulation exactly.
+    /// </summary>
+    public static List<MeshVertexData> SplitEdges(
+        IReadOnlyList<MeshVertexData> vertices, List<int> indices,
+        IReadOnlySet<(int A, int B)> edges,
+        IReadOnlyDictionary<int, Vector3> offsets,
+        out Dictionary<int, Vector3> appendedOffsets)
+    {
+        var localOffsets = new Dictionary<int, Vector3>();
+        appendedOffsets = localOffsets;
+        var appended = new List<MeshVertexData>();
+        var midpointOf = new Dictionary<(int, int), int>();
+        var faceCount = indices.Count / 3;
+
+        int Midpoint(int a, int b)
+        {
+            var key = (Math.Min(a, b), Math.Max(a, b));
+            if (midpointOf.TryGetValue(key, out var existing))
+                return existing;
+            var newIndex = vertices.Count + appended.Count;
+            var va = vertices[a];
+            var vb = vertices[b];
+            var baseMid = (va.Position + vb.Position) * 0.5f;
+            var offA = offsets.TryGetValue(a, out var oa) ? oa : Vector3.Zero;
+            var offB = offsets.TryGetValue(b, out var ob) ? ob : Vector3.Zero;
+            var finalMid = (va.Position + offA + vb.Position + offB) * 0.5f;
+            var normal = va.Normal + vb.Normal;
+            var normalLen = normal.Length();
+            normal = normalLen > 1e-9f ? normal / normalLen : va.Normal;
+            appended.Add(new MeshVertexData(baseMid, normal,
+                (va.Uv + vb.Uv) * 0.5f));
+            localOffsets[newIndex] = finalMid - baseMid;
+            midpointOf[key] = newIndex;
+            return newIndex;
+        }
+
+        var result = new List<int>();
+        for (var f = 0; f < faceCount; f++)
+        {
+            var c0 = indices[f * 3];
+            var c1 = indices[f * 3 + 1];
+            var c2 = indices[f * 3 + 2];
+            var corners = new[] { c0, c1, c2 };
+            var mids = new[] { -1, -1, -1 };
+            var splits = 0;
+            for (var e = 0; e < 3; e++)
+            {
+                var a = corners[e];
+                var b = corners[(e + 1) % 3];
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                if (!edges.Contains(key))
+                    continue;
+                if (a < 0 || b < 0 || a >= vertices.Count ||
+                    b >= vertices.Count)
+                    continue;
+                mids[e] = Midpoint(a, b);
+                splits++;
+            }
+            if (splits == 0)
+            {
+                result.Add(c0);
+                result.Add(c1);
+                result.Add(c2);
+                continue;
+            }
+            if (splits == 3)
+            {
+                result.Add(c0); result.Add(mids[0]); result.Add(mids[2]);
+                result.Add(mids[0]); result.Add(c1); result.Add(mids[1]);
+                result.Add(mids[1]); result.Add(c2); result.Add(mids[2]);
+                result.Add(mids[0]); result.Add(mids[1]); result.Add(mids[2]);
+                continue;
+            }
+            if (splits == 1)
+            {
+                var k = Array.IndexOf(mids, mids.First(m => m >= 0));
+                var a = corners[k];
+                var b = corners[(k + 1) % 3];
+                var c = corners[(k + 2) % 3];
+                result.Add(a); result.Add(mids[k]); result.Add(c);
+                result.Add(mids[k]); result.Add(b); result.Add(c);
+                continue;
+            }
+            // Two splits: rotate so the unsplit edge is (C,A).
+            var u = Array.IndexOf(mids, -1);
+            var cc = corners[u];
+            var aa = corners[(u + 1) % 3];
+            var bb = corners[(u + 2) % 3];
+            var m0 = mids[(u + 1) % 3];
+            var m1 = mids[(u + 2) % 3];
+            result.Add(cc); result.Add(aa); result.Add(m0);
+            result.Add(m0); result.Add(bb); result.Add(m1);
+            result.Add(m0); result.Add(m1); result.Add(cc);
+        }
+        indices.Clear();
+        indices.AddRange(result);
+        return appended;
+    }
+
     private static void AddSide(List<int> indices, int x, int y, int nx,
         int ny)
     {

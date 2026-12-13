@@ -2423,6 +2423,38 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_topology_split_edges_midpoint_and_offsets()
+    {
+        var verts = new List<MeshVertexData>
+        {
+            new(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 1f),
+                new Vector2(0f, 0f)),
+            new(new Vector3(1f, 0f, 0f), new Vector3(0f, 0f, 1f),
+                new Vector2(1f, 0f)),
+            new(new Vector3(1f, 1f, 0f), new Vector3(0f, 0f, 1f),
+                new Vector2(1f, 1f)),
+            new(new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f),
+                new Vector2(0f, 1f)),
+        };
+        var indices = new List<int> { 0, 1, 2, 0, 2, 3 };
+        var offsets = new Dictionary<int, Vector3>
+        {
+            [0] = new Vector3(10f, 0f, 0f),
+            [2] = new Vector3(0f, 10f, 0f),
+        };
+        var appended = MeshTopology.SplitEdges(verts, indices,
+            new HashSet<(int, int)> { (0, 2) }, offsets,
+            out var appendedOffsets);
+        Assert.AreEqual(1, appended.Count);
+        Assert.AreEqual(new Vector3(0.5f, 0.5f, 0f), appended[0].Position);
+        Assert.AreEqual(new Vector2(0.5f, 0.5f), appended[0].Uv);
+        // final midpoint = ((0+10 + 1+0)/2, (0+0 + 1+10)/2) = (5.5, 5.5)
+        Assert.AreEqual(new Vector3(5f, 5f, 0f), appendedOffsets[4]);
+        CollectionAssert.AreEqual(
+            new[] { 2, 4, 1, 4, 0, 1, 0, 4, 3, 4, 2, 3 }, indices);
+    }
+
+    [TestMethod]
     public void Mesh_edit_history_undo_redo_round_trip()
     {
         var history = new MeshEditHistory<string>(capacity: 2);

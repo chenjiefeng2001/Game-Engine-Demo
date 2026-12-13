@@ -983,6 +983,10 @@
                                     Click="OnExtrudeMeshSelectionClick"
                                     IsEnabled="{Binding MeshEditFaceMode}"
                                     IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.split}"
+                                    Click="OnSplitMeshEdgesClick"
+                                    IsEnabled="{Binding MeshEditEdgeMode}"
+                                    IsVisible="{Binding MeshEditEnabled}" />
                             <Button Content="{loc:Text viewport.meshedit.undo}"
                                     Click="OnUndoMeshEditClick"
                                     IsEnabled="{Binding CanUndoMeshEdit}"

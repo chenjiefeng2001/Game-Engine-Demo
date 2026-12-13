@@ -4730,6 +4730,196 @@ int32_t EngineHost::ExecuteSessionOp(int32_t op,
         mesh->SetSpans({});
         return 0;
     }
+    case ENGINE_HOST_OP_SPLIT_MESH_EDGES: {
+        // Mesh-edit edge split: midpoints appended in face-traversal
+        // order, faces retriangulated around them. Mirrors the VM's
+        // MeshTopology.SplitEdges ordering/triangulation exactly.
+        if (!strArg || std::strlen(strArg) > 1024 * 1024)
+            return fail("split mesh edges: payload missing or oversized");
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(strArg);
+        } catch (...) {
+            return fail("split mesh edges: invalid JSON payload");
+        }
+        if (!payload.contains("edges") || !payload["edges"].is_array() ||
+            payload["edges"].empty() || payload["edges"].size() > 65536)
+            return fail("split mesh edges: malformed payload");
+        if (!m_Session)
+            return fail("split mesh edges: no editor session");
+        Engine::GameObject* object = nullptr;
+        std::shared_ptr<Engine::Mesh> mesh;
+        std::string error;
+        if (!ResolveMeshEditTarget(m_Session->GetEditScene(), payload,
+                                   &object, &mesh, &error))
+            return fail(("split mesh edges: " + error).c_str());
+        const auto& oldVerts = mesh->GetVertices();
+        const auto& oldIndices = mesh->GetIndices();
+        const uint64_t vertCount = oldVerts.size();
+        std::unordered_set<uint64_t> wanted;
+        for (const auto& entry : payload["edges"]) {
+            if (!entry.is_array() || entry.size() != 2 ||
+                !entry[0].is_number_unsigned() ||
+                !entry[1].is_number_unsigned())
+                return fail("split mesh edges: malformed edge entry");
+            const uint64_t a = entry[0].get<uint64_t>();
+            const uint64_t b = entry[1].get<uint64_t>();
+            if (a == b || a >= vertCount || b >= vertCount)
+                return fail("split mesh edges: edge out of range");
+            wanted.insert((std::min(a, b) << 32) | std::max(a, b));
+        }
+        // Plan: midpoint assignments in face-traversal order + indices.
+        struct SplitPlan { uint32_t a; uint32_t b; };
+        std::vector<SplitPlan> plan;
+        std::unordered_map<uint64_t, uint32_t> midpointOf;
+        const auto edgeKey = [](uint32_t x, uint32_t y) -> uint64_t {
+            return (static_cast<uint64_t>(std::min(x, y)) << 32) |
+                   std::max(x, y);
+        };
+        std::vector<uint32_t> newIndices;
+        newIndices.reserve(oldIndices.size() + plan.size() * 9);
+        const size_t faceCount = oldIndices.size() / 3;
+        for (size_t f = 0; f < faceCount; ++f) {
+            const uint32_t c[3] = {oldIndices[f * 3], oldIndices[f * 3 + 1],
+                                   oldIndices[f * 3 + 2]};
+            int32_t mids[3] = {-1, -1, -1};
+            int splits = 0;
+            for (int e = 0; e < 3; ++e) {
+                const uint32_t a = c[e];
+                const uint32_t b = c[(e + 1) % 3];
+                if (wanted.count(edgeKey(a, b)) == 0)
+                    continue;
+                const uint64_t key = edgeKey(a, b);
+                const auto it = midpointOf.find(key);
+                if (it != midpointOf.end()) {
+                    mids[e] = static_cast<int32_t>(it->second);
+                } else {
+                    const uint32_t newIndex = static_cast<uint32_t>(
+                        vertCount + plan.size());
+                    midpointOf[key] = newIndex;
+                    plan.push_back({a, b});
+                    mids[e] = static_cast<int32_t>(newIndex);
+                }
+                ++splits;
+            }
+            const auto tri = [&](uint32_t x, uint32_t y, uint32_t z) {
+                newIndices.push_back(x);
+                newIndices.push_back(y);
+                newIndices.push_back(z);
+            };
+            if (splits == 0) {
+                tri(c[0], c[1], c[2]);
+            } else if (splits == 3) {
+                tri(c[0], mids[0], mids[2]);
+                tri(mids[0], c[1], mids[1]);
+                tri(mids[1], c[2], mids[2]);
+                tri(mids[0], mids[1], mids[2]);
+            } else if (splits == 1) {
+                const int k = mids[0] >= 0 ? 0 : (mids[1] >= 0 ? 1 : 2);
+                const uint32_t a = c[k];
+                const uint32_t b = c[(k + 1) % 3];
+                const uint32_t cc = c[(k + 2) % 3];
+                tri(a, mids[k], cc);
+                tri(mids[k], b, cc);
+            } else {
+                const int u = mids[0] < 0 ? 0 : (mids[1] < 0 ? 1 : 2);
+                const uint32_t cc = c[u];
+                const uint32_t aa = c[(u + 1) % 3];
+                const uint32_t bb = c[(u + 2) % 3];
+                const uint32_t m0 = mids[(u + 1) % 3];
+                const uint32_t m1 = mids[(u + 2) % 3];
+                tri(cc, aa, m0);
+                tri(m0, bb, m1);
+                tri(m0, m1, cc);
+            }
+        }
+        std::vector<Engine::Vertex3D> vertices = oldVerts;
+        for (const SplitPlan& p : plan) {
+            Engine::Vertex3D nv = oldVerts[p.a];
+            const Engine::Vertex3D& va = oldVerts[p.a];
+            const Engine::Vertex3D& vb = oldVerts[p.b];
+            nv.position.x = (va.position.x + vb.position.x) * 0.5f;
+            nv.position.y = (va.position.y + vb.position.y) * 0.5f;
+            nv.position.z = (va.position.z + vb.position.z) * 0.5f;
+            float nx = va.normal.x + vb.normal.x;
+            float ny = va.normal.y + vb.normal.y;
+            float nz = va.normal.z + vb.normal.z;
+            const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl > 1e-9f) {
+                nv.normal.x = nx / nl;
+                nv.normal.y = ny / nl;
+                nv.normal.z = nz / nl;
+            }
+            nv.texCoord.x = (va.texCoord.x + vb.texCoord.x) * 0.5f;
+            nv.texCoord.y = (va.texCoord.y + vb.texCoord.y) * 0.5f;
+            vertices.push_back(nv);
+        }
+        if (m_MeshRuntimeScene) {
+            if (auto* mc2 = object->GetComponent<Engine::MeshComponent>()) {
+                if (const auto* entry = m_MeshRuntimeScene->FindForTesting(
+                        mc2->GetMeshGuid());
+                    entry && entry->asset &&
+                    entry->asset->indices.size() == oldIndices.size()) {
+                    auto& asset = *entry->asset;
+                    const auto assetOldVerts = asset.vertices;
+                    for (const SplitPlan& p : plan) {
+                        if (p.a >= assetOldVerts.size() ||
+                            p.b >= assetOldVerts.size())
+                            continue;
+                        const auto& va = assetOldVerts[p.a];
+                        const auto& vb = assetOldVerts[p.b];
+                        auto nv = va;
+                        for (int i = 0; i < 3; ++i) {
+                            nv.position[i] =
+                                (va.position[i] + vb.position[i]) * 0.5f;
+                            nv.normal[i] =
+                                (va.normal[i] + vb.normal[i]) * 0.5f;
+                        }
+                        const float nl = std::sqrt(nv.normal[0] * nv.normal[0] +
+                                                   nv.normal[1] * nv.normal[1] +
+                                                   nv.normal[2] * nv.normal[2]);
+                        if (nl > 1e-9f) {
+                            nv.normal[0] /= nl;
+                            nv.normal[1] /= nl;
+                            nv.normal[2] /= nl;
+                        }
+                        nv.uv0[0] = (va.uv0[0] + vb.uv0[0]) * 0.5f;
+                        nv.uv0[1] = (va.uv0[1] + vb.uv0[1]) * 0.5f;
+                        asset.vertices.push_back(nv);
+                        for (auto& morphTarget : asset.morphTargets) {
+                            std::array<float, 3> avg{0.f, 0.f, 0.f};
+                            if (p.a < morphTarget.deltas.size() &&
+                                p.b < morphTarget.deltas.size()) {
+                                for (int i = 0; i < 3; ++i)
+                                    avg[i] = (morphTarget.deltas[p.a][i] +
+                                              morphTarget.deltas[p.b][i]) *
+                                             0.5f;
+                            }
+                            morphTarget.deltas.push_back(avg);
+                            if (!morphTarget.normalDeltas.empty()) {
+                                std::array<float, 3> navg{0.f, 0.f, 0.f};
+                                if (p.a < morphTarget.normalDeltas.size() &&
+                                    p.b < morphTarget.normalDeltas.size()) {
+                                    for (int i = 0; i < 3; ++i)
+                                        navg[i] =
+                                            (morphTarget.normalDeltas[p.a][i] +
+                                             morphTarget.normalDeltas[p.b][i]) *
+                                            0.5f;
+                                }
+                                morphTarget.normalDeltas.push_back(navg);
+                            }
+                        }
+                    }
+                    asset.indices = newIndices;
+                    CollapseAssetSpans(asset);
+                }
+            }
+        }
+        mesh->SetVertices(std::move(vertices));
+        mesh->SetIndices(std::move(newIndices));
+        mesh->SetSpans({});
+        return 0;
+    }
     case ENGINE_HOST_OP_SET_RENDER_EXPOSURE: {
         if (!m_Application)
             return failPresentation("set render exposure: runtime unavailable");
