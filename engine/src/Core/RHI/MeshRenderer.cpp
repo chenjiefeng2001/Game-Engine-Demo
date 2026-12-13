@@ -549,6 +549,7 @@ namespace Engine {
                             : 1e4f);
         shader.SetInt("u_HasTransmissionFrame",
                       (m_TransmissionReady && !m_TransmittingPass) ? 1 : 0);
+        shader.SetFloat("u_Ior", slot0.material.ior);
 
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
@@ -1250,6 +1251,7 @@ namespace Engine {
                         m_Shader->SetVec3("u_AttenuationColor", kAttenWhite);
                     }
                     m_Shader->SetFloat("u_AttenuationDistance", 1e4f);
+                    m_Shader->SetFloat("u_Ior", 1.5f);
                     m_Shader->SetInt("u_HasTransmissionFrame", 0);
                     m_Shader->SetInt("u_HasTransmissionMap", 0);
                     m_Shader->SetInt("u_HasThicknessMap", 0);
@@ -1398,6 +1400,7 @@ namespace Engine {
                         m_Shader->SetVec3("u_AttenuationColor", kAttenWhite);
                     }
                     m_Shader->SetFloat("u_AttenuationDistance", 1e4f);
+                    m_Shader->SetFloat("u_Ior", 1.5f);
                     m_Shader->SetInt("u_HasTransmissionFrame", 0);
                     m_Shader->SetInt("u_HasTransmissionMap", 0);
                     m_Shader->SetInt("u_HasThicknessMap", 0);
@@ -1889,6 +1892,7 @@ namespace Engine {
                         m_Shader->SetVec3("u_AttenuationColor", kAttenWhite);
                     }
                     m_Shader->SetFloat("u_AttenuationDistance", 1e4f);
+                    m_Shader->SetFloat("u_Ior", 1.5f);
                     m_Shader->SetInt("u_HasTransmissionFrame", 0);
                     m_Shader->SetInt("u_HasTransmissionMap", 0);
                     m_Shader->SetInt("u_HasThicknessMap", 0);
@@ -2071,6 +2075,7 @@ namespace Engine {
                         m_Shader->SetVec3("u_AttenuationColor", kAttenWhite);
                     }
                     m_Shader->SetFloat("u_AttenuationDistance", 1e4f);
+                    m_Shader->SetFloat("u_Ior", 1.5f);
                     m_Shader->SetInt("u_HasTransmissionFrame", 0);
                     m_Shader->SetInt("u_HasTransmissionMap", 0);
                     m_Shader->SetInt("u_HasThicknessMap", 0);
@@ -2452,6 +2457,7 @@ namespace Engine {
                         m_Shader->SetVec3("u_AttenuationColor", kAttenWhite);
                     }
                     m_Shader->SetFloat("u_AttenuationDistance", 1e4f);
+                    m_Shader->SetFloat("u_Ior", 1.5f);
                     m_Shader->SetInt("u_HasTransmissionFrame", 0);
                     m_Shader->SetInt("u_HasTransmissionMap", 0);
                     m_Shader->SetInt("u_HasThicknessMap", 0);
@@ -2825,6 +2831,7 @@ namespace Engine {
                         m_Shader->SetVec3("u_AttenuationColor", kAttenWhite);
                     }
                     m_Shader->SetFloat("u_AttenuationDistance", 1e4f);
+                    m_Shader->SetFloat("u_Ior", 1.5f);
                     m_Shader->SetInt("u_HasTransmissionFrame", 0);
                     m_Shader->SetInt("u_HasTransmissionMap", 0);
                     m_Shader->SetInt("u_HasThicknessMap", 0);

@@ -345,6 +345,7 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_FLOAT_EQ(fake->vec3s["u_AttenuationColor"][1], 0.8f);
     EXPECT_FLOAT_EQ(fake->vec3s["u_AttenuationColor"][2], 0.7f);
     EXPECT_FLOAT_EQ(fake->floats["u_AttenuationDistance"], 1.5f);
+    EXPECT_FLOAT_EQ(fake->floats["u_Ior"], 2.5f);
     ASSERT_EQ(fake->vec2s.count("u_TransUvOffset"), 1u);
     EXPECT_FLOAT_EQ(fake->vec2s["u_TransUvOffset"][0], 0.11f);
     EXPECT_FLOAT_EQ(fake->vec2s["u_TransUvOffset"][1], 0.12f);
