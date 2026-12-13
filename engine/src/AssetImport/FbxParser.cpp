@@ -883,6 +883,14 @@ std::string FbxStripAtNul(const std::string& value) {
     return nul == std::string::npos ? value : value.substr(0, nul);
 }
 
+// FBX object strings are "Name\0\x01Type"; the Type half selects the
+// element subtype (Shape, BlendShapeChannel, Mesh, ...).
+std::string FbxObjectTypeText(const std::string& text) {
+    const size_t sep = text.rfind('\x01');
+    return sep != std::string::npos ? text.substr(sep + 1)
+                                     : FbxStripAtNul(text);
+}
+
 std::string FbxNormalizeSlashes(std::string path) {
     for (char& c : path)
         if (c == '\\') c = '/';
@@ -1295,12 +1303,21 @@ struct FbxClusterSkin {
     std::vector<double> weights;
 };
 
-// One FBX Shape deformer (blend shape): absolute control-space points
-// (dense when indexes is empty, sparse otherwise) + default weight.
+// One FBX blend shape target: absolute control-space points (dense
+// when indexes is empty, sparse otherwise), belonging to a blend
+// channel. Standalone shapes (legacy in-geometry Shape, Deformer
+// Shape) form a single-target channel keyed by a negative channelKey.
 struct FbxShapeMorph {
     std::vector<int64_t> indexes;
     std::vector<double> points;
-    float weight = 1.0f;
+    float weight = 1.0f;               // standalone current weight (0..1)
+    float channelDefaultWeight = 0.0f; // channel DeformPercent (0..1)
+    float targetWeight = 1.0f;         // FullWeights entry (0..1)
+    int64_t channelKey = 0;            // channel id, or negative standalone
+    int64_t channelId = 0;             // real BlendShapeChannel id (0=none)
+    bool hasChannel = false;
+    int64_t shapeId = 0;
+    std::string shapeName;
 };
 
 // Shape deltas baked into geometry space, aligned later to the global
@@ -1309,8 +1326,77 @@ struct FbxBakedMorph {
     uint32_t firstVertex = 0;
     std::vector<int64_t> vertexControl;
     std::vector<std::array<float, 3>> controlDeltas;
-    float weight = 1.0f;
+    float weight = 1.0f; // channel default weight (DeformPercent, 0..1)
+    float targetWeight = 1.0f;
+    int64_t channelKey = 0;
+    int64_t channelId = 0;
+    bool hasChannel = false;
+    int64_t shapeId = 0;
+    int64_t geomId = 0;
+    std::string shapeName;
 };
+
+// Channel weight (DeformPercent/100) -> per-target effective weights,
+// following ufbx's blend-channel update (ufbxi_update_blend_channel):
+// keyframes sorted by target weight, a virtual zero keyframe, and
+// linear interpolation/extrapolation between the bracketing pair.
+std::vector<float> FbxBlendEffectiveWeights(
+    const std::vector<float>& targetWeights, double weight) {
+    const size_t count = targetWeights.size();
+    std::vector<float> effective(count, 0.0f);
+    if (count == 0)
+        return effective;
+    std::vector<size_t> order(count);
+    for (size_t i = 0; i < count; ++i)
+        order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return targetWeights[a] < targetWeights[b];
+    });
+    const auto targetAt = [&](int32_t sortedPos) -> double {
+        return sortedPos < 0
+                   ? 0.0
+                   : static_cast<double>(
+                         targetWeights[order[static_cast<size_t>(sortedPos)]]);
+    };
+    int32_t lastNegative = -1;
+    for (size_t i = 0; i < count; ++i) {
+        if (targetWeights[order[i]] < 0.0f)
+            lastNegative = static_cast<int32_t>(i);
+    }
+    int32_t prev = -1; // virtual zero keyframe
+    int32_t next = -1;
+    if (weight > 0.0) {
+        if (lastNegative >= 0)
+            prev = lastNegative;
+        for (int32_t i = lastNegative + 1;
+             i < static_cast<int32_t>(count); ++i) {
+            prev = next;
+            next = i;
+            if (targetAt(i) > weight)
+                break;
+        }
+    } else {
+        if (lastNegative + 1 < static_cast<int32_t>(count))
+            prev = lastNegative + 1;
+        for (int32_t i = lastNegative; i >= 0; --i) {
+            prev = next;
+            next = i;
+            if (targetAt(i) < weight)
+                break;
+        }
+    }
+    const double delta = targetAt(next) - targetAt(prev);
+    if (delta != 0.0) {
+        const double t = (weight - targetAt(prev)) / delta;
+        if (prev >= 0)
+            effective[order[static_cast<size_t>(prev)]] =
+                static_cast<float>(1.0 - t);
+        if (next >= 0)
+            effective[order[static_cast<size_t>(next)]] =
+                static_cast<float>(t);
+    }
+    return effective;
+}
 
 bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                      ImportResult* result, size_t* totalVertices,
@@ -1754,7 +1840,14 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             FbxBakedMorph baked;
             baked.firstVertex = geomFirstVertex;
             baked.vertexControl = vertexControl;
-            baked.weight = shape.weight;
+            baked.weight = shape.channelDefaultWeight;
+            baked.targetWeight = shape.targetWeight;
+            baked.channelKey = shape.channelKey;
+            baked.channelId = shape.channelId;
+            baked.hasChannel = shape.hasChannel;
+            baked.shapeId = shape.shapeId;
+            baked.geomId = geomId;
+            baked.shapeName = shape.shapeName;
             baked.controlDeltas.assign(controlCount, {0.0f, 0.0f, 0.0f});
             for (size_t i = 0; i < pointCount; ++i) {
                 const int64_t cp =
@@ -1956,12 +2049,63 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         std::vector<RawCluster> rawClusters;
         std::unordered_set<int64_t> clusterIdSet;
         std::unordered_set<int64_t> blendShapeIds;
+        std::unordered_set<int64_t> meshGeometryIds;
+        struct RawChannel {
+            int64_t id = 0;
+            float defaultWeight = 0.0f; // DeformPercent (0..1)
+            std::vector<double> fullWeights; // percent per keyframe
+        };
+        std::unordered_map<int64_t, RawChannel> channelsById;
+        std::unordered_set<int64_t> blendChannelIds;
         struct RawShape {
             int64_t id = 0;
             FbxShapeMorph morph;
+            bool direct = false; // legacy Shape child of its geometry
+            int64_t directGeomId = 0;
         };
         std::vector<RawShape> rawShapes;
         std::unordered_set<int64_t> shapeIdSet;
+        const auto shapePointsOf = [](const FbxNode& node,
+                                      FbxShapeMorph* morph) {
+            if (const FbxNode* idxNode = FindChild(node, "Indexes");
+                idxNode && !idxNode->props.empty())
+                DecodeFbxArray(idxNode->props.front(), false, nullptr,
+                               &morph->indexes);
+            if (const FbxNode* vertsNode = FindChild(node, "Vertices");
+                vertsNode && !vertsNode->props.empty())
+                DecodeFbxArray(vertsNode->props.front(), true,
+                               &morph->points, nullptr);
+            for (const auto& prop : node.props) {
+                std::string text;
+                if (PropStringValue(prop, &text)) {
+                    morph->shapeName = FbxStripAtNul(text);
+                    break;
+                }
+            }
+        };
+        const auto properties70Value = [](const FbxNode& node,
+                                          const std::string& propName,
+                                          double* out) -> bool {
+            const FbxNode* props70 = FindChild(node, "Properties70");
+            if (!props70)
+                return false;
+            for (const auto& p : props70->children) {
+                if (p.name != "P" || p.props.size() < 5)
+                    continue;
+                std::string pname;
+                if (!PropStringValue(p.props[0], &pname) ||
+                    pname != propName)
+                    continue;
+                std::vector<double> values;
+                if (PropNumericValues(p.props[4], &values) &&
+                    !values.empty() && std::isfinite(values[0])) {
+                    *out = values[0];
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        };
         for (const auto& child : objects->children) {
             int64_t nodeId = 0;
             bool haveId = false;
@@ -1971,10 +2115,51 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             if (!haveId) continue;
             if (child.name == "Geometry") {
                 geometryIds.insert(nodeId);
+                bool isShapeGeometry = false;
+                for (const auto& prop : child.props) {
+                    std::string text;
+                    if (PropStringValue(prop, &text) &&
+                        FbxObjectTypeText(text) == "Shape") {
+                        isShapeGeometry = true;
+                        break;
+                    }
+                }
+                if (isShapeGeometry) {
+                    // Modern blend target: Geometry::Shape, OO-linked
+                    // through its BlendShapeChannel to the mesh.
+                    RawShape raw;
+                    raw.id = nodeId;
+                    shapePointsOf(child, &raw.morph);
+                    raw.morph.shapeId = nodeId;
+                    rawShapes.push_back(std::move(raw));
+                    shapeIdSet.insert(nodeId);
+                } else {
+                    meshGeometryIds.insert(nodeId);
+                    // Legacy (<=7100) blend shapes are Shape children
+                    // of the mesh Geometry; each is its own channel
+                    // whose current weight is the mesh property named
+                    // after the shape.
+                    for (const auto& sub : child.children) {
+                        if (sub.name != "Shape")
+                            continue;
+                        RawShape raw;
+                        raw.direct = true;
+                        raw.directGeomId = nodeId;
+                        shapePointsOf(sub, &raw.morph);
+                        double meshWeight = 0.0;
+                        raw.morph.weight =
+                            properties70Value(child, raw.morph.shapeName,
+                                              &meshWeight)
+                                ? static_cast<float>(meshWeight / 100.0)
+                                : 0.0f;
+                        rawShapes.push_back(std::move(raw));
+                    }
+                }
             } else if (child.name == "Deformer") {
                 bool isSkin = false;
                 bool isCluster = false;
                 bool isBlendShape = false;
+                bool isBlendChannel = false;
                 bool isShape = false;
                 for (const auto& prop : child.props) {
                     std::string text;
@@ -1982,49 +2167,59 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                         const std::string stripped = FbxStripAtNul(text);
                         if (stripped == "Skin") isSkin = true;
                         if (stripped == "Cluster") isCluster = true;
-                        // Shape/BlendShape carry the subtype after the
-                        // \x01 separator ("Name\0\x01Shape").
-                        const size_t sep = text.rfind('\x01');
+                        // Blend subtypes live after the \x01 separator
+                        // ("Name\0\x01BlendShapeChannel").
                         const std::string typeText =
-                            sep != std::string::npos
-                                ? text.substr(sep + 1)
-                                : stripped;
+                            FbxObjectTypeText(text);
                         if (typeText == "BlendShape") isBlendShape = true;
+                        if (typeText == "BlendShapeChannel")
+                            isBlendChannel = true;
                         if (typeText == "Shape") isShape = true;
                     }
                 }
                 if (isBlendShape) {
                     blendShapeIds.insert(nodeId);
+                } else if (isBlendChannel) {
+                    RawChannel channel;
+                    channel.id = nodeId;
+                    if (const FbxNode* fwNode =
+                            FindChild(child, "FullWeights");
+                        fwNode && !fwNode->props.empty())
+                        DecodeFbxArray(fwNode->props.front(), true,
+                                       &channel.fullWeights, nullptr);
+                    double deformPercent = 0.0;
+                    if (properties70Value(child, "DeformPercent",
+                                          &deformPercent)) {
+                        channel.defaultWeight =
+                            static_cast<float>(deformPercent / 100.0);
+                    } else if (const FbxNode* dpNode =
+                                   FindChild(child, "DeformPercent");
+                               dpNode) {
+                        // Blender writes DeformPercent as a child
+                        // field rather than a Properties70 entry.
+                        for (const auto& prop : dpNode->props) {
+                            std::vector<double> values;
+                            if (PropNumericValues(prop, &values) &&
+                                !values.empty() &&
+                                std::isfinite(values[0])) {
+                                channel.defaultWeight = static_cast<float>(
+                                    values[0] / 100.0);
+                                break;
+                            }
+                        }
+                    }
+                    channelsById[nodeId] = std::move(channel);
+                    blendChannelIds.insert(nodeId);
                 } else if (isShape) {
                     RawShape raw;
                     raw.id = nodeId;
-                    if (const FbxNode* idxNode = FindChild(child, "Indexes");
-                        idxNode && !idxNode->props.empty())
-                        DecodeFbxArray(idxNode->props.front(), false,
-                                       nullptr, &raw.morph.indexes);
-                    if (const FbxNode* vertsNode = FindChild(child, "Vertices");
-                        vertsNode && !vertsNode->props.empty())
-                        DecodeFbxArray(vertsNode->props.front(), true,
-                                       &raw.morph.points, nullptr);
+                    shapePointsOf(child, &raw.morph);
+                    raw.morph.shapeId = nodeId;
                     // Default weight from Properties70 "Weight" (percent).
-                    if (const FbxNode* props70 =
-                            FindChild(child, "Properties70")) {
-                        for (const auto& p : props70->children) {
-                            if (p.name != "P" || p.props.size() < 5)
-                                continue;
-                            std::string pname;
-                            if (!PropStringValue(p.props[0], &pname) ||
-                                pname != "Weight")
-                                continue;
-                            std::vector<double> values;
-                            if (PropNumericValues(p.props[4], &values) &&
-                                !values.empty() &&
-                                std::isfinite(values[0]))
-                                raw.morph.weight =
-                                    static_cast<float>(values[0] / 100.0);
-                            break;
-                        }
-                    }
+                    double weight = 0.0;
+                    if (properties70Value(child, "Weight", &weight))
+                        raw.morph.weight =
+                            static_cast<float>(weight / 100.0);
                     rawShapes.push_back(std::move(raw));
                     shapeIdSet.insert(nodeId);
                 }
@@ -2058,28 +2253,87 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             if (clusterIdSet.count(parentId) && skinIds.count(childId))
                 skinByCluster[parentId] = childId;
         }
-        // Blend shapes resolve like clusters: Shape OO BlendShape OO
-        // Geometry (undirected, exporter direction varies).
+        // Blend shapes resolve like clusters (undirected OO edges,
+        // exporter direction varies): modern Shape OO Channel OO
+        // BlendShape OO Mesh; Deformer Shape OO BlendShape OO Mesh.
         {
             std::unordered_map<int64_t, int64_t> geomByBlend;
+            std::unordered_map<int64_t, int64_t> blendByChannel;
+            std::unordered_map<int64_t, int64_t> channelByShape;
             std::unordered_map<int64_t, int64_t> blendByShape;
             for (const auto& [childId, parentId] : parentByChild) {
-                if (geometryIds.count(childId) && blendShapeIds.count(parentId))
+                if (meshGeometryIds.count(childId) &&
+                    blendShapeIds.count(parentId))
                     geomByBlend[parentId] = childId;
-                if (geometryIds.count(parentId) && blendShapeIds.count(childId))
+                if (meshGeometryIds.count(parentId) &&
+                    blendShapeIds.count(childId))
                     geomByBlend[childId] = parentId;
+                if (blendChannelIds.count(childId) &&
+                    blendShapeIds.count(parentId))
+                    blendByChannel[childId] = parentId;
+                if (blendChannelIds.count(parentId) &&
+                    blendShapeIds.count(childId))
+                    blendByChannel[parentId] = childId;
+                if (shapeIdSet.count(childId) &&
+                    blendChannelIds.count(parentId))
+                    channelByShape[childId] = parentId;
+                if (shapeIdSet.count(parentId) &&
+                    blendChannelIds.count(childId))
+                    channelByShape[parentId] = childId;
                 if (shapeIdSet.count(childId) && blendShapeIds.count(parentId))
                     blendByShape[childId] = parentId;
                 if (shapeIdSet.count(parentId) && blendShapeIds.count(childId))
                     blendByShape[parentId] = childId;
             }
+            std::unordered_map<int64_t, size_t> channelShapeIndex;
+            int64_t standaloneKey = 0;
             for (auto& raw : rawShapes) {
+                if (raw.direct) {
+                    raw.morph.hasChannel = false;
+                    raw.morph.channelKey = --standaloneKey;
+                    raw.morph.channelDefaultWeight = raw.morph.weight;
+                    raw.morph.targetWeight = 1.0f;
+                    shapesByGeom[raw.directGeomId].push_back(
+                        std::move(raw.morph));
+                    continue;
+                }
+                const auto channelIt = channelByShape.find(raw.id);
+                if (channelIt != channelByShape.end()) {
+                    const auto blendIt =
+                        blendByChannel.find(channelIt->second);
+                    if (blendIt == blendByChannel.end())
+                        continue;
+                    const auto geomIt = geomByBlend.find(blendIt->second);
+                    if (geomIt == geomByBlend.end())
+                        continue;
+                    const RawChannel& channel =
+                        channelsById[channelIt->second];
+                    const size_t keyIndex =
+                        channelShapeIndex[channelIt->second]++;
+                    FbxShapeMorph& morph = raw.morph;
+                    morph.hasChannel = true;
+                    morph.channelId = channelIt->second;
+                    morph.channelKey = channelIt->second;
+                    morph.channelDefaultWeight = channel.defaultWeight;
+                    morph.targetWeight =
+                        keyIndex < channel.fullWeights.size()
+                            ? static_cast<float>(
+                                  channel.fullWeights[keyIndex] / 100.0)
+                            : 1.0f;
+                    shapesByGeom[geomIt->second].push_back(
+                        std::move(morph));
+                    continue;
+                }
                 const auto blendIt = blendByShape.find(raw.id);
                 if (blendIt == blendByShape.end())
                     continue;
                 const auto geomIt = geomByBlend.find(blendIt->second);
                 if (geomIt == geomByBlend.end())
                     continue;
+                raw.morph.hasChannel = false;
+                raw.morph.channelKey = --standaloneKey;
+                raw.morph.channelDefaultWeight = raw.morph.weight;
+                raw.morph.targetWeight = 1.0f;
                 shapesByGeom[geomIt->second].push_back(
                     std::move(raw.morph));
             }
@@ -2131,6 +2385,18 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         for (const auto& prop : child.props) {
             if (PropInt64Value(prop, &geomId)) break;
         }
+        // Blend targets are not meshes; they ride along via their
+        // channel (see shapesByGeom) instead of becoming primitives.
+        bool isShapeGeometry = false;
+        for (const auto& prop : child.props) {
+            std::string text;
+            if (PropStringValue(prop, &text) &&
+                FbxObjectTypeText(text) == "Shape") {
+                isShapeGeometry = true;
+                break;
+            }
+        }
+        if (isShapeGeometry) continue;
         const float* modelMatrix = nullptr;
         std::array<float, 16> world{};
         const auto modelIt = parentByChild.find(geomId);
@@ -2314,29 +2580,52 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             return result;
         geomIds.push_back(geomId);
     }
-    // Align baked shape deltas to the global deduped vertex list.
-    for (auto& baked : bakedMorphs) {
-        MorphTargetIR target;
-        target.positionDeltas.assign(result.mesh.vertices.size(),
-                                     {0.0f, 0.0f, 0.0f});
-        for (size_t i = 0; i < baked.vertexControl.size(); ++i) {
-            const int64_t cp = baked.vertexControl[i];
-            const uint32_t vi = baked.firstVertex + static_cast<uint32_t>(i);
-            if (cp >= 0 &&
-                static_cast<size_t>(cp) < baked.controlDeltas.size() &&
-                vi < target.positionDeltas.size())
-                target.positionDeltas[vi] =
-                    baked.controlDeltas[static_cast<size_t>(cp)];
+    // Align baked shape deltas to the global deduped vertex list;
+    // default weights are the channel-effective weights at each
+    // channel's DeformPercent (standalone shapes: their own weight).
+    {
+        std::vector<float> defaultWeights(bakedMorphs.size(), 0.0f);
+        std::map<int64_t, std::vector<size_t>> byChannelKey;
+        for (size_t i = 0; i < bakedMorphs.size(); ++i)
+            byChannelKey[bakedMorphs[i].channelKey].push_back(i);
+        for (const auto& [key, indices] : byChannelKey) {
+            (void)key;
+            std::vector<float> targetWeights;
+            targetWeights.reserve(indices.size());
+            for (size_t i : indices)
+                targetWeights.push_back(bakedMorphs[i].targetWeight);
+            const std::vector<float> effective = FbxBlendEffectiveWeights(
+                targetWeights,
+                static_cast<double>(bakedMorphs[indices[0]].weight));
+            for (size_t k = 0; k < indices.size(); ++k)
+                defaultWeights[indices[k]] = effective[k];
         }
-        result.mesh.morphTargets.push_back(std::move(target));
-        result.mesh.morphDefaultWeights.push_back(baked.weight);
+        for (size_t bi = 0; bi < bakedMorphs.size(); ++bi) {
+            auto& baked = bakedMorphs[bi];
+            MorphTargetIR target;
+            target.positionDeltas.assign(result.mesh.vertices.size(),
+                                         {0.0f, 0.0f, 0.0f});
+            for (size_t i = 0; i < baked.vertexControl.size(); ++i) {
+                const int64_t cp = baked.vertexControl[i];
+                const uint32_t vi =
+                    baked.firstVertex + static_cast<uint32_t>(i);
+                if (cp >= 0 &&
+                    static_cast<size_t>(cp) <
+                        baked.controlDeltas.size() &&
+                    vi < target.positionDeltas.size())
+                    target.positionDeltas[vi] =
+                        baked.controlDeltas[static_cast<size_t>(cp)];
+            }
+            result.mesh.morphTargets.push_back(std::move(target));
+            result.mesh.morphDefaultWeights.push_back(defaultWeights[bi]);
+        }
     }
     AssignFbxMaterials(roots, geomIds, &result.mesh, materialInfos, &result);
 
     // S4: FBX animation stacks -> clips for the skeleton's bone models.
     // Curve times are FBX ticks (46186158000 per second); per-axis curves
     // are resampled onto the union of their key times (linear).
-    if (!result.mesh.bones.empty()) {
+    if (!result.mesh.bones.empty() || !bakedMorphs.empty()) {
         std::unordered_map<int64_t, const FbxNode*> nodeById;
         for (const auto& child : objects->children) {
             for (const auto& prop : child.props) {
@@ -2448,6 +2737,23 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             out.rotDeg[1] = ry * kRadToDeg;
             out.rotDeg[2] = rz * kRadToDeg;
         }
+        // Blend-shape animation sources: modern channels animate via
+        // OP "DeformPercent" on the BlendShapeChannel; standalone
+        // (legacy) shapes via OP named after the shape on the mesh
+        // geometry. Target indexes are the baked morph order.
+        std::unordered_set<int64_t> morphChannelIds;
+        std::unordered_map<std::string, int32_t> legacyMorphTargets;
+        for (size_t i = 0; i < bakedMorphs.size(); ++i) {
+            const FbxBakedMorph& baked = bakedMorphs[i];
+            if (baked.hasChannel) {
+                morphChannelIds.insert(baked.channelId);
+            } else if (!baked.shapeName.empty()) {
+                std::string key = std::to_string(baked.geomId);
+                key.push_back('\0');
+                key += baked.shapeName;
+                legacyMorphTargets[key] = static_cast<int32_t>(i);
+            }
+        }
         int stackOrdinal = 0;
         for (const auto& stackNode : objects->children) {
             if (stackNode.name != "AnimationStack") continue;
@@ -2475,6 +2781,10 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             std::map<std::pair<int32_t, std::string>,
                      std::array<AxisCurve, 3>>
                 channels;
+            // Morph weight curves: channel id -> DeformPercent curve,
+            // and standalone target index -> its weight curve.
+            std::map<int64_t, AxisCurve> morphChannelCurves;
+            std::map<int32_t, AxisCurve> morphTargetCurves;
             const auto stackLayers = ooAdjacent[stackId];
             for (int64_t layerId : stackLayers) {
                 const auto layerIt = nodeById.find(layerId);
@@ -2510,7 +2820,39 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                         if (boneIt != fileBoneByModel.end())
                             modelLinks.push_back({boneIt->second, channel});
                     }
-                    if (modelLinks.empty()) continue;
+                    // Morph links for this curve node: a channel
+                    // DeformPercent curve, or a legacy standalone
+                    // shape weight curve targeted at the geometry.
+                    struct MorphLink {
+                        bool legacy = false;
+                        int64_t channelId = 0;
+                        int32_t target = -1;
+                    };
+                    std::vector<MorphLink> morphLinks;
+                    for (const auto& link : opLinks) {
+                        int64_t otherId = 0;
+                        if (link.child == curveNodeId)
+                            otherId = link.parent;
+                        else if (link.parent == curveNodeId)
+                            otherId = link.child;
+                        else
+                            continue;
+                        if (link.prop == "DeformPercent" &&
+                            morphChannelIds.count(otherId)) {
+                            morphLinks.push_back({false, otherId, -1});
+                            continue;
+                        }
+                        std::string key = std::to_string(otherId);
+                        key.push_back('\0');
+                        key += link.prop;
+                        const auto legacyIt =
+                            legacyMorphTargets.find(key);
+                        if (legacyIt != legacyMorphTargets.end())
+                            morphLinks.push_back(
+                                {true, 0, legacyIt->second});
+                    }
+                    if (modelLinks.empty() && morphLinks.empty())
+                        continue;
                     for (const auto& curveChild : cnIt->second->children) {
                         if (curveChild.name != "AnimationCurve") continue;
                         int64_t curveId = 0;
@@ -2543,7 +2885,11 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                             else if (curveName == "Y") axis = 1;
                             else if (curveName == "Z") axis = 2;
                         }
-                        if (axis < 0) continue;
+                        // Morph weight curves are scalar ("d" link);
+                        // they carry no X/Y/Z axis.
+                        const bool morphScalar =
+                            axis < 0 && !morphLinks.empty();
+                        if (axis < 0 && !morphScalar) continue;
                         std::vector<int64_t> ticks;
                         std::vector<double> values;
                         if (const FbxNode* timesNode =
@@ -2600,10 +2946,22 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                                 axisCurve.tangentModes =
                                     std::move(tangentModes);
                         }
-                        for (const auto& modelLink : modelLinks) {
-                            channels[{modelLink.bone, modelLink.channel}]
-                                    [static_cast<size_t>(axis)] =
-                                axisCurve;
+                        if (axis >= 0) {
+                            for (const auto& modelLink : modelLinks) {
+                                channels[{modelLink.bone, modelLink.channel}]
+                                        [static_cast<size_t>(axis)] =
+                                    axisCurve;
+                            }
+                        }
+                        if (morphScalar) {
+                            for (const auto& morphLink : morphLinks) {
+                                if (morphLink.legacy)
+                                    morphTargetCurves[morphLink.target] =
+                                        axisCurve;
+                                else
+                                    morphChannelCurves[morphLink.channelId] =
+                                        axisCurve;
+                            }
                         }
                     }
                 }
@@ -2774,7 +3132,117 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 if (!track.keys.empty())
                     clip.tracks.push_back(std::move(track));
             }
-            if (!clip.tracks.empty())
+            // Morph weight tracks: sample each channel curve (percent)
+            // and bake per-target effective weights. Sample times are
+            // the curve keys (with the bone loop's segment
+            // subdivisions) plus the times where the curve crosses a
+            // target weight, where effective weights change slope.
+            const auto emitMorphGroup =
+                [&](const std::vector<int32_t>& targetIndexes,
+                    const AxisCurve& curve) {
+                    if (targetIndexes.empty() || curve.times.empty())
+                        return;
+                    std::vector<float> targetWeights;
+                    targetWeights.reserve(targetIndexes.size());
+                    for (int32_t ti : targetIndexes)
+                        targetWeights.push_back(
+                            bakedMorphs[static_cast<size_t>(ti)]
+                                .targetWeight);
+                    const double fallback =
+                        static_cast<double>(bakedMorphs[static_cast<size_t>(
+                            targetIndexes[0])]
+                                                .weight) *
+                        100.0;
+                    std::vector<double> times = curve.times;
+                    const bool axisTangents =
+                        curve.tangentIn.size() == curve.times.size() &&
+                        curve.tangentOut.size() == curve.times.size();
+                    for (size_t si = 0; si + 1 < curve.times.size(); ++si) {
+                        const double t0 = curve.times[si];
+                        const double t1 = curve.times[si + 1];
+                        const double dt = t1 - t0;
+                        if (dt <= 0.0)
+                            continue;
+                        const int64_t mode =
+                            si < curve.interpModes.size()
+                                ? curve.interpModes[si]
+                                : -1;
+                        if (mode == 0) {
+                            times.push_back(t0 + dt * 0.999);
+                        } else if (axisTangents && mode != 1) {
+                            for (int step = 1; step < 8; ++step)
+                                times.push_back(
+                                    t0 + dt * static_cast<double>(step) /
+                                        8.0);
+                        }
+                        const double v0 = sampleAxis(curve, t0, fallback);
+                        const double v1 = sampleAxis(curve, t1, fallback);
+                        for (float tw : targetWeights) {
+                            const double knot =
+                                static_cast<double>(tw) * 100.0;
+                            if (knot == 0.0)
+                                continue;
+                            const bool between =
+                                (knot > v0 && knot < v1) ||
+                                (knot < v0 && knot > v1);
+                            if (!between)
+                                continue;
+                            double lo = t0;
+                            double hi = t1;
+                            double flo = v0 - knot;
+                            for (int iter = 0; iter < 40; ++iter) {
+                                const double mid = (lo + hi) * 0.5;
+                                const double fm =
+                                    sampleAxis(curve, mid, fallback) -
+                                    knot;
+                                if ((flo <= 0.0 && fm <= 0.0) ||
+                                    (flo > 0.0 && fm > 0.0)) {
+                                    lo = mid;
+                                    flo = fm;
+                                } else {
+                                    hi = mid;
+                                }
+                            }
+                            times.push_back((lo + hi) * 0.5);
+                        }
+                    }
+                    std::sort(times.begin(), times.end());
+                    times.erase(std::unique(times.begin(), times.end()),
+                                times.end());
+                    std::vector<MorphTrackIR> tracks(targetWeights.size());
+                    for (size_t k = 0; k < tracks.size(); ++k)
+                        tracks[k].target = targetIndexes[k];
+                    for (double t : times) {
+                        const double w =
+                            sampleAxis(curve, t, fallback) / 100.0;
+                        const std::vector<float> effective =
+                            FbxBlendEffectiveWeights(targetWeights, w);
+                        for (size_t k = 0; k < tracks.size(); ++k) {
+                            MorphTrackIR::Key key;
+                            key.time = static_cast<float>(t);
+                            key.value = effective[k];
+                            tracks[k].keys.push_back(key);
+                        }
+                        clip.duration = std::max(
+                            clip.duration, static_cast<float>(t));
+                    }
+                    for (auto& mtrack : tracks) {
+                        if (!mtrack.keys.empty())
+                            clip.morphTracks.push_back(std::move(mtrack));
+                    }
+                };
+            for (const auto& [channelId, curve] : morphChannelCurves) {
+                std::vector<int32_t> targetIndexes;
+                for (size_t i = 0; i < bakedMorphs.size(); ++i) {
+                    if (bakedMorphs[i].hasChannel &&
+                        bakedMorphs[i].channelId == channelId)
+                        targetIndexes.push_back(static_cast<int32_t>(i));
+                }
+                emitMorphGroup(targetIndexes, curve);
+            }
+            for (const auto& [target, curve] : morphTargetCurves)
+                emitMorphGroup({target}, curve);
+            if (!clip.tracks.empty() || !clip.morphTracks.empty())
                 result.mesh.animations.push_back(std::move(clip));
         }
     }

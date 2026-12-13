@@ -780,6 +780,267 @@ TEST(FbxParserTest, BinaryBlendShapeBecomesStaticMorphTarget) {
     EXPECT_FLOAT_EQ(r.mesh.morphDefaultWeights[0], 0.5f);
 }
 
+TEST(FbxParserTest, BinaryModernBlendChannelAnimatesWeight) {
+    constexpr int64_t kSec = 46186158000LL;
+    NodeSpec shapeGeo{
+        "Geometry",
+        {StringProp(std::string("Smile") + '\0' + '\x01' + "Shape"),
+         Int64Prop(960)},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1, 2})}, {}},
+         NodeSpec{"Vertices",
+                  {DoubleArrayProp({0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                                    2.0})},
+                  {}}}};
+    NodeSpec channel{
+        "Deformer",
+        {Int64Prop(961),
+         StringProp(std::string("Chan") + '\0' + '\x01' +
+                    "BlendShapeChannel")},
+        {NodeSpec{"FullWeights", {DoubleArrayProp({100.0})}, {}},
+         NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("DeformPercent"),
+                             StringProp("DeformPercent"), StringProp("A"),
+                             StringProp(""), DoubleScalarProp(25.0)},
+                            {}}}}}};
+    NodeSpec blend{
+        "Deformer",
+        {Int64Prop(962),
+         StringProp(std::string("BS") + '\0' + '\x01' + "BlendShape")},
+        {}};
+    NodeSpec curveNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {NodeSpec{"AnimationCurve",
+                  {Int64Prop(931), StringProp("AnimCurve")},
+                  {NodeSpec{"KeyTimeValues",
+                            {Int64ArrayProp({0, kSec})}, {}},
+                   NodeSpec{"KeyValueFloat",
+                            {DoubleArrayProp({0.0, 100.0})}, {}}}}}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections", {},
+        {conn("OO", 960, 961), conn("OO", 961, 962),
+         conn("OO", 962, 12345), conn("OO", 921, 920),
+         conn("OO", 930, 921), conn("OP", 930, 961, "DeformPercent"),
+         conn("OP", 931, 930, "d")}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    shapeGeo, channel, blend, stack, layer, curveNode}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    // The Shape geometry must not become a second mesh primitive.
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    ASSERT_EQ(r.mesh.primitives.size(), 1u);
+    ASSERT_EQ(r.mesh.morphTargets.size(), 1u);
+    EXPECT_FLOAT_EQ(r.mesh.morphTargets[0].positionDeltas[0][1], 1.0f);
+    ASSERT_EQ(r.mesh.morphDefaultWeights.size(), 1u);
+    EXPECT_FLOAT_EQ(r.mesh.morphDefaultWeights[0], 0.25f);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& clip = r.mesh.animations[0];
+    EXPECT_FLOAT_EQ(clip.duration, 1.0f);
+    ASSERT_EQ(clip.morphTracks.size(), 1u);
+    const auto& mtrack = clip.morphTracks[0];
+    EXPECT_EQ(mtrack.target, 0);
+    ASSERT_EQ(mtrack.keys.size(), 2u);
+    EXPECT_FLOAT_EQ(mtrack.keys[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(mtrack.keys[0].value, 0.0f);
+    EXPECT_FLOAT_EQ(mtrack.keys[1].time, 1.0f);
+    EXPECT_FLOAT_EQ(mtrack.keys[1].value, 1.0f);
+}
+
+TEST(FbxParserTest, BinaryProgressiveBlendChannelEffectiveWeights) {
+    constexpr int64_t kSec = 46186158000LL;
+    auto shapeGeo = [](int64_t id, const char* name,
+                       std::vector<double> points) {
+        return NodeSpec{
+            "Geometry",
+            {StringProp(std::string(name) + '\0' + '\x01' + "Shape"),
+             Int64Prop(id)},
+            {NodeSpec{"Indexes", {IntArrayProp({0, 1, 2})}, {}},
+             NodeSpec{"Vertices", {DoubleArrayProp(points)}, {}}}};
+    };
+    NodeSpec shapeA = shapeGeo(
+        960, "Half", {0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0});
+    NodeSpec shapeB = shapeGeo(
+        963, "Full", {0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0});
+    NodeSpec channel{
+        "Deformer",
+        {Int64Prop(961),
+         StringProp(std::string("Chan") + '\0' + '\x01' +
+                    "BlendShapeChannel")},
+        {NodeSpec{"FullWeights", {DoubleArrayProp({50.0, 100.0})}, {}},
+         NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("DeformPercent"),
+                             StringProp("DeformPercent"), StringProp("A"),
+                             StringProp(""), DoubleScalarProp(75.0)},
+                            {}}}}}};
+    NodeSpec blend{
+        "Deformer",
+        {Int64Prop(962),
+         StringProp(std::string("BS") + '\0' + '\x01' + "BlendShape")},
+        {}};
+    NodeSpec curveNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {NodeSpec{"AnimationCurve",
+                  {Int64Prop(931), StringProp("AnimCurve")},
+                  {NodeSpec{"KeyTimeValues",
+                            {Int64ArrayProp({0, kSec})}, {}},
+                   NodeSpec{"KeyValueFloat",
+                            {DoubleArrayProp({0.0, 100.0})}, {}}}}}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections", {},
+        {conn("OO", 960, 961), conn("OO", 963, 961),
+         conn("OO", 961, 962), conn("OO", 962, 12345),
+         conn("OO", 921, 920), conn("OO", 930, 921),
+         conn("OP", 930, 961, "DeformPercent"),
+         conn("OP", 931, 930, "d")}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    shapeA, shapeB, channel, blend, stack, layer,
+                    curveNode}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.morphTargets.size(), 2u);
+    ASSERT_EQ(r.mesh.morphDefaultWeights.size(), 2u);
+    // DeformPercent 75 sits halfway between the 50% and 100% targets.
+    EXPECT_FLOAT_EQ(r.mesh.morphDefaultWeights[0], 0.5f);
+    EXPECT_FLOAT_EQ(r.mesh.morphDefaultWeights[1], 0.5f);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& clip = r.mesh.animations[0];
+    ASSERT_EQ(clip.morphTracks.size(), 2u);
+    const auto& first = clip.morphTracks[0];
+    const auto& second = clip.morphTracks[1];
+    EXPECT_EQ(first.target, 0);
+    EXPECT_EQ(second.target, 1);
+    ASSERT_EQ(first.keys.size(), 3u);
+    ASSERT_EQ(second.keys.size(), 3u);
+    // Knot at t=0.5 where the curve crosses 50%: first target peaks,
+    // second has not started.
+    EXPECT_FLOAT_EQ(first.keys[1].time, 0.5f);
+    EXPECT_FLOAT_EQ(first.keys[1].value, 1.0f);
+    EXPECT_NEAR(second.keys[1].value, 0.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(first.keys[2].value, 0.0f);
+    EXPECT_FLOAT_EQ(second.keys[2].value, 1.0f);
+}
+
+TEST(FbxParserTest, BinaryLegacyShapeChildAnimatesByName) {
+    constexpr int64_t kSec = 46186158000LL;
+    NodeSpec mesh;
+    mesh.name = "Geometry";
+    {
+        std::string named = "Mesh";
+        named.push_back('\0');
+        named.push_back('\x01');
+        named += "Geometry";
+        mesh.props = {StringProp(named), Int64Prop(12345)};
+    }
+    mesh.children = {
+        NodeSpec{"Vertices",
+                 {DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0})}, {}},
+        NodeSpec{"PolygonVertexIndex", {IntArrayProp({0, 1, -3})}, {}},
+        NodeSpec{"Shape", {StringProp("Smile")},
+                 {NodeSpec{"Indexes", {IntArrayProp({0, 1, 2})}, {}},
+                  NodeSpec{"Vertices",
+                           {DoubleArrayProp({0.0, 1.0, 0.0, 1.0, 0.0, 0.0,
+                                             0.0, 0.0, 2.0})},
+                           {}}}},
+        NodeSpec{"Properties70", {},
+                 {NodeSpec{"P",
+                           {StringProp("Smile"), StringProp("Smile"),
+                            StringProp("A"), StringProp(""),
+                            DoubleScalarProp(50.0)},
+                           {}}}}};
+    NodeSpec curveNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {NodeSpec{"AnimationCurve",
+                  {Int64Prop(931), StringProp("AnimCurve")},
+                  {NodeSpec{"KeyTimeValues",
+                            {Int64ArrayProp({0, kSec})}, {}},
+                   NodeSpec{"KeyValueFloat",
+                            {DoubleArrayProp({0.0, 100.0})}, {}}}}}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections", {},
+        {conn("OO", 921, 920), conn("OO", 930, 921),
+         conn("OP", 930, 12345, "Smile"), conn("OP", 931, 930, "d")}};
+    auto bytes = BuildFbx(
+        false, 7100,
+        {NodeSpec{"Objects", {}, {mesh, stack, layer, curveNode}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.morphTargets.size(), 1u);
+    EXPECT_FLOAT_EQ(r.mesh.morphTargets[0].positionDeltas[2][2], 2.0f);
+    ASSERT_EQ(r.mesh.morphDefaultWeights.size(), 1u);
+    EXPECT_FLOAT_EQ(r.mesh.morphDefaultWeights[0], 0.5f);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& clip = r.mesh.animations[0];
+    ASSERT_EQ(clip.morphTracks.size(), 1u);
+    const auto& mtrack = clip.morphTracks[0];
+    EXPECT_EQ(mtrack.target, 0);
+    ASSERT_EQ(mtrack.keys.size(), 2u);
+    EXPECT_FLOAT_EQ(mtrack.keys[0].value, 0.0f);
+    EXPECT_FLOAT_EQ(mtrack.keys[1].value, 1.0f);
+}
+
 TEST(FbxParserTest, BinaryModelTransformsBakeIntoVertices) {
     auto lcl = [](const char* name, double x, double y, double z) {
         return NodeSpec{"P",
