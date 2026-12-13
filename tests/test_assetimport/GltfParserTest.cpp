@@ -322,6 +322,34 @@ TEST(GltfParserTest, KhrMaterialsSpecularFactorParsesTexturesWarn) {
         << "specular color/textures must warn (scalar only)";
 }
 
+TEST(GltfParserTest, KhrMaterialsEmissiveStrengthParses) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_emissive_strength"});
+    built.doc["materials"][0] = Json::object(
+        {{"name", "emissive-mat"},
+         {"emissiveFactor", Json::array({1.0, 0.5, 0.25})},
+         {"extensions",
+          Json::object({{"KHR_materials_emissive_strength",
+                         Json::object({{"emissiveStrength", 2.5}})}})}});
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].emissiveStrength, 2.5f);
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].emissiveFactor[1], 0.5f);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);

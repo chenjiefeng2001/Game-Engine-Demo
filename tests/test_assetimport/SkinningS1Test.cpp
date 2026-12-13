@@ -267,6 +267,27 @@ TEST(SkinningS1Test, SpecularFactorRoundTripsThroughMaterialAsset) {
     EXPECT_FLOAT_EQ(plainRead.material.specularFactor, 1.0f);
 }
 
+TEST(SkinningS1Test, EmissiveStrengthRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "EmissiveMat";
+    mat.emissiveStrength = 2.5f;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"emissiveStrength\":2.5"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.emissiveStrength, 2.5f);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("emissiveStrength"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FLOAT_EQ(plainRead.material.emissiveStrength, 1.0f);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

@@ -130,7 +130,7 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "metallicFactor", "roughnessFactor", "emissiveFactor", "alphaCutoff",
         "alphaMode", "baseColorTexture", "normalTexture", "occlusionTexture",
         "emissiveTexture", "metallicRoughnessTexture", "unlit",
-        "specularFactor"};
+        "specularFactor", "emissiveStrength"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -185,6 +185,9 @@ MaterialAssetReadResult ReadMaterialAssetJson(
     if (doc.contains("specularFactor") &&
         !ReadFloat(doc["specularFactor"], &out.specularFactor))
         return Fail(kCodeMaterialAssetInvalid, "specularFactor invalid");
+    if (doc.contains("emissiveStrength") &&
+        !ReadFloat(doc["emissiveStrength"], &out.emissiveStrength))
+        return Fail(kCodeMaterialAssetInvalid, "emissiveStrength invalid");
 
     if (!ReadTextureRef(doc.contains("baseColorTexture")
                             ? doc["baseColorTexture"]

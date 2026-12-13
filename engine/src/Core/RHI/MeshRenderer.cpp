@@ -435,7 +435,13 @@ namespace Engine {
         }
         // glTF metallic-roughness (G=roughness, B=metallic), occlusion
         // (R multiplies AO) and emissive (factor x map) texture slots.
-        shader.SetVec3("u_Emissive", slot0.material.emissiveFactor);
+        {
+            const float strength = slot0.material.emissiveStrength;
+            const float scaled[3] = {slot0.material.emissiveFactor[0] * strength,
+                                     slot0.material.emissiveFactor[1] * strength,
+                                     slot0.material.emissiveFactor[2] * strength};
+            shader.SetVec3("u_Emissive", scaled);
+        }
         shader.SetInt("u_UnlitMaterial", slot0.material.unlit ? 1 : 0);
         if (slot0.metallicRoughness.gpu &&
             slot0.metallicRoughness.gpu->IsValid()) {

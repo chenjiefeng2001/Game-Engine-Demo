@@ -126,6 +126,7 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     entry.material.baseColorFactor[3] = 1.0f;
     entry.material.unlit = unlit;
     entry.material.specularFactor = 0.25f;
+    entry.material.emissiveStrength = 2.5f;
     binding.slotCount = 1;
     binding.slots.push_back(entry);
     return binding;
@@ -246,9 +247,10 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_EmissiveUvSet"], 1);
     EXPECT_EQ(fake->ints["u_HasEmissiveMap"], 0);
     ASSERT_EQ(fake->vec3s.count("u_Emissive"), 1u);
-    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 0.4f);
-    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][1], 0.2f);
-    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][2], 0.1f);
+    // emissiveFactor (0.4,0.2,0.1) x emissiveStrength 2.5.
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 1.0f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][1], 0.5f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][2], 0.25f);
 
     // Normal without a transform: identity writes, base untouched.
     fake->vec2s.clear();
@@ -362,7 +364,7 @@ TEST(UvTransformBindingTest, ExtractExecuteAppliesMaterialBinding) {
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);
     EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvOffset"][0], 0.2f);
     EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvOffset"][0], -0.5f);
-    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 0.4f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 1.0f);
     EXPECT_EQ(fake->ints["u_BaseUvSet"], 1);
 
     glfwDestroyWindow(window);
