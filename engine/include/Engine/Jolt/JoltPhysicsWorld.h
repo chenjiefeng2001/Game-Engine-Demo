@@ -33,6 +33,7 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/SimShapeFilter.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
@@ -67,9 +68,12 @@ public:
     bool IsBodyValid(uint64 bodyID) override;
 
     // ── 查询 ──
-    std::vector<RayCastResult3D> RayCast(const Vec3& from, const Vec3& to) override;
-    std::vector<IPhysicsBody3D*> QueryAABB(const Vec3& center, const Vec3& halfSize) override;
-    std::vector<IPhysicsBody3D*> QuerySphere(const Vec3& center, float32 radius) override;
+    std::vector<RayCastResult3D> RayCast(const Vec3& from, const Vec3& to,
+                                         uint16 categoryMask = 0xFFFF) override;
+    std::vector<IPhysicsBody3D*> QueryAABB(const Vec3& center, const Vec3& halfSize,
+                                           uint16 categoryMask = 0xFFFF) override;
+    std::vector<IPhysicsBody3D*> QuerySphere(const Vec3& center, float32 radius,
+                                             uint16 categoryMask = 0xFFFF) override;
 
     void SetGravity(const Vec3& gravity) override;
     Vec3 GetGravity() const override;
@@ -147,6 +151,22 @@ private:
     private:
         const std::unordered_map<uint32_t, BodyFilterData>* m_Registry;
     };
+
+    // Query-side category filter: 0xFFFF mask disables filtering
+    // entirely (legacy behavior, includes category-0 bodies).
+    class CategoryMaskBodyFilter final : public JPH::BodyFilter {
+    public:
+        CategoryMaskBodyFilter(
+            const std::unordered_map<uint32_t, BodyFilterData>* registry,
+            uint16 mask)
+            : m_Registry(registry), m_Mask(mask) {}
+        bool ShouldCollide(const JPH::BodyID& inBodyID) const override;
+    private:
+        const std::unordered_map<uint32_t, BodyFilterData>* m_Registry;
+        uint16 m_Mask;
+    };
+
+    bool CategoryMatchesQuery(JPH::BodyID id, uint16 categoryMask) const;
 
     // ── Jolt 内部对象 ──
     JPH::TempAllocatorImpl*        m_TempAllocator   = nullptr;
