@@ -373,6 +373,25 @@ TEST(ObjMtlTest, MtlMapAlphaFieldSetsAlpha) {
     ASSERT_TRUE(r.ok);
     EXPECT_NEAR(r.materials[0].baseColorFactor[3], 0.25f, 1e-6f);
 }
+TEST(ObjMtlTest, KsNsNiTfAndMapKsMapToIrFields) {
+    const MtlParseResult r = MtlParser::ParseMtl(Bytes(
+        "newmtl m\nKs 0.9 0.8 0.7\nNs 10\nNi 1.5\nTf 0.2 0.4 0.6\nmap_Ks spec.png\n"));
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.materials.size(), 1u);
+    const auto& mat = r.materials[0];
+    EXPECT_NEAR(mat.specularColorFactor[0], 0.9f, 1e-6f);
+    EXPECT_NEAR(mat.specularColorFactor[1], 0.8f, 1e-6f);
+    EXPECT_NEAR(mat.specularColorFactor[2], 0.7f, 1e-6f);
+    // sqrt(2/(10+2)) = 0.40824829
+    EXPECT_NEAR(mat.roughnessFactor, 0.40824829f, 1e-6f);
+    EXPECT_NEAR(mat.ior, 1.5f, 1e-6f);
+    EXPECT_NEAR(mat.attenuationColor[0], 0.2f, 1e-6f);
+    EXPECT_NEAR(mat.attenuationColor[1], 0.4f, 1e-6f);
+    EXPECT_NEAR(mat.attenuationColor[2], 0.6f, 1e-6f);
+    EXPECT_TRUE(mat.specularColorTexture.present);
+    EXPECT_FALSE(HasDiagMtl(r, kCodeMtlFieldIgnored));
+}
+
 TEST(ObjMtlTest, TrInvertsAlpha) {
     const MtlParseResult r = MtlParser::ParseMtl(
         Bytes("newmtl m\nTr 0.25\n"));

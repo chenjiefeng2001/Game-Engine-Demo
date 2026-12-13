@@ -204,12 +204,16 @@ MtlParseResult MtlParser::ParseMtl(std::vector<uint8_t> bytes) {
             } else if (key == "Ke") {
                 for (int c = 0; c < 3; ++c)
                     r.materials[activeMaterial].emissiveFactor[c] = comps[c];
+            } else if (key == "Ks") {
+                for (int c = 0; c < 3; ++c)
+                    r.materials[activeMaterial].specularColorFactor[c] =
+                        std::clamp(comps[c], 0.0f, 1.0f);
             } else {
                 if (!Contains(seenIgnored, key)) {
                     seenIgnored.push_back(key);
                     AddDiag(r.diagnostics, ImportSeverity::Warning,
                             kCodeMtlFieldIgnored, lineNo,
-                            "Ks stored but unused in v1 material model");
+                            "MTL field has no IR slot: " + key);
                 }
             }
         } else if (key == "d" || key == "Tr") {
@@ -227,7 +231,64 @@ MtlParseResult MtlParser::ParseMtl(std::vector<uint8_t> bytes) {
             }
             if (key == "Tr") v = 1.0f - v;
             r.materials[activeMaterial].baseColorFactor[3] = v;
-        } else if (key == "map_Kd" || key == "map_Ke") {
+        } else if (key == "Ns") {
+            // Blinn-Phong exponent -> GGX roughness approximation:
+            // alpha = sqrt(2 / (Ns + 2)) (Schlick's estimate).
+            if (activeMaterial < 0) {
+                AddDiag(r.diagnostics, ImportSeverity::Warning,
+                        kCodeMtlFieldIgnored, lineNo, key + " before any newmtl");
+                continue;
+            }
+            float v = 0.f;
+            if (toks.size() < 2 ||
+                !ParseFloat(toks[1].c_str(), toks[1].c_str() + toks[1].size(), &v) ||
+                !std::isfinite(v) || v < 0.0f) {
+                AddDiag(r.diagnostics, ImportSeverity::Error, kCodeMtlSyntax,
+                        lineNo, key + " requires a finite non-negative value");
+                continue;
+            }
+            r.materials[activeMaterial].roughnessFactor = std::clamp(
+                std::sqrt(2.0f / (v + 2.0f)), 0.0f, 1.0f);
+        } else if (key == "Ni") {
+            if (activeMaterial < 0) {
+                AddDiag(r.diagnostics, ImportSeverity::Warning,
+                        kCodeMtlFieldIgnored, lineNo, key + " before any newmtl");
+                continue;
+            }
+            float v = 0.f;
+            if (toks.size() < 2 ||
+                !ParseFloat(toks[1].c_str(), toks[1].c_str() + toks[1].size(), &v) ||
+                !std::isfinite(v)) {
+                AddDiag(r.diagnostics, ImportSeverity::Error, kCodeMtlSyntax,
+                        lineNo, key + " requires a finite value");
+                continue;
+            }
+            r.materials[activeMaterial].ior = std::max(v, 1.001f);
+        } else if (key == "Tf") {
+            if (activeMaterial < 0) {
+                AddDiag(r.diagnostics, ImportSeverity::Warning,
+                        kCodeMtlFieldIgnored, lineNo, key + " before any newmtl");
+                continue;
+            }
+            std::vector<float> comps;
+            bool numeric = true;
+            for (size_t i = 1; i < toks.size(); ++i) {
+                float f = 0.f;
+                if (!ParseFloat(toks[i].c_str(), toks[i].c_str() + toks[i].size(), &f)) {
+                    numeric = false;
+                    break;
+                }
+                comps.push_back(f);
+            }
+            if (!numeric || comps.size() < 3) {
+                AddDiag(r.diagnostics, ImportSeverity::Error, kCodeMtlSyntax,
+                        lineNo, key + " requires 3 numeric components");
+                continue;
+            }
+            for (int c = 0; c < 3; ++c)
+                r.materials[activeMaterial].attenuationColor[c] =
+                    std::clamp(comps[c], 0.0f, 1.0f);
+        } else if (key == "map_Kd" || key == "map_Ke" || key == "map_Ks") {
             if (activeMaterial < 0) {
                 AddDiag(r.diagnostics, ImportSeverity::Error, kCodeMtlSyntax,
                         lineNo, key + " before any newmtl");
@@ -240,7 +301,9 @@ MtlParseResult MtlParser::ParseMtl(std::vector<uint8_t> bytes) {
                 continue;
             }
             auto& slot = key == "map_Kd" ? r.materials[activeMaterial].baseColor
-                                         : r.materials[activeMaterial].emissive;
+                         : key == "map_Ks"
+                             ? r.materials[activeMaterial].specularColorTexture
+                             : r.materials[activeMaterial].emissive;
             AttachImage(r, lineNo, uri, &slot);
         } else if (key == "bump" || key == "map_bump" || key == "map_Bump" ||
                    key == "map_Bm") {
@@ -256,10 +319,9 @@ MtlParseResult MtlParser::ParseMtl(std::vector<uint8_t> bytes) {
                 continue;
             }
             AttachImage(r, lineNo, uri, &r.materials[activeMaterial].normal);
-        } else if (key == "map_Ks" || key == "map_Ns" || key == "map_refl" ||
+        } else if (key == "map_Ns" || key == "map_refl" ||
                    key == "map_d" || key == "map_Tr" || key == "map_illum" ||
-                   key == "Ns" || key == "Ni" || key == "illum" || key == "Tf" ||
-                   key == "Ka") {
+                   key == "illum" || key == "Ka") {
             if (!Contains(seenIgnored, key)) {
                 seenIgnored.push_back(key);
                 AddDiag(r.diagnostics, ImportSeverity::Warning,
