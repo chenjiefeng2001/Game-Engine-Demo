@@ -9,6 +9,19 @@ uniform vec2 u_UvOffset=vec2(0.0);uniform vec2 u_UvScale=vec2(1.0);
 uniform float u_UvRotation=0.0;uniform vec2 u_UvCenter=vec2(0.0);
 uniform vec2 u_NormalUvOffset=vec2(0.0);uniform vec2 u_NormalUvScale=vec2(1.0);
 uniform float u_NormalUvRotation=0.0;uniform vec2 u_NormalUvCenter=vec2(0.0);
+uniform sampler2D u_MetallicRoughnessMap;uniform bool u_HasMetallicRoughnessMap=false;
+uniform int u_MetallicRoughnessUvSet=0;
+uniform vec2 u_MrUvOffset=vec2(0.0);uniform vec2 u_MrUvScale=vec2(1.0);
+uniform float u_MrUvRotation=0.0;uniform vec2 u_MrUvCenter=vec2(0.0);
+uniform sampler2D u_OcclusionMap;uniform bool u_HasOcclusionMap=false;
+uniform int u_OcclusionUvSet=0;
+uniform vec2 u_OccUvOffset=vec2(0.0);uniform vec2 u_OccUvScale=vec2(1.0);
+uniform float u_OccUvRotation=0.0;uniform vec2 u_OccUvCenter=vec2(0.0);
+uniform sampler2D u_EmissiveMap;uniform bool u_HasEmissiveMap=false;
+uniform int u_EmissiveUvSet=0;
+uniform vec2 u_EmissiveUvOffset=vec2(0.0);uniform vec2 u_EmissiveUvScale=vec2(1.0);
+uniform float u_EmissiveUvRotation=0.0;uniform vec2 u_EmissiveUvCenter=vec2(0.0);
+uniform vec3 u_Emissive=vec3(0.0);
 uniform int u_BaseUvSet=0;uniform int u_NormalUvSet=0;
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -159,8 +172,19 @@ void main(){
     vec4 base=u_HasTexture?texture(u_Texture,u_BaseUvSet==1?texUv2:uv):u_ObjectColor;
     base*=v_VertexColor;
     float ao=1.0;if(u_SSAOEnabled)ao=mix(1.0,texture(u_SSAOMap,gl_FragCoord.xy/textureSize(u_SSAOMap,0)).r,u_SSAOStrength);
-    float roughness=clamp(u_Roughness,0.045,1.0);
-    float metallic=clamp(u_Metallic,0.0,1.0);
+    if(u_HasOcclusionMap){
+        vec2 occUv0=ApplyUvTransform(v_TexCoord,u_OccUvOffset,u_OccUvScale,u_OccUvRotation,u_OccUvCenter);
+        vec2 occUv1=ApplyUvTransform(v_TexCoord2,u_OccUvOffset,u_OccUvScale,u_OccUvRotation,u_OccUvCenter);
+        ao*=texture(u_OcclusionMap,u_OcclusionUvSet==1?occUv1:occUv0).r;
+    }
+    vec3 mrMap=vec3(1.0);
+    if(u_HasMetallicRoughnessMap){
+        vec2 mrUv0=ApplyUvTransform(v_TexCoord,u_MrUvOffset,u_MrUvScale,u_MrUvRotation,u_MrUvCenter);
+        vec2 mrUv1=ApplyUvTransform(v_TexCoord2,u_MrUvOffset,u_MrUvScale,u_MrUvRotation,u_MrUvCenter);
+        mrMap=texture(u_MetallicRoughnessMap,u_MetallicRoughnessUvSet==1?mrUv1:mrUv0).rgb;
+    }
+    float roughness=clamp(u_Roughness*mrMap.g,0.045,1.0);
+    float metallic=clamp(u_Metallic*mrMap.b,0.0,1.0);
     // The authored specular strength only scales the dielectric F0; metals get
     // their reflectance from the albedo, as the metallic workflow requires.
     vec3 dielectricF0=vec3(0.04*clamp(u_SpecularStrength*2.0,0.0,1.0));
@@ -211,6 +235,13 @@ void main(){
         direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);}
     if(u_ShadowEnabled&&u_LightCount>0)direct*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
     result+=direct;
+    if(u_HasEmissiveMap){
+        vec2 emiUv0=ApplyUvTransform(v_TexCoord,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
+        vec2 emiUv1=ApplyUvTransform(v_TexCoord2,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
+        result+=u_Emissive*texture(u_EmissiveMap,u_EmissiveUvSet==1?emiUv1:emiUv0).rgb;
+    }else{
+        result+=u_Emissive;
+    }
     // UI-EC EC-05 (v1.26): debug channels produced by this shader. Values follow
     // Engine::ViewMode; the native boundary only accepts the ones listed here.
     if(u_ViewMode==1){                      // Unlit: base color only

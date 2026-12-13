@@ -44,7 +44,9 @@ public:
     void SetMat4(const std::string&, const float*) override {}
     void SetMat4Array(const std::string&, const float*, int) override {}
     void SetMat3(const std::string&, const float*) override {}
-    void SetVec3(const std::string&, const float*) override {}
+    void SetVec3(const std::string& name, const float* data) override {
+        vec3s[name] = {data[0], data[1], data[2]};
+    }
     void SetVec4(const std::string&, const float*) override {}
     void SetVec2(const std::string& name, const float* data) override {
         vec2s[name] = {data[0], data[1]};
@@ -57,6 +59,7 @@ public:
     }
 
     std::unordered_map<std::string, std::array<float, 2>> vec2s;
+    std::unordered_map<std::string, std::array<float, 3>> vec3s;
     std::unordered_map<std::string, float> floats;
     std::unordered_map<std::string, int> ints;
 };
@@ -88,6 +91,31 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed) {
     normal.uvCenter[0] = 0.3f;
     normal.uvCenter[1] = 0.4f;
     normal.texCoord = 0;
+    auto& mr = entry.material.metallicRoughness;
+    mr.present = true;
+    mr.hasUvTransform = true;
+    mr.uvOffset[0] = 0.2f;
+    mr.uvOffset[1] = 0.3f;
+    mr.uvScale[0] = 3.0f;
+    mr.uvScale[1] = 0.25f;
+    mr.uvRotation = 0.75f;
+    mr.uvCenter[0] = 0.05f;
+    mr.uvCenter[1] = 0.06f;
+    mr.texCoord = 1;
+    auto& occ = entry.material.occlusion;
+    occ.present = true;
+    occ.hasUvTransform = true;
+    occ.uvOffset[0] = -0.2f;
+    occ.uvOffset[1] = 0.1f;
+    occ.uvScale[0] = 1.5f;
+    occ.uvScale[1] = 1.5f;
+    occ.texCoord = 0;
+    auto& emi = entry.material.emissive;
+    emi.present = true;
+    emi.texCoord = 1;
+    entry.material.emissiveFactor[0] = 0.4f;
+    entry.material.emissiveFactor[1] = 0.2f;
+    entry.material.emissiveFactor[2] = 0.1f;
     binding.slotCount = 1;
     binding.slots.push_back(entry);
     return binding;
@@ -181,8 +209,38 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_BaseUvSet"], 1);
     EXPECT_EQ(fake->ints["u_NormalUvSet"], 0);
 
+    // Metallic-roughness / occlusion / emissive slot wiring (no GPU
+    // textures attached: has-flags stay 0 but transforms still written).
+    ASSERT_EQ(fake->vec2s.count("u_MrUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvOffset"][0], 0.2f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvOffset"][1], 0.3f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvScale"][0], 3.0f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvScale"][1], 0.25f);
+    EXPECT_FLOAT_EQ(fake->floats["u_MrUvRotation"], 0.75f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvCenter"][0], 0.05f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvCenter"][1], 0.06f);
+    EXPECT_EQ(fake->ints["u_MetallicRoughnessUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasMetallicRoughnessMap"], 0);
+    ASSERT_EQ(fake->vec2s.count("u_OccUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_OccUvOffset"][0], -0.2f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_OccUvOffset"][1], 0.1f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_OccUvScale"][0], 1.5f);
+    EXPECT_EQ(fake->ints["u_OcclusionUvSet"], 0);
+    EXPECT_EQ(fake->ints["u_HasOcclusionMap"], 0);
+    // Emissive reference has no transform: identity group, set index 1.
+    ASSERT_EQ(fake->vec2s.count("u_EmissiveUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_EmissiveUvOffset"][0], 0.0f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_EmissiveUvScale"][0], 1.0f);
+    EXPECT_EQ(fake->ints["u_EmissiveUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasEmissiveMap"], 0);
+    ASSERT_EQ(fake->vec3s.count("u_Emissive"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 0.4f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][1], 0.2f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][2], 0.1f);
+
     // Normal without a transform: identity writes, base untouched.
     fake->vec2s.clear();
+    fake->vec3s.clear();
     fake->floats.clear();
     fake->ints.clear();
     renderer.SetMeshMaterialBinding(

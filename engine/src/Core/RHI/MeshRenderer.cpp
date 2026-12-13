@@ -393,6 +393,25 @@ namespace Engine {
                               : 0);
             writeUvTransform("u_Uv", slot0.material.baseColor);
             writeUvTransform("u_NormalUv", slot0.material.normal);
+            writeUvTransform("u_MrUv", slot0.material.metallicRoughness);
+            writeUvTransform("u_OccUv", slot0.material.occlusion);
+            writeUvTransform("u_EmissiveUv", slot0.material.emissive);
+            shader.SetInt("u_MetallicRoughnessUvSet",
+                          slot0.material.metallicRoughness.present
+                              ? static_cast<int>(slot0.material
+                                                     .metallicRoughness
+                                                     .texCoord)
+                              : 0);
+            shader.SetInt("u_OcclusionUvSet",
+                          slot0.material.occlusion.present
+                              ? static_cast<int>(
+                                    slot0.material.occlusion.texCoord)
+                              : 0);
+            shader.SetInt("u_EmissiveUvSet",
+                          slot0.material.emissive.present
+                              ? static_cast<int>(
+                                    slot0.material.emissive.texCoord)
+                              : 0);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -408,6 +427,31 @@ namespace Engine {
             shader.SetFloat("u_NormalStrength", 1.0f);
         } else {
             shader.SetInt("u_HasNormalMap", 0);
+        }
+        // glTF metallic-roughness (G=roughness, B=metallic), occlusion
+        // (R multiplies AO) and emissive (factor x map) texture slots.
+        shader.SetVec3("u_Emissive", slot0.material.emissiveFactor);
+        if (slot0.metallicRoughness.gpu &&
+            slot0.metallicRoughness.gpu->IsValid()) {
+            slot0.metallicRoughness.gpu->GetTexture()->Bind(10);
+            shader.SetInt("u_MetallicRoughnessMap", 10);
+            shader.SetInt("u_HasMetallicRoughnessMap", 1);
+        } else {
+            shader.SetInt("u_HasMetallicRoughnessMap", 0);
+        }
+        if (slot0.occlusion.gpu && slot0.occlusion.gpu->IsValid()) {
+            slot0.occlusion.gpu->GetTexture()->Bind(11);
+            shader.SetInt("u_OcclusionMap", 11);
+            shader.SetInt("u_HasOcclusionMap", 1);
+        } else {
+            shader.SetInt("u_HasOcclusionMap", 0);
+        }
+        if (slot0.emissive.gpu && slot0.emissive.gpu->IsValid()) {
+            slot0.emissive.gpu->GetTexture()->Bind(12);
+            shader.SetInt("u_EmissiveMap", 12);
+            shader.SetInt("u_HasEmissiveMap", 1);
+        } else {
+            shader.SetInt("u_HasEmissiveMap", 0);
         }
     }
 
@@ -925,6 +969,13 @@ namespace Engine {
             m_Shader->SetInt("u_HasTexture", 0);
             m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
             m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
+            {
+                static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
+                m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
+                m_Shader->SetInt("u_HasOcclusionMap", 0);
+                m_Shader->SetInt("u_HasEmissiveMap", 0);
+            }
 
             // Per-entity Material override wins over the mesh-derived slots in
             // the depth-prepass color pass exactly as it does in Render().
@@ -940,8 +991,28 @@ namespace Engine {
                 m_Shader->SetVec2("u_NormalUvScale", kUvOne);
                 m_Shader->SetFloat("u_NormalUvRotation", 0.0f);
                 m_Shader->SetVec2("u_NormalUvCenter", kUvZero);
+                m_Shader->SetVec2("u_MrUvOffset", kUvZero);
+                m_Shader->SetVec2("u_MrUvScale", kUvOne);
+                m_Shader->SetFloat("u_MrUvRotation", 0.0f);
+                m_Shader->SetVec2("u_MrUvCenter", kUvZero);
+                m_Shader->SetVec2("u_OccUvOffset", kUvZero);
+                m_Shader->SetVec2("u_OccUvScale", kUvOne);
+                m_Shader->SetFloat("u_OccUvRotation", 0.0f);
+                m_Shader->SetVec2("u_OccUvCenter", kUvZero);
+                m_Shader->SetVec2("u_EmissiveUvOffset", kUvZero);
+                m_Shader->SetVec2("u_EmissiveUvScale", kUvOne);
+                m_Shader->SetFloat("u_EmissiveUvRotation", 0.0f);
+                m_Shader->SetVec2("u_EmissiveUvCenter", kUvZero);
                 m_Shader->SetInt("u_BaseUvSet", 0);
                 m_Shader->SetInt("u_NormalUvSet", 0);
+                m_Shader->SetInt("u_MetallicRoughnessUvSet", 0);
+                m_Shader->SetInt("u_OcclusionUvSet", 0);
+                m_Shader->SetInt("u_EmissiveUvSet", 0);
+                m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
+                m_Shader->SetInt("u_HasOcclusionMap", 0);
+                m_Shader->SetInt("u_HasEmissiveMap", 0);
+                static const float kUvZero3[3] = {0.0f, 0.0f, 0.0f};
+                m_Shader->SetVec3("u_Emissive", kUvZero3);
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1214,6 +1285,13 @@ namespace Engine {
             m_Shader->SetFloat("u_SpecularStrength", meshComp->m_SpecularStrength);
             m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
             m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
+            {
+                static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
+                m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
+                m_Shader->SetInt("u_HasOcclusionMap", 0);
+                m_Shader->SetInt("u_HasEmissiveMap", 0);
+            }
 
             // ── 法线贴图 ──
             if (meshComp->m_NormalMap) {
@@ -1263,8 +1341,28 @@ namespace Engine {
                 m_Shader->SetVec2("u_NormalUvScale", kUvOne);
                 m_Shader->SetFloat("u_NormalUvRotation", 0.0f);
                 m_Shader->SetVec2("u_NormalUvCenter", kUvZero);
+                m_Shader->SetVec2("u_MrUvOffset", kUvZero);
+                m_Shader->SetVec2("u_MrUvScale", kUvOne);
+                m_Shader->SetFloat("u_MrUvRotation", 0.0f);
+                m_Shader->SetVec2("u_MrUvCenter", kUvZero);
+                m_Shader->SetVec2("u_OccUvOffset", kUvZero);
+                m_Shader->SetVec2("u_OccUvScale", kUvOne);
+                m_Shader->SetFloat("u_OccUvRotation", 0.0f);
+                m_Shader->SetVec2("u_OccUvCenter", kUvZero);
+                m_Shader->SetVec2("u_EmissiveUvOffset", kUvZero);
+                m_Shader->SetVec2("u_EmissiveUvScale", kUvOne);
+                m_Shader->SetFloat("u_EmissiveUvRotation", 0.0f);
+                m_Shader->SetVec2("u_EmissiveUvCenter", kUvZero);
                 m_Shader->SetInt("u_BaseUvSet", 0);
                 m_Shader->SetInt("u_NormalUvSet", 0);
+                m_Shader->SetInt("u_MetallicRoughnessUvSet", 0);
+                m_Shader->SetInt("u_OcclusionUvSet", 0);
+                m_Shader->SetInt("u_EmissiveUvSet", 0);
+                m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
+                m_Shader->SetInt("u_HasOcclusionMap", 0);
+                m_Shader->SetInt("u_HasEmissiveMap", 0);
+                static const float kUvZero3[3] = {0.0f, 0.0f, 0.0f};
+                m_Shader->SetVec3("u_Emissive", kUvZero3);
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1536,6 +1634,13 @@ namespace Engine {
             m_Shader->SetFloat("u_SpecularStrength", meshComp->m_SpecularStrength);
             m_Shader->SetFloat("u_Roughness", meshComp->m_Roughness);
             m_Shader->SetFloat("u_Metallic", meshComp->m_Metallic);
+            {
+                static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
+                m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
+                m_Shader->SetInt("u_HasOcclusionMap", 0);
+                m_Shader->SetInt("u_HasEmissiveMap", 0);
+            }
 
             // 法线贴图
             if (meshComp->m_NormalMap) {
