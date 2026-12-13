@@ -1736,9 +1736,32 @@ namespace Engine {
             pkt.baseColor[1] = meshComp->m_Color.y;
             pkt.baseColor[2] = meshComp->m_Color.z;
             pkt.baseColor[3] = meshComp->m_Color.w;
-            pkt.metallic     = 0.0f;   // MeshComponent 暂无 PBR 属性
-            pkt.roughness    = 0.5f;
+            pkt.metallic     = meshComp->m_Metallic;
+            pkt.roughness    = meshComp->m_Roughness;
             pkt.ao           = 1.0f;
+            pkt.shininess    = meshComp->m_Shininess;
+            pkt.specularStrength = meshComp->m_SpecularStrength;
+
+            // Material snapshot: per-entity override wins over the
+            // mesh-derived binding, exactly as in Render().
+            {
+                std::shared_ptr<const AssetImport::MeshMaterialBinding>
+                    resolved = meshComp->GetMaterialOverride();
+                if (!resolved) {
+                    if (const auto gpu = GetOrCreateGpuMesh(
+                            mesh, meshComp->GetAssetIdentity())) {
+                        const auto bit =
+                            m_MeshMaterialBindings.find(gpu->Key());
+                        if (bit != m_MeshMaterialBindings.end())
+                            resolved = bit->second;
+                    }
+                }
+                if (resolved && resolved->firstMaterialAvailable) {
+                    pkt.materialIndex = static_cast<int32_t>(
+                        outExtraction.materials.size());
+                    outExtraction.materials.push_back({resolved});
+                }
+            }
 
             // UV 偏移默认值
             pkt.uvOffset[0] = 0.0f;
@@ -1873,14 +1896,32 @@ namespace Engine {
 
             m_Shader->SetVec4("u_ObjectColor", pkt.baseColor);
             m_Shader->SetInt("u_HasTexture", 0);
-            m_Shader->SetFloat("u_Shininess", 32.0f);
-            m_Shader->SetFloat("u_SpecularStrength", 0.5f);
-            m_Shader->SetFloat("u_Roughness", 0.5f);
-            m_Shader->SetFloat("u_Metallic", 0.0f);
+            m_Shader->SetFloat("u_Shininess", pkt.shininess);
+            m_Shader->SetFloat("u_SpecularStrength", pkt.specularStrength);
+            m_Shader->SetFloat("u_Roughness", pkt.roughness);
+            m_Shader->SetFloat("u_Metallic", pkt.metallic);
+            {
+                static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
+                m_Shader->SetVec3("u_Emissive", kZeroEmissive);
+                m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
+                m_Shader->SetInt("u_HasOcclusionMap", 0);
+                m_Shader->SetInt("u_HasEmissiveMap", 0);
+            }
 
             ApplyLightProbe(*m_Shader,
                             Vec3(pkt.worldMatrix[12], pkt.worldMatrix[13],
                                  pkt.worldMatrix[14]));
+
+            // Frozen material binding (override or mesh-derived) shades
+            // snapshot packets exactly like live Render() draws.
+            if (pkt.materialIndex >= 0 &&
+                pkt.materialIndex <
+                    static_cast<int32_t>(extraction.materials.size())) {
+                if (const auto& bound = extraction
+                        .materials[static_cast<size_t>(pkt.materialIndex)]
+                        .binding)
+                    ApplyMaterialBinding(*bound, *m_Shader);
+            }
 
             // Skinned packets draw through the bone VAO with the
             // snapshot matrices (same 128-bone budget as Render()).

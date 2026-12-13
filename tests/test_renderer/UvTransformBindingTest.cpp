@@ -47,7 +47,9 @@ public:
     void SetVec3(const std::string& name, const float* data) override {
         vec3s[name] = {data[0], data[1], data[2]};
     }
-    void SetVec4(const std::string&, const float*) override {}
+    void SetVec4(const std::string& name, const float* data) override {
+        vec4s[name] = {data[0], data[1], data[2], data[3]};
+    }
     void SetVec2(const std::string& name, const float* data) override {
         vec2s[name] = {data[0], data[1]};
     }
@@ -60,6 +62,7 @@ public:
 
     std::unordered_map<std::string, std::array<float, 2>> vec2s;
     std::unordered_map<std::string, std::array<float, 3>> vec3s;
+    std::unordered_map<std::string, std::array<float, 4>> vec4s;
     std::unordered_map<std::string, float> floats;
     std::unordered_map<std::string, int> ints;
 };
@@ -116,6 +119,10 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed) {
     entry.material.emissiveFactor[0] = 0.4f;
     entry.material.emissiveFactor[1] = 0.2f;
     entry.material.emissiveFactor[2] = 0.1f;
+    entry.material.baseColorFactor[0] = 0.2f;
+    entry.material.baseColorFactor[1] = 0.4f;
+    entry.material.baseColorFactor[2] = 0.6f;
+    entry.material.baseColorFactor[3] = 1.0f;
     binding.slotCount = 1;
     binding.slots.push_back(entry);
     return binding;
@@ -257,6 +264,100 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvScale"][1], 1.0f);
     EXPECT_FLOAT_EQ(fake->floats["u_NormalUvRotation"], 0.0f);
     EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvCenter"][0], 0.0f);
+
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
+// ExtractScene must freeze the mesh-derived binding into the packet's
+// material snapshot, and ExecuteRenderPackets must apply it (material
+// factors + per-texture transforms) instead of the component fallback.
+TEST(UvTransformBindingTest, ExtractExecuteAppliesMaterialBinding) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(64, 64, "UvTransformSnapshot", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(64, 64);
+
+    const std::vector<Engine::Vertex3D> vertices = {
+        Engine::Vertex3D{{-1, -1, 0}, {0, 0, 1}, {0, 0}},
+        Engine::Vertex3D{{1, -1, 0}, {0, 0, 1}, {1, 0}},
+        Engine::Vertex3D{{0, 1, 0}, {0, 0, 1}, {0.5f, 1}},
+    };
+    const std::vector<uint32_t> indices = {0, 1, 2};
+    auto mesh = std::make_shared<Mesh>(vertices, indices);
+
+    auto go = std::make_shared<GameObject>("SnapshotTarget");
+    auto* mc = go->AddComponent<MeshComponent>();
+    mc->SetMesh(mesh);
+    mc->m_Color = {0.9f, 0.1f, 0.1f, 1.0f}; // component fallback (must lose)
+    std::vector<GameObject*> objects{go.get()};
+
+    Engine::MeshGpuSpan span;
+    span.firstIndex = 0;
+    span.indexCount = static_cast<uint32_t>(indices.size());
+    span.materialIndex = 0xFFFFFFFFu;
+    const std::vector<uint8_t> flags(vertices.size(), 0x07);
+    Engine::MeshGpuResourceKey key;
+    key.identity = mc->GetAssetIdentity();
+    key.payloadDigest = Engine::MeshGpuCache::ComputePayloadDigest(
+        vertices, indices, {span}, flags);
+
+    auto fake = std::make_shared<RecordingShader>();
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(fake);
+    Engine::RHI::MeshSlotMap slots(64);
+    renderer.SetMeshSlotMap(&slots);
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    renderer.SetMeshMaterialBinding(
+        key, std::make_shared<const Engine::AssetImport::MeshMaterialBinding>(
+                 MakeBinding(/*normalTransformed=*/true)));
+
+    Engine::RHI::SceneExtraction extraction;
+    renderer.ExtractScene(objects, extraction);
+    ASSERT_EQ(extraction.packets.size(), 1u);
+    EXPECT_EQ(extraction.packets[0].materialIndex, 0)
+        << "extraction must freeze the mesh-derived binding";
+    ASSERT_EQ(extraction.materials.size(), 1u);
+
+    glfwMakeContextCurrent(window);
+    renderer.ExecuteRenderPackets(extraction);
+
+    // Material factor wins over the component fallback color.
+    ASSERT_EQ(fake->vec4s.count("u_ObjectColor"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec4s["u_ObjectColor"][0], 0.2f);
+    EXPECT_FLOAT_EQ(fake->vec4s["u_ObjectColor"][1], 0.4f);
+    EXPECT_FLOAT_EQ(fake->vec4s["u_ObjectColor"][2], 0.6f);
+    // Per-texture transforms applied from the snapshot binding.
+    EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_MrUvOffset"][0], 0.2f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvOffset"][0], -0.5f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 0.4f);
+    EXPECT_EQ(fake->ints["u_BaseUvSet"], 1);
 
     glfwDestroyWindow(window);
     glfwTerminate();
