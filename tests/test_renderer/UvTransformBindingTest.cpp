@@ -140,6 +140,19 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     coatNormalTex.texCoord = 0;
     entry.material.ior = 2.5f;
     entry.material.doubleSided = true;
+    entry.material.sheenColorFactor[0] = 0.9f;
+    entry.material.sheenColorFactor[1] = 0.8f;
+    entry.material.sheenColorFactor[2] = 0.7f;
+    entry.material.sheenRoughnessFactor = 0.6f;
+    auto& sheenColorTex = entry.material.sheenColorTexture;
+    sheenColorTex.present = true;
+    sheenColorTex.hasUvTransform = true;
+    sheenColorTex.uvOffset[0] = 0.04f;
+    sheenColorTex.uvOffset[1] = 0.08f;
+    sheenColorTex.texCoord = 1;
+    auto& sheenRoughTex = entry.material.sheenRoughnessTexture;
+    sheenRoughTex.present = true;
+    sheenRoughTex.texCoord = 0;
     entry.material.specularColorFactor[0] = 0.9f;
     entry.material.specularColorFactor[1] = 0.8f;
     entry.material.specularColorFactor[2] = 0.7f;
@@ -260,6 +273,18 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_HasClearcoatRoughnessMap"], 0);
     EXPECT_EQ(fake->ints["u_HasClearcoatNormalMap"], 0);
     EXPECT_EQ(fake->ints["u_ClearcoatNormalUvSet"], 0);
+    ASSERT_EQ(fake->vec3s.count("u_SheenColor"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_SheenColor"][0], 0.9f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_SheenColor"][1], 0.8f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_SheenColor"][2], 0.7f);
+    EXPECT_FLOAT_EQ(fake->floats["u_SheenRoughness"], 0.6f);
+    ASSERT_EQ(fake->vec2s.count("u_SheenColorUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_SheenColorUvOffset"][0], 0.04f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_SheenColorUvOffset"][1], 0.08f);
+    EXPECT_EQ(fake->ints["u_SheenColorUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasSheenColorMap"], 0);
+    EXPECT_EQ(fake->ints["u_HasSheenRoughnessMap"], 0);
+    EXPECT_EQ(fake->ints["u_SheenRoughnessUvSet"], 0);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);

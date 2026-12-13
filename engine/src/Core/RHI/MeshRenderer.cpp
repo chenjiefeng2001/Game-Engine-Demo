@@ -471,6 +471,23 @@ namespace Engine {
             shader.SetFloat("u_ClearcoatNormalScale",
                             slot0.material.clearcoatNormalScale);
         shader.SetInt("u_DoubleSided", slot0.material.doubleSided ? 1 : 0);
+        writeUvTransform("u_SheenColorUv", slot0.material.sheenColorTexture);
+        writeUvTransform("u_SheenRoughUv",
+                         slot0.material.sheenRoughnessTexture);
+        shader.SetInt("u_SheenColorUvSet",
+                      slot0.material.sheenColorTexture.present
+                          ? static_cast<int>(
+                                slot0.material.sheenColorTexture.texCoord)
+                          : 0);
+        shader.SetInt("u_SheenRoughnessUvSet",
+                      slot0.material.sheenRoughnessTexture.present
+                          ? static_cast<int>(slot0.material
+                                                 .sheenRoughnessTexture
+                                                 .texCoord)
+                          : 0);
+        shader.SetVec3("u_SheenColor", slot0.material.sheenColorFactor);
+        shader.SetFloat("u_SheenRoughness",
+                        slot0.material.sheenRoughnessFactor);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -554,6 +571,20 @@ namespace Engine {
             shader.SetInt("u_HasClearcoatNormalMap", 1);
         } else {
             shader.SetInt("u_HasClearcoatNormalMap", 0);
+        }
+        if (slot0.sheenColor.gpu && slot0.sheenColor.gpu->IsValid()) {
+            slot0.sheenColor.gpu->GetTexture()->Bind(18);
+            shader.SetInt("u_SheenColorMap", 18);
+            shader.SetInt("u_HasSheenColorMap", 1);
+        } else {
+            shader.SetInt("u_HasSheenColorMap", 0);
+        }
+        if (slot0.sheenRoughness.gpu && slot0.sheenRoughness.gpu->IsValid()) {
+            slot0.sheenRoughness.gpu->GetTexture()->Bind(19);
+            shader.SetInt("u_SheenRoughnessMap", 19);
+            shader.SetInt("u_HasSheenRoughnessMap", 1);
+        } else {
+            shader.SetInt("u_HasSheenRoughnessMap", 0);
         }
     }
 
@@ -1081,6 +1112,23 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    {
+                        static const float kSheenZero[3] = {0.0f, 0.0f, 0.0f};
+                        m_Shader->SetVec3("u_SheenColor", kSheenZero);
+                    }
+                    m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetInt("u_HasSheenColorMap", 0);
+                    m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
+                    m_Shader->SetInt("u_SheenColorUvSet", 0);
+                    m_Shader->SetInt("u_SheenRoughnessUvSet", 0);
+                    m_Shader->SetVec2("u_SheenColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenColorUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenRoughUvCenter", kZero2);
                     m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
@@ -1164,6 +1212,23 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    {
+                        static const float kSheenZero[3] = {0.0f, 0.0f, 0.0f};
+                        m_Shader->SetVec3("u_SheenColor", kSheenZero);
+                    }
+                    m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetInt("u_HasSheenColorMap", 0);
+                    m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
+                    m_Shader->SetInt("u_SheenColorUvSet", 0);
+                    m_Shader->SetInt("u_SheenRoughnessUvSet", 0);
+                    m_Shader->SetVec2("u_SheenColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenColorUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenRoughUvCenter", kZero2);
                     m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
@@ -1481,6 +1546,23 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    {
+                        static const float kSheenZero[3] = {0.0f, 0.0f, 0.0f};
+                        m_Shader->SetVec3("u_SheenColor", kSheenZero);
+                    }
+                    m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetInt("u_HasSheenColorMap", 0);
+                    m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
+                    m_Shader->SetInt("u_SheenColorUvSet", 0);
+                    m_Shader->SetInt("u_SheenRoughnessUvSet", 0);
+                    m_Shader->SetVec2("u_SheenColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenColorUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenRoughUvCenter", kZero2);
                     m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
@@ -1598,6 +1680,23 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    {
+                        static const float kSheenZero[3] = {0.0f, 0.0f, 0.0f};
+                        m_Shader->SetVec3("u_SheenColor", kSheenZero);
+                    }
+                    m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetInt("u_HasSheenColorMap", 0);
+                    m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
+                    m_Shader->SetInt("u_SheenColorUvSet", 0);
+                    m_Shader->SetInt("u_SheenRoughnessUvSet", 0);
+                    m_Shader->SetVec2("u_SheenColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenColorUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenRoughUvCenter", kZero2);
                     m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
@@ -1914,6 +2013,23 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    {
+                        static const float kSheenZero[3] = {0.0f, 0.0f, 0.0f};
+                        m_Shader->SetVec3("u_SheenColor", kSheenZero);
+                    }
+                    m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetInt("u_HasSheenColorMap", 0);
+                    m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
+                    m_Shader->SetInt("u_SheenColorUvSet", 0);
+                    m_Shader->SetInt("u_SheenRoughnessUvSet", 0);
+                    m_Shader->SetVec2("u_SheenColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenColorUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenRoughUvCenter", kZero2);
                     m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
@@ -2222,6 +2338,23 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    {
+                        static const float kSheenZero[3] = {0.0f, 0.0f, 0.0f};
+                        m_Shader->SetVec3("u_SheenColor", kSheenZero);
+                    }
+                    m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetInt("u_HasSheenColorMap", 0);
+                    m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
+                    m_Shader->SetInt("u_SheenColorUvSet", 0);
+                    m_Shader->SetInt("u_SheenRoughnessUvSet", 0);
+                    m_Shader->SetVec2("u_SheenColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenColorUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SheenRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_SheenRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SheenRoughUvCenter", kZero2);
                     m_Shader->SetInt("u_DoubleSided", 1);
                     m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
                     m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);

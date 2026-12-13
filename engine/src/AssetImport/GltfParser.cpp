@@ -254,6 +254,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_pbrSpecGloss")
                 continue; // supported (scalar conversion)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_sheen")
+                continue; // supported (direct sheen term)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -281,6 +284,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_pbrSpecGloss")
                 continue; // supported (scalar conversion)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_sheen")
+                continue; // supported (direct sheen term)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -1173,6 +1179,49 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     coat["clearcoatNormalTexture"],
                     mat.clearcoatNormalTexture,
                     LocJoin(loc, "extensions.KHR_materials_clearcoat.clearcoatNormalTexture")))
+                return false;
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_sheen") &&
+            jm["extensions"]["KHR_materials_sheen"].is_object()) {
+            const Json& sheen = jm["extensions"]["KHR_materials_sheen"];
+            if (sheen.contains("sheenColorFactor")) {
+                const Json& cf = sheen["sheenColorFactor"];
+                bool cfOk = cf.is_array() && cf.size() == 3;
+                for (int i = 0; cfOk && i < 3; ++i)
+                    cfOk = cf[i].is_number() &&
+                           std::isfinite(cf[i].get<double>());
+                if (!cfOk) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_sheen.sheenColorFactor"),
+                         "sheenColorFactor must be 3 finite numbers");
+                    return false;
+                }
+                for (int i = 0; i < 3; ++i)
+                    mat.sheenColorFactor[i] = std::clamp(
+                        static_cast<float>(cf[i].get<double>()), 0.0f, 1.0f);
+            }
+            if (sheen.contains("sheenRoughnessFactor")) {
+                const Json& rv = sheen["sheenRoughnessFactor"];
+                if (!rv.is_number() || !std::isfinite(rv.get<double>())) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_sheen.sheenRoughnessFactor"),
+                         "sheenRoughnessFactor must be a finite number");
+                    return false;
+                }
+                mat.sheenRoughnessFactor = std::clamp(
+                    static_cast<float>(rv.get<double>()), 0.0f, 1.0f);
+            }
+            if (sheen.contains("sheenColorTexture") &&
+                !parseMaterialTexRef(
+                    sheen["sheenColorTexture"], mat.sheenColorTexture,
+                    LocJoin(loc, "extensions.KHR_materials_sheen.sheenColorTexture")))
+                return false;
+            if (sheen.contains("sheenRoughnessTexture") &&
+                !parseMaterialTexRef(
+                    sheen["sheenRoughnessTexture"],
+                    mat.sheenRoughnessTexture,
+                    LocJoin(loc, "extensions.KHR_materials_sheen.sheenRoughnessTexture")))
                 return false;
         }
         if (jm.contains("extensions") && jm["extensions"].is_object() &&

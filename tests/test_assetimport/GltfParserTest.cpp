@@ -527,6 +527,50 @@ TEST(GltfParserTest, DoubleSidedParsesWithDefaultFalse) {
     EXPECT_FALSE(result2.mesh.materials[0].doubleSided);
 }
 
+TEST(GltfParserTest, KhrMaterialsSheenParses) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
+    built.doc["images"] = Json::array({Json::object(
+        {{"bufferView", built.doc["bufferViews"].size()},
+         {"mimeType", "image/png"}})});
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0},
+         {"byteOffset", static_cast<uint32_t>(built.bin.size())},
+         {"byteLength", 16}}));
+    built.doc["textures"] =
+        Json::array({Json::object({{"source", 0}})});
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_sheen"});
+    built.doc["materials"][0]["extensions"] = Json::object(
+        {{"KHR_materials_sheen",
+          Json::object({
+              {"sheenColorFactor", Json::array({0.9, 0.8, 0.7})},
+              {"sheenRoughnessFactor", 0.6},
+              {"sheenColorTexture", Json::object({{"index", 0}})},
+              {"sheenRoughnessTexture",
+               Json::object({{"index", 0}, {"texCoord", 1}})}})}});
+    built.json = built.doc.dump();
+    std::vector<uint8_t> binAndImage = built.bin;
+    for (int i = 0; i < 16; ++i) binAndImage.push_back(0xFF);
+    const std::vector<uint8_t> glb = MakeGlb(built.json, binAndImage);
+    const ImportResult result = GltfParser::ParseGlb(glb, "");
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& mat = result.mesh.materials[0];
+    EXPECT_FLOAT_EQ(mat.sheenColorFactor[0], 0.9f);
+    EXPECT_FLOAT_EQ(mat.sheenColorFactor[2], 0.7f);
+    EXPECT_FLOAT_EQ(mat.sheenRoughnessFactor, 0.6f);
+    EXPECT_TRUE(mat.sheenColorTexture.present);
+    EXPECT_TRUE(mat.sheenRoughnessTexture.present);
+    EXPECT_EQ(mat.sheenRoughnessTexture.texCoord, 1u);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
