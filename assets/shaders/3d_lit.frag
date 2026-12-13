@@ -69,6 +69,20 @@ uniform sampler2D u_IridescenceThicknessMap;uniform bool u_HasIridescenceThickne
 uniform int u_IridescenceThickUvSet=0;
 uniform vec2 u_IridescenceThickUvOffset=vec2(0.0);uniform vec2 u_IridescenceThickUvScale=vec2(1.0);
 uniform float u_IridescenceThickUvRotation=0.0;uniform vec2 u_IridescenceThickUvCenter=vec2(0.0);
+uniform float u_TransmissionFactor=0.0;
+uniform float u_ThicknessFactor=0.0;
+uniform vec3 u_AttenuationColor=vec3(1.0);
+uniform float u_AttenuationDistance=1e4;
+uniform sampler2D u_TransmissionMap;uniform bool u_HasTransmissionMap=false;
+uniform int u_TransmissionUvSet=0;
+uniform vec2 u_TransUvOffset=vec2(0.0);uniform vec2 u_TransUvScale=vec2(1.0);
+uniform float u_TransUvRotation=0.0;uniform vec2 u_TransUvCenter=vec2(0.0);
+uniform sampler2D u_ThicknessMap;uniform bool u_HasThicknessMap=false;
+uniform int u_ThicknessUvSet=0;
+uniform vec2 u_ThickUvOffset=vec2(0.0);uniform vec2 u_ThickUvScale=vec2(1.0);
+uniform float u_ThickUvRotation=0.0;uniform vec2 u_ThickUvCenter=vec2(0.0);
+uniform sampler2D u_TransmissionFrame;uniform int u_HasTransmissionFrame=0;
+uniform vec2 u_ViewportSize=vec2(1.0);
 uniform sampler2D u_ClearcoatRoughnessMap;uniform bool u_HasClearcoatRoughnessMap=false;
 uniform int u_ClearcoatRoughnessUvSet=0;
 uniform vec2 u_ClearcoatRoughUvOffset=vec2(0.0);uniform vec2 u_ClearcoatRoughUvScale=vec2(1.0);
@@ -329,6 +343,18 @@ void main(){
     }
     float roughness=clamp(u_Roughness*mrMap.g,0.045,1.0);
     float metallic=clamp(u_Metallic*mrMap.b,0.0,1.0);
+    float transmissionAmount=u_TransmissionFactor;
+    if(u_HasTransmissionMap){
+        vec2 transUv0=ApplyUvTransform(v_TexCoord,u_TransUvOffset,u_TransUvScale,u_TransUvRotation,u_TransUvCenter);
+        vec2 transUv1=ApplyUvTransform(v_TexCoord2,u_TransUvOffset,u_TransUvScale,u_TransUvRotation,u_TransUvCenter);
+        transmissionAmount*=texture(u_TransmissionMap,u_TransmissionUvSet==1?transUv1:transUv0).r;
+    }
+    float transThickness=u_ThicknessFactor;
+    if(u_HasThicknessMap){
+        vec2 thickUv0=ApplyUvTransform(v_TexCoord,u_ThickUvOffset,u_ThickUvScale,u_ThickUvRotation,u_ThickUvCenter);
+        vec2 thickUv1=ApplyUvTransform(v_TexCoord2,u_ThickUvOffset,u_ThickUvScale,u_ThickUvRotation,u_ThickUvCenter);
+        transThickness*=texture(u_ThicknessMap,u_ThicknessUvSet==1?thickUv1:thickUv0).g;
+    }
     float anisoStrength=u_AnisotropyStrength;
     vec2 anisoDir=u_AnisotropyRotation;
     if(u_HasAnisotropyMap){
@@ -488,6 +514,15 @@ void main(){
         }}
     if(u_ShadowEnabled&&u_LightCount>0)direct*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
     result+=direct;
+    if(u_HasTransmissionFrame!=0&&transmissionAmount>0.0){
+        vec2 screenUv=gl_FragCoord.xy/max(u_ViewportSize,vec2(1.0));
+        float maxLod=float(max(textureQueryLevels(u_TransmissionFrame)-1,0));
+        vec3 transmitted=textureLod(u_TransmissionFrame,screenUv,roughness*maxLod).rgb;
+        vec3 attenuation=exp(-(vec3(1.0)-u_AttenuationColor)*transThickness/max(u_AttenuationDistance,1e-4));
+        result*=(1.0-transmissionAmount);
+        result+=transmitted*attenuation*transmissionAmount;
+
+    }
     {
         vec3 emissiveTerm=u_Emissive;
         if(u_HasEmissiveMap){

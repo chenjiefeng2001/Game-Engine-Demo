@@ -140,6 +140,18 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     coatNormalTex.texCoord = 0;
     entry.material.ior = 2.5f;
     entry.material.doubleSided = true;
+    entry.material.transmissionFactor = 0.9f;
+    entry.material.thicknessFactor = 2.5f;
+    entry.material.attenuationColor[0] = 0.9f;
+    entry.material.attenuationColor[1] = 0.8f;
+    entry.material.attenuationColor[2] = 0.7f;
+    entry.material.attenuationDistance = 1.5f;
+    auto& transTex = entry.material.transmissionTexture;
+    transTex.present = true;
+    transTex.hasUvTransform = true;
+    transTex.uvOffset[0] = 0.11f;
+    transTex.uvOffset[1] = 0.12f;
+    transTex.texCoord = 1;
     entry.material.iridescenceFactor = 0.8f;
     entry.material.iridescenceIor = 1.6f;
     entry.material.iridescenceThicknessMinimum = 200.0f;
@@ -326,6 +338,22 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_HasIridescenceMap"], 0);
     EXPECT_EQ(fake->ints["u_HasIridescenceThicknessMap"], 0);
     EXPECT_EQ(fake->ints["u_IridescenceThickUvSet"], 0);
+    EXPECT_FLOAT_EQ(fake->floats["u_TransmissionFactor"], 0.9f);
+    EXPECT_FLOAT_EQ(fake->floats["u_ThicknessFactor"], 2.5f);
+    ASSERT_EQ(fake->vec3s.count("u_AttenuationColor"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_AttenuationColor"][0], 0.9f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_AttenuationColor"][1], 0.8f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_AttenuationColor"][2], 0.7f);
+    EXPECT_FLOAT_EQ(fake->floats["u_AttenuationDistance"], 1.5f);
+    ASSERT_EQ(fake->vec2s.count("u_TransUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_TransUvOffset"][0], 0.11f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_TransUvOffset"][1], 0.12f);
+    EXPECT_EQ(fake->ints["u_TransmissionUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasTransmissionMap"], 0);
+    EXPECT_EQ(fake->ints["u_HasThicknessMap"], 0);
+    EXPECT_EQ(fake->ints["u_HasTransmissionFrame"], 1)
+        << "transmissive binding must trigger the transmission pre-pass "
+           "and present its frame to the main pass";
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);

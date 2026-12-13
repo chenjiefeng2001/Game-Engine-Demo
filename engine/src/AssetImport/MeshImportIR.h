@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -104,6 +105,13 @@ struct MaterialIR
     float iridescenceThicknessMaximum = 400.0f;
     TextureReferenceIR iridescenceTexture;
     TextureReferenceIR iridescenceThicknessTexture;
+    // KHR_materials_transmission + KHR_materials_volume.
+    float transmissionFactor = 0.0f;
+    TextureReferenceIR transmissionTexture;
+    float thicknessFactor = 0.0f;
+    TextureReferenceIR thicknessTexture;
+    float attenuationColor[3] = {1, 1, 1};
+    float attenuationDistance = std::numeric_limits<float>::infinity();
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;

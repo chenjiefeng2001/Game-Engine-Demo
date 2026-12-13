@@ -263,6 +263,12 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_iridescence")
                 continue; // supported (thin-film Fresnel)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_transmission")
+                continue; // supported (transmission pass)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_volume")
+                continue; // supported (thickness/attenuation)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -299,6 +305,12 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_iridescence")
                 continue; // supported (thin-film Fresnel)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_transmission")
+                continue; // supported (transmission pass)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_volume")
+                continue; // supported (thickness/attenuation)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -1309,6 +1321,76 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     irid["iridescenceThicknessTexture"],
                     mat.iridescenceThicknessTexture,
                     LocJoin(loc, "extensions.KHR_materials_iridescence.iridescenceThicknessTexture")))
+                return false;
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_transmission") &&
+            jm["extensions"]["KHR_materials_transmission"].is_object()) {
+            const Json& trans = jm["extensions"]["KHR_materials_transmission"];
+            if (trans.contains("transmissionFactor")) {
+                const Json& v = trans["transmissionFactor"];
+                if (!v.is_number() || !std::isfinite(v.get<double>())) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_transmission.transmissionFactor"),
+                         "transmissionFactor must be a finite number");
+                    return false;
+                }
+                mat.transmissionFactor = std::clamp(
+                    static_cast<float>(v.get<double>()), 0.0f, 1.0f);
+            }
+            if (trans.contains("transmissionTexture") &&
+                !parseMaterialTexRef(
+                    trans["transmissionTexture"], mat.transmissionTexture,
+                    LocJoin(loc, "extensions.KHR_materials_transmission.transmissionTexture")))
+                return false;
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_volume") &&
+            jm["extensions"]["KHR_materials_volume"].is_object()) {
+            const Json& vol = jm["extensions"]["KHR_materials_volume"];
+            if (vol.contains("thicknessFactor")) {
+                const Json& v = vol["thicknessFactor"];
+                if (!v.is_number() || !std::isfinite(v.get<double>()) ||
+                    v.get<double>() < 0.0) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_volume.thicknessFactor"),
+                         "thicknessFactor must be finite and >= 0");
+                    return false;
+                }
+                mat.thicknessFactor = static_cast<float>(v.get<double>());
+            }
+            if (vol.contains("attenuationColor")) {
+                const Json& ac = vol["attenuationColor"];
+                bool acOk = ac.is_array() && ac.size() == 3;
+                for (int i = 0; acOk && i < 3; ++i)
+                    acOk = ac[i].is_number() &&
+                           std::isfinite(ac[i].get<double>());
+                if (!acOk) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_volume.attenuationColor"),
+                         "attenuationColor must be 3 finite numbers");
+                    return false;
+                }
+                for (int i = 0; i < 3; ++i)
+                    mat.attenuationColor[i] = std::clamp(
+                        static_cast<float>(ac[i].get<double>()), 0.0f, 1.0f);
+            }
+            if (vol.contains("attenuationDistance")) {
+                const Json& v = vol["attenuationDistance"];
+                if (!v.is_number() || !std::isfinite(v.get<double>()) ||
+                    v.get<double>() <= 0.0) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_volume.attenuationDistance"),
+                         "attenuationDistance must be finite and > 0");
+                    return false;
+                }
+                mat.attenuationDistance =
+                    static_cast<float>(v.get<double>());
+            }
+            if (vol.contains("thicknessTexture") &&
+                !parseMaterialTexRef(
+                    vol["thicknessTexture"], mat.thicknessTexture,
+                    LocJoin(loc, "extensions.KHR_materials_volume.thicknessTexture")))
                 return false;
         }
         if (jm.contains("extensions") && jm["extensions"].is_object() &&

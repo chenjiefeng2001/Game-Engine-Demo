@@ -22,6 +22,7 @@ namespace Engine {
 namespace AssetImport { struct MeshMaterialBinding; }
 
     class Mesh;
+    class OpenGLFramebuffer;
     class Shader;
     class PerspectiveCamera;
     class GameObject;
@@ -330,6 +331,11 @@ namespace AssetImport { struct MeshMaterialBinding; }
         GBuffer*   m_GBuffer = nullptr;
         std::shared_ptr<Shader> m_GeomShader;
 
+        // ── Transmission pre-pass (KHR_materials_transmission) ──
+        std::unique_ptr<OpenGLFramebuffer> m_TransmissionFbo;
+        bool m_TransmittingPass = false;
+        bool m_TransmissionReady = false;
+
         // ── 统计 ──
         mutable uint32 m_LastTotalObjects = 0;
         mutable uint32 m_LastVisibleObjects = 0;
@@ -352,6 +358,15 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void ApplyMaterialBinding(
             const AssetImport::MeshMaterialBinding& binding, class Shader& shader,
             uint32_t spanMaterialIndex = 0xFFFFFFFFu);
+
+        // Transmission pre-pass helpers: resolve the effective material
+        // binding for an object (override wins, else mesh binding).
+        std::shared_ptr<const AssetImport::MeshMaterialBinding>
+        ResolveMaterialBindingForObject(GameObject* obj);
+        bool IsTransmissiveBinding(
+            const AssetImport::MeshMaterialBinding* binding) const;
+        bool NeedsTransmission(const std::vector<GameObject*>& objects);
+        bool RenderTransmissionPass(const std::vector<GameObject*>& objects);
 
         // v1.50: binds the nearest baked probe atlas (unit 8) and sets the
         // smooth range falloff weight for one object; no probe in range

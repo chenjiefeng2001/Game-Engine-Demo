@@ -234,6 +234,12 @@ MeshMaterialBindingResult BuildFromSlotPaths(
                              mr.material.iridescenceThicknessTexture,
                              &entry.iridescenceThickness, &binding->warnings,
                              fatal, &failureStage);
+        ok &= resolveTexture(slot, "transmission",
+                             mr.material.transmissionTexture, &entry.transmission,
+                             &binding->warnings, fatal, &failureStage);
+        ok &= resolveTexture(slot, "thickness", mr.material.thicknessTexture,
+                             &entry.thickness, &binding->warnings, fatal,
+                             &failureStage);
         if (!ok) {
             const char* stageName =
                 failureStage == MaterialBindingFailureStage::TextureAsset

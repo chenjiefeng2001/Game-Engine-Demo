@@ -280,6 +280,22 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.iridescenceThicknessMaximum != 400.0f)
         doc["iridescenceThicknessMaximum"] =
             static_cast<double>(material.iridescenceThicknessMaximum);
+    doc["transmissionTexture"] = TexRef(material.transmissionTexture);
+    doc["thicknessTexture"] = TexRef(material.thicknessTexture);
+    if (material.transmissionFactor != 0.0f)
+        doc["transmissionFactor"] =
+            static_cast<double>(material.transmissionFactor);
+    if (material.thicknessFactor != 0.0f)
+        doc["thicknessFactor"] = static_cast<double>(material.thicknessFactor);
+    if (material.attenuationColor[0] != 1.0f ||
+        material.attenuationColor[1] != 1.0f ||
+        material.attenuationColor[2] != 1.0f)
+        doc["attenuationColor"] = Json::array(
+            {material.attenuationColor[0], material.attenuationColor[1],
+             material.attenuationColor[2]});
+    if (std::isfinite(material.attenuationDistance))
+        doc["attenuationDistance"] =
+            static_cast<double>(material.attenuationDistance);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);
