@@ -125,6 +125,7 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     entry.material.baseColorFactor[2] = 0.6f;
     entry.material.baseColorFactor[3] = 1.0f;
     entry.material.unlit = unlit;
+    entry.material.specularFactor = 0.25f;
     binding.slotCount = 1;
     binding.slots.push_back(entry);
     return binding;
@@ -198,6 +199,7 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     renderer.Render(objects);
 
     EXPECT_EQ(fake->ints["u_UnlitMaterial"], 1);
+    EXPECT_FLOAT_EQ(fake->floats["u_SpecularStrength"], 0.125f);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);

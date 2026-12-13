@@ -240,6 +240,9 @@ void ValidateExtensions(ParserState& s) {
                 continue; // supported (per-texture UV transform)
             if (e.is_string() && e.get<std::string>() == "KHR_materials_unlit")
                 continue; // supported (unlit shading)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_specular")
+                continue; // supported (scalar specular factor)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -253,6 +256,9 @@ void ValidateExtensions(ParserState& s) {
                 continue; // supported (per-texture UV transform)
             if (e.is_string() && e.get<std::string>() == "KHR_materials_unlit")
                 continue; // supported (unlit shading)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_specular")
+                continue; // supported (scalar specular factor)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -944,6 +950,35 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
             jm["extensions"].contains("KHR_materials_unlit") &&
             jm["extensions"]["KHR_materials_unlit"].is_object()) {
             mat.unlit = true;
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_specular") &&
+            jm["extensions"]["KHR_materials_specular"].is_object()) {
+            const Json& spec = jm["extensions"]["KHR_materials_specular"];
+            if (spec.contains("specularFactor")) {
+                if (!spec["specularFactor"].is_number()) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_specular.specularFactor"),
+                         "specularFactor must be a number");
+                    return false;
+                }
+                const float factor =
+                    GetFloatOr(spec, "specularFactor", 1.0f);
+                if (!std::isfinite(factor)) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_specular.specularFactor"),
+                         "specularFactor must be finite");
+                    return false;
+                }
+                mat.specularFactor = std::clamp(factor, 0.0f, 1.0f);
+            }
+            if (spec.contains("specularTexture") ||
+                spec.contains("specularColorTexture") ||
+                spec.contains("specularColorFactor")) {
+                Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
+                     LocJoin(loc, "extensions.KHR_materials_specular"),
+                     "specular textures/color ignored (scalar factor only)");
+            }
         }
         if (jm.contains("pbrMetallicRoughness") && jm["pbrMetallicRoughness"].is_object()) {
             const Json& pbr = jm["pbrMetallicRoughness"];
