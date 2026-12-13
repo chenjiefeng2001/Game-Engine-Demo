@@ -416,6 +416,37 @@ TEST(SkinningS1Test, SheenRoundTripsThroughMaterialAsset) {
     EXPECT_FLOAT_EQ(plainRead.material.sheenRoughnessFactor, 0.0f);
 }
 
+TEST(SkinningS1Test, AnisotropyRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "AnisoMat";
+    mat.anisotropyStrength = 0.6f;
+    mat.anisotropyRotation = 1.57f;
+    mat.anisotropyTexture.present = true;
+    mat.anisotropyTexture.imageIndex = 0;
+    mat.anisotropyTexture.resolvedAssetPath = "textures/aniso.png";
+    mat.anisotropyTexture.texCoord = 1;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"anisotropyStrength\":0.6"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.anisotropyStrength, 0.6f);
+    EXPECT_FLOAT_EQ(read.material.anisotropyRotation, 1.57f);
+    ASSERT_TRUE(read.material.anisotropyTexture.present);
+    EXPECT_EQ(read.material.anisotropyTexture.assetPath,
+              std::string("textures/aniso.png"));
+    EXPECT_EQ(read.material.anisotropyTexture.texCoord, 1u);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("anisotropyStrength"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FLOAT_EQ(plainRead.material.anisotropyStrength, 0.0f);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

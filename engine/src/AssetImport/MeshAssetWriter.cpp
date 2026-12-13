@@ -259,6 +259,13 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.sheenRoughnessFactor != 0.0f)
         doc["sheenRoughnessFactor"] =
             static_cast<double>(material.sheenRoughnessFactor);
+    doc["anisotropyTexture"] = TexRef(material.anisotropyTexture);
+    if (material.anisotropyStrength != 0.0f)
+        doc["anisotropyStrength"] =
+            static_cast<double>(material.anisotropyStrength);
+    if (material.anisotropyRotation != 0.0f)
+        doc["anisotropyRotation"] =
+            static_cast<double>(material.anisotropyRotation);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);

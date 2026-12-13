@@ -51,6 +51,12 @@ uniform sampler2D u_SheenRoughnessMap;uniform bool u_HasSheenRoughnessMap=false;
 uniform int u_SheenRoughnessUvSet=0;
 uniform vec2 u_SheenRoughUvOffset=vec2(0.0);uniform vec2 u_SheenRoughUvScale=vec2(1.0);
 uniform float u_SheenRoughUvRotation=0.0;uniform vec2 u_SheenRoughUvCenter=vec2(0.0);
+uniform float u_AnisotropyStrength=0.0;
+uniform vec2 u_AnisotropyRotation=vec2(1.0,0.0);
+uniform sampler2D u_AnisotropyMap;uniform bool u_HasAnisotropyMap=false;
+uniform int u_AnisotropyUvSet=0;
+uniform vec2 u_AnisoUvOffset=vec2(0.0);uniform vec2 u_AnisoUvScale=vec2(1.0);
+uniform float u_AnisoUvRotation=0.0;uniform vec2 u_AnisoUvCenter=vec2(0.0);
 uniform sampler2D u_ClearcoatRoughnessMap;uniform bool u_HasClearcoatRoughnessMap=false;
 uniform int u_ClearcoatRoughnessUvSet=0;
 uniform vec2 u_ClearcoatRoughUvOffset=vec2(0.0);uniform vec2 u_ClearcoatRoughUvScale=vec2(1.0);
@@ -193,7 +199,8 @@ vec3 FresnelSchlickRoughness(float cosTheta,vec3 F0,float roughness){
     return F0+(max(vec3(1.0-roughness),F0)-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
 }
 vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,
-               vec3 F0,float roughness,float metallic){
+               vec3 F0,float roughness,float metallic,
+               float anisoAt,float anisoAb,vec3 anisoT,vec3 anisoB){
     vec3 L=normalize(lP-P);
     float NdotL=max(dot(N,L),0.0);
     if(NdotL<=0.0)return vec3(0.0);
@@ -203,8 +210,19 @@ vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,
     float VdotH=max(dot(V,H),0.0);
     float d=length(lP-P);
     float atten=1/(1+0.07*d+0.03*d*d);
-    float D=DistributionGGX(NdotH,roughness);
-    float G=GeometrySmith(NdotV,NdotL,roughness);
+    float D;float G;
+    if(anisoAt!=anisoAb){
+        float a2=anisoAt*anisoAb;
+        vec3 f=vec3(anisoAb*dot(anisoT,H),anisoAt*dot(anisoB,H),a2*NdotH);
+        float w2=a2/max(dot(f,f),1e-6);
+        D=a2*w2*w2/PI;
+        float gv=NdotL*length(vec3(anisoAt*dot(anisoT,V),anisoAb*dot(anisoB,V),NdotV));
+        float gl=NdotV*length(vec3(anisoAt*dot(anisoT,L),anisoAb*dot(anisoB,L),NdotL));
+        G=clamp(0.5/max(gv+gl,1e-6),0.0,1.0);
+    }else{
+        D=DistributionGGX(NdotH,roughness);
+        G=GeometrySmith(NdotV,NdotL,roughness);
+    }
     vec3 F=FresnelSchlick(VdotH,F0);
     vec3 spec=(D*G*F)/max(4.0*NdotV*NdotL,1e-4);
     vec3 kD=(vec3(1.0)-F)*(1.0-metallic);
@@ -243,6 +261,28 @@ void main(){
     }
     float roughness=clamp(u_Roughness*mrMap.g,0.045,1.0);
     float metallic=clamp(u_Metallic*mrMap.b,0.0,1.0);
+    float anisoStrength=u_AnisotropyStrength;
+    vec2 anisoDir=u_AnisotropyRotation;
+    if(u_HasAnisotropyMap){
+        vec2 anisoUv0=ApplyUvTransform(v_TexCoord,u_AnisoUvOffset,u_AnisoUvScale,u_AnisoUvRotation,u_AnisoUvCenter);
+        vec2 anisoUv1=ApplyUvTransform(v_TexCoord2,u_AnisoUvOffset,u_AnisoUvScale,u_AnisoUvRotation,u_AnisoUvCenter);
+        vec3 anisoTex=texture(u_AnisotropyMap,u_AnisotropyUvSet==1?anisoUv1:anisoUv0).rgb;
+        vec2 rawDir=anisoTex.rg*2.0-vec2(1.0);
+        float rawLen=length(rawDir);
+        if(rawLen>1e-6){
+            vec2 rot=u_AnisotropyRotation;
+            anisoDir=mat2(rot.x,rot.y,-rot.y,rot.x)*(rawDir/rawLen);
+        }
+        anisoStrength*=anisoTex.b;
+    }
+    vec3 anisoN=normalize(v_Normal);
+    vec3 anisoTRaw=normalize(v_Tangent)*anisoDir.x+normalize(v_Bitangent)*anisoDir.y;
+    vec3 anisoT=length(anisoTRaw)>1e-6?normalize(anisoTRaw)
+        :normalize(cross(anisoN,abs(anisoN.y)<0.9?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0)));
+    vec3 anisoB=normalize(cross(anisoN,anisoT));
+    float anisoAlphaRough=roughness*roughness;
+    float anisoAt=mix(anisoAlphaRough,1.0,anisoStrength*anisoStrength);
+    float anisoAb=anisoAlphaRough;
     float coatAmount=u_ClearcoatFactor;
     if(u_HasClearcoatMap){
         vec2 coatUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatUvOffset,u_ClearcoatUvScale,u_ClearcoatUvRotation,u_ClearcoatUvCenter);
@@ -334,7 +374,7 @@ void main(){
     vec3 result=ambient;
     vec3 direct=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
-        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);
+        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic,anisoAt,anisoAb,anisoT,anisoB);
         if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0){
             vec3 sheenL=normalize(u_LightPos[i]-v_WorldPos);
             float sheenNL=max(dot(N,sheenL),0.0);

@@ -257,6 +257,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_sheen")
                 continue; // supported (direct sheen term)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_anisotropy")
+                continue; // supported (direct anisotropic GGX)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -287,6 +290,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_sheen")
                 continue; // supported (direct sheen term)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_anisotropy")
+                continue; // supported (direct anisotropic GGX)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -1222,6 +1228,35 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     sheen["sheenRoughnessTexture"],
                     mat.sheenRoughnessTexture,
                     LocJoin(loc, "extensions.KHR_materials_sheen.sheenRoughnessTexture")))
+                return false;
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_anisotropy") &&
+            jm["extensions"]["KHR_materials_anisotropy"].is_object()) {
+            const Json& aniso = jm["extensions"]["KHR_materials_anisotropy"];
+            const auto anisoNumber = [&](const char* field,
+                                         float* dst) -> bool {
+                if (!aniso.contains(field))
+                    return true;
+                const Json& v = aniso[field];
+                if (!v.is_number() || !std::isfinite(v.get<double>())) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, (std::string("extensions.KHR_materials_anisotropy.") + field).c_str()),
+                         "anisotropy value must be a finite number");
+                    return false;
+                }
+                *dst = static_cast<float>(v.get<double>());
+                return true;
+            };
+            if (!anisoNumber("anisotropyStrength", &mat.anisotropyStrength) ||
+                !anisoNumber("anisotropyRotation", &mat.anisotropyRotation))
+                return false;
+            mat.anisotropyStrength =
+                std::clamp(mat.anisotropyStrength, 0.0f, 1.0f);
+            if (aniso.contains("anisotropyTexture") &&
+                !parseMaterialTexRef(
+                    aniso["anisotropyTexture"], mat.anisotropyTexture,
+                    LocJoin(loc, "extensions.KHR_materials_anisotropy.anisotropyTexture")))
                 return false;
         }
         if (jm.contains("extensions") && jm["extensions"].is_object() &&

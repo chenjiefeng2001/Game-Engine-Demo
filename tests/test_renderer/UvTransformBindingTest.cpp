@@ -140,6 +140,14 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     coatNormalTex.texCoord = 0;
     entry.material.ior = 2.5f;
     entry.material.doubleSided = true;
+    entry.material.anisotropyStrength = 0.6f;
+    entry.material.anisotropyRotation = 0.5f;
+    auto& anisoTex = entry.material.anisotropyTexture;
+    anisoTex.present = true;
+    anisoTex.hasUvTransform = true;
+    anisoTex.uvOffset[0] = 0.07f;
+    anisoTex.uvOffset[1] = 0.09f;
+    anisoTex.texCoord = 1;
     entry.material.sheenColorFactor[0] = 0.9f;
     entry.material.sheenColorFactor[1] = 0.8f;
     entry.material.sheenColorFactor[2] = 0.7f;
@@ -285,6 +293,15 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_HasSheenColorMap"], 0);
     EXPECT_EQ(fake->ints["u_HasSheenRoughnessMap"], 0);
     EXPECT_EQ(fake->ints["u_SheenRoughnessUvSet"], 0);
+    EXPECT_FLOAT_EQ(fake->floats["u_AnisotropyStrength"], 0.6f);
+    ASSERT_EQ(fake->vec2s.count("u_AnisotropyRotation"), 1u);
+    EXPECT_NEAR(fake->vec2s["u_AnisotropyRotation"][0], 0.87758256f, 1e-6f);
+    EXPECT_NEAR(fake->vec2s["u_AnisotropyRotation"][1], 0.47942554f, 1e-6f);
+    ASSERT_EQ(fake->vec2s.count("u_AnisoUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_AnisoUvOffset"][0], 0.07f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_AnisoUvOffset"][1], 0.09f);
+    EXPECT_EQ(fake->ints["u_AnisotropyUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasAnisotropyMap"], 0);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);

@@ -136,7 +136,8 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "clearcoatNormalScale", "clearcoatTexture",
         "clearcoatRoughnessTexture", "clearcoatNormalTexture",
         "doubleSided", "sheenColorFactor", "sheenRoughnessFactor",
-        "sheenColorTexture", "sheenRoughnessTexture"};
+        "sheenColorTexture", "sheenRoughnessTexture",
+        "anisotropyStrength", "anisotropyRotation", "anisotropyTexture"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -287,6 +288,16 @@ MaterialAssetReadResult ReadMaterialAssetJson(
     if (doc.contains("sheenRoughnessFactor") &&
         !ReadFloat(doc["sheenRoughnessFactor"], &out.sheenRoughnessFactor))
         return Fail(kCodeMaterialAssetInvalid, "sheenRoughnessFactor invalid");
+    if (doc.contains("anisotropyTexture") &&
+        !ReadTextureRef(doc["anisotropyTexture"], &out.anisotropyTexture,
+                        "anisotropyTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "anisotropyTexture invalid");
+    if (doc.contains("anisotropyStrength") &&
+        !ReadFloat(doc["anisotropyStrength"], &out.anisotropyStrength))
+        return Fail(kCodeMaterialAssetInvalid, "anisotropyStrength invalid");
+    if (doc.contains("anisotropyRotation") &&
+        !ReadFloat(doc["anisotropyRotation"], &out.anisotropyRotation))
+        return Fail(kCodeMaterialAssetInvalid, "anisotropyRotation invalid");
 
     MaterialAssetReadResult result;
     result.ok = true;

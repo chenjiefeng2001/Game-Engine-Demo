@@ -224,6 +224,9 @@ MeshMaterialBindingResult BuildFromSlotPaths(
                              mr.material.sheenRoughnessTexture,
                              &entry.sheenRoughness, &binding->warnings, fatal,
                              &failureStage);
+        ok &= resolveTexture(slot, "anisotropy", mr.material.anisotropyTexture,
+                             &entry.anisotropy, &binding->warnings, fatal,
+                             &failureStage);
         if (!ok) {
             const char* stageName =
                 failureStage == MaterialBindingFailureStage::TextureAsset
