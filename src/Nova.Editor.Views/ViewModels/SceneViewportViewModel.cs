@@ -2630,7 +2630,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         var delta = new Vector3(_meshEditDeltaX, _meshEditDeltaY,
             _meshEditDeltaZ);
         if (!TryBuildMeshEditMoves(delta, vertices, indices,
-                out var moves, out var affected))
+                out var moves, out var affected, out var weights,
+                proportional: true))
             return false;
         var before = CaptureMeshEditSnapshot();
         if (moves.Count == 0 ||
@@ -2646,7 +2647,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
                 ? off
                 : Vector3.Zero;
-            _meshEditOffsets[index] = offset + delta;
+            var weight = weights.TryGetValue(index, out var w) ? w : 1.0f;
+            _meshEditOffsets[index] = offset + delta * weight;
         }
         SetMeshEditStatus(NovaStrings.Format("viewport.meshedit.moved",
             moves.Count));
@@ -2656,7 +2658,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private bool TryBuildMeshEditMoves(Vector3 localDelta,
         IReadOnlyList<MeshVertexData> vertices, IReadOnlyList<int> indices,
         out List<(int Index, Vector3 Position)> moves,
-        out HashSet<int> affected)
+        out HashSet<int> affected, out Dictionary<int, float> weights,
+        bool proportional)
     {
         affected = new HashSet<int>();
         switch (_meshEditMode)
@@ -2683,6 +2686,45 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 }
                 break;
         }
+        weights = new Dictionary<int, float>();
+        foreach (var index in affected)
+            weights[index] = 1.0f;
+        if (proportional && ProportionalEditing && affected.Count > 0)
+        {
+            // Falloff neighbors: unselected vertices within the radius
+            // (local units) of the nearest affected vertex, weighted by
+            // the shared proportional-editing curve.
+            var radius = ProportionalRadius;
+            var radiusSq = radius * radius;
+            var coreFinal = new List<Vector3>();
+            foreach (var index in affected)
+            {
+                if (index < 0 || index >= vertices.Count)
+                    continue;
+                coreFinal.Add(CommittedLocalPosition(vertices, index));
+            }
+            for (var i = 0; i < vertices.Count; i++)
+            {
+                if (affected.Contains(i))
+                    continue;
+                var finalPos = CommittedLocalPosition(vertices, i);
+                var bestSq = float.MaxValue;
+                foreach (var core in coreFinal)
+                {
+                    var dSq = (finalPos - core).LengthSquared();
+                    if (dSq < bestSq)
+                        bestSq = dSq;
+                }
+                if (bestSq >= radiusSq)
+                    continue;
+                var weight = ProportionalEditingPolicy.Weight(
+                    MathF.Sqrt(bestSq), radius, ProportionalFalloff);
+                if (weight <= 0f)
+                    continue;
+                affected.Add(i);
+                weights[i] = weight;
+            }
+        }
         moves = new List<(int, Vector3)>();
         foreach (var index in affected)
         {
@@ -2691,9 +2733,20 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
                 ? off
                 : Vector3.Zero;
-            moves.Add((index, vertices[index].Position + offset + localDelta));
+            var weight = weights.TryGetValue(index, out var w) ? w : 1.0f;
+            moves.Add((index, vertices[index].Position + offset +
+                localDelta * weight));
         }
         return moves.Count > 0;
+    }
+
+    private Vector3 CommittedLocalPosition(
+        IReadOnlyList<MeshVertexData> vertices, int index)
+    {
+        var offset = _meshEditOffsets.TryGetValue(index, out var off)
+            ? off
+            : Vector3.Zero;
+        return vertices[index].Position + offset;
     }
 
     /// <summary>
@@ -2762,7 +2815,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 out _))
             return false;
         if (!TryBuildMeshEditMoves(Vector3.Zero, vertices, triIndices,
-                out var moves, out _))
+                out var moves, out _, out _, proportional: false))
             return false;
         var world = TransformGizmoMath.WorldTransform(_meshEditNode);
         indices = new int[moves.Count];
@@ -2794,7 +2847,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 out var sceneId))
             return false;
         if (!TryBuildMeshEditMoves(localDelta, vertices, indices,
-                out var moves, out _))
+                out var moves, out _, out _, proportional: true))
             return false;
         return source.SetMeshVertexPositions(sceneId, moves);
     }
@@ -2807,7 +2860,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         if (!TryLoadMeshEditGeometry(out var vertices, out var triIndices))
             return;
         if (!TryBuildMeshEditMoves(Vector3.Zero, vertices, triIndices,
-                out _, out var affected))
+                out _, out var affected, out var weights,
+                proportional: true))
             return;
         if (localDelta == Vector3.Zero)
         {
@@ -2820,7 +2874,8 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             var offset = _meshEditOffsets.TryGetValue(index, out var off)
                 ? off
                 : Vector3.Zero;
-            _meshEditOffsets[index] = offset + localDelta;
+            var weight = weights.TryGetValue(index, out var w) ? w : 1.0f;
+            _meshEditOffsets[index] = offset + localDelta * weight;
         }
         RecordMeshEditUndo(before);
         UpdateMeshEditStatus();
@@ -2838,7 +2893,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 out var sceneId))
             return;
         if (TryBuildMeshEditMoves(Vector3.Zero, vertices, indices,
-                out var moves, out _))
+                out var moves, out _, out _, proportional: true))
             source.SetMeshVertexPositions(sceneId, moves);
     }
 
