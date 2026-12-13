@@ -627,6 +627,8 @@ public static class TextCatalogFactory
         yield return New("viewport.meshedit.linked", "Select linked");
         yield return New("viewport.meshedit.loop", "Select edge loop");
         yield return New("viewport.meshedit.loopcut", "Loop cut");
+        yield return New("viewport.meshedit.loose", "Delete loose vertices");
+        yield return New("viewport.meshedit.no-loose", "No loose vertices");
         yield return New("viewport.animscrub.toggle", "Scrub animation");
         yield return New("viewport.animtransport.play", "Play animation");
         yield return New("viewport.animtransport.loop", "Loop animation");

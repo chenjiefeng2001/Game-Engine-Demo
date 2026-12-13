@@ -4424,6 +4424,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnLoopCutMeshEdgesClick(object? sender, RoutedEventArgs e)
         => _viewModel?.LoopCutMeshEdges();
 
+    private void OnDeleteLooseVerticesClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.DeleteLooseVertices();
+
     private void OnUndoMeshEditClick(object? sender, RoutedEventArgs e)
         => _viewModel?.UndoMeshEdit();
 

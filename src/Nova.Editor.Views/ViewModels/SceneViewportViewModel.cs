@@ -3370,6 +3370,76 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Deletes vertices not referenced by any remaining face (loose
+    /// vertices) through op 123, mirroring the compaction in the
+    /// geometry cache and offset ledger.
+    /// </summary>
+    public bool DeleteLooseVertices()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null)
+            return false;
+        var source = _workspace.ViewportFrameSource;
+        if (source is null || !source.Capabilities.SupportsMeshEdit)
+            return false;
+        if (!TryResolveMeshEditGeometry(out var vertices, out var indices,
+                out var sceneId))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var referenced = new HashSet<int>();
+        foreach (var index in indices)
+            referenced.Add(index);
+        var loose = new List<int>();
+        for (var i = 0; i < vertices.Count; i++)
+            if (!referenced.Contains(i))
+                loose.Add(i);
+        if (loose.Count == 0)
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.no-loose"));
+            return false;
+        }
+        var before = CaptureMeshEditSnapshot();
+        if (!source.DeleteMeshVertices(sceneId, loose))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.topology-failed"));
+            return false;
+        }
+        var cachedVerts = _meshEditCachedVertices!;
+        var cachedIndices = _meshEditCachedIndices!;
+        var newIndices = MeshTopology.DeleteVertices(cachedIndices,
+            cachedVerts.Count, new HashSet<int>(loose), out var remap);
+        var newVerts = new List<MeshVertexData>();
+        var newOffsets = new Dictionary<int, Vector3>();
+        for (var i = 0; i < cachedVerts.Count; i++)
+        {
+            if (remap[i] < 0)
+                continue;
+            newVerts.Add(cachedVerts[i]);
+            if (_meshEditOffsets.TryGetValue(i, out var off))
+                newOffsets[remap[i]] = off;
+        }
+        cachedIndices.Clear();
+        cachedIndices.AddRange(newIndices);
+        _meshEditCachedVertices = newVerts;
+        _meshEditOffsets.Clear();
+        foreach (var (k, v) in newOffsets)
+            _meshEditOffsets[k] = v;
+        RecordMeshEditUndo(before);
+        _meshEditVertices.Clear();
+        _meshEditEdges.Clear();
+        _meshEditFaces.Clear();
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        SetMeshEditStatus(NovaStrings.Format(
+            "viewport.meshedit.deleted-vertices", loose.Count));
+        return true;
+    }
+
+    /// <summary>
     /// Splits selected edges at their midpoints through op 127 (Edge
     /// mode only); the geometry cache and offset ledger mirror the
     /// native retriangulation.
