@@ -1490,7 +1490,7 @@ TEST(GltfParserTest, UnusedExtensionsUsedProducesWarningOnly) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["extensionsUsed"] =
-        Json::array({"KHR_materials_transmission"});
+        Json::array({"KHR_texture_basisu"});
     built.json = built.doc.dump();
     ScopedTempDir dir;
     dir.Write("tri.bin", built.bin.data(), built.bin.size());
