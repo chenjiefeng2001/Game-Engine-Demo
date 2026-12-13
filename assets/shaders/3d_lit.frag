@@ -463,6 +463,17 @@ void main(){
         vec3 irradiance=texture(u_IrradianceMap,N).rgb*u_IBLIntensity;
         vec3 diffuse=irradiance*base.rgb;
         vec3 R=reflect(-V,N);
+        if(anisoStrength>0.0){
+            // Bent-normal IBL direction (KHR_materials_anisotropy
+            // reference): stretch the sample along the anisotropic
+            // direction, blended back by the lobe width.
+            vec3 bentN=normalize(cross(anisoB,V));
+            bentN=normalize(cross(bentN,anisoB));
+            float bentX=1.0-anisoStrength*(1.0-roughness);
+            float bentA=bentX*bentX*bentX*bentX;
+            bentN=normalize(mix(bentN,N,bentA));
+            R=normalize(mix(reflect(-V,bentN),bentN,roughness*roughness));
+        }
         float maxLod=float(max(textureQueryLevels(u_PrefilterMap)-1,1));
         vec3 prefiltered=textureLod(u_PrefilterMap,R,roughness*maxLod).rgb*u_IBLIntensity;
         vec2 brdf=texture(u_BRDFLUT,vec2(NdotV,roughness)).rg;
