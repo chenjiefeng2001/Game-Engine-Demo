@@ -206,6 +206,17 @@ MeshMaterialBindingResult BuildFromSlotPaths(
                              mr.material.specularColorTexture,
                              &entry.specularColor, &binding->warnings, fatal,
                              &failureStage);
+        ok &= resolveTexture(slot, "clearcoat", mr.material.clearcoatTexture,
+                             &entry.clearcoat, &binding->warnings, fatal,
+                             &failureStage);
+        ok &= resolveTexture(slot, "clearcoatroughness",
+                             mr.material.clearcoatRoughnessTexture,
+                             &entry.clearcoatRoughness, &binding->warnings,
+                             fatal, &failureStage);
+        ok &= resolveTexture(slot, "clearcoatnormal",
+                             mr.material.clearcoatNormalTexture,
+                             &entry.clearcoatNormal, &binding->warnings,
+                             fatal, &failureStage);
         if (!ok) {
             const char* stageName =
                 failureStage == MaterialBindingFailureStage::TextureAsset

@@ -81,6 +81,13 @@ struct MaterialIR
     TextureReferenceIR specularColorTexture;
     float emissiveStrength = 1.0f; // KHR_materials_emissive_strength
     float ior = 1.5f; // KHR_materials_ior
+    // KHR_materials_clearcoat (direct specular coat layer only).
+    float clearcoatFactor = 0.0f;
+    float clearcoatRoughnessFactor = 0.0f;
+    float clearcoatNormalScale = 1.0f;
+    TextureReferenceIR clearcoatTexture;
+    TextureReferenceIR clearcoatRoughnessTexture;
+    TextureReferenceIR clearcoatNormalTexture;
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;
     TextureReferenceIR baseColor;

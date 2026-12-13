@@ -329,6 +329,35 @@ TEST(SkinningS1Test, IorRoundTripsThroughMaterialAsset) {
     EXPECT_FLOAT_EQ(plainRead.material.ior, 1.5f);
 }
 
+TEST(SkinningS1Test, ClearcoatRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "CoatMat";
+    mat.clearcoatFactor = 0.75f;
+    mat.clearcoatRoughnessFactor = 0.4f;
+    mat.clearcoatNormalScale = 1.5f;
+    mat.clearcoatTexture.present = true;
+    mat.clearcoatTexture.imageIndex = 0;
+    mat.clearcoatTexture.resolvedAssetPath = "textures/coat.png";
+    mat.clearcoatNormalTexture.present = true;
+    mat.clearcoatNormalTexture.imageIndex = 0;
+    mat.clearcoatNormalTexture.resolvedAssetPath = "textures/coatn.png";
+    mat.clearcoatNormalTexture.texCoord = 1;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"clearcoatFactor\":0.75"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.clearcoatFactor, 0.75f);
+    EXPECT_FLOAT_EQ(read.material.clearcoatRoughnessFactor, 0.4f);
+    EXPECT_FLOAT_EQ(read.material.clearcoatNormalScale, 1.5f);
+    ASSERT_TRUE(read.material.clearcoatTexture.present);
+    EXPECT_EQ(read.material.clearcoatTexture.assetPath,
+              std::string("textures/coat.png"));
+    ASSERT_TRUE(read.material.clearcoatNormalTexture.present);
+    EXPECT_EQ(read.material.clearcoatNormalTexture.texCoord, 1u);
+    EXPECT_FALSE(read.material.clearcoatRoughnessTexture.present);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

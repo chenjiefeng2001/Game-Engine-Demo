@@ -233,6 +233,19 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
             static_cast<double>(material.emissiveStrength);
     if (material.ior != 1.5f)
         doc["ior"] = static_cast<double>(material.ior);
+    doc["clearcoatTexture"] = TexRef(material.clearcoatTexture);
+    doc["clearcoatRoughnessTexture"] =
+        TexRef(material.clearcoatRoughnessTexture);
+    doc["clearcoatNormalTexture"] = TexRef(material.clearcoatNormalTexture);
+    if (material.clearcoatFactor != 0.0f)
+        doc["clearcoatFactor"] =
+            static_cast<double>(material.clearcoatFactor);
+    if (material.clearcoatRoughnessFactor != 0.0f)
+        doc["clearcoatRoughnessFactor"] =
+            static_cast<double>(material.clearcoatRoughnessFactor);
+    if (material.clearcoatNormalScale != 1.0f)
+        doc["clearcoatNormalScale"] =
+            static_cast<double>(material.clearcoatNormalScale);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);
