@@ -112,6 +112,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private Point _meshMarqueeCurrent;
     private bool _meshMarqueeAdditive;
     private bool _meshMarqueeToggle;
+    private bool _circleSelectArmed;
+    private bool _circlePainting;
+    private const float CircleBrushRadius = 48f;
     private int _marqueePendingFrames;
     private bool _marqueeAdditive;
     private bool _marqueeToggle;
@@ -1536,6 +1539,16 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        if (point.Properties.IsLeftButtonPressed && _circleSelectArmed &&
+            _viewModel is { MeshEditEnabled: true, MeshEditNode: not null })
+        {
+            _circlePainting = true;
+            PaintCircleAt(point.Position);
+            e.Pointer.Capture(ViewportCanvas);
+            e.Handled = true;
+            return;
+        }
+
         if (point.Properties.IsLeftButtonPressed &&
             _viewModel is { MeshEditEnabled: true, MeshEditNode: not null } &&
             _source is { Capabilities.SupportsMeshEdit: true })
@@ -2744,6 +2757,12 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        if (_circlePainting)
+        {
+            PaintCircleAt(point.Position);
+            return;
+        }
+
         if (_meshMarqueeArmed)
         {
             _meshMarqueeCurrent = point.Position;
@@ -3370,6 +3389,26 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         return cache;
     }
 
+    private void PaintCircleAt(Point position)
+    {
+        ProportionalFalloffRing.Width = CircleBrushRadius * 2d;
+        ProportionalFalloffRing.Height = CircleBrushRadius * 2d;
+        Canvas.SetLeft(ProportionalFalloffRing,
+            position.X - CircleBrushRadius);
+        Canvas.SetTop(ProportionalFalloffRing,
+            position.Y - CircleBrushRadius);
+        ProportionalFalloffOverlay.IsVisible = true;
+        if (_viewModel is not { MeshEditEnabled: true } sceneVm ||
+            !TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidth, out var paneHeight))
+            return;
+        var center = new Vector2((float)(position.X - paneX),
+            (float)(position.Y - paneY));
+        sceneVm.SelectMeshElementsInCircle(center, CircleBrushRadius,
+            _viewProjection, (float)paneWidth, (float)paneHeight);
+    }
+
     private void UpdateMeshMarqueeOverlay()
     {
         var x = Math.Min(_meshMarqueeOrigin.X, _meshMarqueeCurrent.X);
@@ -3474,6 +3513,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         _focusOnPick = false;
         _marqueeArmed = false;
         _meshMarqueeArmed = false;
+        _circleSelectArmed = false;
+        _circlePainting = false;
+        HideProportionalFalloffRing();
         _marqueePendingFrames = 0;
         _altClickPending = false;
         _cyclePickPending = false;
@@ -3581,6 +3623,15 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         {
             // The ruler consumed the press; do not run the selection fallback
             // and keep the last result message visible.
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_circlePainting)
+        {
+            _circlePainting = false;
+            HideProportionalFalloffRing();
             e.Pointer.Capture(null);
             e.Handled = true;
             return;
@@ -4030,6 +4081,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
         if (_viewModel is { MeshEditEnabled: true } &&
             !_meshEditDragging && !_gizmoDragging)
         {
+            if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.None &&
+                !_circleSelectArmed)
+            {
+                _circleSelectArmed = true;
+                e.Handled = true;
+                return;
+            }
             var handled = e.Key switch
             {
                 Key.Delete or Key.Back =>
@@ -4261,6 +4319,11 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             case Key.Down: _source?.CameraArrow(1, false); break;
             case Key.Left: _source?.CameraArrow(2, false); break;
             case Key.Right: _source?.CameraArrow(3, false); break;
+            case Key.C:
+                _circleSelectArmed = false;
+                _circlePainting = false;
+                HideProportionalFalloffRing();
+                break;
             default: return;
         }
 

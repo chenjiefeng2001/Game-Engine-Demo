@@ -1157,6 +1157,32 @@ public static class TransformGizmoMath
         return hits.Count > 0;
     }
 
+    /// <summary>
+    /// Indices of world points whose projection falls within
+    /// <paramref name="radius"/> pixels of <paramref name="center"/>
+    /// (inclusive). Behind-camera points are skipped.
+    /// </summary>
+    public static bool TryFindPointsInCircle(float[]? viewProjection,
+        IReadOnlyList<Vector3> worldPoints, float width, float height,
+        Vector2 center, float radius, List<int> hits)
+    {
+        hits.Clear();
+        if (viewProjection is null || viewProjection.Length < 16 ||
+            width < 1f || height < 1f || !(radius >= 0f) ||
+            !float.IsFinite(radius))
+            return false;
+        var radiusSq = radius * radius;
+        for (var i = 0; i < worldPoints.Count; i++)
+        {
+            if (!TryProjectWorld(viewProjection, worldPoints[i], width,
+                    height, out var screen))
+                continue;
+            if ((screen - center).LengthSquared() <= radiusSq)
+                hits.Add(i);
+        }
+        return hits.Count > 0;
+    }
+
     private static bool TryProject(float[]? viewProjection, Vector3 world,
         float width, float height, out Vector2 screen)
     {
