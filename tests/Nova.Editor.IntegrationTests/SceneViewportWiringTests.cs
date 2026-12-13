@@ -2470,6 +2470,22 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_topology_connected_components()
+    {
+        // Two disjoint quads (0-3 and 4-7).
+        var indices = new List<int> { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+        Assert.IsTrue(MeshTopology.ConnectedVertices(indices,
+            new HashSet<int> { 2 }).SetEquals(new[] { 0, 1, 2, 3 }));
+        Assert.IsTrue(MeshTopology.ConnectedFaces(indices,
+            new HashSet<int> { 1 }).SetEquals(new[] { 0, 1 }));
+        Assert.IsTrue(MeshTopology.ConnectedEdges(indices,
+            new HashSet<(int, int)> { (0, 1) })
+            .SetEquals(new[] { (0, 1), (1, 2), (0, 2), (2, 3), (0, 3) }));
+        Assert.AreEqual(0, MeshTopology.ConnectedVertices(indices,
+            new HashSet<int>()).Count);
+    }
+
+    [TestMethod]
     public void Mesh_edit_history_undo_redo_round_trip()
     {
         var history = new MeshEditHistory<string>(capacity: 2);
