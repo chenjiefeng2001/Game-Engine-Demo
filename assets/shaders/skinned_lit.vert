@@ -33,7 +33,7 @@ layout(location = 5) in vec4  a_BoneWeights;
 // （实测返回 -1），因此 Shader::SetMat4 / SetMat4Array 无法驱动它们。
 // 引擎既有的 uniform（如 u_ViewProjection）同样按名字设置，此处保持一致。
 uniform mat4 u_ViewProjection;
-uniform mat4 u_BoneMatrices[64];
+uniform mat4 u_BoneMatrices[128];
 
 layout(location = 0) out vec3 v_WorldPos;
 layout(location = 1) out vec3 v_Normal;
