@@ -215,6 +215,16 @@ float D_Charlie(float roughness,float dotNH){
     float sin2h=max(1.0-cos2h,0.0078125);
     return (2.0+invAlpha)*pow(sin2h,invAlpha*0.5)/(2.0*PI);
 }
+// Hemisphere-integrated Charlie sheen for IBL (Estevez & Kulla 2017
+// curve fit, per three.js r160).
+float IBLSheenBRDF(vec3 normal,vec3 viewDir,float roughness){
+    float dotNV=clamp(dot(normal,viewDir),0.0,1.0);
+    float r2=roughness*roughness;
+    float a=roughness<0.25?-339.2*r2+161.4*roughness-25.9:-8.48*r2+14.3*roughness-9.95;
+    float b=roughness<0.25?44.0*r2-23.7*roughness+3.26:1.97*r2-3.27*roughness+0.72;
+    float DG=exp(a*dotNV+b)+(roughness<0.25?0.0:0.1*(roughness-0.25));
+    return clamp(DG/PI,0.0,1.0);
+}
 float V_Neubelt(float dotNV,float dotNL){
     return clamp(1.0/(4.0*(dotNL+dotNV-dotNL*dotNV)),0.0,1.0);
 }
@@ -458,6 +468,8 @@ void main(){
         vec2 brdf=texture(u_BRDFLUT,vec2(NdotV,roughness)).rg;
         vec3 specularIBL=prefiltered*(F*brdf.x+brdf.y);
         ambient=(kD*diffuse+specularIBL)*ao;
+        if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0)
+            ambient+=irradiance*sheenColor*IBLSheenBRDF(N,V,sheenRoughness)*ao;
     }else{
         ambient=u_AmbientColor*base.rgb*ao*(1.0-metallic);
     }
