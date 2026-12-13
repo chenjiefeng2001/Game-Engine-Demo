@@ -421,6 +421,71 @@ public static class MeshTopology
         return result;
     }
 
+    /// <summary>
+    /// Edge loop through <paramref name="seed"/>: walks the face strip
+    /// in both directions, at each face exiting via the edge from the
+    /// exit vertex to the face's third vertex and crossing into the
+    /// neighboring face. Returns the loop edges in path order,
+    /// starting from one dead end through the seed to the other.
+    /// A seed edge absent from the mesh yields just the seed.
+    /// </summary>
+    public static List<(int A, int B)> FindEdgeLoop(
+        IReadOnlyList<int> indices, (int A, int B) seed)
+    {
+        var result = new List<(int, int)>();
+        var faceCount = indices.Count / 3;
+        var byEdge = EdgeFaceMap(indices, out _);
+        (int A, int B) seedKey =
+            (Math.Min(seed.A, seed.B), Math.Max(seed.A, seed.B));
+        if (!byEdge.TryGetValue(seedKey, out var seedFaces) ||
+            seedFaces.Count == 0)
+        {
+            result.Add(seedKey);
+            return result;
+        }
+
+        List<(int, int)> Walk(int face, int exitVertex)
+        {
+            var path = new List<(int, int)>();
+            var seenFaces = new HashSet<int> { face };
+            var currentFace = face;
+            var vertex = exitVertex;
+            var entryEdge = seedKey;
+            while (true)
+            {
+                var corners = new[]
+                {
+                    indices[currentFace * 3], indices[currentFace * 3 + 1],
+                    indices[currentFace * 3 + 2],
+                };
+                var third = corners.First(c =>
+                    c != entryEdge.A && c != entryEdge.B);
+                var exitEdge = (Math.Min(vertex, third),
+                                Math.Max(vertex, third));
+                path.Add(exitEdge);
+                if (!byEdge.TryGetValue(exitEdge, out var neighbors))
+                    break;
+                var nextFace = neighbors.FirstOrDefault(
+                    f => f != currentFace, -1);
+                if (nextFace < 0 || !seenFaces.Add(nextFace))
+                    break;
+                vertex = third;
+                entryEdge = exitEdge;
+                currentFace = nextFace;
+            }
+            return path;
+        }
+
+        var forward = Walk(seedFaces[0], seedKey.Item2);
+        var backward = Walk(seedFaces.Count > 1 ? seedFaces[1] : seedFaces[0],
+                            seedKey.Item1);
+        backward.Reverse();
+        result.AddRange(backward);
+        result.Add(seedKey);
+        result.AddRange(forward);
+        return result;
+    }
+
     private static Dictionary<(int, int), List<int>> EdgeFaceMap(
         IReadOnlyList<int> indices,
         out List<(int, int)[]> edgeOfFace)

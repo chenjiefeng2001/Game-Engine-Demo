@@ -2542,6 +2542,25 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_topology_edge_loop_walks_the_strip()
+    {
+        // 3x3 grid (index = y*3+x), quads split (a,b,c),(a,c,d).
+        var indices = new List<int>
+        {
+            0, 1, 4, 0, 4, 3,
+            1, 2, 5, 1, 5, 4,
+            3, 4, 7, 3, 7, 6,
+            4, 5, 8, 4, 8, 7,
+        };
+        var loop = MeshTopology.FindEdgeLoop(indices, (3, 4));
+        CollectionAssert.AreEqual(
+            new[] { (6, 7), (3, 7), (3, 4), (0, 4), (0, 1) }, loop);
+        // Unknown seed edge passes through alone.
+        CollectionAssert.AreEqual(new[] { (10, 20) },
+            MeshTopology.FindEdgeLoop(indices, (20, 10)));
+    }
+
+    [TestMethod]
     public void Mesh_edit_history_undo_redo_round_trip()
     {
         var history = new MeshEditHistory<string>(capacity: 2);

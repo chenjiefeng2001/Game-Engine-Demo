@@ -3349,6 +3349,27 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Replaces the edge selection with the edge loop through its
+    /// smallest edge (face-strip walk in both directions).
+    /// </summary>
+    public bool SelectEdgeLoop()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            _meshEditMode != MeshElementMode.Edge ||
+            _meshEditEdges.Count == 0)
+            return false;
+        if (!TryLoadMeshEditGeometry(out _, out var indices))
+            return false;
+        var loop = MeshTopology.FindEdgeLoop(indices, _meshEditEdges.Min());
+        _meshEditEdges.Clear();
+        _meshEditEdges.UnionWith(loop);
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        UpdateMeshEditStatus();
+        return true;
+    }
+
+    /// <summary>
     /// Splits selected edges at their midpoints through op 127 (Edge
     /// mode only); the geometry cache and offset ledger mirror the
     /// native retriangulation.
