@@ -974,9 +974,11 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                 }
                 GetU32(jref, "texCoord", &coord);
                 if (coord > 1) {
-                    Diag(s, ImportSeverity::Error, kCodeTexCoordSetUnsupported, loc,
-                         "UV sets beyond _1 unsupported in v1");
-                    return false;
+                    Diag(s, ImportSeverity::Warning,
+                         kCodeTexCoordSetUnsupported,
+                         loc + "." + spec.subject,
+                         "texture UV set beyond _1 dropped in v1");
+                    continue;
                 }
                 ref.texCoord = coord;
                 if (texIdx >= imageOfTexture.size()) {
@@ -1274,9 +1276,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                  "additional vertex color sets dropped in v1");
         } else if (a.key().rfind("TEXCOORD_", 0) == 0 &&
                    a.key() != "TEXCOORD_0" && a.key() != "TEXCOORD_1") {
-            Diag(s, ImportSeverity::Error, kCodeTexCoordSetUnsupported, loc,
-                 "UV sets beyond _1 unsupported in v1: " + a.key());
-            return false;
+            Diag(s, ImportSeverity::Warning, kCodeTexCoordSetUnsupported, loc,
+                 "UV sets beyond _1 dropped in v1: " + a.key());
         }
     }
     uint32_t posIdx = 0, nrmIdx = 0xFFFFFFFFu, tanIdx = 0xFFFFFFFFu,
