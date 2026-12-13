@@ -248,6 +248,17 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.clearcoatNormalScale != 1.0f)
         doc["clearcoatNormalScale"] =
             static_cast<double>(material.clearcoatNormalScale);
+    doc["sheenColorTexture"] = TexRef(material.sheenColorTexture);
+    doc["sheenRoughnessTexture"] = TexRef(material.sheenRoughnessTexture);
+    if (material.sheenColorFactor[0] != 0.0f ||
+        material.sheenColorFactor[1] != 0.0f ||
+        material.sheenColorFactor[2] != 0.0f)
+        doc["sheenColorFactor"] = Json::array(
+            {material.sheenColorFactor[0], material.sheenColorFactor[1],
+             material.sheenColorFactor[2]});
+    if (material.sheenRoughnessFactor != 0.0f)
+        doc["sheenRoughnessFactor"] =
+            static_cast<double>(material.sheenRoughnessFactor);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);

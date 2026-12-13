@@ -88,6 +88,11 @@ struct MaterialIR
     TextureReferenceIR clearcoatTexture;
     TextureReferenceIR clearcoatRoughnessTexture;
     TextureReferenceIR clearcoatNormalTexture;
+    // KHR_materials_sheen (direct Charlie term only).
+    float sheenColorFactor[3] = {0, 0, 0};
+    float sheenRoughnessFactor = 0.0f;
+    TextureReferenceIR sheenColorTexture;
+    TextureReferenceIR sheenRoughnessTexture;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;

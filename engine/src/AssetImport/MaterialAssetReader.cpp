@@ -135,7 +135,8 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "clearcoatFactor", "clearcoatRoughnessFactor",
         "clearcoatNormalScale", "clearcoatTexture",
         "clearcoatRoughnessTexture", "clearcoatNormalTexture",
-        "doubleSided"};
+        "doubleSided", "sheenColorFactor", "sheenRoughnessFactor",
+        "sheenColorTexture", "sheenRoughnessTexture"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -271,6 +272,21 @@ MaterialAssetReadResult ReadMaterialAssetJson(
                         &out.clearcoatNormalTexture, "clearcoatNormalTexture"))
         return Fail(kCodeMaterialAssetInvalid,
                     "clearcoatNormalTexture invalid");
+    if (doc.contains("sheenColorTexture") &&
+        !ReadTextureRef(doc["sheenColorTexture"], &out.sheenColorTexture,
+                        "sheenColorTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "sheenColorTexture invalid");
+    if (doc.contains("sheenRoughnessTexture") &&
+        !ReadTextureRef(doc["sheenRoughnessTexture"],
+                        &out.sheenRoughnessTexture, "sheenRoughnessTexture"))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "sheenRoughnessTexture invalid");
+    if (doc.contains("sheenColorFactor") &&
+        !ReadFloatArray(doc["sheenColorFactor"], out.sheenColorFactor, 3))
+        return Fail(kCodeMaterialAssetInvalid, "sheenColorFactor invalid");
+    if (doc.contains("sheenRoughnessFactor") &&
+        !ReadFloat(doc["sheenRoughnessFactor"], &out.sheenRoughnessFactor))
+        return Fail(kCodeMaterialAssetInvalid, "sheenRoughnessFactor invalid");
 
     MaterialAssetReadResult result;
     result.ok = true;

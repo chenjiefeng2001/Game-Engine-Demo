@@ -217,6 +217,13 @@ MeshMaterialBindingResult BuildFromSlotPaths(
                              mr.material.clearcoatNormalTexture,
                              &entry.clearcoatNormal, &binding->warnings,
                              fatal, &failureStage);
+        ok &= resolveTexture(slot, "sheencolor", mr.material.sheenColorTexture,
+                             &entry.sheenColor, &binding->warnings, fatal,
+                             &failureStage);
+        ok &= resolveTexture(slot, "sheenroughness",
+                             mr.material.sheenRoughnessTexture,
+                             &entry.sheenRoughness, &binding->warnings, fatal,
+                             &failureStage);
         if (!ok) {
             const char* stageName =
                 failureStage == MaterialBindingFailureStage::TextureAsset

@@ -379,6 +379,43 @@ TEST(SkinningS1Test, DoubleSidedRoundTripsThroughMaterialAsset) {
     EXPECT_FALSE(plainRead.material.doubleSided);
 }
 
+TEST(SkinningS1Test, SheenRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "SheenMat";
+    mat.sheenColorFactor[0] = 0.9f;
+    mat.sheenColorFactor[1] = 0.8f;
+    mat.sheenColorFactor[2] = 0.7f;
+    mat.sheenRoughnessFactor = 0.6f;
+    mat.sheenColorTexture.present = true;
+    mat.sheenColorTexture.imageIndex = 0;
+    mat.sheenColorTexture.resolvedAssetPath = "textures/sheenc.png";
+    mat.sheenRoughnessTexture.present = true;
+    mat.sheenRoughnessTexture.imageIndex = 0;
+    mat.sheenRoughnessTexture.resolvedAssetPath = "textures/sheenr.png";
+    mat.sheenRoughnessTexture.texCoord = 1;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"sheenColorFactor\""), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.sheenColorFactor[1], 0.8f);
+    EXPECT_FLOAT_EQ(read.material.sheenRoughnessFactor, 0.6f);
+    ASSERT_TRUE(read.material.sheenColorTexture.present);
+    EXPECT_EQ(read.material.sheenColorTexture.assetPath,
+              std::string("textures/sheenc.png"));
+    ASSERT_TRUE(read.material.sheenRoughnessTexture.present);
+    EXPECT_EQ(read.material.sheenRoughnessTexture.texCoord, 1u);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("sheenColorFactor"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FLOAT_EQ(plainRead.material.sheenRoughnessFactor, 0.0f);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

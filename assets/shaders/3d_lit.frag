@@ -41,6 +41,16 @@ uniform sampler2D u_ClearcoatMap;uniform bool u_HasClearcoatMap=false;
 uniform int u_ClearcoatUvSet=0;
 uniform vec2 u_ClearcoatUvOffset=vec2(0.0);uniform vec2 u_ClearcoatUvScale=vec2(1.0);
 uniform float u_ClearcoatUvRotation=0.0;uniform vec2 u_ClearcoatUvCenter=vec2(0.0);
+uniform vec3 u_SheenColor=vec3(0.0);
+uniform float u_SheenRoughness=0.0;
+uniform sampler2D u_SheenColorMap;uniform bool u_HasSheenColorMap=false;
+uniform int u_SheenColorUvSet=0;
+uniform vec2 u_SheenColorUvOffset=vec2(0.0);uniform vec2 u_SheenColorUvScale=vec2(1.0);
+uniform float u_SheenColorUvRotation=0.0;uniform vec2 u_SheenColorUvCenter=vec2(0.0);
+uniform sampler2D u_SheenRoughnessMap;uniform bool u_HasSheenRoughnessMap=false;
+uniform int u_SheenRoughnessUvSet=0;
+uniform vec2 u_SheenRoughUvOffset=vec2(0.0);uniform vec2 u_SheenRoughUvScale=vec2(1.0);
+uniform float u_SheenRoughUvRotation=0.0;uniform vec2 u_SheenRoughUvCenter=vec2(0.0);
 uniform sampler2D u_ClearcoatRoughnessMap;uniform bool u_HasClearcoatRoughnessMap=false;
 uniform int u_ClearcoatRoughnessUvSet=0;
 uniform vec2 u_ClearcoatRoughUvOffset=vec2(0.0);uniform vec2 u_ClearcoatRoughUvScale=vec2(1.0);
@@ -165,6 +175,17 @@ float GeometrySchlickGGX(float NdotX,float roughness){
 float GeometrySmith(float NdotV,float NdotL,float roughness){
     return GeometrySchlickGGX(NdotV,roughness)*GeometrySchlickGGX(NdotL,roughness);
 }
+// Charlie sheen (Estevez & Kulla 2017), per three.js r160 / Filament.
+float D_Charlie(float roughness,float dotNH){
+    float alpha=roughness*roughness;
+    float invAlpha=1.0/max(alpha,1e-6);
+    float cos2h=dotNH*dotNH;
+    float sin2h=max(1.0-cos2h,0.0078125);
+    return (2.0+invAlpha)*pow(sin2h,invAlpha*0.5)/(2.0*PI);
+}
+float V_Neubelt(float dotNV,float dotNL){
+    return clamp(1.0/(4.0*(dotNL+dotNV-dotNL*dotNV)),0.0,1.0);
+}
 vec3 FresnelSchlick(float cosTheta,vec3 F0){
     return F0+(1.0-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
 }
@@ -242,6 +263,18 @@ void main(){
         coatN=GetCoatNormal(u_ClearcoatNormalUvSet==1?coatNUv1:coatNUv0);
     }
     if(!gl_FrontFacing)coatN=-coatN;
+    vec3 sheenColor=u_SheenColor;
+    if(u_HasSheenColorMap){
+        vec2 sheenCUv0=ApplyUvTransform(v_TexCoord,u_SheenColorUvOffset,u_SheenColorUvScale,u_SheenColorUvRotation,u_SheenColorUvCenter);
+        vec2 sheenCUv1=ApplyUvTransform(v_TexCoord2,u_SheenColorUvOffset,u_SheenColorUvScale,u_SheenColorUvRotation,u_SheenColorUvCenter);
+        sheenColor*=texture(u_SheenColorMap,u_SheenColorUvSet==1?sheenCUv1:sheenCUv0).rgb;
+    }
+    float sheenRoughness=clamp(u_SheenRoughness,0.0,1.0);
+    if(u_HasSheenRoughnessMap){
+        vec2 sheenRUv0=ApplyUvTransform(v_TexCoord,u_SheenRoughUvOffset,u_SheenRoughUvScale,u_SheenRoughUvRotation,u_SheenRoughUvCenter);
+        vec2 sheenRUv1=ApplyUvTransform(v_TexCoord2,u_SheenRoughUvOffset,u_SheenRoughUvScale,u_SheenRoughUvRotation,u_SheenRoughUvCenter);
+        sheenRoughness*=texture(u_SheenRoughnessMap,u_SheenRoughnessUvSet==1?sheenRUv1:sheenRUv0).g;
+    }
     // The authored specular strength only scales the dielectric F0; metals get
     // their reflectance from the albedo, as the metallic workflow requires.
     float specIntensity=clamp(u_SpecularStrength*2.0,0.0,1.0);
@@ -302,6 +335,18 @@ void main(){
     vec3 direct=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
         direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);
+        if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0){
+            vec3 sheenL=normalize(u_LightPos[i]-v_WorldPos);
+            float sheenNL=max(dot(N,sheenL),0.0);
+            if(sheenNL>0.0){
+                vec3 sheenH=normalize(sheenL+V);
+                float sheenD=D_Charlie(sheenRoughness,max(dot(N,sheenH),0.0));
+                float sheenV=V_Neubelt(max(dot(N,V),0.0),sheenNL);
+                float sheenDist=length(u_LightPos[i]-v_WorldPos);
+                float sheenAtten=1/(1+0.07*sheenDist+0.03*sheenDist*sheenDist);
+                direct+=sheenColor*(sheenD*sheenV)*u_LightColor[i]*u_LightIntensity[i]*sheenNL*sheenAtten;
+            }
+        }
         if(coatAmount>0.0){
             vec3 L=normalize(u_LightPos[i]-v_WorldPos);
             float coatNdotL=max(dot(coatN,L),0.0);
