@@ -76,6 +76,7 @@ struct MaterialIR
     float emissiveFactor[3] = {0, 0, 0};
     bool unlit = false; // KHR_materials_unlit
     float specularFactor = 1.0f; // KHR_materials_specular (scalar only)
+    float emissiveStrength = 1.0f; // KHR_materials_emissive_strength
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;
     TextureReferenceIR baseColor;

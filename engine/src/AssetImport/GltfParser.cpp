@@ -243,6 +243,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_specular")
                 continue; // supported (scalar specular factor)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_emissive_strength")
+                continue; // supported (emissive strength scalar)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -259,6 +262,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_specular")
                 continue; // supported (scalar specular factor)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_emissive_strength")
+                continue; // supported (emissive strength scalar)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -978,6 +984,28 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      LocJoin(loc, "extensions.KHR_materials_specular"),
                      "specular textures/color ignored (scalar factor only)");
+            }
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_emissive_strength") &&
+            jm["extensions"]["KHR_materials_emissive_strength"].is_object()) {
+            const Json& estr =
+                jm["extensions"]["KHR_materials_emissive_strength"];
+            if (estr.contains("emissiveStrength")) {
+                if (!estr["emissiveStrength"].is_number()) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_emissive_strength.emissiveStrength"),
+                         "emissiveStrength must be a number");
+                    return false;
+                }
+                const double value = estr["emissiveStrength"].get<double>();
+                if (!std::isfinite(value) || value < 0.0) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_emissive_strength.emissiveStrength"),
+                         "emissiveStrength must be finite and >= 0");
+                    return false;
+                }
+                mat.emissiveStrength = static_cast<float>(value);
             }
         }
         if (jm.contains("pbrMetallicRoughness") && jm["pbrMetallicRoughness"].is_object()) {
