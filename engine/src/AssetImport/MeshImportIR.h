@@ -93,6 +93,10 @@ struct MaterialIR
     float sheenRoughnessFactor = 0.0f;
     TextureReferenceIR sheenColorTexture;
     TextureReferenceIR sheenRoughnessTexture;
+    // KHR_materials_anisotropy (direct anisotropic GGX only).
+    float anisotropyStrength = 0.0f;
+    float anisotropyRotation = 0.0f;
+    TextureReferenceIR anisotropyTexture;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;

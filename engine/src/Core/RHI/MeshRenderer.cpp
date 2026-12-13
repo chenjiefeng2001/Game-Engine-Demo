@@ -488,6 +488,21 @@ namespace Engine {
         shader.SetVec3("u_SheenColor", slot0.material.sheenColorFactor);
         shader.SetFloat("u_SheenRoughness",
                         slot0.material.sheenRoughnessFactor);
+        writeUvTransform("u_AnisoUv", slot0.material.anisotropyTexture);
+        shader.SetInt("u_AnisotropyUvSet",
+                      slot0.material.anisotropyTexture.present
+                          ? static_cast<int>(
+                                slot0.material.anisotropyTexture.texCoord)
+                          : 0);
+        shader.SetFloat("u_AnisotropyStrength",
+                        slot0.material.anisotropyStrength);
+        {
+            const float rot = slot0.material.anisotropyRotation;
+            const float cosRot = std::cos(rot);
+            const float sinRot = std::sin(rot);
+            const float rotVec[2] = {cosRot, sinRot};
+            shader.SetVec2("u_AnisotropyRotation", rotVec);
+        }
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -585,6 +600,13 @@ namespace Engine {
             shader.SetInt("u_HasSheenRoughnessMap", 1);
         } else {
             shader.SetInt("u_HasSheenRoughnessMap", 0);
+        }
+        if (slot0.anisotropy.gpu && slot0.anisotropy.gpu->IsValid()) {
+            slot0.anisotropy.gpu->GetTexture()->Bind(20);
+            shader.SetInt("u_AnisotropyMap", 20);
+            shader.SetInt("u_HasAnisotropyMap", 1);
+        } else {
+            shader.SetInt("u_HasAnisotropyMap", 0);
         }
     }
 
@@ -1117,6 +1139,17 @@ namespace Engine {
                         m_Shader->SetVec3("u_SheenColor", kSheenZero);
                     }
                     m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetFloat("u_AnisotropyStrength", 0.0f);
+                    {
+                        static const float kAnisoRot[2] = {1.0f, 0.0f};
+                        m_Shader->SetVec2("u_AnisotropyRotation", kAnisoRot);
+                    }
+                    m_Shader->SetInt("u_HasAnisotropyMap", 0);
+                    m_Shader->SetInt("u_AnisotropyUvSet", 0);
+                    m_Shader->SetVec2("u_AnisoUvOffset", kZero2);
+                    m_Shader->SetVec2("u_AnisoUvScale", kOne2);
+                    m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -1217,6 +1250,17 @@ namespace Engine {
                         m_Shader->SetVec3("u_SheenColor", kSheenZero);
                     }
                     m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetFloat("u_AnisotropyStrength", 0.0f);
+                    {
+                        static const float kAnisoRot[2] = {1.0f, 0.0f};
+                        m_Shader->SetVec2("u_AnisotropyRotation", kAnisoRot);
+                    }
+                    m_Shader->SetInt("u_HasAnisotropyMap", 0);
+                    m_Shader->SetInt("u_AnisotropyUvSet", 0);
+                    m_Shader->SetVec2("u_AnisoUvOffset", kZero2);
+                    m_Shader->SetVec2("u_AnisoUvScale", kOne2);
+                    m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -1551,6 +1595,17 @@ namespace Engine {
                         m_Shader->SetVec3("u_SheenColor", kSheenZero);
                     }
                     m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetFloat("u_AnisotropyStrength", 0.0f);
+                    {
+                        static const float kAnisoRot[2] = {1.0f, 0.0f};
+                        m_Shader->SetVec2("u_AnisotropyRotation", kAnisoRot);
+                    }
+                    m_Shader->SetInt("u_HasAnisotropyMap", 0);
+                    m_Shader->SetInt("u_AnisotropyUvSet", 0);
+                    m_Shader->SetVec2("u_AnisoUvOffset", kZero2);
+                    m_Shader->SetVec2("u_AnisoUvScale", kOne2);
+                    m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -1685,6 +1740,17 @@ namespace Engine {
                         m_Shader->SetVec3("u_SheenColor", kSheenZero);
                     }
                     m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetFloat("u_AnisotropyStrength", 0.0f);
+                    {
+                        static const float kAnisoRot[2] = {1.0f, 0.0f};
+                        m_Shader->SetVec2("u_AnisotropyRotation", kAnisoRot);
+                    }
+                    m_Shader->SetInt("u_HasAnisotropyMap", 0);
+                    m_Shader->SetInt("u_AnisotropyUvSet", 0);
+                    m_Shader->SetVec2("u_AnisoUvOffset", kZero2);
+                    m_Shader->SetVec2("u_AnisoUvScale", kOne2);
+                    m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -2018,6 +2084,17 @@ namespace Engine {
                         m_Shader->SetVec3("u_SheenColor", kSheenZero);
                     }
                     m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetFloat("u_AnisotropyStrength", 0.0f);
+                    {
+                        static const float kAnisoRot[2] = {1.0f, 0.0f};
+                        m_Shader->SetVec2("u_AnisotropyRotation", kAnisoRot);
+                    }
+                    m_Shader->SetInt("u_HasAnisotropyMap", 0);
+                    m_Shader->SetInt("u_AnisotropyUvSet", 0);
+                    m_Shader->SetVec2("u_AnisoUvOffset", kZero2);
+                    m_Shader->SetVec2("u_AnisoUvScale", kOne2);
+                    m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -2343,6 +2420,17 @@ namespace Engine {
                         m_Shader->SetVec3("u_SheenColor", kSheenZero);
                     }
                     m_Shader->SetFloat("u_SheenRoughness", 0.0f);
+                    m_Shader->SetFloat("u_AnisotropyStrength", 0.0f);
+                    {
+                        static const float kAnisoRot[2] = {1.0f, 0.0f};
+                        m_Shader->SetVec2("u_AnisotropyRotation", kAnisoRot);
+                    }
+                    m_Shader->SetInt("u_HasAnisotropyMap", 0);
+                    m_Shader->SetInt("u_AnisotropyUvSet", 0);
+                    m_Shader->SetVec2("u_AnisoUvOffset", kZero2);
+                    m_Shader->SetVec2("u_AnisoUvScale", kOne2);
+                    m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);

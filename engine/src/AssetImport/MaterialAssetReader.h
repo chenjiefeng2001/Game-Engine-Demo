@@ -49,6 +49,9 @@ struct MaterialAsset
     float sheenRoughnessFactor = 0.0f;
     MaterialTextureRef sheenColorTexture;
     MaterialTextureRef sheenRoughnessTexture;
+    float anisotropyStrength = 0.0f;
+    float anisotropyRotation = 0.0f;
+    MaterialTextureRef anisotropyTexture;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND

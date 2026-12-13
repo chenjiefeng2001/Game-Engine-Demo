@@ -571,6 +571,47 @@ TEST(GltfParserTest, KhrMaterialsSheenParses) {
     EXPECT_EQ(mat.sheenRoughnessTexture.texCoord, 1u);
 }
 
+TEST(GltfParserTest, KhrMaterialsAnisotropyParses) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
+    built.doc["images"] = Json::array({Json::object(
+        {{"bufferView", built.doc["bufferViews"].size()},
+         {"mimeType", "image/png"}})});
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0},
+         {"byteOffset", static_cast<uint32_t>(built.bin.size())},
+         {"byteLength", 16}}));
+    built.doc["textures"] =
+        Json::array({Json::object({{"source", 0}})});
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_anisotropy"});
+    built.doc["materials"][0]["extensions"] = Json::object(
+        {{"KHR_materials_anisotropy",
+          Json::object({
+              {"anisotropyStrength", 0.6},
+              {"anisotropyRotation", 1.57},
+              {"anisotropyTexture",
+               Json::object({{"index", 0}, {"texCoord", 1}})}})}});
+    built.json = built.doc.dump();
+    std::vector<uint8_t> binAndImage = built.bin;
+    for (int i = 0; i < 16; ++i) binAndImage.push_back(0xFF);
+    const std::vector<uint8_t> glb = MakeGlb(built.json, binAndImage);
+    const ImportResult result = GltfParser::ParseGlb(glb, "");
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& mat = result.mesh.materials[0];
+    EXPECT_FLOAT_EQ(mat.anisotropyStrength, 0.6f);
+    EXPECT_FLOAT_EQ(mat.anisotropyRotation, 1.57f);
+    EXPECT_TRUE(mat.anisotropyTexture.present);
+    EXPECT_EQ(mat.anisotropyTexture.texCoord, 1u);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
@@ -1350,7 +1391,7 @@ TEST(GltfParserTest, UnusedExtensionsUsedProducesWarningOnly) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["extensionsUsed"] =
-        Json::array({"KHR_materials_anisotropy"});
+        Json::array({"KHR_materials_iridescence"});
     built.json = built.doc.dump();
     ScopedTempDir dir;
     dir.Write("tri.bin", built.bin.data(), built.bin.size());
