@@ -33,6 +33,21 @@ uniform sampler2D u_SpecularColorMap;uniform bool u_HasSpecularColorMap=false;
 uniform int u_SpecularColorUvSet=0;
 uniform vec2 u_SpecColorUvOffset=vec2(0.0);uniform vec2 u_SpecColorUvScale=vec2(1.0);
 uniform float u_SpecColorUvRotation=0.0;uniform vec2 u_SpecColorUvCenter=vec2(0.0);
+uniform float u_ClearcoatFactor=0.0;
+uniform float u_ClearcoatRoughnessFactor=0.0;
+uniform float u_ClearcoatNormalScale=1.0;
+uniform sampler2D u_ClearcoatMap;uniform bool u_HasClearcoatMap=false;
+uniform int u_ClearcoatUvSet=0;
+uniform vec2 u_ClearcoatUvOffset=vec2(0.0);uniform vec2 u_ClearcoatUvScale=vec2(1.0);
+uniform float u_ClearcoatUvRotation=0.0;uniform vec2 u_ClearcoatUvCenter=vec2(0.0);
+uniform sampler2D u_ClearcoatRoughnessMap;uniform bool u_HasClearcoatRoughnessMap=false;
+uniform int u_ClearcoatRoughnessUvSet=0;
+uniform vec2 u_ClearcoatRoughUvOffset=vec2(0.0);uniform vec2 u_ClearcoatRoughUvScale=vec2(1.0);
+uniform float u_ClearcoatRoughUvRotation=0.0;uniform vec2 u_ClearcoatRoughUvCenter=vec2(0.0);
+uniform sampler2D u_ClearcoatNormalMap;uniform bool u_HasClearcoatNormalMap=false;
+uniform int u_ClearcoatNormalUvSet=0;
+uniform vec2 u_ClearcoatNormalUvOffset=vec2(0.0);uniform vec2 u_ClearcoatNormalUvScale=vec2(1.0);
+uniform float u_ClearcoatNormalUvRotation=0.0;uniform vec2 u_ClearcoatNormalUvCenter=vec2(0.0);
 uniform int u_BaseUvSet=0;uniform int u_NormalUvSet=0;
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -119,6 +134,12 @@ vec3 GetNormal(vec2 uv){
     vec3 N=normalize(v_Normal),T=normalize(v_Tangent),B=normalize(v_Bitangent);
     return normalize(mat3(T,B,N)*n);
 }
+vec3 GetCoatNormal(vec2 uv){
+    if(!u_HasClearcoatNormalMap)return normalize(v_Normal);
+    vec3 n=texture(u_ClearcoatNormalMap,uv).rgb*2-1;n.xy*=u_ClearcoatNormalScale;n=normalize(n);
+    vec3 N=normalize(v_Normal),T=normalize(v_Tangent),B=normalize(v_Bitangent);
+    return normalize(mat3(T,B,N)*n);
+}
 float ShadowPCF(vec3 lp){
     if(!u_ShadowEnabled)return 0;
     vec3 p=lp*0.5+0.5;if(p.x<0||p.x>1||p.y<0||p.y>1||p.z>1)return 0;
@@ -196,6 +217,25 @@ void main(){
     }
     float roughness=clamp(u_Roughness*mrMap.g,0.045,1.0);
     float metallic=clamp(u_Metallic*mrMap.b,0.0,1.0);
+    float coatAmount=u_ClearcoatFactor;
+    if(u_HasClearcoatMap){
+        vec2 coatUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatUvOffset,u_ClearcoatUvScale,u_ClearcoatUvRotation,u_ClearcoatUvCenter);
+        vec2 coatUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatUvOffset,u_ClearcoatUvScale,u_ClearcoatUvRotation,u_ClearcoatUvCenter);
+        coatAmount*=texture(u_ClearcoatMap,u_ClearcoatUvSet==1?coatUv1:coatUv0).r;
+    }
+    float coatRoughness=u_ClearcoatRoughnessFactor;
+    if(u_HasClearcoatRoughnessMap){
+        vec2 coatRUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatRoughUvOffset,u_ClearcoatRoughUvScale,u_ClearcoatRoughUvRotation,u_ClearcoatRoughUvCenter);
+        vec2 coatRUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatRoughUvOffset,u_ClearcoatRoughUvScale,u_ClearcoatRoughUvRotation,u_ClearcoatRoughUvCenter);
+        coatRoughness*=texture(u_ClearcoatRoughnessMap,u_ClearcoatRoughnessUvSet==1?coatRUv1:coatRUv0).g;
+    }
+    coatRoughness=clamp(coatRoughness,0.045,1.0);
+    vec3 coatN=N;
+    if(u_HasClearcoatNormalMap){
+        vec2 coatNUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatNormalUvOffset,u_ClearcoatNormalUvScale,u_ClearcoatNormalUvRotation,u_ClearcoatNormalUvCenter);
+        vec2 coatNUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatNormalUvOffset,u_ClearcoatNormalUvScale,u_ClearcoatNormalUvRotation,u_ClearcoatNormalUvCenter);
+        coatN=GetCoatNormal(u_ClearcoatNormalUvSet==1?coatNUv1:coatNUv0);
+    }
     // The authored specular strength only scales the dielectric F0; metals get
     // their reflectance from the albedo, as the metallic workflow requires.
     float specIntensity=clamp(u_SpecularStrength*2.0,0.0,1.0);
@@ -255,7 +295,22 @@ void main(){
     vec3 result=ambient;
     vec3 direct=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
-        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);}
+        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);
+        if(coatAmount>0.0){
+            vec3 L=normalize(u_LightPos[i]-v_WorldPos);
+            float coatNdotL=max(dot(coatN,L),0.0);
+            if(coatNdotL>0.0){
+                vec3 H=normalize(L+V);
+                float coatNdotV=max(dot(coatN,V),1e-4);
+                float coatD=length(u_LightPos[i]-v_WorldPos);
+                float coatAtten=1/(1+0.07*coatD+0.03*coatD*coatD);
+                float coatDist=DistributionGGX(max(dot(coatN,H),0.0),coatRoughness);
+                float coatGeom=GeometrySmith(coatNdotV,coatNdotL,coatRoughness);
+                vec3 coatF=FresnelSchlick(max(dot(V,H),0.0),vec3(0.04));
+                direct+=(coatDist*coatGeom*coatF)/max(4.0*coatNdotV*coatNdotL,1e-4)
+                    *coatAmount*u_LightColor[i]*u_LightIntensity[i]*coatNdotL*coatAtten;
+            }
+        }}
     if(u_ShadowEnabled&&u_LightCount>0)direct*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
     result+=direct;
     {

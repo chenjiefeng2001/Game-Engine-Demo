@@ -126,6 +126,18 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     entry.material.baseColorFactor[3] = 1.0f;
     entry.material.unlit = unlit;
     entry.material.specularFactor = 0.25f;
+    entry.material.clearcoatFactor = 0.75f;
+    entry.material.clearcoatRoughnessFactor = 0.4f;
+    entry.material.clearcoatNormalScale = 1.5f;
+    auto& coatTex = entry.material.clearcoatTexture;
+    coatTex.present = true;
+    coatTex.hasUvTransform = true;
+    coatTex.uvOffset[0] = 0.05f;
+    coatTex.uvOffset[1] = 0.06f;
+    coatTex.texCoord = 1;
+    auto& coatNormalTex = entry.material.clearcoatNormalTexture;
+    coatNormalTex.present = true;
+    coatNormalTex.texCoord = 0;
     entry.material.ior = 2.5f;
     entry.material.specularColorFactor[0] = 0.9f;
     entry.material.specularColorFactor[1] = 0.8f;
@@ -235,6 +247,17 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_FLOAT_EQ(fake->vec2s["u_SpecColorUvOffset"][1], 0.05f);
     EXPECT_EQ(fake->ints["u_SpecularColorUvSet"], 0);
     EXPECT_EQ(fake->ints["u_HasSpecularColorMap"], 0);
+    EXPECT_FLOAT_EQ(fake->floats["u_ClearcoatFactor"], 0.75f);
+    EXPECT_FLOAT_EQ(fake->floats["u_ClearcoatRoughnessFactor"], 0.4f);
+    EXPECT_FLOAT_EQ(fake->floats["u_ClearcoatNormalScale"], 1.5f);
+    EXPECT_EQ(fake->ints["u_ClearcoatUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasClearcoatMap"], 0);
+    ASSERT_EQ(fake->vec2s.count("u_ClearcoatUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_ClearcoatUvOffset"][0], 0.05f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_ClearcoatUvOffset"][1], 0.06f);
+    EXPECT_EQ(fake->ints["u_HasClearcoatRoughnessMap"], 0);
+    EXPECT_EQ(fake->ints["u_HasClearcoatNormalMap"], 0);
+    EXPECT_EQ(fake->ints["u_ClearcoatNormalUvSet"], 0);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);

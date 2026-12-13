@@ -41,6 +41,9 @@ struct MaterialBindingEntry
     MaterialBindingTexture metallicRoughness;
     MaterialBindingTexture specular;
     MaterialBindingTexture specularColor;
+    MaterialBindingTexture clearcoat;
+    MaterialBindingTexture clearcoatRoughness;
+    MaterialBindingTexture clearcoatNormal;
 };
 
 struct MeshMaterialBinding

@@ -442,6 +442,34 @@ namespace Engine {
                               : 0);
             shader.SetVec3("u_SpecularColor",
                            slot0.material.specularColorFactor);
+            writeUvTransform("u_ClearcoatUv", slot0.material.clearcoatTexture);
+            writeUvTransform("u_ClearcoatRoughUv",
+                             slot0.material.clearcoatRoughnessTexture);
+            writeUvTransform("u_ClearcoatNormalUv",
+                             slot0.material.clearcoatNormalTexture);
+            shader.SetInt("u_ClearcoatUvSet",
+                          slot0.material.clearcoatTexture.present
+                              ? static_cast<int>(
+                                    slot0.material.clearcoatTexture.texCoord)
+                              : 0);
+            shader.SetInt("u_ClearcoatRoughnessUvSet",
+                          slot0.material.clearcoatRoughnessTexture.present
+                              ? static_cast<int>(slot0.material
+                                                     .clearcoatRoughnessTexture
+                                                     .texCoord)
+                              : 0);
+            shader.SetInt("u_ClearcoatNormalUvSet",
+                          slot0.material.clearcoatNormalTexture.present
+                              ? static_cast<int>(slot0.material
+                                                     .clearcoatNormalTexture
+                                                     .texCoord)
+                              : 0);
+            shader.SetFloat("u_ClearcoatFactor",
+                            slot0.material.clearcoatFactor);
+            shader.SetFloat("u_ClearcoatRoughnessFactor",
+                            slot0.material.clearcoatRoughnessFactor);
+            shader.SetFloat("u_ClearcoatNormalScale",
+                            slot0.material.clearcoatNormalScale);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -503,6 +531,28 @@ namespace Engine {
             shader.SetInt("u_HasSpecularColorMap", 1);
         } else {
             shader.SetInt("u_HasSpecularColorMap", 0);
+        }
+        if (slot0.clearcoat.gpu && slot0.clearcoat.gpu->IsValid()) {
+            slot0.clearcoat.gpu->GetTexture()->Bind(15);
+            shader.SetInt("u_ClearcoatMap", 15);
+            shader.SetInt("u_HasClearcoatMap", 1);
+        } else {
+            shader.SetInt("u_HasClearcoatMap", 0);
+        }
+        if (slot0.clearcoatRoughness.gpu &&
+            slot0.clearcoatRoughness.gpu->IsValid()) {
+            slot0.clearcoatRoughness.gpu->GetTexture()->Bind(16);
+            shader.SetInt("u_ClearcoatRoughnessMap", 16);
+            shader.SetInt("u_HasClearcoatRoughnessMap", 1);
+        } else {
+            shader.SetInt("u_HasClearcoatRoughnessMap", 0);
+        }
+        if (slot0.clearcoatNormal.gpu && slot0.clearcoatNormal.gpu->IsValid()) {
+            slot0.clearcoatNormal.gpu->GetTexture()->Bind(17);
+            shader.SetInt("u_ClearcoatNormalMap", 17);
+            shader.SetInt("u_HasClearcoatNormalMap", 1);
+        } else {
+            shader.SetInt("u_HasClearcoatNormalMap", 0);
         }
     }
 
@@ -1030,6 +1080,27 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
+                    m_Shader->SetInt("u_HasClearcoatMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatRoughnessMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatNormalMap", 0);
+                    m_Shader->SetInt("u_ClearcoatUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatRoughnessUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatNormalUvSet", 0);
+                    m_Shader->SetVec2("u_ClearcoatUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatNormalUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1091,6 +1162,27 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
+                    m_Shader->SetInt("u_HasClearcoatMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatRoughnessMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatNormalMap", 0);
+                    m_Shader->SetInt("u_ClearcoatUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatRoughnessUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatNormalUvSet", 0);
+                    m_Shader->SetVec2("u_ClearcoatUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatNormalUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1386,6 +1478,27 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
+                    m_Shader->SetInt("u_HasClearcoatMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatRoughnessMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatNormalMap", 0);
+                    m_Shader->SetInt("u_ClearcoatUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatRoughnessUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatNormalUvSet", 0);
+                    m_Shader->SetVec2("u_ClearcoatUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatNormalUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1481,6 +1594,27 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
+                    m_Shader->SetInt("u_HasClearcoatMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatRoughnessMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatNormalMap", 0);
+                    m_Shader->SetInt("u_ClearcoatUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatRoughnessUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatNormalUvSet", 0);
+                    m_Shader->SetVec2("u_ClearcoatUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatNormalUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1775,6 +1909,27 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
+                    m_Shader->SetInt("u_HasClearcoatMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatRoughnessMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatNormalMap", 0);
+                    m_Shader->SetInt("u_ClearcoatUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatRoughnessUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatNormalUvSet", 0);
+                    m_Shader->SetVec2("u_ClearcoatUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatNormalUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -2061,6 +2216,27 @@ namespace Engine {
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
                     m_Shader->SetFloat("u_DielectricF0", 0.04f);
+                    m_Shader->SetFloat("u_ClearcoatFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatRoughnessFactor", 0.0f);
+                    m_Shader->SetFloat("u_ClearcoatNormalScale", 1.0f);
+                    m_Shader->SetInt("u_HasClearcoatMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatRoughnessMap", 0);
+                    m_Shader->SetInt("u_HasClearcoatNormalMap", 0);
+                    m_Shader->SetInt("u_ClearcoatUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatRoughnessUvSet", 0);
+                    m_Shader->SetInt("u_ClearcoatNormalUvSet", 0);
+                    m_Shader->SetVec2("u_ClearcoatUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatRoughUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatRoughUvCenter", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvOffset", kZero2);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvScale", kOne2);
+                    m_Shader->SetFloat("u_ClearcoatNormalUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_ClearcoatNormalUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);

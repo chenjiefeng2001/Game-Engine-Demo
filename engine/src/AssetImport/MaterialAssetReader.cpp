@@ -131,7 +131,10 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "alphaMode", "baseColorTexture", "normalTexture", "occlusionTexture",
         "emissiveTexture", "metallicRoughnessTexture", "unlit",
         "specularFactor", "emissiveStrength", "specularColorFactor",
-        "specularTexture", "specularColorTexture", "ior"};
+        "specularTexture", "specularColorTexture", "ior",
+        "clearcoatFactor", "clearcoatRoughnessFactor",
+        "clearcoatNormalScale", "clearcoatTexture",
+        "clearcoatRoughnessTexture", "clearcoatNormalTexture"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -191,6 +194,18 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         return Fail(kCodeMaterialAssetInvalid, "emissiveStrength invalid");
     if (doc.contains("ior") && !ReadFloat(doc["ior"], &out.ior))
         return Fail(kCodeMaterialAssetInvalid, "ior invalid");
+    if (doc.contains("clearcoatFactor") &&
+        !ReadFloat(doc["clearcoatFactor"], &out.clearcoatFactor))
+        return Fail(kCodeMaterialAssetInvalid, "clearcoatFactor invalid");
+    if (doc.contains("clearcoatRoughnessFactor") &&
+        !ReadFloat(doc["clearcoatRoughnessFactor"],
+                   &out.clearcoatRoughnessFactor))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "clearcoatRoughnessFactor invalid");
+    if (doc.contains("clearcoatNormalScale") &&
+        !ReadFloat(doc["clearcoatNormalScale"], &out.clearcoatNormalScale))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "clearcoatNormalScale invalid");
 
     if (!ReadTextureRef(doc.contains("baseColorTexture")
                             ? doc["baseColorTexture"]
@@ -233,6 +248,23 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         !ReadFloatArray(doc["specularColorFactor"],
                         out.specularColorFactor, 3))
         return Fail(kCodeMaterialAssetInvalid, "specularColorFactor invalid");
+    // Clearcoat slots are optional for backward compatibility (same
+    // rationale as the specular slots above).
+    if (doc.contains("clearcoatTexture") &&
+        !ReadTextureRef(doc["clearcoatTexture"], &out.clearcoatTexture,
+                        "clearcoatTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "clearcoatTexture invalid");
+    if (doc.contains("clearcoatRoughnessTexture") &&
+        !ReadTextureRef(doc["clearcoatRoughnessTexture"],
+                        &out.clearcoatRoughnessTexture,
+                        "clearcoatRoughnessTexture"))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "clearcoatRoughnessTexture invalid");
+    if (doc.contains("clearcoatNormalTexture") &&
+        !ReadTextureRef(doc["clearcoatNormalTexture"],
+                        &out.clearcoatNormalTexture, "clearcoatNormalTexture"))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "clearcoatNormalTexture invalid");
 
     MaterialAssetReadResult result;
     result.ok = true;
