@@ -586,6 +586,70 @@ TEST(FbxParserTest, EmbeddedVideoMediaWarnsAndStaysUntextured) {
     EXPECT_TRUE(r.mesh.images.empty());
 }
 
+TEST(FbxParserTest, EmbeddedVideoMediaBytesBecomeImage) {
+    NodeSpec material{"Material",
+                      {StringProp(std::string("Mat") + '\0' + '\x01' +
+                                      "Material"),
+                       Int64Prop(777)},
+                      {}};
+    NodeSpec texture{"Texture",
+                     {Int64Prop(555),
+                      StringProp(std::string("tex") + '\0' + '\x01' +
+                                  "Texture")},
+                     {}};
+    // 'c' array prop: header (count, encoding=0, byteLength) + payload
+    // (PNG magic + marker bytes).
+    const std::vector<uint8_t> payload = {0x89, 0x50, 0x4E, 0x47,
+                                          0x0D, 0x0A, 0x1A, 0x0A,
+                                          0xDE, 0xAD, 0xBE, 0xEF};
+    std::vector<uint8_t> contentProp;
+    contentProp.push_back('c');
+    AppendU32(&contentProp, static_cast<uint32_t>(payload.size()));
+    AppendU32(&contentProp, 0);
+    AppendU32(&contentProp, static_cast<uint32_t>(payload.size()));
+    contentProp.insert(contentProp.end(), payload.begin(), payload.end());
+    NodeSpec video{"Video",
+                   {Int64Prop(556),
+                    StringProp(std::string("vid") + '\0' + '\x01' + "Video")},
+                   {NodeSpec{"FileName",
+                             {StringProp("textures/diffuse.png")}, {}},
+                    NodeSpec{"Content", {contentProp}, {}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                  {StringProp("OO"), Int64Prop(556),
+                                   Int64Prop(555)},
+                                  {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(555),
+                                    Int64Prop(777),
+                                    StringProp("DiffuseColor")},
+                                   {}},
+                          NodeSpec{"C",
+                                   {StringProp("OP"), Int64Prop(777),
+                                    Int64Prop(12345),
+                                    StringProp("Material::")},
+                                   {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    material, texture, video}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    EXPECT_FALSE(HasCode(r, Engine::AssetImport::kCodeFbxUnsupported));
+    ASSERT_EQ(r.mesh.materials.size(), 1u);
+    EXPECT_TRUE(r.mesh.materials[0].baseColor.present);
+    ASSERT_EQ(r.mesh.images.size(), 1u);
+    EXPECT_TRUE(r.mesh.images[0].uri.empty());
+    EXPECT_EQ(r.mesh.images[0].mimeType, "image/png");
+    ASSERT_EQ(r.mesh.imageBytes.size(), 1u);
+    EXPECT_EQ(r.mesh.imageBytes[0], payload);
+}
+
 TEST(FbxParserTest, BinaryModelTransformsBakeIntoVertices) {
     auto lcl = [](const char* name, double x, double y, double z) {
         return NodeSpec{"P",

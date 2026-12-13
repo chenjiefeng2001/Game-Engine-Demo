@@ -892,18 +892,32 @@ std::string FbxNormalizeSlashes(std::string path) {
 // Resolves FBX Texture/Video nodes to external file paths (RelativeFilename
 // preferred over FileName). A texture's own filename child wins; otherwise
 // the Video node connected OO into it supplies the path. Embedded media (a
-// Content child) is reported through `embeddedUnsupported` and unresolved.
+// Content child with raw 'c' bytes) is collected into `embeddedBytes` for
+// the generic embedded-image commit flow; undecodable Content is reported
+// through `embeddedUnsupported` and stays unresolved.
 struct FbxUvTransform {
     float offset[2] = {0.0f, 0.0f};
     float scale[2] = {1.0f, 1.0f};
 };
+
+std::string FbxSniffImageMime(const std::vector<uint8_t>& bytes) {
+    if (bytes.size() >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50 &&
+        bytes[2] == 0x4E && bytes[3] == 0x47)
+        return "image/png";
+    if (bytes.size() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF)
+        return "image/jpeg";
+    return {};
+}
 
 void CollectFbxTexturePaths(const FbxNode& objects,
                             const std::vector<FbxNode>& roots,
                             std::unordered_map<int64_t, std::string>* byTextureId,
                             bool* embeddedUnsupported,
                             std::unordered_map<int64_t, FbxUvTransform>*
-                                uvTransforms = nullptr) {
+                                uvTransforms = nullptr,
+                            std::unordered_map<int64_t, std::vector<uint8_t>>*
+                                embeddedBytes = nullptr) {
     // Video id -> texture id via OO connections (video contained by texture).
     std::unordered_map<int64_t, int64_t> textureByVideo;
     for (const auto& root : roots) {
@@ -980,7 +994,35 @@ void CollectFbxTexturePaths(const FbxNode& objects,
                 }
             }
         }
-        if (FindChild(child, "Content")) {
+        if (const FbxNode* content = FindChild(child, "Content")) {
+            std::vector<uint8_t> bytes;
+            if (!content->props.empty()) {
+                const FbxProp& prop = content->props.front();
+                // 'c' array prop: [count][encoding][byteLength][data];
+                // only uncompressed (encoding 0) media is decoded.
+                if (prop.type == 'c' && !prop.hasOwned && prop.payload &&
+                    prop.payloadSize >= 12) {
+                    uint32_t count = 0, encoding = 0, compLen = 0;
+                    std::memcpy(&count, prop.payload, 4);
+                    std::memcpy(&encoding, prop.payload + 4, 4);
+                    std::memcpy(&compLen, prop.payload + 8, 4);
+                    const size_t dataLen =
+                        encoding == 0 ? count : compLen;
+                    if (encoding == 0 && dataLen > 0 &&
+                        dataLen <= (64u << 20) &&
+                        12 + dataLen <= prop.payloadSize)
+                        bytes.assign(prop.payload + 12,
+                                     prop.payload + 12 + dataLen);
+                }
+            }
+            if (!bytes.empty() && embeddedBytes) {
+                const int64_t textureId =
+                    child.name == "Video"
+                        ? (textureByVideo.count(id) ? textureByVideo[id] : id)
+                        : id;
+                (*embeddedBytes)[textureId] = std::move(bytes);
+                continue;
+            }
             *embeddedUnsupported = true;
             continue;
         }
@@ -1061,13 +1103,16 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
     if (!objectsNode || !connectionsNode) return;
     std::unordered_map<int64_t, std::string> texturePaths;
     std::unordered_map<int64_t, FbxUvTransform> uvTransforms;
+    std::unordered_map<int64_t, std::vector<uint8_t>> embeddedBytes;
+    std::unordered_map<int64_t, uint32_t> embeddedImageOf;
     bool embeddedUnsupported = false;
     CollectFbxTexturePaths(*objectsNode, roots, &texturePaths,
-                           &embeddedUnsupported, &uvTransforms);
+                           &embeddedUnsupported, &uvTransforms,
+                           &embeddedBytes);
     if (embeddedUnsupported) {
         result->diagnostics.push_back(
             {ImportSeverity::Warning, kCodeFbxUnsupported, "Objects",
-             "embedded FBX media is not imported; textures stay untextured"});
+             "some embedded FBX media could not be decoded; those textures stay untextured"});
     }
     for (const auto& c : connectionsNode->children) {
         if (c.name != "C" || c.props.size() < 4) continue;
@@ -1081,7 +1126,9 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
             !PropStringValue(c.props[3], &slotName))
             continue;
         const auto pathIt = texturePaths.find(textureId);
-        if (pathIt == texturePaths.end()) continue;
+        const auto embIt = embeddedBytes.find(textureId);
+        if (pathIt == texturePaths.end() && embIt == embeddedBytes.end())
+            continue;
         const auto matIt = indexById.find(materialId);
         if (matIt == indexById.end()) continue;
         MaterialIR& material = ir->materials[matIt->second];
@@ -1095,21 +1142,38 @@ void AssignFbxMaterials(const std::vector<FbxNode>& roots,
             slot = &material.emissive;
         }
         if (!slot || slot->present) continue;
-        const std::string& path = pathIt->second;
         uint32_t imageIndex = 0xFFFFFFFFu;
-        for (uint32_t i = 0; i < ir->images.size(); ++i) {
-            if (ir->images[i].uri == path) {
-                imageIndex = i;
-                break;
+        if (pathIt != texturePaths.end()) {
+            const std::string& path = pathIt->second;
+            for (uint32_t i = 0; i < ir->images.size(); ++i) {
+                if (ir->images[i].uri == path) {
+                    imageIndex = i;
+                    break;
+                }
             }
-        }
-        if (imageIndex == 0xFFFFFFFFu) {
-            imageIndex = static_cast<uint32_t>(ir->images.size());
-            TextureImageIR image;
-            image.uri = path;
-            image.sourceImageIndex = imageIndex;
-            ir->images.push_back(std::move(image));
-            ir->imageBytes.push_back({});
+            if (imageIndex == 0xFFFFFFFFu) {
+                imageIndex = static_cast<uint32_t>(ir->images.size());
+                TextureImageIR image;
+                image.uri = path;
+                image.sourceImageIndex = imageIndex;
+                ir->images.push_back(std::move(image));
+                ir->imageBytes.push_back({});
+            }
+        } else {
+            // Embedded media: dedupe by texture id so the parallel
+            // imageBytes array stays aligned with ir->images.
+            const auto seenIt = embeddedImageOf.find(textureId);
+            if (seenIt != embeddedImageOf.end()) {
+                imageIndex = seenIt->second;
+            } else {
+                imageIndex = static_cast<uint32_t>(ir->images.size());
+                TextureImageIR image;
+                image.mimeType = FbxSniffImageMime(embIt->second);
+                image.sourceImageIndex = imageIndex;
+                ir->images.push_back(std::move(image));
+                ir->imageBytes.push_back(embIt->second);
+                embeddedImageOf[textureId] = imageIndex;
+            }
         }
         slot->present = true;
         slot->imageIndex = imageIndex;
