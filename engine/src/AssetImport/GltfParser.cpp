@@ -238,6 +238,8 @@ void ValidateExtensions(ParserState& s) {
         for (const auto& e : doc["extensionsRequired"]) {
             if (e.is_string() && e.get<std::string>() == "KHR_texture_transform")
                 continue; // supported (per-texture UV transform)
+            if (e.is_string() && e.get<std::string>() == "KHR_materials_unlit")
+                continue; // supported (unlit shading)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -249,6 +251,8 @@ void ValidateExtensions(ParserState& s) {
         for (const auto& e : doc["extensionsUsed"]) {
             if (e.is_string() && e.get<std::string>() == "KHR_texture_transform")
                 continue; // supported (per-texture UV transform)
+            if (e.is_string() && e.get<std::string>() == "KHR_materials_unlit")
+                continue; // supported (unlit shading)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -935,6 +939,11 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                      "unknown alphaMode: " + alphaMode);
                 return false;
             }
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_unlit") &&
+            jm["extensions"]["KHR_materials_unlit"].is_object()) {
+            mat.unlit = true;
         }
         if (jm.contains("pbrMetallicRoughness") && jm["pbrMetallicRoughness"].is_object()) {
             const Json& pbr = jm["pbrMetallicRoughness"];

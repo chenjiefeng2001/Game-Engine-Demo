@@ -22,6 +22,7 @@ uniform int u_EmissiveUvSet=0;
 uniform vec2 u_EmissiveUvOffset=vec2(0.0);uniform vec2 u_EmissiveUvScale=vec2(1.0);
 uniform float u_EmissiveUvRotation=0.0;uniform vec2 u_EmissiveUvCenter=vec2(0.0);
 uniform vec3 u_Emissive=vec3(0.0);
+uniform int u_UnlitMaterial=0;
 uniform int u_BaseUvSet=0;uniform int u_NormalUvSet=0;
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -235,13 +236,17 @@ void main(){
         direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic);}
     if(u_ShadowEnabled&&u_LightCount>0)direct*=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
     result+=direct;
-    if(u_HasEmissiveMap){
-        vec2 emiUv0=ApplyUvTransform(v_TexCoord,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
-        vec2 emiUv1=ApplyUvTransform(v_TexCoord2,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
-        result+=u_Emissive*texture(u_EmissiveMap,u_EmissiveUvSet==1?emiUv1:emiUv0).rgb;
-    }else{
-        result+=u_Emissive;
+    {
+        vec3 emissiveTerm=u_Emissive;
+        if(u_HasEmissiveMap){
+            vec2 emiUv0=ApplyUvTransform(v_TexCoord,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
+            vec2 emiUv1=ApplyUvTransform(v_TexCoord2,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
+            emissiveTerm*=texture(u_EmissiveMap,u_EmissiveUvSet==1?emiUv1:emiUv0).rgb;
+        }
+        result+=emissiveTerm;
     }
+    // KHR_materials_unlit: final color is the base color term alone.
+    if(u_UnlitMaterial!=0)result=base.rgb;
     // UI-EC EC-05 (v1.26): debug channels produced by this shader. Values follow
     // Engine::ViewMode; the native boundary only accepts the ones listed here.
     if(u_ViewMode==1){                      // Unlit: base color only

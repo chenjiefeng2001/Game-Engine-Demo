@@ -224,6 +224,28 @@ TEST(SkinningS1Test, UvTransformRoundTripsThroughMaterialAsset) {
     EXPECT_EQ(read.material.baseColor.texCoord, 1u);
 }
 
+TEST(SkinningS1Test, UnlitFlagRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "UnlitMat";
+    mat.unlit = true;
+
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"unlit\":true"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_TRUE(read.material.unlit);
+
+    MaterialIR lit;
+    lit.name = "LitMat";
+    const std::string litText = SerializeMaterialAssetJson(lit, 0);
+    EXPECT_EQ(litText.find("\"unlit\""), std::string::npos);
+    const auto litRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(litText.begin(), litText.end()));
+    ASSERT_TRUE(litRead.ok) << litRead.error;
+    EXPECT_FALSE(litRead.material.unlit);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

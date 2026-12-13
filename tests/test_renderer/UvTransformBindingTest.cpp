@@ -67,7 +67,8 @@ public:
     std::unordered_map<std::string, int> ints;
 };
 
-Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed) {
+Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
+                                                      bool unlit = false) {
     Engine::AssetImport::MeshMaterialBinding binding;
     binding.firstMaterialAvailable = true;
     Engine::AssetImport::MaterialBindingEntry entry;
@@ -123,6 +124,7 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed) {
     entry.material.baseColorFactor[1] = 0.4f;
     entry.material.baseColorFactor[2] = 0.6f;
     entry.material.baseColorFactor[3] = 1.0f;
+    entry.material.unlit = unlit;
     binding.slotCount = 1;
     binding.slots.push_back(entry);
     return binding;
@@ -191,10 +193,11 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
 
     renderer.SetMeshMaterialBinding(
         key, std::make_shared<const Engine::AssetImport::MeshMaterialBinding>(
-                 MakeBinding(/*normalTransformed=*/true)));
+                 MakeBinding(/*normalTransformed=*/true, /*unlit=*/true)));
     glfwMakeContextCurrent(window);
     renderer.Render(objects);
 
+    EXPECT_EQ(fake->ints["u_UnlitMaterial"], 1);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);
@@ -264,6 +267,7 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvScale"][1], 1.0f);
     EXPECT_FLOAT_EQ(fake->floats["u_NormalUvRotation"], 0.0f);
     EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvCenter"][0], 0.0f);
+    EXPECT_EQ(fake->ints["u_UnlitMaterial"], 0);
 
     glfwDestroyWindow(window);
     glfwTerminate();
