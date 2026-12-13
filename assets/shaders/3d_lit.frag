@@ -25,6 +25,7 @@ uniform vec3 u_Emissive=vec3(0.0);
 uniform int u_UnlitMaterial=0;
 uniform vec3 u_SpecularColor=vec3(1.0);
 uniform float u_DielectricF0=0.04;
+uniform int u_DoubleSided=0;
 uniform sampler2D u_SpecularMap;uniform bool u_HasSpecularMap=false;
 uniform int u_SpecularUvSet=0;
 uniform vec2 u_SpecUvOffset=vec2(0.0);uniform vec2 u_SpecUvScale=vec2(1.0);
@@ -201,6 +202,10 @@ void main(){
     vec2 uv=ParallaxOffset(u_HeightMap,texUv,vTS);
     vec2 nrmUvP=ParallaxOffset(u_HeightMap,nrmUv,vTS);
     vec3 N=GetNormal(u_NormalUvSet==1?nrmUv2:nrmUvP);vec3 V=normalize(u_ViewPos-v_WorldPos);
+    if(!gl_FrontFacing){
+        if(u_DoubleSided==0&&u_ViewMode!=2&&u_ViewMode!=3&&u_ViewMode!=4)discard;
+        N=-N;
+    }
     vec4 base=u_HasTexture?texture(u_Texture,u_BaseUvSet==1?texUv2:uv):u_ObjectColor;
     base*=v_VertexColor;
     float ao=1.0;if(u_SSAOEnabled)ao=mix(1.0,texture(u_SSAOMap,gl_FragCoord.xy/textureSize(u_SSAOMap,0)).r,u_SSAOStrength);
@@ -236,6 +241,7 @@ void main(){
         vec2 coatNUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatNormalUvOffset,u_ClearcoatNormalUvScale,u_ClearcoatNormalUvRotation,u_ClearcoatNormalUvCenter);
         coatN=GetCoatNormal(u_ClearcoatNormalUvSet==1?coatNUv1:coatNUv0);
     }
+    if(!gl_FrontFacing)coatN=-coatN;
     // The authored specular strength only scales the dielectric F0; metals get
     // their reflectance from the albedo, as the metallic workflow requires.
     float specIntensity=clamp(u_SpecularStrength*2.0,0.0,1.0);

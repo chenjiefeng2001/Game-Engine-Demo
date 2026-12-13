@@ -139,6 +139,7 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     coatNormalTex.present = true;
     coatNormalTex.texCoord = 0;
     entry.material.ior = 2.5f;
+    entry.material.doubleSided = true;
     entry.material.specularColorFactor[0] = 0.9f;
     entry.material.specularColorFactor[1] = 0.8f;
     entry.material.specularColorFactor[2] = 0.7f;
@@ -230,6 +231,7 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     renderer.Render(objects);
 
     EXPECT_EQ(fake->ints["u_UnlitMaterial"], 1);
+    EXPECT_EQ(fake->ints["u_DoubleSided"], 1);
     EXPECT_FLOAT_EQ(fake->floats["u_SpecularStrength"], 0.125f);
     // ((2.5-1)/(2.5+1))^2 = (1.5/3.5)^2 ~= 0.18367
     EXPECT_NEAR(fake->floats["u_DielectricF0"], 0.18367347f, 1e-6f);
@@ -329,6 +331,7 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_FLOAT_EQ(fake->floats["u_NormalUvRotation"], 0.0f);
     EXPECT_FLOAT_EQ(fake->vec2s["u_NormalUvCenter"][0], 0.0f);
     EXPECT_EQ(fake->ints["u_UnlitMaterial"], 0);
+    EXPECT_EQ(fake->ints["u_DoubleSided"], 1);
 
     glfwDestroyWindow(window);
     glfwTerminate();

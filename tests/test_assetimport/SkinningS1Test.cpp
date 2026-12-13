@@ -358,6 +358,27 @@ TEST(SkinningS1Test, ClearcoatRoundTripsThroughMaterialAsset) {
     EXPECT_FALSE(read.material.clearcoatRoughnessTexture.present);
 }
 
+TEST(SkinningS1Test, DoubleSidedRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "DsMat";
+    mat.doubleSided = true;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"doubleSided\":true"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_TRUE(read.material.doubleSided);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("doubleSided"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FALSE(plainRead.material.doubleSided);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;
