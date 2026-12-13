@@ -623,6 +623,7 @@ public static class TextCatalogFactory
         yield return New("viewport.meshedit.undo-failed", "Mesh undo/redo failed");
         yield return New("viewport.meshedit.split", "Split {0} edges");
         yield return New("viewport.meshedit.split-edge-only", "Split needs edge mode");
+        yield return New("viewport.meshedit.grow", "Grow selection");
         yield return New("viewport.animscrub.toggle", "Scrub animation");
         yield return New("viewport.animtransport.play", "Play animation");
         yield return New("viewport.animtransport.loop", "Loop animation");
