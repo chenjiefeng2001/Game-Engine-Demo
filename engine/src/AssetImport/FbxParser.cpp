@@ -2221,6 +2221,10 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             // KeyInterpValues (0=constant, 1=linear, 2=cubic), sized
             // like times when present; empty = legacy default.
             std::vector<int64_t> interpModes;
+            // Optional per-key tangent mode bitflags from
+            // KeyTangentMode (FBX ETangentMode), sized like times when
+            // present; empty = stored tangents used as-is.
+            std::vector<int64_t> tangentModes;
         };
         // Bind-local TRS per bone: fallback for axes a stack never
         // animates (resampled keys must not zero a bind offset).
@@ -2420,6 +2424,15 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                                                false, nullptr, &modes);
                             if (modes.size() == ticks.size())
                                 axisCurve.interpModes = std::move(modes);
+                            std::vector<int64_t> tangentModes;
+                            if (const FbxNode* tmNode =
+                                    FindChild(curveChild, "KeyTangentMode");
+                                tmNode && !tmNode->props.empty())
+                                DecodeFbxArray(tmNode->props.front(), false,
+                                               nullptr, &tangentModes);
+                            if (tangentModes.size() == ticks.size())
+                                axisCurve.tangentModes =
+                                    std::move(tangentModes);
                         }
                         for (const auto& modelLink : modelLinks) {
                             channels[{modelLink.bone, modelLink.channel}]
@@ -2451,9 +2464,32 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                     curve.tangentOut.size() == curve.times.size();
                 if (hasTangents && mode != 1) {
                     // Cubic Hermite with FBX tangents as slopes (value/s):
-                    // segment tangents scale by dt like glTF tangents.
+                    // segment tangents scale by dt like glTF tangents,
+                    // unless the key's tangent mode is time-independent
+                    // (0x2000). GenericClamp (0x1000) flattens a slope
+                    // whose neighbor key carries the same value.
                     const double dt = t1 - t0;
                     if (dt <= 0.0) return curve.values[hi - 1];
+                    const auto modeAt = [&](size_t ki) -> int64_t {
+                        return ki < curve.tangentModes.size()
+                                   ? curve.tangentModes[ki]
+                                   : 0;
+                    };
+                    double mOut = curve.tangentOut[seg];
+                    if ((modeAt(seg) & 0x1000) != 0 &&
+                        ((seg > 0 && curve.values[seg] == curve.values[seg - 1]) ||
+                         curve.values[seg] == curve.values[hi]))
+                        mOut = 0.0;
+                    double mIn = curve.tangentIn[hi];
+                    if ((modeAt(hi) & 0x1000) != 0 &&
+                        (curve.values[hi] == curve.values[seg] ||
+                         (hi + 1 < curve.values.size() &&
+                          curve.values[hi] == curve.values[hi + 1])))
+                        mIn = 0.0;
+                    const double scaleOut =
+                        (modeAt(seg) & 0x2000) != 0 ? 1.0 : dt;
+                    const double scaleIn =
+                        (modeAt(hi) & 0x2000) != 0 ? 1.0 : dt;
                     const double u = alpha;
                     const double u2 = u * u;
                     const double u3 = u2 * u;
@@ -2462,9 +2498,9 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                     const double h01 = -2 * u3 + 3 * u2;
                     const double h11 = u3 - u2;
                     return h00 * curve.values[hi - 1] +
-                           h10 * dt * curve.tangentOut[hi - 1] +
+                           h10 * scaleOut * mOut +
                            h01 * curve.values[hi] +
-                           h11 * dt * curve.tangentIn[hi];
+                           h11 * scaleIn * mIn;
                 }
                 return curve.values[hi - 1] +
                        (curve.values[hi] - curve.values[hi - 1]) * alpha;

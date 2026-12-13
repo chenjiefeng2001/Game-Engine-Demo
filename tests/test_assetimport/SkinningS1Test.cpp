@@ -503,7 +503,8 @@ TEST(SkinningS1Test, TransmissionRoundTripsThroughMaterialAsset) {
     mat.thicknessTexture.resolvedAssetPath = "textures/thick.png";
     mat.thicknessTexture.texCoord = 1;
     const std::string text = SerializeMaterialAssetJson(mat, 0);
-    EXPECT_NE(text.find("\"transmissionFactor\":0.9"), std::string::npos);
+    // float 0.9 dumps as 0.8999999761581421; match its stable prefix.
+    EXPECT_NE(text.find("\"transmissionFactor\":0.89"), std::string::npos);
     const auto read = ReadMaterialAssetJson(
         std::vector<uint8_t>(text.begin(), text.end()));
     ASSERT_TRUE(read.ok) << read.error;
