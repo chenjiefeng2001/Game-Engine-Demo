@@ -360,21 +360,27 @@ namespace Engine {
         // component fields are only the fallback when no material is bound.
         shader.SetFloat("u_Roughness", slot0.material.roughnessFactor);
         shader.SetFloat("u_Metallic", slot0.material.metallicFactor);
-        // Single material-level UV transform (baseColor's when present,
-        // else the first transformed reference): always written so a
+        // Per-texture UV transforms: baseColor drives u_Uv*, the normal
+        // reference drives u_NormalUv*. Both groups are always written
+        // (identity when the reference carries no transform) so a
         // previous material's transform cannot leak into this draw.
         {
-            const AssetImport::MaterialTextureRef* refs[5] = {
-                &slot0.material.baseColor, &slot0.material.normal,
-                &slot0.material.occlusion, &slot0.material.emissive,
-                &slot0.material.metallicRoughness};
-            const AssetImport::MaterialTextureRef* chosen = nullptr;
-            for (const auto* ref : refs) {
-                if (ref->present && ref->hasUvTransform) {
-                    chosen = ref;
-                    break;
-                }
-            }
+            static const float kZero[2] = {0.0f, 0.0f};
+            static const float kOne[2] = {1.0f, 1.0f};
+            const auto writeUvTransform =
+                [&shader](const char* prefix,
+                          const AssetImport::MaterialTextureRef& ref) {
+                    const bool active = ref.present && ref.hasUvTransform;
+                    shader.SetVec2((std::string(prefix) + "Offset").c_str(),
+                                   active ? ref.uvOffset : kZero);
+                    shader.SetVec2((std::string(prefix) + "Scale").c_str(),
+                                   active ? ref.uvScale : kOne);
+                    shader.SetFloat(
+                        (std::string(prefix) + "Rotation").c_str(),
+                        active ? ref.uvRotation : 0.0f);
+                    shader.SetVec2((std::string(prefix) + "Center").c_str(),
+                                   active ? ref.uvCenter : kZero);
+                };
             shader.SetInt("u_BaseUvSet",
                           slot0.material.baseColor.present
                               ? static_cast<int>(
@@ -385,19 +391,8 @@ namespace Engine {
                               ? static_cast<int>(
                                     slot0.material.normal.texCoord)
                               : 0);
-            if (chosen) {
-                shader.SetVec2("u_UvOffset", chosen->uvOffset);
-                shader.SetVec2("u_UvScale", chosen->uvScale);
-                shader.SetFloat("u_UvRotation", chosen->uvRotation);
-                shader.SetVec2("u_UvCenter", chosen->uvCenter);
-            } else {
-                static const float kZero[2] = {0.0f, 0.0f};
-                static const float kOne[2] = {1.0f, 1.0f};
-                shader.SetVec2("u_UvOffset", kZero);
-                shader.SetVec2("u_UvScale", kOne);
-                shader.SetFloat("u_UvRotation", 0.0f);
-                shader.SetVec2("u_UvCenter", kZero);
-            }
+            writeUvTransform("u_Uv", slot0.material.baseColor);
+            writeUvTransform("u_NormalUv", slot0.material.normal);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -941,6 +936,10 @@ namespace Engine {
                 m_Shader->SetVec2("u_UvScale", kUvOne);
                 m_Shader->SetFloat("u_UvRotation", 0.0f);
                 m_Shader->SetVec2("u_UvCenter", kUvZero);
+                m_Shader->SetVec2("u_NormalUvOffset", kUvZero);
+                m_Shader->SetVec2("u_NormalUvScale", kUvOne);
+                m_Shader->SetFloat("u_NormalUvRotation", 0.0f);
+                m_Shader->SetVec2("u_NormalUvCenter", kUvZero);
                 m_Shader->SetInt("u_BaseUvSet", 0);
                 m_Shader->SetInt("u_NormalUvSet", 0);
             }
@@ -1260,6 +1259,10 @@ namespace Engine {
                 m_Shader->SetVec2("u_UvScale", kUvOne);
                 m_Shader->SetFloat("u_UvRotation", 0.0f);
                 m_Shader->SetVec2("u_UvCenter", kUvZero);
+                m_Shader->SetVec2("u_NormalUvOffset", kUvZero);
+                m_Shader->SetVec2("u_NormalUvScale", kUvOne);
+                m_Shader->SetFloat("u_NormalUvRotation", 0.0f);
+                m_Shader->SetVec2("u_NormalUvCenter", kUvZero);
                 m_Shader->SetInt("u_BaseUvSet", 0);
                 m_Shader->SetInt("u_NormalUvSet", 0);
             }
