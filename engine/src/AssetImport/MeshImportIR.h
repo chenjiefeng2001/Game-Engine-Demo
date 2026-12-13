@@ -97,6 +97,13 @@ struct MaterialIR
     float anisotropyStrength = 0.0f;
     float anisotropyRotation = 0.0f;
     TextureReferenceIR anisotropyTexture;
+    // KHR_materials_iridescence (thin-film Fresnel).
+    float iridescenceFactor = 0.0f;
+    float iridescenceIor = 1.3f;
+    float iridescenceThicknessMinimum = 100.0f;
+    float iridescenceThicknessMaximum = 400.0f;
+    TextureReferenceIR iridescenceTexture;
+    TextureReferenceIR iridescenceThicknessTexture;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;

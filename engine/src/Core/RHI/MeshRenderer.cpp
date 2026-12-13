@@ -503,6 +503,27 @@ namespace Engine {
             const float rotVec[2] = {cosRot, sinRot};
             shader.SetVec2("u_AnisotropyRotation", rotVec);
         }
+        writeUvTransform("u_IridescenceUv", slot0.material.iridescenceTexture);
+        writeUvTransform("u_IridescenceThickUv",
+                         slot0.material.iridescenceThicknessTexture);
+        shader.SetInt("u_IridescenceUvSet",
+                      slot0.material.iridescenceTexture.present
+                          ? static_cast<int>(
+                                slot0.material.iridescenceTexture.texCoord)
+                          : 0);
+        shader.SetInt("u_IridescenceThickUvSet",
+                      slot0.material.iridescenceThicknessTexture.present
+                          ? static_cast<int>(slot0.material
+                                                 .iridescenceThicknessTexture
+                                                 .texCoord)
+                          : 0);
+        shader.SetFloat("u_IridescenceFactor",
+                        slot0.material.iridescenceFactor);
+        shader.SetFloat("u_IridescenceIor", slot0.material.iridescenceIor);
+        shader.SetFloat("u_IridescenceThicknessMin",
+                        slot0.material.iridescenceThicknessMinimum);
+        shader.SetFloat("u_IridescenceThicknessMax",
+                        slot0.material.iridescenceThicknessMaximum);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -607,6 +628,21 @@ namespace Engine {
             shader.SetInt("u_HasAnisotropyMap", 1);
         } else {
             shader.SetInt("u_HasAnisotropyMap", 0);
+        }
+        if (slot0.iridescence.gpu && slot0.iridescence.gpu->IsValid()) {
+            slot0.iridescence.gpu->GetTexture()->Bind(21);
+            shader.SetInt("u_IridescenceMap", 21);
+            shader.SetInt("u_HasIridescenceMap", 1);
+        } else {
+            shader.SetInt("u_HasIridescenceMap", 0);
+        }
+        if (slot0.iridescenceThickness.gpu &&
+            slot0.iridescenceThickness.gpu->IsValid()) {
+            slot0.iridescenceThickness.gpu->GetTexture()->Bind(22);
+            shader.SetInt("u_IridescenceThicknessMap", 22);
+            shader.SetInt("u_HasIridescenceThicknessMap", 1);
+        } else {
+            shader.SetInt("u_HasIridescenceThicknessMap", 0);
         }
     }
 
@@ -1150,6 +1186,22 @@ namespace Engine {
                     m_Shader->SetVec2("u_AnisoUvScale", kOne2);
                     m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
                     m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
+                    m_Shader->SetFloat("u_IridescenceFactor", 0.0f);
+                    m_Shader->SetFloat("u_IridescenceIor", 1.3f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMin", 100.0f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMax", 400.0f);
+                    m_Shader->SetInt("u_HasIridescenceMap", 0);
+                    m_Shader->SetInt("u_HasIridescenceThicknessMap", 0);
+                    m_Shader->SetInt("u_IridescenceUvSet", 0);
+                    m_Shader->SetInt("u_IridescenceThickUvSet", 0);
+                    m_Shader->SetVec2("u_IridescenceUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceUvCenter", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceThickUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceThickUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -1261,6 +1313,22 @@ namespace Engine {
                     m_Shader->SetVec2("u_AnisoUvScale", kOne2);
                     m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
                     m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
+                    m_Shader->SetFloat("u_IridescenceFactor", 0.0f);
+                    m_Shader->SetFloat("u_IridescenceIor", 1.3f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMin", 100.0f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMax", 400.0f);
+                    m_Shader->SetInt("u_HasIridescenceMap", 0);
+                    m_Shader->SetInt("u_HasIridescenceThicknessMap", 0);
+                    m_Shader->SetInt("u_IridescenceUvSet", 0);
+                    m_Shader->SetInt("u_IridescenceThickUvSet", 0);
+                    m_Shader->SetVec2("u_IridescenceUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceUvCenter", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceThickUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceThickUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -1606,6 +1674,22 @@ namespace Engine {
                     m_Shader->SetVec2("u_AnisoUvScale", kOne2);
                     m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
                     m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
+                    m_Shader->SetFloat("u_IridescenceFactor", 0.0f);
+                    m_Shader->SetFloat("u_IridescenceIor", 1.3f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMin", 100.0f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMax", 400.0f);
+                    m_Shader->SetInt("u_HasIridescenceMap", 0);
+                    m_Shader->SetInt("u_HasIridescenceThicknessMap", 0);
+                    m_Shader->SetInt("u_IridescenceUvSet", 0);
+                    m_Shader->SetInt("u_IridescenceThickUvSet", 0);
+                    m_Shader->SetVec2("u_IridescenceUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceUvCenter", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceThickUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceThickUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -1751,6 +1835,22 @@ namespace Engine {
                     m_Shader->SetVec2("u_AnisoUvScale", kOne2);
                     m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
                     m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
+                    m_Shader->SetFloat("u_IridescenceFactor", 0.0f);
+                    m_Shader->SetFloat("u_IridescenceIor", 1.3f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMin", 100.0f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMax", 400.0f);
+                    m_Shader->SetInt("u_HasIridescenceMap", 0);
+                    m_Shader->SetInt("u_HasIridescenceThicknessMap", 0);
+                    m_Shader->SetInt("u_IridescenceUvSet", 0);
+                    m_Shader->SetInt("u_IridescenceThickUvSet", 0);
+                    m_Shader->SetVec2("u_IridescenceUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceUvCenter", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceThickUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceThickUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -2095,6 +2195,22 @@ namespace Engine {
                     m_Shader->SetVec2("u_AnisoUvScale", kOne2);
                     m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
                     m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
+                    m_Shader->SetFloat("u_IridescenceFactor", 0.0f);
+                    m_Shader->SetFloat("u_IridescenceIor", 1.3f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMin", 100.0f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMax", 400.0f);
+                    m_Shader->SetInt("u_HasIridescenceMap", 0);
+                    m_Shader->SetInt("u_HasIridescenceThicknessMap", 0);
+                    m_Shader->SetInt("u_IridescenceUvSet", 0);
+                    m_Shader->SetInt("u_IridescenceThickUvSet", 0);
+                    m_Shader->SetVec2("u_IridescenceUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceUvCenter", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceThickUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceThickUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);
@@ -2431,6 +2547,22 @@ namespace Engine {
                     m_Shader->SetVec2("u_AnisoUvScale", kOne2);
                     m_Shader->SetFloat("u_AnisoUvRotation", 0.0f);
                     m_Shader->SetVec2("u_AnisoUvCenter", kZero2);
+                    m_Shader->SetFloat("u_IridescenceFactor", 0.0f);
+                    m_Shader->SetFloat("u_IridescenceIor", 1.3f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMin", 100.0f);
+                    m_Shader->SetFloat("u_IridescenceThicknessMax", 400.0f);
+                    m_Shader->SetInt("u_HasIridescenceMap", 0);
+                    m_Shader->SetInt("u_HasIridescenceThicknessMap", 0);
+                    m_Shader->SetInt("u_IridescenceUvSet", 0);
+                    m_Shader->SetInt("u_IridescenceThickUvSet", 0);
+                    m_Shader->SetVec2("u_IridescenceUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceUvCenter", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvOffset", kZero2);
+                    m_Shader->SetVec2("u_IridescenceThickUvScale", kOne2);
+                    m_Shader->SetFloat("u_IridescenceThickUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_IridescenceThickUvCenter", kZero2);
                     m_Shader->SetInt("u_HasSheenColorMap", 0);
                     m_Shader->SetInt("u_HasSheenRoughnessMap", 0);
                     m_Shader->SetInt("u_SheenColorUvSet", 0);

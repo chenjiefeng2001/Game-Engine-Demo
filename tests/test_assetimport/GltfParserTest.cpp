@@ -612,6 +612,53 @@ TEST(GltfParserTest, KhrMaterialsAnisotropyParses) {
     EXPECT_EQ(mat.anisotropyTexture.texCoord, 1u);
 }
 
+TEST(GltfParserTest, KhrMaterialsIridescenceParses) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
+    built.doc["images"] = Json::array({Json::object(
+        {{"bufferView", built.doc["bufferViews"].size()},
+         {"mimeType", "image/png"}})});
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0},
+         {"byteOffset", static_cast<uint32_t>(built.bin.size())},
+         {"byteLength", 16}}));
+    built.doc["textures"] =
+        Json::array({Json::object({{"source", 0}})});
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_iridescence"});
+    built.doc["materials"][0]["extensions"] = Json::object(
+        {{"KHR_materials_iridescence",
+          Json::object({
+              {"iridescenceFactor", 0.8},
+              {"iridescenceIor", 1.6},
+              {"iridescenceThicknessMinimum", 200.0},
+              {"iridescenceThicknessMaximum", 800.0},
+              {"iridescenceTexture", Json::object({{"index", 0}})},
+              {"iridescenceThicknessTexture",
+               Json::object({{"index", 0}, {"texCoord", 1}})}})}});
+    built.json = built.doc.dump();
+    std::vector<uint8_t> binAndImage = built.bin;
+    for (int i = 0; i < 16; ++i) binAndImage.push_back(0xFF);
+    const std::vector<uint8_t> glb = MakeGlb(built.json, binAndImage);
+    const ImportResult result = GltfParser::ParseGlb(glb, "");
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& mat = result.mesh.materials[0];
+    EXPECT_FLOAT_EQ(mat.iridescenceFactor, 0.8f);
+    EXPECT_FLOAT_EQ(mat.iridescenceIor, 1.6f);
+    EXPECT_FLOAT_EQ(mat.iridescenceThicknessMinimum, 200.0f);
+    EXPECT_FLOAT_EQ(mat.iridescenceThicknessMaximum, 800.0f);
+    EXPECT_TRUE(mat.iridescenceTexture.present);
+    EXPECT_TRUE(mat.iridescenceThicknessTexture.present);
+    EXPECT_EQ(mat.iridescenceThicknessTexture.texCoord, 1u);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
@@ -1391,7 +1438,7 @@ TEST(GltfParserTest, UnusedExtensionsUsedProducesWarningOnly) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["extensionsUsed"] =
-        Json::array({"KHR_materials_iridescence"});
+        Json::array({"KHR_materials_transmission"});
     built.json = built.doc.dump();
     ScopedTempDir dir;
     dir.Write("tri.bin", built.bin.data(), built.bin.size());

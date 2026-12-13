@@ -137,7 +137,10 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "clearcoatRoughnessTexture", "clearcoatNormalTexture",
         "doubleSided", "sheenColorFactor", "sheenRoughnessFactor",
         "sheenColorTexture", "sheenRoughnessTexture",
-        "anisotropyStrength", "anisotropyRotation", "anisotropyTexture"};
+        "anisotropyStrength", "anisotropyRotation", "anisotropyTexture",
+        "iridescenceFactor", "iridescenceIor",
+        "iridescenceThicknessMinimum", "iridescenceThicknessMaximum",
+        "iridescenceTexture", "iridescenceThicknessTexture"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -292,6 +295,32 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         !ReadTextureRef(doc["anisotropyTexture"], &out.anisotropyTexture,
                         "anisotropyTexture"))
         return Fail(kCodeMaterialAssetInvalid, "anisotropyTexture invalid");
+    if (doc.contains("iridescenceTexture") &&
+        !ReadTextureRef(doc["iridescenceTexture"], &out.iridescenceTexture,
+                        "iridescenceTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "iridescenceTexture invalid");
+    if (doc.contains("iridescenceThicknessTexture") &&
+        !ReadTextureRef(doc["iridescenceThicknessTexture"],
+                        &out.iridescenceThicknessTexture,
+                        "iridescenceThicknessTexture"))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "iridescenceThicknessTexture invalid");
+    if (doc.contains("iridescenceFactor") &&
+        !ReadFloat(doc["iridescenceFactor"], &out.iridescenceFactor))
+        return Fail(kCodeMaterialAssetInvalid, "iridescenceFactor invalid");
+    if (doc.contains("iridescenceIor") &&
+        !ReadFloat(doc["iridescenceIor"], &out.iridescenceIor))
+        return Fail(kCodeMaterialAssetInvalid, "iridescenceIor invalid");
+    if (doc.contains("iridescenceThicknessMinimum") &&
+        !ReadFloat(doc["iridescenceThicknessMinimum"],
+                   &out.iridescenceThicknessMinimum))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "iridescenceThicknessMinimum invalid");
+    if (doc.contains("iridescenceThicknessMaximum") &&
+        !ReadFloat(doc["iridescenceThicknessMaximum"],
+                   &out.iridescenceThicknessMaximum))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "iridescenceThicknessMaximum invalid");
     if (doc.contains("anisotropyStrength") &&
         !ReadFloat(doc["anisotropyStrength"], &out.anisotropyStrength))
         return Fail(kCodeMaterialAssetInvalid, "anisotropyStrength invalid");
