@@ -3385,6 +3385,37 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                     "viewport.meshedit.split-edge-only"));
             return false;
         }
+        return TrySplitMeshEdges(_meshEditEdges);
+    }
+
+    /// <summary>
+    /// Loop cut: splits the whole edge loop through the smallest
+    /// selected edge in one step (one undo snapshot).
+    /// </summary>
+    public bool LoopCutMeshEdges()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            _meshEditMode != MeshElementMode.Edge ||
+            _meshEditEdges.Count == 0)
+        {
+            if (_meshEditEnabled && _meshEditMode != MeshElementMode.Edge)
+                SetMeshEditStatus(NovaStrings.Get(
+                    "viewport.meshedit.split-edge-only"));
+            return false;
+        }
+        if (!TryLoadMeshEditGeometry(out _, out var indices))
+        {
+            SetMeshEditStatus(
+                NovaStrings.Get("viewport.meshedit.unavailable"));
+            return false;
+        }
+        var loop = MeshTopology.FindEdgeLoop(indices, _meshEditEdges.Min());
+        return TrySplitMeshEdges(loop);
+    }
+
+    private bool TrySplitMeshEdges(
+        IEnumerable<(int A, int B)> selectedEdges)
+    {
         var source = _workspace.ViewportFrameSource;
         if (source is null || !source.Capabilities.SupportsMeshEdit)
             return false;
@@ -3395,10 +3426,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
                 NovaStrings.Get("viewport.meshedit.unavailable"));
             return false;
         }
-        var edges = _meshEditEdges
-            .Where(e => e.Item1 >= 0 && e.Item2 >= 0 &&
-                        e.Item1 < vertices.Count && e.Item2 < vertices.Count)
-            .OrderBy(e => e.Item1).ThenBy(e => e.Item2).ToList();
+        var edges = selectedEdges
+            .Where(e => e.A >= 0 && e.B >= 0 &&
+                        e.A < vertices.Count && e.B < vertices.Count)
+            .OrderBy(e => e.A).ThenBy(e => e.B).ToList();
         if (edges.Count == 0)
             return false;
         var before = CaptureMeshEditSnapshot();
