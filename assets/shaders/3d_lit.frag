@@ -7,6 +7,8 @@ out vec4 FragColor;
 uniform sampler2D u_Texture;uniform bool u_HasTexture;uniform vec4 u_ObjectColor;
 uniform vec2 u_UvOffset=vec2(0.0);uniform vec2 u_UvScale=vec2(1.0);
 uniform float u_UvRotation=0.0;uniform vec2 u_UvCenter=vec2(0.0);
+uniform vec2 u_NormalUvOffset=vec2(0.0);uniform vec2 u_NormalUvScale=vec2(1.0);
+uniform float u_NormalUvRotation=0.0;uniform vec2 u_NormalUvCenter=vec2(0.0);
 uniform int u_BaseUvSet=0;uniform int u_NormalUvSet=0;
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -74,10 +76,10 @@ vec3 SampleProbeAtlas(sampler2D probeMap, vec3 dir){
 
 const float PI=3.14159265358979323846;
 
-vec2 ApplyUvTransform(vec2 uvIn){
-    float cosR=cos(u_UvRotation);float sinR=sin(u_UvRotation);
-    vec2 centered=uvIn*u_UvScale-u_UvCenter;
-    return vec2(centered.x*cosR-centered.y*sinR,centered.x*sinR+centered.y*cosR)+u_UvCenter+u_UvOffset;
+vec2 ApplyUvTransform(vec2 uvIn,vec2 off,vec2 scale,float rot,vec2 center){
+    float cosR=cos(rot);float sinR=sin(rot);
+    vec2 centered=uvIn*scale-center;
+    return vec2(centered.x*cosR-centered.y*sinR,centered.x*sinR+centered.y*cosR)+center+off;
 }
 vec2 ParallaxOffset(sampler2D hm,vec2 uv,vec3 vTS){
     if(!u_HasHeightMap||u_ParallaxScale<=0)return uv;
@@ -147,10 +149,13 @@ void main(){
     vec3 vTS=normalize(vec3(dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Tangent)),
         dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Bitangent)),
         dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Normal))));
-    vec2 texUv=ApplyUvTransform(v_TexCoord);
-    vec2 texUv2=ApplyUvTransform(v_TexCoord2);
+    vec2 texUv=ApplyUvTransform(v_TexCoord,u_UvOffset,u_UvScale,u_UvRotation,u_UvCenter);
+    vec2 texUv2=ApplyUvTransform(v_TexCoord2,u_UvOffset,u_UvScale,u_UvRotation,u_UvCenter);
+    vec2 nrmUv=ApplyUvTransform(v_TexCoord,u_NormalUvOffset,u_NormalUvScale,u_NormalUvRotation,u_NormalUvCenter);
+    vec2 nrmUv2=ApplyUvTransform(v_TexCoord2,u_NormalUvOffset,u_NormalUvScale,u_NormalUvRotation,u_NormalUvCenter);
     vec2 uv=ParallaxOffset(u_HeightMap,texUv,vTS);
-    vec3 N=GetNormal(u_NormalUvSet==1?texUv2:uv);vec3 V=normalize(u_ViewPos-v_WorldPos);
+    vec2 nrmUvP=ParallaxOffset(u_HeightMap,nrmUv,vTS);
+    vec3 N=GetNormal(u_NormalUvSet==1?nrmUv2:nrmUvP);vec3 V=normalize(u_ViewPos-v_WorldPos);
     vec4 base=u_HasTexture?texture(u_Texture,u_BaseUvSet==1?texUv2:uv):u_ObjectColor;
     base*=v_VertexColor;
     float ao=1.0;if(u_SSAOEnabled)ao=mix(1.0,texture(u_SSAOMap,gl_FragCoord.xy/textureSize(u_SSAOMap,0)).r,u_SSAOStrength);

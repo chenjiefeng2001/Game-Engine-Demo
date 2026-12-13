@@ -75,6 +75,7 @@ add_executable(test_renderer
     test_renderer/RenderedModePixelTest.cpp
     test_renderer/FxaaPixelTest.cpp
     test_renderer/SkinnedDrawPixelTest.cpp
+    test_renderer/UvTransformBindingTest.cpp
     test_renderer/SkinnedShadowPixelTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
@@ -86,7 +87,7 @@ add_executable(test_renderer
     main.cpp
 )
 target_link_libraries(test_renderer PRIVATE ${COMMON_LIBS} glfw)
-target_include_directories(test_renderer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test_renderer)
+target_include_directories(test_renderer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test_renderer ${CMAKE_CURRENT_SOURCE_DIR}/../engine/src)
 add_test(NAME test_renderer COMMAND test_renderer)
 # GL 4.6 core context 创建 + compute dispatch + 两次 gl.Finish() 同步，
 # 属真实 GPU 工作量（与 test_pick 同档）。此前本 target 是唯一没有
