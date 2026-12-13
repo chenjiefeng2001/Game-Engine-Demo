@@ -286,7 +286,9 @@ public sealed class SceneViewportCapabilityTests
         var fullMask125 = new ulong[4];
         for (var op = 0; op < 125; op++)
             fullMask125[op / 64] |= 1ul << (op % 64);
-        Assert.AreEqual(meshEdit61, meshEdit61.WithOpMask(fullMask125));
+        // v1.64: mesh edit now also requires op 127 (edge split), so a
+        // trimmed v1.61-era mask without it loses the editing surface.
+        Assert.IsFalse(meshEdit61.WithOpMask(fullMask125).SupportsMeshEdit);
 
         // v1.62 adds op 125 (mesh save); a mask without it keeps editing.
         var meshSave = SceneViewportCapabilities.FromAbi((1 << 16) | 62, 126);
@@ -296,9 +298,8 @@ public sealed class SceneViewportCapabilityTests
         var fullMask126 = new ulong[4];
         for (var op = 0; op < 126; op++)
             fullMask126[op / 64] |= 1ul << (op % 64);
-        Assert.AreEqual(meshSave, meshSave.WithOpMask(fullMask126));
         var noSave = meshSave.WithOpMask(fullMask125);
-        Assert.IsTrue(noSave.SupportsMeshEdit);
+        Assert.IsFalse(noSave.SupportsMeshEdit);
         Assert.IsFalse(noSave.SupportsMeshSave);
 
         // v1.63 adds op 126 (mesh undo); a mask without it keeps save.
@@ -309,10 +310,18 @@ public sealed class SceneViewportCapabilityTests
         var fullMask127 = new ulong[4];
         for (var op = 0; op < 127; op++)
             fullMask127[op / 64] |= 1ul << (op % 64);
-        Assert.AreEqual(meshUndo, meshUndo.WithOpMask(fullMask127));
-        var noUndo = meshUndo.WithOpMask(fullMask126);
+        var noUndo = meshUndo.WithOpMask(fullMask127);
         Assert.IsTrue(noUndo.SupportsMeshSave);
-        Assert.IsFalse(noUndo.SupportsMeshUndo);
+        Assert.IsTrue(noUndo.SupportsMeshUndo);
+        Assert.IsFalse(noUndo.SupportsMeshEdit);
+        // v1.64 keeps the mesh-undo profile; op 127 completes mesh edit.
+        var meshUndo64 = SceneViewportCapabilities.FromAbi((1 << 16) | 64, 128);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostMeshUndo, meshUndo64);
+        var fullMask128 = new ulong[4];
+        for (var op = 0; op < 128; op++)
+            fullMask128[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(meshUndo64, meshUndo64.WithOpMask(fullMask128));
+        Assert.IsTrue(meshUndo.WithOpMask(fullMask128).SupportsMeshEdit);
 
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,

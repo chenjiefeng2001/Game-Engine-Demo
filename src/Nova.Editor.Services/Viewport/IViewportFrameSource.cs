@@ -435,6 +435,10 @@ public interface IViewportFrameSource
         IReadOnlyList<System.Numerics.Vector2> uvs,
         IReadOnlyList<int> indices) => false;
 
+    /// <summary>v1.64 (op 127): split mesh edges at midpoints.</summary>
+    bool SplitMeshEdges(ulong entityId,
+        IReadOnlyList<(int A, int B)> edges) => false;
+
     bool TryGetEnvironmentState(out ViewportEnvironmentState state)
     {
         state = default;

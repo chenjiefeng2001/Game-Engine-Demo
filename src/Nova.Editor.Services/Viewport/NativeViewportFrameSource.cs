@@ -414,6 +414,10 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
         => !_disposed && _session.ReplaceMeshGeometry(entityId, positions,
             normals, uvs, indices);
 
+    public bool SplitMeshEdges(ulong entityId,
+        IReadOnlyList<(int A, int B)> edges)
+        => !_disposed && _session.SplitMeshEdges(entityId, edges);
+
     public bool TryGetShadowState(out bool enabled, out bool valid,
         out uint mapSize)
     {

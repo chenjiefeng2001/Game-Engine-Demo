@@ -1581,6 +1581,23 @@ TEST(EngineHostMeshRuntimeTest, HostPumpsCommittedMeshThroughSharedRenderer) {
                                       .c_str(),
                                   nullptr, nullptr, nullptr, &result),
                               0);
+                    // v1.64 op 127: split edge (0,1) at its midpoint.
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SPLIT_MESH_EDGES, 0, 0,
+                                  (entityOnly + ",\"edges\":[[0,99]]}").c_str(),
+                                  nullptr, nullptr, nullptr, &result),
+                              -1);
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SPLIT_MESH_EDGES, 0, 0,
+                                  (entityOnly + ",\"edges\":[[0,1]]}").c_str(),
+                                  nullptr, nullptr, nullptr, &result),
+                              0);
+                    EXPECT_EQ(EngineHost_Dispatch(
+                                  host, ENGINE_HOST_OP_SAVE_MESH_ASSET, 0, 0,
+                                  std::to_string(object->GetSceneEntityId())
+                                      .c_str(),
+                                  nullptr, nullptr, nullptr, &result),
+                              0);
                     break;
                 }
             }

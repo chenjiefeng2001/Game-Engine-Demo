@@ -176,7 +176,7 @@ public sealed class NativeViewportSession : IDisposable
                                                   HasOp(119) && HasOp(120);
     public bool SupportsMeshEdit => AbiVersion >= ((1 << 16) | 60) &&
                                     HasOp(121) && HasOp(122) && HasOp(123) &&
-                                    HasOp(124);
+                                    HasOp(124) && HasOp(127);
     public bool SupportsMeshSave => SupportsMeshEdit && HasOp(125);
     public bool SupportsMeshUndo => SupportsMeshEdit && HasOp(126);
 
@@ -2199,6 +2199,36 @@ public sealed class NativeViewportSession : IDisposable
             payload.Append(']');
         }
         payload.Append(']');
+    }
+
+    /// <summary>v1.64 op-127: split edges at midpoints.</summary>
+    public bool SplitMeshEdges(ulong entityId,
+        IReadOnlyList<(int A, int B)> edges)
+    {
+        if (!IsOpen || _disposed || !SupportsMeshEdit || entityId == 0 ||
+            edges.Count == 0 || edges.Count > 65536)
+            return false;
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"entity\":");
+        payload.Append(entityId.ToString(invariant));
+        payload.Append(",\"edges\":[");
+        for (var i = 0; i < edges.Count; i++)
+        {
+            if (i > 0)
+                payload.Append(',');
+            payload.Append('[');
+            payload.Append(edges[i].A.ToString(invariant));
+            payload.Append(',');
+            payload.Append(edges[i].B.ToString(invariant));
+            payload.Append(']');
+        }
+        payload.Append("]}");
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSplitMeshEdges, 0, 0,
+            payload.ToString(), null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
     /// <summary>v1.59 op-120: activate one clip on an entity's skinning mesh.</summary>

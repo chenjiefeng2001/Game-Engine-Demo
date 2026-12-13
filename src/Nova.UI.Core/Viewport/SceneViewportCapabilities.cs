@@ -561,7 +561,7 @@ public sealed record SceneViewportCapabilities(
             SupportsAnimationClipSelection = SupportsAnimationClipSelection &&
                                              Has(119) && Has(120),
             SupportsMeshEdit = SupportsMeshEdit && Has(121) && Has(122) &&
-                               Has(123) && Has(124),
+                               Has(123) && Has(124) && Has(127),
             SupportsMeshSave = SupportsMeshSave && Has(125),
             SupportsMeshUndo = SupportsMeshUndo && Has(126),
         };
