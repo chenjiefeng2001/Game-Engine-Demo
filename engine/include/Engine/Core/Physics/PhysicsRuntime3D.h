@@ -41,6 +41,17 @@ namespace Engine {
         void Stop();
         bool Step(float32 realDt, std::string* error = nullptr);
 
+        // Category-filtered queries delegate to the world (empty when
+        // not running). categoryMask 0xFFFF disables filtering.
+        std::vector<RayCastResult3D> RayCast(const Vec3& from, const Vec3& to,
+                                             uint16 categoryMask = 0xFFFF);
+        std::vector<IPhysicsBody3D*> QueryAABB(
+            const Vec3& center, const Vec3& halfSize,
+            uint16 categoryMask = 0xFFFF);
+        std::vector<IPhysicsBody3D*> QuerySphere(
+            const Vec3& center, float32 radius,
+            uint16 categoryMask = 0xFFFF);
+
         bool IsRunning() const noexcept { return m_Running; }
         size_t GetBodyCount() const;
         size_t GetObservedObjectCount() const { return m_Observed.size(); }

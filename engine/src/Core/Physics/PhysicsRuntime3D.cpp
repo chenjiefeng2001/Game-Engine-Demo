@@ -122,6 +122,28 @@ size_t PhysicsRuntime3D::GetBodyCount() const {
     return m_Adapter ? m_Adapter->GetBodyCount() : 0u;
 }
 
+std::vector<RayCastResult3D> PhysicsRuntime3D::RayCast(const Vec3& from,
+                                                       const Vec3& to,
+                                                       uint16 categoryMask) {
+    if (!m_Running || !m_World)
+        return {};
+    return m_World->RayCast(from, to, categoryMask);
+}
+
+std::vector<IPhysicsBody3D*> PhysicsRuntime3D::QueryAABB(
+    const Vec3& center, const Vec3& halfSize, uint16 categoryMask) {
+    if (!m_Running || !m_World)
+        return {};
+    return m_World->QueryAABB(center, halfSize, categoryMask);
+}
+
+std::vector<IPhysicsBody3D*> PhysicsRuntime3D::QuerySphere(
+    const Vec3& center, float32 radius, uint16 categoryMask) {
+    if (!m_Running || !m_World)
+        return {};
+    return m_World->QuerySphere(center, radius, categoryMask);
+}
+
 void PhysicsRuntime3D::RefreshObservations() {
     if (!m_Scene || !m_Adapter) return;
 

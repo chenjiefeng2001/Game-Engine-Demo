@@ -260,6 +260,43 @@ TEST(PhysicsRuntime3DGate, QueriesRespectCategoryMask) {
     world.Shutdown();
 }
 
+TEST(PhysicsRuntime3DGate, RuntimeQueryFacadeRespectsCategoryMask) {
+    Scene scene;
+    auto ground = AddObject(scene, "Ground", 0.0f, 0.0f, 0.0f);
+    auto* groundCollider = AddBox3D(*ground, 5.0f, 0.5f, 5.0f);
+    groundCollider->SetCategory(0x0002);
+    groundCollider->SetMask(0x0002);
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    auto* ballCollider = AddSphere3D(*body, 0.5f);
+    ballCollider->SetCategory(0x0001);
+    ballCollider->SetMask(0x0001);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    // Not running: queries are empty, not crashes.
+    EXPECT_TRUE(runtime.RayCast({0, 5, 0}, {0, -5, 0}).empty());
+    EXPECT_TRUE(runtime.QueryAABB({0, 0, 0}, {1, 1, 1}).empty());
+
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error)) << error;
+    const auto hits = runtime.RayCast({0, 5, 0}, {0, -5, 0});
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_NE(hits[0].body, nullptr) << "nearest hit is the ball";
+    const auto groundHits = runtime.RayCast({0, 5, 0}, {0, -5, 0}, 0x0002);
+    ASSERT_EQ(groundHits.size(), 1u);
+    EXPECT_NE(groundHits[0].body, nullptr);
+    EXPECT_TRUE(runtime.RayCast({0, 5, 0}, {0, -5, 0}, 0x0004).empty());
+    const Vec3 origin{0.0f, 0.0f, 0.0f};
+    const Vec3 half{1.0f, 1.0f, 1.0f};
+    EXPECT_EQ(runtime.QueryAABB(origin, half, 0x0002).size(), 1u);
+    EXPECT_TRUE(runtime.QueryAABB(origin, half, 0x0001).empty());
+    EXPECT_EQ(runtime.QuerySphere({0, 3, 0}, 1.0f, 0x0001).size(), 1u);
+    EXPECT_TRUE(runtime.QuerySphere({0, 3, 0}, 1.0f, 0x0002).empty());
+
+    runtime.Stop();
+    EXPECT_TRUE(runtime.QuerySphere({0, 3, 0}, 1.0f).empty());
+}
+
 TEST(PhysicsRuntime3DGate, StopAndRestartAndInvalidDelta) {
     Scene scene;
     auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
