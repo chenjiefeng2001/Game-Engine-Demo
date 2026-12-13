@@ -4251,6 +4251,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnGrowMeshSelectionClick(object? sender, RoutedEventArgs e)
         => _viewModel?.GrowMeshSelection();
 
+    private void OnSelectLinkedMeshClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.SelectLinkedMeshSelection();
+
     private void OnUndoMeshEditClick(object? sender, RoutedEventArgs e)
         => _viewModel?.UndoMeshEdit();
 

@@ -3073,6 +3073,48 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Replaces the selection with the connected component of its
+    /// smallest element (mode-aware), mirroring Blender's Select Linked.
+    /// Pure VM-side selection; no native traffic.
+    /// </summary>
+    public bool SelectLinkedMeshSelection()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            !HasMeshEditSelection)
+            return false;
+        if (!TryLoadMeshEditGeometry(out _, out var indices))
+            return false;
+        switch (_meshEditMode)
+        {
+            case MeshElementMode.Vertex:
+                var vertexSeed = _meshEditVertices.Min();
+                var vertexComponent = MeshTopology.ConnectedVertices(
+                    indices, new HashSet<int> { vertexSeed });
+                _meshEditVertices.Clear();
+                _meshEditVertices.UnionWith(vertexComponent);
+                break;
+            case MeshElementMode.Edge:
+                var edgeSeed = _meshEditEdges.Min();
+                var edgeComponent = MeshTopology.ConnectedEdges(indices,
+                    new HashSet<(int, int)> { edgeSeed });
+                _meshEditEdges.Clear();
+                _meshEditEdges.UnionWith(edgeComponent);
+                break;
+            default:
+                var faceSeed = _meshEditFaces.Min();
+                var faceComponent = MeshTopology.ConnectedFaces(indices,
+                    new HashSet<int> { faceSeed });
+                _meshEditFaces.Clear();
+                _meshEditFaces.UnionWith(faceComponent);
+                break;
+        }
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        UpdateMeshEditStatus();
+        return true;
+    }
+
+    /// <summary>
     /// Splits selected edges at their midpoints through op 127 (Edge
     /// mode only); the geometry cache and offset ledger mirror the
     /// native retriangulation.

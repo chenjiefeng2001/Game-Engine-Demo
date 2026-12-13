@@ -307,6 +307,145 @@ public static class MeshTopology
         return result;
     }
 
+    /// <summary>
+    /// Connected component of <paramref name="seed"/> through faces
+    /// sharing a vertex. The component of the smallest seed is taken
+    /// when several seeds are given.
+    /// </summary>
+    public static HashSet<int> ConnectedVertices(IReadOnlyList<int> indices,
+        IReadOnlySet<int> seed)
+    {
+        var result = new HashSet<int>();
+        if (seed.Count == 0)
+            return result;
+        var start = seed.Min();
+        var faceCount = indices.Count / 3;
+        var facesOf = new Dictionary<int, List<int>>();
+        for (var f = 0; f < faceCount; f++)
+        {
+            for (var e = 0; e < 3; e++)
+            {
+                var v = indices[f * 3 + e];
+                if (!facesOf.TryGetValue(v, out var list))
+                    facesOf[v] = list = [];
+                list.Add(f);
+            }
+        }
+        var seenFaces = new HashSet<int>();
+        var frontier = new Stack<int>();
+        frontier.Push(start);
+        result.Add(start);
+        while (frontier.Count > 0)
+        {
+            var v = frontier.Pop();
+            if (!facesOf.TryGetValue(v, out var faces))
+                continue;
+            foreach (var f in faces)
+            {
+                if (!seenFaces.Add(f))
+                    continue;
+                for (var e = 0; e < 3; e++)
+                {
+                    var next = indices[f * 3 + e];
+                    if (result.Add(next))
+                        frontier.Push(next);
+                }
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Connected component of <paramref name="seed"/> faces through
+    /// shared edges (smallest seed wins when several are given).
+    /// </summary>
+    public static HashSet<int> ConnectedFaces(IReadOnlyList<int> indices,
+        IReadOnlySet<int> seed)
+    {
+        var result = new HashSet<int>();
+        if (seed.Count == 0)
+            return result;
+        var faceCount = indices.Count / 3;
+        var byEdge = EdgeFaceMap(indices, out _);
+        var frontier = new Stack<int>();
+        frontier.Push(seed.Min());
+        while (frontier.Count > 0)
+        {
+            var f = frontier.Pop();
+            if (f < 0 || f >= faceCount || !result.Add(f))
+                continue;
+            for (var e = 0; e < 3; e++)
+            {
+                var a = indices[f * 3 + e];
+                var b = indices[f * 3 + (e + 1) % 3];
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                foreach (var neighbor in byEdge[key])
+                    if (!result.Contains(neighbor))
+                        frontier.Push(neighbor);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Connected component of <paramref name="seed"/> edges: faces flood
+    /// across shared edges from the seed edge's faces, and every edge of
+    /// a reached face joins the component. Smallest seed edge wins.
+    /// </summary>
+    public static HashSet<(int A, int B)> ConnectedEdges(
+        IReadOnlyList<int> indices, IReadOnlySet<(int A, int B)> seed)
+    {
+        var result = new HashSet<(int, int)>();
+        if (seed.Count == 0)
+            return result;
+        var start = seed.Min();
+        var faceCount = indices.Count / 3;
+        var byEdge = EdgeFaceMap(indices, out var edgeOfFace);
+        if (!byEdge.TryGetValue(start, out var startFaces))
+            return result;
+        var seenFaces = new HashSet<int>();
+        var frontier = new Stack<int>(startFaces);
+        while (frontier.Count > 0)
+        {
+            var f = frontier.Pop();
+            if (f < 0 || f >= faceCount || !seenFaces.Add(f))
+                continue;
+            foreach (var edge in edgeOfFace[f])
+            {
+                result.Add(edge);
+                foreach (var neighbor in byEdge[edge])
+                    if (!seenFaces.Contains(neighbor))
+                        frontier.Push(neighbor);
+            }
+        }
+        return result;
+    }
+
+    private static Dictionary<(int, int), List<int>> EdgeFaceMap(
+        IReadOnlyList<int> indices,
+        out List<(int, int)[]> edgeOfFace)
+    {
+        var byEdge = new Dictionary<(int, int), List<int>>();
+        var faceCount = indices.Count / 3;
+        edgeOfFace = [];
+        for (var f = 0; f < faceCount; f++)
+        {
+            var edges = new (int, int)[3];
+            for (var e = 0; e < 3; e++)
+            {
+                var a = indices[f * 3 + e];
+                var b = indices[f * 3 + (e + 1) % 3];
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                edges[e] = key;
+                if (!byEdge.TryGetValue(key, out var list))
+                    byEdge[key] = list = [];
+                list.Add(f);
+            }
+            edgeOfFace.Add(edges);
+        }
+        return byEdge;
+    }
+
     private static void AddSide(List<int> indices, int x, int y, int nx,
         int ny)
     {
