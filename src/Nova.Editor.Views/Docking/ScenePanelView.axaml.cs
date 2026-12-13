@@ -4418,6 +4418,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnSelectLinkedMeshClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SelectLinkedMeshSelection();
 
+    private void OnSelectEdgeLoopClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.SelectEdgeLoop();
+
     private void OnUndoMeshEditClick(object? sender, RoutedEventArgs e)
         => _viewModel?.UndoMeshEdit();
 

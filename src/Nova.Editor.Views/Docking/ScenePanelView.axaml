@@ -993,6 +993,10 @@
                             <Button Content="{loc:Text viewport.meshedit.linked}"
                                     Click="OnSelectLinkedMeshClick"
                                     IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.loop}"
+                                    Click="OnSelectEdgeLoopClick"
+                                    IsEnabled="{Binding MeshEditEdgeMode}"
+                                    IsVisible="{Binding MeshEditEnabled}" />
                             <Button Content="{loc:Text viewport.meshedit.undo}"
                                     Click="OnUndoMeshEditClick"
                                     IsEnabled="{Binding CanUndoMeshEdit}"
