@@ -219,6 +219,94 @@ public static class MeshTopology
         return appended;
     }
 
+    /// <summary>All vertices sharing a face with any selected vertex.</summary>
+    public static HashSet<int> ExpandVertices(IReadOnlyList<int> indices,
+        IReadOnlySet<int> selected)
+    {
+        var result = new HashSet<int>(selected);
+        var faceCount = indices.Count / 3;
+        for (var f = 0; f < faceCount; f++)
+        {
+            var a = indices[f * 3];
+            var b = indices[f * 3 + 1];
+            var c = indices[f * 3 + 2];
+            if (selected.Contains(a) || selected.Contains(b) ||
+                selected.Contains(c))
+            {
+                result.Add(a);
+                result.Add(b);
+                result.Add(c);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Faces sharing an edge with any selected face.</summary>
+    public static HashSet<int> ExpandFaces(IReadOnlyList<int> indices,
+        IReadOnlySet<int> selected)
+    {
+        var result = new HashSet<int>(selected);
+        var faceCount = indices.Count / 3;
+        var byEdge = new Dictionary<(int, int), List<int>>();
+        for (var f = 0; f < faceCount; f++)
+        {
+            for (var e = 0; e < 3; e++)
+            {
+                var a = indices[f * 3 + e];
+                var b = indices[f * 3 + (e + 1) % 3];
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                if (!byEdge.TryGetValue(key, out var list))
+                    byEdge[key] = list = [];
+                list.Add(f);
+            }
+        }
+        foreach (var face in selected)
+        {
+            if (face < 0 || face >= faceCount)
+                continue;
+            for (var e = 0; e < 3; e++)
+            {
+                var a = indices[face * 3 + e];
+                var b = indices[face * 3 + (e + 1) % 3];
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                foreach (var neighbor in byEdge[key])
+                    result.Add(neighbor);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>All edges of faces incident to any selected edge.</summary>
+    public static HashSet<(int A, int B)> ExpandEdges(
+        IReadOnlyList<int> indices, IReadOnlySet<(int A, int B)> selected)
+    {
+        var result = new HashSet<(int, int)>(selected);
+        var faceCount = indices.Count / 3;
+        for (var f = 0; f < faceCount; f++)
+        {
+            var corners = new[]
+            {
+                indices[f * 3], indices[f * 3 + 1], indices[f * 3 + 2],
+            };
+            var hit = false;
+            for (var e = 0; e < 3 && !hit; e++)
+            {
+                var a = Math.Min(corners[e], corners[(e + 1) % 3]);
+                var b = Math.Max(corners[e], corners[(e + 1) % 3]);
+                hit = selected.Contains((a, b));
+            }
+            if (!hit)
+                continue;
+            for (var e = 0; e < 3; e++)
+            {
+                var a = Math.Min(corners[e], corners[(e + 1) % 3]);
+                var b = Math.Max(corners[e], corners[(e + 1) % 3]);
+                result.Add((a, b));
+            }
+        }
+        return result;
+    }
+
     private static void AddSide(List<int> indices, int x, int y, int nx,
         int ny)
     {

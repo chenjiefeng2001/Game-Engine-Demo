@@ -2455,6 +2455,21 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Mesh_topology_expand_selection_rings()
+    {
+        var indices = new List<int> { 0, 1, 2, 0, 2, 3 };
+        Assert.IsTrue(MeshTopology.ExpandVertices(indices,
+            new HashSet<int> { 0 }).SetEquals(new[] { 0, 1, 2, 3 }));
+        Assert.IsTrue(MeshTopology.ExpandFaces(indices,
+            new HashSet<int> { 0 }).SetEquals(new[] { 0, 1 }));
+        Assert.IsTrue(MeshTopology.ExpandEdges(indices,
+            new HashSet<(int, int)> { (0, 1) })
+            .SetEquals(new[] { (0, 1), (1, 2), (0, 2) }));
+        Assert.IsTrue(MeshTopology.ExpandVertices(indices,
+            new HashSet<int> { 1 }).SetEquals(new[] { 0, 1, 2 }));
+    }
+
+    [TestMethod]
     public void Mesh_edit_history_undo_redo_round_trip()
     {
         var history = new MeshEditHistory<string>(capacity: 2);

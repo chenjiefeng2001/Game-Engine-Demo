@@ -4248,6 +4248,9 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void OnSplitMeshEdgesClick(object? sender, RoutedEventArgs e)
         => _viewModel?.SplitMeshEdges();
 
+    private void OnGrowMeshSelectionClick(object? sender, RoutedEventArgs e)
+        => _viewModel?.GrowMeshSelection();
+
     private void OnUndoMeshEditClick(object? sender, RoutedEventArgs e)
         => _viewModel?.UndoMeshEdit();
 

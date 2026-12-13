@@ -3040,6 +3040,39 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Grows the current element selection by one ring (mode-aware):
+    /// vertices/edges/faces adjacent through shared faces or edges.
+    /// Pure VM-side selection; no native traffic.
+    /// </summary>
+    public bool GrowMeshSelection()
+    {
+        if (!_meshEditEnabled || _meshEditNode is null ||
+            !HasMeshEditSelection)
+            return false;
+        if (!TryLoadMeshEditGeometry(out _, out var indices))
+            return false;
+        switch (_meshEditMode)
+        {
+            case MeshElementMode.Vertex:
+                _meshEditVertices.UnionWith(
+                    MeshTopology.ExpandVertices(indices, _meshEditVertices));
+                break;
+            case MeshElementMode.Edge:
+                _meshEditEdges.UnionWith(
+                    MeshTopology.ExpandEdges(indices, _meshEditEdges));
+                break;
+            default:
+                _meshEditFaces.UnionWith(
+                    MeshTopology.ExpandFaces(indices, _meshEditFaces));
+                break;
+        }
+        Raise(nameof(MeshEditSelectedCount));
+        Raise(nameof(HasMeshEditSelection));
+        UpdateMeshEditStatus();
+        return true;
+    }
+
+    /// <summary>
     /// Splits selected edges at their midpoints through op 127 (Edge
     /// mode only); the geometry cache and offset ledger mirror the
     /// native retriangulation.
