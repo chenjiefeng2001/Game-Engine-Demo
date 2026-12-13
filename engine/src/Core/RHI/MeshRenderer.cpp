@@ -360,6 +360,11 @@ namespace Engine {
         // component fields are only the fallback when no material is bound.
         shader.SetFloat("u_Roughness", slot0.material.roughnessFactor);
         shader.SetFloat("u_Metallic", slot0.material.metallicFactor);
+        // KHR_materials_specular scalar: shader F0 = 0.04 *
+        // clamp(u_SpecularStrength * 2), so factor * 0.5 maps the
+        // glTF specularFactor (default 1) onto the legacy uniform.
+        shader.SetFloat("u_SpecularStrength",
+                        slot0.material.specularFactor * 0.5f);
         // Per-texture UV transforms: baseColor drives u_Uv*, the normal
         // reference drives u_NormalUv*. Both groups are always written
         // (identity when the reference carries no transform) so a

@@ -293,6 +293,35 @@ TEST(GltfParserTest, KhrMaterialsUnlitParsesAndIsAcceptedAsRequired) {
     EXPECT_TRUE(result.mesh.materials[0].unlit);
 }
 
+TEST(GltfParserTest, KhrMaterialsSpecularFactorParsesTexturesWarn) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_specular"});
+    built.doc["materials"][0] = Json::object(
+        {{"name", "spec-mat"},
+         {"extensions",
+          Json::object({{"KHR_materials_specular",
+                         Json::object({{"specularFactor", 0.25},
+                                       {"specularColorFactor",
+                                        Json::array({1.0, 0.5, 0.25})}})}})}});
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].specularFactor, 0.25f);
+    EXPECT_TRUE(HasDiag(result, kCodeExtensionIgnored))
+        << "specular color/textures must warn (scalar only)";
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);

@@ -246,6 +246,27 @@ TEST(SkinningS1Test, UnlitFlagRoundTripsThroughMaterialAsset) {
     EXPECT_FALSE(litRead.material.unlit);
 }
 
+TEST(SkinningS1Test, SpecularFactorRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "SpecMat";
+    mat.specularFactor = 0.25f;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"specularFactor\":0.25"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.specularFactor, 0.25f);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("specularFactor"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FLOAT_EQ(plainRead.material.specularFactor, 1.0f);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

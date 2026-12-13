@@ -226,6 +226,8 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     doc["alphaMode"] = am;
     if (material.unlit)
         doc["unlit"] = true;
+    if (material.specularFactor != 1.0f)
+        doc["specularFactor"] = static_cast<double>(material.specularFactor);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);
