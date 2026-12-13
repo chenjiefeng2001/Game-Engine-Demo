@@ -1001,6 +1001,10 @@
                                     Click="OnLoopCutMeshEdgesClick"
                                     IsEnabled="{Binding MeshEditEdgeMode}"
                                     IsVisible="{Binding MeshEditEnabled}" />
+                            <Button Content="{loc:Text viewport.meshedit.loose}"
+                                    Click="OnDeleteLooseVerticesClick"
+                                    IsEnabled="{Binding MeshEditVertexMode}"
+                                    IsVisible="{Binding MeshEditEnabled}" />
                             <Button Content="{loc:Text viewport.meshedit.undo}"
                                     Click="OnUndoMeshEditClick"
                                     IsEnabled="{Binding CanUndoMeshEdit}"
