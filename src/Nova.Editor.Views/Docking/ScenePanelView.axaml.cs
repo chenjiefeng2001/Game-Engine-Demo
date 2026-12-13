@@ -4024,6 +4024,32 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             return;
         }
 
+        // Mesh-edit keyboard ops own these chords while edit mode is on
+        // (and no drag is live); otherwise they fall through to the
+        // shell bindings (document undo, shading cycle, ...).
+        if (_viewModel is { MeshEditEnabled: true } &&
+            !_meshEditDragging && !_gizmoDragging)
+        {
+            var handled = e.Key switch
+            {
+                Key.Delete or Key.Back =>
+                    _viewModel.DeleteMeshSelection(),
+                Key.Z when e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
+                           e.KeyModifiers.HasFlag(KeyModifiers.Shift) =>
+                    _viewModel.RedoMeshEdit(),
+                Key.Z when e.KeyModifiers.HasFlag(KeyModifiers.Control) =>
+                    _viewModel.UndoMeshEdit(),
+                Key.Y when e.KeyModifiers.HasFlag(KeyModifiers.Control) =>
+                    _viewModel.RedoMeshEdit(),
+                _ => false,
+            };
+            if (handled)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (_rightPressed &&
             e.Key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E)
         {
