@@ -246,6 +246,8 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_emissive_strength")
                 continue; // supported (emissive strength scalar)
+            if (e.is_string() && e.get<std::string>() == "KHR_materials_ior")
+                continue; // supported (index of refraction)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -265,6 +267,8 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_emissive_strength")
                 continue; // supported (emissive strength scalar)
+            if (e.is_string() && e.get<std::string>() == "KHR_materials_ior")
+                continue; // supported (index of refraction)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -940,6 +944,20 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
             }
             for (int i = 0; i < 3; ++i)
                 mat.emissiveFactor[i] = static_cast<float>(ef[i].get<double>());
+        }
+        if (jm.contains("ior")) {
+            if (!jm["ior"].is_number()) {
+                Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                     LocJoin(loc, "ior"), "ior must be a number");
+                return false;
+            }
+            const double ior = jm["ior"].get<double>();
+            if (!std::isfinite(ior) || ior <= 1.0) {
+                Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                     LocJoin(loc, "ior"), "ior must be finite and > 1");
+                return false;
+            }
+            mat.ior = static_cast<float>(ior);
         }
         std::string alphaMode;
         if (GetString(jm, "alphaMode", &alphaMode)) {

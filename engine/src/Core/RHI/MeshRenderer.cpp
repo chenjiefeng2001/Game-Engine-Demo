@@ -365,6 +365,15 @@ namespace Engine {
         // glTF specularFactor (default 1) onto the legacy uniform.
         shader.SetFloat("u_SpecularStrength",
                         slot0.material.specularFactor * 0.5f);
+        {
+            // KHR_materials_ior: F0 = ((ior-1)/(ior+1))^2 (default 1.5
+            // gives the legacy 0.04). Invalid ior falls back to 0.04.
+            const float ior = slot0.material.ior;
+            const float f0 = (ior > 1.0f && std::isfinite(ior))
+                                 ? std::pow((ior - 1.0f) / (ior + 1.0f), 2.0f)
+                                 : 0.04f;
+            shader.SetFloat("u_DielectricF0", f0);
+        }
         // Per-texture UV transforms: baseColor drives u_Uv*, the normal
         // reference drives u_NormalUv*. Both groups are always written
         // (identity when the reference carries no transform) so a
@@ -1020,6 +1029,7 @@ namespace Engine {
                     static const float kZero2[2] = {0.0f, 0.0f};
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetFloat("u_DielectricF0", 0.04f);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1080,6 +1090,7 @@ namespace Engine {
                     static const float kZero2[2] = {0.0f, 0.0f};
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetFloat("u_DielectricF0", 0.04f);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1374,6 +1385,7 @@ namespace Engine {
                     static const float kZero2[2] = {0.0f, 0.0f};
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetFloat("u_DielectricF0", 0.04f);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1468,6 +1480,7 @@ namespace Engine {
                     static const float kZero2[2] = {0.0f, 0.0f};
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetFloat("u_DielectricF0", 0.04f);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -1761,6 +1774,7 @@ namespace Engine {
                     static const float kZero2[2] = {0.0f, 0.0f};
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetFloat("u_DielectricF0", 0.04f);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);
@@ -2046,6 +2060,7 @@ namespace Engine {
                     static const float kZero2[2] = {0.0f, 0.0f};
                     static const float kOne2[2] = {1.0f, 1.0f};
                     m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetFloat("u_DielectricF0", 0.04f);
                     m_Shader->SetInt("u_HasSpecularMap", 0);
                     m_Shader->SetInt("u_HasSpecularColorMap", 0);
                     m_Shader->SetInt("u_SpecularUvSet", 0);

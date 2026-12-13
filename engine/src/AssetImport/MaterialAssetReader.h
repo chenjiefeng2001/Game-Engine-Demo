@@ -38,6 +38,7 @@ struct MaterialAsset
     MaterialTextureRef specularTexture;
     MaterialTextureRef specularColorTexture;
     float emissiveStrength = 1.0f;
+    float ior = 1.5f;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND
     MaterialTextureRef baseColor;

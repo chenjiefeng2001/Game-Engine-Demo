@@ -126,6 +126,7 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     entry.material.baseColorFactor[3] = 1.0f;
     entry.material.unlit = unlit;
     entry.material.specularFactor = 0.25f;
+    entry.material.ior = 2.5f;
     entry.material.specularColorFactor[0] = 0.9f;
     entry.material.specularColorFactor[1] = 0.8f;
     entry.material.specularColorFactor[2] = 0.7f;
@@ -218,6 +219,8 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
 
     EXPECT_EQ(fake->ints["u_UnlitMaterial"], 1);
     EXPECT_FLOAT_EQ(fake->floats["u_SpecularStrength"], 0.125f);
+    // ((2.5-1)/(2.5+1))^2 = (1.5/3.5)^2 ~= 0.18367
+    EXPECT_NEAR(fake->floats["u_DielectricF0"], 0.18367347f, 1e-6f);
     ASSERT_EQ(fake->vec3s.count("u_SpecularColor"), 1u);
     EXPECT_FLOAT_EQ(fake->vec3s["u_SpecularColor"][0], 0.9f);
     EXPECT_FLOAT_EQ(fake->vec3s["u_SpecularColor"][1], 0.8f);

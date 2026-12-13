@@ -80,6 +80,7 @@ struct MaterialIR
     TextureReferenceIR specularTexture;
     TextureReferenceIR specularColorTexture;
     float emissiveStrength = 1.0f; // KHR_materials_emissive_strength
+    float ior = 1.5f; // KHR_materials_ior
     float alphaCutoff = 0.5f;
     AlphaModeIR alphaMode = AlphaModeIR::Opaque;
     TextureReferenceIR baseColor;
