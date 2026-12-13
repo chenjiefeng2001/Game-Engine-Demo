@@ -868,6 +868,67 @@ TEST(FbxParserTest, BinaryModernBlendChannelAnimatesWeight) {
     EXPECT_FLOAT_EQ(mtrack.keys[1].value, 1.0f);
 }
 
+TEST(FbxParserTest, BinaryBlendShapeNormalsBecomeNormalDeltas) {
+    NodeSpec shapeGeo{
+        "Geometry",
+        {StringProp(std::string("Smile") + '\0' + '\x01' + "Shape"),
+         Int64Prop(960)},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1, 2})}, {}},
+         NodeSpec{"Vertices",
+                  {DoubleArrayProp({0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                                    2.0})},
+                  {}},
+         NodeSpec{"Normals",
+                  {DoubleArrayProp({1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+                                    1.0})},
+                  {}}}};
+    NodeSpec channel{
+        "Deformer",
+        {Int64Prop(961),
+         StringProp(std::string("Chan") + '\0' + '\x01' +
+                    "BlendShapeChannel")},
+        {NodeSpec{"FullWeights", {DoubleArrayProp({100.0})}, {}}}};
+    NodeSpec blend{
+        "Deformer",
+        {Int64Prop(962),
+         StringProp(std::string("BS") + '\0' + '\x01' + "BlendShape")},
+        {}};
+    NodeSpec connections{
+        "Connections", {},
+        {NodeSpec{"C",
+                  {StringProp("OO"), Int64Prop(960), Int64Prop(961)}, {}},
+         NodeSpec{"C",
+                  {StringProp("OO"), Int64Prop(961), Int64Prop(962)}, {}},
+         NodeSpec{"C",
+                  {StringProp("OO"), Int64Prop(962), Int64Prop(12345)},
+                  {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    shapeGeo, channel, blend}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.morphTargets.size(), 1u);
+    const auto& target = r.mesh.morphTargets[0];
+    ASSERT_EQ(target.positionDeltas.size(), 3u);
+    ASSERT_EQ(target.normalDeltas.size(), 3u);
+    // Base flat normals are (0,0,1); deltas are shape minus base.
+    EXPECT_FLOAT_EQ(target.normalDeltas[0][0], 1.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[0][1], 0.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[0][2], -1.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[1][0], 0.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[1][1], 1.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[1][2], -1.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[2][0], 0.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[2][1], 0.0f);
+    EXPECT_FLOAT_EQ(target.normalDeltas[2][2], 0.0f);
+}
+
 TEST(FbxParserTest, BinaryProgressiveBlendChannelEffectiveWeights) {
     constexpr int64_t kSec = 46186158000LL;
     auto shapeGeo = [](int64_t id, const char* name,
