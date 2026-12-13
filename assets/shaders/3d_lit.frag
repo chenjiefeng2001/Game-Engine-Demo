@@ -470,6 +470,15 @@ void main(){
         ambient=(kD*diffuse+specularIBL)*ao;
         if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0)
             ambient+=irradiance*sheenColor*IBLSheenBRDF(N,V,sheenRoughness)*ao;
+        if(coatAmount>0.0){
+            vec3 coatRefl=reflect(-V,coatN);
+            float coatMaxLod=float(max(textureQueryLevels(u_PrefilterMap)-1,1));
+            vec3 coatRad=textureLod(u_PrefilterMap,coatRefl,coatRoughness*coatMaxLod).rgb*u_IBLIntensity;
+            float coatNdotV=max(dot(coatN,V),0.0);
+            vec2 coatBrdf=texture(u_BRDFLUT,vec2(coatNdotV,coatRoughness)).rg;
+            vec3 coatF=FresnelSchlickRoughness(coatNdotV,vec3(0.04)*coatAmount,coatRoughness);
+            ambient+=coatRad*(coatF*coatBrdf.x+coatBrdf.y)*ao;
+        }
     }else{
         ambient=u_AmbientColor*base.rgb*ao*(1.0-metallic);
     }
