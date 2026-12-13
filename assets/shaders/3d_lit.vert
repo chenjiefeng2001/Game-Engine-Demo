@@ -12,7 +12,7 @@ uniform mat4 u_Model,u_View,u_Projection,u_NormalMatrix,u_MVP;
 uniform mat4 u_LightSpaceMatrix;uniform float u_DisplacementStrength=0;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
 uniform int u_SkinningEnabled=0;
-uniform mat4 u_BoneMatrices[64];
+uniform mat4 u_BoneMatrices[128];
 uniform int u_MorphCount=0;
 uniform float u_MorphWeights[4];
 out vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;

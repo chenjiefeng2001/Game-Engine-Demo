@@ -26,6 +26,11 @@
 
 namespace Engine {
 
+    // Shader bone-matrix uniform budget shared by 3d_lit / depth_only /
+    // mesh_pick / skinned_lit (u_BoneMatrices[N]). Skeletons beyond it
+    // fall back to static drawing on every path.
+    constexpr size_t kMaxShaderBones = 128;
+
     // ════════════════════════════════════════════════
     // 构造
     // ════════════════════════════════════════════════
@@ -151,7 +156,7 @@ namespace Engine {
         if (!skin || !skin->GetSkeleton() || !skin->GetSkinnedMesh())
             return nullptr;
         const auto& boneMatrices = skin->GetSkinningMatrices();
-        if (boneMatrices.empty() || boneMatrices.size() > 64)
+        if (boneMatrices.empty() || boneMatrices.size() > kMaxShaderBones)
             return nullptr;
         const MorphSet* morphs =
             skin->GetMorphSet() && skin->GetMorphSet()->IsValid() &&
@@ -795,7 +800,7 @@ namespace Engine {
             glm::mat4 mvp = lightVP * model;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
             // Skinned casters write their current pose into the shadow
-            // map (same 64-bone shader budget as the main pass); objects
+            // map (same 128-bone shader budget as the main pass); objects
             // without a usable binding keep the static depth draw.
             bool drewSkinned = false;
             if (auto skinnedVao = BeginSkinnedDraw(
@@ -1265,7 +1270,7 @@ namespace Engine {
             // S3 skinned draw: same material/lighting uniforms as the
             // static path, but vertices deform in the vertex shader via
             // the bone-attribute VAO. Falls back to static when the
-            // skeleton exceeds the shader's 64-matrix array.
+            // skeleton exceeds the shader's 128-matrix array.
             bool drewSkinned = false;
             if (auto skinnedVao = BeginSkinnedDraw(
                     obj->GetComponent<SkinningComponent>(), *m_Shader)) {
@@ -1650,7 +1655,8 @@ namespace Engine {
             if (auto* skin = obj->GetComponent<SkinningComponent>()) {
                 const auto& boneMatrices = skin->GetSkinningMatrices();
                 if (skin->GetSkeleton() && skin->GetSkinnedMesh() &&
-                    !boneMatrices.empty() && boneMatrices.size() <= 64) {
+                    !boneMatrices.empty() &&
+                    boneMatrices.size() <= kMaxShaderBones) {
                     RHI::SkinningSnapshot snapshot;
                     snapshot.skinnedMesh = skin->GetSkinnedMesh();
                     snapshot.boneMatrices = boneMatrices;
@@ -1769,7 +1775,7 @@ namespace Engine {
                                  pkt.worldMatrix[14]));
 
             // Skinned packets draw through the bone VAO with the
-            // snapshot matrices (same 64-bone budget as Render()).
+            // snapshot matrices (same 128-bone budget as Render()).
             bool drewSkinned = false;
             if (pkt.skinningIndex >= 0 &&
                 pkt.skinningIndex <
@@ -1778,7 +1784,7 @@ namespace Engine {
                     extraction.skinning[static_cast<size_t>(
                         pkt.skinningIndex)];
                 if (snapshot.skinnedMesh && !snapshot.boneMatrices.empty() &&
-                    snapshot.boneMatrices.size() <= 64) {
+                    snapshot.boneMatrices.size() <= kMaxShaderBones) {
                     const bool useMorph =
                         snapshot.morphSet && snapshot.morphSet->IsValid() &&
                         snapshot.morphCount > 0;

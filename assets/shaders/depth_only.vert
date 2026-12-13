@@ -13,7 +13,7 @@ layout(location = 9) in vec3 a_Morph3;
 
 uniform mat4 u_MVP;
 uniform int u_SkinningEnabled = 0;
-uniform mat4 u_BoneMatrices[64];
+uniform mat4 u_BoneMatrices[128];
 uniform int u_MorphCount = 0;
 uniform float u_MorphWeights[4];
 

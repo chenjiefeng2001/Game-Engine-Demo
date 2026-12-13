@@ -3,7 +3,7 @@
 //
 // 为什么与 assets/shaders/skinned_lit.* 是两份而不是一份：
 // 产品那份是 GLSL 330 + **松散 uniform**（uniform mat4 u_ViewProjection;
-// uniform mat4 u_BoneMatrices[64]），这是刻意选的 —— uniform block 内的成员在 GL
+// uniform mat4 u_BoneMatrices[128]），这是刻意选的 —— uniform block 内的成员在 GL
 // 里无法按名字寻址（实测 glGetUniformLocation 返回 -1），而 Shader::SetMat4 /
 // SetMat4Array 正是按名字驱动的。SPIR-V 没有松散 uniform 这一概念，它们必须变成
 // set/binding 上的 std140 UBO，因此同一份 GLSL 编译不成 SPIR-V。
