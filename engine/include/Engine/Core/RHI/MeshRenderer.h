@@ -367,6 +367,11 @@ namespace AssetImport { struct MeshMaterialBinding; }
             const AssetImport::MeshMaterialBinding* binding) const;
         bool NeedsTransmission(const std::vector<GameObject*>& objects);
         bool RenderTransmissionPass(const std::vector<GameObject*>& objects);
+        bool NeedsTransmissionForExtraction(
+            const RHI::SceneExtraction& extraction);
+        bool RenderTransmissionPassForExtraction(
+            const RHI::SceneExtraction& extraction);
+        void BindTransmissionFrameTexture();
 
         // v1.50: binds the nearest baked probe atlas (unit 8) and sets the
         // smooth range falloff weight for one object; no probe in range

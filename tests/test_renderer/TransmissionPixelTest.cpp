@@ -199,4 +199,141 @@ TEST(TransmissionPixelTest, TransmissiveSurfaceShowsBackdrop) {
     glfwTerminate();
 }
 
+// Same scene through ExtractScene -> ExecuteRenderPackets: the snapshot
+// path must run its own transmission pre-pass over the packets.
+TEST(TransmissionPixelTest, TransmissiveSnapshotShowsBackdrop) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "TransmissionSnapshot", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    auto backdrop = std::make_shared<GameObject>("Backdrop");
+    backdrop->GetTransform().SetPosition(0, 0, -2);
+    auto* backMc = backdrop->AddComponent<MeshComponent>();
+    backMc->SetMesh(MakeTriangle(-3, -3, 3, -3, 0, 3));
+    backMc->m_Color = {1.0f, 1.0f, 1.0f, 1.0f};
+
+    auto front = std::make_shared<GameObject>("Transmissive");
+    auto* frontMc = front->AddComponent<MeshComponent>();
+    auto frontMesh = MakeTriangle(-1, -1, 1, -1, 0, 1);
+    frontMc->SetMesh(frontMesh);
+    frontMc->m_Color = {0.0f, 0.0f, 0.0f, 1.0f};
+
+    std::vector<GameObject*> objects{backdrop.get(), front.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetAmbientColor({1.0f, 1.0f, 1.0f});
+    Engine::RHI::MeshSlotMap slots(64);
+    renderer.SetMeshSlotMap(&slots);
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    const auto& frontVerts = frontMesh->GetVertices();
+    const auto& frontIndices = frontMesh->GetIndices();
+    Engine::MeshGpuSpan span;
+    span.firstIndex = 0;
+    span.indexCount = static_cast<uint32_t>(frontIndices.size());
+    span.materialIndex = 0xFFFFFFFFu;
+    const std::vector<uint8_t> flags(frontVerts.size(), 0x07);
+    Engine::MeshGpuResourceKey key;
+    key.identity = frontMc->GetAssetIdentity();
+    key.payloadDigest = Engine::MeshGpuCache::ComputePayloadDigest(
+        frontVerts, frontIndices, {span}, flags);
+
+    Engine::AssetImport::MeshMaterialBinding binding;
+    binding.firstMaterialAvailable = true;
+    Engine::AssetImport::MaterialBindingEntry entry;
+    entry.available = true;
+    entry.material.baseColorFactor[3] = 1.0f;
+    entry.material.roughnessFactor = 0.0f;
+    entry.material.transmissionFactor = 1.0f;
+    entry.material.doubleSided = true;
+    binding.slotCount = 1;
+    binding.slots.push_back(entry);
+    renderer.SetMeshMaterialBinding(
+        key, std::make_shared<
+                 const Engine::AssetImport::MeshMaterialBinding>(binding));
+
+    glfwMakeContextCurrent(window);
+    Engine::RHI::SceneExtraction extraction;
+    renderer.ExtractScene(objects, extraction);
+    ASSERT_EQ(extraction.packets.size(), 2u);
+
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.Viewport(0, 0, kSize, kSize);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    renderer.ExecuteRenderPackets(extraction);
+    gl.Finish();
+    std::array<uint8_t, 4> out{0, 0, 0, 0};
+    gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                  out.data());
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    EXPECT_GT(static_cast<int>(out[0]), 120)
+        << "snapshot transmissive center must show the white backdrop, got R="
+        << (int)out[0];
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 } // namespace
