@@ -1672,6 +1672,76 @@ namespace Engine {
         return true;
     }
 
+    void MeshRenderer::BindTransmissionFrameTexture() {
+        auto* glContext = dynamic_cast<OpenGLContext*>(&m_Context);
+        if (!glContext || !m_TransmissionFbo)
+            return;
+        GladGLContext& gl = glContext->GetGL();
+        GLint vp[4] = {0, 0, 1, 1};
+        gl.GetIntegerv(GL_VIEWPORT, vp);
+        gl.ActiveTexture(GL_TEXTURE0 + 23);
+        gl.BindTexture(GL_TEXTURE_2D,
+                       m_TransmissionFbo->GetColorTextureID());
+        m_Shader->SetInt("u_TransmissionFrame", 23);
+        const float vpSize[2] = {static_cast<float>(vp[2]),
+                                 static_cast<float>(vp[3])};
+        m_Shader->SetVec2("u_ViewportSize", vpSize);
+    }
+
+    bool MeshRenderer::NeedsTransmissionForExtraction(
+        const RHI::SceneExtraction& extraction) {
+        for (const auto& pkt : extraction.packets) {
+            if (pkt.materialIndex < 0 ||
+                pkt.materialIndex >=
+                    static_cast<int32_t>(extraction.materials.size()))
+                continue;
+            if (IsTransmissiveBinding(
+                    extraction.materials[static_cast<size_t>(pkt.materialIndex)]
+                        .binding.get()))
+                return true;
+        }
+        return false;
+    }
+
+    bool MeshRenderer::RenderTransmissionPassForExtraction(
+        const RHI::SceneExtraction& extraction) {
+        auto* glContext = dynamic_cast<OpenGLContext*>(&m_Context);
+        if (!glContext)
+            return false;
+        GladGLContext& gl = glContext->GetGL();
+        GLint prevFbo = 0;
+        gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+        GLint vp[4] = {0, 0, 0, 0};
+        gl.GetIntegerv(GL_VIEWPORT, vp);
+        if (vp[2] <= 0 || vp[3] <= 0)
+            return false;
+        if (!m_TransmissionFbo)
+            m_TransmissionFbo = std::make_unique<OpenGLFramebuffer>(gl);
+        const uint32_t targetW =
+            static_cast<uint32_t>(vp[2] / 2 >= 1 ? vp[2] / 2 : 1);
+        const uint32_t targetH =
+            static_cast<uint32_t>(vp[3] / 2 >= 1 ? vp[3] / 2 : 1);
+        if (!m_TransmissionFbo->Resize(targetW, targetH))
+            return false;
+        gl.BindTexture(GL_TEXTURE_2D, m_TransmissionFbo->GetColorTextureID());
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                         GL_LINEAR_MIPMAP_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        m_TransmissionFbo->Bind();
+        gl.ClearDepth(0.0);
+        gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        m_TransmittingPass = true;
+        ExecuteRenderPackets(extraction);
+        m_TransmittingPass = false;
+        gl.BindTexture(GL_TEXTURE_2D, m_TransmissionFbo->GetColorTextureID());
+        gl.GenerateMipmap(GL_TEXTURE_2D);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
+        gl.Viewport(vp[0], vp[1], vp[2], vp[3]);
+        m_TransmissionReady = true;
+        return true;
+    }
+
     void MeshRenderer::Render(const std::vector<GameObject*>& objects) {
         if (!m_Shader || (!m_Camera && !m_UseRawMatrices))
             return;
@@ -1690,22 +1760,8 @@ namespace Engine {
             // re-bind so subsequent uniform writes land on it.
             m_Shader->Bind();
         }
-        if (!m_TransmittingPass && m_TransmissionReady && m_TransmissionFbo) {
-            if (auto* glContext = dynamic_cast<OpenGLContext*>(&m_Context)) {
-                GladGLContext& gl = glContext->GetGL();
-                GLint vp[4] = {0, 0, 1, 1};
-                gl.GetIntegerv(GL_VIEWPORT, vp);
-                gl.ActiveTexture(GL_TEXTURE0 + 23);
-                gl.BindTexture(
-                    GL_TEXTURE_2D,
-                    m_TransmissionFbo->GetColorTextureID());
-
-                m_Shader->SetInt("u_TransmissionFrame", 23);
-                const float vpSize[2] = {static_cast<float>(vp[2]),
-                                         static_cast<float>(vp[3])};
-                m_Shader->SetVec2("u_ViewportSize", vpSize);
-            }
-        }
+        if (!m_TransmittingPass && m_TransmissionReady && m_TransmissionFbo)
+            BindTransmissionFrameTexture();
 
         // ═══════════════════════════════════════════════════
         // 坐标空间变换链（每个坐标空间的含义）
@@ -2715,6 +2771,15 @@ namespace Engine {
 
         m_Shader->Bind();
 
+        // Transmission pre-pass over the snapshot packets (same target
+        // and exclusion rule as the live Render path).
+        if (!m_TransmittingPass && NeedsTransmissionForExtraction(extraction)) {
+            RenderTransmissionPassForExtraction(extraction);
+            m_Shader->Bind();
+        }
+        if (!m_TransmittingPass && m_TransmissionReady && m_TransmissionFbo)
+            BindTransmissionFrameTexture();
+
         const Mat4& projMatrix = GetProjectionMatrix();
         const Mat4& viewMatrix = GetViewMatrix();
 
@@ -2746,6 +2811,13 @@ namespace Engine {
             // 从 MeshSlotMap 获取 Mesh 对象
             Mesh* mesh = m_MeshSlotMap ? m_MeshSlotMap->Get(pkt.meshHandle) : nullptr;
             if (!mesh) continue;
+            if (m_TransmittingPass && pkt.materialIndex >= 0 &&
+                pkt.materialIndex <
+                    static_cast<int32_t>(extraction.materials.size()) &&
+                IsTransmissiveBinding(
+                    extraction.materials[static_cast<size_t>(pkt.materialIndex)]
+                        .binding.get()))
+                continue;
 
             // 上传/获取 RHI 资源
             auto meshShared = std::shared_ptr<Mesh>(mesh, [](Mesh*) {});
