@@ -461,6 +461,47 @@ TEST(GltfParserTest, KhrMaterialsClearcoatParses) {
     EXPECT_TRUE(mat.clearcoatNormalTexture.present);
 }
 
+TEST(GltfParserTest, KhrMaterialsSpecGlossScalarConversion) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_pbrSpecGloss"});
+    built.doc["materials"][0] = Json::object(
+        {{"name", "specgloss-mat"},
+         {"extensions",
+          Json::object({{"KHR_materials_pbrSpecGloss",
+                         Json::object({
+                             {"diffuseFactor",
+                              Json::array({0.8, 0.6, 0.4, 1.0})},
+                             {"specularFactor",
+                              Json::array({0.9, 0.7, 0.5})},
+                             {"glossinessFactor", 0.25},
+                             {"diffuseTexture",
+                              Json::object({{"index", 0}})}})}})}});
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& mat = result.mesh.materials[0];
+    EXPECT_FLOAT_EQ(mat.baseColorFactor[0], 0.8f);
+    EXPECT_FLOAT_EQ(mat.baseColorFactor[3], 1.0f);
+    EXPECT_FLOAT_EQ(mat.specularColorFactor[0], 0.9f);
+    EXPECT_FLOAT_EQ(mat.specularColorFactor[2], 0.5f);
+    EXPECT_FLOAT_EQ(mat.roughnessFactor, 0.75f)
+        << "roughness = 1 - glossiness";
+    EXPECT_FLOAT_EQ(mat.metallicFactor, 0.0f);
+    EXPECT_TRUE(HasDiag(result, kCodeExtensionIgnored))
+        << "spec-gloss textures warn (scalar conversion only)";
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);

@@ -251,6 +251,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_clearcoat")
                 continue; // supported (clearcoat layer)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_pbrSpecGloss")
+                continue; // supported (scalar conversion)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -275,6 +278,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_clearcoat")
                 continue; // supported (clearcoat layer)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_pbrSpecGloss")
+                continue; // supported (scalar conversion)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -1180,6 +1186,56 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     return false;
                 }
                 mat.emissiveStrength = static_cast<float>(value);
+            }
+        }
+        // KHR_materials_pbrSpecGloss: legacy specular-glossiness
+        // workflow converted onto the metallic-roughness fields
+        // (scalars only; its textures warn-and-drop). Conversion runs
+        // first so a co-present pbrMetallicRoughness block wins.
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_pbrSpecGloss") &&
+            jm["extensions"]["KHR_materials_pbrSpecGloss"].is_object()) {
+            const Json& sg = jm["extensions"]["KHR_materials_pbrSpecGloss"];
+            const auto readArray = [&](const char* field, float* dst,
+                                       size_t count) -> bool {
+                if (!sg.contains(field))
+                    return true;
+                const Json& arr = sg[field];
+                bool ok = arr.is_array() && arr.size() == count;
+                for (size_t i = 0; ok && i < count; ++i)
+                    ok = arr[i].is_number() &&
+                         std::isfinite(arr[i].get<double>());
+                if (!ok) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, (std::string("extensions.KHR_materials_pbrSpecGloss.") + field).c_str()),
+                         "specular-glossiness factor must be finite numbers");
+                    return false;
+                }
+                for (size_t i = 0; i < count; ++i)
+                    dst[i] = static_cast<float>(arr[i].get<double>());
+                return true;
+            };
+            if (!readArray("diffuseFactor", mat.baseColorFactor, 4) ||
+                !readArray("specularFactor", mat.specularColorFactor, 3))
+                return false;
+            if (sg.contains("glossinessFactor")) {
+                const Json& gv = sg["glossinessFactor"];
+                if (!gv.is_number() || !std::isfinite(gv.get<double>())) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_pbrSpecGloss.glossinessFactor"),
+                         "glossinessFactor must be a finite number");
+                    return false;
+                }
+                mat.roughnessFactor =
+                    1.0f - std::clamp(static_cast<float>(gv.get<double>()),
+                                      0.0f, 1.0f);
+            }
+            mat.metallicFactor = 0.0f;
+            if (sg.contains("diffuseTexture") ||
+                sg.contains("specularGlossinessTexture")) {
+                Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
+                     LocJoin(loc, "extensions.KHR_materials_pbrSpecGloss"),
+                     "specular-glossiness textures ignored (scalar conversion only)");
             }
         }
         if (jm.contains("pbrMetallicRoughness") && jm["pbrMetallicRoughness"].is_object()) {
