@@ -140,7 +140,9 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "anisotropyStrength", "anisotropyRotation", "anisotropyTexture",
         "iridescenceFactor", "iridescenceIor",
         "iridescenceThicknessMinimum", "iridescenceThicknessMaximum",
-        "iridescenceTexture", "iridescenceThicknessTexture"};
+        "iridescenceTexture", "iridescenceThicknessTexture",
+        "transmissionFactor", "transmissionTexture", "thicknessFactor",
+        "thicknessTexture", "attenuationColor", "attenuationDistance"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -321,6 +323,26 @@ MaterialAssetReadResult ReadMaterialAssetJson(
                    &out.iridescenceThicknessMaximum))
         return Fail(kCodeMaterialAssetInvalid,
                     "iridescenceThicknessMaximum invalid");
+    if (doc.contains("transmissionFactor") &&
+        !ReadFloat(doc["transmissionFactor"], &out.transmissionFactor))
+        return Fail(kCodeMaterialAssetInvalid, "transmissionFactor invalid");
+    if (doc.contains("thicknessFactor") &&
+        !ReadFloat(doc["thicknessFactor"], &out.thicknessFactor))
+        return Fail(kCodeMaterialAssetInvalid, "thicknessFactor invalid");
+    if (doc.contains("attenuationColor") &&
+        !ReadFloatArray(doc["attenuationColor"], out.attenuationColor, 3))
+        return Fail(kCodeMaterialAssetInvalid, "attenuationColor invalid");
+    if (doc.contains("attenuationDistance") &&
+        !ReadFloat(doc["attenuationDistance"], &out.attenuationDistance))
+        return Fail(kCodeMaterialAssetInvalid, "attenuationDistance invalid");
+    if (doc.contains("transmissionTexture") &&
+        !ReadTextureRef(doc["transmissionTexture"], &out.transmissionTexture,
+                        "transmissionTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "transmissionTexture invalid");
+    if (doc.contains("thicknessTexture") &&
+        !ReadTextureRef(doc["thicknessTexture"], &out.thicknessTexture,
+                        "thicknessTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "thicknessTexture invalid");
     if (doc.contains("anisotropyStrength") &&
         !ReadFloat(doc["anisotropyStrength"], &out.anisotropyStrength))
         return Fail(kCodeMaterialAssetInvalid, "anisotropyStrength invalid");

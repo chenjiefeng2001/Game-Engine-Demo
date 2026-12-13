@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,12 @@ struct MaterialAsset
     float iridescenceThicknessMaximum = 400.0f;
     MaterialTextureRef iridescenceTexture;
     MaterialTextureRef iridescenceThicknessTexture;
+    float transmissionFactor = 0.0f;
+    MaterialTextureRef transmissionTexture;
+    float thicknessFactor = 0.0f;
+    MaterialTextureRef thicknessTexture;
+    float attenuationColor[3] = {1, 1, 1};
+    float attenuationDistance = std::numeric_limits<float>::infinity();
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND

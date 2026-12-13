@@ -49,6 +49,8 @@ struct MaterialBindingEntry
     MaterialBindingTexture anisotropy;
     MaterialBindingTexture iridescence;
     MaterialBindingTexture iridescenceThickness;
+    MaterialBindingTexture transmission;
+    MaterialBindingTexture thickness;
 };
 
 struct MeshMaterialBinding

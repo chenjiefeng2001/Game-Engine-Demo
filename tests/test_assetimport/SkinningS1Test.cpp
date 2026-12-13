@@ -486,6 +486,48 @@ TEST(SkinningS1Test, IridescenceRoundTripsThroughMaterialAsset) {
     EXPECT_FLOAT_EQ(plainRead.material.iridescenceIor, 1.3f);
 }
 
+TEST(SkinningS1Test, TransmissionRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "TransMat";
+    mat.transmissionFactor = 0.9f;
+    mat.thicknessFactor = 2.5f;
+    mat.attenuationColor[0] = 0.9f;
+    mat.attenuationColor[1] = 0.8f;
+    mat.attenuationColor[2] = 0.7f;
+    mat.attenuationDistance = 1.5f;
+    mat.transmissionTexture.present = true;
+    mat.transmissionTexture.imageIndex = 0;
+    mat.transmissionTexture.resolvedAssetPath = "textures/trans.png";
+    mat.thicknessTexture.present = true;
+    mat.thicknessTexture.imageIndex = 0;
+    mat.thicknessTexture.resolvedAssetPath = "textures/thick.png";
+    mat.thicknessTexture.texCoord = 1;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"transmissionFactor\":0.9"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.transmissionFactor, 0.9f);
+    EXPECT_FLOAT_EQ(read.material.thicknessFactor, 2.5f);
+    EXPECT_FLOAT_EQ(read.material.attenuationColor[1], 0.8f);
+    EXPECT_FLOAT_EQ(read.material.attenuationDistance, 1.5f);
+    ASSERT_TRUE(read.material.transmissionTexture.present);
+    EXPECT_EQ(read.material.transmissionTexture.assetPath,
+              std::string("textures/trans.png"));
+    ASSERT_TRUE(read.material.thicknessTexture.present);
+    EXPECT_EQ(read.material.thicknessTexture.texCoord, 1u);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("transmissionFactor"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FLOAT_EQ(plainRead.material.transmissionFactor, 0.0f);
+    EXPECT_TRUE(std::isinf(plainRead.material.attenuationDistance));
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;
