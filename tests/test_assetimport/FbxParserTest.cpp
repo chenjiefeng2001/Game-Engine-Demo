@@ -1169,6 +1169,86 @@ TEST(FbxParserTest, BinaryAnimationTangentModesClampAndTimeIndependent) {
     EXPECT_FLOAT_EQ(valueAt(3.0f), 2.0f);
 }
 
+TEST(FbxParserTest, BinaryAnimationTangentModeClampProgressive) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec skin{"Deformer", {Int64Prop(900), StringProp("Skin")}, {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Lcl Translation"),
+                             StringProp("Lcl Translation"), StringProp("A"),
+                             DoubleScalarProp(0), DoubleScalarProp(2),
+                             DoubleScalarProp(5)},
+                            {}}}}}};
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // X curve: times [0,1,2]s, values [0,1,2]; key1 out-slope 10 with
+    // ClampProgressive|TimeIndependent|Auto (0x6100) must clamp the
+    // control point into the neighbor range [0,2]: slope -> 3.
+    NodeSpec curveX{
+        "AnimationCurve",
+        {Int64Prop(931), StringProp("AnimCurve")},
+        {NodeSpec{"KeyTimeValues",
+                  {Int64ArrayProp({0, kSec, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 1.0, 2.0})}, {}},
+         NodeSpec{"KeyTangentOut", {DoubleArrayProp({0.0, 10.0, 0.0})}, {}},
+         NodeSpec{"KeyTangentIn", {DoubleArrayProp({0.0, 0.0, 0.0})}, {}},
+         NodeSpec{"KeyInterpValues", {IntArrayProp({2, 2, 2})}, {}},
+         NodeSpec{"KeyTangentMode", {IntArrayProp({256, 24832, 256})}, {}}}};
+    NodeSpec transNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {curveX}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345), conn("OO", 901, 900),
+         conn("OP", 910, 901, "TransformLink"), conn("OO", 921, 920),
+         conn("OO", 930, 921), conn("OP", 930, 910, "Lcl Translation"),
+         conn("OP", 931, 930, "d|X")}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    skin, clusterBone0, boneModel0, stack, layer,
+                    transNode}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f)
+                return k.value[0];
+        return -999.0f;
+    };
+    // Seg1 midpoint (t=1.5): clamped slope 3: .5*1 + .125*3 + .5*2 = 1.875
+    // (unclamped slope 10 would overshoot to 2.25).
+    EXPECT_FLOAT_EQ(valueAt(1.5f), 1.875f);
+}
+
 TEST(FbxParserTest, BinarySkinUnderTranslatedParentStaysExactAtBind) {
     NodeSpec clusterBone0{
         "Deformer",

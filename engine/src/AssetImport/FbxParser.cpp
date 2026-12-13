@@ -2490,6 +2490,50 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                         (modeAt(seg) & 0x2000) != 0 ? 1.0 : dt;
                     const double scaleIn =
                         (modeAt(hi) & 0x2000) != 0 ? 1.0 : dt;
+                    // GenericClampProgressive (0x4000): keep each
+                    // Bezier control point within the neighbor value
+                    // range so the segment cannot overshoot.
+                    const auto clampProgressive =
+                        [&](double slope, double scale, double value,
+                            double lo, double hi) {
+                            if (scale <= 0.0)
+                                return slope;
+                            const double cp = value + slope * scale / 3.0;
+                            if (cp > hi)
+                                return (hi - value) * 3.0 / scale;
+                            if (cp < lo)
+                                return (lo - value) * 3.0 / scale;
+                            return slope;
+                        };
+                    if ((modeAt(seg) & 0x4000) != 0) {
+                        const auto& vals = curve.values;
+                        double loBound = std::min(vals[seg], vals[hi]);
+                        double hiBound = std::max(vals[seg], vals[hi]);
+                        if (seg > 0) {
+                            loBound = std::min(loBound, vals[seg - 1]);
+                            hiBound = std::max(hiBound, vals[seg - 1]);
+                        }
+                        mOut = clampProgressive(mOut, scaleOut,
+                                                vals[seg], loBound, hiBound);
+                    }
+                    if ((modeAt(hi) & 0x4000) != 0) {
+                        const auto& vals = curve.values;
+                        double loBound = std::min(vals[seg], vals[hi]);
+                        double hiBound = std::max(vals[seg], vals[hi]);
+                        if (hi + 1 < vals.size()) {
+                            loBound = std::min(loBound, vals[hi + 1]);
+                            hiBound = std::max(hiBound, vals[hi + 1]);
+                        }
+                        // In-tangent control point sits at v - mIn*scale/3.
+                        if (scaleIn > 0.0) {
+                            const double cp =
+                                vals[hi] - mIn * scaleIn / 3.0;
+                            if (cp > hiBound)
+                                mIn = (vals[hi] - hiBound) * 3.0 / scaleIn;
+                            else if (cp < loBound)
+                                mIn = (vals[hi] - loBound) * 3.0 / scaleIn;
+                        }
+                    }
                     const double u = alpha;
                     const double u2 = u * u;
                     const double u3 = u2 * u;
