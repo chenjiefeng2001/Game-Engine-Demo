@@ -24,6 +24,7 @@ uniform float u_EmissiveUvRotation=0.0;uniform vec2 u_EmissiveUvCenter=vec2(0.0)
 uniform vec3 u_Emissive=vec3(0.0);
 uniform int u_UnlitMaterial=0;
 uniform vec3 u_SpecularColor=vec3(1.0);
+uniform float u_DielectricF0=0.04;
 uniform sampler2D u_SpecularMap;uniform bool u_HasSpecularMap=false;
 uniform int u_SpecularUvSet=0;
 uniform vec2 u_SpecUvOffset=vec2(0.0);uniform vec2 u_SpecUvScale=vec2(1.0);
@@ -209,7 +210,7 @@ void main(){
         vec2 specCUv1=ApplyUvTransform(v_TexCoord2,u_SpecColorUvOffset,u_SpecColorUvScale,u_SpecColorUvRotation,u_SpecColorUvCenter);
         specColor*=texture(u_SpecularColorMap,u_SpecularColorUvSet==1?specCUv1:specCUv0).rgb;
     }
-    vec3 dielectricF0=specColor*(0.04*specIntensity);
+    vec3 dielectricF0=specColor*(u_DielectricF0*specIntensity);
     vec3 F0=mix(dielectricF0,base.rgb,metallic);
     // Ambient: real split-sum IBL when baked textures are bound, otherwise the
     // original single authored term. The fallback contributes diffuse

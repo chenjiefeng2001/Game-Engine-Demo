@@ -231,6 +231,8 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.emissiveStrength != 1.0f)
         doc["emissiveStrength"] =
             static_cast<double>(material.emissiveStrength);
+    if (material.ior != 1.5f)
+        doc["ior"] = static_cast<double>(material.ior);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);

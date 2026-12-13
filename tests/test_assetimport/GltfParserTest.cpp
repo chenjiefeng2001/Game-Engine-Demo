@@ -391,6 +391,29 @@ TEST(GltfParserTest, KhrMaterialsEmissiveStrengthParses) {
     EXPECT_FLOAT_EQ(result.mesh.materials[0].emissiveFactor[1], 0.5f);
 }
 
+TEST(GltfParserTest, KhrMaterialsIorParses) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["extensionsRequired"] =
+        Json::array({"KHR_materials_ior"});
+    built.doc["materials"][0] = Json::object(
+        {{"name", "ior-mat"}, {"ior", 1.33}});
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].ior, 1.33f);
+}
+
 TEST(GltfParserTest, MaterialDefaultsAndAlphaModes) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
