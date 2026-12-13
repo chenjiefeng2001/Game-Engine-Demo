@@ -1310,6 +1310,7 @@ struct FbxClusterSkin {
 struct FbxShapeMorph {
     std::vector<int64_t> indexes;
     std::vector<double> points;
+    std::vector<double> normals; // absolute per-point normals (optional)
     float weight = 1.0f;               // standalone current weight (0..1)
     float channelDefaultWeight = 0.0f; // channel DeformPercent (0..1)
     float targetWeight = 1.0f;         // FullWeights entry (0..1)
@@ -1326,6 +1327,9 @@ struct FbxBakedMorph {
     uint32_t firstVertex = 0;
     std::vector<int64_t> vertexControl;
     std::vector<std::array<float, 3>> controlDeltas;
+    // Per-deduped-vertex normal deltas (parallel to vertexControl);
+    // empty when the shape carries no Normals.
+    std::vector<std::array<float, 3>> vertexNormalDeltas;
     float weight = 1.0f; // channel default weight (DeformPercent, 0..1)
     float targetWeight = 1.0f;
     int64_t channelKey = 0;
@@ -1546,8 +1550,12 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
         }
     }
 
-    if (modelMatrix && hasNormals) {
-        // Inverse-transpose of the upper 3x3 is its cofactor matrix / det.
+    // Normal bake: inverse-transpose of the upper 3x3 (its cofactor
+    // matrix / det), renormalized. Shared by the base normal layer
+    // and blend-shape normals so deltas stay in baked space.
+    const auto bakeNormalArray = [&](std::vector<double>* arr) {
+        if (!modelMatrix || arr->size() % 3 != 0)
+            return;
         const float* m = modelMatrix;
         const float a = m[0], b = m[4], c = m[8];
         const float d = m[1], e = m[5], f = m[9];
@@ -1557,27 +1565,30 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             (c * h - b * i2), (a * i2 - c * g), (b * g - a * h),
             (b * f - c * e),  (c * d - a * f),  (a * e - b * d)};
         const float det = a * cof[0] + b * cof[1] + c * cof[2];
-        if (std::abs(det) > 1e-12f) {
-            const float inv = 1.0f / det;
-            for (size_t i = 0; i + 2 < normals.size(); i += 3) {
-                const double x = normals[i];
-                const double y = normals[i + 1];
-                const double z = normals[i + 2];
-                double nx = cof[0] * x + cof[1] * y + cof[2] * z;
-                double ny = cof[3] * x + cof[4] * y + cof[5] * z;
-                double nz = cof[6] * x + cof[7] * y + cof[8] * z;
-                const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
-                if (len > 1e-12) {
-                    nx /= len;
-                    ny /= len;
-                    nz /= len;
-                }
-                normals[i] = nx;
-                normals[i + 1] = ny;
-                normals[i + 2] = nz;
+        if (std::abs(det) <= 1e-12f)
+            return;
+        const float inv = 1.0f / det;
+        (void)inv; // cofactor/det scale is removed by renormalization
+        for (size_t i = 0; i + 2 < arr->size(); i += 3) {
+            const double x = (*arr)[i];
+            const double y = (*arr)[i + 1];
+            const double z = (*arr)[i + 2];
+            double nx = cof[0] * x + cof[1] * y + cof[2] * z;
+            double ny = cof[3] * x + cof[4] * y + cof[5] * z;
+            double nz = cof[6] * x + cof[7] * y + cof[8] * z;
+            const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (len > 1e-12) {
+                nx /= len;
+                ny /= len;
+                nz /= len;
             }
+            (*arr)[i] = nx;
+            (*arr)[i + 1] = ny;
+            (*arr)[i + 2] = nz;
         }
-    }
+    };
+    if (modelMatrix && hasNormals)
+        bakeNormalArray(&normals);
 
     const FbxNode* polyNode = FindChild(geom, "PolygonVertexIndex");
     if (!polyNode || polyNode->props.empty()) {
@@ -1849,6 +1860,25 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             baked.geomId = geomId;
             baked.shapeName = shape.shapeName;
             baked.controlDeltas.assign(controlCount, {0.0f, 0.0f, 0.0f});
+            // Shape normals (absolute, per point) bake like the base
+            // normal layer; malformed arrays drop only the normals.
+            const bool shapeNormalsValid =
+                !shape.normals.empty() &&
+                shape.normals.size() == shape.points.size() &&
+                shape.normals.size() % 3 == 0;
+            if (!shape.normals.empty() && !shapeNormalsValid) {
+                result->diagnostics.push_back(
+                    {ImportSeverity::Warning, kCodeFbxStructure, geom.name,
+                     "blend shape normals malformed; normals ignored"});
+            }
+            std::vector<double> bakedNormals;
+            if (shapeNormalsValid) {
+                bakedNormals = shape.normals;
+                bakeNormalArray(&bakedNormals);
+            }
+            std::vector<std::array<float, 3>> controlNormals(
+                controlCount, {0.0f, 0.0f, 0.0f});
+            std::vector<char> controlHasNormal(controlCount, 0);
             for (size_t i = 0; i < pointCount; ++i) {
                 const int64_t cp =
                     dense ? static_cast<int64_t>(i) : shape.indexes[i];
@@ -1863,6 +1893,35 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                     static_cast<float>(sx - controlPoints[base]),
                     static_cast<float>(sy - controlPoints[base + 1]),
                     static_cast<float>(sz - controlPoints[base + 2])};
+                if (shapeNormalsValid) {
+                    controlNormals[static_cast<size_t>(cp)] = {
+                        static_cast<float>(bakedNormals[i * 3]),
+                        static_cast<float>(bakedNormals[i * 3 + 1]),
+                        static_cast<float>(bakedNormals[i * 3 + 2])};
+                    controlHasNormal[static_cast<size_t>(cp)] = 1;
+                }
+            }
+            if (shapeNormalsValid) {
+                // Per-deduped-vertex deltas against each vertex's own
+                // baked base normal (split vertices may differ).
+                baked.vertexNormalDeltas.assign(vertexControl.size(),
+                                                {0.0f, 0.0f, 0.0f});
+                for (size_t vi = 0; vi < vertexControl.size(); ++vi) {
+                    const int64_t cp = vertexControl[vi];
+                    if (cp < 0 ||
+                        static_cast<size_t>(cp) >= controlCount ||
+                        !controlHasNormal[static_cast<size_t>(cp)])
+                        continue;
+                    const ImportVertex& baseVertex =
+                        ir->vertices[geomFirstVertex +
+                                     static_cast<uint32_t>(vi)];
+                    const auto& shaped =
+                        controlNormals[static_cast<size_t>(cp)];
+                    baked.vertexNormalDeltas[vi] = {
+                        shaped[0] - baseVertex.normal[0],
+                        shaped[1] - baseVertex.normal[1],
+                        shaped[2] - baseVertex.normal[2]};
+                }
             }
             bakedMorphs->push_back(std::move(baked));
         }
@@ -2075,6 +2134,10 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 vertsNode && !vertsNode->props.empty())
                 DecodeFbxArray(vertsNode->props.front(), true,
                                &morph->points, nullptr);
+            if (const FbxNode* normalsNode = FindChild(node, "Normals");
+                normalsNode && !normalsNode->props.empty())
+                DecodeFbxArray(normalsNode->props.front(), true,
+                               &morph->normals, nullptr);
             for (const auto& prop : node.props) {
                 std::string text;
                 if (PropStringValue(prop, &text)) {
@@ -2615,6 +2678,18 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                     vi < target.positionDeltas.size())
                     target.positionDeltas[vi] =
                         baked.controlDeltas[static_cast<size_t>(cp)];
+            }
+            if (!baked.vertexNormalDeltas.empty()) {
+                target.normalDeltas.assign(result.mesh.vertices.size(),
+                                           {0.0f, 0.0f, 0.0f});
+                for (size_t i = 0; i < baked.vertexNormalDeltas.size();
+                     ++i) {
+                    const uint32_t vi =
+                        baked.firstVertex + static_cast<uint32_t>(i);
+                    if (vi < target.normalDeltas.size())
+                        target.normalDeltas[vi] =
+                            baked.vertexNormalDeltas[i];
+                }
             }
             result.mesh.morphTargets.push_back(std::move(target));
             result.mesh.morphDefaultWeights.push_back(defaultWeights[bi]);
