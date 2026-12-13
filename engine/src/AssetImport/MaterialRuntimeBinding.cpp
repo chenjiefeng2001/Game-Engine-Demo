@@ -227,6 +227,13 @@ MeshMaterialBindingResult BuildFromSlotPaths(
         ok &= resolveTexture(slot, "anisotropy", mr.material.anisotropyTexture,
                              &entry.anisotropy, &binding->warnings, fatal,
                              &failureStage);
+        ok &= resolveTexture(slot, "iridescence",
+                             mr.material.iridescenceTexture, &entry.iridescence,
+                             &binding->warnings, fatal, &failureStage);
+        ok &= resolveTexture(slot, "iridescencethickness",
+                             mr.material.iridescenceThicknessTexture,
+                             &entry.iridescenceThickness, &binding->warnings,
+                             fatal, &failureStage);
         if (!ok) {
             const char* stageName =
                 failureStage == MaterialBindingFailureStage::TextureAsset

@@ -266,6 +266,20 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     if (material.anisotropyRotation != 0.0f)
         doc["anisotropyRotation"] =
             static_cast<double>(material.anisotropyRotation);
+    doc["iridescenceTexture"] = TexRef(material.iridescenceTexture);
+    doc["iridescenceThicknessTexture"] =
+        TexRef(material.iridescenceThicknessTexture);
+    if (material.iridescenceFactor != 0.0f)
+        doc["iridescenceFactor"] =
+            static_cast<double>(material.iridescenceFactor);
+    if (material.iridescenceIor != 1.3f)
+        doc["iridescenceIor"] = static_cast<double>(material.iridescenceIor);
+    if (material.iridescenceThicknessMinimum != 100.0f)
+        doc["iridescenceThicknessMinimum"] =
+            static_cast<double>(material.iridescenceThicknessMinimum);
+    if (material.iridescenceThicknessMaximum != 400.0f)
+        doc["iridescenceThicknessMaximum"] =
+            static_cast<double>(material.iridescenceThicknessMaximum);
     doc["baseColorTexture"] = TexRef(material.baseColor);
     doc["normalTexture"] = TexRef(material.normal);
     doc["occlusionTexture"] = TexRef(material.occlusion);

@@ -447,6 +447,45 @@ TEST(SkinningS1Test, AnisotropyRoundTripsThroughMaterialAsset) {
     EXPECT_FLOAT_EQ(plainRead.material.anisotropyStrength, 0.0f);
 }
 
+TEST(SkinningS1Test, IridescenceRoundTripsThroughMaterialAsset) {
+    MaterialIR mat;
+    mat.name = "IridMat";
+    mat.iridescenceFactor = 0.8f;
+    mat.iridescenceIor = 1.6f;
+    mat.iridescenceThicknessMinimum = 200.0f;
+    mat.iridescenceThicknessMaximum = 800.0f;
+    mat.iridescenceTexture.present = true;
+    mat.iridescenceTexture.imageIndex = 0;
+    mat.iridescenceTexture.resolvedAssetPath = "textures/irid.png";
+    mat.iridescenceThicknessTexture.present = true;
+    mat.iridescenceThicknessTexture.imageIndex = 0;
+    mat.iridescenceThicknessTexture.resolvedAssetPath = "textures/thick.png";
+    mat.iridescenceThicknessTexture.texCoord = 1;
+    const std::string text = SerializeMaterialAssetJson(mat, 0);
+    EXPECT_NE(text.find("\"iridescenceFactor\":0.8"), std::string::npos);
+    const auto read = ReadMaterialAssetJson(
+        std::vector<uint8_t>(text.begin(), text.end()));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_FLOAT_EQ(read.material.iridescenceFactor, 0.8f);
+    EXPECT_FLOAT_EQ(read.material.iridescenceIor, 1.6f);
+    EXPECT_FLOAT_EQ(read.material.iridescenceThicknessMinimum, 200.0f);
+    EXPECT_FLOAT_EQ(read.material.iridescenceThicknessMaximum, 800.0f);
+    ASSERT_TRUE(read.material.iridescenceTexture.present);
+    EXPECT_EQ(read.material.iridescenceTexture.assetPath,
+              std::string("textures/irid.png"));
+    ASSERT_TRUE(read.material.iridescenceThicknessTexture.present);
+    EXPECT_EQ(read.material.iridescenceThicknessTexture.texCoord, 1u);
+
+    MaterialIR plain;
+    plain.name = "PlainMat";
+    const std::string plainText = SerializeMaterialAssetJson(plain, 0);
+    EXPECT_EQ(plainText.find("iridescenceFactor"), std::string::npos);
+    const auto plainRead = ReadMaterialAssetJson(
+        std::vector<uint8_t>(plainText.begin(), plainText.end()));
+    ASSERT_TRUE(plainRead.ok) << plainRead.error;
+    EXPECT_FLOAT_EQ(plainRead.material.iridescenceIor, 1.3f);
+}
+
 TEST(SkinningS1Test, VertexColorsRoundTripThroughV2) {
     MeshImportIR ir = MakeSkinnedIr();
     ir.vertices[0].color[0] = 1.0f;

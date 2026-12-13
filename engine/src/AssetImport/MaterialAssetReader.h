@@ -52,6 +52,12 @@ struct MaterialAsset
     float anisotropyStrength = 0.0f;
     float anisotropyRotation = 0.0f;
     MaterialTextureRef anisotropyTexture;
+    float iridescenceFactor = 0.0f;
+    float iridescenceIor = 1.3f;
+    float iridescenceThicknessMinimum = 100.0f;
+    float iridescenceThicknessMaximum = 400.0f;
+    MaterialTextureRef iridescenceTexture;
+    MaterialTextureRef iridescenceThicknessTexture;
     bool doubleSided = false;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND

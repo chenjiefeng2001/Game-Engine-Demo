@@ -57,6 +57,18 @@ uniform sampler2D u_AnisotropyMap;uniform bool u_HasAnisotropyMap=false;
 uniform int u_AnisotropyUvSet=0;
 uniform vec2 u_AnisoUvOffset=vec2(0.0);uniform vec2 u_AnisoUvScale=vec2(1.0);
 uniform float u_AnisoUvRotation=0.0;uniform vec2 u_AnisoUvCenter=vec2(0.0);
+uniform float u_IridescenceFactor=0.0;
+uniform float u_IridescenceIor=1.3;
+uniform float u_IridescenceThicknessMin=100.0;
+uniform float u_IridescenceThicknessMax=400.0;
+uniform sampler2D u_IridescenceMap;uniform bool u_HasIridescenceMap=false;
+uniform int u_IridescenceUvSet=0;
+uniform vec2 u_IridescenceUvOffset=vec2(0.0);uniform vec2 u_IridescenceUvScale=vec2(1.0);
+uniform float u_IridescenceUvRotation=0.0;uniform vec2 u_IridescenceUvCenter=vec2(0.0);
+uniform sampler2D u_IridescenceThicknessMap;uniform bool u_HasIridescenceThicknessMap=false;
+uniform int u_IridescenceThickUvSet=0;
+uniform vec2 u_IridescenceThickUvOffset=vec2(0.0);uniform vec2 u_IridescenceThickUvScale=vec2(1.0);
+uniform float u_IridescenceThickUvRotation=0.0;uniform vec2 u_IridescenceThickUvCenter=vec2(0.0);
 uniform sampler2D u_ClearcoatRoughnessMap;uniform bool u_HasClearcoatRoughnessMap=false;
 uniform int u_ClearcoatRoughnessUvSet=0;
 uniform vec2 u_ClearcoatRoughUvOffset=vec2(0.0);uniform vec2 u_ClearcoatRoughUvScale=vec2(1.0);
@@ -198,9 +210,64 @@ vec3 FresnelSchlick(float cosTheta,vec3 F0){
 vec3 FresnelSchlickRoughness(float cosTheta,vec3 F0,float roughness){
     return F0+(max(vec3(1.0-roughness),F0)-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
 }
+// Thin-film iridescence Fresnel (KHR_materials_iridescence reference:
+// Belcour & Barla 2017, analytical spectral integration).
+float IorToFresnel0(float transmittedIor,float incidentIor){
+    return pow((transmittedIor-incidentIor)/(transmittedIor+incidentIor),2.0);
+}
+vec3 Fresnel0ToIor(vec3 F0){
+    vec3 sqrtF0=sqrt(F0);
+    return (vec3(1.0)+sqrtF0)/(vec3(1.0)-sqrtF0);
+}
+vec3 IridescenceEvalSensitivity(float OPD,vec3 shift){
+    float phase=2.0*PI*OPD*1.0e-9;
+    vec3 val=vec3(5.4856e-13,4.4201e-13,5.2481e-13);
+    vec3 pos=vec3(1.6810e6,1.7953e6,2.2084e6);
+    vec3 varr=vec3(4.3278e9,9.3046e9,6.6121e9);
+    vec3 xyz=val*sqrt(2.0*PI*varr)*cos(pos*phase+shift)*exp(-varr*phase*phase);
+    xyz.x+=9.7470e-14*sqrt(2.0*PI*4.5282e9)*cos(2.2399e6*phase+shift[0])*exp(-4.5282e9*phase*phase);
+    xyz/=1.0685e-7;
+    mat3 XYZ_TO_REC709=mat3(
+         3.2404542,-0.9692660, 0.0556434,
+        -1.5371385, 1.8760108,-0.2040259,
+        -0.4985314, 0.0415560, 1.0572252);
+    return XYZ_TO_REC709*xyz;
+}
+vec3 IridescentFresnel(float outsideIor,float iridescenceIor,vec3 baseF0,float thickness,float cosTheta1){
+    float R0=IorToFresnel0(iridescenceIor,outsideIor);
+    float R12=R0+(1.0-R0)*pow(clamp(1.0-cosTheta1,0.0,1.0),5.0);
+    float R21=R12;
+    float T121=1.0-R12;
+    float sinTheta2Sq=pow(outsideIor/iridescenceIor,2.0)*(1.0-pow(cosTheta1,2.0));
+    float cosTheta2Sq=1.0-sinTheta2Sq;
+    if(cosTheta2Sq<0.0)return vec3(1.0);
+    float cosTheta2=sqrt(cosTheta2Sq);
+    vec3 baseIor=Fresnel0ToIor(baseF0+0.0001);
+    vec3 R1=vec3(IorToFresnel0(baseIor[0],iridescenceIor),
+                 IorToFresnel0(baseIor[1],iridescenceIor),
+                 IorToFresnel0(baseIor[2],iridescenceIor));
+    vec3 R23=FresnelSchlick(cosTheta2,R1);
+    float phi12=iridescenceIor<outsideIor?PI:0.0;
+    float phi21=PI-phi12;
+    vec3 phi23=vec3(lessThan(baseIor,vec3(iridescenceIor)))*PI;
+    vec3 phi=vec3(phi21)+phi23;
+    float OPD=2.0*iridescenceIor*thickness*cosTheta2;
+    vec3 R123=clamp(R21*R23,1e-5,0.9999);
+    vec3 r123=sqrt(R123);
+    vec3 Rs=(T121*T121)*R23/(vec3(1.0)-R123);
+    vec3 I=R12+Rs;
+    vec3 Cm=Rs-T121;
+    for(int m=1;m<=2;++m){
+        Cm*=r123;
+        vec3 Sm=2.0*IridescenceEvalSensitivity(float(m)*OPD,float(m)*phi);
+        I+=Cm*Sm;
+    }
+    return max(I,vec3(0.0));
+}
 vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,
                vec3 F0,float roughness,float metallic,
-               float anisoAt,float anisoAb,vec3 anisoT,vec3 anisoB){
+               float anisoAt,float anisoAb,vec3 anisoT,vec3 anisoB,
+               vec3 iridFresnel,float iridescence){
     vec3 L=normalize(lP-P);
     float NdotL=max(dot(N,L),0.0);
     if(NdotL<=0.0)return vec3(0.0);
@@ -224,6 +291,7 @@ vec3 CalcLight(vec3 lP,vec3 lC,float I,vec3 P,vec3 N,vec3 V,vec3 base,
         G=GeometrySmith(NdotV,NdotL,roughness);
     }
     vec3 F=FresnelSchlick(VdotH,F0);
+    if(iridescence>0.0)F=mix(F,iridFresnel,iridescence);
     vec3 spec=(D*G*F)/max(4.0*NdotV*NdotL,1e-4);
     vec3 kD=(vec3(1.0)-F)*(1.0-metallic);
     vec3 diffuse=kD*base/PI;
@@ -330,6 +398,22 @@ void main(){
         specColor*=texture(u_SpecularColorMap,u_SpecularColorUvSet==1?specCUv1:specCUv0).rgb;
     }
     vec3 dielectricF0=specColor*(u_DielectricF0*specIntensity);
+    float iridescence=u_IridescenceFactor;
+    if(u_HasIridescenceMap){
+        vec2 iridUv0=ApplyUvTransform(v_TexCoord,u_IridescenceUvOffset,u_IridescenceUvScale,u_IridescenceUvRotation,u_IridescenceUvCenter);
+        vec2 iridUv1=ApplyUvTransform(v_TexCoord2,u_IridescenceUvOffset,u_IridescenceUvScale,u_IridescenceUvRotation,u_IridescenceUvCenter);
+        iridescence*=texture(u_IridescenceMap,u_IridescenceUvSet==1?iridUv1:iridUv0).r;
+    }
+    float iridThickness=u_IridescenceThicknessMax;
+    if(u_HasIridescenceThicknessMap){
+        vec2 iridThickUv0=ApplyUvTransform(v_TexCoord,u_IridescenceThickUvOffset,u_IridescenceThickUvScale,u_IridescenceThickUvRotation,u_IridescenceThickUvCenter);
+        vec2 iridThickUv1=ApplyUvTransform(v_TexCoord2,u_IridescenceThickUvOffset,u_IridescenceThickUvScale,u_IridescenceThickUvRotation,u_IridescenceThickUvCenter);
+        iridThickness=mix(u_IridescenceThicknessMin,u_IridescenceThicknessMax,
+            texture(u_IridescenceThicknessMap,u_IridescenceThickUvSet==1?iridThickUv1:iridThickUv0).g);
+    }
+    vec3 iridFresnel=iridescence>0.0
+        ? IridescentFresnel(1.0,u_IridescenceIor,dielectricF0,iridThickness,clamp(dot(N,V),0.0,1.0))
+        : vec3(0.0);
     vec3 F0=mix(dielectricF0,base.rgb,metallic);
     // Ambient: real split-sum IBL when baked textures are bound, otherwise the
     // original single authored term. The fallback contributes diffuse
@@ -374,7 +458,7 @@ void main(){
     vec3 result=ambient;
     vec3 direct=vec3(0.0);
     for(int i=0;i<MAX_LIGHTS;i++){if(i>=u_LightCount)break;
-        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic,anisoAt,anisoAb,anisoT,anisoB);
+        direct+=CalcLight(u_LightPos[i],u_LightColor[i],u_LightIntensity[i],v_WorldPos,N,V,base.rgb,F0,roughness,metallic,anisoAt,anisoAb,anisoT,anisoB,iridFresnel,iridescence);
         if(sheenColor.r>0.0||sheenColor.g>0.0||sheenColor.b>0.0){
             vec3 sheenL=normalize(u_LightPos[i]-v_WorldPos);
             float sheenNL=max(dot(N,sheenL),0.0);

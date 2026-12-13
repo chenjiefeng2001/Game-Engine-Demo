@@ -260,6 +260,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_anisotropy")
                 continue; // supported (direct anisotropic GGX)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_iridescence")
+                continue; // supported (thin-film Fresnel)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -293,6 +296,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_anisotropy")
                 continue; // supported (direct anisotropic GGX)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_materials_iridescence")
+                continue; // supported (thin-film Fresnel)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -1257,6 +1263,52 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                 !parseMaterialTexRef(
                     aniso["anisotropyTexture"], mat.anisotropyTexture,
                     LocJoin(loc, "extensions.KHR_materials_anisotropy.anisotropyTexture")))
+                return false;
+        }
+        if (jm.contains("extensions") && jm["extensions"].is_object() &&
+            jm["extensions"].contains("KHR_materials_iridescence") &&
+            jm["extensions"]["KHR_materials_iridescence"].is_object()) {
+            const Json& irid = jm["extensions"]["KHR_materials_iridescence"];
+            const auto iridNumber = [&](const char* field,
+                                        float* dst) -> bool {
+                if (!irid.contains(field))
+                    return true;
+                const Json& v = irid[field];
+                if (!v.is_number() || !std::isfinite(v.get<double>())) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, (std::string("extensions.KHR_materials_iridescence.") + field).c_str()),
+                         "iridescence value must be a finite number");
+                    return false;
+                }
+                *dst = static_cast<float>(v.get<double>());
+                return true;
+            };
+            if (!iridNumber("iridescenceFactor", &mat.iridescenceFactor) ||
+                !iridNumber("iridescenceIor", &mat.iridescenceIor) ||
+                !iridNumber("iridescenceThicknessMinimum",
+                            &mat.iridescenceThicknessMinimum) ||
+                !iridNumber("iridescenceThicknessMaximum",
+                            &mat.iridescenceThicknessMaximum))
+                return false;
+            mat.iridescenceFactor =
+                std::clamp(mat.iridescenceFactor, 0.0f, 1.0f);
+            if (mat.iridescenceIor <= 1.0f || mat.iridescenceThicknessMinimum < 0.0f ||
+                mat.iridescenceThicknessMaximum < 0.0f) {
+                Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                     LocJoin(loc, "extensions.KHR_materials_iridescence"),
+                     "iridescenceIor must be > 1 and thicknesses >= 0");
+                return false;
+            }
+            if (irid.contains("iridescenceTexture") &&
+                !parseMaterialTexRef(
+                    irid["iridescenceTexture"], mat.iridescenceTexture,
+                    LocJoin(loc, "extensions.KHR_materials_iridescence.iridescenceTexture")))
+                return false;
+            if (irid.contains("iridescenceThicknessTexture") &&
+                !parseMaterialTexRef(
+                    irid["iridescenceThicknessTexture"],
+                    mat.iridescenceThicknessTexture,
+                    LocJoin(loc, "extensions.KHR_materials_iridescence.iridescenceThicknessTexture")))
                 return false;
         }
         if (jm.contains("extensions") && jm["extensions"].is_object() &&

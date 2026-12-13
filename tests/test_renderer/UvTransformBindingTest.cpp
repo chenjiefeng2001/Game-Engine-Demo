@@ -140,6 +140,19 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     coatNormalTex.texCoord = 0;
     entry.material.ior = 2.5f;
     entry.material.doubleSided = true;
+    entry.material.iridescenceFactor = 0.8f;
+    entry.material.iridescenceIor = 1.6f;
+    entry.material.iridescenceThicknessMinimum = 200.0f;
+    entry.material.iridescenceThicknessMaximum = 800.0f;
+    auto& iridTex = entry.material.iridescenceTexture;
+    iridTex.present = true;
+    iridTex.hasUvTransform = true;
+    iridTex.uvOffset[0] = 0.03f;
+    iridTex.uvOffset[1] = 0.04f;
+    iridTex.texCoord = 1;
+    auto& iridThickTex = entry.material.iridescenceThicknessTexture;
+    iridThickTex.present = true;
+    iridThickTex.texCoord = 0;
     entry.material.anisotropyStrength = 0.6f;
     entry.material.anisotropyRotation = 0.5f;
     auto& anisoTex = entry.material.anisotropyTexture;
@@ -302,6 +315,17 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_FLOAT_EQ(fake->vec2s["u_AnisoUvOffset"][1], 0.09f);
     EXPECT_EQ(fake->ints["u_AnisotropyUvSet"], 1);
     EXPECT_EQ(fake->ints["u_HasAnisotropyMap"], 0);
+    EXPECT_FLOAT_EQ(fake->floats["u_IridescenceFactor"], 0.8f);
+    EXPECT_FLOAT_EQ(fake->floats["u_IridescenceIor"], 1.6f);
+    EXPECT_FLOAT_EQ(fake->floats["u_IridescenceThicknessMin"], 200.0f);
+    EXPECT_FLOAT_EQ(fake->floats["u_IridescenceThicknessMax"], 800.0f);
+    ASSERT_EQ(fake->vec2s.count("u_IridescenceUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_IridescenceUvOffset"][0], 0.03f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_IridescenceUvOffset"][1], 0.04f);
+    EXPECT_EQ(fake->ints["u_IridescenceUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasIridescenceMap"], 0);
+    EXPECT_EQ(fake->ints["u_HasIridescenceThicknessMap"], 0);
+    EXPECT_EQ(fake->ints["u_IridescenceThickUvSet"], 0);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);
