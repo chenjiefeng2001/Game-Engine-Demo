@@ -1295,10 +1295,29 @@ struct FbxClusterSkin {
     std::vector<double> weights;
 };
 
+// One FBX Shape deformer (blend shape): absolute control-space points
+// (dense when indexes is empty, sparse otherwise) + default weight.
+struct FbxShapeMorph {
+    std::vector<int64_t> indexes;
+    std::vector<double> points;
+    float weight = 1.0f;
+};
+
+// Shape deltas baked into geometry space, aligned later to the global
+// vertex list once every geometry has been processed.
+struct FbxBakedMorph {
+    uint32_t firstVertex = 0;
+    std::vector<int64_t> vertexControl;
+    std::vector<std::array<float, 3>> controlDeltas;
+    float weight = 1.0f;
+};
+
 bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                      ImportResult* result, size_t* totalVertices,
                      int64_t* outId, const float* modelMatrix,
-                     const std::vector<FbxClusterSkin>* clusters = nullptr) {
+                     const std::vector<FbxClusterSkin>* clusters = nullptr,
+                     const std::vector<FbxShapeMorph>* shapes = nullptr,
+                     std::vector<FbxBakedMorph>* bakedMorphs = nullptr) {
     int64_t geomId = 0;
     for (const auto& prop : geom.props) {
         if (PropInt64Value(prop, &geomId)) break;
@@ -1377,21 +1396,21 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
         }
     }
 
+    auto bakePoint = [&](double& x, double& y, double& z) {
+        if (!modelMatrix)
+            return;
+        const double ox = x, oy = y, oz = z;
+        x = modelMatrix[0] * ox + modelMatrix[4] * oy +
+            modelMatrix[8] * oz + modelMatrix[12];
+        y = modelMatrix[1] * ox + modelMatrix[5] * oy +
+            modelMatrix[9] * oz + modelMatrix[13];
+        z = modelMatrix[2] * ox + modelMatrix[6] * oy +
+            modelMatrix[10] * oz + modelMatrix[14];
+    };
     if (modelMatrix) {
-        for (size_t i = 0; i + 2 < controlPoints.size(); i += 3) {
-            const double x = controlPoints[i];
-            const double y = controlPoints[i + 1];
-            const double z = controlPoints[i + 2];
-            controlPoints[i] =
-                modelMatrix[0] * x + modelMatrix[4] * y + modelMatrix[8] * z +
-                modelMatrix[12];
-            controlPoints[i + 1] =
-                modelMatrix[1] * x + modelMatrix[5] * y + modelMatrix[9] * z +
-                modelMatrix[13];
-            controlPoints[i + 2] =
-                modelMatrix[2] * x + modelMatrix[6] * y + modelMatrix[10] * z +
-                modelMatrix[14];
-        }
+        for (size_t i = 0; i + 2 < controlPoints.size(); i += 3)
+            bakePoint(controlPoints[i], controlPoints[i + 1],
+                      controlPoints[i + 2]);
     }
 
     std::vector<double> normals;
@@ -1527,6 +1546,9 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
     }
 
     const uint32_t firstIndex = static_cast<uint32_t>(ir->indices.size());
+    const uint32_t geomFirstVertex =
+        static_cast<uint32_t>(ir->vertices.size());
+    std::vector<int64_t> vertexControl;
     std::unordered_map<CornerKey, uint32_t, CornerKeyHash> dedupe;
     size_t cornerOrdinal = 0;
     int64_t triangleOrdinal = 0;
@@ -1659,6 +1681,7 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
         }
         const uint32_t index = static_cast<uint32_t>(ir->vertices.size());
         dedupe[key] = index;
+        vertexControl.push_back(control);
         ir->vertices.push_back(vertex);
         ir->indices.push_back(index);
         ++(*totalVertices);
@@ -1711,6 +1734,45 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
         }
         cornerOrdinal += polygon.size();
         if (!ok) return false;
+    }
+
+    // Blend shapes: bake each shape's absolute points with the same
+    // model transform and record per-control-point deltas; alignment
+    // to the global vertex list happens after all geometries.
+    if (shapes && bakedMorphs) {
+        for (const FbxShapeMorph& shape : *shapes) {
+            const bool dense = shape.indexes.empty();
+            const size_t pointCount = shape.points.size() / 3;
+            if (shape.points.size() % 3 != 0 ||
+                (!dense && shape.indexes.size() != pointCount) ||
+                (dense && pointCount != controlCount)) {
+                result->diagnostics.push_back(
+                    {ImportSeverity::Warning, kCodeFbxStructure, geom.name,
+                     "blend shape points malformed; shape skipped"});
+                continue;
+            }
+            FbxBakedMorph baked;
+            baked.firstVertex = geomFirstVertex;
+            baked.vertexControl = vertexControl;
+            baked.weight = shape.weight;
+            baked.controlDeltas.assign(controlCount, {0.0f, 0.0f, 0.0f});
+            for (size_t i = 0; i < pointCount; ++i) {
+                const int64_t cp =
+                    dense ? static_cast<int64_t>(i) : shape.indexes[i];
+                if (cp < 0 || static_cast<size_t>(cp) >= controlCount)
+                    continue;
+                double sx = shape.points[i * 3];
+                double sy = shape.points[i * 3 + 1];
+                double sz = shape.points[i * 3 + 2];
+                bakePoint(sx, sy, sz);
+                const size_t base = static_cast<size_t>(cp) * 3;
+                baked.controlDeltas[static_cast<size_t>(cp)] = {
+                    static_cast<float>(sx - controlPoints[base]),
+                    static_cast<float>(sy - controlPoints[base + 1]),
+                    static_cast<float>(sz - controlPoints[base + 2])};
+            }
+            bakedMorphs->push_back(std::move(baked));
+        }
     }
 
     MeshPrimitiveIR prim;
@@ -1882,6 +1944,7 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
     // treated as undirected here because exporters vary the written
     // direction; bone indices follow Objects document order per skin.
     std::unordered_map<int64_t, std::vector<FbxClusterSkin>> clustersByGeom;
+    std::unordered_map<int64_t, std::vector<FbxShapeMorph>> shapesByGeom;
     {
         std::unordered_set<int64_t> geometryIds;
         std::unordered_set<int64_t> skinIds;
@@ -1892,6 +1955,13 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
         };
         std::vector<RawCluster> rawClusters;
         std::unordered_set<int64_t> clusterIdSet;
+        std::unordered_set<int64_t> blendShapeIds;
+        struct RawShape {
+            int64_t id = 0;
+            FbxShapeMorph morph;
+        };
+        std::vector<RawShape> rawShapes;
+        std::unordered_set<int64_t> shapeIdSet;
         for (const auto& child : objects->children) {
             int64_t nodeId = 0;
             bool haveId = false;
@@ -1904,13 +1974,59 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             } else if (child.name == "Deformer") {
                 bool isSkin = false;
                 bool isCluster = false;
+                bool isBlendShape = false;
+                bool isShape = false;
                 for (const auto& prop : child.props) {
                     std::string text;
                     if (PropStringValue(prop, &text)) {
                         const std::string stripped = FbxStripAtNul(text);
                         if (stripped == "Skin") isSkin = true;
                         if (stripped == "Cluster") isCluster = true;
+                        // Shape/BlendShape carry the subtype after the
+                        // \x01 separator ("Name\0\x01Shape").
+                        const size_t sep = text.rfind('\x01');
+                        const std::string typeText =
+                            sep != std::string::npos
+                                ? text.substr(sep + 1)
+                                : stripped;
+                        if (typeText == "BlendShape") isBlendShape = true;
+                        if (typeText == "Shape") isShape = true;
                     }
+                }
+                if (isBlendShape) {
+                    blendShapeIds.insert(nodeId);
+                } else if (isShape) {
+                    RawShape raw;
+                    raw.id = nodeId;
+                    if (const FbxNode* idxNode = FindChild(child, "Indexes");
+                        idxNode && !idxNode->props.empty())
+                        DecodeFbxArray(idxNode->props.front(), false,
+                                       nullptr, &raw.morph.indexes);
+                    if (const FbxNode* vertsNode = FindChild(child, "Vertices");
+                        vertsNode && !vertsNode->props.empty())
+                        DecodeFbxArray(vertsNode->props.front(), true,
+                                       &raw.morph.points, nullptr);
+                    // Default weight from Properties70 "Weight" (percent).
+                    if (const FbxNode* props70 =
+                            FindChild(child, "Properties70")) {
+                        for (const auto& p : props70->children) {
+                            if (p.name != "P" || p.props.size() < 5)
+                                continue;
+                            std::string pname;
+                            if (!PropStringValue(p.props[0], &pname) ||
+                                pname != "Weight")
+                                continue;
+                            std::vector<double> values;
+                            if (PropNumericValues(p.props[4], &values) &&
+                                !values.empty() &&
+                                std::isfinite(values[0]))
+                                raw.morph.weight =
+                                    static_cast<float>(values[0] / 100.0);
+                            break;
+                        }
+                    }
+                    rawShapes.push_back(std::move(raw));
+                    shapeIdSet.insert(nodeId);
                 }
                 if (isSkin) {
                     skinIds.insert(nodeId);
@@ -1941,6 +2057,32 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 skinByCluster[childId] = parentId;
             if (clusterIdSet.count(parentId) && skinIds.count(childId))
                 skinByCluster[parentId] = childId;
+        }
+        // Blend shapes resolve like clusters: Shape OO BlendShape OO
+        // Geometry (undirected, exporter direction varies).
+        {
+            std::unordered_map<int64_t, int64_t> geomByBlend;
+            std::unordered_map<int64_t, int64_t> blendByShape;
+            for (const auto& [childId, parentId] : parentByChild) {
+                if (geometryIds.count(childId) && blendShapeIds.count(parentId))
+                    geomByBlend[parentId] = childId;
+                if (geometryIds.count(parentId) && blendShapeIds.count(childId))
+                    geomByBlend[childId] = parentId;
+                if (shapeIdSet.count(childId) && blendShapeIds.count(parentId))
+                    blendByShape[childId] = parentId;
+                if (shapeIdSet.count(parentId) && blendShapeIds.count(childId))
+                    blendByShape[parentId] = childId;
+            }
+            for (auto& raw : rawShapes) {
+                const auto blendIt = blendByShape.find(raw.id);
+                if (blendIt == blendByShape.end())
+                    continue;
+                const auto geomIt = geomByBlend.find(blendIt->second);
+                if (geomIt == geomByBlend.end())
+                    continue;
+                shapesByGeom[geomIt->second].push_back(
+                    std::move(raw.morph));
+            }
         }
         std::unordered_map<int64_t, int64_t> boneModelByCluster;
         for (const auto& root : roots) {
@@ -1980,6 +2122,7 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
     }
 
     std::unordered_map<int64_t, int32_t> fileBoneIndexByModel;
+    std::vector<FbxBakedMorph> bakedMorphs;
     size_t totalVertices = 0;
     std::vector<int64_t> geomIds;
     for (const auto& child : objects->children) {
@@ -2160,10 +2303,33 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             clustersIt != clustersByGeom.end() && !clustersIt->second.empty()
                 ? &clustersIt->second
                 : nullptr;
+        const auto shapesIt = shapesByGeom.find(geomId);
+        const std::vector<FbxShapeMorph>* geomShapes =
+            shapesIt != shapesByGeom.end() && !shapesIt->second.empty()
+                ? &shapesIt->second
+                : nullptr;
         if (!ProcessGeometry(child, &result.mesh, &result, &totalVertices,
-                             &geomId, modelMatrix, geomClusters))
+                             &geomId, modelMatrix, geomClusters, geomShapes,
+                             &bakedMorphs))
             return result;
         geomIds.push_back(geomId);
+    }
+    // Align baked shape deltas to the global deduped vertex list.
+    for (auto& baked : bakedMorphs) {
+        MorphTargetIR target;
+        target.positionDeltas.assign(result.mesh.vertices.size(),
+                                     {0.0f, 0.0f, 0.0f});
+        for (size_t i = 0; i < baked.vertexControl.size(); ++i) {
+            const int64_t cp = baked.vertexControl[i];
+            const uint32_t vi = baked.firstVertex + static_cast<uint32_t>(i);
+            if (cp >= 0 &&
+                static_cast<size_t>(cp) < baked.controlDeltas.size() &&
+                vi < target.positionDeltas.size())
+                target.positionDeltas[vi] =
+                    baked.controlDeltas[static_cast<size_t>(cp)];
+        }
+        result.mesh.morphTargets.push_back(std::move(target));
+        result.mesh.morphDefaultWeights.push_back(baked.weight);
     }
     AssignFbxMaterials(roots, geomIds, &result.mesh, materialInfos, &result);
 

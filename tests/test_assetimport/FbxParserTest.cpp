@@ -724,6 +724,62 @@ TEST(FbxParserTest, CompressedEmbeddedVideoMediaInflates) {
     EXPECT_EQ(r.mesh.imageBytes[0], payload);
 }
 
+TEST(FbxParserTest, BinaryBlendShapeBecomesStaticMorphTarget) {
+    NodeSpec blend{
+        "Deformer",
+        {Int64Prop(950),
+         StringProp(std::string("BS") + '\0' + '\x01' + "BlendShape")},
+        {}};
+    NodeSpec shape{
+        "Deformer",
+        {Int64Prop(951),
+         StringProp(std::string("Smile") + '\0' + '\x01' + "Shape")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1, 2})}, {}},
+         NodeSpec{"Vertices",
+                  {DoubleArrayProp({0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                                    2.0})},
+                  {}},
+         NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Weight"), StringProp("Weight"),
+                             StringProp("A"), StringProp(""),
+                             DoubleScalarProp(50.0)},
+                            {}}}}}};
+    NodeSpec connections{"Connections", {},
+                         {NodeSpec{"C",
+                                  {StringProp("OO"), Int64Prop(951),
+                                   Int64Prop(950)},
+                                  {}},
+                          NodeSpec{"C",
+                                   {StringProp("OO"), Int64Prop(950),
+                                    Int64Prop(12345)},
+                                   {}}}};
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                   {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3}),
+                    blend, shape}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.morphTargets.size(), 1u);
+    const auto& deltas = r.mesh.morphTargets[0].positionDeltas;
+    ASSERT_EQ(deltas.size(), r.mesh.vertices.size());
+    ASSERT_EQ(deltas.size(), 3u);
+    EXPECT_FLOAT_EQ(deltas[0][0], 0.0f);
+    EXPECT_FLOAT_EQ(deltas[0][1], 1.0f);
+    EXPECT_FLOAT_EQ(deltas[0][2], 0.0f);
+    EXPECT_FLOAT_EQ(deltas[1][0], 0.0f);
+    EXPECT_FLOAT_EQ(deltas[1][1], 0.0f);
+    EXPECT_FLOAT_EQ(deltas[2][1], -1.0f);
+    EXPECT_FLOAT_EQ(deltas[2][2], 2.0f);
+    ASSERT_EQ(r.mesh.morphDefaultWeights.size(), 1u);
+    EXPECT_FLOAT_EQ(r.mesh.morphDefaultWeights[0], 0.5f);
+}
+
 TEST(FbxParserTest, BinaryModelTransformsBakeIntoVertices) {
     auto lcl = [](const char* name, double x, double y, double z) {
         return NodeSpec{"P",
