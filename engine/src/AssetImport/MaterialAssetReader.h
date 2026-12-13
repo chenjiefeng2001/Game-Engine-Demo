@@ -34,6 +34,9 @@ struct MaterialAsset
     float emissiveFactor[3] = {0, 0, 0};
     bool unlit = false;
     float specularFactor = 1.0f;
+    float specularColorFactor[3] = {1, 1, 1};
+    MaterialTextureRef specularTexture;
+    MaterialTextureRef specularColorTexture;
     float emissiveStrength = 1.0f;
     float alphaCutoff = 0.5f;
     uint8_t alphaMode = 0; // 0=OPAQUE 1=MASK 2=BLEND

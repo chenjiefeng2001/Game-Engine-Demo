@@ -293,7 +293,7 @@ TEST(GltfParserTest, KhrMaterialsUnlitParsesAndIsAcceptedAsRequired) {
     EXPECT_TRUE(result.mesh.materials[0].unlit);
 }
 
-TEST(GltfParserTest, KhrMaterialsSpecularFactorParsesTexturesWarn) {
+TEST(GltfParserTest, KhrMaterialsSpecularFactorAndColorParse) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["extensionsRequired"] =
@@ -318,8 +318,49 @@ TEST(GltfParserTest, KhrMaterialsSpecularFactorParsesTexturesWarn) {
     }();
     ASSERT_EQ(result.mesh.materials.size(), 1u);
     EXPECT_FLOAT_EQ(result.mesh.materials[0].specularFactor, 0.25f);
-    EXPECT_TRUE(HasDiag(result, kCodeExtensionIgnored))
-        << "specular color/textures must warn (scalar only)";
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].specularColorFactor[0], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].specularColorFactor[1], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.materials[0].specularColorFactor[2], 0.25f);
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+}
+
+TEST(GltfParserTest, KhrMaterialsSpecularTexturesParse) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
+    built.doc["images"] = Json::array({Json::object(
+        {{"bufferView", built.doc["bufferViews"].size()},
+         {"mimeType", "image/png"}})});
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0},
+         {"byteOffset", static_cast<uint32_t>(built.bin.size())},
+         {"byteLength", 16}}));
+    built.doc["textures"] =
+        Json::array({Json::object({{"source", 0}})});
+    built.doc["extensionsUsed"] =
+        Json::array({"KHR_materials_specular"});
+    built.doc["materials"][0]["extensions"] = Json::object(
+        {{"KHR_materials_specular",
+          Json::object({
+              {"specularTexture",
+               Json::object({{"index", 0}, {"texCoord", 1}})},
+              {"specularColorTexture", Json::object({{"index", 0}})}})}});
+    built.json = built.doc.dump();
+    std::vector<uint8_t> binAndImage = built.bin;
+    for (int i = 0; i < 16; ++i) binAndImage.push_back(0xFF);
+    const std::vector<uint8_t> glb = MakeGlb(built.json, binAndImage);
+    const ImportResult result = GltfParser::ParseGlb(glb, "");
+    ASSERT_TRUE(result.ok) << [&] {
+        std::string msg;
+        for (const auto& dg : result.diagnostics)
+            msg += std::string(dg.code) + " : " + dg.message + "\n";
+        return msg;
+    }();
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& mat = result.mesh.materials[0];
+    EXPECT_TRUE(mat.specularTexture.present);
+    EXPECT_EQ(mat.specularTexture.texCoord, 1u);
+    EXPECT_TRUE(mat.specularColorTexture.present);
+    EXPECT_EQ(mat.specularColorTexture.texCoord, 0u);
 }
 
 TEST(GltfParserTest, KhrMaterialsEmissiveStrengthParses) {

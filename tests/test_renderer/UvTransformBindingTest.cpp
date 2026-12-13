@@ -126,6 +126,23 @@ Engine::AssetImport::MeshMaterialBinding MakeBinding(bool normalTransformed,
     entry.material.baseColorFactor[3] = 1.0f;
     entry.material.unlit = unlit;
     entry.material.specularFactor = 0.25f;
+    entry.material.specularColorFactor[0] = 0.9f;
+    entry.material.specularColorFactor[1] = 0.8f;
+    entry.material.specularColorFactor[2] = 0.7f;
+    auto& specTex = entry.material.specularTexture;
+    specTex.present = true;
+    specTex.hasUvTransform = true;
+    specTex.uvOffset[0] = 0.15f;
+    specTex.uvOffset[1] = 0.35f;
+    specTex.uvScale[0] = 2.0f;
+    specTex.uvScale[1] = 2.0f;
+    specTex.texCoord = 1;
+    auto& specColorTex = entry.material.specularColorTexture;
+    specColorTex.present = true;
+    specColorTex.hasUvTransform = true;
+    specColorTex.uvOffset[0] = -0.3f;
+    specColorTex.uvOffset[1] = 0.05f;
+    specColorTex.texCoord = 0;
     entry.material.emissiveStrength = 2.5f;
     binding.slotCount = 1;
     binding.slots.push_back(entry);
@@ -201,6 +218,20 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
 
     EXPECT_EQ(fake->ints["u_UnlitMaterial"], 1);
     EXPECT_FLOAT_EQ(fake->floats["u_SpecularStrength"], 0.125f);
+    ASSERT_EQ(fake->vec3s.count("u_SpecularColor"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_SpecularColor"][0], 0.9f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_SpecularColor"][1], 0.8f);
+    EXPECT_FLOAT_EQ(fake->vec3s["u_SpecularColor"][2], 0.7f);
+    ASSERT_EQ(fake->vec2s.count("u_SpecUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_SpecUvOffset"][0], 0.15f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_SpecUvOffset"][1], 0.35f);
+    EXPECT_EQ(fake->ints["u_SpecularUvSet"], 1);
+    EXPECT_EQ(fake->ints["u_HasSpecularMap"], 0);
+    ASSERT_EQ(fake->vec2s.count("u_SpecColorUvOffset"), 1u);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_SpecColorUvOffset"][0], -0.3f);
+    EXPECT_FLOAT_EQ(fake->vec2s["u_SpecColorUvOffset"][1], 0.05f);
+    EXPECT_EQ(fake->ints["u_SpecularColorUvSet"], 0);
+    EXPECT_EQ(fake->ints["u_HasSpecularColorMap"], 0);
     ASSERT_EQ(fake->vec2s.count("u_UvOffset"), 1u)
         << "base transform must be written";
     EXPECT_FLOAT_EQ(fake->vec2s["u_UvOffset"][0], 0.25f);

@@ -39,6 +39,8 @@ struct MaterialBindingEntry
     MaterialBindingTexture occlusion;
     MaterialBindingTexture emissive;
     MaterialBindingTexture metallicRoughness;
+    MaterialBindingTexture specular;
+    MaterialBindingTexture specularColor;
 };
 
 struct MeshMaterialBinding

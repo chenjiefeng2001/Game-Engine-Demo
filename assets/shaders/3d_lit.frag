@@ -23,6 +23,15 @@ uniform vec2 u_EmissiveUvOffset=vec2(0.0);uniform vec2 u_EmissiveUvScale=vec2(1.
 uniform float u_EmissiveUvRotation=0.0;uniform vec2 u_EmissiveUvCenter=vec2(0.0);
 uniform vec3 u_Emissive=vec3(0.0);
 uniform int u_UnlitMaterial=0;
+uniform vec3 u_SpecularColor=vec3(1.0);
+uniform sampler2D u_SpecularMap;uniform bool u_HasSpecularMap=false;
+uniform int u_SpecularUvSet=0;
+uniform vec2 u_SpecUvOffset=vec2(0.0);uniform vec2 u_SpecUvScale=vec2(1.0);
+uniform float u_SpecUvRotation=0.0;uniform vec2 u_SpecUvCenter=vec2(0.0);
+uniform sampler2D u_SpecularColorMap;uniform bool u_HasSpecularColorMap=false;
+uniform int u_SpecularColorUvSet=0;
+uniform vec2 u_SpecColorUvOffset=vec2(0.0);uniform vec2 u_SpecColorUvScale=vec2(1.0);
+uniform float u_SpecColorUvRotation=0.0;uniform vec2 u_SpecColorUvCenter=vec2(0.0);
 uniform int u_BaseUvSet=0;uniform int u_NormalUvSet=0;
 uniform sampler2D u_NormalMap;uniform bool u_HasNormalMap;uniform float u_NormalStrength=1;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -188,7 +197,19 @@ void main(){
     float metallic=clamp(u_Metallic*mrMap.b,0.0,1.0);
     // The authored specular strength only scales the dielectric F0; metals get
     // their reflectance from the albedo, as the metallic workflow requires.
-    vec3 dielectricF0=vec3(0.04*clamp(u_SpecularStrength*2.0,0.0,1.0));
+    float specIntensity=clamp(u_SpecularStrength*2.0,0.0,1.0);
+    vec3 specColor=u_SpecularColor;
+    if(u_HasSpecularMap){
+        vec2 specUv0=ApplyUvTransform(v_TexCoord,u_SpecUvOffset,u_SpecUvScale,u_SpecUvRotation,u_SpecUvCenter);
+        vec2 specUv1=ApplyUvTransform(v_TexCoord2,u_SpecUvOffset,u_SpecUvScale,u_SpecUvRotation,u_SpecUvCenter);
+        specIntensity*=texture(u_SpecularMap,u_SpecularUvSet==1?specUv1:specUv0).b;
+    }
+    if(u_HasSpecularColorMap){
+        vec2 specCUv0=ApplyUvTransform(v_TexCoord,u_SpecColorUvOffset,u_SpecColorUvScale,u_SpecColorUvRotation,u_SpecColorUvCenter);
+        vec2 specCUv1=ApplyUvTransform(v_TexCoord2,u_SpecColorUvOffset,u_SpecColorUvScale,u_SpecColorUvRotation,u_SpecColorUvCenter);
+        specColor*=texture(u_SpecularColorMap,u_SpecularColorUvSet==1?specCUv1:specCUv0).rgb;
+    }
+    vec3 dielectricF0=specColor*(0.04*specIntensity);
     vec3 F0=mix(dielectricF0,base.rgb,metallic);
     // Ambient: real split-sum IBL when baked textures are bound, otherwise the
     // original single authored term. The fallback contributes diffuse

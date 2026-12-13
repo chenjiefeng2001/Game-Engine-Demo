@@ -130,7 +130,8 @@ MaterialAssetReadResult ReadMaterialAssetJson(
         "metallicFactor", "roughnessFactor", "emissiveFactor", "alphaCutoff",
         "alphaMode", "baseColorTexture", "normalTexture", "occlusionTexture",
         "emissiveTexture", "metallicRoughnessTexture", "unlit",
-        "specularFactor", "emissiveStrength"};
+        "specularFactor", "emissiveStrength", "specularColorFactor",
+        "specularTexture", "specularColorTexture"};
     for (const auto& item : doc.items()) {
         if (rootKeys.find(item.key()) == rootKeys.end())
             return Fail(kCodeMaterialAssetParse,
@@ -215,6 +216,21 @@ MaterialAssetReadResult ReadMaterialAssetJson(
                         &out.metallicRoughness, "metallicRoughnessTexture"))
         return Fail(kCodeMaterialAssetInvalid,
                     "metallicRoughnessTexture invalid");
+    // Specular slots are optional for backward compatibility: assets
+    // written before they existed simply have no specular references.
+    if (doc.contains("specularTexture") &&
+        !ReadTextureRef(doc["specularTexture"], &out.specularTexture,
+                        "specularTexture"))
+        return Fail(kCodeMaterialAssetInvalid, "specularTexture invalid");
+    if (doc.contains("specularColorTexture") &&
+        !ReadTextureRef(doc["specularColorTexture"],
+                        &out.specularColorTexture, "specularColorTexture"))
+        return Fail(kCodeMaterialAssetInvalid,
+                    "specularColorTexture invalid");
+    if (doc.contains("specularColorFactor") &&
+        !ReadFloatArray(doc["specularColorFactor"],
+                        out.specularColorFactor, 3))
+        return Fail(kCodeMaterialAssetInvalid, "specularColorFactor invalid");
 
     MaterialAssetReadResult result;
     result.ok = true;
