@@ -250,12 +250,32 @@ TEST(SkinningS1Test, SpecularFactorRoundTripsThroughMaterialAsset) {
     MaterialIR mat;
     mat.name = "SpecMat";
     mat.specularFactor = 0.25f;
+    mat.specularColorFactor[0] = 0.9f;
+    mat.specularColorFactor[1] = 0.8f;
+    mat.specularColorFactor[2] = 0.7f;
+    mat.specularTexture.present = true;
+    mat.specularTexture.imageIndex = 0;
+    mat.specularTexture.resolvedAssetPath = "textures/spec.png";
+    mat.specularTexture.texCoord = 1;
+    mat.specularColorTexture.present = true;
+    mat.specularColorTexture.imageIndex = 0;
+    mat.specularColorTexture.resolvedAssetPath = "textures/speccolor.png";
     const std::string text = SerializeMaterialAssetJson(mat, 0);
     EXPECT_NE(text.find("\"specularFactor\":0.25"), std::string::npos);
     const auto read = ReadMaterialAssetJson(
         std::vector<uint8_t>(text.begin(), text.end()));
     ASSERT_TRUE(read.ok) << read.error;
     EXPECT_FLOAT_EQ(read.material.specularFactor, 0.25f);
+    EXPECT_FLOAT_EQ(read.material.specularColorFactor[0], 0.9f);
+    EXPECT_FLOAT_EQ(read.material.specularColorFactor[1], 0.8f);
+    EXPECT_FLOAT_EQ(read.material.specularColorFactor[2], 0.7f);
+    ASSERT_TRUE(read.material.specularTexture.present);
+    EXPECT_EQ(read.material.specularTexture.assetPath,
+              std::string("textures/spec.png"));
+    EXPECT_EQ(read.material.specularTexture.texCoord, 1u);
+    ASSERT_TRUE(read.material.specularColorTexture.present);
+    EXPECT_EQ(read.material.specularColorTexture.assetPath,
+              std::string("textures/speccolor.png"));
 
     MaterialIR plain;
     plain.name = "PlainMat";

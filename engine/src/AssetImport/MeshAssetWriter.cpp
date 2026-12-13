@@ -236,6 +236,14 @@ std::string SerializeMaterialAssetJson(const MaterialIR& material,
     doc["occlusionTexture"] = TexRef(material.occlusion);
     doc["emissiveTexture"] = TexRef(material.emissive);
     doc["metallicRoughnessTexture"] = TexRef(material.metallicRoughness);
+    doc["specularTexture"] = TexRef(material.specularTexture);
+    doc["specularColorTexture"] = TexRef(material.specularColorTexture);
+    if (material.specularColorFactor[0] != 1.0f ||
+        material.specularColorFactor[1] != 1.0f ||
+        material.specularColorFactor[2] != 1.0f)
+        doc["specularColorFactor"] = Json::array(
+            {material.specularColorFactor[0], material.specularColorFactor[1],
+             material.specularColorFactor[2]});
     return doc.dump();
 }
 

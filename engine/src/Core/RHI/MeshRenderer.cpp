@@ -417,6 +417,22 @@ namespace Engine {
                               ? static_cast<int>(
                                     slot0.material.emissive.texCoord)
                               : 0);
+            writeUvTransform("u_SpecUv", slot0.material.specularTexture);
+            writeUvTransform("u_SpecColorUv",
+                             slot0.material.specularColorTexture);
+            shader.SetInt("u_SpecularUvSet",
+                          slot0.material.specularTexture.present
+                              ? static_cast<int>(
+                                    slot0.material.specularTexture.texCoord)
+                              : 0);
+            shader.SetInt("u_SpecularColorUvSet",
+                          slot0.material.specularColorTexture.present
+                              ? static_cast<int>(slot0.material
+                                                     .specularColorTexture
+                                                     .texCoord)
+                              : 0);
+            shader.SetVec3("u_SpecularColor",
+                           slot0.material.specularColorFactor);
         }
         if (slot0.baseColor.gpu && slot0.baseColor.gpu->IsValid()) {
             slot0.baseColor.gpu->GetTexture()->Bind(0);
@@ -464,6 +480,20 @@ namespace Engine {
             shader.SetInt("u_HasEmissiveMap", 1);
         } else {
             shader.SetInt("u_HasEmissiveMap", 0);
+        }
+        if (slot0.specular.gpu && slot0.specular.gpu->IsValid()) {
+            slot0.specular.gpu->GetTexture()->Bind(13);
+            shader.SetInt("u_SpecularMap", 13);
+            shader.SetInt("u_HasSpecularMap", 1);
+        } else {
+            shader.SetInt("u_HasSpecularMap", 0);
+        }
+        if (slot0.specularColor.gpu && slot0.specularColor.gpu->IsValid()) {
+            slot0.specularColor.gpu->GetTexture()->Bind(14);
+            shader.SetInt("u_SpecularColorMap", 14);
+            shader.SetInt("u_HasSpecularColorMap", 1);
+        } else {
+            shader.SetInt("u_HasSpecularColorMap", 0);
         }
     }
 
@@ -985,6 +1015,24 @@ namespace Engine {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
                 m_Shader->SetInt("u_UnlitMaterial", 0);
+                {
+                    static const float kSpecWhite[3] = {1.0f, 1.0f, 1.0f};
+                    static const float kZero2[2] = {0.0f, 0.0f};
+                    static const float kOne2[2] = {1.0f, 1.0f};
+                    m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetInt("u_HasSpecularMap", 0);
+                    m_Shader->SetInt("u_HasSpecularColorMap", 0);
+                    m_Shader->SetInt("u_SpecularUvSet", 0);
+                    m_Shader->SetInt("u_SpecularColorUvSet", 0);
+                    m_Shader->SetVec2("u_SpecUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecColorUvCenter", kZero2);
+                }
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
@@ -1027,6 +1075,24 @@ namespace Engine {
                 static const float kUvZero3[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kUvZero3);
                 m_Shader->SetInt("u_UnlitMaterial", 0);
+                {
+                    static const float kSpecWhite[3] = {1.0f, 1.0f, 1.0f};
+                    static const float kZero2[2] = {0.0f, 0.0f};
+                    static const float kOne2[2] = {1.0f, 1.0f};
+                    m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetInt("u_HasSpecularMap", 0);
+                    m_Shader->SetInt("u_HasSpecularColorMap", 0);
+                    m_Shader->SetInt("u_SpecularUvSet", 0);
+                    m_Shader->SetInt("u_SpecularColorUvSet", 0);
+                    m_Shader->SetVec2("u_SpecUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecColorUvCenter", kZero2);
+                }
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1303,6 +1369,24 @@ namespace Engine {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
                 m_Shader->SetInt("u_UnlitMaterial", 0);
+                {
+                    static const float kSpecWhite[3] = {1.0f, 1.0f, 1.0f};
+                    static const float kZero2[2] = {0.0f, 0.0f};
+                    static const float kOne2[2] = {1.0f, 1.0f};
+                    m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetInt("u_HasSpecularMap", 0);
+                    m_Shader->SetInt("u_HasSpecularColorMap", 0);
+                    m_Shader->SetInt("u_SpecularUvSet", 0);
+                    m_Shader->SetInt("u_SpecularColorUvSet", 0);
+                    m_Shader->SetVec2("u_SpecUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecColorUvCenter", kZero2);
+                }
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
@@ -1379,6 +1463,24 @@ namespace Engine {
                 static const float kUvZero3[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kUvZero3);
                 m_Shader->SetInt("u_UnlitMaterial", 0);
+                {
+                    static const float kSpecWhite[3] = {1.0f, 1.0f, 1.0f};
+                    static const float kZero2[2] = {0.0f, 0.0f};
+                    static const float kOne2[2] = {1.0f, 1.0f};
+                    m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetInt("u_HasSpecularMap", 0);
+                    m_Shader->SetInt("u_HasSpecularColorMap", 0);
+                    m_Shader->SetInt("u_SpecularUvSet", 0);
+                    m_Shader->SetInt("u_SpecularColorUvSet", 0);
+                    m_Shader->SetVec2("u_SpecUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecColorUvCenter", kZero2);
+                }
             }
             const auto& materialOverride = meshComp->GetMaterialOverride();
             ApplyLightProbe(*m_Shader,
@@ -1654,6 +1756,24 @@ namespace Engine {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
                 m_Shader->SetInt("u_UnlitMaterial", 0);
+                {
+                    static const float kSpecWhite[3] = {1.0f, 1.0f, 1.0f};
+                    static const float kZero2[2] = {0.0f, 0.0f};
+                    static const float kOne2[2] = {1.0f, 1.0f};
+                    m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetInt("u_HasSpecularMap", 0);
+                    m_Shader->SetInt("u_HasSpecularColorMap", 0);
+                    m_Shader->SetInt("u_SpecularUvSet", 0);
+                    m_Shader->SetInt("u_SpecularColorUvSet", 0);
+                    m_Shader->SetVec2("u_SpecUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecColorUvCenter", kZero2);
+                }
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);
@@ -1921,6 +2041,24 @@ namespace Engine {
                 static const float kZeroEmissive[3] = {0.0f, 0.0f, 0.0f};
                 m_Shader->SetVec3("u_Emissive", kZeroEmissive);
                 m_Shader->SetInt("u_UnlitMaterial", 0);
+                {
+                    static const float kSpecWhite[3] = {1.0f, 1.0f, 1.0f};
+                    static const float kZero2[2] = {0.0f, 0.0f};
+                    static const float kOne2[2] = {1.0f, 1.0f};
+                    m_Shader->SetVec3("u_SpecularColor", kSpecWhite);
+                    m_Shader->SetInt("u_HasSpecularMap", 0);
+                    m_Shader->SetInt("u_HasSpecularColorMap", 0);
+                    m_Shader->SetInt("u_SpecularUvSet", 0);
+                    m_Shader->SetInt("u_SpecularColorUvSet", 0);
+                    m_Shader->SetVec2("u_SpecUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecUvCenter", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvOffset", kZero2);
+                    m_Shader->SetVec2("u_SpecColorUvScale", kOne2);
+                    m_Shader->SetFloat("u_SpecColorUvRotation", 0.0f);
+                    m_Shader->SetVec2("u_SpecColorUvCenter", kZero2);
+                }
                 m_Shader->SetInt("u_HasMetallicRoughnessMap", 0);
                 m_Shader->SetInt("u_HasOcclusionMap", 0);
                 m_Shader->SetInt("u_HasEmissiveMap", 0);

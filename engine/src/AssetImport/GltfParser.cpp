@@ -978,13 +978,112 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                 }
                 mat.specularFactor = std::clamp(factor, 0.0f, 1.0f);
             }
-            if (spec.contains("specularTexture") ||
-                spec.contains("specularColorTexture") ||
-                spec.contains("specularColorFactor")) {
-                Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
-                     LocJoin(loc, "extensions.KHR_materials_specular"),
-                     "specular textures/color ignored (scalar factor only)");
+            if (spec.contains("specularColorFactor")) {
+                const Json& cf = spec["specularColorFactor"];
+                bool cfOk = cf.is_array() && cf.size() == 3;
+                for (int i = 0; cfOk && i < 3; ++i)
+                    cfOk = cf[i].is_number() &&
+                           std::isfinite(cf[i].get<double>());
+                if (!cfOk) {
+                    Diag(s, ImportSeverity::Error, kCodeValueInvalid,
+                         LocJoin(loc, "extensions.KHR_materials_specular.specularColorFactor"),
+                         "specularColorFactor must be 3 finite numbers");
+                    return false;
+                }
+                for (int i = 0; i < 3; ++i)
+                    mat.specularColorFactor[i] =
+                        static_cast<float>(cf[i].get<double>());
             }
+            const auto parseSpecularTexRef =
+                [&](const Json& jref, TextureReferenceIR& ref,
+                    const std::string& fieldLoc) -> bool {
+                if (!jref.is_object()) {
+                    Diag(s, ImportSeverity::Error, kCodeTexImageMissing,
+                         fieldLoc, "texture info must be an object");
+                    return false;
+                }
+                uint32_t texIdx = 0, coord = 0;
+                if (!GetU32(jref, "index", &texIdx)) {
+                    Diag(s, ImportSeverity::Error, kCodeTexImageMissing,
+                         fieldLoc + ".index", "texture index invalid");
+                    return false;
+                }
+                GetU32(jref, "texCoord", &coord);
+                if (coord > 1) {
+                    Diag(s, ImportSeverity::Warning,
+                         kCodeTexCoordSetUnsupported, fieldLoc,
+                         "texture UV set beyond _1 dropped in v1");
+                    return true;
+                }
+                if (texIdx >= imageOfTexture.size()) {
+                    Diag(s, ImportSeverity::Error, kCodeTexImageMissing,
+                         fieldLoc, "texture index out of range");
+                    return false;
+                }
+                const int32_t imgIdx = imageOfTexture[texIdx];
+                if (imgIdx < 0) {
+                    Diag(s, ImportSeverity::Error, kCodeTexImageMissing,
+                         fieldLoc, "texture lacks image source");
+                    return false;
+                }
+                ref.texCoord = coord;
+                ref.imageIndex = static_cast<uint32_t>(imgIdx);
+                ref.present = true;
+                if (jref.contains("extensions") &&
+                    jref["extensions"].is_object() &&
+                    jref["extensions"].contains("KHR_texture_transform")) {
+                    const Json& xt =
+                        jref["extensions"]["KHR_texture_transform"];
+                    bool xtOk = xt.is_object();
+                    const auto readPair = [&](const char* field,
+                                              float* dst) {
+                        if (!xt.contains(field)) return true;
+                        const Json& arr = xt[field];
+                        if (!arr.is_array() || arr.size() != 2) return false;
+                        for (int i = 0; i < 2; ++i) {
+                            if (!arr[i].is_number()) return false;
+                            dst[i] = static_cast<float>(arr[i].get<double>());
+                            if (!std::isfinite(dst[i])) return false;
+                        }
+                        return true;
+                    };
+                    float rotation = 0.0f;
+                    if (xtOk && xt.contains("rotation")) {
+                        if (!xt["rotation"].is_number()) {
+                            xtOk = false;
+                        } else {
+                            rotation = static_cast<float>(
+                                xt["rotation"].get<double>());
+                            xtOk = std::isfinite(rotation);
+                        }
+                    }
+                    if (xtOk) {
+                        xtOk = readPair("offset", ref.uvOffset) &&
+                               readPair("scale", ref.uvScale) &&
+                               readPair("center", ref.uvCenter);
+                    }
+                    if (xtOk) {
+                        ref.uvRotation = rotation;
+                        ref.hasUvTransform = true;
+                    } else {
+                        Diag(s, ImportSeverity::Warning, kCodeValueInvalid,
+                             fieldLoc,
+                             "malformed KHR_texture_transform ignored");
+                    }
+                }
+                return true;
+            };
+            if (spec.contains("specularTexture") &&
+                !parseSpecularTexRef(
+                    spec["specularTexture"], mat.specularTexture,
+                    LocJoin(loc, "extensions.KHR_materials_specular.specularTexture")))
+                return false;
+            if (spec.contains("specularColorTexture") &&
+                !parseSpecularTexRef(
+                    spec["specularColorTexture"],
+                    mat.specularColorTexture,
+                    LocJoin(loc, "extensions.KHR_materials_specular.specularColorTexture")))
+                return false;
         }
         if (jm.contains("extensions") && jm["extensions"].is_object() &&
             jm["extensions"].contains("KHR_materials_emissive_strength") &&
