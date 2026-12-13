@@ -22,6 +22,7 @@
 
 namespace Engine {
 class Mesh;
+namespace AssetImport { struct MeshMaterialBinding; }
 namespace RHI {
 
 // ════════════════════════════════════════════════════════════
@@ -83,6 +84,12 @@ struct RenderPacket {
     // Skinning snapshot index into SceneExtraction::skinning (-1 = static).
     int32_t skinningIndex = -1;
 
+    // Material snapshot index into SceneExtraction::materials (-1 = none;
+    // execution falls back to the component fields above).
+    int32_t materialIndex = -1;
+    float shininess = 32.0f;
+    float specularStrength = 0.5f;
+
     /// 从旧版 RenderCommand 转换（填充适量默认值）
     static RenderPacket FromRenderCommand(const RenderCommand& cmd,
                                           MeshHandle mesh,
@@ -133,6 +140,14 @@ struct SkinningSnapshot {
     uint32_t morphCount = 0;
 };
 
+/// Resolved material binding frozen at extraction time (per-entity
+/// override wins over the mesh-derived binding, mirroring Render()).
+/// Kept alive for the extraction's lifetime; applied by
+/// ExecuteRenderPackets so snapshot draws shade like live draws.
+struct MaterialSnapshot {
+    std::shared_ptr<const AssetImport::MeshMaterialBinding> binding;
+};
+
 struct SceneExtraction {
     /// 所有提取的渲染包
     std::vector<RenderPacket> packets;
@@ -140,12 +155,16 @@ struct SceneExtraction {
     /// Skinning snapshots referenced by packet skinningIndex.
     std::vector<SkinningSnapshot> skinning;
 
+    /// Material snapshots referenced by packet materialIndex.
+    std::vector<MaterialSnapshot> materials;
+
     /// 使用的线性分配器（临时内存，每帧重置）
     /// 使用 vector 的 push_back，后续可替换为 LinearAllocator
 
     void Clear() {
         packets.clear();
         skinning.clear();
+        materials.clear();
     }
 
     // 排序：按 SortKey 升序
