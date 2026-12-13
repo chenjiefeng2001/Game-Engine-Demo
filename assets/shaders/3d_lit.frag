@@ -231,6 +231,12 @@ float V_Neubelt(float dotNV,float dotNL){
 vec3 FresnelSchlick(float cosTheta,vec3 F0){
     return F0+(1.0-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
 }
+vec3 SchlickToF0(vec3 f,float f90,float dotVH){
+    float x=clamp(1.0-dotVH,0.0,1.0);
+    float x2=x*x;
+    float x5=clamp(x*x2*x2,0.0,0.9999);
+    return (f-vec3(f90)*x5)/(1.0-x5);
+}
 vec3 FresnelSchlickRoughness(float cosTheta,vec3 F0,float roughness){
     return F0+(max(vec3(1.0-roughness),F0)-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0);
 }
@@ -459,7 +465,10 @@ void main(){
     vec3 coatIndirect=vec3(0.0);
     if(u_HasIBL){
         float NdotV=max(dot(N,V),1e-4);
-        vec3 F=FresnelSchlickRoughness(NdotV,F0,roughness);
+        vec3 F0Indirect=F0;
+        if(iridescence>0.0)
+            F0Indirect=mix(F0,SchlickToF0(iridFresnel,1.0,NdotV),iridescence);
+        vec3 F=FresnelSchlickRoughness(NdotV,F0Indirect,roughness);
         vec3 kS=F;
         vec3 kD=(vec3(1.0)-F)*(1.0-metallic);
         vec3 irradiance=texture(u_IrradianceMap,N).rgb*u_IBLIntensity;
