@@ -15,8 +15,11 @@ namespace Engine::AssetImport {
 //
 // Decisions recorded in docs/P6-1B-GateB2-ObjMtl-Record.md: UV flip applies
 // once here (B1 protocol), materials resolve through mtllib + usemtl with
-// synthetic fallback slots for missing definitions, smoothing groups emit a
-// single ignore-warning per file, unknown directives warn once per token.
+// synthetic fallback slots for missing definitions. Smoothing groups
+// drive generated normals for corners without vn (shared within a
+// group, split per face when off; default group 1); unrecognized
+// group tokens warn once and read as off. Unknown directives warn
+// once per token.
 class ObjParser
 {
 public:
