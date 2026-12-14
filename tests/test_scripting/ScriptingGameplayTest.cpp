@@ -120,6 +120,32 @@ TEST_F(ScriptingGameplayTest, G4_Transform_TranslateAccumulates) {
         << eng.GetLastError().message;
 }
 
+// ── G4b: 旋转（欧拉度）与缩放 ───────────────────────────────
+TEST_F(ScriptingGameplayTest, G4b_Transform_RotationAndScale) {
+    EXPECT_TRUE(eng.RunString(
+        "h = Engine.entity.spawn('rotor')\n"
+        "local rx, ry, rz = Engine.transform.get_rotation(h)\n"
+        "assert(rx == 0.0 and ry == 0.0 and rz == 0.0)\n"
+        "assert(Engine.transform.set_rotation(h, 10.0, 20.0, 30.0))\n"
+        "rx, ry, rz = Engine.transform.get_rotation(h)\n"
+        "assert(math.abs(rx - 10.0) < 0.001 and math.abs(ry - 20.0) < 0.001 and math.abs(rz - 30.0) < 0.001)\n"
+        "local sx, sy, sz = Engine.transform.get_scale(h)\n"
+        "assert(sx == 1.0 and sy == 1.0 and sz == 1.0)\n"
+        "assert(Engine.transform.set_scale(h, 2.0, 3.0, 4.0))\n"
+        "sx, sy, sz = Engine.transform.get_scale(h)\n"
+        "assert(sx == 2.0 and sy == 3.0 and sz == 4.0)\n"))
+        << eng.GetLastError().message;
+
+    // Destroyed handle: accessors report failure/nil like position.
+    EXPECT_TRUE(eng.RunString(
+        "assert(Engine.entity.destroy(h))\n"
+        "assert(Engine.transform.get_rotation(h) == nil)\n"
+        "assert(Engine.transform.set_rotation(h, 1, 2, 3) == false)\n"
+        "assert(Engine.transform.get_scale(h) == nil)\n"
+        "assert(Engine.transform.set_scale(h, 1, 1, 1) == false)\n"))
+        << eng.GetLastError().message;
+}
+
 // ── G5: 全链路 —— Lua Player 脚本由输入驱动 ────────────────
 TEST_F(ScriptingGameplayTest, G5_VerticalSlice_PlayerDrivenByInput) {
     WriteScript("player.lua",
@@ -444,5 +470,5 @@ TEST_F(ScriptingGameplayTest, F2C_LuaCollider_ReflectedOnGameObject) {
     EXPECT_TRUE(col->IsEnabled());
     EXPECT_EQ(col->GetMask(), 8u);
     EXPECT_STREQ(col->GetComponentTypeName(), "Collider");
-    EXPECT_EQ(col->GetPropertyCount(), 8u);
+    EXPECT_EQ(col->GetPropertyCount(), 10u); // incl. halfZ + capsuleHeight
 }

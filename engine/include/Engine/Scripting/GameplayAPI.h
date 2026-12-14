@@ -63,6 +63,10 @@ namespace Scripting {
         bool     HandleGetPosition(uint32_t h, float& x, float& y, float& z);
         bool     HandleSetPosition(uint32_t h, float x, float y, float z);
         bool     HandleTranslate(uint32_t h, float dx, float dy, float dz);
+        bool     HandleGetRotation(uint32_t h, float& x, float& y, float& z);
+        bool     HandleSetRotation(uint32_t h, float x, float y, float z);
+        bool     HandleGetScale(uint32_t h, float& x, float& y, float& z);
+        bool     HandleSetScale(uint32_t h, float x, float y, float z);
         std::string HandleGetName(uint32_t h);
         uint32_t HandleCount();
 

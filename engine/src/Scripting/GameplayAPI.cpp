@@ -111,6 +111,44 @@ namespace {
         return 1;
     }
 
+    // ── Engine.transform.get_rotation(h) -> x,y,z (degrees) | nil ──
+    int L_TransformGetRotation(lua_State* L) {
+        const auto h = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        float x, y, z;
+        if (!HandleGetRotation(h, x, y, z)) { lua_pushnil(L); return 1; }
+        lua_pushnumber(L, x); lua_pushnumber(L, y); lua_pushnumber(L, z);
+        return 3;
+    }
+
+    // ── Engine.transform.set_rotation(h,x,y,z) -> bool (degrees) ──
+    int L_TransformSetRotation(lua_State* L) {
+        const auto h  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const float x = static_cast<float>(luaL_checknumber(L, 2));
+        const float y = static_cast<float>(luaL_checknumber(L, 3));
+        const float z = static_cast<float>(luaL_checknumber(L, 4));
+        lua_pushboolean(L, HandleSetRotation(h, x, y, z) ? 1 : 0);
+        return 1;
+    }
+
+    // ── Engine.transform.get_scale(h) -> x,y,z | nil ──
+    int L_TransformGetScale(lua_State* L) {
+        const auto h = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        float x, y, z;
+        if (!HandleGetScale(h, x, y, z)) { lua_pushnil(L); return 1; }
+        lua_pushnumber(L, x); lua_pushnumber(L, y); lua_pushnumber(L, z);
+        return 3;
+    }
+
+    // ── Engine.transform.set_scale(h,x,y,z) -> bool ──
+    int L_TransformSetScale(lua_State* L) {
+        const auto h  = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        const float x = static_cast<float>(luaL_checknumber(L, 2));
+        const float y = static_cast<float>(luaL_checknumber(L, 3));
+        const float z = static_cast<float>(luaL_checknumber(L, 4));
+        lua_pushboolean(L, HandleSetScale(h, x, y, z) ? 1 : 0);
+        return 1;
+    }
+
     // ── Component Contract（F1-E）：Engine.component.* 通用组件 API ──
     //   不堆 Engine.camera.* 特化；组件经稳定类型名 + 反射属性读写。
 
@@ -426,6 +464,40 @@ bool HandleTranslate(uint32_t h, float dx, float dy, float dz) {
     return true;
 }
 
+bool HandleGetRotation(uint32_t h, float& x, float& y, float& z) {
+    auto& c = Ctx();
+    auto it = c.entities.find(h);
+    if (it == c.entities.end()) return false;
+    const Vec3 e = it->second->GetTransform().GetRotationEuler();
+    x = e.x; y = e.y; z = e.z;
+    return true;
+}
+
+bool HandleSetRotation(uint32_t h, float x, float y, float z) {
+    auto& c = Ctx();
+    auto it = c.entities.find(h);
+    if (it == c.entities.end()) return false;
+    it->second->GetTransform().SetRotationEuler(Vec3(x, y, z));
+    return true;
+}
+
+bool HandleGetScale(uint32_t h, float& x, float& y, float& z) {
+    auto& c = Ctx();
+    auto it = c.entities.find(h);
+    if (it == c.entities.end()) return false;
+    const Vec3 s = it->second->GetTransform().GetScale();
+    x = s.x; y = s.y; z = s.z;
+    return true;
+}
+
+bool HandleSetScale(uint32_t h, float x, float y, float z) {
+    auto& c = Ctx();
+    auto it = c.entities.find(h);
+    if (it == c.entities.end()) return false;
+    it->second->GetTransform().SetScale(Vec3(x, y, z));
+    return true;
+}
+
 uint32_t HandleCount() { return static_cast<uint32_t>(Ctx().entities.size()); }
 
 // ── 分域注册 ───────────────────────────────────────────
@@ -448,6 +520,10 @@ void RegisterDomains(LuaEngine& engine) {
         { "get_position", L_TransformGetPosition },
         { "set_position", L_TransformSetPosition },
         { "translate",    L_TransformTranslate },
+        { "get_rotation", L_TransformGetRotation },
+        { "set_rotation", L_TransformSetRotation },
+        { "get_scale",    L_TransformGetScale },
+        { "set_scale",    L_TransformSetScale },
         { nullptr, nullptr },
     };
     static const luaL_Reg componentFuncs[] = {
