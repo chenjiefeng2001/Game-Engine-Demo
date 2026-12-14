@@ -8,6 +8,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include "Engine/Core/Log.h"
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <cstring>
 
@@ -184,14 +185,69 @@ namespace Engine {
             return;
         }
 
-        // 简单的 JSON 解析（仅用于演示，生产环境建议用 nlohmann/json 等库）
         std::stringstream buffer;
         buffer << file.rdbuf();
-        std::string content = buffer.str();
+        nlohmann::json root;
+        try {
+            root = nlohmann::json::parse(buffer.str());
+        } catch (const std::exception&) {
+            s_Log.Error("Failed to parse bindings from: {}", filePath);
+            return;
+        }
+        if (!root.is_object()) {
+            s_Log.Error("Bindings root is not an object: {}", filePath);
+            return;
+        }
 
-        s_Log.Info("Bindings loaded from: {}", filePath);
-        s_Log.Info("Full JSON parser not implemented in this demo.");
-        s_Log.Info("Content preview: {}...", content.substr(0, 100));
+        // Validate + stage everything first: a malformed file leaves
+        // the live bindings untouched (no partial application).
+        struct StagedAction {
+            std::string name;
+            std::vector<KeyBinding> bindings;
+        };
+        std::vector<StagedAction> staged;
+        for (auto it = root.begin(); it != root.end(); ++it) {
+            if (!it.value().is_array()) {
+                s_Log.Error("Bindings for action '{}' must be an array: {}",
+                            it.key(), filePath);
+                return;
+            }
+            StagedAction action;
+            action.name = it.key();
+            for (const auto& entry : it.value()) {
+                if (!entry.is_object() || !entry.contains("type") ||
+                    !entry["type"].is_string() ||
+                    !entry.contains("code") ||
+                    !entry["code"].is_number_integer()) {
+                    s_Log.Error("Malformed binding entry for action '{}': {}",
+                                it.key(), filePath);
+                    return;
+                }
+                const std::string type = entry["type"].get<std::string>();
+                const int code = entry["code"].get<int>();
+                if (type == "key") {
+                    action.bindings.push_back(KeyBinding::FromKey(
+                        static_cast<KeyCode>(code)));
+                } else if (type == "mouse") {
+                    action.bindings.push_back(KeyBinding::FromMouse(
+                        static_cast<MouseCode>(code)));
+                } else {
+                    s_Log.Error("Unknown binding type '{}' for action '{}': {}",
+                                type, it.key(), filePath);
+                    return;
+                }
+            }
+            staged.push_back(std::move(action));
+        }
+
+        for (auto& action : staged) {
+            InputAction& target = CreateAction(action.name);
+            target.ClearBindings();
+            for (const auto& binding : action.bindings)
+                target.AddBinding(binding);
+        }
+        s_Log.Info("Bindings loaded from: {} ({} actions)", filePath,
+                   staged.size());
     }
 
 } // namespace Engine
