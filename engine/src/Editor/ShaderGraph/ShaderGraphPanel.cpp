@@ -1,5 +1,6 @@
 #include "Engine/Editor/ShaderGraph/ShaderGraphPanel.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Platform/FileDialog.h"
 #include <imgui_internal.h>
 #include <algorithm>
@@ -105,7 +106,13 @@ namespace ShaderGraph {
         if (ImGui::Button(ICON_FA_SAVE " Save")) {
             if (m_Graph) {
                 std::string path = FileDialog::SaveFile("Shader Graph (*.sg)\0*.sg\0", "sg");
-                if (!path.empty()) m_Graph->SaveToFile(path);
+                if (!path.empty()) {
+                    if (m_Graph->SaveToFile(path)) {
+                        m_Graph->MarkDirty(false);
+                    } else {
+                        Log::Warn("[ShaderGraph] save failed: {}", path);
+                    }
+                }
             }
         }
         ImGui::SameLine();
@@ -113,10 +120,14 @@ namespace ShaderGraph {
             if (m_Graph) {
                 std::string path = FileDialog::OpenFile("Shader Graph (*.sg)\0*.sg\0");
                 if (!path.empty()) {
-                    m_Graph->LoadFromFile(path);
-                    m_CanvasOrigin = ImVec2(0, 0); // 重置视图
-                    m_State.selectedNodeId = 0;
-                    m_State.multiSelectedNodeIds.clear();
+                    if (m_Graph->LoadFromFile(path)) {
+                        m_Graph->MarkDirty(false);
+                        m_CanvasOrigin = ImVec2(0, 0); // 重置视图
+                        m_State.selectedNodeId = 0;
+                        m_State.multiSelectedNodeIds.clear();
+                    } else {
+                        Log::Warn("[ShaderGraph] load failed: {}", path);
+                    }
                 }
             }
         }
