@@ -1,5 +1,8 @@
 #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 
+#include <fstream>
+#include <nlohmann/json.hpp>
+
 namespace Engine {
 namespace ShaderGraph {
 
@@ -287,24 +290,342 @@ namespace ShaderGraph {
         return errors;
     }
 
+    // Node identity on disk is the factory type name ("Add", ...),
+    // matched against GetNodeFactoryList at load. Pins are re-created
+    // with fresh ids by the factory, so links are remapped by pin
+    // order (input/output index), never by serialized pin id. A node
+    // renamed away from its type name resolves by pin signature
+    // (category + pin names/types in order); signature-identical
+    // sibling types (Add/Subtract/...) then resolve to the first
+    // factory match — exact for the overwhelmingly common unrenamed
+    // case, which covers undo snapshots and saved graphs.
     std::string ShaderGraph::ToJSON() const {
-        // Placeholder — will serialize nodes/links/properties to JSON
-        return "{}";
+        const auto writePinValue = [](const PinValue& v) {
+            return nlohmann::json{{"f", {v.f[0], v.f[1], v.f[2], v.f[3]}},
+                                  {"b", v.b},
+                                  {"texturePath", v.texturePath}};
+        };
+        const auto pinSignature = [](const ShaderNode& node) {
+            std::string sig =
+                std::to_string(static_cast<int>(node.GetCategory()));
+            for (const auto& p : node.GetInputPins()) {
+                sig += "|i:";
+                sig += p.name;
+                sig += ':';
+                sig += std::to_string(static_cast<int>(p.type));
+            }
+            for (const auto& p : node.GetOutputPins()) {
+                sig += "|o:";
+                sig += p.name;
+                sig += ':';
+                sig += std::to_string(static_cast<int>(p.type));
+            }
+            return sig;
+        };
+        const auto factoryList = GetNodeFactoryList();
+        const auto resolveTypeName = [&](const ShaderNode& node) {
+            if (dynamic_cast<const PropertyNode*>(&node))
+                return std::string("Property");
+            for (const auto& f : factoryList)
+                if (node.GetName() == f.name)
+                    return std::string(f.name);
+            const std::string sig = pinSignature(node);
+            for (const auto& f : factoryList) {
+                auto probe = f.factory(0);
+                if (probe && pinSignature(*probe) == sig)
+                    return std::string(f.name);
+            }
+            return node.GetName();
+        };
+
+        nlohmann::json root;
+        root["version"] = 1;
+        root["masterNodeId"] = m_MasterNodeId;
+        nlohmann::json props = nlohmann::json::array();
+        for (const auto& p : m_Properties) {
+            props.push_back({{"name", p.name},
+                             {"type", static_cast<int>(p.type)},
+                             {"tooltip", p.tooltip},
+                             {"value", writePinValue(p.value)}});
+        }
+        root["properties"] = props;
+
+        nlohmann::json nodes = nlohmann::json::array();
+        for (const auto& [id, node] : m_Nodes) {
+            nlohmann::json entry;
+            entry["id"] = id;
+            entry["type"] = resolveTypeName(*node);
+            entry["name"] = node->GetName();
+            entry["category"] = static_cast<int>(node->GetCategory());
+            entry["posX"] = node->GetPosX();
+            entry["posY"] = node->GetPosY();
+            entry["sizeX"] = node->GetSizeX();
+            entry["sizeY"] = node->GetSizeY();
+            entry["collapsed"] = node->IsCollapsed();
+            if (const auto* propNode =
+                    dynamic_cast<const PropertyNode*>(node.get())) {
+                entry["propertyName"] = propNode->m_PropertyName;
+                entry["propertyType"] =
+                    node->GetOutputPins().empty()
+                        ? 0
+                        : static_cast<int>(node->GetOutputPins()[0].type);
+            }
+            const auto writePins = [&](const std::vector<Pin>& pins) {
+                nlohmann::json arr = nlohmann::json::array();
+                for (const auto& pin : pins) {
+                    arr.push_back({{"id", pin.id},
+                                   {"default",
+                                    writePinValue(pin.defaultValue)}});
+                }
+                return arr;
+            };
+            entry["inputs"] = writePins(node->GetInputPins());
+            entry["outputs"] = writePins(node->GetOutputPins());
+            nodes.push_back(entry);
+        }
+        root["nodes"] = nodes;
+
+        nlohmann::json links = nlohmann::json::array();
+        for (const auto& link : m_Links) {
+            links.push_back({{"id", link.id},
+                             {"outputNodeId", link.outputNodeId},
+                             {"outputPinId", link.outputPinId},
+                             {"inputNodeId", link.inputNodeId},
+                             {"inputPinId", link.inputPinId}});
+        }
+        root["links"] = links;
+        return root.dump();
     }
 
-    bool ShaderGraph::FromJSON(const std::string& json) {
-        // Placeholder — will deserialize from JSON
-        return false;
+    bool ShaderGraph::FromJSON(const std::string& jsonText) {
+        nlohmann::json root;
+        try {
+            root = nlohmann::json::parse(jsonText);
+        } catch (...) {
+            return false;
+        }
+        if (!root.is_object())
+            return false;
+        if (root.contains("version")) {
+            if (!root["version"].is_number_integer() ||
+                root["version"].get<int>() > 1)
+                return false;
+        }
+
+        const auto readPinValue = [](const nlohmann::json& v,
+                                     PinValue& out) {
+            if (v.contains("f") && v["f"].is_array()) {
+                for (size_t k = 0; k < 4 && k < v["f"].size(); ++k)
+                    if (v["f"][k].is_number())
+                        out.f[k] = v["f"][k].get<float>();
+            }
+            if (v.contains("b") && v["b"].is_boolean())
+                out.b = v["b"].get<bool>();
+            if (v.contains("texturePath") &&
+                v["texturePath"].is_string())
+                out.texturePath = v["texturePath"].get<std::string>();
+        };
+
+        // Stage everything locally: any structural failure (unknown
+        // type, malformed entry) rejects the whole load untouched.
+        std::unordered_map<uint32, std::unique_ptr<ShaderNode>> newNodes;
+        std::unordered_map<uint32, uint32> pinRemap;
+        uint32 maxNodeId = 0;
+        if (root.contains("nodes")) {
+            if (!root["nodes"].is_array())
+                return false;
+            const auto factoryList = GetNodeFactoryList();
+            for (const auto& entry : root["nodes"]) {
+                if (!entry.is_object() || !entry.contains("id") ||
+                    !entry.contains("type") ||
+                    !entry["type"].is_string())
+                    return false;
+                const uint32 oldId = entry["id"].get<uint32>();
+                const std::string type = entry["type"].get<std::string>();
+                std::unique_ptr<ShaderNode> node;
+                if (type == "Property") {
+                    if (!entry.contains("propertyName") ||
+                        !entry["propertyName"].is_string())
+                        return false;
+                    int ptype = 0;
+                    if (entry.contains("propertyType") &&
+                        entry["propertyType"].is_number_integer())
+                        ptype = entry["propertyType"].get<int>();
+                    if (ptype < 0 ||
+                        ptype >= static_cast<int>(PinType::Count))
+                        return false;
+                    node = std::make_unique<PropertyNode>(
+                        oldId, entry["propertyName"].get<std::string>(),
+                        static_cast<PinType>(ptype));
+                } else {
+                    for (const auto& f : factoryList) {
+                        if (type == f.name) {
+                            node = f.factory(oldId);
+                            break;
+                        }
+                    }
+                    if (!node)
+                        return false;
+                }
+                if (entry.contains("name") &&
+                    entry["name"].is_string())
+                    node->SetName(entry["name"].get<std::string>());
+                const auto readFloat = [&](const char* key, float& out) {
+                    if (entry.contains(key) && entry[key].is_number())
+                        out = entry[key].get<float>();
+                };
+                float px = node->GetPosX(), py = node->GetPosY();
+                float sx = node->GetSizeX(), sy = node->GetSizeY();
+                readFloat("posX", px);
+                readFloat("posY", py);
+                readFloat("sizeX", sx);
+                readFloat("sizeY", sy);
+                node->SetPosition(px, py);
+                node->SetSize(sx, sy);
+                if (entry.contains("collapsed") &&
+                    entry["collapsed"].is_boolean())
+                    node->SetCollapsed(entry["collapsed"].get<bool>());
+
+                const auto applyPins =
+                    [&](const char* key, std::vector<Pin>& pins) {
+                        if (!entry.contains(key) ||
+                            !entry[key].is_array())
+                            return;
+                        const auto& arr = entry[key];
+                        const size_t n =
+                            std::min(arr.size(), pins.size());
+                        for (size_t i = 0; i < n; ++i) {
+                            const auto& pe = arr[i];
+                            if (!pe.is_object())
+                                continue;
+                            if (pe.contains("id") &&
+                                pe["id"].is_number())
+                                pinRemap[pe["id"].get<uint32>()] =
+                                    pins[i].id;
+                            if (pe.contains("default") &&
+                                pe["default"].is_object()) {
+                                PinValue v;
+                                readPinValue(pe["default"], v);
+                                pins[i].defaultValue = v;
+                            }
+                        }
+                    };
+                applyPins("inputs", node->GetInputPins());
+                applyPins("outputs", node->GetOutputPins());
+
+                if (newNodes.count(oldId))
+                    return false;
+                maxNodeId = std::max(maxNodeId, oldId);
+                newNodes[oldId] = std::move(node);
+            }
+        }
+
+        std::vector<NodeLink> newLinks;
+        uint32 maxLinkId = 0;
+        if (root.contains("links")) {
+            if (!root["links"].is_array())
+                return false;
+            for (const auto& le : root["links"]) {
+                if (!le.is_object())
+                    continue;
+                NodeLink link{};
+                const auto getU32 = [&](const char* key, uint32& out) {
+                    if (!le.contains(key) || !le[key].is_number())
+                        return false;
+                    out = le[key].get<uint32_t>();
+                    return true;
+                };
+                if (!getU32("id", link.id) ||
+                    !getU32("outputNodeId", link.outputNodeId) ||
+                    !getU32("outputPinId", link.outputPinId) ||
+                    !getU32("inputNodeId", link.inputNodeId) ||
+                    !getU32("inputPinId", link.inputPinId))
+                    continue;
+                const auto outIt = pinRemap.find(link.outputPinId);
+                const auto inIt = pinRemap.find(link.inputPinId);
+                if (outIt == pinRemap.end() || inIt == pinRemap.end())
+                    continue;
+                if (!newNodes.count(link.outputNodeId) ||
+                    !newNodes.count(link.inputNodeId))
+                    continue;
+                link.outputPinId = outIt->second;
+                link.inputPinId = inIt->second;
+                maxLinkId = std::max(maxLinkId, link.id);
+                newLinks.push_back(link);
+            }
+        }
+
+        std::vector<BlackboardProperty> newProps;
+        if (root.contains("properties") &&
+            root["properties"].is_array()) {
+            for (const auto& pe : root["properties"]) {
+                if (!pe.is_object() || !pe.contains("name") ||
+                    !pe["name"].is_string())
+                    continue;
+                BlackboardProperty prop;
+                prop.name = pe["name"].get<std::string>();
+                if (pe.contains("type") &&
+                    pe["type"].is_number_integer()) {
+                    const int t = pe["type"].get<int>();
+                    if (t >= 0 &&
+                        t < static_cast<int>(PinType::Count))
+                        prop.type = static_cast<PinType>(t);
+                }
+                if (pe.contains("tooltip") &&
+                    pe["tooltip"].is_string())
+                    prop.tooltip = pe["tooltip"].get<std::string>();
+                if (pe.contains("value") &&
+                    pe["value"].is_object())
+                    readPinValue(pe["value"], prop.value);
+                newProps.push_back(prop);
+            }
+        }
+
+        uint32 masterId = 0;
+        if (root.contains("masterNodeId") &&
+            root["masterNodeId"].is_number())
+            masterId = root["masterNodeId"].get<uint32_t>();
+        if (masterId != 0 && !newNodes.count(masterId))
+            masterId = 0;
+
+        Clear();
+        m_Nodes = std::move(newNodes);
+        m_Links = std::move(newLinks);
+        m_Properties = std::move(newProps);
+        m_MasterNodeId = masterId;
+        m_NextNodeId = maxNodeId + 1;
+        m_NextLinkId = maxLinkId + 1;
+        for (const auto& link : m_Links) {
+            if (auto* outNode = GetNode(link.outputNodeId)) {
+                for (auto& pin : outNode->GetOutputPins())
+                    if (pin.id == link.outputPinId)
+                        pin.isConnected = true;
+            }
+            if (auto* inNode = GetNode(link.inputNodeId)) {
+                for (auto& pin : inNode->GetInputPins())
+                    if (pin.id == link.inputPinId)
+                        pin.isConnected = true;
+            }
+        }
+        MarkDirty();
+        return true;
     }
 
     bool ShaderGraph::SaveToFile(const std::string& path) const {
-        // TODO: JSON file save via ToJSON()
-        return false;
+        std::ofstream out(path, std::ios::trunc);
+        if (!out)
+            return false;
+        out << ToJSON();
+        return out.good();
     }
 
     bool ShaderGraph::LoadFromFile(const std::string& path) {
-        // TODO: JSON file load via FromJSON()
-        return false;
+        std::ifstream in(path);
+        if (!in)
+            return false;
+        const std::string text((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+        return FromJSON(text);
     }
 
     // ══════════════════════════════════════════════════════════════
