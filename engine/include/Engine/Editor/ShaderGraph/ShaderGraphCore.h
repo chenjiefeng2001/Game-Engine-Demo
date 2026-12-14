@@ -292,6 +292,11 @@ return myInput * 2.0;
     public:
         ShaderGraph() = default;
         ~ShaderGraph() = default;
+        // Movable (the user-declared destructor would otherwise
+        // suppress implicit move operations); copying stays deleted
+        // via the unique_ptr node map. Snapshots go through JSON.
+        ShaderGraph(ShaderGraph&&) noexcept = default;
+        ShaderGraph& operator=(ShaderGraph&&) noexcept = default;
 
         // ── 节点操作 ──
         uint32 AddNode(std::unique_ptr<ShaderNode> node);
