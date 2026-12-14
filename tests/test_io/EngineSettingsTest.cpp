@@ -88,7 +88,7 @@ TEST(EngineSettingsTest, FreshInstance_Graphics_ReportsDocumentedDefaults)
     EXPECT_TRUE(g.vsync);
     EXPECT_EQ(g.targetFPS, 60);
     EXPECT_FLOAT_EQ(g.renderScale, 1.0f);
-    EXPECT_FALSE(g.enablePostFX);
+    EXPECT_TRUE(g.enablePostFX);
     EXPECT_EQ(g.shadowMapSize, 2048);
     EXPECT_EQ(g.msaaSamples, 4);
     EXPECT_EQ(g.shadowCascades, 4);

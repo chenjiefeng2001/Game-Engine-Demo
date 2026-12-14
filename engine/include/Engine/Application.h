@@ -306,6 +306,7 @@ public:
   // v1.57: filmic exposure for the Rendered view mode.
   void SetProductionExposure(float exposure);
   bool ProductionShadowEnabled() const { return m_ProductionShadowEnabled; }
+  bool ProductionPostFxEnabled() const { return m_PostFxEnabled; }
   bool ProductionShadowValid() const;
   uint32_t ProductionShadowMapSize() const;
   // Frame-rate cap from settings (0 = uncapped); applied by sleeping
@@ -699,6 +700,7 @@ private:
   bool m_ProductionSSAOEnabled = false;
   float m_ProductionSSAOStrength = 1.0f;
   bool m_ProductionShadowEnabled = false;
+  bool m_PostFxEnabled = true; // settings enablePostFX; gates FXAA post
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   // Engine settings (config/engine_settings.json): shadow + MSAA tiers.

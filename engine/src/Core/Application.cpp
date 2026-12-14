@@ -255,6 +255,7 @@ bool Application::InitWindow() {
     m_Window->SetFullscreen(true);
   m_Window->SetVSync(gfx.vsync);
   m_TargetFpsCap = std::max(0, gfx.targetFPS);
+  m_PostFxEnabled = gfx.enablePostFX;
   Log::Info("Window created {}x{}", winW, winH);
   return true;
 }
@@ -2985,7 +2986,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
 
   // FXAA: full-frame only, Shaded/Rendered channels only; runs
   // after AO compositing and before editor overlays so gizmo edges stay crisp.
-  if (viewportWidth <= 0 &&
+  if (m_PostFxEnabled && viewportWidth <= 0 &&
       (m_ProductionViewMode == ViewMode::Normal ||
        m_ProductionViewMode == ViewMode::Rendered)) {
     RenderProductionFxaaPost(targetWidth, targetHeight);
