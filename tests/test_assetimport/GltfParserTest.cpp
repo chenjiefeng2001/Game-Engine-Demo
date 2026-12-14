@@ -1148,6 +1148,80 @@ TEST(GltfParserTest, JointAndWeightAttributesPopulateSkinData) {
     EXPECT_EQ(v2.flags & kVertexFlagSkinValid, 0u);
 }
 
+TEST(GltfParserTest, QuantizedAttributesDequantize) {
+    // KHR_mesh_quantization: ubyte POSITION, ushort NORMAL, sbyte UV.
+    BuiltDoc built;
+    std::vector<uint8_t>& bin = built.bin;
+    const uint32_t posOffset = 0;
+    const uint8_t positions[9] = {0, 128, 255, 255, 0, 0, 0, 255, 0};
+    bin.insert(bin.end(), positions, positions + 9);
+    while (bin.size() % 2 != 0) bin.push_back(0);
+    const uint32_t nrmOffset = static_cast<uint32_t>(bin.size());
+    const uint16_t normals[9] = {0, 0, 65535, 0, 0, 65535, 0, 0, 65535};
+    for (uint16_t v : normals) AppendU16(bin, v);
+    const uint32_t uvOffset = static_cast<uint32_t>(bin.size());
+    const int8_t uvs[6] = {127, -128, 0, 0, -128, 127};
+    for (int8_t v : uvs) bin.push_back(static_cast<uint8_t>(v));
+    const uint32_t indicesOffset = static_cast<uint32_t>(bin.size());
+    AppendU16(bin, 0);
+    AppendU16(bin, 1);
+    AppendU16(bin, 2);
+
+    Json& doc = built.doc;
+    doc["asset"] = {{"version", "2.0"}};
+    doc["extensionsUsed"] = Json::array({"KHR_mesh_quantization"});
+    doc["extensionsRequired"] = Json::array({"KHR_mesh_quantization"});
+    doc["buffers"] = Json::array(
+        {Json::object({{"uri", "quant.bin"},
+                       {"byteLength", static_cast<uint32_t>(bin.size())}})});
+    doc["bufferViews"] = Json::array({
+        Json::object({{"buffer", 0}, {"byteOffset", posOffset}, {"byteLength", 9}}),
+        Json::object({{"buffer", 0}, {"byteOffset", nrmOffset}, {"byteLength", 18}}),
+        Json::object({{"buffer", 0}, {"byteOffset", uvOffset}, {"byteLength", 6}}),
+        Json::object({{"buffer", 0}, {"byteOffset", indicesOffset}, {"byteLength", 6}}),
+    });
+    doc["accessors"] = Json::array({
+        Json::object({{"bufferView", 0}, {"componentType", 5121}, {"count", 3}, {"type", "VEC3"}, {"normalized", true}}),
+        Json::object({{"bufferView", 1}, {"componentType", 5123}, {"count", 3}, {"type", "VEC3"}, {"normalized", true}}),
+        Json::object({{"bufferView", 2}, {"componentType", 5120}, {"count", 3}, {"type", "VEC2"}, {"normalized", true}}),
+        Json::object({{"bufferView", 3}, {"componentType", 5123}, {"count", 3}, {"type", "SCALAR"}}),
+    });
+    Json prim = {{"mode", 4},
+                 {"attributes",
+                  {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}},
+                 {"indices", 3}};
+    Json meshJson;
+    meshJson["primitives"] = Json::array({prim});
+    doc["meshes"] = Json::array({meshJson});
+    doc["nodes"] = Json::array({Json::object({{"mesh", 0}, {"name", "Root"}})});
+    doc["scenes"] = Json::array({Json::object({{"nodes", Json::array({0})}})});
+    doc["scene"] = 0;
+    built.json = doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("quant.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << (result.diagnostics.empty()
+                                   ? ""
+                                   : result.diagnostics[0].message);
+    EXPECT_FALSE(HasDiag(result, kCodeExtensionIgnored));
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    const auto& v0 = result.mesh.vertices[0];
+    EXPECT_FLOAT_EQ(v0.position[0], 0.0f);
+    EXPECT_NEAR(v0.position[1], 128.0f / 255.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(v0.position[2], 1.0f);
+    EXPECT_FLOAT_EQ(v0.normal[2], 1.0f);
+    // sbyte (127,-128) -> (1,-1), V flipped -> (1, 2).
+    EXPECT_FLOAT_EQ(v0.uv0[0], 1.0f);
+    EXPECT_FLOAT_EQ(v0.uv0[1], 2.0f);
+    const auto& v2 = result.mesh.vertices[2];
+    EXPECT_FLOAT_EQ(v2.position[0], 0.0f);
+    EXPECT_FLOAT_EQ(v2.position[1], 1.0f);
+    EXPECT_FLOAT_EQ(v2.uv0[0], -1.0f);
+    EXPECT_FLOAT_EQ(v2.uv0[1], 0.0f); // 1 - (127/127)
+}
+
 TEST(GltfParserTest, SecondSkinSetMergesTop4Influences) {
     // Custom doc: POSITION + JOINTS_0/WEIGHTS_0 + JOINTS_1/WEIGHTS_1.
     // v0: set0 joints {0,1,2,3} w {.1,.1,.1,.1}; set1 joints {4,..}
