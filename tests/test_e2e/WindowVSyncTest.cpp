@@ -1,0 +1,61 @@
+// GlfwWindow VSync toggle: SetVSync must apply glfwSwapInterval on
+// its own context and restore the caller's current context untouched.
+
+#include <gtest/gtest.h>
+
+#include <GLFW/glfw3.h>
+
+#include <memory>
+
+#include "Engine/Core/IWindow.h"
+#include "Engine/Platform/GlfwWindow.h"
+
+using namespace Engine;
+
+namespace {
+
+struct GlfwGuard {
+    bool init = false;
+    GlfwGuard() {
+        init = glfwInit() != 0;
+        if (init) {
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        }
+    }
+    ~GlfwGuard() {
+        if (init) glfwTerminate();
+    }
+};
+
+} // namespace
+
+TEST(WindowVSync, ToggleAppliesAndRestoresCurrentContext) {
+    GlfwGuard guard;
+    if (!guard.init) GTEST_SKIP() << "glfwInit failed; window test skipped";
+    GLFWwindow* win = glfwCreateWindow(1, 1, "vsync-a", nullptr, nullptr);
+    GLFWwindow* other = glfwCreateWindow(1, 1, "vsync-b", nullptr, nullptr);
+    if (!win || !other) {
+        if (win) glfwDestroyWindow(win);
+        if (other) glfwDestroyWindow(other);
+        GTEST_SKIP() << "hidden windows unavailable";
+    }
+
+    {
+        GlfwWindow window(win, nullptr);
+        EXPECT_FALSE(window.IsVSyncEnabled());
+        glfwMakeContextCurrent(other);
+        window.SetVSync(true);
+        EXPECT_TRUE(window.IsVSyncEnabled());
+        // Caller's current context must be untouched by the toggle.
+        EXPECT_EQ(glfwGetCurrentContext(), other);
+        window.SetVSync(false);
+        EXPECT_FALSE(window.IsVSyncEnabled());
+        EXPECT_EQ(glfwGetCurrentContext(), other);
+        glfwMakeContextCurrent(nullptr);
+    } // GlfwWindow dtor destroys the native window
+
+    glfwDestroyWindow(other);
+}
