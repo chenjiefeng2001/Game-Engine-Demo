@@ -787,10 +787,13 @@ struct CornerKey {
     int64_t uv = -1;
     int64_t uv2 = -1;
     int64_t uv3 = -1;
+    int64_t tan = -1;
+    int64_t bi = -1;
     int64_t flat = -1;
     bool operator==(const CornerKey& o) const {
         return control == o.control && normal == o.normal && uv == o.uv &&
-               uv2 == o.uv2 && uv3 == o.uv3 && flat == o.flat;
+               uv2 == o.uv2 && uv3 == o.uv3 && tan == o.tan && bi == o.bi &&
+               flat == o.flat;
     }
 };
 
@@ -804,6 +807,10 @@ struct CornerKeyHash {
         h ^= static_cast<size_t>(k.uv2 + 0x9e3779b97f4a7c15ull + (h << 6) +
                                   (h >> 2));
         h ^= static_cast<size_t>(k.uv3 + 0x9e3779b97f4a7c15ull + (h << 6) +
+                                  (h >> 2));
+        h ^= static_cast<size_t>(k.tan + 0x9e3779b97f4a7c15ull + (h << 6) +
+                                  (h >> 2));
+        h ^= static_cast<size_t>(k.bi + 0x9e3779b97f4a7c15ull + (h << 6) +
                                   (h >> 2));
         h ^= static_cast<size_t>(k.flat + 0x9e3779b97f4a7c15ull + (h << 6) +
                                   (h >> 2));
@@ -1519,6 +1526,34 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             DecodeFbxArray(idx->props.front(), false, nullptr, &normalIndex);
     }
 
+    // Tangent/binormal layers (same ByVertex/ByPolygonVertex index
+    // convention as normals): tangents feed the IR tangent attribute,
+    // binormal sign against cross(normal, tangent) sets handedness.
+    std::vector<double> tangents;
+    std::vector<int64_t> tangentIndex;
+    bool hasTangents = false;
+    if (const FbxNode* layer = FindChild(geom, "LayerElementTangent")) {
+        if (const FbxNode* arr = FindChild(*layer, "Tangents");
+            arr && !arr->props.empty() &&
+            DecodeFbxArray(arr->props.front(), true, &tangents, nullptr))
+            hasTangents = tangents.size() >= 3 && tangents.size() % 3 == 0;
+        if (const FbxNode* idx = FindChild(*layer, "TangentIndex");
+            idx && !idx->props.empty())
+            DecodeFbxArray(idx->props.front(), false, nullptr, &tangentIndex);
+    }
+    std::vector<double> binormals;
+    std::vector<int64_t> binormalIndex;
+    bool hasBinormals = false;
+    if (const FbxNode* layer = FindChild(geom, "LayerElementBinormal")) {
+        if (const FbxNode* arr = FindChild(*layer, "Binormals");
+            arr && !arr->props.empty() &&
+            DecodeFbxArray(arr->props.front(), true, &binormals, nullptr))
+            hasBinormals = binormals.size() >= 3 && binormals.size() % 3 == 0;
+        if (const FbxNode* idx = FindChild(*layer, "BinormalIndex");
+            idx && !idx->props.empty())
+            DecodeFbxArray(idx->props.front(), false, nullptr, &binormalIndex);
+    }
+
     std::vector<double> uvs;
     std::vector<int64_t> uvIndex;
     bool hasUv = false;
@@ -1601,6 +1636,10 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
     };
     if (modelMatrix && hasNormals)
         bakeNormalArray(&normals);
+    if (modelMatrix && hasTangents)
+        bakeNormalArray(&tangents);
+    if (modelMatrix && hasBinormals)
+        bakeNormalArray(&binormals);
 
     const FbxNode* polyNode = FindChild(geom, "PolygonVertexIndex");
     if (!polyNode || polyNode->props.empty()) {
@@ -1744,6 +1783,40 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             }
             key.uv3 = ui2;
         }
+        if (hasTangents) {
+            int64_t ti = control;
+            if (!tangentIndex.empty()) {
+                if (cornerOrdinal >= tangentIndex.size()) {
+                    FailWith(result, kCodeFbxStructure, geom.name,
+                             "TangentIndex shorter than polygon vertices");
+                    return false;
+                }
+                ti = tangentIndex[cornerOrdinal];
+            }
+            if (ti < 0 || static_cast<size_t>(ti) >= tangents.size() / 3) {
+                FailWith(result, kCodeFbxStructure, geom.name,
+                         "tangent index out of range");
+                return false;
+            }
+            key.tan = ti;
+        }
+        if (hasBinormals) {
+            int64_t bi = control;
+            if (!binormalIndex.empty()) {
+                if (cornerOrdinal >= binormalIndex.size()) {
+                    FailWith(result, kCodeFbxStructure, geom.name,
+                             "BinormalIndex shorter than polygon vertices");
+                    return false;
+                }
+                bi = binormalIndex[cornerOrdinal];
+            }
+            if (bi < 0 || static_cast<size_t>(bi) >= binormals.size() / 3) {
+                FailWith(result, kCodeFbxStructure, geom.name,
+                         "binormal index out of range");
+                return false;
+            }
+            key.bi = bi;
+        }
         const auto found = dedupe.find(key);
         if (found != dedupe.end()) {
             ir->indices.push_back(found->second);
@@ -1799,6 +1872,42 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             vertex.uv2[0] = static_cast<float>(u);
             vertex.uv2[1] = static_cast<float>(1.0 - v);
             vertex.flags = static_cast<uint8_t>(vertex.flags | kVertexFlagUv3Valid);
+        }
+        if (hasTangents) {
+            double tx = tangents[static_cast<size_t>(key.tan) * 3];
+            double ty = tangents[static_cast<size_t>(key.tan) * 3 + 1];
+            double tz = tangents[static_cast<size_t>(key.tan) * 3 + 2];
+            const double tlen = std::sqrt(tx * tx + ty * ty + tz * tz);
+            if (tlen > 1e-12 && std::isfinite(tlen)) {
+                tx /= tlen;
+                ty /= tlen;
+                tz /= tlen;
+            }
+            vertex.tangent[0] = static_cast<float>(tx);
+            vertex.tangent[1] = static_cast<float>(ty);
+            vertex.tangent[2] = static_cast<float>(tz);
+            vertex.flags = static_cast<uint8_t>(
+                vertex.flags | kVertexFlagTangentValid);
+            if (hasBinormals) {
+                double bx = binormals[static_cast<size_t>(key.bi) * 3];
+                double by = binormals[static_cast<size_t>(key.bi) * 3 + 1];
+                double bz = binormals[static_cast<size_t>(key.bi) * 3 + 2];
+                const double blen = std::sqrt(bx * bx + by * by + bz * bz);
+                if (blen > 1e-12 && std::isfinite(blen)) {
+                    bx /= blen;
+                    by /= blen;
+                    bz /= blen;
+                }
+                const double nx = vertex.normal[0];
+                const double ny = vertex.normal[1];
+                const double nz = vertex.normal[2];
+                const double cx = ny * tz - nz * ty;
+                const double cy = nz * tx - nx * tz;
+                const double cz = nx * ty - ny * tx;
+                if (cx * bx + cy * by + cz * bz < 0.0)
+                    vertex.flags = static_cast<uint8_t>(
+                        vertex.flags | kVertexFlagTangentNegHanded);
+            }
         }
         if (!skinByControl.empty()) {
             const auto& skin = skinByControl[static_cast<size_t>(control)];
