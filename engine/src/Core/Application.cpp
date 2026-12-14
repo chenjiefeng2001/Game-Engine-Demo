@@ -3990,7 +3990,12 @@ void Application::Run() {
     // ============================================================
     // 阶段 8：预捕获截屏（供崩溃报告使用）
     // ============================================================
-    {
+    // Full-frame readback every frame costs a pipeline stall + a
+    // full-frame copy; the crash screenshot tolerates being up to
+    // ~0.5s stale, so capture every 30th rendered frame instead.
+    // (m_FrameCount also drives GetFrameCount() here — it was never
+    // incremented before.)
+    if ((m_FrameCount++ % 30) == 0) {
       int32 sw = 0, sh = 0;
       std::vector<uint8_t> pixels;
       if (auto* ctx = m_Window->GetContext()) {
