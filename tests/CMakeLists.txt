@@ -26,6 +26,7 @@ add_executable(test_core
     test_core/log/LogRingTest.cpp
     test_core/menu/MenuManagerTest.cpp
     test_core/core/PauseControllerTest.cpp
+    test_core/InputBindingsTest.cpp
     main.cpp
 )
 target_link_libraries(test_core PRIVATE ${COMMON_LIBS})
