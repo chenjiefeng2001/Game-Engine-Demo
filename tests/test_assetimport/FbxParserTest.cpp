@@ -1959,6 +1959,24 @@ TEST(FbxParserTest, BinaryAnimationKeyAttrMalformedFallsBackToLegacy) {
     EXPECT_FLOAT_EQ(valueAt(1.5f), 1.75f);
 }
 
+TEST(FbxParserTest, BinaryAnimationCurveDefaultOnlyBakesConstant) {
+    // Keyless X curve carrying only Default=7.5: the axis must bake a
+    // constant 7.5 track (other axes keep bind-local fallback).
+    auto bytes = BuildBoneAnimFbx({
+        NodeSpec{"Default", {DoubleScalarProp(7.5)}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& clip = r.mesh.animations[0];
+    ASSERT_EQ(clip.tracks.size(), 1u);
+    const auto& keys = clip.tracks[0].keys;
+    ASSERT_EQ(keys.size(), 1u);
+    EXPECT_FLOAT_EQ(keys[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(keys[0].value[0], 7.5f);
+    EXPECT_FLOAT_EQ(keys[0].value[1], 2.0f);
+    EXPECT_FLOAT_EQ(keys[0].value[2], 5.0f);
+}
+
 TEST(FbxParserTest, BinarySkinUnderTranslatedParentStaysExactAtBind) {
     NodeSpec clusterBone0{
         "Deformer",

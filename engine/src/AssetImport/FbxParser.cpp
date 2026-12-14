@@ -3127,6 +3127,23 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                             valuesNode && !valuesNode->props.empty())
                             DecodeFbxArray(valuesNode->props.front(), true,
                                            &values, nullptr);
+                        // A keyless curve evaluates to its Default
+                        // property: synthesize a single key at t=0 so
+                        // the constant survives baking (bone and morph
+                        // curves share this path).
+                        if (ticks.empty() && values.empty()) {
+                            if (const FbxNode* defNode =
+                                    FindChild(curveChild, "Default");
+                                defNode && !defNode->props.empty()) {
+                                std::vector<double> nums;
+                                if (PropNumericValues(
+                                        defNode->props.front(), &nums) &&
+                                    !nums.empty()) {
+                                    ticks.push_back(0);
+                                    values.push_back(nums[0]);
+                                }
+                            }
+                        }
                         if (ticks.empty() || ticks.size() != values.size())
                             continue;
                         AxisCurve axisCurve;
