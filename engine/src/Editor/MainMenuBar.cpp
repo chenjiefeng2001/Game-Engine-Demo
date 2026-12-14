@@ -316,6 +316,9 @@ namespace Engine {
             ImGui::SliderFloat("Render Scale", &s_PendingGraphics.renderScale, 0.5f, 2.0f, "%.2f");
             ImGui::Checkbox("Enable PostFX", &s_PendingGraphics.enablePostFX);
             ImGui::InputInt("Shadow Map Size", &s_PendingGraphics.shadowMapSize);
+            ImGui::InputInt("MSAA Samples", &s_PendingGraphics.msaaSamples);
+            ImGui::InputInt("Shadow Cascades", &s_PendingGraphics.shadowCascades);
+            ImGui::SliderFloat("Shadow Distance", &s_PendingGraphics.shadowDistance, 0.0f, 500.0f, "%.0f");
 
             ImGui::Unindent();
         }

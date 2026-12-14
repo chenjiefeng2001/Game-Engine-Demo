@@ -238,8 +238,12 @@ bool Application::InitWindow() {
   if (m_Headless) return true;
   // Engine settings drive the production shadow/MSAA tiers below;
   // Load never fails (missing/malformed file falls back to defaults).
-  m_EngineSettings.Load("config/engine_settings.json");
-  m_Window = m_Factory.CreateWindow(800, 600, "Engine");
+  // Same path the editor Preferences window uses, so one file rules.
+  m_EngineSettings.Load("assets/config/engine_settings.json");
+  const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  const int winW = std::max(320, std::min(gfx.windowWidth, 16384));
+  const int winH = std::max(200, std::min(gfx.windowHeight, 16384));
+  m_Window = m_Factory.CreateWindow(winW, winH, "Engine");
   if (!m_Window) {
     Log::Error("Failed to create window");
     return false;
@@ -247,7 +251,9 @@ bool Application::InitWindow() {
   m_MenuManager.SetFullscreenChangedCallback([this](bool fullscreen) {
     if (m_Window) m_Window->SetFullscreen(fullscreen);
   });
-  Log::Info("Window created {}x{}", 800, 600);
+  if (gfx.fullscreen)
+    m_Window->SetFullscreen(true);
+  Log::Info("Window created {}x{}", winW, winH);
   return true;
 }
 
