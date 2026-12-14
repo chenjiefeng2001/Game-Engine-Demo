@@ -381,6 +381,7 @@ add_test(NAME test_io COMMAND test_io)
 add_executable(test_debugdraw
     test_debugdraw/test_debugdraw.cpp
     test_debugdraw/ScreenGizmoGeometryTest.cpp
+    test_debugdraw/ProfilerExportTest.cpp
     main.cpp
 )
 target_link_libraries(test_debugdraw PRIVATE ${COMMON_LIBS} glfw)

@@ -135,6 +135,12 @@ namespace Engine { namespace Debug {
         bool IsCapturing() const { return m_Capture.isCapturing; }
         const FrameCapture& GetCapture() const { return m_Capture; }
 
+        /** Serialize the current capture (label + frames) to JSON. */
+        std::string CaptureToJSON() const;
+
+        /** Write CaptureToJSON() to path. False on IO failure. */
+        bool ExportCaptureToJSON(const std::string& path) const;
+
         // ── 统计（聚合最近 N 帧） ──
         struct AggregatedStats {
             double avgFrameTimeMs  = 0.0;

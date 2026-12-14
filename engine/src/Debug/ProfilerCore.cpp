@@ -1,6 +1,8 @@
 #include "Engine/Debug/ProfilerCore.h"
 #include "Engine/Core/Log.h"
 #include <algorithm>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <numeric>
 
 namespace Engine { namespace Debug {
@@ -133,6 +135,74 @@ namespace Engine { namespace Debug {
         stats.totalDrawCalls = static_cast<uint32>(dcSum);
 
         return stats;
+    }
+
+    std::string ProfilerCore::CaptureToJSON() const {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        nlohmann::json root;
+        root["version"] = 1;
+        root["label"] = m_Capture.label;
+        root["captureFrameIndex"] = m_Capture.captureFrameIndex;
+        root["isCapturing"] = m_Capture.isCapturing;
+        nlohmann::json frames = nlohmann::json::array();
+        for (const FrameSample& f : m_Capture.frames) {
+            nlohmann::json frame;
+            frame["frameIndex"] = f.frameIndex;
+            frame["frameTimeMs"] = f.frameTimeMs;
+            frame["cpuTotalMs"] = f.cpuTotalMs;
+            frame["gpuTotalMs"] = f.gpuTotalMs;
+            frame["totalDrawCalls"] = f.totalDrawCalls;
+            nlohmann::json cpu = nlohmann::json::array();
+            for (const CPUSample& s : f.cpuSamples) {
+                cpu.push_back({{"name", s.name},
+                               {"startTimeMs", s.startTimeMs},
+                               {"elapsedMs", s.elapsedMs},
+                               {"callCount", s.callCount},
+                               {"depth", s.depth}});
+            }
+            frame["cpuSamples"] = cpu;
+            nlohmann::json gpu = nlohmann::json::array();
+            for (const GPUSample& s : f.gpuSamples) {
+                gpu.push_back({{"passName", s.passName},
+                               {"elapsedMs", s.elapsedMs},
+                               {"drawCalls", s.drawCalls},
+                               {"vertexCount", s.vertexCount},
+                               {"triangleCount", s.triangleCount},
+                               {"shaderSwitches", s.shaderSwitches}});
+            }
+            frame["gpuSamples"] = gpu;
+            const MemorySample& m = f.memorySample;
+            frame["memory"] = {
+                {"totalPhysicalMB", m.totalPhysicalMB},
+                {"usedPhysicalMB", m.usedPhysicalMB},
+                {"textureVRAMBytes", m.textureVRAMBytes},
+                {"bufferVRAMBytes", m.bufferVRAMBytes},
+                {"totalHeapBytes", m.totalHeapBytes},
+                {"usedHeapBytes", m.usedHeapBytes},
+                {"textureCount", m.textureCount},
+                {"meshCount", m.meshCount},
+                {"audioClipCount", m.audioClipCount},
+                {"diff",
+                 {{"deltaBytes", m.diff.deltaBytes},
+                  {"allocationCount", m.diff.allocationCount},
+                  {"deallocationCount", m.diff.deallocationCount}}}};
+            const PhysicsSample& p = f.physicsSample;
+            frame["physics"] = {{"activeBodies", p.activeBodies},
+                                {"collisionTests", p.collisionTests},
+                                {"contacts", p.contacts},
+                                {"stepTimeMs", p.stepTimeMs}};
+            frames.push_back(frame);
+        }
+        root["frames"] = frames;
+        return root.dump();
+    }
+
+    bool ProfilerCore::ExportCaptureToJSON(const std::string& path) const {
+        std::ofstream out(path, std::ios::trunc);
+        if (!out)
+            return false;
+        out << CaptureToJSON();
+        return out.good();
     }
 
 }} // namespace Engine::Debug
