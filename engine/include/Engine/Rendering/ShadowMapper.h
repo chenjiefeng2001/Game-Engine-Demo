@@ -112,6 +112,17 @@ namespace Rendering {
          *  The direct-GL renderer binds this to its shadow sampler unit. */
         virtual uint32_t GetGLTextureName() const { return 0; }
 
+        /** Number of cascade layers in the shadow depth texture
+         *  (1 when the mapper renders a single map). */
+        virtual uint32_t GetCascadeCount() const { return 1; }
+
+        /** Bind the cascade layer into the mapper's depth FBO and clear
+         *  it. Returns false when the mapper cannot bind layers; layer
+         *  0 then relies on the caller-bound FBO (legacy contract). */
+        virtual bool BindCascadeLayer(uint32_t /*cascadeIndex*/) {
+            return false;
+        }
+
         /** 获取配置 */
         virtual const ShadowMapperConfig& GetConfig() const = 0;
 

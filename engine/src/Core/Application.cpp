@@ -1112,7 +1112,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DMeshRenderer->AddLight({Vec3(5.0f, 10.0f, 5.0f),
                                        Vec3(1.0f, 1.0f, 1.0f), 1.0f});
 
-  // Shadow mapping (ABI v1.53): single cascade from the fixed production
+  // Shadow mapping (ABI v1.53): 4-cascade CSM from the fixed production
   // light direction above. Off by default; the depth shader + GL mapper
   // must both come up or the state honestly reports invalid.
   {
@@ -1122,7 +1122,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
         depthShader->GetNativeHandle() != 0) {
       Rendering::ShadowMapperConfig shadowConfig;
       shadowConfig.shadowMapSize = 2048;
-      shadowConfig.numCascades = 1;
+      shadowConfig.numCascades = 4;
       shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
       shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
       m_ProductionShadowMapper =
@@ -1133,7 +1133,7 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
         m_Production3DMeshRenderer->SetDepthShader(depthShader);
         m_Production3DMeshRenderer->SetShadowEnabled(
             m_ProductionShadowEnabled && ProductionShadowValid());
-        Log::Info("[Shadow] depth mapper ready (2048, single cascade)");
+        Log::Info("[Shadow] depth mapper ready (2048, 4 cascades)");
       } else {
         m_ProductionShadowMapper.reset();
         Log::Warn("[Shadow] depth mapper init failed; shadows unavailable");

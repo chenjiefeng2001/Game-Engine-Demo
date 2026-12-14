@@ -1,6 +1,6 @@
 #version 460 core
 in vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;
-in vec2 v_TexCoord;in float v_Displacement;in vec4 v_LightSpacePos;
+in vec2 v_TexCoord;in float v_Displacement;
 in vec4 v_VertexColor;in vec2 v_TexCoord2;in vec2 v_TexCoord3;
 out vec4 FragColor;
 
@@ -112,7 +112,7 @@ uniform float u_Exposure=1.0;
 uniform int u_LightCount;uniform vec3 u_LightPos[MAX_LIGHTS];
 uniform vec3 u_LightColor[MAX_LIGHTS];uniform float u_LightIntensity[MAX_LIGHTS];
 
-uniform sampler2D u_ShadowMap;uniform mat4 u_LightSpaceMatrix;
+uniform sampler2DArray u_ShadowMap;uniform mat4 u_LightSpaceMatrix;uniform mat4 u_CascadeVP[4];uniform float u_CascadeSplits[4];uniform int u_CascadeCount=1;
 uniform float u_ShadowBias=0.005;uniform bool u_ShadowEnabled=false;
 uniform sampler2D u_SSAOMap;uniform bool u_SSAOEnabled=false;uniform float u_SSAOStrength=1;
 // E2.3 image-based lighting. When u_HasIBL is false the shader keeps the
@@ -185,11 +185,15 @@ vec3 GetCoatNormal(vec2 uv){
     vec3 N=normalize(v_Normal),T=normalize(v_Tangent),B=normalize(v_Bitangent);
     return normalize(mat3(T,B,N)*n);
 }
-float ShadowPCF(vec3 lp){
+float ShadowPCF(vec3 worldPos,float viewDepth){
     if(!u_ShadowEnabled)return 0;
-    vec3 p=lp*0.5+0.5;if(p.x<0||p.x>1||p.y<0||p.y>1||p.z>1)return 0;
-    float cur=p.z-u_ShadowBias,s=0;vec2 ts=1.0/textureSize(u_ShadowMap,0);
-    for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)s+=cur>texture(u_ShadowMap,p.xy+vec2(x,y)*ts).r?1:0;
+    int ci=u_CascadeCount-1;if(ci<0)ci=0;
+    for(int i=0;i<u_CascadeCount;i++){if(viewDepth<=u_CascadeSplits[i]){ci=i;break;}}
+    vec4 lp4=u_CascadeVP[ci]*vec4(worldPos,1.0);
+    vec3 p=lp4.xyz/lp4.w*0.5+0.5;
+    if(p.x<0||p.x>1||p.y<0||p.y>1||p.z>1)return 0;
+    float cur=p.z-u_ShadowBias,s=0;vec2 ts=1.0/textureSize(u_ShadowMap,0).xy;
+    for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)s+=cur>texture(u_ShadowMap,vec3(p.xy+vec2(x,y)*ts,float(ci))).r?1:0;
     return s/9.0;
 }
 
@@ -576,7 +580,7 @@ void main(){
             }
         }}
     if(u_ShadowEnabled&&u_LightCount>0){
-        float shadowFactor=(1-ShadowPCF(v_LightSpacePos.xyz/v_LightSpacePos.w)*0.6);
+        float shadowFactor=(1-ShadowPCF(v_WorldPos,-v_ViewPos.z)*0.6);
         direct*=shadowFactor;
         sheenDirect*=shadowFactor;
         coatDirect*=shadowFactor;

@@ -823,6 +823,22 @@ namespace Engine {
             const auto& csmData = m_ShadowMapper->GetCSMData();
             shader.SetMat4("u_LightSpaceMatrix",
                            csmData.cascades[0].lightViewProj.Data());
+            uint32_t cascadeCount =
+                csmData.cascadeCount != 0 ? csmData.cascadeCount : 1;
+            cascadeCount =
+                std::min<uint32_t>(cascadeCount, 4);
+            const uint32_t texCascades =
+                m_ShadowMapper->GetCascadeCount();
+            if (texCascades != 0 && texCascades < cascadeCount)
+                cascadeCount = texCascades;
+            for (uint32_t i = 0; i < 4; ++i) {
+                const std::string idx = std::to_string(i);
+                shader.SetMat4(("u_CascadeVP[" + idx + "]").c_str(),
+                               csmData.cascades[i].lightViewProj.Data());
+                shader.SetFloat(("u_CascadeSplits[" + idx + "]").c_str(),
+                                csmData.cascades[i].splitDepth);
+            }
+            shader.SetInt("u_CascadeCount", (int)cascadeCount);
             shader.SetFloat("u_ShadowBias", csmData.shadowBias);
             shader.SetInt("u_ShadowEnabled", 1);
             return;
@@ -1113,7 +1129,23 @@ namespace Engine {
 
         // 从新接口获取 CSM 矩阵数据
         const auto& csmData = m_ShadowMapper->GetCSMData();
+        uint32_t cascadeCount =
+            csmData.cascadeCount != 0 ? csmData.cascadeCount : 1;
+        cascadeCount = std::min<uint32_t>(cascadeCount, 4);
+        const uint32_t texCascades = m_ShadowMapper->GetCascadeCount();
+        if (texCascades != 0 && texCascades < cascadeCount)
+            cascadeCount = texCascades;
         m_DepthShader->Bind();
+
+        for (uint32_t ci = 0; ci < cascadeCount; ++ci) {
+            // Bind + clear the cascade layer. Mappers that cannot bind
+            // layers keep the caller-bound FBO for layer 0 (legacy
+            // contract) and stop the cascade loop above it.
+            if (!m_ShadowMapper->BindCascadeLayer(ci) && ci > 0)
+                break;
+            glm::mat4 lightVP;
+            std::memcpy(&lightVP, csmData.cascades[ci].lightViewProj.data,
+                        sizeof(float) * 16);
 
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
@@ -1122,8 +1154,6 @@ namespace Engine {
             const auto gpu = GetOrCreateGpuMesh(mc->GetMesh(), mc->GetAssetIdentity());
             if (!gpu) continue;
             glm::mat4 model = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
-            glm::mat4 lightVP;
-            std::memcpy(&lightVP, csmData.cascades[0].lightViewProj.data, sizeof(float) * 16);
             glm::mat4 mvp = lightVP * model;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
             // Skinned casters write their current pose into the shadow
@@ -1147,6 +1177,7 @@ namespace Engine {
                     m_Context.DrawIndexed(gpu->GetVertexArray());
                 }
             }
+        }
         }
 
         m_Shader->Bind(); // 绑定主 shader 以便继续主渲染
