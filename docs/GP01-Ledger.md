@@ -1,4 +1,4 @@
-# GP01 Ledger — 真实生产摩擦账本
+﻿# GP01 Ledger — 真实生产摩擦账本
 
 > 建立：2026-08-24（GP-P1 DAY 0）· 依据：`docs/GP-P1-Charter.md` §8
 > 性质：GP-P1 期间一切引擎能力讨论的**唯一入口**。看到问题 → 直接写 Engine 是被禁止的。
@@ -108,6 +108,215 @@ Level:               L0→L1
 （含运行漂移），不是 authored 状态回滚。开发者心智模型 =
 "PristineSave 先于战斗"；成本可控，暂无晋升动作。
 
+
+### GP-DX-003
+```
+Title:               Production UI Workflow Gap（人工生产验证阻塞）
+Category:            Editor / Production UI
+Severity:            BLOCKER（对 GP1-D Human Run 而言）
+Game Context:        GP1-D 收尾裁决：自动化契约 4/4 GREEN，但人工完成 Arena v2
+                     改造无法成立 —— 生产入口未闭环。
+Observed Problem:    开发者无法仅用 Editor UI 完成 GP01 v1→v2 的修改与验证，
+                     必须依赖内部 API / 手改文件。断点集中在接线层：
+                     资产分配三条 DND 通路全断、ContentRegistry 与主编辑器
+                     零连接、脚本编辑器为死代码、选择同步缺一环。
+Current API Attempt: 全部生产能力已在冻结契约层被四契约证明（GoldenPath 等），
+                     缺的仅是 UI 入口 —— Engine Capability 不是瓶颈。
+Why Current API Is Insufficient: 不适用（API 充足，UI 层缺失）。
+Workaround:          无（这正是阻塞本身）。
+Frequency:           每次内容生产尝试。
+Production Cost:     人工生产验证完全不可行。
+Cross-Game Evidence: VS01（ScriptSandbox 单页形态已暴露同类需求）。
+Decision:            PROMOTE —— 触发 GP1-DX / Production UI Foundation：
+                     最小 UI 闭环（工程加载/内容分配/Hierarchy-Inspector-
+                     Viewport 联动/Save/Play/Stop），目标 = 仅用 Editor 完成
+                     GP01 v1→v2。不做完整 Unity/Unreal。
+Level:               L2（晋升资格成立）
+```
+
+### GP-DX-004
+```
+Title:               Editor/Play 双场景状态一致性语义
+Category:            Editor / State Model
+Severity:            MEDIUM（前瞻）
+Game Context:        GP1-DX Play = SceneSerializerV1 克隆 + 冻结 API 驱动；
+                     编辑态与运行态并存。
+Observed Problem:    待人工验证：Play 中修改 → Stop → Save，开发者预期与
+                     实际保存物是否一致。
+Current API Attempt: 设计语义已定：Save 恒存编辑态；Stop 整体丢弃克隆。
+Why Current API Is Insufficient: 不适用（语义明确，风险在心智模型）。
+Workaround:          —
+Frequency:           每次 Play 后保存。
+Production Cost:     若语义被误解则产生"改动丢失感"。
+Cross-Game Evidence: 无（DL-01 同族：Save=活快照）。
+Decision:            OBSERVE —— GP1-D-Human-Run.md Run3 步骤6 实测裁决。
+Level:               L0
+```
+
+### GP-DX-005
+```
+Title:               Viewport 仅 Billboard 反馈（Sprite 不可视）
+Category:            Editor / Rendering Feedback
+Severity:            LOW
+Game Context:        GP1-DX P0 已知限制（计划 §3）。
+Observed Problem:    无法在视口直接判断贴图绑定正确性/位置遮挡关系。
+Current API Attempt: Content 面板 + Inspector 文案辅助判断。
+Why Current API Is Insufficient: 待证据 —— 若人工 Run 判定受阻即升级 P1。
+Workaround:          面板文案核对。
+Frequency:           每次 Assign。
+Production Cost:     低-中（取决于 Run2 实测）。
+Cross-Game Evidence: 无。
+Decision:            OBSERVE（升级标准见 GP1-D-Human-Run.md）。
+Level:               L0
+```
+
+### GP-DX-006
+```
+Title:               Project Session 生命周期（重复加载/反复 Play）
+Category:            Editor / Session
+Severity:            LOW（前瞻）
+Game Context:        Open Project 可重复触发；Play/Stop 可无限循环。
+Observed Problem:    待实测：重复 Load 是否泄漏 Registry/Scene；
+                     EventBus 是否重复注册；句柄是否累积。
+Current API Attempt: 代码层预检干净 —— Load 全量替换并 GameplayAPI::Reset，
+                     Hierarchy.Init 仅启动一次。
+Why Current API Is Insufficient: 不适用。
+Workaround:          —
+Frequency:           高频（每次重开工程/每局 Play）。
+Production Cost:     泄漏则随会话时长劣化。
+Cross-Game Evidence: GP-DX-001 同族（全局状态生命周期）。
+Decision:            OBSERVE —— Human Run 操作矩阵实测。
+Level:               L0
+```
+
+### GP-DX-007
+```
+Title:               P0 假阳性 —— UI 交付被人工 Run 即刻证伪
+Category:            Process / Production UI
+Severity:            HIGH
+Game Context:        GP1-DX P0 交付（9c6ef22）后首次 Human Run：开发者 33 秒内
+                     放弃使用；退出时 ASan heap-use-after-free。
+Observed Problem:    ① 视口仅图标无真实贴图，Assign 结果不可视 → Run2 无法
+                     人工验证；② ConsoleLog 环形缓冲先于 async 日志线程
+                     析构，关闭即崩（ConsoleLog.cpp:28 use-after-free）。
+Current API Attempt: P0 计划 §3 将"Billboard 呈现"登记为已知限制 —— 判定
+                     错误：对"验证贴图是否绑对"这一核心任务而言这不是
+                     可接受限制。
+Why Current API Is Insufficient: 不适用（实现/验收问题，非能力缺口）。
+Workaround:          —
+Frequency:          每次 Human Run 必现。
+Production Cost:     生产验证完全不可执行（GP1-D 继续阻塞）。
+Cross-Game Evidence: 无。
+Decision:            FIX NOW —— ① Sprite 贴图进渲染路径；② 日志析构序修复；
+                     教训入计划：P0 验收必须含"最小可视性"硬标准。
+Level:               L1（复现于首次真实使用）
+```
+### GP-DX-008
+```
+Title:               UI 链路假成功/假删除簇（AUD-1..4，GP-DX-007 同构家族）
+Category:            Process / Production UI
+Severity:            HIGH
+Game Context:        GP1-D Human Run 前置全量 UI 审计（docs/GP1-DX-UI-Audit.md，
+                     2026-08-25，逐按钮链路追踪）
+Observed Problem:    四处反馈层缺陷会直接污染人工 Run 判决：
+                     ① Script Save 写盘失败仍打 "script saved"；② Play 态
+                     Assign Sprite 改动随 Stop 蒸发但报成功；③ 子对象
+                     Delete 不解除父 children 引用（树/渲染仍见"已删"实体）；
+                     ④ Save Project 失败完全静默。审计同时暴露
+                     GameObject::RemoveChild 先 SetParent 后 erase 的双重
+                     迭代器失效——此前为零调用死代码，Scene 层修复首次
+                     接线即触发（新契约测试当场捕获）。
+Current API Attempt: 不适用（实现/验收问题，非能力缺口）。
+Why Current API Is Insufficient: 不适用。
+Workaround:          无 —— Run 结果有效性直接受损（GP1-D 继续 BLOCKED）。
+Frequency:           每次 Save / Assign / Delete 生产操作路径。
+Production Cost:     人工验证判决不可信；假成功日志误导排障方向。
+Cross-Game Evidence: GP-DX-007（同构教训："成功日志必须以真实 IO 结果为准"）。
+Decision:            FIX NOW —— AUD-1/2/4 反馈层补返回值校验+失败日志；
+                     AUD-3 Scene::RemoveObject 父引用摘除 + RemoveChild
+                     迭代器序修正；契约 EditorWorkflow_DeleteSemantics(D7)
+                     固化；基线 121→122，gate GREEN。P1-b 清单见审计报告 §5。
+Level:               L1（静态复现 + 契约固化）
+```
+### GP-DX-010
+```
+Title:               编辑器无统一状态层（场景/选择/内容数据多点离散）
+Category:            Editor / Architecture
+Severity:            HIGH（结构性，前瞻）
+Game Context:        GP1-D Human Run 前架构调查（用户观察触发；证据 =
+                     docs/GP1-DX-State-Layer-Analysis.md 三路源码调查）
+Observed Problem:    7 个"当前场景"持有点、4 个选择持有者（10 写入点）、
+                     3 条互不相通的每帧通路（渲染/Update/UI 源）、双 PIE 可
+                     叠加三层场景；同步仅靠四路手工重接 lambda + 双通道冗余
+                     EventBus；工程文档数据（Registry/Bindings/TexMgr/路径）
+                     全部私活在 sandbox 会话头文件。11 项已证实失效案例
+                     （R1-R11），含错误落盘风险（R11）与 glfwTerminate 析构
+                     未爆弹。
+Current API Attempt: 不适用（架构组织问题，非单点能力缺口）。
+Why Current API Is Insufficient: 无 ProjectDocument/PlaybackController/
+                     SelectionService 抽象——每个视图自持真相，无不变量守护。
+Workaround:          手工重接 lambda（已知漏一路）+ 操作纪律（避免交叉序列）。
+Frequency:           每次 Load/Play/Stop/New/Open/跨面板操作均处于风险面。
+Production Cost:     状态不一致类 bug 难排查且随功能增长线性恶化；R1/R11 可致
+                     数据事故。
+Cross-Game Evidence: AUD-2/AUD-3（写错对象）、R2/R3（拾取错位）、DL-02（绑定
+                     错位）均为同一根因的局部表现。
+Decision:            OBSERVE —— 修复路线 §5 S1-S5 已排定；S1（双 PIE 合一 +
+                     R7 单次广播 + Toolbar 非乐观态）与 S4（日志单缓冲 +
+                     Undo 三线打通）已于 2026-08-25 执行落地，gate GREEN
+                     122/122；剩余 S2/S3 建议 GP1-E 开工时 PROMOTE，
+                     S5 涉序列化格式需 L2 评审。
+Level:               L1（结构复现 + 全量证据链固化；S1/S4 已收敛）
+```
+### GP-DX-011
+```
+Title:               图标码位表与真实字体脱节 + 运行期缩放假成功（UI 层级审计簇）
+Category:            Process / Production UI
+Severity:            MEDIUM
+Game Context:        GP1-DX UI 层级专项审计（三准则：类别不混 / 菜单不过深 /
+                     字体显示完整位置正确；报告 docs/GP1-DX-UI-Audit.md §7）
+Observed Problem:    ① 自定义 ICON_FA_* 表 70 宏中 4 码位不在 FA7 Solid 字体
+                     cmap（Rotate 按钮 ×2 / SceneManager 标题 / 流式分组图标
+                     渲染为 "?"）、ARROWS 字节错映射至警告三角 U+F071（移动
+                     工具按钮图标语义错误）；② UIManager.SetScale 运行期
+                     no-op 但日志报 "Scale set to ..."（假成功）；③ 主菜单栏
+                     右侧版本文本窄窗口重叠菜单；④ View 菜单同一 Hierarchy
+                     开关双入口（核心组 + Scene Panels 子菜单同 bool）；
+                     ⑤ Tools 菜单 ImGui 调试件与创作编辑器混类；
+                     ⑥ GP01 Production 单行混排工程 IO/播放/实体创建。
+Current API Attempt: 不适用（资产表/实现缺陷，非能力缺口）。
+Why Current API Is Insufficient: 不适用。
+Workaround:          无 —— 图标错误/缩放失效直接可见可感。
+Frequency:           每帧渲染（图标）/每次缩放操作/每次打开相关菜单。
+Production Cost:     视觉语义误导排障成本；Human Run 录像可信度受损。
+Cross-Game Evidence: GP-DX-007 / GP-DX-008 同构家族（"成功反馈必须以真实
+                     结果为准"的字体/缩放版；假可供性再犯）。
+Decision:            FIX NOW —— 5 码位经 cmap 复验替换（70/70 PASS，双字体
+                     文件一致）；RebuildFontAtlas 帧间重建 + ApplyEngineStyle
+                     同步缩放（1.92 动态纹理自动重建）；版本文本宽度守卫；
+                     View 双入口摘除；Tools 平铺分组不加深层级；Production
+                     行三分组。gate ALL GREEN 122/122 + EditorDemo 冒烟通过。
+                     OBS 登记：Toolbar W/E/R 与 Play 态 WASD 冲突（随 P1-c）；
+                     Viewport 浮层宽距上限 / StatusBar 右簇预留硬编码 /
+                     分隔符语言不统一（低危随 P1-c）。菜单深度实测最深 2 级，
+                     合规，作为后续约束记录。
+Level:               L1（机器比对静态复现 + 构建级验证）
+```
+
+### GP-DX-011 增补（P1-c 第一批，2026-08-26）
+
+Toolbar 摘除手术 + Reset Layout 实装（审计报告 §8）：
+
+- OBS-T1 闭环：W/E/R 全局键拦截随 Toolbar 死控件簇一并删除，Play 态
+  WASD 冲突源消除；
+- 摘除裁决依据：桥接 = 为摆设扩 API 面；ViewportPanel 浮层已是 gizmo
+  单一真相源（GP-DX-007"虚假可供性"纪律同脉）；
+- 附带发现并修复：View>Reset Layout 自 P0 起 DEAD（Init 期信号被读后
+  丢弃）—— 删吞信号行 + DockBuilder 四区规范布局实装；
+- 连带死代码出清：DrawGizmo 第二套实现、InitDockingLayout 孤儿声明、
+  Toolbar Reset 双入口。
+
+gate ALL GREEN 122/122；EditorDemo 冒烟两轮通过。P1-c 余项见审计 §8 尾注。
 ### Dogfood04 DX 台账复核（DX02/03/05/07）
 
 | 编号 | 复核结果 | 处置 |
@@ -340,6 +549,13 @@ Level:               L0→L2 已记录（缺口确凿），晋升等成本证据
 
 | 编号 | Title | Category | Severity | Level | Decision |
 |------|-------|----------|----------|-------|----------|
+| GP-DX-011 | 图标码位脱节 + 缩放假成功（UI 层级审计簇） | Process/Production UI | MEDIUM | L1 | FIX NOW（已修，70/70 cmap 复验 + gate 122 GREEN） |
+| GP-DX-010 | 编辑器无统一状态层（多点离散） | Editor/Architecture | HIGH(结构) | L1 | OBSERVE（S1-S5 路线已排定，GP1-E 或事故触发 PROMOTE） |
+| GP-DX-008 | UI 链路假成功/假删除簇（AUD-1..4） | Process/Production UI | HIGH | L1 | FIX NOW（已修，D7 契约固化，122 GREEN） |
+| GP-DX-006 | Project Session 生命周期 | Editor/Session | LOW | L0 | OBSERVE（Human Run 实测） |
+| GP-DX-005 | Viewport 仅 Billboard 反馈 | Editor/Rendering | LOW | L0 | OBSERVE（升级标准已定） |
+| GP-DX-004 | Editor/Play 状态一致性语义 | Editor/State | MEDIUM(前瞻) | L0 | OBSERVE（Save=恒编辑态，Run3 裁决） |
+| GP-DX-003 | Production UI Workflow Gap（人工验证 BLOCKED） | Editor/Production UI | BLOCKER* | L2 | PROMOTE → GP1-DX 最小 UI 闭环 |
 | GP-DX-002 | 重名实体按名选择静默错选（DX05 二次复现） | Editor/Identity | MEDIUM | L1 | OBSERVE（真实内容事故才晋升） |
 | GP-DX-001 | 跨工程上下文切换无自动恢复 | Workflow/Editor Context | LOW | L0 | OBSERVE（多场景工作流出现时复核） |
 | GP-010 | Collision Event 再评价（手写圆碰撞规模成本） | Collision | — | L0 | DEFER 维持（结论性：晋升条件未出现） |
