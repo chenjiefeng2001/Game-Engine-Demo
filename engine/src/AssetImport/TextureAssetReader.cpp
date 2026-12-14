@@ -116,7 +116,7 @@ TextureAssetData ReadTextureAsset(const std::vector<uint8_t>& encodedPng,
         return Fail(kCodeTextureAssetInvalid, "pixels exceed limit");
     if (pixels > (0xFFFFFFFFull / 4ull))
         return Fail(kCodeTextureAssetInvalid, "RGBA byte budget overflow");
-    if (comp != 3 && comp != 4)
+    if (comp < 1 || comp > 4)
         return Fail(kCodeTextureAssetInvalid,
                     "unsupported encoded channel layout");
 
@@ -137,7 +137,7 @@ TextureAssetData ReadTextureAsset(const std::vector<uint8_t>& encodedPng,
     out.width = static_cast<uint32_t>(w);
     out.height = static_cast<uint32_t>(h);
     out.sourceComponents = static_cast<uint32_t>(comp);
-    out.hasAlpha = comp == 4;
+    out.hasAlpha = comp == 2 || comp == 4;
 
     // Same decoder convention as the runtime OpenGLTexture path.
     stbi_set_flip_vertically_on_load(1);
