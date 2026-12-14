@@ -57,13 +57,14 @@ public static class P2ManagedFrameGate
     ///
     /// HRC-3 D3 contract migration v1.2 -&gt; v1.3：native 增加
     /// ENGINE_HOST_OP_PICK 与 PICK_BUSY（不新增 export，RuntimeResult 仍 76B），
-    /// 因此本断言随之从 v1.2 更新为 v1.3。
+    /// 因此本断言随之从 v1.2 更新为 v1.3；Slice D / P-1 把 `reserved` 正名为
+    /// `entity_index`（ABI v1.4），断言再随之更新为 v1.4。
     /// </summary>
     private static void M1_VersionLockstep(EditorHostService host, Action<string> log)
     {
         int expected = EditorBridgeApi.EngineHostExpectedVersion;
         int actual = EditorBridgeApi.EngineHost_GetApiVersion();
-        Check(expected == ((1 << 16) | 3), $"managed expects v1.3, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
+        Check(expected == ((1 << 16) | 31), $"managed expects v1.31, declares v{(expected >> 16)}.{(expected & 0xFFFF)}");
         Check(actual == expected, $"native reports 0x{actual:X8}, managed expects 0x{expected:X8}");
         Check(host.IsEngineHost, "production backend is EngineHost");
         log($"[P2-M1] version lockstep OK (native=managed=0x{actual:X8} = v{(actual >> 16)}.{(actual & 0xFFFF)})");
@@ -79,13 +80,20 @@ public static class P2ManagedFrameGate
         Check(PresentationFrame.ExpectedWidth == 800, "expected width 800");
         Check(PresentationFrame.ExpectedHeight == 600, "expected height 600");
         Check(PresentationFrame.HeaderBytes == 16, "header is 16 bytes");
-        Check(PresentationFrame.ExpectedBytes == 16 + 800 * 600 * 4, "packet size formula");
-        Check(PresentationFrame.ExpectedBytes == 1_920_016, "packet size is 1,920,016");
+        // v1.5：帧的字节数由 header 的尺寸决定；容量按**最大尺寸**分配。
+        Check(PresentationFrame.RequiredBytesFor(800, 600) == 16 + 800 * 600 * 4,
+              "per-frame size formula");
+        Check(PresentationFrame.RequiredBytesFor(800, 600) == 1_920_016,
+              "the default frame is still 1,920,016 bytes");
+        Check(PresentationFrame.CapacityBytes == 16 + 1920 * 1080 * 4,
+              "the allocation capacity follows the maximum size");
+        Check(PresentationFrame.MaxWidth == 1920 && PresentationFrame.MaxHeight == 1080,
+              "the maximum presentation size is 1920x1080");
 
         // 造一个合法 packet：offset 0/4/8 分别是 width/height/frame_id
         // payload 先填成 clear color，再把**一个**像素改成非 clear，
         // 这样"非 clear 像素计数"才有精确期望值（否则整块 0 也是非 clear）。
-        var good = new byte[PresentationFrame.ExpectedBytes];
+        var good = new byte[PresentationFrame.RequiredBytesFor(800, 600)];
         for (int i = PresentationFrame.HeaderBytes; i + 3 < good.Length; i += 4)
         {
             good[i + 0] = ClearR; good[i + 1] = ClearG; good[i + 2] = ClearB; good[i + 3] = 255;
@@ -196,15 +204,16 @@ public static class P2ManagedFrameGate
         // managed 侧观察到的常量（不是基线断言，而是把"会漂移的东西"显式化）
         log($"[P2-M6/M7] managed-visible inventory: opGetPresentationFrame={EditorBridgeApi.EngineHostOpGetPresentationFrame} " +
             $"(opCount={EditorBridgeApi.EngineHostOpCount}), statusNoNewFrame={EditorBridgeApi.EngineHostStatusNoNewFrame}, " +
-            $"packetBytes={PresentationFrame.ExpectedBytes}, abi=0x{EditorBridgeApi.EngineHostExpectedVersion:X8}");
+            $"frameBytes={PresentationFrame.RequiredBytesFor(800, 600)}, " +
+            $"capacity={PresentationFrame.CapacityBytes}, abi=0x{EditorBridgeApi.EngineHostExpectedVersion:X8}");
         // EditorBridge 自身的版本线与 EngineHost 是两套：前者仍为 v1.1，且必须如此。
         Check(EditorBridgeApi.ExpectedVersion == ((1 << 16) | 1),
-              "EditorBridge_GetVersion line must stay v1.1 (independent from EngineHost v1.3)");
-        // D3 v1.3 未给 P2 重新编号：P2 的 op 仍是 28（PICK 占用 29），
-        // NO_NEW_FRAME 仍是 11。这两条在 v1.3 下**依然成立**，不得迁移。
+              "EditorBridge_GetVersion line must stay v1.1 (independent from EngineHost v1.5)");
+        // D3 v1.3/v1.4、Slice E v1.5 都没有给 P2 重新编号：P2 的 op 仍是 28（PICK=29，SET_VIEWPORT_SIZE=30），
+        // NO_NEW_FRAME 仍是 11。这两条在 v1.4 下**依然成立**，不得迁移。
         Check(EditorBridgeApi.EngineHostOpGetPresentationFrame == 28, "P2 op must still be 28 (PICK took 29)");
         // HRC-3 D3 contract migration v1.2 -> v1.3：op 空间 +1（PICK）。
-        Check(EditorBridgeApi.EngineHostOpCount == 30, "op count must be 30 under v1.3");
+        Check(EditorBridgeApi.EngineHostOpCount == 92, "op count must be 92 under v1.31");
         Check(EditorBridgeApi.EngineHostStatusNoNewFrame == 11, "NO_NEW_FRAME must be 11");
         log("[P2-M6/M7] inventory explicit (no silent baseline rewrite); EditorBridge line still v1.1");
     }

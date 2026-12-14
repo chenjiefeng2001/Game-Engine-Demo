@@ -288,7 +288,7 @@ public static class UiStateGate
             "D1 window close performs CloseProject (Starting), not the terminal Dispose");
         Check(!host.IsDisposed, "the host survives the window close (Program owns the terminal Dispose)");
 
-        // ⚠ 这里之后**不得有任何 await**：关闭最后一个窗口会让 Avalonia lifetime 开始 shutdown，
+        // [!] 这里之后**不得有任何 await**：关闭最后一个窗口会让 Avalonia lifetime 开始 shutdown，
         // 进程会在挂起恢复前就结束（断言静默丢失 = 假证据）。停泵证据在 N4 里取，
         // 那时窗口还开着。同步走完 CloseProject → 终态 Dispose，再由调用方 Environment.Exit。
         log($"{GateName} teardown: closed state asserted, disposing the host");
