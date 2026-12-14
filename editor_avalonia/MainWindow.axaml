@@ -383,10 +383,10 @@
               <Button x:Name="GizmoScaleBtn" Content="⤢" Classes="gizmo"
                       Width="28" Height="28" ToolTip.Tip="Scale (R)"
                       Click="OnGizmoScale"/>
-              <Button x:Name="GizmoSpaceBtn" Content="W" Classes="gizmo"
+              <ToggleButton x:Name="GizmoSpaceBtn" Content="W" Classes="gizmo"
                       Width="28" Height="28" ToolTip.Tip="World/Local Space"
-                      auto:AutomationProperties.AutomationId="GizmoSpaceToggle"
-                      Click="OnToggleGizmoSpace"/>
+                      IsChecked="{Binding GizmoSpaceLocal, Mode=TwoWay}"
+                      auto:AutomationProperties.AutomationId="GizmoSpaceToggle"/>
               <Button x:Name="GizmoPivotBtn" Content="C" Classes="gizmo"
                       Width="28" Height="28" ToolTip.Tip="Center/Pivot"
                       auto:AutomationProperties.AutomationId="GizmoPivotToggle"

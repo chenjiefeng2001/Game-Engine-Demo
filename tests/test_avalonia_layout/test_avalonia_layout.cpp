@@ -389,6 +389,16 @@ TEST(AvaloniaMainWindowLayout, WindowHasMinimumSize) {
 TEST(AvaloniaMainWindowLayout, EveryAxisDefinitionHasAMinimumSize) {
     const std::string xaml = LoadXaml();
 
+    // 只数主布局 MainGrid 的定义：文件其余网格（检查器内嵌 Grid 等）不
+    // 在此断言范围内。定义是 MainGrid 的直接子元素，位于首个子 Border 之前。
+    const size_t gridAt = xaml.find("x:Name=\"MainGrid\"");
+    ASSERT_NE(gridAt, std::string::npos) << "找不到 MainGrid";
+    const size_t scopeBegin = xaml.rfind('<', gridAt);
+    ASSERT_NE(scopeBegin, std::string::npos);
+    const size_t scopeEnd = xaml.find("<Border", scopeBegin);
+    ASSERT_NE(scopeEnd, std::string::npos);
+    const std::string scoped = xaml.substr(scopeBegin, scopeEnd - scopeBegin);
+
     int cols = 0;
     int rows = 0;
     int colsWithoutMin = 0;
@@ -398,10 +408,10 @@ TEST(AvaloniaMainWindowLayout, EveryAxisDefinitionHasAMinimumSize) {
     for (const char* kind : {"<ColumnDefinition", "<RowDefinition"}) {
         size_t pos = 0;
         while (true) {
-            const size_t at = xaml.find(kind, pos);
+            const size_t at = scoped.find(kind, pos);
             if (at == std::string::npos) break;
             Tag t;
-            ASSERT_TRUE(ParseTag(xaml, at, &t)) << "无法解析 " << kind << " 标签";
+            ASSERT_TRUE(ParseTag(scoped, at, &t)) << "无法解析 " << kind << " 标签";
             if (t.Name == "ColumnDefinition") {
                 ++cols;
                 // 分隔条列固定 8px，不需要也不应该有 MinWidth；
@@ -427,7 +437,8 @@ TEST(AvaloniaMainWindowLayout, EveryAxisDefinitionHasAMinimumSize) {
 
 TEST(AvaloniaMainWindowLayout, ViewportImageIsNotStretchedNone) {
     const std::string xaml = LoadXaml();
-    const size_t name = xaml.find("ViewportImage");
+    // 按 x:Name 定位（裸 "ViewportImage" 会先命中 Slice D 注释里的提及）。
+    const size_t name = xaml.find("x:Name=\"ViewportImage\"");
     ASSERT_NE(name, std::string::npos) << "XAML 里找不到 ViewportImage";
 
     // find() 命中的是 x:Name="..." 里的值位置，回退到该标签的 '<' 才能解析属性。
@@ -437,13 +448,19 @@ TEST(AvaloniaMainWindowLayout, ViewportImageIsNotStretchedNone) {
     ASSERT_TRUE(ParseTag(xaml, tagStart, &t));
     const std::string stretch = t.Attrs.count("Stretch") ? t.Attrs.at("Stretch") : "(未设置)";
 
-    // 当前呈现尺寸固定 800x600（D4 resize 仍 Deferred），Stretch=None 会
-    // 在控件小于图像时裁切一角、大于图像时贴左上角留白。
-    EXPECT_NE(stretch, "None")
-        << "ViewportImage Stretch=\"None\"：视口会被裁切或在左上角留白，"
-        << "应使用 Uniform 等比缩放";
-    EXPECT_TRUE(stretch == "Uniform" || stretch == "UniformToFill")
-        << "ViewportImage 的 Stretch 应为 Uniform 系列，实际 '" << stretch << "'";
+    // Slice D（D-C1/D-C2）不变量：Stretch=None + 居中对齐使
+    // ViewportImage.Bounds 等于帧尺寸，e.GetPosition(ViewportImage) 直接
+    // 就是 canonical 像素坐标；改 Uniform 对齐会让该前提失效
+    // （ViewModel 的 mapper 会 fail-closed）。这与旧契约「固定 800x600
+    // 时 None 会裁切留白」相反——尺寸现由策略驱动且 mapper 按 Bounds
+    // 归一化，不再依赖 Stretch 的视觉缩放。
+    EXPECT_EQ(stretch, "None")
+        << "Slice D 不变量要求 Stretch=\"None\"（1:1 像素映射），实际 '"
+        << stretch << "'";
+    EXPECT_EQ(t.Attrs.count("HorizontalAlignment") ? t.Attrs.at("HorizontalAlignment") : "",
+              "Center");
+    EXPECT_EQ(t.Attrs.count("VerticalAlignment") ? t.Attrs.at("VerticalAlignment") : "",
+              "Center");
 }
 
 // ────────────────────────────────────────────────────────────────────

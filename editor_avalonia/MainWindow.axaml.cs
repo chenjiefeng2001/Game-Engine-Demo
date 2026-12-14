@@ -149,7 +149,7 @@ public partial class MainWindow : Window
         ApplyPersistedWorkspaceState();
 
         InitializeComponent();
-        ViewportBorder.SizeChanged += OnViewportSurfaceSizeChanged;
+        ViewportBorder.SizeChanged += (_, _) => ReportViewportSize();
         HierarchyList.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnHierarchyPointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         HierarchyList.AddHandler(Avalonia.Input.InputElement.PointerMovedEvent, OnHierarchyPointerMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         HierarchyList.AddHandler(Avalonia.Input.InputElement.PointerReleasedEvent, OnHierarchyPointerReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -1367,6 +1367,9 @@ public partial class MainWindow : Window
             or nameof(MainViewModel.ViewportCameraGizmo)
             or nameof(MainViewModel.ViewportSelectionOutline))
             ApplyViewportDisplayState();
+        if (e.PropertyName is nameof(MainViewModel.GizmoSpace)
+            or nameof(MainViewModel.GizmoSpaceLocal))
+            UpdateGizmoOverlay();
     }
 
     private void ApplyViewportDisplayState()
@@ -1564,6 +1567,16 @@ public partial class MainWindow : Window
             "legacy viewport capability (camera/gizmo/tick) is unavailable on the EngineHost backend");
         return false;
     }
+
+    /// 鼠标按钮 → ABI 按钮编号。释放事件上 Properties 的 Is*Pressed 恒为 false，
+    /// 必须用 InitialPressMouseButton 判定刚释放的按钮，故显式映射、不能强转。
+    private static int ToAbiButton(MouseButton b) => b switch
+    {
+        MouseButton.Left => 0,
+        MouseButton.Right => 1,
+        MouseButton.Middle => 2,
+        _ => -1,
+    };
 
     private void OnViewportPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
     {
@@ -1809,7 +1822,10 @@ public partial class MainWindow : Window
         if (_layoutMode == ResponsiveLayoutMode.Compact) ApplyCompactPanelState();
     }
 
-    private void OnViewportSurfaceSizeChanged(object? sender, SizeChangedEventArgs e)
+    /// 视口尺寸变化 → 通知引擎重建视口（charter Gate 7-A「窗口 resize 时
+    /// FBO 自动重建」）。刻意以 lambda 订阅而非 XAML SizeChanged="..."，
+    /// 避免手写事件参数类型名。
+    private void ReportViewportSize()
     {
         if (_host.Backend != HostBackend.EngineHost || ViewportBorder is null) return;
         DispatchViewportPhysicalSize();
@@ -2313,10 +2329,9 @@ public partial class MainWindow : Window
             return;
         }
         if (!AcceptLegacyViewportCapability()) return;
-        var props = e.GetCurrentPoint(ViewportBorder).Properties;
-        int button = props.IsLeftButtonPressed ? 0 :
-                     props.IsRightButtonPressed ? 1 :
-                     props.IsMiddleButtonPressed ? 2 : -1;
+        // 释放时 Properties 的 Is*Pressed 已全为 false，必须用 InitialPressMouseButton
+        // —— 否则按钮永不收到释放事件，_rightMouseDown 永久为真、相机卡飞行态。
+        int button = ToAbiButton(e.InitialPressMouseButton);
         if (button >= 0)
         {
             Vm.ViewportMouseButton(button, pressed: false);
@@ -2492,6 +2507,14 @@ public partial class MainWindow : Window
             return;
         }
         if (!AcceptViewportKeyboard()) return;
+        // 文本输入优先于工具快捷键（焦点在输入框时打字不得切工具），
+        // 与 ImGui 宿主的 !isFlying 语义一致（守卫在 TryApplyToolShortcut 内）。
+        if (IsTextInputFocused()) return;
+        if (TryApplyToolShortcut(e.Key, e.KeyModifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         if (_host.Backend == HostBackend.EngineHost)
         {
             bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -2565,11 +2588,8 @@ public partial class MainWindow : Window
         UpdateGizmoOverlay();
     }
 
-    private void OnToggleGizmoSpace(object? sender, RoutedEventArgs e)
-    {
-        Vm.GizmoSpace = Vm.GizmoSpace == 1 ? 0 : 1;
-        UpdateGizmoOverlay();
-    }
+    // GizmoSpace 现由工具栏 ToggleButton 经 GizmoSpaceLocal 双向绑定驱动；
+    // 叠加层刷新统一走 OnVmPropertyChanged（见 GizmoSpace 分支）。
 
     private void OnToggleGizmoPivot(object? sender, RoutedEventArgs e)
     {
