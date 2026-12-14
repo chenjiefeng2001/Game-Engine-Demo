@@ -37,6 +37,8 @@ public:
     }
     RHI::IRHITexture* GetShadowTexture() const override { return nullptr; }
     uint32_t GetGLTextureName() const override { return m_DepthTex; }
+    uint32_t GetCascadeCount() const override { return m_CascadeLayers; }
+    bool BindCascadeLayer(uint32_t cascadeIndex) override;
     const ShadowMapperConfig& GetConfig() const override { return m_Config; }
 
     void SetLightPosition(const Vec3& pos) override {
@@ -74,6 +76,7 @@ private:
     bool m_HaveCamera = false;
     uint32_t m_Fbo = 0;
     uint32_t m_DepthTex = 0;
+    uint32_t m_CascadeLayers = 1;
 };
 
 } // namespace Rendering
