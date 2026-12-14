@@ -2154,6 +2154,12 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     std::memcpy(span.sourceTransform, world.m, sizeof(world.m));
     span.nodeName = nodeName;
 
+    // World determinant sign: a mirrored node transform flips tangent
+    // handedness relative to cross(normal, tangent).
+    const float worldDet3 =
+        world.m[0] * (world.m[5] * world.m[10] - world.m[9] * world.m[6]) -
+        world.m[4] * (world.m[1] * world.m[10] - world.m[9] * world.m[2]) +
+        world.m[8] * (world.m[1] * world.m[6] - world.m[5] * world.m[2]);
     const uint32_t vertexBase = static_cast<uint32_t>(out.vertices.size());
     for (uint32_t vi = 0; vi < posCount; ++vi) {
         ImportVertex v;
@@ -2199,12 +2205,25 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             v.flags |= kVertexFlagColorValid;
         }
         if (tanCount == posCount) {
-            v.tangent[0] = tangents[vi * 4];
-            v.tangent[1] = tangents[vi * 4 + 1];
-            v.tangent[2] = tangents[vi * 4 + 2];
+            float t[3] = {tangents[vi * 4], tangents[vi * 4 + 1],
+                          tangents[vi * 4 + 2]};
+            float bt[3];
+            TransformDirection(world, t, bt);
+            const float tlen = std::sqrt(bt[0] * bt[0] + bt[1] * bt[1] +
+                                         bt[2] * bt[2]);
+            if (tlen > 1e-8f) {
+                v.tangent[0] = bt[0] / tlen;
+                v.tangent[1] = bt[1] / tlen;
+                v.tangent[2] = bt[2] / tlen;
+            } else {
+                v.tangent[0] = t[0];
+                v.tangent[1] = t[1];
+                v.tangent[2] = t[2];
+            }
             v.flags |= kVertexFlagTangentValid;
             const float w = tangents[vi * 4 + 3];
-            if (w < 0.0f) v.flags |= kVertexFlagTangentNegHanded;
+            if ((w < 0.0f) != (worldDet3 < 0.0f))
+                v.flags |= kVertexFlagTangentNegHanded;
             if (w != 1.0f && w != -1.0f) {
                 Diag(s, ImportSeverity::Warning, kCodeTangentW, loc,
                      "tangent w not ±1 (sign used as handedness)");
