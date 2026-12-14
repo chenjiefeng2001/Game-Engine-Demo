@@ -79,10 +79,11 @@ TEST(MeshGpuAdapterTest, MapsVertexFieldsAndFlags) {
         EXPECT_FLOAT_EQ(dst.uv1.x, src.uv1[0]);
         EXPECT_FLOAT_EQ(dst.uv2.x, src.uv2[0]);
         EXPECT_FLOAT_EQ(dst.uv2.y, src.uv2[1]);
+        EXPECT_FLOAT_EQ(dst.tangent.w, 1.0f); // no neg-handed flag here
         EXPECT_EQ(r.input.vertexFlags[i], src.flags);
-        // Vertex3D is 76B (incl. loc14 color + loc15 uv1/uv2 packed vec4);
-        // flags are kept OUT of the GPU vertex layout.
-        EXPECT_EQ(sizeof(Vertex3D), 76u);
+        // Vertex3D is 80B (loc3 tangent vec4 incl. handedness w, loc14
+        // color, loc15 uv1/uv2 packed vec4); flags stay OUT of layout.
+        EXPECT_EQ(sizeof(Vertex3D), 80u);
     }
     EXPECT_TRUE(r.input.indices == asset.indices);
     ASSERT_EQ(r.input.spans.size(), asset.primitives.size());
@@ -108,6 +109,16 @@ TEST(MeshGpuAdapterTest, MissingNormalIsNotSynthesized) {
         EXPECT_EQ(r.input.vertices[i].normal.z, 0.0f);
         EXPECT_FALSE(r.input.vertexFlags[i] & kVertexFlagNormalValid);
     }
+}
+
+TEST(MeshGpuAdapterTest, NegativeHandednessReachesGpuTangent) {
+    MeshAsset asset = MakeTriangleAsset();
+    for (auto& v : asset.vertices)
+        v.flags = static_cast<uint8_t>(v.flags | kVertexFlagTangentNegHanded);
+    const MeshUploadInputResult r = BuildMeshUploadInput(asset);
+    ASSERT_TRUE(r.ok) << r.error;
+    for (const auto& v : r.input.vertices)
+        EXPECT_FLOAT_EQ(v.tangent.w, -1.0f);
 }
 
 TEST(MeshGpuAdapterTest, MultiSpanPreserved) {
@@ -177,9 +188,9 @@ TEST(MeshGpuAdapterTest, ValidatePayloadRejectsIllegalData) {
 }
 
 TEST(MeshContentHashTest, ContentAddressedNotPointer) {
-    Mesh a({{Vec3(0, 0, 0), Vec3(0, 0, 1), Vec2(0, 0), Vec3(1, 0, 0)},
-            {Vec3(1, 0, 0), Vec3(0, 0, 1), Vec2(1, 0), Vec3(1, 0, 0)},
-            {Vec3(0, 1, 0), Vec3(0, 0, 1), Vec2(0, 1), Vec3(1, 0, 0)}},
+    Mesh a({{Vec3(0, 0, 0), Vec3(0, 0, 1), Vec2(0, 0), Vec4(1, 0, 0, 1)},
+            {Vec3(1, 0, 0), Vec3(0, 0, 1), Vec2(1, 0), Vec4(1, 0, 0, 1)},
+            {Vec3(0, 1, 0), Vec3(0, 0, 1), Vec2(0, 1), Vec4(1, 0, 0, 1)}},
            {0, 1, 2});
     Mesh b = a;
     EXPECT_EQ(a.GetContentHash(), b.GetContentHash());
@@ -254,7 +265,7 @@ TEST(MeshGpuResourceGLTest, UploadsBuffersAndAttributeLayout) {
     checkAttrib(0, 3, sizeof(Vertex3D), offsetof(Vertex3D, position));
     checkAttrib(1, 3, sizeof(Vertex3D), offsetof(Vertex3D, normal));
     checkAttrib(2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord));
-    checkAttrib(3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent));
+    checkAttrib(3, 4, sizeof(Vertex3D), offsetof(Vertex3D, tangent));
     checkAttrib(14, 4, sizeof(Vertex3D), offsetof(Vertex3D, color));
     checkAttrib(15, 4, sizeof(Vertex3D), offsetof(Vertex3D, uv1));
 

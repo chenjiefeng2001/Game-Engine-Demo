@@ -102,7 +102,7 @@ namespace Engine {
 
         // ── 计算切线 ──
         for (auto& v : m_Vertices)
-            v.tangent = Vec3(0, 0, 0);
+            v.tangent = Vec4(0, 0, 0, 1);
 
         for (size_t i = 0; i + 2 < m_Indices.size(); i += 3) {
             uint32 i0 = m_Indices[i], i1 = m_Indices[i+1], i2 = m_Indices[i+2];
@@ -128,12 +128,12 @@ namespace Engine {
             glm::vec3 n(v.normal.x,v.normal.y,v.normal.z);
             t = glm::normalize(t - n * glm::dot(n, t));
             if (!glm::isnan(t.x)&&!glm::isnan(t.y)&&!glm::isnan(t.z)) {
-                v.tangent=Vec3(t.x,t.y,t.z);
+                v.tangent=Vec4(t.x,t.y,t.z,1.0f);
             } else {
                 glm::vec3 up(0,1,0);
                 if (std::abs(glm::dot(n,up))>0.99f) up=glm::vec3(0,0,1);
                 t=glm::normalize(glm::cross(n,up));
-                v.tangent=Vec3(t.x,t.y,t.z);
+                v.tangent=Vec4(t.x,t.y,t.z,1.0f);
             }
         }
     }

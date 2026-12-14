@@ -173,7 +173,7 @@ MeshAssetReadResult ReadMeshAssetJson(const std::vector<uint8_t>& bytes) {
             kVertexFlagNormalValid | kVertexFlagTangentValid |
             kVertexFlagUvValid | kVertexFlagSkinValid |
             kVertexFlagColorValid | kVertexFlagUv2Valid |
-            kVertexFlagUv3Valid;
+            kVertexFlagUv3Valid | kVertexFlagTangentNegHanded;
         if (flags > kKnownFlags) {
             return Fail(kCodeMeshAssetInvalid, where + ".flags has unknown bits");
         }

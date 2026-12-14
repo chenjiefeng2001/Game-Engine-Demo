@@ -1800,7 +1800,8 @@ void Application::RenderProductionOverlays(
       };
       for (const auto &vertex : mesh->GetVertices()) {
         if (budget <= 0) break;
-        const Engine::Vec3 tangent = direction(vertex.tangent);
+        const Engine::Vec3 tangent = direction(Engine::Vec3{
+            vertex.tangent.x, vertex.tangent.y, vertex.tangent.z});
         const float tangentLength = std::sqrt(
             tangent.x * tangent.x + tangent.y * tangent.y +
             tangent.z * tangent.z);
