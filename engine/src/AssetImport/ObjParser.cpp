@@ -6,6 +6,8 @@
 
 #include <charconv>
 
+#include <array>
+#include <cmath>
 #include <map>
 #include <tuple>
 
@@ -134,7 +136,17 @@ struct ObjState
     std::string idObj, idGroup, idMaterial;
 
     uint32_t totalInstancedVertices = 0;
-    bool smoothWarned = false;
+    bool smoothWarned = false; // malformed `s` token warned once
+    // Smoothing-group state for generated normals (corners without
+    // vn): >0 shares vertices within the group (smooth), 0 splits per
+    // face (flat). Default 1 preserves the historical sharing for
+    // files that never declare groups.
+    int64_t smoothGroup = 1;
+    uint64_t faceSerial = 0;
+    int64_t curSmoothKey = 1;
+    // Area-weighted face-cross accumulation, parallel to
+    // out->vertices; only consumed for vertices without explicit vn.
+    std::vector<std::array<double, 3>> genNormalAccum;
     bool unspecifiedWarned = false;
     std::vector<std::string> unknownSeen;
     std::vector<std::string> linePointSeen;
@@ -212,10 +224,14 @@ struct ObjState
             if (!ResolveOneBased(c.vn, vnCount, &nrmAbs, line, "vn")) return false;
             hasNrm = true;
         }
+        // Generated-normal corners additionally key on the current
+        // smoothing group (or per-face serial when flat) so hard
+        // edges split vertices; explicit-vn corners key on vn only.
         const auto dedupeKey = std::make_tuple(
             static_cast<int64_t>(posIdx),
             c.hasVt ? static_cast<int64_t>(uvAbs) : -1,
-            c.hasVn ? static_cast<int64_t>(nrmAbs) : -1);
+            c.hasVn ? static_cast<int64_t>(nrmAbs) : -1,
+            c.hasVn ? int64_t{0} : curSmoothKey);
         auto it = dedupe.find(dedupeKey);
         if (it != dedupe.end()) {
             *outIdx = it->second;
@@ -246,6 +262,7 @@ struct ObjState
             v.flags |= kVertexFlagUvValid;
         }
         out->vertices.push_back(v);
+        genNormalAccum.push_back({0.0, 0.0, 0.0});
         *outIdx = static_cast<uint32_t>(out->vertices.size()) - 1;
         dedupe.emplace(dedupeKey, *outIdx);
         return true;
@@ -276,6 +293,10 @@ struct ObjState
         }
         havePrevFaceKey = true;
 
+        ++faceSerial;
+        curSmoothKey = smoothGroup > 0
+                           ? smoothGroup
+                           : -static_cast<int64_t>(faceSerial);
         std::vector<uint32_t> cornerIds;
         cornerIds.reserve(corners.size());
         for (const FaceCorner& c : corners) {
@@ -287,11 +308,31 @@ struct ObjState
             out->indices.push_back(cornerIds[0]);
             out->indices.push_back(cornerIds[k - 1]);
             out->indices.push_back(cornerIds[k]);
+            // Area-weighted generated-normal accumulation (the raw
+            // cross product magnitude is 2x triangle area). Explicit
+            // vn vertices are skipped at finalize time.
+            const float* pa = out->vertices[cornerIds[0]].position;
+            const float* pb = out->vertices[cornerIds[k - 1]].position;
+            const float* pc = out->vertices[cornerIds[k]].position;
+            const double ux = pb[0] - pa[0], uy = pb[1] - pa[1],
+                         uz = pb[2] - pa[2];
+            const double vx = pc[0] - pa[0], vy = pc[1] - pa[1],
+                         vz = pc[2] - pa[2];
+            const std::array<double, 3> cross{uy * vz - uz * vy,
+                                              uz * vx - ux * vz,
+                                              ux * vy - uy * vx};
+            for (uint32_t vid : {cornerIds[0], cornerIds[k - 1],
+                                 cornerIds[k]}) {
+                auto& acc = genNormalAccum[vid];
+                acc[0] += cross[0];
+                acc[1] += cross[1];
+                acc[2] += cross[2];
+            }
         }
         return true;
     }
 
-    std::map<std::tuple<int64_t, int64_t, int64_t>, uint32_t> dedupe;
+    std::map<std::tuple<int64_t, int64_t, int64_t, int64_t>, uint32_t> dedupe;
 };
 
 void Tokenize(const std::string& raw, std::vector<std::string>* toks) {
@@ -503,12 +544,8 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
         }
         if (key == "usemtl" || key == "o" || key == "g" || key == "s" ||
             key == "f" || key == "l" || key == "p") {
-            // deferred to pass 2 (o/g/usemtl segmentation, face loop)
-            if (key == "s" && !s.smoothWarned) {
-                s.smoothWarned = true;
-                AddDiag(*s.diag, ImportSeverity::Warning, kCodeObjSmoothIgnored,
-                        lineNo, "smoothing groups ignored in v1 IR");
-            }
+            // deferred to pass 2 (o/g/usemtl segmentation, face loop,
+            // s smoothing-group state)
             if (key == "l" || key == "p") {
                 if (!Contains(s.linePointSeen, key)) {
                     s.linePointSeen.push_back(key);
@@ -563,6 +600,38 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
             s.idMaterial = toks[1];
             continue;
         }
+        if (key == "s") {
+            if (toks.size() < 2) {
+                AddDiag(*s.diag, ImportSeverity::Error, kCodeObjSyntax, lineNo,
+                        "s requires a group number or off");
+                break;
+            }
+            const std::string& tok = toks[1];
+            if (tok == "off") {
+                s.smoothGroup = 0;
+            } else {
+                int64_t group = -1;
+                bool numeric = !tok.empty();
+                for (char ch : tok)
+                    if (ch < '0' || ch > '9') numeric = false;
+                if (numeric &&
+                    std::from_chars(tok.data(), tok.data() + tok.size(),
+                                    group)
+                            .ec == std::errc()) {
+                    s.smoothGroup = group; // 0 == off
+                } else {
+                    s.smoothGroup = 0;
+                    if (!s.smoothWarned) {
+                        s.smoothWarned = true;
+                        AddDiag(*s.diag, ImportSeverity::Warning,
+                                kCodeObjSmoothIgnored, lineNo,
+                                "unrecognized smoothing group '" + tok +
+                                    "'; treated as off");
+                    }
+                }
+            }
+            continue;
+        }
         if (key != "f") continue;
 
         std::vector<FaceCorner> corners;
@@ -587,6 +656,27 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
         AddDiag(*s.diag, ImportSeverity::Error, kCodeObjFacesMissing, 0,
                 "OBJ contains no geometry faces");
         return result;
+    }
+    // Generated normals for corners without explicit vn: normalize
+    // the accumulated area-weighted sum (group sharing already split
+    // vertices at hard edges). Degenerate-only vertices fall back to
+    // +Z rather than emitting a zero normal.
+    for (size_t vi = 0; vi < s.out->vertices.size(); ++vi) {
+        ImportVertex& v = s.out->vertices[vi];
+        if (v.flags & kVertexFlagNormalValid) continue;
+        const auto& acc = s.genNormalAccum[vi];
+        const double len =
+            std::sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+        if (len > 1e-12) {
+            v.normal[0] = static_cast<float>(acc[0] / len);
+            v.normal[1] = static_cast<float>(acc[1] / len);
+            v.normal[2] = static_cast<float>(acc[2] / len);
+        } else {
+            v.normal[0] = 0.0f;
+            v.normal[1] = 0.0f;
+            v.normal[2] = 1.0f;
+        }
+        v.flags |= kVertexFlagNormalValid;
     }
     s.CloseSpan(); // finalize trailing span
 

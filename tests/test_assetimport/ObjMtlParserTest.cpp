@@ -32,6 +32,27 @@ static bool HasDiagMtl(const MtlParseResult& r, const char* code) {
     return false;
 }
 
+static int FindVertexAt(const ImportResult& r, float x, float y, float z,
+                        int occurrence = 0) {
+    int seen = 0;
+    for (size_t i = 0; i < r.mesh.vertices.size(); ++i) {
+        const auto& v = r.mesh.vertices[i];
+        if (std::abs(v.position[0] - x) < 1e-6f &&
+            std::abs(v.position[1] - y) < 1e-6f &&
+            std::abs(v.position[2] - z) < 1e-6f) {
+            if (seen++ == occurrence) return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+static int CountDiag(const ImportResult& r, const char* code) {
+    int n = 0;
+    for (const auto& d : r.diagnostics)
+        if (d.code == code) ++n;
+    return n;
+}
+
 static void WriteMtl(ObjFactory& f, ScopedTempDir& dir) {
     if (!f.mtl.empty()) dir.Write(f.mtlName.c_str(), f.mtl.data(), f.mtl.size());
 }
@@ -189,8 +210,112 @@ TEST(ObjMtlTest, SmoothAndUnknownDirectivesWarnOnce) {
              "s off\nf 1 2 3\ns on\nf 1 2 3\nzzz 4\nzzz 4\n";
     const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
     ASSERT_TRUE(r.ok);
-    EXPECT_TRUE(HasDiag(r, kCodeObjSmoothIgnored));
+    // `s off` is honored silently; only the malformed `s on` warns
+    // (once), and unknown directives still warn once per token.
+    EXPECT_EQ(CountDiag(r, kCodeObjSmoothIgnored), 1);
     EXPECT_TRUE(HasDiag(r, kCodeObjUnknownDirective));
+}
+
+TEST(ObjMtlTest, SmoothGroupAveragesNormalsWithinGroup) {
+    // Open book: face normals +Z and +Y sharing the v1-v2 edge.
+    ObjFactory f;
+    f.body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+             "s 1\nf 1 2 3\nf 2 1 4\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 4u);
+    const int shared = FindVertexAt(r, 0, 0, 0);
+    ASSERT_GE(shared, 0);
+    const auto& n = r.mesh.vertices[shared].normal;
+    EXPECT_NEAR(n[0], 0.0f, 1e-6f);
+    EXPECT_NEAR(n[1], 0.70710678f, 1e-6f);
+    EXPECT_NEAR(n[2], 0.70710678f, 1e-6f);
+    EXPECT_TRUE(r.mesh.vertices[shared].flags & kVertexFlagNormalValid);
+    const int top = FindVertexAt(r, 0, 1, 0);
+    ASSERT_GE(top, 0);
+    EXPECT_NEAR(r.mesh.vertices[top].normal[2], 1.0f, 1e-6f);
+    const int side = FindVertexAt(r, 0, 0, 1);
+    ASSERT_GE(side, 0);
+    EXPECT_NEAR(r.mesh.vertices[side].normal[1], 1.0f, 1e-6f);
+}
+
+TEST(ObjMtlTest, SmoothGroupOffSplitsPerFace) {
+    ObjFactory f;
+    f.body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+             "s off\nf 1 2 3\nf 2 1 4\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 6u);
+    int upCount = 0, sideCount = 0;
+    for (const auto& v : r.mesh.vertices) {
+        if (std::abs(v.normal[2] - 1.0f) < 1e-6f) ++upCount;
+        if (std::abs(v.normal[1] - 1.0f) < 1e-6f) ++sideCount;
+    }
+    EXPECT_EQ(upCount, 3);
+    EXPECT_EQ(sideCount, 3);
+    // The shared edge position exists twice with distinct normals.
+    const int first = FindVertexAt(r, 1, 0, 0, 0);
+    const int second = FindVertexAt(r, 1, 0, 0, 1);
+    ASSERT_GE(first, 0);
+    ASSERT_GE(second, 0);
+    EXPECT_NEAR(r.mesh.vertices[first].normal[2], 1.0f, 1e-6f);
+    EXPECT_NEAR(r.mesh.vertices[second].normal[1], 1.0f, 1e-6f);
+}
+
+TEST(ObjMtlTest, DifferentSmoothGroupsSplitSharedEdge) {
+    ObjFactory f;
+    f.body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+             "s 1\nf 1 2 3\ns 2\nf 2 1 4\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 6u);
+    const int g1 = FindVertexAt(r, 0, 0, 0, 0);
+    const int g2 = FindVertexAt(r, 0, 0, 0, 1);
+    ASSERT_GE(g1, 0);
+    ASSERT_GE(g2, 0);
+    EXPECT_NEAR(r.mesh.vertices[g1].normal[2], 1.0f, 1e-6f);
+    EXPECT_NEAR(r.mesh.vertices[g2].normal[1], 1.0f, 1e-6f);
+}
+
+TEST(ObjMtlTest, NoSmoothDirectiveDefaultsToGroup1) {
+    ObjFactory f;
+    f.body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+             "f 1 2 3\nf 2 1 4\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 4u);
+    const int shared = FindVertexAt(r, 1, 0, 0);
+    ASSERT_GE(shared, 0);
+    EXPECT_NEAR(r.mesh.vertices[shared].normal[1], 0.70710678f, 1e-6f);
+    EXPECT_NEAR(r.mesh.vertices[shared].normal[2], 0.70710678f, 1e-6f);
+}
+
+TEST(ObjMtlTest, ExplicitVnUnaffectedBySmoothGroups) {
+    ObjFactory f;
+    f.body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+             "vn 0 0 -1\n"
+             "s off\nf 1//1 2//1 3//1\nf 2//1 1//1 4//1\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    // Explicit normals key on (v,vn) only: shared despite `s off`.
+    ASSERT_EQ(r.mesh.vertices.size(), 4u);
+    for (const auto& v : r.mesh.vertices) {
+        EXPECT_NEAR(v.normal[2], -1.0f, 1e-6f);
+    }
+}
+
+TEST(ObjMtlTest, DegenerateFaceGetsFallbackNormal) {
+    ObjFactory f;
+    f.body = "v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    for (const auto& v : r.mesh.vertices) {
+        EXPECT_TRUE(v.flags & kVertexFlagNormalValid);
+        EXPECT_NEAR(v.normal[0], 0.0f, 1e-6f);
+        EXPECT_NEAR(v.normal[1], 0.0f, 1e-6f);
+        EXPECT_NEAR(v.normal[2], 1.0f, 1e-6f);
+    }
 }
 
 TEST(ObjMtlTest, SharedIrInvariantsMatchGltfTriangle) {

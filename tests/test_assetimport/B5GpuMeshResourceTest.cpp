@@ -89,14 +89,15 @@ TEST(MeshGpuAdapterTest, MapsVertexFieldsAndFlags) {
 }
 
 TEST(MeshGpuAdapterTest, MissingNormalIsNotSynthesized) {
-    // OBJ without normals -> IR normal flags absent and zeros.
-    const ImportResult parsed =
-        ObjParser::ParseObj(ToBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"), "");
-    ASSERT_TRUE(parsed.ok);
-    const MeshAssetReadResult read =
-        ReadMeshAssetJson(ToBytes(SerializeMeshAssetJson(parsed.mesh)));
-    ASSERT_TRUE(read.ok);
-    const MeshUploadInputResult r = BuildMeshUploadInput(read.mesh);
+    // The adapter passes missing normals through untouched. (The OBJ
+    // parser generates normals for vn-less corners now, so strip them
+    // from the asset directly to exercise this layer's contract.)
+    MeshAsset asset = MakeTriangleAsset();
+    for (auto& v : asset.vertices) {
+        v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
+        v.flags = static_cast<uint8_t>(v.flags & ~kVertexFlagNormalValid);
+    }
+    const MeshUploadInputResult r = BuildMeshUploadInput(asset);
     ASSERT_TRUE(r.ok);
     for (size_t i = 0; i < r.input.vertices.size(); ++i) {
         EXPECT_EQ(r.input.vertices[i].normal.x, 0.0f);
