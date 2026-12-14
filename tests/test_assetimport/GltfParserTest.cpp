@@ -2097,7 +2097,16 @@ TEST(GltfParserTest, MorphTangentDeltaBakesBeyondDynamicCapOnly) {
             if (dg.message.find("tangent deltas ignored") !=
                 std::string::npos)
                 tangentIgnored = true;
-        EXPECT_EQ(tangentIgnored, !expectBaked);
+        EXPECT_FALSE(tangentIgnored)
+            << "dynamic-range tangent deltas are stored, beyond-cap "
+               "ones baked; neither warns anymore";
+        if (!expectBaked) {
+            // ti=0: stored dynamically, base tangent untouched.
+            ASSERT_EQ(result.mesh.morphTargets.size(), 8u);
+            ASSERT_EQ(result.mesh.morphTargets[0].tangentDeltas.size(), 3u);
+            EXPECT_FLOAT_EQ(result.mesh.morphTargets[0].tangentDeltas[0][1],
+                            1.0f);
+        }
         // Baked (1,0.5,0) is normalized like the normal path.
         EXPECT_NEAR(result.mesh.vertices[0].tangent[0],
                     expectBaked ? 0.89442719f : 1.0f, 1e-6f);

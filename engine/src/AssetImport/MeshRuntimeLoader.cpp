@@ -165,13 +165,23 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
         morphs->deltas.resize(
             static_cast<size_t>(morphs->targetCount) * morphs->vertexCount);
         bool anyNormals = false;
+        bool anyTangents = false;
         for (uint32_t t = 0; t < morphs->targetCount; ++t) {
             anyNormals = anyNormals ||
                          read.mesh.morphTargets[t].normalDeltas.size() ==
                              morphs->vertexCount;
+            anyTangents = anyTangents ||
+                          read.mesh.morphTargets[t].tangentDeltas.size() ==
+                              morphs->vertexCount;
         }
         if (anyNormals) {
             morphs->normalDeltas.assign(
+                static_cast<size_t>(morphs->targetCount) *
+                    morphs->vertexCount,
+                Vec3(0.0f, 0.0f, 0.0f));
+        }
+        if (anyTangents) {
+            morphs->tangentDeltas.assign(
                 static_cast<size_t>(morphs->targetCount) *
                     morphs->vertexCount,
                 Vec3(0.0f, 0.0f, 0.0f));
@@ -190,6 +200,15 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
                 for (uint32_t vi = 0; vi < morphs->vertexCount; ++vi) {
                     const auto& d = target.normalDeltas[vi];
                     morphs->normalDeltas[
+                        static_cast<size_t>(t) * morphs->vertexCount + vi] =
+                        Vec3(d[0], d[1], d[2]);
+                }
+            }
+            if (morphs->HasTangentDeltas() &&
+                target.tangentDeltas.size() == morphs->vertexCount) {
+                for (uint32_t vi = 0; vi < morphs->vertexCount; ++vi) {
+                    const auto& d = target.tangentDeltas[vi];
+                    morphs->tangentDeltas[
                         static_cast<size_t>(t) * morphs->vertexCount + vi] =
                         Vec3(d[0], d[1], d[2]);
                 }

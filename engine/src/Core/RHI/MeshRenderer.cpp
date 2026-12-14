@@ -17,6 +17,7 @@
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RenderResources/Shader.h"
 #include "Engine/Core/RenderResources/VertexBuffer.h"
+#include "OpenGL/Resources/OpenGLVertexBuffer.h"
 #include "Engine/Core/RenderResources/IndexBuffer.h"
 #include "Engine/Core/RenderResources/VertexArray.h"
 
@@ -149,6 +150,7 @@ namespace Engine {
             }
         }
         vao->SetIndexBuffer(ibo);
+        EnsureMorphTangentSsbo(&skinnedMesh, morphs);
         m_MorphVertexArrays[key] = vao;
         return vao;
     }
@@ -184,13 +186,64 @@ namespace Engine {
                 ("u_MorphWeights[" + std::to_string(t) + "]").c_str(),
                 skin->GetMorphWeights()[t]);
         }
+        if (morphs)
+            BindMorphTangents(skin->GetSkinnedMesh().get(), *morphs,
+                              shader);
+        else
+            shader.SetInt("u_MorphTangentVertexCount", 0);
         vao->Bind();
         return vao;
+    }
+
+    void MeshRenderer::EnsureMorphTangentSsbo(const void* meshKey,
+                                              const MorphSet& morphs) {
+        if (!morphs.HasTangentDeltas()) return;
+        const auto key = std::make_pair(meshKey,
+                                        static_cast<const void*>(&morphs));
+        if (m_MorphTangentSsboBuffers.find(key) !=
+            m_MorphTangentSsboBuffers.end())
+            return;
+        std::vector<float> data;
+        data.reserve(morphs.tangentDeltas.size() * 4);
+        for (const Vec3& d : morphs.tangentDeltas) {
+            data.push_back(d.x);
+            data.push_back(d.y);
+            data.push_back(d.z);
+            data.push_back(0.0f);
+        }
+        auto vbo = m_Factory.CreateVertexBuffer(
+            data.data(),
+            static_cast<uint32_t>(data.size() * sizeof(float)));
+        if (vbo) m_MorphTangentSsboBuffers[key] = vbo;
+    }
+
+    void MeshRenderer::BindMorphTangents(const void* meshKey,
+                                         const MorphSet& morphs,
+                                         Shader& shader) {
+        shader.SetInt("u_MorphTangentVertexCount", 0);
+        if (!morphs.HasTangentDeltas()) return;
+        const auto key = std::make_pair(meshKey,
+                                        static_cast<const void*>(&morphs));
+        const auto it = m_MorphTangentSsboBuffers.find(key);
+        if (it == m_MorphTangentSsboBuffers.end()) return;
+        auto* glVbo = dynamic_cast<OpenGLVertexBuffer*>(it->second.get());
+        auto* glFactory =
+            dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory);
+        if (!glVbo || !glFactory) return;
+        glFactory->GetGLContext().BindBufferBase(
+            GL_SHADER_STORAGE_BUFFER, 5, glVbo->GetRendererID());
+        shader.SetInt("u_MorphTangentVertexCount",
+                      static_cast<int>(morphs.vertexCount));
     }
 
     void MeshRenderer::EndSkinnedDraw(Shader& shader) {
         shader.SetInt("u_SkinningEnabled", 0);
         shader.SetInt("u_MorphCount", 0);
+        shader.SetInt("u_MorphTangentVertexCount", 0);
+        if (auto* glFactory =
+                dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory))
+            glFactory->GetGLContext().BindBufferBase(
+                GL_SHADER_STORAGE_BUFFER, 5, 0);
     }
 
     std::shared_ptr<VertexArray> MeshRenderer::GetOrCreateStaticMorphVao(
@@ -246,6 +299,7 @@ namespace Engine {
             }
         }
         vao->SetIndexBuffer(ibo);
+        EnsureMorphTangentSsbo(&mesh, morphs);
         m_StaticMorphVertexArrays[key] = vao;
         return vao;
     }
@@ -269,6 +323,7 @@ namespace Engine {
                 ("u_MorphWeights[" + std::to_string(t) + "]").c_str(),
                 skin->GetMorphWeights()[t]);
         }
+        BindMorphTangents(mesh.get(), *skin->GetMorphSet(), shader);
         vao->Bind();
         return vao;
     }
@@ -3023,6 +3078,12 @@ namespace Engine {
                                     .c_str(),
                                 snapshot.morphWeights[t]);
                         }
+                        if (useMorph && snapshot.morphSet)
+                            BindMorphTangents(
+                                snapshot.skinnedMesh.get(),
+                                *snapshot.morphSet, *m_Shader);
+                        else
+                            m_Shader->SetInt("u_MorphTangentVertexCount", 0);
                         skinnedVao->Bind();
                         m_Context.DrawIndexed(skinnedVao);
                         EndSkinnedDraw(*m_Shader);
@@ -3050,6 +3111,8 @@ namespace Engine {
                                     .c_str(),
                                 snapshot.morphWeights[t]);
                         }
+                        BindMorphTangents(snapshot.staticMesh.get(),
+                                          *snapshot.morphSet, *m_Shader);
                         morphVao->Bind();
                         m_Context.DrawIndexed(morphVao);
                         EndSkinnedDraw(*m_Shader);

@@ -27,6 +27,10 @@ struct MorphSet {
     std::vector<Vec3> deltas; // target-major, size targetCount*vertexCount
     // Optional normal deltas, same layout; empty = no normal morphing.
     std::vector<Vec3> normalDeltas;
+    // Optional tangent deltas, same layout; empty = no tangent morphing.
+    // Consumed via an SSBO by the renderer (attribute locations are
+    // exhausted), uploaded by the morph VAO builders.
+    std::vector<Vec3> tangentDeltas;
     float defaultWeights[kMaxTargets] = {0.0f, 0.0f, 0.0f, 0.0f};
 
     bool IsValid() const {
@@ -36,6 +40,9 @@ struct MorphSet {
                    static_cast<size_t>(targetCount) * vertexCount &&
                (normalDeltas.empty() ||
                 normalDeltas.size() ==
+                    static_cast<size_t>(targetCount) * vertexCount) &&
+               (tangentDeltas.empty() ||
+                tangentDeltas.size() ==
                     static_cast<size_t>(targetCount) * vertexCount);
     }
     const Vec3* TargetDeltas(uint32_t target) const {
@@ -44,6 +51,11 @@ struct MorphSet {
     bool HasNormalDeltas() const { return !normalDeltas.empty(); }
     const Vec3* TargetNormalDeltas(uint32_t target) const {
         return normalDeltas.data() +
+               static_cast<size_t>(target) * vertexCount;
+    }
+    bool HasTangentDeltas() const { return !tangentDeltas.empty(); }
+    const Vec3* TargetTangentDeltas(uint32_t target) const {
+        return tangentDeltas.data() +
                static_cast<size_t>(target) * vertexCount;
     }
 };

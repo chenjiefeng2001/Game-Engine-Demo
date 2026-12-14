@@ -20,7 +20,9 @@
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RHI/MeshRenderer.h"
 #include "Engine/Core/RenderResources/Shader.h"
+#include "Engine/Core/RHI/TextureGpuResource.h"
 #include "Engine/Core/Renderer/Mesh.h"
+#include "AssetImport/MaterialRuntimeBinding.h"
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenGL/OpenGLGraphicsFactory.h"
@@ -28,7 +30,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <vector>
 
@@ -948,6 +954,243 @@ TEST(SkinnedDrawPixelTest, MorphWeightMovesRenderedPixels) {
 
 // Unskinned dynamic morph: static triangle + morph-only component
 // (no skeleton). Weight 0->1 moves the triangle off center.
+// Tangent morph: base tangent (1,0,0) + delta (-1,1,0) at weight 1
+// rotates the tangent to (0,1,0). The 1x1 normal map encodes the
+// tangent-space +Y direction, so the world normal follows the
+// bitangent: +Y (lit) at weight 0, -X (unlit) at weight 1. Clearing
+// the tangent deltas restores the lit pixel (control).
+TEST(SkinnedDrawPixelTest, MorphTangentDeltaRotatesNormalMappedPixels) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "MorphTangent", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // 1x1 normal map, tangent-space (0,1,0) -> RGBA (128,255,128,255).
+    static const uint8_t kNormalPng[] = {
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+        0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+        0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 104, 248, 223, 240,
+        31, 0, 7, 1, 2, 255, 39, 31, 202, 23, 0, 0, 0, 0, 73, 69, 78,
+        68, 174, 66, 96, 130};
+    const std::string normalPath =
+        (std::filesystem::temp_directory_path() /
+         "morph_tangent_normal.png")
+            .string();
+    {
+        std::ofstream out(normalPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(kNormalPng),
+                  sizeof(kNormalPng));
+    }
+    Engine::TextureGpuCache textureCache;
+    Engine::TextureGpuResourceKey texKey;
+    texKey.identity = Engine::TextureGpuCache::HashBytes(
+        normalPath.data(), normalPath.size());
+    texKey.contentDigest = Engine::TextureGpuCache::HashBytes(
+        kNormalPng, sizeof(kNormalPng));
+    texKey.uploadSemantics = 2; // data/linear, like the normal slots
+    const auto normalTex =
+        textureCache.Acquire(texKey, normalPath, 1, 1, false, *factory);
+    ASSERT_NE(normalTex, nullptr) << "normal texture acquire failed";
+    ASSERT_TRUE(normalTex->IsValid());
+
+    auto skeleton = std::make_shared<Engine::Skeleton>();
+    skeleton->AddRootBone("root", Engine::Mat4());
+    auto timeline =
+        std::make_shared<Engine::AnimationLocalTimeline>("morph");
+    auto& mtrack = timeline->AddFloatTrack("$morph0");
+    mtrack.AddKeyFrame(Engine::KeyFrameFloat{0.0f, 0.0f});
+    mtrack.AddKeyFrame(Engine::KeyFrameFloat{1.0f, 1.0f});
+    timeline->SetDuration(1.0f);
+    // Deliberately not Play(): ScrubTo seeks deterministically.
+
+    const std::array<Engine::Vec3, 3> positions = {
+        Engine::Vec3(-1, -1, 0), Engine::Vec3(1, -1, 0),
+        Engine::Vec3(0, 1, 0)};
+    std::vector<Engine::SkinnedVertex> skinnedVertices;
+    std::vector<Engine::Vertex3D> staticVertices;
+    for (const auto& p : positions) {
+        Engine::SkinnedVertex sv;
+        sv.position = p;
+        sv.normal = Engine::Vec3(0, 0, 1);
+        sv.texCoord = Engine::Vec2(0, 0);
+        sv.tangent = Engine::Vec4(1, 0, 0, 1);
+        sv.boneWeights[0] = 1.0f;
+        skinnedVertices.push_back(sv);
+        Engine::Vertex3D v;
+        v.position = p;
+        v.normal = Engine::Vec3(0, 0, 1);
+        v.tangent = Engine::Vec4(1, 0, 0, 1);
+        staticVertices.push_back(v);
+    }
+    auto skinnedMesh = std::make_shared<Engine::SkinnedMesh>(
+        skinnedVertices, std::vector<uint32_t>{0, 1, 2});
+
+    auto morphs = std::make_shared<Engine::MorphSet>();
+    morphs->targetCount = 1;
+    morphs->vertexCount = 3;
+    morphs->deltas = {Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 0),
+                      Engine::Vec3(0, 0, 0)};
+    morphs->tangentDeltas = {Engine::Vec3(-1, 1, 0), Engine::Vec3(-1, 1, 0),
+                             Engine::Vec3(-1, 1, 0)};
+    ASSERT_TRUE(morphs->IsValid());
+
+    auto go = std::make_shared<GameObject>("MorphTangent");
+    auto* mc = go->AddComponent<MeshComponent>();
+    mc->m_Color = {1.0f, 1.0f, 1.0f, 1.0f};
+    mc->SetMesh(std::make_shared<Engine::Mesh>(
+        staticVertices, std::vector<uint32_t>{0, 1, 2}));
+    auto* skin = go->AddComponent<Engine::SkinningComponent>();
+    ASSERT_NE(skin, nullptr);
+    skin->SetSkeleton(skeleton);
+    skin->SetSkinnedMesh(skinnedMesh);
+    skin->SetAnimation(timeline);
+    skin->SetMorphSet(morphs);
+    std::vector<GameObject*> objects{go.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetAmbientColor({0.1f, 0.1f, 0.1f});
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+    {
+        MeshRenderer::Light light;
+        light.intensity = 6.0f;
+        renderer.AddLight(light);
+    }
+
+    auto drawCenter = [&]() {
+        glfwMakeContextCurrent(window);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl.Viewport(0, 0, kSize, kSize);
+        gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        gl.ClearDepth(0.0);
+        gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        gl.Enable(GL_DEPTH_TEST);
+        gl.DepthFunc(GL_GREATER);
+        renderer.Render(objects);
+        gl.Finish();
+        std::array<uint8_t, 4> out{0, 0, 0, 0};
+        gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                      out.data());
+        gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        return out;
+    };
+
+    // Bind the normal map through the material-binding channel.
+    {
+        Engine::AssetImport::MeshMaterialBinding binding;
+        binding.firstMaterialAvailable = true;
+        binding.slotCount = 1;
+        Engine::AssetImport::MaterialBindingEntry entry;
+        entry.available = true;
+        entry.material.normal.present = true;
+        entry.material.baseColorFactor[0] = 1.0f;
+        entry.material.baseColorFactor[1] = 1.0f;
+        entry.material.baseColorFactor[2] = 1.0f;
+        entry.material.baseColorFactor[3] = 1.0f;
+        entry.material.roughnessFactor = 1.0f;
+        entry.material.metallicFactor = 0.0f;
+        entry.normal.present = true;
+        entry.normal.resolved = true;
+        entry.normal.gpu = normalTex;
+        binding.slots.push_back(entry);
+        Engine::MeshGpuSpan span;
+        span.firstIndex = 0;
+        span.indexCount = 3;
+        span.materialIndex = 0xFFFFFFFFu;
+        const std::vector<uint8_t> flags(3, 0x07);
+        Engine::MeshGpuResourceKey key;
+        key.identity = mc->GetAssetIdentity();
+        key.payloadDigest = Engine::MeshGpuCache::ComputePayloadDigest(
+            staticVertices, std::vector<uint32_t>{0, 1, 2}, {span}, flags);
+        renderer.SetMeshMaterialBinding(
+            key,
+            std::make_shared<const Engine::AssetImport::MeshMaterialBinding>(
+                binding));
+    }
+
+    skin->ScrubTo(0.0f);
+    const auto bind = drawCenter();
+    skin->ScrubTo(1.0f);
+    const auto morphed = drawCenter();
+
+    // Control: clearing tangent deltas restores the lit pixel.
+    morphs->tangentDeltas.clear();
+    skin->ScrubTo(1.0f);
+    const auto control = drawCenter();
+    // Relative assertions (robust to the fixed light rig): the
+    // tangent-morphed frame must differ strongly from both the
+    // weight-0 frame and the cleared-deltas control at the same
+    // weight, while bind and control (same effective tangent) agree.
+    const int bindR = static_cast<int>(bind[0]);
+    const int morphedR = static_cast<int>(morphed[0]);
+    const int controlR = static_cast<int>(control[0]);
+    EXPECT_GT(std::abs(bindR - morphedR), 40)
+        << "tangent morph must change shading: bind=" << bindR
+        << " morphed=" << morphedR << " control=" << controlR;
+    EXPECT_GT(std::abs(controlR - morphedR), 40)
+        << "clearing tangent deltas must restore base shading";
+    EXPECT_NEAR(bindR, controlR, 15)
+        << "weight-0 and cleared-deltas frames share the base tangent";
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 TEST(SkinnedDrawPixelTest, StaticMorphMovesRenderedPixels) {
     if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
