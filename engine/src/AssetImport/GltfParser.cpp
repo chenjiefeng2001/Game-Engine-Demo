@@ -1989,9 +1989,27 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                     }
                 }
             }
-            if (target.contains("TANGENT"))
-                Diag(s, ImportSeverity::Warning, kCodeMorphDropped, loc,
-                     "morph tangent deltas ignored in v1");
+            if (target.contains("TANGENT")) {
+                if (ti >= kMaxDynamicMorphTargets &&
+                    tanCount == posCount) {
+                    // Beyond-cap targets bake statically at mesh.weights
+                    // like positions/normals; handedness (w) is kept
+                    // from the base tangents.
+                    std::vector<float> tangentDeltas;
+                    if (readDeltas("TANGENT", &tangentDeltas) &&
+                        weight != 0.0) {
+                        const float w = static_cast<float>(weight);
+                        for (uint32_t vi = 0; vi < posCount; ++vi)
+                            for (int c = 0; c < 3; ++c)
+                                tangents[vi * 4 + c] +=
+                                    w * tangentDeltas[vi * 3 + c];
+                    }
+                } else {
+                    Diag(s, ImportSeverity::Warning, kCodeMorphDropped, loc,
+                         "morph tangent deltas ignored in v1 (only "
+                         "statically baked beyond the dynamic cap)");
+                }
+            }
         }
         if (storedMorphDeltas.empty())
             storedMorphDeltas.clear();

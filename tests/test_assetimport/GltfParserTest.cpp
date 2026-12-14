@@ -1709,6 +1709,72 @@ TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {
         result.mesh.animations[0].morphTracks[0].keys[1].value, 1.0f);
 }
 
+TEST(GltfParserTest, MorphTangentDeltaBakesBeyondDynamicCapOnly) {
+    // Base tangents (1,0,0,1) per vertex; tangent delta (0,1,0) on v0.
+    // At target index 8 (beyond the dynamic cap) with weight 0.5 the
+    // delta bakes into base tangents; at index 0 it is dropped with a
+    // warning and base tangents stay untouched.
+    const auto build = [&](int tangentTarget, bool expectBaked) {
+        TriangleData d;
+        d.hasTangents = true;
+        BuiltDoc built = MakeTriangleGltf(d, false);
+        auto& bin = built.bin;
+        while (bin.size() % 4 != 0) bin.push_back(0);
+        const uint32_t zeroOffset = static_cast<uint32_t>(bin.size());
+        for (int i = 0; i < 9; ++i) AppendFloat(bin, 0.0f);
+        const uint32_t tanOffset = static_cast<uint32_t>(bin.size());
+        for (float f : {0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f})
+            AppendFloat(bin, f);
+        built.doc["buffers"][0]["byteLength"] =
+            static_cast<uint32_t>(bin.size());
+        const uint32_t zeroAcc =
+            static_cast<uint32_t>(built.doc["accessors"].size());
+        built.doc["bufferViews"].push_back(Json::object(
+            {{"buffer", 0}, {"byteOffset", zeroOffset}, {"byteLength", 36}}));
+        built.doc["bufferViews"].push_back(Json::object(
+            {{"buffer", 0}, {"byteOffset", tanOffset}, {"byteLength", 36}}));
+        built.doc["accessors"].push_back(Json::object(
+            {{"bufferView", static_cast<uint32_t>(
+                                built.doc["bufferViews"].size()) - 2},
+             {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+        built.doc["accessors"].push_back(Json::object(
+            {{"bufferView", static_cast<uint32_t>(
+                                built.doc["bufferViews"].size()) - 1},
+             {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+        Json targets = Json::array();
+        Json weights = Json::array();
+        for (int t = 0; t < 9; ++t) {
+            Json target = Json::object({{"POSITION", zeroAcc}});
+            if (t == tangentTarget) target["TANGENT"] = zeroAcc + 1;
+            targets.push_back(target);
+            weights.push_back(t == 8 ? 0.5 : 0.0);
+        }
+        built.doc["meshes"][0]["primitives"][0]["targets"] = targets;
+        built.doc["meshes"][0]["weights"] = weights;
+        built.json = built.doc.dump();
+        ScopedTempDir dir;
+        dir.Write("tri.bin", built.bin.data(), built.bin.size());
+        const ImportResult result =
+            GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+        ASSERT_TRUE(result.ok);
+        ASSERT_EQ(result.mesh.vertices.size(), 3u);
+        bool tangentIgnored = false;
+        for (const auto& dg : result.diagnostics)
+            if (dg.message.find("tangent deltas ignored") !=
+                std::string::npos)
+                tangentIgnored = true;
+        EXPECT_EQ(tangentIgnored, !expectBaked);
+        EXPECT_FLOAT_EQ(result.mesh.vertices[0].tangent[0], 1.0f);
+        EXPECT_FLOAT_EQ(result.mesh.vertices[0].tangent[1],
+                        expectBaked ? 0.5f : 0.0f);
+        EXPECT_FLOAT_EQ(result.mesh.vertices[0].tangent[2], 0.0f);
+        EXPECT_TRUE(result.mesh.vertices[0].flags &
+                    kVertexFlagTangentValid);
+    };
+    build(8, true);
+    build(0, false);
+}
+
 TEST(GltfParserTest, CubicSplineWeightsResampledToLinearKeys) {
     BuiltDoc built = MakeDefaultTriangle(false);
     auto& bin = built.bin;
