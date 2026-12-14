@@ -535,4 +535,46 @@ TEST(ShadowMappingPixelTest, CascadesCullOutsideCasters) {
     glfwTerminate();
 }
 
+// Pure-math coverage clamp: cascade splits span [near, effFar] with
+// effFar = min(camera far, shadow distance) when a distance is set.
+TEST(CSMShadowMathTest, ShadowDistanceClampsSplits) {
+    using namespace Engine::Rendering;
+    CSMShadowMapper math;
+    math.SetCascadeCount(4);
+    math.SetSplitLambda(0.95f);
+    Engine::Mat4 identity;
+    identity.Identity();
+    math.SetCamera(identity, identity, 0.1f, 100.0f);
+    math.SetLight(Engine::Vec3(0.0f, -1.0f, 0.0f),
+                  Engine::Vec3(0.0f, 50.0f, 0.0f));
+    const Engine::Vec3 origin(0.0f, 0.0f, 0.0f);
+
+    math.SetShadowDistance(0.0f);
+    math.CalculateCascades(origin);
+    EXPECT_FLOAT_EQ(math.GetCSMData().cascades[3].splitDepth, 100.0f);
+
+    math.SetShadowDistance(40.0f);
+    math.CalculateCascades(origin);
+    const CSMUBOData& clamped = math.GetCSMData();
+    EXPECT_FLOAT_EQ(clamped.cascades[3].splitDepth, 40.0f);
+    EXPECT_LT(clamped.cascades[0].splitDepth,
+              clamped.cascades[1].splitDepth);
+    EXPECT_LT(clamped.cascades[1].splitDepth,
+              clamped.cascades[2].splitDepth);
+    EXPECT_LT(clamped.cascades[2].splitDepth,
+              clamped.cascades[3].splitDepth);
+
+    // Distance beyond the far plane: the far plane wins.
+    math.SetShadowDistance(400.0f);
+    math.CalculateCascades(origin);
+    EXPECT_FLOAT_EQ(math.GetCSMData().cascades[3].splitDepth, 100.0f);
+
+    // Degenerate distance at/below near: splits stay finite.
+    math.SetShadowDistance(0.05f);
+    math.CalculateCascades(origin);
+    for (uint32_t i = 0; i < 4; ++i)
+        EXPECT_TRUE(std::isfinite(
+            math.GetCSMData().cascades[i].splitDepth));
+}
+
 } // namespace

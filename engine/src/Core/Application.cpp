@@ -1123,6 +1123,9 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
       Rendering::ShadowMapperConfig shadowConfig;
       shadowConfig.shadowMapSize = 2048;
       shadowConfig.numCascades = 4;
+      // Cascades cover 100m of view depth even if the camera far
+      // plane is raised past it (resolution stays at gameplay range).
+      shadowConfig.shadowDistance = 100.0f;
       shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
       shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
       m_ProductionShadowMapper =
