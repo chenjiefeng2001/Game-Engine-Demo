@@ -62,6 +62,13 @@ protected:
         m_Editor.RegisterSceneHierarchy(&m_HierarchyPanel);
         m_Editor.RegisterInspector(&m_InspectorPanel);
         m_Editor.RegisterConsole(&m_ConsolePanel);
+        // Console 溯源点击 → 按名定位并选中（层级树经 EventBus 同步）
+        m_ConsolePanel.SetPingObjectCallback(
+            [this](const std::string& objectName) {
+                if (!m_Scene) return;
+                if (GameObject* found = m_Scene->FindObject(objectName))
+                    m_Editor.OnSelectionChanged(found);
+            });
         m_Editor.RegisterPerformance(&m_PerfWindow);
         m_HierarchyPanel.Init();          // EventBus 订阅：视口点选 → 树高亮
 
@@ -539,7 +546,7 @@ protected:
         for (int i = 0; i < 4; ++i) {
             verts[i].position = Engine::Vec3(quad[i][0], quad[i][1], 0.0f);
             verts[i].normal   = Engine::Vec3(0.0f, 0.0f, 1.0f);
-            verts[i].tangent  = Engine::Vec3(1.0f, 0.0f, 0.0f);
+            verts[i].tangent  = Engine::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
             verts[i].texCoord = Engine::Vec2(static_cast<float>(i), 0.0f);
             verts[i].boneIndices[0] = 0;
             verts[i].boneWeights[0] = 1.0f;

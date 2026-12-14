@@ -48,6 +48,19 @@ namespace Engine {
         /** 向控制台输出一行文本 */
         void Print(const std::string& text);
 
+        // ── 溯源 Ping（日志对象名点击 → 宿主选择联动）──
+        using PingObjectCallback =
+            std::function<void(const std::string& objectName)>;
+        void SetPingObjectCallback(PingObjectCallback cb) {
+            m_PingObjectCallback = std::move(cb);
+        }
+
+        /** 分发一次 Ping（按钮点击经此进入，便于无界面测试）。 */
+        void NotifyPingObject(const std::string& objectName) {
+            if (m_PingObjectCallback)
+                m_PingObjectCallback(objectName);
+        }
+
         // ── 配置 ──
         void SetAutoScroll(bool autoScroll) { m_AutoScroll = autoScroll; }
         bool GetAutoScroll() const { return m_AutoScroll; }
@@ -90,6 +103,8 @@ namespace Engine {
         /** 命令历史记录（最新的在末尾） */
         std::vector<std::string> m_CommandHistory;
         static constexpr int kMaxHistory = 64;
+
+        PingObjectCallback m_PingObjectCallback;
     };
 
 } // namespace Engine
