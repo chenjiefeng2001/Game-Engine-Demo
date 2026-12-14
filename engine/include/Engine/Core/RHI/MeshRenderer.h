@@ -461,6 +461,9 @@ namespace AssetImport { struct MeshMaterialBinding; }
             std::shared_ptr<RHI::IRHIIndexBuffer>  indexBuffer;
             std::shared_ptr<RHI::IRHIVertexArray>   vertexArray;
             uint32 indexCount = 0;
+            // Local vertex bounds at upload time (snapshot culling).
+            Vec3 boundsMin = {0.0f, 0.0f, 0.0f};
+            Vec3 boundsMax = {0.0f, 0.0f, 0.0f};
         };
         std::unordered_map<uint64, CachedMeshData_RHI> m_MeshCache_RHI;
 
