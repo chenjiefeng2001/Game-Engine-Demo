@@ -156,4 +156,13 @@ double Time::CalibrateAccumulator(double accumulator, double fixedDt) {
     return std::fmod(elapsed, fixedDt);
 }
 
+int64_t Time::FramePacingSleepMs(double frameStartSec, double nowSec,
+                                 int targetFps) {
+    if (targetFps <= 0) return 0;
+    const double periodSec = 1.0 / static_cast<double>(targetFps);
+    const double elapsed = nowSec - frameStartSec;
+    if (elapsed < 0.0 || elapsed >= periodSec) return 0;
+    return static_cast<int64_t>(std::ceil((periodSec - elapsed) * 1000.0));
+}
+
 } // namespace Engine

@@ -308,6 +308,9 @@ public:
   bool ProductionShadowEnabled() const { return m_ProductionShadowEnabled; }
   bool ProductionShadowValid() const;
   uint32_t ProductionShadowMapSize() const;
+  // Frame-rate cap from settings (0 = uncapped); applied by sleeping
+  // the remainder of the frame budget at the end of Run()'s loop.
+  int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
 
   // E2.3 image-based lighting. The baker loads a real Radiance .hdr, converts
   // it to a cubemap, and bakes irradiance/prefilter/BRDF LUT on the production
@@ -697,6 +700,7 @@ private:
   float m_ProductionSSAOStrength = 1.0f;
   bool m_ProductionShadowEnabled = false;
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
+  int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   // Engine settings (config/engine_settings.json): shadow + MSAA tiers.
   // Loaded in InitWindow; member defaults apply headless/unloaded.
   EngineSettings m_EngineSettings;

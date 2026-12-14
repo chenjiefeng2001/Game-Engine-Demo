@@ -254,6 +254,7 @@ bool Application::InitWindow() {
   if (gfx.fullscreen)
     m_Window->SetFullscreen(true);
   m_Window->SetVSync(gfx.vsync);
+  m_TargetFpsCap = std::max(0, gfx.targetFPS);
   Log::Info("Window created {}x{}", winW, winH);
   return true;
 }
@@ -3774,6 +3775,7 @@ void Application::Run() {
   if (auto *fw = FileWatcher::Get())
     fw->Start();
   while (!m_Window->ShouldClose()) {
+    const double frameStartSec = Time::GetTimeD();
     // ============================================================
     // 阶段 1：消息泵 + 窗口状态感知的帧率控制
     // ============================================================
@@ -4007,6 +4009,15 @@ void Application::Run() {
 
     // ── 内存帧快照 ──
     MemoryTracker::FrameEnd();
+
+    // ── 帧率上限：补足本帧预算（设置 targetFPS；0=不限；最小化
+    // continue 路径自然绕过本帧 pacing）
+    if (m_TargetFpsCap > 0) {
+      const int64_t sleepMs = Time::FramePacingSleepMs(
+          frameStartSec, Time::GetTimeD(), m_TargetFpsCap);
+      if (sleepMs > 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    }
   }
 
   // GP1-DX 启动调查（2026-08-26）：主循环退出点取证。若此前无

@@ -69,6 +69,14 @@ public:
     static double GetElapsedSinceInit();
     static double CalibrateAccumulator(double accumulator, double fixedDt);
 
+    // ── 帧率上限 pacing ──
+    // Milliseconds to sleep at frame end so [frameStartSec, nowSec]
+    // (same GetTimeD epoch) stretches to a 1/targetFps period.
+    // targetFps <= 0 means uncapped and always yields 0; an
+    // already-consumed budget (or clock skew) also yields 0.
+    static int64_t FramePacingSleepMs(double frameStartSec, double nowSec,
+                                      int targetFps);
+
 private:
     static bool    s_Initialized;
     static double  s_InitTimeD;       // Init 时的基准时间（double 秒）
