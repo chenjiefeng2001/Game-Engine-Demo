@@ -997,9 +997,22 @@ bool ParseImageEntry(ParserState& s, const Json& img, const std::string& loc,
     if (hasUri) {
         std::string uri;
         GetString(img, "uri", &uri);
-        ReportUriFailure(s, uri, LocJoin(loc, "uri"));
-        if (HasError(*s.diag)) return false;
-        entry->uri = uri;
+        // data: payloads decode into imageBytes downstream; percent
+        // forms resolve to their decoded path (validated alike).
+        std::string effectiveUri = uri;
+        bool preValidated = uri.rfind("data:", 0) == 0;
+        if (!preValidated && uri.find('%') != std::string::npos) {
+            std::string decoded;
+            if (PercentDecodeUri(uri, &decoded)) {
+                effectiveUri = decoded;
+                preValidated = ValidateUri(decoded) == UriStatus::Ok;
+            }
+        }
+        if (!preValidated) {
+            ReportUriFailure(s, effectiveUri, LocJoin(loc, "uri"));
+            if (HasError(*s.diag)) return false;
+        }
+        entry->uri = effectiveUri;
     } else if (hasView) {
         if (!glbMode) {
             Diag(s, ImportSeverity::Error, kCodeTexImageMissing, loc,
@@ -1713,6 +1726,16 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                 const uint8_t* base = s.BufferData(bufferIdx);
                 out.imageBytes[k].assign(
                     base + byteOffset, base + byteOffset + byteLength);
+            } else if (entry.uri.rfind("data:", 0) == 0) {
+                // Embedded payload: decode into imageBytes so the
+                // texture build consumes it exactly like a GLB
+                // bufferView image (no runtime path resolution).
+                if (!DecodeDataUri(entry.uri, &out.imageBytes[k])) {
+                    Diag(s, ImportSeverity::Error, kCodeDataUriUnsupported,
+                         Loc("images", entry.sourceImageIndex),
+                         "malformed data URI image: " + entry.uri);
+                    return false;
+                }
             }
         }
         for (MaterialIR& mat : out.materials) {

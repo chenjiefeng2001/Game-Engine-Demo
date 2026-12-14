@@ -477,6 +477,13 @@ TEST(ObjMtlSecurityTest, TextureDataUriAccepted) {
     ASSERT_TRUE(r.ok)
         << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
     EXPECT_FALSE(HasDiag(r, kCodeDataUriUnsupported));
+    // The payload lands in the parallel imageBytes array (embedded),
+    // aligned with images[].
+    ASSERT_EQ(r.mesh.images.size(), 1u);
+    ASSERT_EQ(r.mesh.imageBytes.size(), 1u);
+    ASSERT_EQ(r.mesh.imageBytes[0].size(), 70u);
+    EXPECT_EQ(r.mesh.imageBytes[0][0], 137u);
+    EXPECT_EQ(r.mesh.imageBytes[0][1], 80u);
 }
 
 TEST(ObjMtlSecurityTest, TextureDataUriMalformedRejected) {

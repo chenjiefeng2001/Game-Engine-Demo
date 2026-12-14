@@ -151,6 +151,33 @@ TEST(AssetImportSecurityTest, DataUriBufferAccepted) {
     EXPECT_EQ(r.mesh.vertices.size(), 3u);
 }
 
+TEST(AssetImportSecurityTest, DataUriImageBytesEmbedded) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["images"] = nlohmann::json::array(
+        {nlohmann::json{{"uri",
+                         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEA"
+                         "AAABCAYAAAAfFcSJAAAADUlEQVR4nGNo+N/wHwAHAQL/Jx/KFwAA"
+                         "AABJRU5ErkJggg=="},
+                        {"mimeType", "image/png"}}});
+    built.doc["textures"] = nlohmann::json::array(
+        {nlohmann::json{{"source", 0}}});
+    built.doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] =
+        {{"index", 0}};
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult r =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(r.ok)
+        << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.images.size(), 1u);
+    ASSERT_EQ(r.mesh.imageBytes.size(), 1u);
+    ASSERT_EQ(r.mesh.imageBytes[0].size(), 70u);
+    EXPECT_EQ(r.mesh.imageBytes[0][0], 137u);
+    EXPECT_EQ(r.mesh.imageBytes[0][1], 80u);
+}
+
 TEST(AssetImportSecurityTest, MalformedDataUriBufferRejected) {
     const ImportResult r = GltfParser::ParseGltfJson(
         ToBytes("{\"asset\":{\"version\":\"2.0\"},"
