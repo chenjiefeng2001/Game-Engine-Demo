@@ -113,6 +113,35 @@ TEST(ObjMtlTest, MissingUvEntriesPerVertexFlags) {
     EXPECT_TRUE(r.mesh.vertices[0].flags & kVertexFlagNormalValid);
 }
 
+TEST(ObjMtlTest, VertexColorExtensionOnVLines) {
+    ObjFactory f;
+    // v1 carries rgb, v2 rgba, v3 only xyz (+w ignored on v3's line
+    // shape below via a 4-value line) -- mixed presence is per-vertex.
+    f.body = "v 0 0 0 1 0.5 0.25\n"
+             "v 1 0 0 0 1 0 0.5\n"
+             "v 0 1 0 1\n"
+             "f 1 2 3\n";
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), "");
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    const auto& v0 = r.mesh.vertices[0];
+    EXPECT_TRUE(v0.flags & kVertexFlagColorValid);
+    EXPECT_FLOAT_EQ(v0.color[0], 1.0f);
+    EXPECT_FLOAT_EQ(v0.color[1], 0.5f);
+    EXPECT_FLOAT_EQ(v0.color[2], 0.25f);
+    EXPECT_FLOAT_EQ(v0.color[3], 1.0f);
+    const auto& v1 = r.mesh.vertices[1];
+    EXPECT_TRUE(v1.flags & kVertexFlagColorValid);
+    EXPECT_FLOAT_EQ(v1.color[0], 0.0f);
+    EXPECT_FLOAT_EQ(v1.color[1], 1.0f);
+    EXPECT_FLOAT_EQ(v1.color[3], 0.5f);
+    // 4-value v line: w is not a color; vertex stays unflagged/white.
+    const auto& v2 = r.mesh.vertices[2];
+    EXPECT_EQ(v2.flags & kVertexFlagColorValid, 0u);
+    EXPECT_FLOAT_EQ(v2.color[0], 1.0f);
+    EXPECT_FLOAT_EQ(v2.position[1], 1.0f);
+}
+
 TEST(ObjMtlTest, GroupAndMaterialSegmentation) {
     ObjFactory f;
     f.body = "v 0 0 0\nv 1 0 0\nv 0 1 0\n"

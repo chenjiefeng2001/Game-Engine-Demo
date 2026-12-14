@@ -122,6 +122,10 @@ struct ObjState
     std::vector<ImportDiagnostic>* diag = nullptr;
 
     std::vector<float> vPos, vtUv, vnNrm;
+    // Optional per-vertex colors from the `v x y z r g b[a]` extension
+    // (parallel to vPos; vHasCol marks lines that carried them).
+    std::vector<std::array<float, 4>> vCol;
+    std::vector<char> vHasCol;
     uint32_t vCount = 0, vtCount = 0, vnCount = 0;
 
     std::vector<MaterialIR> mtlMaterials; // merged from mtllibs
@@ -261,6 +265,14 @@ struct ObjState
             v.uv0[1] = 1.0f - vtUv[pu + 1]; // single conversion point (B1 protocol)
             v.flags |= kVertexFlagUvValid;
         }
+        if (posIdx - 1 < vHasCol.size() && vHasCol[posIdx - 1]) {
+            const auto& c = vCol[posIdx - 1];
+            v.color[0] = c[0];
+            v.color[1] = c[1];
+            v.color[2] = c[2];
+            v.color[3] = c[3];
+            v.flags |= kVertexFlagColorValid;
+        }
         out->vertices.push_back(v);
         genNormalAccum.push_back({0.0, 0.0, 0.0});
         *outIdx = static_cast<uint32_t>(out->vertices.size()) - 1;
@@ -398,7 +410,7 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
         if (key == "v" || key == "vt" || key == "vn") {
             std::vector<float> vals;
             bool numeric = true;
-            const size_t needed = key == "vt" ? 3 : 4;
+            const size_t needed = key == "vt" ? 3 : (key == "v" ? 8 : 4);
             for (size_t i = 1; i < toks.size() && i < needed; ++i) {
                 float f = 0.f;
                 if (!ParseFloat(toks[i].c_str(), toks[i].c_str() + toks[i].size(), &f)) {
@@ -415,6 +427,17 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
                     s.vPos.push_back(vals[0]);
                     s.vPos.push_back(vals[1]);
                     s.vPos.push_back(vals[2]);
+                    // Vertex-color extension: 6 values = xyz+rgb,
+                    // 7 = xyz+rgba. 4 values keep the standard w
+                    // meaning; 5 values have no color interpretation.
+                    if (vals.size() >= 6) {
+                        s.vCol.push_back({vals[3], vals[4], vals[5],
+                                          vals.size() >= 7 ? vals[6] : 1.0f});
+                        s.vHasCol.push_back(1);
+                    } else {
+                        s.vCol.push_back({1.0f, 1.0f, 1.0f, 1.0f});
+                        s.vHasCol.push_back(0);
+                    }
                     if (++s.vCount > kMaxTotalVertices) {
                         AddDiag(*s.diag, ImportSeverity::Error,
                                 kCodeLimitVertices, lineNo,
