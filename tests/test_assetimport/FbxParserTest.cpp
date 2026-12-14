@@ -203,6 +203,79 @@ bool HasCode(const ImportResult& r, const char* code) {
     return false;
 }
 
+// One-bone skin plus a single X translation curve with the given
+// AnimationCurve children; shared by the KeyAttr curve tests below.
+std::vector<uint8_t> BuildBoneAnimFbx(
+    const std::vector<NodeSpec>& curveChildren) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec skin{"Deformer", {Int64Prop(900), StringProp("Skin")}, {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Lcl Translation"),
+                             StringProp("Lcl Translation"), StringProp("A"),
+                             DoubleScalarProp(0), DoubleScalarProp(2),
+                             DoubleScalarProp(5)},
+                            {}}}}}};
+    NodeSpec curveX{"AnimationCurve",
+                    {Int64Prop(931), StringProp("AnimCurve")},
+                    curveChildren};
+    NodeSpec transNode{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {curveX}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345), conn("OO", 901, 900),
+         conn("OP", 910, 901, "TransformLink"), conn("OO", 921, 920),
+         conn("OO", 930, 921), conn("OP", 930, 910, "Lcl Translation"),
+         conn("OP", 931, 930, "d|X")}};
+    return BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                {0, 1, -3}),
+                   skin, clusterBone0, boneModel0, stack, layer, transNode}},
+         connections});
+}
+
+// KeyAttrDataFloat weight packing: low 16 bits right weight, high 16
+// bits next-left weight, each in 1/10000 units, reinterpreted as float.
+float PackedWeightFloat(uint32_t rightW, uint32_t nextLeftW) {
+    const uint32_t bits = (nextLeftW << 16) | rightW;
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+uint32_t FloatBits(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 } // namespace
 
 TEST(FbxParserTest, BinaryV7400RawDoublesTriangle) {
@@ -1625,6 +1698,182 @@ TEST(FbxParserTest, BinaryAnimationTangentModeClampProgressive) {
     // Seg1 midpoint (t=1.5): clamped slope 3: .5*1 + .125*3 + .5*2 = 1.875
     // (unclamped slope 10 would overshoot to 2.25).
     EXPECT_FLOAT_EQ(valueAt(1.5f), 1.875f);
+}
+
+TEST(FbxParserTest, BinaryAnimationKeyAttrWeightedTangents) {
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // X curve: times [0,1,2]s, values [0,2,2]. Key0 entry (cubic|user|
+    // weighted-right|weighted-next-left = 50332680) carries slopes
+    // out=4/in-next=8 and weights 0.25/0.25; keys 1-2 share one plain
+    // cubic|user entry (refs 1,2) with out-slope 6.
+    auto bytes = BuildBoneAnimFbx({
+        NodeSpec{"KeyTimeValues",
+                 {Int64ArrayProp({0, kSec, 2 * kSec})}, {}},
+        NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 2.0, 2.0})}, {}},
+        NodeSpec{"KeyAttrFlags", {IntArrayProp({50332680, 1032})}, {}},
+        NodeSpec{"KeyAttrDataFloat",
+                 {FloatArrayProp({4.0f, 8.0f, PackedWeightFloat(2500, 2500),
+                                  0.0f, 6.0f, 0.0f, 0.0f, 0.0f})},
+                 {}},
+        NodeSpec{"KeyAttrRefCount", {IntArrayProp({1, 2})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f)
+                return k.value[0];
+        return -999.0f;
+    };
+    // Both cubic segments subdivide 8x: 3 key times + 7 + 7 samples.
+    ASSERT_EQ(keys.size(), 17u);
+    EXPECT_FLOAT_EQ(valueAt(0.0f), 0.0f);
+    // Weighted Bezier midpoint: control points (0.25, 1.0) and
+    // (0.75, 0.0) put u=0.5 at t=0.5; y = (0 + 3*1 + 3*0 + 2)/8.
+    EXPECT_FLOAT_EQ(valueAt(0.5f), 0.625f);
+    EXPECT_FLOAT_EQ(valueAt(1.0f), 2.0f);
+    // Segment 1 runs on the shared entry's slope 6 with default 1/3
+    // weights (Bezier thirds == Hermite): .5*2 + .125*6 + .5*2 = 2.75.
+    EXPECT_FLOAT_EQ(valueAt(1.5f), 2.75f);
+    EXPECT_FLOAT_EQ(valueAt(2.0f), 2.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationKeyAttrWeightedCrossingFallsBack) {
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // Weights 1.0/1.0 cross the Bezier control points (x1 > x2); the
+    // segment must fall back to Hermite instead of inverting a
+    // non-monotonic x(u). Attr data is int-encoded bit patterns (the
+    // ASCII >= 7200 storage form), exercising that decode path too.
+    auto bytes = BuildBoneAnimFbx({
+        NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, kSec})}, {}},
+        NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 2.0})}, {}},
+        NodeSpec{"KeyAttrFlags", {IntArrayProp({50332680, 1032})}, {}},
+        NodeSpec{"KeyAttrDataFloat",
+                 {IntArrayProp(
+                     {static_cast<int32_t>(FloatBits(4.0f)),
+                      static_cast<int32_t>(FloatBits(8.0f)),
+                      static_cast<int32_t>(
+                          FloatBits(PackedWeightFloat(10000, 10000))),
+                      0, 0, 0, 0, 0})},
+                 {}},
+        NodeSpec{"KeyAttrRefCount", {IntArrayProp({1, 1})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f)
+                return k.value[0];
+        return -999.0f;
+    };
+    ASSERT_EQ(keys.size(), 9u);
+    // Hermite midpoint: .125*4 + .5*2 - .125*8 = 0.5 (the crossing
+    // Bezier would give -0.5).
+    EXPECT_FLOAT_EQ(valueAt(0.5f), 0.5f);
+    EXPECT_FLOAT_EQ(valueAt(1.0f), 2.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationKeyAttrTcbSolvedSlopes) {
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // All four keys share one cubic|TCB entry (520) with tension 0,
+    // continuity 1, bias 0. Continuity 1 zeroes the (1-C) cross terms:
+    // key1 slopes in=2/out=1, key2 in=3/out=2 (neighbor slopes halved).
+    auto bytes = BuildBoneAnimFbx({
+        NodeSpec{"KeyTimeValues",
+                 {Int64ArrayProp({0, kSec, 2 * kSec, 3 * kSec})}, {}},
+        NodeSpec{"KeyValueFloat",
+                 {DoubleArrayProp({0.0, 1.0, 3.0, 6.0})}, {}},
+        NodeSpec{"KeyAttrFlags", {IntArrayProp({520})}, {}},
+        NodeSpec{"KeyAttrDataFloat",
+                 {FloatArrayProp({0.0f, 1.0f, 0.0f, 0.0f})}, {}},
+        NodeSpec{"KeyAttrRefCount", {IntArrayProp({4})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f)
+                return k.value[0];
+        return -999.0f;
+    };
+    ASSERT_EQ(keys.size(), 25u);
+    // Seg0 midpoint (edge key0 out-slope 0): .5*1 - .125*2 = 0.25.
+    EXPECT_FLOAT_EQ(valueAt(0.5f), 0.25f);
+    // Seg1 midpoint: .5*1 + .125*1 + .5*3 - .125*3 = 1.75.
+    EXPECT_FLOAT_EQ(valueAt(1.5f), 1.75f);
+    // Seg2 midpoint (edge key3 in-slope 0): .5*3 + .125*2 + .5*6 = 4.75.
+    EXPECT_FLOAT_EQ(valueAt(2.5f), 4.75f);
+    EXPECT_FLOAT_EQ(valueAt(3.0f), 6.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationKeyAttrConstantNext) {
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // Seg0 constant-next (2|0x100): holds the NEXT value (2) from the
+    // segment start. Seg1 plain constant (2): holds 2 until key2 (5).
+    auto bytes = BuildBoneAnimFbx({
+        NodeSpec{"KeyTimeValues",
+                 {Int64ArrayProp({0, kSec, 2 * kSec})}, {}},
+        NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 2.0, 5.0})}, {}},
+        NodeSpec{"KeyAttrFlags", {IntArrayProp({258, 2, 4})}, {}},
+        NodeSpec{"KeyAttrDataFloat",
+                 {FloatArrayProp({0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                  0.0f, 0.0f, 0.0f, 0.0f, 0.0f})},
+                 {}},
+        NodeSpec{"KeyAttrRefCount", {IntArrayProp({1, 1, 1})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f)
+                return k.value[0];
+        return -999.0f;
+    };
+    // Key times plus one near-start (mode 3) and one near-end (mode 0)
+    // bake sample.
+    ASSERT_EQ(keys.size(), 5u);
+    EXPECT_FLOAT_EQ(valueAt(0.0f), 0.0f);
+    EXPECT_FLOAT_EQ(valueAt(0.001f), 2.0f);
+    EXPECT_FLOAT_EQ(valueAt(1.0f), 2.0f);
+    EXPECT_FLOAT_EQ(valueAt(1.999f), 2.0f);
+    EXPECT_FLOAT_EQ(valueAt(2.0f), 5.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationKeyAttrMalformedFallsBackToLegacy) {
+    constexpr int64_t kSec = 46186158000LL; // FBX ticks per second
+    // RefCount sums to 2 for 3 keys: the KeyAttr triple is malformed
+    // and must be ignored wholesale in favor of the legacy
+    // KeyTangentIn/Out + KeyInterpValues arrays.
+    auto bytes = BuildBoneAnimFbx({
+        NodeSpec{"KeyTimeValues",
+                 {Int64ArrayProp({0, kSec, 2 * kSec})}, {}},
+        NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 2.0, 2.0})}, {}},
+        NodeSpec{"KeyTangentOut", {DoubleArrayProp({2.0, 2.0, 0.0})}, {}},
+        NodeSpec{"KeyTangentIn", {DoubleArrayProp({0.0, 0.0, 4.0})}, {}},
+        NodeSpec{"KeyInterpValues", {IntArrayProp({2, 2, 2})}, {}},
+        NodeSpec{"KeyAttrFlags", {IntArrayProp({8})}, {}},
+        NodeSpec{"KeyAttrDataFloat",
+                 {FloatArrayProp({100.0f, 100.0f, 0.0f, 0.0f})}, {}},
+        NodeSpec{"KeyAttrRefCount", {IntArrayProp({2})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f)
+                return k.value[0];
+        return -999.0f;
+    };
+    ASSERT_EQ(keys.size(), 17u);
+    // Seg0 midpoint from legacy slopes: .125*2 + .5*2 = 1.25.
+    EXPECT_FLOAT_EQ(valueAt(0.5f), 1.25f);
+    // Seg1 midpoint: .5*2 + .125*2 + .5*2 - .125*4 = 1.75.
+    EXPECT_FLOAT_EQ(valueAt(1.5f), 1.75f);
 }
 
 TEST(FbxParserTest, BinarySkinUnderTranslatedParentStaysExactAtBind) {
