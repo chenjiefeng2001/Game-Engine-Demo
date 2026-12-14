@@ -71,7 +71,7 @@ MeshGpuResource::MeshGpuResource(
     std::shared_ptr<IndexBuffer> ibo, MeshGpuResourceKey key,
     uint32_t vertexCount, uint32_t indexCount, uint64_t vertexBytes,
     uint64_t indexBytes, std::vector<MeshGpuSpan> spans,
-    std::vector<uint8_t> vertexFlags)
+    std::vector<uint8_t> vertexFlags, Vec3 boundsMin, Vec3 boundsMax)
     : m_Vao(std::move(vao))
     , m_Vbo(std::move(vbo))
     , m_Ibo(std::move(ibo))
@@ -82,6 +82,8 @@ MeshGpuResource::MeshGpuResource(
     , m_IndexBytes(indexBytes)
     , m_Spans(std::move(spans))
     , m_VertexFlags(std::move(vertexFlags))
+    , m_BoundsMin(boundsMin)
+    , m_BoundsMax(boundsMax)
     , m_Valid(m_Vao && m_Vbo && m_Ibo) {}
 
 MeshGpuCache::~MeshGpuCache() {
@@ -214,11 +216,25 @@ std::shared_ptr<const MeshGpuResource> MeshGpuCache::Acquire(
     if (vao->GetIndexBuffer() != ibo || ibo->GetCount() != indices.size())
         return nullptr;
 
+    // Local bounds over the exact uploaded positions (ValidatePayload
+    // has already rejected empty vertex lists above).
+    Vec3 boundsMin = vertices.front().position;
+    Vec3 boundsMax = boundsMin;
+    for (const Vertex3D& v : vertices) {
+        boundsMin.x = std::min(boundsMin.x, v.position.x);
+        boundsMin.y = std::min(boundsMin.y, v.position.y);
+        boundsMin.z = std::min(boundsMin.z, v.position.z);
+        boundsMax.x = std::max(boundsMax.x, v.position.x);
+        boundsMax.y = std::max(boundsMax.y, v.position.y);
+        boundsMax.z = std::max(boundsMax.z, v.position.z);
+    }
+
     auto resource = std::shared_ptr<const MeshGpuResource>(
         new MeshGpuResource(std::move(vao), std::move(vbo), std::move(ibo), key,
                             static_cast<uint32_t>(vertices.size()),
                             static_cast<uint32_t>(indices.size()), vertexBytes,
-                            indexBytes, spans, vertexFlags));
+                            indexBytes, spans, vertexFlags, boundsMin,
+                            boundsMax));
     if (!resource->IsValid()) return nullptr;
     m_Resources.emplace(key, resource);
     return resource;

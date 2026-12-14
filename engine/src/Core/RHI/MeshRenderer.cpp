@@ -1147,6 +1147,28 @@ namespace Engine {
             std::memcpy(&lightVP, csmData.cascades[ci].lightViewProj.data,
                         sizeof(float) * 16);
 
+            // Cascade frustum planes from the light VP (matrix rows,
+            // Gribb/Hartmann), normalized for the sphere test below.
+            // A degenerate plane normalizes to zero and never culls.
+            const auto normalizePlane = [](const glm::vec4& p) {
+                const glm::vec3 n(p.x, p.y, p.z);
+                const float len = glm::length(n);
+                return len > 0.0f ? glm::vec4(n / len, p.w / len)
+                                  : glm::vec4(0.0f);
+            };
+            const glm::vec4 row0(lightVP[0][0], lightVP[1][0],
+                                 lightVP[2][0], lightVP[3][0]);
+            const glm::vec4 row1(lightVP[0][1], lightVP[1][1],
+                                 lightVP[2][1], lightVP[3][1]);
+            const glm::vec4 row2(lightVP[0][2], lightVP[1][2],
+                                 lightVP[2][2], lightVP[3][2]);
+            const glm::vec4 row3(lightVP[0][3], lightVP[1][3],
+                                 lightVP[2][3], lightVP[3][3]);
+            const glm::vec4 frustumPlanes[6] = {
+                normalizePlane(row3 + row0), normalizePlane(row3 - row0),
+                normalizePlane(row3 + row1), normalizePlane(row3 - row1),
+                normalizePlane(row3 + row2), normalizePlane(row3 - row2)};
+
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
             auto* mc = obj->GetComponent<MeshComponent>();
@@ -1154,6 +1176,38 @@ namespace Engine {
             const auto gpu = GetOrCreateGpuMesh(mc->GetMesh(), mc->GetAssetIdentity());
             if (!gpu) continue;
             glm::mat4 model = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
+            // Per-cascade caster culling for rigid static meshes:
+            // objects with a SkinningComponent can deform outside
+            // their bind-pose bounds and always cast into every layer.
+            if (!obj->GetComponent<SkinningComponent>()) {
+                const Vec3 bmin = gpu->LocalBoundsMin();
+                const Vec3 bmax = gpu->LocalBoundsMax();
+                const glm::vec3 centerL((bmin.x + bmax.x) * 0.5f,
+                                        (bmin.y + bmax.y) * 0.5f,
+                                        (bmin.z + bmax.z) * 0.5f);
+                const glm::vec3 centerW =
+                    glm::vec3(model * glm::vec4(centerL, 1.0f));
+                const float maxScale =
+                    std::max(glm::length(glm::vec3(model[0])),
+                             std::max(glm::length(glm::vec3(model[1])),
+                                      glm::length(glm::vec3(model[2]))));
+                const float radius =
+                    0.5f *
+                    glm::length(glm::vec3(bmax.x - bmin.x,
+                                          bmax.y - bmin.y,
+                                          bmax.z - bmin.z)) *
+                    maxScale;
+                bool outside = false;
+                for (const glm::vec4& plane : frustumPlanes) {
+                    if (glm::dot(glm::vec3(plane), centerW) + plane.w <
+                        -radius) {
+                        outside = true;
+                        break;
+                    }
+                }
+                if (outside)
+                    continue;
+            }
             glm::mat4 mvp = lightVP * model;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
             // Skinned casters write their current pose into the shadow
