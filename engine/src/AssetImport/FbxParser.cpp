@@ -2755,6 +2755,11 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             // KeyTangentMode (FBX ETangentMode), sized like times when
             // present; empty = stored tangents used as-is.
             std::vector<int64_t> tangentModes;
+            // Optional Bezier tangent weights (fractions of the segment,
+            // default 1/3) from packed KeyAttrDataFloat entries, sized
+            // like times when any key is weighted; empty = unweighted.
+            std::vector<double> weightIn;
+            std::vector<double> weightOut;
         };
         // Bind-local TRS per bone: fallback for axes a stack never
         // animates (resampled keys must not zero a bind offset).
@@ -2986,40 +2991,247 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                                 static_cast<double>(tick) / kTicksPerSecond);
                         axisCurve.values = values;
                         {
-                            std::vector<double> tanIn, tanOut;
-                            if (const FbxNode* tanInNode =
-                                    FindChild(curveChild, "KeyTangentIn");
-                                tanInNode && !tanInNode->props.empty())
-                                DecodeFbxArray(tanInNode->props.front(), true,
-                                               &tanIn, nullptr);
-                            if (const FbxNode* tanOutNode =
-                                    FindChild(curveChild, "KeyTangentOut");
-                                tanOutNode && !tanOutNode->props.empty())
-                                DecodeFbxArray(tanOutNode->props.front(), true,
-                                               &tanOut, nullptr);
-                            if (tanIn.size() == ticks.size() &&
-                                tanOut.size() == ticks.size()) {
-                                axisCurve.tangentIn = std::move(tanIn);
-                                axisCurve.tangentOut = std::move(tanOut);
-                            }
-                            std::vector<int64_t> modes;
-                            if (const FbxNode* modesNode =
+                            // Real binary/ascii FBX curves store key
+                            // attributes run-length encoded:
+                            // KeyAttrFlags + KeyAttrDataFloat (4 floats
+                            // per entry: right slope, next-left slope,
+                            // packed weights/velocities, spare) +
+                            // KeyAttrRefCount. Prefer them when valid;
+                            // fall back to KeyTangentIn/Out arrays.
+                            std::vector<int64_t> attrFlags;
+                            std::vector<double> attrData;
+                            std::vector<int64_t> attrRefs;
+                            if (const FbxNode* flagsNode =
+                                    FindChild(curveChild, "KeyAttrFlags");
+                                flagsNode && !flagsNode->props.empty())
+                                DecodeFbxArray(flagsNode->props.front(),
+                                               false, nullptr, &attrFlags);
+                            if (const FbxNode* dataNode =
                                     FindChild(curveChild,
-                                              "KeyInterpValues");
-                                modesNode && !modesNode->props.empty())
-                                DecodeFbxArray(modesNode->props.front(),
-                                               false, nullptr, &modes);
-                            if (modes.size() == ticks.size())
-                                axisCurve.interpModes = std::move(modes);
-                            std::vector<int64_t> tangentModes;
-                            if (const FbxNode* tmNode =
-                                    FindChild(curveChild, "KeyTangentMode");
-                                tmNode && !tmNode->props.empty())
-                                DecodeFbxArray(tmNode->props.front(), false,
-                                               nullptr, &tangentModes);
-                            if (tangentModes.size() == ticks.size())
-                                axisCurve.tangentModes =
-                                    std::move(tangentModes);
+                                              "KeyAttrDataFloat");
+                                dataNode && !dataNode->props.empty()) {
+                                DecodeFbxArray(dataNode->props.front(),
+                                               true, &attrData, nullptr);
+                                if (attrData.empty()) {
+                                    // ASCII FBX >= 7200 stores these
+                                    // floats as int bit patterns.
+                                    std::vector<int64_t> rawData;
+                                    if (DecodeFbxArray(
+                                            dataNode->props.front(), false,
+                                            nullptr, &rawData)) {
+                                        for (int64_t raw : rawData) {
+                                            const uint32_t bits =
+                                                static_cast<uint32_t>(raw);
+                                            float value = 0.0f;
+                                            std::memcpy(&value, &bits,
+                                                        sizeof(value));
+                                            attrData.push_back(
+                                                static_cast<double>(value));
+                                        }
+                                    }
+                                }
+                            }
+                            if (const FbxNode* refsNode =
+                                    FindChild(curveChild,
+                                              "KeyAttrRefCount");
+                                refsNode && !refsNode->props.empty())
+                                DecodeFbxArray(refsNode->props.front(),
+                                               false, nullptr, &attrRefs);
+                            int64_t totalRefs = 0;
+                            bool refsSane = !attrRefs.empty();
+                            for (int64_t r : attrRefs) {
+                                refsSane = refsSane && r > 0;
+                                totalRefs += r;
+                            }
+                            const bool keyAttrOk =
+                                refsSane &&
+                                attrFlags.size() == attrRefs.size() &&
+                                attrData.size() == attrRefs.size() * 4 &&
+                                totalRefs ==
+                                    static_cast<int64_t>(ticks.size());
+                            if (keyAttrOk) {
+                                const size_t count = ticks.size();
+                                axisCurve.tangentIn.assign(count, 0.0);
+                                axisCurve.tangentOut.assign(count, 0.0);
+                                axisCurve.weightIn.assign(count, 1.0 / 3.0);
+                                axisCurve.weightOut.assign(count,
+                                                           1.0 / 3.0);
+                                axisCurve.interpModes.assign(
+                                    count, 1);
+                                axisCurve.tangentModes.assign(count, 0);
+                                bool anyWeighted = false;
+                                size_t entry = 0;
+                                int64_t refsLeft = attrRefs[0];
+                                double prevNextLeftSlope = 0.0;
+                                double prevNextLeftWeight = 1.0 / 3.0;
+                                for (size_t i = 0; i < count; ++i) {
+                                    const uint32_t flags =
+                                        static_cast<uint32_t>(
+                                            attrFlags[entry]);
+                                    const float a0 = static_cast<float>(
+                                        attrData[entry * 4]);
+                                    const float a1 = static_cast<float>(
+                                        attrData[entry * 4 + 1]);
+                                    const float a2 = static_cast<float>(
+                                        attrData[entry * 4 + 2]);
+                                    int64_t mode = 1;
+                                    if ((flags & 0x2u) != 0)
+                                        mode = (flags & 0x100u) != 0 ? 3 : 0;
+                                    else if ((flags & 0x8u) != 0)
+                                        mode = 2;
+                                    axisCurve.interpModes[i] = mode;
+                                    axisCurve.tangentModes[i] =
+                                        static_cast<int64_t>(flags);
+                                    uint32_t packedWeights = 0;
+                                    std::memcpy(&packedWeights, &a2,
+                                                sizeof(packedWeights));
+                                    const double weightRight =
+                                        (flags & 0x1000000u) != 0
+                                            ? (packedWeights & 0xffffu) *
+                                                  0.0001
+                                            : 1.0 / 3.0;
+                                    const double weightNextLeft =
+                                        (flags & 0x2000000u) != 0
+                                            ? ((packedWeights >> 16) &
+                                               0xffffu) *
+                                                  0.0001
+                                            : 1.0 / 3.0;
+                                    anyWeighted = anyWeighted ||
+                                                  (flags & 0x3000000u) != 0;
+                                    axisCurve.weightOut[i] = weightRight;
+                                    if (i > 0)
+                                        axisCurve.weightIn[i] =
+                                            prevNextLeftWeight;
+                                    double slopeIn =
+                                        i > 0 ? prevNextLeftSlope : 0.0;
+                                    double slopeOut = a0;
+                                    bool solvedTcb = false;
+                                    if (mode == 2 &&
+                                        (flags & 0x200u) != 0) {
+                                        solvedTcb = true;
+                                        // TCB: attr[0..2] are tension,
+                                        // continuity, bias; solve slopes
+                                        // from neighbor value slopes
+                                        // (ufbx ufbxi_solve_tcb).
+                                        double slopeLeft = 0.0;
+                                        double slopeRight = 0.0;
+                                        bool edge = false;
+                                        if (i > 0 &&
+                                            axisCurve.times[i] >
+                                                axisCurve.times[i - 1])
+                                            slopeLeft =
+                                                (values[i] - values[i - 1]) /
+                                                (axisCurve.times[i] -
+                                                 axisCurve.times[i - 1]);
+                                        else
+                                            edge = true;
+                                        if (i + 1 < count &&
+                                            axisCurve.times[i + 1] >
+                                                axisCurve.times[i])
+                                            slopeRight =
+                                                (values[i + 1] - values[i]) /
+                                                (axisCurve.times[i + 1] -
+                                                 axisCurve.times[i]);
+                                        else
+                                            edge = true;
+                                        const double factor =
+                                            edge ? 1.0 : 0.5;
+                                        const double tension = a0;
+                                        const double continuity =
+                                            static_cast<float>(
+                                                attrData[entry * 4 + 1]);
+                                        const double bias = a2;
+                                        slopeIn =
+                                            factor *
+                                            ((1.0 - tension) *
+                                                 (1.0 + bias) *
+                                                 (1.0 - continuity) *
+                                                 slopeLeft +
+                                             (1.0 - tension) *
+                                                 (1.0 - bias) *
+                                                 (1.0 + continuity) *
+                                                 slopeRight);
+                                        slopeOut =
+                                            factor *
+                                            ((1.0 - tension) *
+                                                 (1.0 + bias) *
+                                                 (1.0 + continuity) *
+                                                 slopeLeft +
+                                             (1.0 - tension) *
+                                                 (1.0 - bias) *
+                                                 (1.0 - continuity) *
+                                                 slopeRight);
+                                    }
+                                    axisCurve.tangentIn[i] = slopeIn;
+                                    axisCurve.tangentOut[i] = slopeOut;
+                                    // TCB entries store tension/
+                                    // continuity/bias in attr[0..2] and
+                                    // constant entries carry no slopes:
+                                    // neither defines the next key's left
+                                    // slope/weight (ufbx zeroes both).
+                                    const bool discardNext =
+                                        solvedTcb || mode == 0 || mode == 3;
+                                    prevNextLeftSlope =
+                                        discardNext ? 0.0 : a1;
+                                    prevNextLeftWeight =
+                                        discardNext ? 1.0 / 3.0
+                                                    : weightNextLeft;
+                                    if (--refsLeft == 0 &&
+                                        entry + 1 < attrRefs.size()) {
+                                        ++entry;
+                                        refsLeft = attrRefs[entry];
+                                    }
+                                }
+                                if (!anyWeighted) {
+                                    axisCurve.weightIn.clear();
+                                    axisCurve.weightOut.clear();
+                                }
+                            } else {
+                                std::vector<double> tanIn, tanOut;
+                                if (const FbxNode* tanInNode =
+                                        FindChild(curveChild,
+                                                  "KeyTangentIn");
+                                    tanInNode && !tanInNode->props.empty())
+                                    DecodeFbxArray(
+                                        tanInNode->props.front(), true,
+                                        &tanIn, nullptr);
+                                if (const FbxNode* tanOutNode =
+                                        FindChild(curveChild,
+                                                  "KeyTangentOut");
+                                    tanOutNode && !tanOutNode->props.empty())
+                                    DecodeFbxArray(
+                                        tanOutNode->props.front(), true,
+                                        &tanOut, nullptr);
+                                if (tanIn.size() == ticks.size() &&
+                                    tanOut.size() == ticks.size()) {
+                                    axisCurve.tangentIn =
+                                        std::move(tanIn);
+                                    axisCurve.tangentOut =
+                                        std::move(tanOut);
+                                }
+                                std::vector<int64_t> modes;
+                                if (const FbxNode* modesNode =
+                                        FindChild(curveChild,
+                                                  "KeyInterpValues");
+                                    modesNode && !modesNode->props.empty())
+                                    DecodeFbxArray(
+                                        modesNode->props.front(), false,
+                                        nullptr, &modes);
+                                if (modes.size() == ticks.size())
+                                    axisCurve.interpModes =
+                                        std::move(modes);
+                                std::vector<int64_t> tangentModes;
+                                if (const FbxNode* tmNode =
+                                        FindChild(curveChild,
+                                                  "KeyTangentMode");
+                                    tmNode && !tmNode->props.empty())
+                                    DecodeFbxArray(tmNode->props.front(),
+                                                   false, nullptr,
+                                                   &tangentModes);
+                                if (tangentModes.size() == ticks.size())
+                                    axisCurve.tangentModes =
+                                        std::move(tangentModes);
+                            }
                         }
                         if (axis >= 0) {
                             for (const auto& modelLink : modelLinks) {
@@ -3056,8 +3268,14 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 const int64_t mode =
                     seg < curve.interpModes.size() ? curve.interpModes[seg]
                                                    : -1;
+                // Exactly on a key the value is that key's own, even for
+                // constant-next whose open segment holds the next value.
+                if (alpha == 0.0)
+                    return curve.values[seg];
                 if (mode == 0)
                     return curve.values[hi - 1];
+                if (mode == 3) // constant-next (KeyAttrFlags 0x2|0x100)
+                    return curve.values[hi];
                 const bool hasTangents =
                     curve.tangentIn.size() == curve.times.size() &&
                     curve.tangentOut.size() == curve.times.size();
@@ -3133,6 +3351,48 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                                 mIn = (vals[hi] - loBound) * 3.0 / scaleIn;
                         }
                     }
+                    // Weighted tangents: cubic Bezier with control
+                    // points at the packed weight fractions of the
+                    // segment (unweighted FBX curves sit at 1/3 and
+                    // take the Hermite path below).
+                    if (curve.weightOut.size() == curve.times.size() &&
+                        curve.weightIn.size() == curve.times.size()) {
+                        const double wOut = std::clamp(
+                            curve.weightOut[seg], 0.0, 1.0);
+                        const double wIn = std::clamp(
+                            curve.weightIn[hi], 0.0, 1.0);
+                        const double x1 = t0 + wOut * dt;
+                        const double x2 = t1 - wIn * dt;
+                        // Crossing control points make x(u) non-monotonic
+                        // and the bisection inversion meaningless; those
+                        // segments fall through to Hermite below.
+                        if (x1 <= x2) {
+                            const double y1 = curve.values[seg] +
+                                              scaleOut * mOut * wOut;
+                            const double y2 = curve.values[hi] -
+                                              scaleIn * mIn * wIn;
+                            const auto bezier = [](double p0, double p1,
+                                                   double p2, double p3,
+                                                   double u) {
+                                const double iu = 1.0 - u;
+                                return iu * iu * iu * p0 +
+                                       3.0 * iu * iu * u * p1 +
+                                       3.0 * iu * u * u * p2 + u * u * u * p3;
+                            };
+                            double loU = 0.0;
+                            double hiU = 1.0;
+                            for (int iter = 0; iter < 48; ++iter) {
+                                const double midU = (loU + hiU) * 0.5;
+                                if (bezier(t0, x1, x2, t1, midU) < t)
+                                    loU = midU;
+                                else
+                                    hiU = midU;
+                            }
+                            const double u = (loU + hiU) * 0.5;
+                            return bezier(curve.values[seg], y1, y2,
+                                          curve.values[hi], u);
+                        }
+                    }
                     const double u = alpha;
                     const double u2 = u * u;
                     const double u3 = u2 * u;
@@ -3168,7 +3428,12 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                             si < axis.interpModes.size()
                                 ? axis.interpModes[si]
                                 : -1;
-                        if (mode == 0) {
+                        if (mode == 3) {
+                            // Constant-next: bake a near-start sample so
+                            // the linear runtime track steps to the next
+                            // value immediately, then holds.
+                            unionTimes.push_back(t0 + dt * 0.001);
+                        } else if (mode == 0) {
                             // Constant segment: bake a near-end sample so
                             // the linear runtime track holds, then steps.
                             unionTimes.push_back(t0 + dt * 0.999);
@@ -3242,7 +3507,9 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                             si < curve.interpModes.size()
                                 ? curve.interpModes[si]
                                 : -1;
-                        if (mode == 0) {
+                        if (mode == 3) {
+                            times.push_back(t0 + dt * 0.001);
+                        } else if (mode == 0) {
                             times.push_back(t0 + dt * 0.999);
                         } else if (axisTangents && mode != 1) {
                             for (int step = 1; step < 8; ++step)
