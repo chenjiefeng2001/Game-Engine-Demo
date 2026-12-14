@@ -2046,6 +2046,54 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         indicesCount = static_cast<uint32_t>(localIndices.size());
     }
 
+    // No NORMAL attribute (valid glTF): generate smooth vertex
+    // normals from the (morph-baked) local positions and the final
+    // triangle list, so downstream code sees the same contract as
+    // the provided-normals path. Vertices touched only by degenerate
+    // triangles fall back to +Z in local space.
+    if (nrmCount == 0 && posCount > 0) {
+        normals.assign(static_cast<size_t>(posCount) * 3, 0.0f);
+        const auto accum = [&](uint32_t vi, double cx, double cy,
+                               double cz) {
+            normals[vi * 3] += static_cast<float>(cx);
+            normals[vi * 3 + 1] += static_cast<float>(cy);
+            normals[vi * 3 + 2] += static_cast<float>(cz);
+        };
+        for (size_t t = 0; t + 2 < localIndices.size(); t += 3) {
+            const uint32_t a = localIndices[t];
+            const uint32_t b = localIndices[t + 1];
+            const uint32_t c = localIndices[t + 2];
+            const double ux = positions[b * 3] - positions[a * 3];
+            const double uy = positions[b * 3 + 1] - positions[a * 3 + 1];
+            const double uz = positions[b * 3 + 2] - positions[a * 3 + 2];
+            const double vx = positions[c * 3] - positions[a * 3];
+            const double vy = positions[c * 3 + 1] - positions[a * 3 + 1];
+            const double vz = positions[c * 3 + 2] - positions[a * 3 + 2];
+            const double cx = uy * vz - uz * vy;
+            const double cy = uz * vx - ux * vz;
+            const double cz = ux * vy - uy * vx;
+            accum(a, cx, cy, cz);
+            accum(b, cx, cy, cz);
+            accum(c, cx, cy, cz);
+        }
+        for (uint32_t vi = 0; vi < posCount; ++vi) {
+            const double nx = normals[vi * 3];
+            const double ny = normals[vi * 3 + 1];
+            const double nz = normals[vi * 3 + 2];
+            const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (len > 1e-12) {
+                normals[vi * 3] = static_cast<float>(nx / len);
+                normals[vi * 3 + 1] = static_cast<float>(ny / len);
+                normals[vi * 3 + 2] = static_cast<float>(nz / len);
+            } else {
+                normals[vi * 3] = 0.0f;
+                normals[vi * 3 + 1] = 0.0f;
+                normals[vi * 3 + 2] = 1.0f;
+            }
+        }
+        nrmCount = posCount;
+    }
+
     if (s.totalInstancedPrimitives >= kMaxPrimitives) {
         Diag(s, ImportSeverity::Error, kCodeLimitPrimitives, loc,
              "instanced primitive count exceeds kMaxPrimitives");
