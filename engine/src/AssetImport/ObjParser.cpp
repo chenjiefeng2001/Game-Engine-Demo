@@ -482,12 +482,27 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
             for (size_t t = 1; t < toks.size() && !hardFail; ++t) {
                 const std::string& uri = toks[t];
                 const size_t diagStart = s.diag->size();
-                ReportUriFailure(*s.diag, uri,
-                                 "mtllib line " + std::to_string(lineNo));
-                for (size_t k = diagStart; k < s.diag->size(); ++k) {
-                    if ((*s.diag)[k].severity == ImportSeverity::Error) {
-                        hardFail = true;
-                        break;
+                // data:/percent-encoded URIs resolve inside
+                // ReadAssetFile; pre-reporting them here would reject
+                // forms the reader accepts.
+                bool preValidated = uri.rfind("data:", 0) == 0;
+                if (!preValidated &&
+                    uri.find('%') != std::string::npos) {
+                    std::string decoded;
+                    preValidated =
+                        PercentDecodeUri(uri, &decoded) &&
+                        ValidateUri(decoded) == UriStatus::Ok;
+                }
+                if (!preValidated) {
+                    ReportUriFailure(
+                        *s.diag, uri,
+                        "mtllib line " + std::to_string(lineNo));
+                    for (size_t k = diagStart; k < s.diag->size(); ++k) {
+                        if ((*s.diag)[k].severity ==
+                            ImportSeverity::Error) {
+                            hardFail = true;
+                            break;
+                        }
                     }
                 }
                 if (hardFail) break;

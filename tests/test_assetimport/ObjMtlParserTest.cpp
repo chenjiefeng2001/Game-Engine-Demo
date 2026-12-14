@@ -464,9 +464,24 @@ TEST(ObjMtlSecurityTest, TexturePathTraversal) {
     EXPECT_TRUE(HasDiag(r, kCodeUriTraversal));
 }
 
-TEST(ObjMtlSecurityTest, TextureDataUriRejected) {
+TEST(ObjMtlSecurityTest, TextureDataUriAccepted) {
     ObjFactory f;
-    f.mtl = "newmtl m\nmap_Kd data:image/png;base64,AAA=\n";
+    // 1x1 PNG payload as a data URI.
+    f.mtl = "newmtl m\nmap_Kd "
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf"
+            "FcSJAAAADUlEQVR4nGNo+N/wHwAHAQL/Jx/KFwAAAABJRU5ErkJggg==\n";
+    f.body = "mtllib lib.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n";
+    ScopedTempDir dir;
+    WriteMtl(f, dir);
+    const ImportResult r = ObjParser::ParseObj(Bytes(f.body), dir.Path());
+    ASSERT_TRUE(r.ok)
+        << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    EXPECT_FALSE(HasDiag(r, kCodeDataUriUnsupported));
+}
+
+TEST(ObjMtlSecurityTest, TextureDataUriMalformedRejected) {
+    ObjFactory f;
+    f.mtl = "newmtl m\nmap_Kd data:image/png;base64,AAA\n";
     f.body = "mtllib lib.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n";
     ScopedTempDir dir;
     WriteMtl(f, dir);
