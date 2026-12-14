@@ -1043,10 +1043,10 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     return false;
                 }
                 GetU32(jref, "texCoord", &coord);
-                if (coord > 1) {
+                if (coord > 2) {
                     Diag(s, ImportSeverity::Warning,
                          kCodeTexCoordSetUnsupported, fieldLoc,
-                         "texture UV set beyond _1 dropped in v1");
+                         "texture UV set beyond _2 dropped in v1");
                     return true;
                 }
                 if (texIdx >= imageOfTexture.size()) {
@@ -1504,11 +1504,11 @@ bool ParseMaterials(ParserState& s, bool glbMode) {
                     return false;
                 }
                 GetU32(jref, "texCoord", &coord);
-                if (coord > 1) {
+                if (coord > 2) {
                     Diag(s, ImportSeverity::Warning,
                          kCodeTexCoordSetUnsupported,
                          loc + "." + spec.subject,
-                         "texture UV set beyond _1 dropped in v1");
+                         "texture UV set beyond _2 dropped in v1");
                     continue;
                 }
                 ref.texCoord = coord;
@@ -1809,9 +1809,10 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             Diag(s, ImportSeverity::Warning, kCodeVertexColorDropped, loc,
                  "additional vertex color sets dropped in v1");
         } else if (a.key().rfind("TEXCOORD_", 0) == 0 &&
-                   a.key() != "TEXCOORD_0" && a.key() != "TEXCOORD_1") {
+                   a.key() != "TEXCOORD_0" && a.key() != "TEXCOORD_1" &&
+                   a.key() != "TEXCOORD_2") {
             Diag(s, ImportSeverity::Warning, kCodeTexCoordSetUnsupported, loc,
-                 "UV sets beyond _1 dropped in v1: " + a.key());
+                 "UV sets beyond _2 dropped in v1: " + a.key());
         }
     }
     uint32_t posIdx = 0, nrmIdx = 0xFFFFFFFFu, tanIdx = 0xFFFFFFFFu,
@@ -1826,6 +1827,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     GetU32(attrs, "TEXCOORD_0", &uvIdx);
     uint32_t uv1Idx = 0xFFFFFFFFu;
     GetU32(attrs, "TEXCOORD_1", &uv1Idx);
+    uint32_t uv2Idx = 0xFFFFFFFFu;
+    GetU32(attrs, "TEXCOORD_2", &uv2Idx);
     uint32_t jointsIdx = 0xFFFFFFFFu, weightsIdx = 0xFFFFFFFFu;
     GetU32(attrs, "JOINTS_0", &jointsIdx);
     GetU32(attrs, "WEIGHTS_0", &weightsIdx);
@@ -1834,8 +1837,9 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
              "second skin attribute set dropped in v1");
     }
 
-    std::vector<float> positions, normals, uvs, tangents, uv1s;
-    uint32_t posCount = 0, nrmCount = 0, uvCount = 0, tanCount = 0, uv1Count = 0;
+    std::vector<float> positions, normals, uvs, tangents, uv1s, uv2s;
+    uint32_t posCount = 0, nrmCount = 0, uvCount = 0, tanCount = 0, uv1Count = 0,
+             uv2Count = 0;
     if (!ResolveFloatAttribute<3>(s, posIdx, &positions, &posCount,
                                   LocJoin(loc, "POSITION"))) return false;
     if (!ResolveFloatAttribute<3>(s, nrmIdx, &normals, &nrmCount,
@@ -1844,6 +1848,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                                   LocJoin(loc, "TEXCOORD_0"))) return false;
     if (!ResolveFloatAttribute<2>(s, uv1Idx, &uv1s, &uv1Count,
                                   LocJoin(loc, "TEXCOORD_1"))) return false;
+    if (!ResolveFloatAttribute<2>(s, uv2Idx, &uv2s, &uv2Count,
+                                  LocJoin(loc, "TEXCOORD_2"))) return false;
     if (!ResolveFloatAttribute<4>(s, tanIdx, &tangents, &tanCount,
                                   LocJoin(loc, "TANGENT"))) return false;
     uint32_t colorIdx = 0xFFFFFFFFu;
@@ -1876,6 +1882,11 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     if (uv1Count != 0 && uv1Count != posCount) {
         Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
              "TEXCOORD_1 count differs from POSITION");
+        return false;
+    }
+    if (uv2Count != 0 && uv2Count != posCount) {
+        Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
+             "TEXCOORD_2 count differs from POSITION");
         return false;
     }
     std::vector<std::array<uint32_t, 4>> joints;
@@ -2159,6 +2170,11 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             v.uv1[0] = uv1s[vi * 2];
             v.uv1[1] = 1.0f - uv1s[vi * 2 + 1];
             v.flags |= kVertexFlagUv2Valid;
+        }
+        if (uv2Count == posCount && posCount > 0) {
+            v.uv2[0] = uv2s[vi * 2];
+            v.uv2[1] = 1.0f - uv2s[vi * 2 + 1];
+            v.flags |= kVertexFlagUv3Valid;
         }
         if (colorCount == posCount && posCount > 0) {
             for (int c = 0; c < 4; ++c) v.color[c] = colors[vi][c];

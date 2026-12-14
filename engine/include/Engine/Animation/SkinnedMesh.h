@@ -37,7 +37,8 @@ namespace Engine {
         uint32  boneIndices[4] = {0, 0, 0, 0};  ///< 影响的骨骼索引
         float32 boneWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f}; ///< 对应权重
         Vec4    color = Vec4(1.0f, 1.0f, 1.0f, 1.0f); ///< 顶点色（loc14）
-        Vec2    uv1 = {0.0f, 0.0f}; ///< 第二 UV 集（loc15）
+        Vec2    uv1 = {0.0f, 0.0f}; ///< 第二 UV 集（loc15.xy）
+        Vec2    uv2 = {0.0f, 0.0f}; ///< 第三 UV 集（loc15.zw）
 
         SkinnedVertex() = default;
 

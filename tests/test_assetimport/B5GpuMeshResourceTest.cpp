@@ -76,10 +76,13 @@ TEST(MeshGpuAdapterTest, MapsVertexFieldsAndFlags) {
         EXPECT_FLOAT_EQ(dst.normal.y, src.normal[1]);
         EXPECT_FLOAT_EQ(dst.texCoord.x, src.uv0[0]);
         EXPECT_FLOAT_EQ(dst.tangent.z, src.tangent[2]);
+        EXPECT_FLOAT_EQ(dst.uv1.x, src.uv1[0]);
+        EXPECT_FLOAT_EQ(dst.uv2.x, src.uv2[0]);
+        EXPECT_FLOAT_EQ(dst.uv2.y, src.uv2[1]);
         EXPECT_EQ(r.input.vertexFlags[i], src.flags);
-        // Vertex3D is 68B (incl. loc14 color + loc15 uv1); flags are
-        // kept OUT of the GPU vertex layout.
-        EXPECT_EQ(sizeof(Vertex3D), 68u);
+        // Vertex3D is 76B (incl. loc14 color + loc15 uv1/uv2 packed vec4);
+        // flags are kept OUT of the GPU vertex layout.
+        EXPECT_EQ(sizeof(Vertex3D), 76u);
     }
     EXPECT_TRUE(r.input.indices == asset.indices);
     ASSERT_EQ(r.input.spans.size(), asset.primitives.size());
@@ -252,6 +255,8 @@ TEST(MeshGpuResourceGLTest, UploadsBuffersAndAttributeLayout) {
     checkAttrib(1, 3, sizeof(Vertex3D), offsetof(Vertex3D, normal));
     checkAttrib(2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord));
     checkAttrib(3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent));
+    checkAttrib(14, 4, sizeof(Vertex3D), offsetof(Vertex3D, color));
+    checkAttrib(15, 4, sizeof(Vertex3D), offsetof(Vertex3D, uv1));
 
     // Index buffer bytes.
     resource->IndexBufferObject()->Bind();

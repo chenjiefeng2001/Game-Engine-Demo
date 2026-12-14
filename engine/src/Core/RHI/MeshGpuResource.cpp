@@ -14,8 +14,9 @@ namespace Engine {
 
 namespace {
 
-static_assert(sizeof(Vertex3D) == 68,
-              "Vertex3D ABI is frozen at 68 bytes (incl. loc14 color, loc15 uv1)");
+static_assert(sizeof(Vertex3D) == 76,
+              "Vertex3D ABI is frozen at 76 bytes (incl. loc14 color, loc15 "
+              "uv1+uv2 packed vec4: GL guarantees only 16 attribs)");
 static_assert(offsetof(Vertex3D, position) == 0, "Vertex3D position offset");
 static_assert(offsetof(Vertex3D, normal) == 12, "Vertex3D normal offset");
 static_assert(offsetof(Vertex3D, texCoord) == 24, "Vertex3D texCoord offset");
@@ -202,7 +203,8 @@ std::shared_ptr<const MeshGpuResource> MeshGpuCache::Acquire(
         {2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord)},
         {3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent)},
         {14, 4, sizeof(Vertex3D), offsetof(Vertex3D, color)},
-        {15, 2, sizeof(Vertex3D), offsetof(Vertex3D, uv1)},
+        // uv1+uv2 contiguous: one vec4 at loc15 (16-attrib GL minimum).
+        {15, 4, sizeof(Vertex3D), offsetof(Vertex3D, uv1)},
     };
     vao->AddVertexBuffer(vbo, attributes, 6);
     vao->SetIndexBuffer(ibo);

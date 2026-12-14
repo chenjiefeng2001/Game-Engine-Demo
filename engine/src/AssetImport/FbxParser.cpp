@@ -786,10 +786,11 @@ struct CornerKey {
     int64_t normal = -1;
     int64_t uv = -1;
     int64_t uv2 = -1;
+    int64_t uv3 = -1;
     int64_t flat = -1;
     bool operator==(const CornerKey& o) const {
         return control == o.control && normal == o.normal && uv == o.uv &&
-               uv2 == o.uv2 && flat == o.flat;
+               uv2 == o.uv2 && uv3 == o.uv3 && flat == o.flat;
     }
 };
 
@@ -801,6 +802,8 @@ struct CornerKeyHash {
         h ^= static_cast<size_t>(k.uv + 0x9e3779b97f4a7c15ull + (h << 6) +
                                   (h >> 2));
         h ^= static_cast<size_t>(k.uv2 + 0x9e3779b97f4a7c15ull + (h << 6) +
+                                  (h >> 2));
+        h ^= static_cast<size_t>(k.uv3 + 0x9e3779b97f4a7c15ull + (h << 6) +
                                   (h >> 2));
         h ^= static_cast<size_t>(k.flat + 0x9e3779b97f4a7c15ull + (h << 6) +
                                   (h >> 2));
@@ -1522,15 +1525,22 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
     std::vector<double> uv1s;
     std::vector<int64_t> uv1Index;
     bool hasUv1 = false;
+    std::vector<double> uv2s;
+    std::vector<int64_t> uv2Index;
+    bool hasUv2 = false;
     {
         int uvLayerOrdinal = 0;
         for (const auto& layerChild : geom.children) {
             if (layerChild.name != "LayerElementUV")
                 continue;
             std::vector<double>* targetUvs =
-                uvLayerOrdinal == 0 ? &uvs : &uv1s;
+                uvLayerOrdinal == 0   ? &uvs
+                : uvLayerOrdinal == 1 ? &uv1s
+                                      : &uv2s;
             std::vector<int64_t>* targetIndex =
-                uvLayerOrdinal == 0 ? &uvIndex : &uv1Index;
+                uvLayerOrdinal == 0   ? &uvIndex
+                : uvLayerOrdinal == 1 ? &uv1Index
+                                      : &uv2Index;
             bool ok = false;
             if (const FbxNode* arr = FindChild(layerChild, "UV");
                 arr && !arr->props.empty() &&
@@ -1544,8 +1554,10 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                 hasUv = ok;
             else if (uvLayerOrdinal == 1)
                 hasUv1 = ok;
+            else if (uvLayerOrdinal == 2)
+                hasUv2 = ok;
             ++uvLayerOrdinal;
-            if (uvLayerOrdinal > 1)
+            if (uvLayerOrdinal > 2)
                 break;
         }
     }
@@ -1715,6 +1727,23 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             }
             key.uv2 = ui1;
         }
+        if (hasUv2) {
+            int64_t ui2 = control;
+            if (!uv2Index.empty()) {
+                if (cornerOrdinal >= uv2Index.size()) {
+                    FailWith(result, kCodeFbxStructure, geom.name,
+                             "UVIndex (third layer) shorter than polygon vertices");
+                    return false;
+                }
+                ui2 = uv2Index[cornerOrdinal];
+            }
+            if (ui2 < 0 || static_cast<size_t>(ui2) >= uv2s.size() / 2) {
+                FailWith(result, kCodeFbxStructure, geom.name,
+                         "third uv index out of range");
+                return false;
+            }
+            key.uv3 = ui2;
+        }
         const auto found = dedupe.find(key);
         if (found != dedupe.end()) {
             ir->indices.push_back(found->second);
@@ -1763,6 +1792,13 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
             vertex.uv1[0] = static_cast<float>(u);
             vertex.uv1[1] = static_cast<float>(1.0 - v);
             vertex.flags = static_cast<uint8_t>(vertex.flags | kVertexFlagUv2Valid);
+        }
+        if (hasUv2) {
+            const double u = uv2s[static_cast<size_t>(key.uv3) * 2];
+            const double v = uv2s[static_cast<size_t>(key.uv3) * 2 + 1];
+            vertex.uv2[0] = static_cast<float>(u);
+            vertex.uv2[1] = static_cast<float>(1.0 - v);
+            vertex.flags = static_cast<uint8_t>(vertex.flags | kVertexFlagUv3Valid);
         }
         if (!skinByControl.empty()) {
             const auto& skin = skinByControl[static_cast<size_t>(control)];

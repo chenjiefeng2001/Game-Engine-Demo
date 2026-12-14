@@ -85,7 +85,7 @@ namespace Engine {
             {4, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneIndices)},
             {5, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneWeights)},
             {14, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, color)},
-            {15, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, uv1)},
+            {15, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, uv1)},
         };
         vao->AddVertexBuffer(vbo, attributes, 8);
         vao->SetIndexBuffer(ibo);
@@ -122,7 +122,7 @@ namespace Engine {
             {4, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneIndices)},
             {5, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, boneWeights)},
             {14, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, color)},
-            {15, 2, sizeof(SkinnedVertex), offsetof(SkinnedVertex, uv1)},
+            {15, 4, sizeof(SkinnedVertex), offsetof(SkinnedVertex, uv1)},
         };
         vao->AddVertexBuffer(vbo, attributes, 8);
         for (uint32_t t = 0; t < morphs.targetCount; ++t) {
@@ -220,7 +220,7 @@ namespace Engine {
             {2, 2, sizeof(Vertex3D), offsetof(Vertex3D, texCoord)},
             {3, 3, sizeof(Vertex3D), offsetof(Vertex3D, tangent)},
             {14, 4, sizeof(Vertex3D), offsetof(Vertex3D, color)},
-            {15, 2, sizeof(Vertex3D), offsetof(Vertex3D, uv1)},
+            {15, 4, sizeof(Vertex3D), offsetof(Vertex3D, uv1)},
         };
         vao->AddVertexBuffer(vbo, attributes, 6);
         for (uint32_t t = 0; t < morphs.targetCount; ++t) {
@@ -2358,7 +2358,7 @@ namespace Engine {
             {2, 2, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, texCoord))},
             {3, 3, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, tangent))},
             {14, 4, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, color))},
-            {15, 2, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, uv1))},
+            {15, 4, sizeof(Vertex3D), static_cast<uint32>(offsetof(Vertex3D, uv1))},
         };
         va->AddVertexBuffer(vb, attributes, 6);
         va->SetIndexBuffer(ib);
