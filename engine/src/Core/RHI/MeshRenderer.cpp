@@ -1270,6 +1270,11 @@ namespace Engine {
         glm::mat4 viewGlm = glm::make_mat4(viewMatrix.Data());
         glm::mat4 projGlm = glm::make_mat4(projMatrix.Data());
 
+        // Camera frustum planes for rigid-object culling (identical
+        // predicate in both passes keeps the EQUAL depth contract).
+        const std::array<glm::vec4, 6> cameraPlanes =
+            ExtractFrustumPlanes(projGlm * viewGlm, true);
+
         // ── 确保所有网格的 GPU 资源已创建 ──
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
@@ -1293,6 +1298,14 @@ namespace Engine {
                         const auto gpu = GetOrCreateGpuMesh(meshComp->GetMesh(), meshComp->GetAssetIdentity());
             if (!gpu) continue;
             glm::mat4 modelGlm = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
+            if (!obj->GetComponent<SkinningComponent>()) {
+                glm::vec3 centerW;
+                float radius;
+                MeshWorldSphere(modelGlm, gpu->LocalBoundsMin(),
+                                gpu->LocalBoundsMax(), centerW, radius);
+                if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
+                    continue;
+            }
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
             // Pass 1 skins exactly when pass 2 below will — deformed
@@ -1348,6 +1361,14 @@ namespace Engine {
                         const auto gpu = GetOrCreateGpuMesh(meshComp->GetMesh(), meshComp->GetAssetIdentity());
             if (!gpu) continue;
             glm::mat4 modelGlm = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
+            if (!obj->GetComponent<SkinningComponent>()) {
+                glm::vec3 centerW;
+                float radius;
+                MeshWorldSphere(modelGlm, gpu->LocalBoundsMin(),
+                                gpu->LocalBoundsMax(), centerW, radius);
+                if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
+                    continue;
+            }
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;
             glm::mat3 normalMat3 = glm::transpose(glm::inverse(glm::mat3(modelGlm)));
             glm::mat4 normalMat4(normalMat3);
@@ -2450,6 +2471,11 @@ namespace Engine {
         std::memcpy(&viewGlm, viewMatrix.data, sizeof(float) * 16);
         std::memcpy(&projGlm, projMatrix.data, sizeof(float) * 16);
 
+        // Camera frustum planes: an object fully outside cannot be
+        // picked, so culling it here cannot change hit results.
+        const std::array<glm::vec4, 6> cameraPlanes =
+            ExtractFrustumPlanes(projGlm * viewGlm, true);
+
         for (auto* obj : objects) {
             if (!obj || !obj->IsActive()) continue;
             auto* meshComp = obj->GetComponent<MeshComponent>();
@@ -2462,6 +2488,14 @@ namespace Engine {
             glm::mat4 modelGlm;
             std::memcpy(&modelGlm, obj->GetTransform().GetWorldMatrix().data,
                         sizeof(float) * 16);
+            if (!obj->GetComponent<SkinningComponent>()) {
+                glm::vec3 centerW;
+                float radius;
+                MeshWorldSphere(modelGlm, gpu->LocalBoundsMin(),
+                                gpu->LocalBoundsMax(), centerW, radius);
+                if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
+                    continue;
+            }
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;
             float mvpData[16];
             std::memcpy(mvpData, &mvp, sizeof(float) * 16);

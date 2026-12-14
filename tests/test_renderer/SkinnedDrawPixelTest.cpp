@@ -652,6 +652,236 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassUsesScrubbedPose) {
     glfwTerminate();
 }
 
+// Depth prepass frustum culling: the behind-camera cube must be
+// skipped in BOTH passes (2 draws total for the visible cube), and
+// the visible cube still shades lit through the EQUAL-depth path.
+TEST(SkinnedDrawPixelTest, DepthPrePassCullsOutsideFrustum) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "PrepassCull", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+    Engine::OpenGLContext& rendererContext =
+        static_cast<Engine::OpenGLContext&>(*context);
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    auto depthShader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/depth_only.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/depth_only.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+    ASSERT_TRUE(depthShader && depthShader->GetNativeHandle() != 0)
+        << "depth_only program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const auto makeCube = [](const char* name, const Engine::Vec3& pos) {
+        auto go = std::make_shared<GameObject>(name);
+        auto* mc = go->AddComponent<MeshComponent>();
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            Engine::Mesh::CreateCube(2.0f)));
+        go->GetTransform().SetPosition(pos);
+        return go;
+    };
+    auto visible = makeCube("Visible", {0, 0, 0});
+    auto behind = makeCube("Behind", {0, 0, 14});
+    std::vector<GameObject*> objects{visible.get(), behind.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetDepthShader(depthShader);
+    renderer.SetAmbientColor({1.0f, 1.0f, 1.0f});
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    glfwMakeContextCurrent(window);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.Viewport(0, 0, kSize, kSize);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    rendererContext.GetAndResetDrawCallCount();
+    renderer.RenderWithDepthPrePass(objects);
+    gl.Finish();
+    const uint32_t draws = rendererContext.GetAndResetDrawCallCount();
+    EXPECT_EQ(draws, 2u)
+        << "behind-camera cube must be culled in both passes, draws="
+        << draws;
+
+    std::array<uint8_t, 4> out{0, 0, 0, 0};
+    gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                  out.data());
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    EXPECT_GT(static_cast<int>(out[0]), 100)
+        << "visible cube center must stay lit, got " << (int)out[0];
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
+// Object-ID pass frustum culling: the behind-camera cube cannot be
+// picked and must not draw; the visible cube still hits at center.
+TEST(SkinnedDrawPixelTest, ObjectIdPassCullsOutsideFrustum) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "PickCull", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto pickShader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/mesh_pick.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/pick.frag"));
+    ASSERT_TRUE(pickShader && pickShader->GetNativeHandle() != 0)
+        << "mesh_pick program failed to compile/link";
+
+    uint32_t fbo = 0, color0 = 0, ids = 0, depth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &color0);
+    gl.BindTexture(GL_TEXTURE_2D, color0);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, color0, 0);
+    gl.GenTextures(1, &ids);
+    gl.BindTexture(GL_TEXTURE_2D, ids);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32I, kSize, kSize, 0, GL_RGBA_INTEGER,
+                  GL_INT, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+                            GL_TEXTURE_2D, ids, 0);
+    gl.GenRenderbuffers(1, &depth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, depth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, depth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const auto makeCube = [](const char* name, const Engine::Vec3& pos) {
+        auto go = std::make_shared<GameObject>(name);
+        auto* mc = go->AddComponent<MeshComponent>();
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            Engine::Mesh::CreateCube(2.0f)));
+        go->GetTransform().SetPosition(pos);
+        return go;
+    };
+    auto visible = makeCube("Visible", {0, 0, 0});
+    auto behind = makeCube("Behind", {0, 0, 14});
+    std::vector<GameObject*> objects{visible.get(), behind.get()};
+    const int expectedId = static_cast<int>(visible->GetID());
+    ASSERT_GT(expectedId, 0);
+
+    MeshRenderer renderer(*factory, *context);
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    glfwMakeContextCurrent(window);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    const GLenum buffers[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    gl.DrawBuffers(2, buffers);
+    gl.Viewport(0, 0, kSize, kSize);
+    const GLint sentinel[4] = {-7, -7, -7, -7};
+    gl.ClearBufferiv(GL_COLOR, 1, sentinel);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    const uint32_t draws = renderer.RenderObjectIds(objects, pickShader);
+    EXPECT_EQ(draws, 1u)
+        << "behind-camera cube must be culled from the pick pass, draws="
+        << draws;
+    gl.Finish();
+    gl.ReadBuffer(GL_COLOR_ATTACHMENT1);
+    GLint out = 0;
+    gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RED_INTEGER, GL_INT, &out);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    EXPECT_EQ(static_cast<int>(out), expectedId)
+        << "visible cube center must still pick its entity id, got " << out;
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &color0);
+    gl.DeleteTextures(1, &ids);
+    gl.DeleteRenderbuffers(1, &depth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 // ExtractScene -> ExecuteRenderPackets must deform from the extraction
 // snapshot: bind center lit (with a skinning snapshot attached),
 // scrubbed center cleared.
