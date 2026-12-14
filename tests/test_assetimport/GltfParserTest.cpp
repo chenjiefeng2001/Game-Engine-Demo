@@ -108,6 +108,61 @@ TEST(GltfParserTest, NodeRotationQuaternionBakes) {
     EXPECT_NEAR(result.mesh.vertices[1].position[1], 0.5f, 1e-6f);
 }
 
+TEST(GltfParserTest, NodeRotationAlsoBakesTangents) {
+    TriangleData d;
+    d.hasTangents = true; // tangent (1,0,0,1) per vertex
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    const double s = std::sqrt(0.5);
+    ((*built.doc["nodes"].begin()))["rotation"] =
+        Json::array({0.0, 0.0, s, s}); // 90 deg around +Z
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    // Tangent (1,0,0) rotated 90deg ccw -> (0,1,0), like positions.
+    for (const auto& v : result.mesh.vertices) {
+        EXPECT_TRUE(v.flags & kVertexFlagTangentValid);
+        EXPECT_NEAR(v.tangent[0], 0.0f, 1e-6f);
+        EXPECT_NEAR(v.tangent[1], 1.0f, 1e-6f);
+        EXPECT_NEAR(v.tangent[2], 0.0f, 1e-6f);
+        EXPECT_EQ(v.flags & kVertexFlagTangentNegHanded, 0u);
+    }
+}
+
+TEST(GltfParserTest, MirrorScaleFlipsTangentHandedness) {
+    const auto build = [&](float w) {
+        TriangleData d;
+        d.hasTangents = true;
+        d.tangents[3] = w;
+        d.tangents[7] = w;
+        d.tangents[11] = w;
+        BuiltDoc built = MakeTriangleGltf(d, false);
+        ((*built.doc["nodes"].begin()))["scale"] =
+            Json::array({-1.0, 1.0, 1.0}); // mirrored node
+        built.json = built.doc.dump();
+        ScopedTempDir dir;
+        dir.Write("tri.bin", built.bin.data(), built.bin.size());
+        const ImportResult result =
+            GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+        EXPECT_TRUE(result.ok);
+        return result;
+    };
+    // w=+1 under a mirror: effective handedness flips positive.
+    const ImportResult mirrored = build(1.0f);
+    ASSERT_EQ(mirrored.mesh.vertices.size(), 3u);
+    EXPECT_NEAR(mirrored.mesh.vertices[0].tangent[0], -1.0f, 1e-6f);
+    EXPECT_TRUE(mirrored.mesh.vertices[0].flags &
+                kVertexFlagTangentNegHanded);
+    // w=-1 under a mirror: the two flips cancel.
+    const ImportResult cancelled = build(-1.0f);
+    ASSERT_EQ(cancelled.mesh.vertices.size(), 3u);
+    EXPECT_EQ(cancelled.mesh.vertices[0].flags &
+                  kVertexFlagTangentNegHanded,
+              0u);
+}
+
 TEST(GltfParserTest, MultiPrimitiveMaterialSlotsPreserveOrder) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
@@ -1764,9 +1819,11 @@ TEST(GltfParserTest, MorphTangentDeltaBakesBeyondDynamicCapOnly) {
                 std::string::npos)
                 tangentIgnored = true;
         EXPECT_EQ(tangentIgnored, !expectBaked);
-        EXPECT_FLOAT_EQ(result.mesh.vertices[0].tangent[0], 1.0f);
-        EXPECT_FLOAT_EQ(result.mesh.vertices[0].tangent[1],
-                        expectBaked ? 0.5f : 0.0f);
+        // Baked (1,0.5,0) is normalized like the normal path.
+        EXPECT_NEAR(result.mesh.vertices[0].tangent[0],
+                    expectBaked ? 0.89442719f : 1.0f, 1e-6f);
+        EXPECT_NEAR(result.mesh.vertices[0].tangent[1],
+                    expectBaked ? 0.4472136f : 0.0f, 1e-6f);
         EXPECT_FLOAT_EQ(result.mesh.vertices[0].tangent[2], 0.0f);
         EXPECT_TRUE(result.mesh.vertices[0].flags &
                     kVertexFlagTangentValid);
