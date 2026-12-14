@@ -33,6 +33,7 @@
 #include "Engine/Core/GameObject/Component.h"
 #include "Engine/Types.h"
 #include <memory>
+#include <vector>
 
 namespace Engine {
 
@@ -127,13 +128,31 @@ namespace Engine {
         bool HasBody() const noexcept { return m_Body != nullptr; }
         IPhysicsBody* GetBody() const noexcept { return m_Body.get(); }
 
+        // ── BodyDef 存储（序列化往返）──
+        /** CreateBody/Deserialize 存储的刚体定义（链/多边形顶点已深拷贝
+         *  至组件持有存储，指针指向成员向量，生命周期随组件）。无定义
+         *  （从未 CreateBody 且旧格式场景）时返回的引用无效——先查
+         *  HasStoredBodyDef。 */
+        bool HasStoredBodyDef() const noexcept { return m_HasBodyDef; }
+        const BodyDef& GetStoredBodyDef() const { return m_BodyDef; }
+
         // ── 序列化 ──
         void Serialize(nlohmann::json& json) const override;
         bool Deserialize(const nlohmann::json& json) override;
 
     private:
+        void StoreBodyDef(const BodyDef& def);
+
         std::shared_ptr<IPhysicsBody>  m_Body  = nullptr;
         std::shared_ptr<IPhysicsWorld> m_World = nullptr;
+
+        // Stored BodyDef for serialization round-trips. Chain/polygon
+        // vertices are deep-copied into the owned arrays below and
+        // m_BodyDef's raw pointers re-pointed at them.
+        BodyDef           m_BodyDef;
+        std::vector<Vec2> m_ChainVertices;
+        std::vector<Vec2> m_PolygonVertices;
+        bool              m_HasBodyDef = false;
 
         // 碰撞事件回调
         CollisionEvent         m_OnCollisionEnter;
