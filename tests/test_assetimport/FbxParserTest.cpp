@@ -261,6 +261,76 @@ std::vector<uint8_t> BuildBoneAnimFbx(
          connections});
 }
 
+// Two-axis variant of BuildBoneAnimFbx: X and Y translation curves on
+// the same bone. The union of both axes' key times drives baking, so
+// giving Y keys outside X's range samples X through its extrapolation.
+std::vector<uint8_t> BuildTwoAxisAnimFbx(
+    const std::vector<NodeSpec>& curveXChildren,
+    const std::vector<NodeSpec>& curveYChildren) {
+    NodeSpec clusterBone0{
+        "Deformer",
+        {Int64Prop(901), StringProp("Cluster")},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1})}, {}},
+         NodeSpec{"Weights", {DoubleArrayProp({0.25, 1.0})}, {}}}};
+    NodeSpec skin{"Deformer", {Int64Prop(900), StringProp("Skin")}, {}};
+    NodeSpec boneModel0{
+        "Model",
+        {Int64Prop(910),
+         StringProp(std::string("BoneA") + '\0' + '\x01' + "LimbNode")},
+        {NodeSpec{"Properties70", {},
+                  {NodeSpec{"P",
+                            {StringProp("Lcl Translation"),
+                             StringProp("Lcl Translation"), StringProp("A"),
+                             DoubleScalarProp(0), DoubleScalarProp(2),
+                             DoubleScalarProp(5)},
+                            {}}}}}};
+    NodeSpec curveX{"AnimationCurve",
+                    {Int64Prop(931), StringProp("AnimCurve")},
+                    curveXChildren};
+    NodeSpec curveY{"AnimationCurve",
+                    {Int64Prop(932), StringProp("AnimCurve")},
+                    curveYChildren};
+    NodeSpec transNodeX{
+        "AnimationCurveNode",
+        {Int64Prop(930), StringProp("AnimCurveNode")},
+        {curveX}};
+    NodeSpec transNodeY{
+        "AnimationCurveNode",
+        {Int64Prop(933), StringProp("AnimCurveNode")},
+        {curveY}};
+    NodeSpec stack{
+        "AnimationStack",
+        {Int64Prop(920),
+         StringProp(std::string("Take1") + '\0' + '\x01' + "AnimStack")},
+        {}};
+    NodeSpec layer{"AnimationLayer",
+                   {Int64Prop(921), StringProp("AnimLayer")}, {}};
+    auto conn = [](const char* kind, int64_t child, int64_t parent,
+                   const char* prop = nullptr) {
+        std::vector<std::vector<uint8_t>> props = {
+            StringProp(kind), Int64Prop(child), Int64Prop(parent)};
+        if (prop) props.push_back(StringProp(prop));
+        return NodeSpec{"C", std::move(props), {}};
+    };
+    NodeSpec connections{
+        "Connections",
+        {},
+        {conn("OO", 900, 12345), conn("OO", 901, 900),
+         conn("OP", 910, 901, "TransformLink"), conn("OO", 921, 920),
+         conn("OO", 930, 921), conn("OO", 933, 921),
+         conn("OP", 930, 910, "Lcl Translation"),
+         conn("OP", 933, 910, "Lcl Translation"),
+         conn("OP", 931, 930, "d|X"), conn("OP", 932, 933, "d|Y")}};
+    return BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {},
+                  {GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                {0, 1, -3}),
+                   skin, clusterBone0, boneModel0, stack, layer,
+                   transNodeX, transNodeY}},
+         connections});
+}
+
 // KeyAttrDataFloat weight packing: low 16 bits right weight, high 16
 // bits next-left weight, each in 1/10000 units, reinterpreted as float.
 float PackedWeightFloat(uint32_t rightW, uint32_t nextLeftW) {
@@ -1883,6 +1953,196 @@ TEST(FbxParserTest, BinaryAnimationKeyAttrWeightedTangents) {
     // weights (Bezier thirds == Hermite): .5*2 + .125*6 + .5*2 = 2.75.
     EXPECT_FLOAT_EQ(valueAt(1.5f), 2.75f);
     EXPECT_FLOAT_EQ(valueAt(2.0f), 2.0f);
+}
+
+// FBX curve extrapolation (Pre/Post-Extrapolation): X runs [0,1]s
+// 0->10; Y keys extend the baked union beyond X's range so X is
+// sampled outside its keys. Values follow ufbx's evaluation.
+TEST(FbxParserTest, BinaryAnimationPostExtrapolationSlope) {
+    constexpr int64_t kSec = 46186158000LL;
+    auto bytes = BuildTwoAxisAnimFbx(
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 10.0})}, {}},
+         NodeSpec{"Post-Extrapolation", {},
+                  {NodeSpec{"Type", {Int64Prop('K')}, {}},
+                   NodeSpec{"Repetition", {Int64Prop(-1)}, {}}}}},
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 0.0})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    EXPECT_FLOAT_EQ(valueAt(0.0f), 0.0f);
+    EXPECT_FLOAT_EQ(valueAt(1.0f), 10.0f);
+    // Secant slope 10/s extrapolated one second past the last key.
+    EXPECT_FLOAT_EQ(valueAt(2.0f), 20.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationPostExtrapolationRepeat) {
+    constexpr int64_t kSec = 46186158000LL;
+    // Type stored as a 1-char string (ASCII form) rather than int code.
+    auto bytes = BuildTwoAxisAnimFbx(
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 10.0})}, {}},
+         NodeSpec{"Post-Extrapolation", {},
+                  {NodeSpec{"Type", {StringProp("R")}, {}},
+                   NodeSpec{"Repetition", {Int64Prop(-1)}, {}}}}},
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, 5 * kSec / 2})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 0.0})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    EXPECT_FLOAT_EQ(valueAt(1.0f), 10.0f);
+    // 2.5s wraps one period to 0.5s -> 5.
+    EXPECT_FLOAT_EQ(valueAt(2.5f), 5.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationPostExtrapolationRepeatRelative) {
+    constexpr int64_t kSec = 46186158000LL;
+    auto bytes = BuildTwoAxisAnimFbx(
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 10.0})}, {}},
+         NodeSpec{"Post-Extrapolation", {},
+                  {NodeSpec{"Type", {Int64Prop('A')}, {}},
+                   NodeSpec{"Repetition", {Int64Prop(-1)}, {}}}}},
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, 5 * kSec / 2})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 0.0})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    // Wrapped sample 5 plus one relative step of (last-first)=10, times
+    // (repN+1)=2 -> 25... value is sample + delta*(repN+1) = 5+20.
+    EXPECT_FLOAT_EQ(valueAt(2.5f), 25.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationPostExtrapolationMirror) {
+    constexpr int64_t kSec = 46186158000LL;
+    auto bytes = BuildTwoAxisAnimFbx(
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 10.0})}, {}},
+         NodeSpec{"Post-Extrapolation", {},
+                  {NodeSpec{"Type", {Int64Prop('M')}, {}},
+                   NodeSpec{"Repetition", {Int64Prop(-1)}, {}}}}},
+        {NodeSpec{"KeyTimeValues",
+                  {Int64ArrayProp({0, 9 * kSec / 4, 13 * kSec / 4})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 0.0, 0.0})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    // 2.25s: first repeat, forward -> 0.25s -> 2.5.
+    EXPECT_FLOAT_EQ(valueAt(2.25f), 2.5f);
+    // 3.25s: second repeat, mirrored -> 3-0.25=0.75s -> 7.5.
+    EXPECT_FLOAT_EQ(valueAt(3.25f), 7.5f);
+}
+
+TEST(FbxParserTest, BinaryAnimationPreExtrapolationSlope) {
+    constexpr int64_t kSec = 46186158000LL;
+    // X runs [1,2]s 10->20; Y supplies t=0.
+    auto bytes = BuildTwoAxisAnimFbx(
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({kSec, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({10.0, 20.0})}, {}},
+         NodeSpec{"Pre-Extrapolation", {},
+                  {NodeSpec{"Type", {Int64Prop('K')}, {}},
+                   NodeSpec{"Repetition", {Int64Prop(-1)}, {}}}}},
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 0.0})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    EXPECT_FLOAT_EQ(valueAt(1.0f), 10.0f);
+    EXPECT_FLOAT_EQ(valueAt(2.0f), 20.0f);
+    // Secant slope 10/s one second before the first key.
+    EXPECT_FLOAT_EQ(valueAt(0.0f), 0.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationPreExtrapolationRepeat) {
+    constexpr int64_t kSec = 46186158000LL;
+    auto bytes = BuildTwoAxisAnimFbx(
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({kSec, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({10.0, 20.0})}, {}},
+         NodeSpec{"Pre-Extrapolation", {},
+                  {NodeSpec{"Type", {Int64Prop('R')}, {}},
+                   NodeSpec{"Repetition", {Int64Prop(-1)}, {}}}}},
+        {NodeSpec{"KeyTimeValues", {Int64ArrayProp({kSec / 2, 2 * kSec})}, {}},
+         NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 0.0})}, {}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.animations.size(), 1u);
+    const auto& keys = r.mesh.animations[0].tracks[0].keys;
+    const auto valueAt = [&](float t) {
+        for (const auto& k : keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    // 0.5s is half a period before the first key at 1s -> wraps to 1.5s.
+    EXPECT_FLOAT_EQ(valueAt(0.5f), 15.0f);
+}
+
+TEST(FbxParserTest, BinaryAnimationExtrapolationRepeatCount) {
+    constexpr int64_t kSec = 46186158000LL;
+    const auto build = [&](int64_t repetitions) {
+        return BuildTwoAxisAnimFbx(
+            {NodeSpec{"KeyTimeValues", {Int64ArrayProp({0, kSec})}, {}},
+             NodeSpec{"KeyValueFloat", {DoubleArrayProp({0.0, 10.0})}, {}},
+             NodeSpec{"Post-Extrapolation", {},
+                      {NodeSpec{"Type", {Int64Prop('R')}, {}},
+                       NodeSpec{"Repetition", {Int64Prop(repetitions)},
+                               {}}}}},
+            {NodeSpec{"KeyTimeValues",
+                      {Int64ArrayProp({0, 5 * kSec / 2, 7 * kSec / 2})}, {}},
+             NodeSpec{"KeyValueFloat",
+                      {DoubleArrayProp({0.0, 0.0, 0.0})}, {}}});
+    };
+    const auto valueAtOf = [](const ImportResult& r, float t) {
+        for (const auto& k : r.mesh.animations[0].tracks[0].keys)
+            if (std::abs(k.time - t) < 1e-4f) return k.value[0];
+        return -999.0f;
+    };
+    {
+        const ImportResult r = Parse(build(2));
+        ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+        ASSERT_EQ(r.mesh.animations.size(), 1u);
+        // One repeat allowed: 2.5s still wraps to 0.5s.
+        EXPECT_FLOAT_EQ(valueAtOf(r, 2.5f), 5.0f);
+        // 3.5s needs a third cycle: clamped to the last key value.
+        EXPECT_FLOAT_EQ(valueAtOf(r, 3.5f), 10.0f);
+    }
+    {
+        const ImportResult r = Parse(build(0));
+        ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+        ASSERT_EQ(r.mesh.animations.size(), 1u);
+        // Zero repetitions: constant after the last key.
+        EXPECT_FLOAT_EQ(valueAtOf(r, 2.5f), 10.0f);
+    }
 }
 
 TEST(FbxParserTest, BinaryAnimationKeyAttrWeightedCrossingFallsBack) {
