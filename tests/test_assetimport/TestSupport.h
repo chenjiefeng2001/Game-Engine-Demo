@@ -34,11 +34,13 @@ inline void AppendU32(std::vector<uint8_t>& out, uint32_t u) { AppendLE(out, &u,
 
 struct TriangleData
 {
-    float positions[9] = {-0.5f, -0.5f, 0.0f, 0.5f, -0.5f, 0.0f, 0.0f, 0.5f, 0.0f};
-    float normals[9] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
-    float uvs[6] = {0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f};
-    float tangents[16] = {1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1};
-    uint16_t indices[3] = {0, 1, 2};
+    // Sized for up to 12 vertices (strip/fan tests); trailing
+    // elements zero-fill and positionCount/indexCount bound reads.
+    float positions[36] = {-0.5f, -0.5f, 0.0f, 0.5f, -0.5f, 0.0f, 0.0f, 0.5f, 0.0f};
+    float normals[36] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+    float uvs[24] = {0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f};
+    float tangents[48] = {1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1};
+    uint16_t indices[36] = {0, 1, 2};
     uint32_t positionCount = 3;
     uint32_t indexCount = 3;
     bool hasNormals = true;
