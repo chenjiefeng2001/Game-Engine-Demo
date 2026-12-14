@@ -281,7 +281,7 @@ namespace Engine {
                 ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.3f, 0.7f, 0.3f, 1));
                 if (ImGui::SmallButton(entry->sourceObjectName.c_str())) {
-                    // TODO: Ping object in Hierarchy
+                    NotifyPingObject(entry->sourceObjectName);
                 }
                 ImGui::PopStyleColor();
             }

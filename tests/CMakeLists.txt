@@ -370,6 +370,7 @@ add_executable(test_io
     test_io/JsonSerializerTest.cpp
     test_io/ViewportSerializerTest.cpp
     test_io/ShaderGraphSerializeTest.cpp
+    test_io/ConsolePanelPingTest.cpp
     main.cpp
 )
 target_link_libraries(test_io PRIVATE ${COMMON_LIBS})
