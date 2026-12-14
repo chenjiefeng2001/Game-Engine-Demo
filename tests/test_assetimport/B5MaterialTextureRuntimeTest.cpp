@@ -282,11 +282,45 @@ TEST(TextureAssetReaderTest, RejectsInvalidAndUnsupportedChannelLayouts) {
     EXPECT_FALSE(Engine::AssetImport::ReadTextureAsset(
                      garbage, MakeSidecar("normal", "linear"))
                      .ok);
-    const auto grayAlpha = MakeTinyPng2x2(80, 80, 80, 2);
-    const auto r = Engine::AssetImport::ReadTextureAsset(
-        grayAlpha, MakeSidecar("normal", "linear", 2, 2, 2));
-    EXPECT_FALSE(r.ok);
-    EXPECT_NE(r.error.find("channel"), std::string::npos);
+}
+
+TEST(TextureAssetReaderTest, GrayAndGrayAlphaPngsDecodeToRgba8) {
+    // 2x1 grayscale (color type 0): pixels 64, 192.
+    static const std::vector<uint8_t> kGrayPng = {
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+        0, 0, 0, 2, 0, 0, 0, 1, 8, 0, 0, 0, 0, 209, 73, 32, 86,
+        0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 112, 56, 0, 0,
+        1, 67, 1, 1, 5, 17, 119, 124, 0, 0, 0, 0, 73, 69, 78, 68,
+        174, 66, 96, 130};
+    const auto gray = Engine::AssetImport::ReadTextureAsset(
+        kGrayPng, MakeSidecar("normal", "linear", 2, 1, 1));
+    ASSERT_TRUE(gray.ok) << gray.error;
+    EXPECT_FALSE(gray.hasAlpha);
+    EXPECT_EQ(gray.sourceComponents, 1u);
+    ASSERT_EQ(gray.rgba8.size(), 8u);
+    EXPECT_EQ(gray.rgba8[0], 64);
+    EXPECT_EQ(gray.rgba8[1], 64);
+    EXPECT_EQ(gray.rgba8[2], 64);
+    EXPECT_EQ(gray.rgba8[3], 255);
+    EXPECT_EQ(gray.rgba8[4], 192);
+
+    // 2x1 gray+alpha (color type 4): pixels (80,160), (40,200).
+    static const std::vector<uint8_t> kGrayAlphaPng = {
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+        0, 0, 0, 2, 0, 0, 0, 1, 8, 4, 0, 0, 0, 94, 43, 183, 1,
+        0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 8, 88, 160, 113,
+        2, 0, 4, 61, 1, 225, 24, 227, 226, 14, 0, 0, 0, 0, 73, 69,
+        78, 68, 174, 66, 96, 130};
+    const auto ga = Engine::AssetImport::ReadTextureAsset(
+        kGrayAlphaPng, MakeSidecar("normal", "linear", 2, 1, 2));
+    ASSERT_TRUE(ga.ok) << ga.error;
+    EXPECT_TRUE(ga.hasAlpha);
+    EXPECT_EQ(ga.sourceComponents, 2u);
+    ASSERT_EQ(ga.rgba8.size(), 8u);
+    EXPECT_EQ(ga.rgba8[0], 80);
+    EXPECT_EQ(ga.rgba8[3], 160);
+    EXPECT_EQ(ga.rgba8[4], 40);
+    EXPECT_EQ(ga.rgba8[7], 200);
 }
 
 TEST(TextureAssetReaderTest, RejectsRoleColorConflictAndDimMismatch) {
