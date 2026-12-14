@@ -133,8 +133,12 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
             sv.normal = Vec3(vertex.normal[0], vertex.normal[1],
                              vertex.normal[2]);
             sv.texCoord = Vec2(vertex.uv0[0], vertex.uv0[1]);
-            sv.tangent = Vec3(vertex.tangent[0], vertex.tangent[1],
-                              vertex.tangent[2]);
+            sv.tangent = Vec4(vertex.tangent[0], vertex.tangent[1],
+                              vertex.tangent[2],
+                              (vertex.flags &
+                                   AssetImport::kVertexFlagTangentNegHanded) != 0
+                                  ? -1.0f
+                                  : 1.0f);
             sv.color = Vec4(vertex.color[0], vertex.color[1],
                             vertex.color[2], vertex.color[3]);
             sv.uv1 = Vec2(vertex.uv1[0], vertex.uv1[1]);

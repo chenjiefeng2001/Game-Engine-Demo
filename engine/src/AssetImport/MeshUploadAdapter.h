@@ -2,6 +2,7 @@
 
 #include "Engine/Core/RHI/MeshGpuResource.h"
 #include "MeshAssetReader.h"
+#include "MeshImportIR.h" // kVertexFlag* bits (tangent handedness)
 
 #include <cstdint>
 #include <string>

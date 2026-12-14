@@ -43,7 +43,8 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
     if (!hasSkin)
         for (const ImportVertex& v : ir.vertices)
             if (v.flags & (kVertexFlagSkinValid | kVertexFlagColorValid |
-                           kVertexFlagUv2Valid | kVertexFlagUv3Valid)) {
+                           kVertexFlagUv2Valid | kVertexFlagUv3Valid |
+                           kVertexFlagTangentNegHanded)) {
                 hasSkin = true;
                 break;
             }

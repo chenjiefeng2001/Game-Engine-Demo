@@ -3,7 +3,7 @@
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aTexCoord;
-layout(location = 3) in vec3 aTangent;
+layout(location = 3) in vec4 aTangent;
 layout(location = 4) in ivec4 a_BoneIndices;
 layout(location = 5) in vec4 a_BoneWeights;
 layout(location = 6) in vec3 a_Morph0;

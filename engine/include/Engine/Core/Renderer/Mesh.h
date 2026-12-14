@@ -18,7 +18,7 @@ namespace Engine {
         Vec3 position;
         Vec3 normal;
         Vec2 texCoord;
-        Vec3 tangent = {0, 0, 0};   // 切线（用于法线贴图）
+        Vec4 tangent = {0, 0, 0, 1}; // 切线 xyz（法线贴图）+ w 手性符号（loc3）
         Vec4 color = Vec4(1.0f, 1.0f, 1.0f, 1.0f); // 顶点色（loc14），默认白
         Vec2 uv1 = {0.0f, 0.0f};                   // 第二 UV 集（loc15.xy）
         Vec2 uv2 = {0.0f, 0.0f};                   // 第三 UV 集（loc15.zw）

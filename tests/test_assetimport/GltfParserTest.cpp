@@ -972,6 +972,34 @@ TEST(GltfParserTest, TANGENTParsedWithWWarning) {
     ASSERT_TRUE(result.ok);
     EXPECT_NEAR(result.mesh.vertices[0].tangent[0], 1.0f, 1e-6f);
     EXPECT_TRUE(HasDiag(result, kCodeTangentW));
+    // w=0.25 is positive: no negative-handedness flag.
+    EXPECT_EQ(result.mesh.vertices[0].flags & kVertexFlagTangentNegHanded,
+              0u);
+}
+
+TEST(GltfParserTest, TangentNegativeWParsesHandednessAndRoundTrips) {
+    TriangleData d;
+    d.hasTangents = true;
+    d.tangents[3] = -1.0f; // vertex 0 mirrored chart
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(HasDiag(result, kCodeTangentW));
+    EXPECT_TRUE(result.mesh.vertices[0].flags &
+                kVertexFlagTangentNegHanded);
+    EXPECT_EQ(result.mesh.vertices[1].flags & kVertexFlagTangentNegHanded,
+              0u);
+    // Flag survives the .mesh v2 round-trip (bit 7 is in known-flags).
+    const MeshAssetReadResult read = ReadMeshAssetJson(
+        ToBytes(SerializeMeshAssetJson(result.mesh)));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_TRUE(read.mesh.vertices[0].flags &
+                kVertexFlagTangentNegHanded);
+    const MeshImportIR back = MeshAssetToImportIR(read.mesh);
+    EXPECT_TRUE(back.vertices[0].flags & kVertexFlagTangentNegHanded);
 }
 
 TEST(GltfParserTest, CameraNodeAndMultipleScenesProduceWarnings) {

@@ -45,6 +45,9 @@ inline constexpr uint8_t kVertexFlagSkinValid = 1 << 3;
 inline constexpr uint8_t kVertexFlagColorValid = 1 << 4;
 inline constexpr uint8_t kVertexFlagUv2Valid = 1 << 5;
 inline constexpr uint8_t kVertexFlagUv3Valid = 1 << 6;
+// Tangent handedness is negative (glTF TANGENT.w == -1, or FBX binormal
+// opposite cross(normal, tangent)): bitangent = cross(N, T) * -1.
+inline constexpr uint8_t kVertexFlagTangentNegHanded = 1 << 7;
 
 struct MeshPrimitiveIR
 {

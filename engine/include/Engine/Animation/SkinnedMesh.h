@@ -31,7 +31,7 @@ namespace Engine {
         Vec3    position;       ///< 顶点位置（模型空间，绑定姿势）
         Vec3    normal;         ///< 法线
         Vec2    texCoord;       ///< 纹理坐标
-        Vec3    tangent;        ///< 切线
+        Vec4    tangent = {0, 0, 0, 1}; ///< 切线 xyz + w 手性符号
 
         // ── 蒙皮数据 ──
         uint32  boneIndices[4] = {0, 0, 0, 0};  ///< 影响的骨骼索引
@@ -43,7 +43,7 @@ namespace Engine {
         SkinnedVertex() = default;
 
         SkinnedVertex(const Vec3& pos, const Vec3& nml, const Vec2& uv)
-            : position(pos), normal(nml), texCoord(uv), tangent(0, 0, 0) {}
+            : position(pos), normal(nml), texCoord(uv), tangent(0, 0, 0, 1) {}
 
         /** 添加骨骼影响 */
         void AddBoneInfluence(uint32 boneIndex, float32 weight) {

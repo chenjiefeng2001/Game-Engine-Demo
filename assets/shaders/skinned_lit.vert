@@ -11,7 +11,7 @@
 //   location 0 = position     (vec3)
 //   location 1 = normal       (vec3)
 //   location 2 = texCoord     (vec2)
-//   location 3 = tangent      (vec3)
+//   location 3 = tangent      (vec4, w = handedness sign)
 //   location 4 = boneIndices  (ivec4)
 //   location 5 = boneWeights  (vec4)
 //
@@ -24,7 +24,7 @@
 layout(location = 0) in vec3 a_Position;
 layout(location = 1) in vec3 a_Normal;
 layout(location = 2) in vec2 a_TexCoord;
-layout(location = 3) in vec3 a_Tangent;
+layout(location = 3) in vec4 a_Tangent;
 layout(location = 4) in ivec4 a_BoneIndices;
 layout(location = 5) in vec4  a_BoneWeights;
 

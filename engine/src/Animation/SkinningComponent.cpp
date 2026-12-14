@@ -184,6 +184,7 @@ namespace Engine {
                 vj["nrm"] = { v.normal.x,   v.normal.y,   v.normal.z   };
                 vj["uv"]  = { v.texCoord.x, v.texCoord.y };
                 vj["tan"] = { v.tangent.x,  v.tangent.y,  v.tangent.z  };
+                vj["tanW"] = v.tangent.w;
                 vj["indices"] = { v.boneIndices[0], v.boneIndices[1],
                                   v.boneIndices[2], v.boneIndices[3] };
                 vj["weights"] = { v.boneWeights[0], v.boneWeights[1],
@@ -304,9 +305,10 @@ namespace Engine {
                         v.texCoord = Vec2(vj["uv"][0].get<float>(),
                                           vj["uv"][1].get<float>());
                     if (vj.contains("tan") && vj["tan"].size() >= 3)
-                        v.tangent = Vec3(vj["tan"][0].get<float>(),
+                        v.tangent = Vec4(vj["tan"][0].get<float>(),
                                          vj["tan"][1].get<float>(),
-                                         vj["tan"][2].get<float>());
+                                         vj["tan"][2].get<float>(),
+                                         vj.value("tanW", 1.0f));
                     if (vj.contains("indices") && vj["indices"].size() >= 4) {
                         for (int k = 0; k < 4; ++k)
                             v.boneIndices[k] = vj["indices"][k].get<uint32>();

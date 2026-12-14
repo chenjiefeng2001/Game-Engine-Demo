@@ -2186,9 +2186,10 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             v.tangent[2] = tangents[vi * 4 + 2];
             v.flags |= kVertexFlagTangentValid;
             const float w = tangents[vi * 4 + 3];
+            if (w < 0.0f) v.flags |= kVertexFlagTangentNegHanded;
             if (w != 1.0f && w != -1.0f) {
                 Diag(s, ImportSeverity::Warning, kCodeTangentW, loc,
-                     "tangent w not ±1 (handedness ignored in v1)");
+                     "tangent w not ±1 (sign used as handedness)");
             }
         }
         if (skinCount == posCount && posCount > 0) {

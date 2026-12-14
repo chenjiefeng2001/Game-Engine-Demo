@@ -1,6 +1,6 @@
 #version 460 core
 layout(location=0)in vec3 aPos;layout(location=1)in vec3 aNormal;
-layout(location=2)in vec2 aTexCoord;layout(location=3)in vec3 aTangent;
+layout(location=2)in vec2 aTexCoord;layout(location=3)in vec4 aTangent;
 layout(location=4)in ivec4 a_BoneIndices;layout(location=5)in vec4 a_BoneWeights;
 layout(location=6)in vec3 a_Morph0;layout(location=7)in vec3 a_Morph1;
 layout(location=8)in vec3 a_Morph2;layout(location=9)in vec3 a_Morph3;
@@ -31,7 +31,8 @@ void main(){
     if(u_MorphCount>3)morphNormal+=u_MorphWeights[3]*a_MorphN3;
     vec3 modelPos=morphPos;
     vec3 modelNormal=morphNormal;
-    vec3 modelTangent=aTangent;
+    vec3 modelTangent=aTangent.xyz;
+    float tangentSign=aTangent.w<0.0?-1.0:1.0;
     if(u_SkinningEnabled!=0){
         float ws=a_BoneWeights.x+a_BoneWeights.y+a_BoneWeights.z+a_BoneWeights.w;
         vec4 wts=ws>0.0?a_BoneWeights/ws:vec4(1.0,0.0,0.0,0.0);
@@ -41,7 +42,7 @@ void main(){
                  +u_BoneMatrices[a_BoneIndices.w]*wts.w;
         modelPos=(skin*vec4(morphPos,1.0)).xyz;
         modelNormal=mat3(skin)*morphNormal;
-        modelTangent=mat3(skin)*aTangent;
+        modelTangent=mat3(skin)*aTangent.xyz;
     }
     vec4 worldPos=u_Model*vec4(modelPos,1);
     float disp=0;
@@ -54,7 +55,7 @@ void main(){
     v_Normal=mat3(u_NormalMatrix)*modelNormal;
     if(length(modelTangent)>0.001){
         v_Tangent=normalize(mat3(u_Model)*modelTangent);
-        v_Bitangent=normalize(cross(v_Normal,v_Tangent));
+        v_Bitangent=normalize(cross(v_Normal,v_Tangent))*tangentSign;
     }else{v_Tangent=mat3(u_Model)*normalize(cross(modelNormal,vec3(0,0,1)));v_Bitangent=cross(v_Normal,v_Tangent);}
     v_TexCoord=aTexCoord;v_TexCoord2=a_TexCoord12.xy;v_TexCoord3=a_TexCoord12.zw;v_VertexColor=a_VertexColor;v_ViewDir=(u_View*vec4(0,0,0,1)-u_View*worldPos).xyz;
     v_LightSpacePos=u_LightSpaceMatrix*worldPos;
