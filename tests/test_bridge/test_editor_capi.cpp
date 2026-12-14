@@ -2724,9 +2724,9 @@ TEST_F(EditorBridgeTest, T1FEndToEndPhysicsSaveReopenPlayStopReplay) {
             }
         }
 
-        // -- 容量不足必须被拒 --
+        // -- 容量不足必须被拒（外层最小容量 = header；见 12b9f2c6）--
         {
-            std::vector<uint8_t> tiny(ENGINE_HOST_FRAME_PACKET_BYTES - 1);
+            std::vector<uint8_t> tiny(ENGINE_HOST_FRAME_PACKET_HEADER_BYTES - 1);
             auto r = RuntimeResult{};
             EXPECT_EQ(EngineHost_Fetch(handle, ENGINE_HOST_OP_GET_PRESENTATION_FRAME,
                                        0, nullptr, nullptr, nullptr,

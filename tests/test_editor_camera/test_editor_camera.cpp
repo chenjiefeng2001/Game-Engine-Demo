@@ -105,10 +105,10 @@ TEST(EditorCameraExternal, Orbit_RequiresAltAndLeftTogether) {
     }
 }
 
-// Alt+左键在 EditorCamera.cpp:124 同时命中 Pan 分支（middleDown || (altHeld && leftDown)），
-// 因此该组合**既 pan 又 orbit**。这是既有行为（legacy 与 external 同样如此），
-// 此处显式钉住，避免后续误以为是回归。
-TEST(EditorCameraExternal, AltLeft_TriggersBothPanAndOrbit) {
+// Alt+左键只触发 Orbit（Pan 仅 middleDown；与 EngineHost 契约
+// AltLeftOrbitsWhileMiddlePans 一致 — p7 分支的 alt+left pan 系该 lineage
+// 的 EditorCamera 分叉行为，集成时以主线契约为准）。
+TEST(EditorCameraExternal, AltLeft_OrbitsWithoutPanning) {
     EditorCamera cam;    MakeExternalCamera(cam);
 
     EditorCameraInput in = Input();
@@ -122,7 +122,9 @@ TEST(EditorCameraExternal, AltLeft_TriggersBothPanAndOrbit) {
     cam.ProcessInput(kDt);
 
     EXPECT_NEAR(cam.GetYaw(), kInitYaw + 3.0f, kTol);   // orbit 生效
-    EXPECT_GT(Length(Sub(cam.GetFocusPoint(), before)), kTol);  // pan 同时生效
+    // Pan 只响应 middleDown（EngineHost 契约 AltLeftOrbitsWhileMiddlePans）；
+    // Alt+左键不移动焦点。
+    EXPECT_NEAR(Length(Sub(cam.GetFocusPoint(), before)), 0.0f, kTol);
 }
 
 // ────────────────────────────────────────────────────────────────────
