@@ -546,7 +546,22 @@ ImportResult ObjParser::ParseObj(std::vector<uint8_t> objBytes,
                     TextureImageIR copy = img;
                     copy.sourceImageIndex = static_cast<uint32_t>(s.out->images.size());
                     s.out->images.push_back(std::move(copy));
+                    // Keep imageBytes parallel to images (MeshImportIR
+                    // invariant, previously unmaintained on this path):
+                    // data: payloads decode to embedded bytes here,
+                    // external URIs stay empty entries.
+                    std::vector<uint8_t> bytes;
+                    if (img.uri.rfind("data:", 0) == 0 &&
+                        !DecodeDataUri(img.uri, &bytes)) {
+                        AddDiag(*s.diag, ImportSeverity::Error,
+                                kCodeDataUriUnsupported, lineNo,
+                                "malformed data URI image: " + img.uri);
+                        hardFail = true;
+                        break;
+                    }
+                    s.out->imageBytes.push_back(std::move(bytes));
                 }
+                if (hardFail) break;
                 imageBase += static_cast<uint32_t>(mtl.images.size());
                 for (const MaterialIR& m : mtl.materials) {
                     if (s.mtlMaterials.size() >= kMaxMaterials) {
