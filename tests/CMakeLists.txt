@@ -502,6 +502,13 @@ target_link_libraries(test_avalonia_layout PRIVATE EngineCore GTest::gtest_main)
 add_test(NAME test_avalonia_layout COMMAND test_avalonia_layout)
 set_tests_properties(test_avalonia_layout PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+add_executable(test_editor_camera
+    test_editor_camera/test_editor_camera.cpp
+)
+target_link_libraries(test_editor_camera PRIVATE EngineCore GTest::gtest_main)
+add_test(NAME test_editor_camera COMMAND test_editor_camera)
+set_tests_properties(test_editor_camera PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # HRC-3 P1.5：presentation target 尺寸策略。纯逻辑（不碰 GL），因此可以在任何
 # 机器上穷举 —— 而 FBO 重建需要 current context，实测本地不可靠。
 add_executable(test_presentation_policy
