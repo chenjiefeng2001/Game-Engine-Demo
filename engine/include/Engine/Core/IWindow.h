@@ -55,6 +55,10 @@ namespace Engine {
 		virtual void SetFullscreen(bool fullscreen) { (void)fullscreen; }
 		/// @brief 当前是否处于全屏。
 		virtual bool IsFullscreen() const { return false; }
+		/// @brief 开关垂直同步（交换间隔）；不支持的后端默认无操作。
+		virtual void SetVSync(bool enable) { (void)enable; }
+		/// @brief 当前 VSync 是否启用。
+		virtual bool IsVSyncEnabled() const { return false; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) = 0;
 		virtual void* GetNativeHandle() const = 0;
 	};

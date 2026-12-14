@@ -253,6 +253,7 @@ bool Application::InitWindow() {
   });
   if (gfx.fullscreen)
     m_Window->SetFullscreen(true);
+  m_Window->SetVSync(gfx.vsync);
   Log::Info("Window created {}x{}", winW, winH);
   return true;
 }

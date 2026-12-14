@@ -32,6 +32,8 @@ namespace Engine {
 		/// 切换全屏；进入时记录窗口化位置/尺寸，退出时恢复。
 		virtual void SetFullscreen(bool fullscreen) override;
 		virtual bool IsFullscreen() const override { return m_Fullscreen; }
+		virtual void SetVSync(bool enable) override;
+		virtual bool IsVSyncEnabled() const override { return m_VSync; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) override
 		{
 			m_EventCallback = callback;
@@ -64,6 +66,7 @@ namespace Engine {
 
 		// ── 全屏状态与窗口化恢复矩形 ──
 		bool m_Fullscreen = false;
+		bool m_VSync = false;
 		int  m_WindowedX = 0;
 		int  m_WindowedY = 0;
 		int  m_WindowedWidth = 800;

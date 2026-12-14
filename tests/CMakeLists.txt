@@ -173,6 +173,7 @@ add_test(NAME test_gp01 COMMAND test_gp01)
 # ── L3: E2E 引擎生命周期测试 ──
 add_executable(test_e2e
     test_e2e/EngineBootTest.cpp
+    test_e2e/WindowVSyncTest.cpp
     main.cpp
 )
 target_link_libraries(test_e2e PRIVATE ${COMMON_LIBS})

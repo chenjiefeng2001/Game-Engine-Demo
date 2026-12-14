@@ -310,6 +310,19 @@ namespace Engine {
 		m_Fullscreen = fullscreen;
 	}
 
+	void GlfwWindow::SetVSync(bool enable)
+	{
+		if (m_OwnerThreadId != std::this_thread::get_id()) return;
+		if (!m_Window || enable == m_VSync) return;
+		// glfwSwapInterval acts on the current context: borrow ours,
+		// then restore the caller's current context untouched.
+		GLFWwindow* prev = glfwGetCurrentContext();
+		glfwMakeContextCurrent(m_Window);
+		glfwSwapInterval(enable ? 1 : 0);
+		glfwMakeContextCurrent(prev);
+		m_VSync = enable;
+	}
+
 	//Register the GLFW Recall
 
 	void GlfwWindow::OnMouseMove(double x, double y) {
