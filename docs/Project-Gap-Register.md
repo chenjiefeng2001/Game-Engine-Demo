@@ -63,7 +63,7 @@
 | VFX-01 | VFXGraph | 面板+runtime 编译器早期 | P6-5(第2轮) | 最小粒子 runtime 闭环 | OPEN | VFXGraphPanel/VFXRuntime |
 | RENDER-01 | 光源 | MeshRenderer 4 点光源上限，deferred light UBO TODO | P6-5 | 评估真实架构限制 + 独立 Lighting Gate | OPEN | MeshRenderer.cpp:159-199; DeferredLightingPass TODO |
 | RENDER-02 | Hi-Z | `hi_z_comp.comp` 未接线（OcclusionPass? 未） | P6-5 | 实际 compute/culling 使用或 NOT APPLICABLE 关闭 | OPEN | assets/shaders/hi_z_comp.comp |
-| RENDER-03 | IBLBaker / CompactGBuffer | header-only 无实现 | P6-5(第2轮) | 独立实现或 DEFERRED-AUTHORIZED | OPEN | include 头文件 |
+| RENDER-03 | IBLBaker / CompactGBuffer | E2.3 已实现 IBL：真实 Poly Haven CC0 HDR（`assets/environment/studio_small_09_1k.hdr`）+ `IBLBaker.cpp` 烘焙 irradiance/prefilter/BRDF LUT；生产 `3d_lit.frag` 在 `u_HasIBL` 时走 split-sum IBL，缺失时诚实回退单 ambient。CompactGBuffer 仍未实现 | P6-5(第2轮) | 独立实现或 DEFERRED-AUTHORIZED | CLOSED（IBL 部分，提交 a0443c0）；CompactGBuffer 仍 OPEN | `engine/src/Rendering/IBLBaker.cpp`；`tests/test_ibl/test_ibl.cpp`；`assets/shaders/3d_lit.frag` |
 | RENDER-04 | GPU 物理 | compute-only 粒子 demo | (backlog) | 通用 GPU solver = 明确非目标 | **DEFERRED — EXPLICIT** | GPUPhysicsEngine |
 | VULKAN-01 | Timestamp | GPUProfiler.cpp 4 处 TODO；GL 有实现 | P6-5 | Vulkan timestamp 演示级实现 | OPEN | RHI/GPUProfiler.cpp |
 | D3D12-01 | 后端 | Alpha (single file, no CSM/post/AA) | (backlog) | 生产化 = 非目标 | **DEFERRED — EXPLICIT** | D3D12Device.cpp |
