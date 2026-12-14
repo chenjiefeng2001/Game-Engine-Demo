@@ -75,6 +75,11 @@ public:
     const MeshGpuResourceKey& Key() const { return m_Key; }
     bool IsValid() const { return m_Valid; }
 
+    // Local-space vertex bounds, computed once at upload from the exact
+    // payload vertices (conservative sphere casts for shadow culling).
+    const Vec3& LocalBoundsMin() const { return m_BoundsMin; }
+    const Vec3& LocalBoundsMax() const { return m_BoundsMax; }
+
 private:
     friend class MeshGpuCache;
     MeshGpuResource(std::shared_ptr<VertexArray> vao,
@@ -83,7 +88,8 @@ private:
                     uint32_t vertexCount, uint32_t indexCount,
                     uint64_t vertexBytes, uint64_t indexBytes,
                     std::vector<MeshGpuSpan> spans,
-                    std::vector<uint8_t> vertexFlags);
+                    std::vector<uint8_t> vertexFlags, Vec3 boundsMin,
+                    Vec3 boundsMax);
 
     std::shared_ptr<VertexArray> m_Vao;
     std::shared_ptr<VertexBuffer> m_Vbo;
@@ -95,6 +101,8 @@ private:
     uint64_t m_IndexBytes = 0;
     std::vector<MeshGpuSpan> m_Spans;
     std::vector<uint8_t> m_VertexFlags;
+    Vec3 m_BoundsMin = {0.0f, 0.0f, 0.0f};
+    Vec3 m_BoundsMax = {0.0f, 0.0f, 0.0f};
     bool m_Valid = false;
 };
 
