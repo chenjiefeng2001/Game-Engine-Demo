@@ -291,7 +291,7 @@ namespace Engine {
                 ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1));
                 if (ImGui::SmallButton((entry->sourceFile + ":" + std::to_string(entry->sourceLine)).c_str())) {
-                    // TODO: Open in IDE
+                    NotifyOpenInIde(entry->sourceFile, entry->sourceLine);
                 }
                 ImGui::PopStyleColor();
             }

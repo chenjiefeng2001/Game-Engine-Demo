@@ -61,6 +61,17 @@ namespace Engine {
                 m_PingObjectCallback(objectName);
         }
 
+        // ── 溯源 Open-in-IDE（日志文件:行点击 → 宿主打开编辑器）──
+        using OpenInIdeCallback =
+            std::function<void(const std::string& file, int line)>;
+        void SetOpenInIdeCallback(OpenInIdeCallback cb) {
+            m_OpenInIdeCallback = std::move(cb);
+        }
+        void NotifyOpenInIde(const std::string& file, int line) {
+            if (m_OpenInIdeCallback)
+                m_OpenInIdeCallback(file, line);
+        }
+
         // ── 配置 ──
         void SetAutoScroll(bool autoScroll) { m_AutoScroll = autoScroll; }
         bool GetAutoScroll() const { return m_AutoScroll; }
@@ -105,6 +116,7 @@ namespace Engine {
         static constexpr int kMaxHistory = 64;
 
         PingObjectCallback m_PingObjectCallback;
+        OpenInIdeCallback  m_OpenInIdeCallback;
     };
 
 } // namespace Engine
