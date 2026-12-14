@@ -1,4 +1,5 @@
 #include "Engine/Editor/ProfilerPanel.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Debug/ProfilerCore.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
 #include <imgui.h>
@@ -201,7 +202,12 @@ namespace Engine {
             }
             ImGui::SameLine();
             if (ImGui::Button("Export Stats", ImVec2(100, 0))) {
-                // TODO: export to JSON
+                if (profiler.ExportCaptureToJSON("profiler_capture.json")) {
+                    Log::Info("[Profiler] capture exported to profiler_capture.json ({} frames)",
+                              profiler.GetCapture().frames.size());
+                } else {
+                    Log::Warn("[Profiler] capture export failed");
+                }
             }
         }
 
