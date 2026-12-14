@@ -148,7 +148,7 @@ namespace Engine {
         }
 
         // ── 2. 中键平移 (Pan) — 移动 FocusPoint ──
-        if (middleDown || (altHeld && leftDown)) {
+        if (middleDown) {
             float panSpeed = m_Distance * 0.0015f;
             glm::vec3 panDelta = -right * (deltaX * panSpeed) + up * (deltaY * panSpeed);
             m_FocusPoint = ToEngine(ToGlm(m_FocusPoint) + panDelta);
