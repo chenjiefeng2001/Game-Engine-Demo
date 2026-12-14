@@ -2979,6 +2979,13 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
             // like times when any key is weighted; empty = unweighted.
             std::vector<double> weightIn;
             std::vector<double> weightOut;
+            // Optional FBX extrapolation (ufbx ufbx_extrapolation_mode):
+            // 0=constant, 1=repeat, 2=mirror, 3=slope, 4=repeat-relative.
+            // Negative repeat count means infinite repetition.
+            int32_t preExtrapolation = 0;
+            int32_t postExtrapolation = 0;
+            int32_t preRepeatCount = -1;
+            int32_t postRepeatCount = -1;
         };
         // Bind-local TRS per bone: fallback for axes a stack never
         // animates (resampled keys must not zero a bind offset).
@@ -3226,6 +3233,68 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                             axisCurve.times.push_back(
                                 static_cast<double>(tick) / kTicksPerSecond);
                         axisCurve.values = values;
+                        {
+                            // Pre/Post-Extrapolation children (ufbx
+                            // ufbxi_read_extrapolation): Type char code
+                            // ('C' constant, 'R' repeat, 'M' mirror,
+                            // 'K' slope, 'A' repeat-relative) plus an
+                            // optional Repetition count (negative =
+                            // infinite). Accept int code or 1-char
+                            // string (binary vs ASCII storage).
+                            const auto readExtrapolation =
+                                [&](const char* nodeName, int32_t* mode,
+                                    int32_t* repetitions) {
+                                    const FbxNode* extNode =
+                                        FindChild(curveChild, nodeName);
+                                    if (!extNode) return;
+                                    if (const FbxNode* typeNode =
+                                            FindChild(*extNode, "Type");
+                                        typeNode &&
+                                        !typeNode->props.empty()) {
+                                        int64_t code = 0;
+                                        std::string text;
+                                        char ch = 0;
+                                        if (PropInt64Value(
+                                                typeNode->props.front(),
+                                                &code))
+                                            ch = static_cast<char>(code);
+                                        else if (PropStringValue(
+                                                     typeNode->props
+                                                         .front(),
+                                                     &text) &&
+                                                 !text.empty())
+                                            ch = text[0];
+                                        switch (ch) {
+                                            case 'R': *mode = 1; break;
+                                            case 'M': *mode = 2; break;
+                                            case 'K': *mode = 3; break;
+                                            case 'A': *mode = 4; break;
+                                            default: *mode = 0; break;
+                                        }
+                                    }
+                                    if (const FbxNode* repNode =
+                                            FindChild(*extNode,
+                                                      "Repetition");
+                                        repNode &&
+                                        !repNode->props.empty()) {
+                                        int64_t count = -1;
+                                        if (PropInt64Value(
+                                                repNode->props.front(),
+                                                &count))
+                                            *repetitions =
+                                                count < 0
+                                                    ? -1
+                                                    : static_cast<int32_t>(
+                                                          count);
+                                    }
+                                };
+                            readExtrapolation("Pre-Extrapolation",
+                                              &axisCurve.preExtrapolation,
+                                              &axisCurve.preRepeatCount);
+                            readExtrapolation("Post-Extrapolation",
+                                              &axisCurve.postExtrapolation,
+                                              &axisCurve.postRepeatCount);
+                        }
                         {
                             // Real binary/ascii FBX curves store key
                             // attributes run-length encoded:
@@ -3489,9 +3558,10 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                     }
                 }
             }
-            const auto sampleAxis = [](const AxisCurve& curve, double t,
-                                         double fallback) {
-                if (curve.times.empty()) return fallback;
+            // In-range evaluation only; the exact end times clamp to
+            // the end values.
+            const auto sampleInRange = [](const AxisCurve& curve,
+                                          double t) {
                 if (t <= curve.times.front()) return curve.values.front();
                 if (t >= curve.times.back()) return curve.values.back();
                 const size_t hi = static_cast<size_t>(
@@ -3643,6 +3713,99 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 }
                 return curve.values[hi - 1] +
                        (curve.values[hi] - curve.values[hi - 1]) * alpha;
+            };
+            // FBX curve extrapolation (ufbx ufbxi_extrapolate_curve):
+            // outside [front, back] the Pre/Post-Extrapolation mode
+            // of the curve applies; at the exact ends the end values
+            // hold in every mode.
+            const auto sampleAxis = [&](const AxisCurve& curve, double t,
+                                        double fallback) {
+                if (curve.times.empty()) return fallback;
+                const double front = curve.times.front();
+                const double back = curve.times.back();
+                if (t >= front && t <= back)
+                    return sampleInRange(curve, t);
+                const bool pre = t < front;
+                const int32_t mode = pre ? curve.preExtrapolation
+                                         : curve.postExtrapolation;
+                const int32_t repeatCount =
+                    pre ? curve.preRepeatCount : curve.postRepeatCount;
+                const double endValue =
+                    pre ? curve.values.front() : curve.values.back();
+                if (mode == 0) return endValue; // constant
+                if (mode == 3) { // slope: end key tangent, per second
+                    const size_t n = curve.times.size();
+                    if (n < 2) return endValue;
+                    const bool hasTangents =
+                        curve.tangentIn.size() == n &&
+                        curve.tangentOut.size() == n;
+                    double slope = 0.0;
+                    if (pre) {
+                        const double dt =
+                            curve.times[1] - curve.times[0];
+                        if (dt <= 0.0) return endValue;
+                        if (hasTangents) {
+                            slope = curve.tangentOut[0];
+                            const int64_t tm =
+                                curve.tangentModes.size() > 0
+                                    ? curve.tangentModes[0]
+                                    : 0;
+                            if ((tm & 0x2000) != 0) slope /= dt;
+                            if ((tm & 0x1000) != 0 &&
+                                curve.values[0] == curve.values[1])
+                                slope = 0.0;
+                        } else {
+                            slope = (curve.values[1] - curve.values[0]) /
+                                    dt;
+                        }
+                        return curve.values.front() + slope * (t - front);
+                    }
+                    const double dt =
+                        curve.times[n - 1] - curve.times[n - 2];
+                    if (dt <= 0.0) return endValue;
+                    if (hasTangents) {
+                        slope = curve.tangentIn[n - 1];
+                        const int64_t tm =
+                            curve.tangentModes.size() > n - 1
+                                ? curve.tangentModes[n - 1]
+                                : 0;
+                        if ((tm & 0x2000) != 0) slope /= dt;
+                        if ((tm & 0x1000) != 0 &&
+                            curve.values[n - 1] == curve.values[n - 2])
+                            slope = 0.0;
+                    } else {
+                        slope = (curve.values[n - 1] -
+                                 curve.values[n - 2]) /
+                                dt;
+                    }
+                    return curve.values.back() + slope * (t - back);
+                }
+                if (repeatCount == 0) return endValue;
+                const double duration = back - front;
+                if (!(duration > 0.0)) return endValue;
+                const double delta = pre ? (front - t) : (t - back);
+                double repN = std::floor(delta / duration);
+                double repD = delta - repN * duration;
+                if (repeatCount > 0 &&
+                    repN >= static_cast<double>(repeatCount)) {
+                    // Clamp to the repeat count (also feeds mirroring).
+                    repN = static_cast<double>(repeatCount - 1);
+                    repD = duration;
+                }
+                if (mode == 2) { // mirror
+                    const double parity =
+                        repN * 0.5 - std::floor(repN * 0.5);
+                    if (parity <= 0.25) repD = duration - repD;
+                }
+                if (pre) repD = duration - repD;
+                double value = sampleInRange(curve, front + repD);
+                if (mode == 4) { // repeat-relative
+                    double valDelta =
+                        curve.values.back() - curve.values.front();
+                    if (pre) valDelta = -valDelta;
+                    value += valDelta * (repN + 1.0);
+                }
+                return value;
             };
             for (auto& [boneChannel, axes] : channels) {
                 AnimationTrackIR track;
