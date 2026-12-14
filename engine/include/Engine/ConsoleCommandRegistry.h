@@ -27,9 +27,11 @@
  * @endcode
  */
 
+#include "Engine/Core/Input.h"
 #include "Engine/Types.h"
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 
@@ -94,6 +96,31 @@ namespace Engine {
         /// 清空所有命令
         void Clear();
 
+        // ── 按键绑定（bind/unbind 命令的存储与触发）──
+        /** 键名解析（大小写不敏感）：单字符字母/数字与命名键表。 */
+        static bool ParseKeyName(const std::string& name, KeyCode* outKey);
+
+        /** KeyCode 反查显示名（列表展示用）。 */
+        static std::string KeyName(KeyCode key);
+
+        /** 绑定（覆盖同键旧绑定）。commandLine 为完整命令串。 */
+        void BindKey(KeyCode key, const std::string& commandLine);
+
+        /** 解除绑定；返回此前是否存在。 */
+        bool UnbindKey(KeyCode key);
+
+        /** 查询绑定命令；未绑定返回 false。 */
+        bool FindKeyBinding(KeyCode key, std::string* outCommand) const;
+
+        /** 当前绑定数。 */
+        size_t KeyBindingCount() const { return m_KeyBindings.size(); }
+
+        /** 全部绑定的快照（按 KeyCode 排序）。 */
+        std::vector<std::pair<KeyCode, std::string>> GetKeyBindings() const;
+
+        /** 每帧轮询：按键上升沿触发绑定命令（由主循环调用）。 */
+        void PollKeyBindings();
+
     private:
         ConsoleCommandRegistry();
         ~ConsoleCommandRegistry() = default;
@@ -104,6 +131,7 @@ namespace Engine {
         void RegisterBuiltins();
 
         std::unordered_map<std::string, ConsoleCommand> m_Commands;
+        std::unordered_map<KeyCode, std::string> m_KeyBindings;
         bool m_BuiltinsRegistered = false;
     };
 

@@ -297,30 +297,59 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
 
     Register({
         "bind",
-        "将按键绑定到控制台命令（预留）",
-        "bind <key> <command>",
+        "将按键绑定到控制台命令（bind 列出全部；bind <key> 查询单个）",
+        "bind <key> <command...> | bind <key> | bind",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 3) {
-                out = "Usage: bind <key> <command>\n"
-                      "  e.g. 'bind F1 god' — press F1 to toggle god mode\n"
-                      "^3(Key binding system not yet implemented)^7";
+            auto& registry = ConsoleCommandRegistry::Instance();
+            if (args.size() < 2) {
+                const auto bindings = registry.GetKeyBindings();
+                if (bindings.empty()) {
+                    out = "^3No keys bound^7 (usage: bind <key> <command>)";
+                    return;
+                }
+                out = "Bound keys:";
+                for (const auto& [key, command] : bindings)
+                    out += "\n  " + ConsoleCommandRegistry::KeyName(key) +
+                           " -> " + command;
                 return;
             }
-            out = "^2Bound^7 '" + args[1] + "' -> '" + args[2] + "'\n"
-                  "^3(Key binding storage pending implementation)^7";
+            KeyCode key;
+            if (!ConsoleCommandRegistry::ParseKeyName(args[1], &key)) {
+                out = "^1Unknown key name:^7 '" + args[1] + "'";
+                return;
+            }
+            if (args.size() == 2) {
+                std::string existing;
+                out = registry.FindKeyBinding(key, &existing)
+                          ? "^2" + args[1] + "^7 -> " + existing
+                          : "^3Key '" + args[1] + "' is not bound^7";
+                return;
+            }
+            std::string commandLine = args[2];
+            for (size_t i = 3; i < args.size(); ++i)
+                commandLine += " " + args[i];
+            registry.BindKey(key, commandLine);
+            out = "^2Bound^7 '" + args[1] + "' -> '" + commandLine + "'";
         }
     });
 
     Register({
         "unbind",
-        "解除按键绑定（预留）",
+        "解除按键绑定",
         "unbind <key>",
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 2) {
                 out = "Usage: unbind <key>";
                 return;
             }
-            out = "^2Unbound^7 key: " + args[1];
+            KeyCode key;
+            if (!ConsoleCommandRegistry::ParseKeyName(args[1], &key)) {
+                out = "^1Unknown key name:^7 '" + args[1] + "'";
+                return;
+            }
+            out = ConsoleCommandRegistry::Instance().UnbindKey(key)
+                      ? "^2Unbound^7 key: " + args[1]
+                      : "^3Key '" + args[1] + "' was not bound^7";
         }
     });
 
@@ -1112,8 +1141,161 @@ std::vector<std::string> ConsoleCommandRegistry::GetCompletions(const std::strin
     return results;
 }
 
+bool ConsoleCommandRegistry::ParseKeyName(const std::string& name,
+                                          KeyCode* outKey) {
+    if (!outKey || name.empty()) return false;
+    if (name.size() == 1) {
+        const char c = name[0];
+        if (c >= 'a' && c <= 'z') {
+            *outKey = static_cast<KeyCode>(c - 'a');
+            return true;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            *outKey = static_cast<KeyCode>(c - 'A');
+            return true;
+        }
+        if (c >= '0' && c <= '9') {
+            *outKey = static_cast<KeyCode>(
+                static_cast<int>(KeyCode::Num0) + (c - '0'));
+            return true;
+        }
+        return false;
+    }
+    struct NamedKey {
+        const char* name;
+        KeyCode code;
+    };
+    static const NamedKey kNamedKeys[] = {
+        {"escape", KeyCode::Escape},   {"enter", KeyCode::Enter},
+        {"tab", KeyCode::Tab},         {"space", KeyCode::Space},
+        {"backspace", KeyCode::Backspace},
+        {"leftshift", KeyCode::LeftShift},
+        {"rightshift", KeyCode::RightShift},
+        {"leftctrl", KeyCode::LeftCtrl},
+        {"rightctrl", KeyCode::RightCtrl},
+        {"leftalt", KeyCode::LeftAlt}, {"rightalt", KeyCode::RightAlt},
+        {"up", KeyCode::Up},           {"down", KeyCode::Down},
+        {"left", KeyCode::Left},       {"right", KeyCode::Right},
+        {"f1", KeyCode::F1},           {"f2", KeyCode::F2},
+        {"f3", KeyCode::F3},           {"f4", KeyCode::F4},
+        {"f5", KeyCode::F5},           {"f6", KeyCode::F6},
+        {"f7", KeyCode::F7},           {"f8", KeyCode::F8},
+        {"f9", KeyCode::F9},           {"f10", KeyCode::F10},
+        {"f11", KeyCode::F11},         {"f12", KeyCode::F12},
+        {"graveaccent", KeyCode::GraveAccent},
+        {"minus", KeyCode::Minus},     {"equal", KeyCode::Equal},
+        {"leftbracket", KeyCode::LeftBracket},
+        {"rightbracket", KeyCode::RightBracket},
+        {"semicolon", KeyCode::Semicolon},
+        {"apostrophe", KeyCode::Apostrophe},
+        {"comma", KeyCode::Comma},     {"period", KeyCode::Period},
+        {"slash", KeyCode::Slash},     {"backslash", KeyCode::Backslash},
+    };
+    const std::string lowered = ToLower(name);
+    for (const auto& entry : kNamedKeys) {
+        if (lowered == entry.name) {
+            *outKey = entry.code;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string ConsoleCommandRegistry::KeyName(KeyCode key) {
+    const int value = static_cast<int>(key);
+    if (value >= static_cast<int>(KeyCode::A) &&
+        value <= static_cast<int>(KeyCode::Z))
+        return std::string(1, static_cast<char>('A' + value));
+    if (value >= static_cast<int>(KeyCode::Num0) &&
+        value <= static_cast<int>(KeyCode::Num9))
+        return std::string(
+            1, static_cast<char>('0' + value - static_cast<int>(KeyCode::Num0)));
+    struct NamedKey {
+        const char* name;
+        KeyCode code;
+    };
+    static const NamedKey kNamedKeys[] = {
+        {"Escape", KeyCode::Escape},   {"Enter", KeyCode::Enter},
+        {"Tab", KeyCode::Tab},         {"Space", KeyCode::Space},
+        {"Backspace", KeyCode::Backspace},
+        {"LeftShift", KeyCode::LeftShift},
+        {"RightShift", KeyCode::RightShift},
+        {"LeftCtrl", KeyCode::LeftCtrl},
+        {"RightCtrl", KeyCode::RightCtrl},
+        {"LeftAlt", KeyCode::LeftAlt}, {"RightAlt", KeyCode::RightAlt},
+        {"Up", KeyCode::Up},           {"Down", KeyCode::Down},
+        {"Left", KeyCode::Left},       {"Right", KeyCode::Right},
+        {"F1", KeyCode::F1},           {"F2", KeyCode::F2},
+        {"F3", KeyCode::F3},           {"F4", KeyCode::F4},
+        {"F5", KeyCode::F5},           {"F6", KeyCode::F6},
+        {"F7", KeyCode::F7},           {"F8", KeyCode::F8},
+        {"F9", KeyCode::F9},           {"F10", KeyCode::F10},
+        {"F11", KeyCode::F11},         {"F12", KeyCode::F12},
+        {"GraveAccent", KeyCode::GraveAccent},
+        {"Minus", KeyCode::Minus},     {"Equal", KeyCode::Equal},
+        {"LeftBracket", KeyCode::LeftBracket},
+        {"RightBracket", KeyCode::RightBracket},
+        {"Semicolon", KeyCode::Semicolon},
+        {"Apostrophe", KeyCode::Apostrophe},
+        {"Comma", KeyCode::Comma},     {"Period", KeyCode::Period},
+        {"Slash", KeyCode::Slash},     {"Backslash", KeyCode::Backslash},
+    };
+    for (const auto& entry : kNamedKeys)
+        if (key == entry.code) return entry.name;
+    return "<key " + std::to_string(value) + ">";
+}
+
+void ConsoleCommandRegistry::BindKey(KeyCode key,
+                                     const std::string& commandLine) {
+    m_KeyBindings[key] = commandLine;
+}
+
+bool ConsoleCommandRegistry::UnbindKey(KeyCode key) {
+    return m_KeyBindings.erase(key) > 0;
+}
+
+bool ConsoleCommandRegistry::FindKeyBinding(
+    KeyCode key, std::string* outCommand) const {
+    const auto it = m_KeyBindings.find(key);
+    if (it == m_KeyBindings.end()) return false;
+    if (outCommand) *outCommand = it->second;
+    return true;
+}
+
+std::vector<std::pair<KeyCode, std::string>>
+ConsoleCommandRegistry::GetKeyBindings() const {
+    std::vector<std::pair<KeyCode, std::string>> result(
+        m_KeyBindings.begin(), m_KeyBindings.end());
+    std::sort(result.begin(), result.end(),
+              [](const auto& a, const auto& b) {
+                  return static_cast<int>(a.first) <
+                         static_cast<int>(b.first);
+              });
+    return result;
+}
+
+void ConsoleCommandRegistry::PollKeyBindings() {
+    if (m_KeyBindings.empty()) return;
+    // Snapshot the keys first: executing a command may itself rebind.
+    std::vector<KeyCode> keys;
+    keys.reserve(m_KeyBindings.size());
+    for (const auto& [key, command] : m_KeyBindings) {
+        (void)command;
+        keys.push_back(key);
+    }
+    for (const KeyCode key : keys) {
+        const auto it = m_KeyBindings.find(key);
+        if (it == m_KeyBindings.end()) continue;
+        if (Input::IsKeyPressed(key)) {
+            std::string output;
+            Execute(it->second, output);
+        }
+    }
+}
+
 void ConsoleCommandRegistry::Clear() {
     m_Commands.clear();
+    m_KeyBindings.clear();
     m_BuiltinsRegistered = false;
 }
 

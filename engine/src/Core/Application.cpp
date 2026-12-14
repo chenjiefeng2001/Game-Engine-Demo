@@ -20,6 +20,7 @@
 #if defined(_DEBUG) && defined(_WIN32)
 #include <crtdbg.h>
 #endif
+#include "Engine/ConsoleCommandRegistry.h"
 #include "Engine/ConsolePanel.h"
 #include "Engine/DockspaceBuilder.h"
 #include "Engine/Debug/CrashHandler.h"
@@ -3809,6 +3810,9 @@ void Application::Run() {
     // ============================================================
     Time::UpdateDeltaTime();
     float32 dt = Time::GetDeltaTime();
+
+    // Console key bindings (bind command): rising-edge execution.
+    ConsoleCommandRegistry::Instance().PollKeyBindings();
 
     // ============================================================
     // 阶段 3：UI 帧开始（内含 NewFrame + 输入抢占）
