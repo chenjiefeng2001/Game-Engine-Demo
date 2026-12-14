@@ -273,6 +273,32 @@ TEST_F(TimeTest, CalibrateAccumulator_DoesNotAffectSubsequentState) {
     EXPECT_GE(Time::GetTimeD(), 0.0);
 }
 
+// ── FramePacingSleepMs（纯函数，无需 Init 状态）──
+
+TEST(TimePacing, UncappedYieldsZero) {
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.0001, 0), 0);
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.0001, -60), 0);
+}
+
+TEST(TimePacing, ConsumedBudgetYieldsZero) {
+    // 60fps budget is 16.67ms; 20ms elapsed already exceeds it.
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.020, 60), 0);
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.0 + 1.0 / 60.0, 60), 0);
+}
+
+TEST(TimePacing, PartialBudgetSleepsRemainderCeiled) {
+    // 4ms into a 16.67ms budget -> ~13ms (ceil of 12.667ms).
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.004, 60), 13);
+    // 30fps budget 33.33ms, 10ms elapsed -> ceil(23.33) = 24.
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.010, 30), 24);
+    // Fresh frame at 60fps sleeps the whole budget (ceil 16.67 = 17).
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 10.0, 60), 17);
+}
+
+TEST(TimePacing, ClockSkewYieldsZero) {
+    EXPECT_EQ(Time::FramePacingSleepMs(10.0, 9.5, 60), 0);
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // 移出的 HRC 依赖覆盖
 //
