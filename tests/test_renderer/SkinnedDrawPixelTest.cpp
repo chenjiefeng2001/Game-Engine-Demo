@@ -806,6 +806,122 @@ TEST(SkinnedDrawPixelTest, ExtractSceneUsesScrubbedPose) {
 
 // Dynamic morph: a "$morph0" track sweeps weight 0->1; every vertex
 // delta is +2.5Y so the triangle leaves the center pixel at t=1.
+// Snapshot-path frustum culling: a static packet behind the camera
+// must not draw through ExecuteRenderPackets; the visible cube draws
+// exactly once and stays lit.
+TEST(SkinnedDrawPixelTest, SnapshotPacketsCullOutsideFrustum) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "SnapshotCull", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+    Engine::OpenGLContext& rendererContext =
+        static_cast<Engine::OpenGLContext&>(*context);
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const auto makeCube = [](const char* name, const Engine::Vec3& pos) {
+        auto go = std::make_shared<GameObject>(name);
+        auto* mc = go->AddComponent<MeshComponent>();
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            Engine::Mesh::CreateCube(2.0f)));
+        go->GetTransform().SetPosition(pos);
+        return go;
+    };
+    auto visible = makeCube("Visible", {0, 0, 0});
+    // Behind the camera at z=6 (camera looks down -Z toward origin).
+    auto behind = makeCube("Behind", {0, 0, 14});
+    std::vector<GameObject*> objects{visible.get(), behind.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetAmbientColor({1.0f, 1.0f, 1.0f});
+    Engine::RHI::MeshSlotMap slots(64);
+    renderer.SetMeshSlotMap(&slots);
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    Engine::RHI::SceneExtraction extraction;
+    renderer.ExtractScene(objects, extraction);
+    ASSERT_EQ(extraction.packets.size(), 2u);
+
+    glfwMakeContextCurrent(window);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.Viewport(0, 0, kSize, kSize);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    rendererContext.GetAndResetDrawCallCount();
+    renderer.ExecuteRenderPackets(extraction);
+    gl.Finish();
+    const uint32_t draws = rendererContext.GetAndResetDrawCallCount();
+    EXPECT_EQ(draws, 1u)
+        << "behind-camera static packet must be culled, draws=" << draws;
+
+    std::array<uint8_t, 4> out{0, 0, 0, 0};
+    gl.ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                  out.data());
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    EXPECT_GT(static_cast<int>(out[0]), 100)
+        << "visible cube center must stay lit, got " << (int)out[0];
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 TEST(SkinnedDrawPixelTest, MorphWeightMovesRenderedPixels) {
     if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);

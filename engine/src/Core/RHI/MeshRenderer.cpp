@@ -2544,11 +2544,24 @@ namespace Engine {
         va->AddVertexBuffer(vb, attributes, 6);
         va->SetIndexBuffer(ib);
 
+        Vec3 boundsMin = vertices.front().position;
+        Vec3 boundsMax = boundsMin;
+        for (const Vertex3D& v : vertices) {
+            boundsMin.x = std::min(boundsMin.x, v.position.x);
+            boundsMin.y = std::min(boundsMin.y, v.position.y);
+            boundsMin.z = std::min(boundsMin.z, v.position.z);
+            boundsMax.x = std::max(boundsMax.x, v.position.x);
+            boundsMax.y = std::max(boundsMax.y, v.position.y);
+            boundsMax.z = std::max(boundsMax.z, v.position.z);
+        }
+
         CachedMeshData_RHI cached;
         cached.vertexBuffer = std::move(vb);
         cached.indexBuffer  = std::move(ib);
         cached.vertexArray  = std::move(va);
         cached.indexCount   = static_cast<uint32>(indices.size());
+        cached.boundsMin = boundsMin;
+        cached.boundsMax = boundsMax;
         m_MeshCache_RHI[id] = std::move(cached);
 
         return id;
@@ -2952,6 +2965,13 @@ namespace Engine {
 
         m_Shader->Bind();
 
+        // Snapshot packets carry no displacement data (no height-map
+        // binding exists on this path): pin vertex displacement off
+        // so stale program state from a live Render() cannot move
+        // vertices outside the culling bounds below.
+        m_Shader->SetInt("u_HasHeightMap", 0);
+        m_Shader->SetFloat("u_DisplacementStrength", 0.0f);
+
         // Transmission pre-pass over the snapshot packets (same target
         // and exclusion rule as the live Render path).
         if (!m_TransmittingPass && NeedsTransmissionForExtraction(extraction)) {
@@ -2963,6 +2983,15 @@ namespace Engine {
 
         const Mat4& projMatrix = GetProjectionMatrix();
         const Mat4& viewMatrix = GetViewMatrix();
+
+        // Camera frustum planes for static-packet culling below
+        // (reverse-Z clip convention, matching PerspectiveCamera).
+        glm::mat4 projCull;
+        std::memcpy(&projCull, projMatrix.data, sizeof(float) * 16);
+        glm::mat4 viewCull;
+        std::memcpy(&viewCull, viewMatrix.data, sizeof(float) * 16);
+        const std::array<glm::vec4, 6> cameraPlanes =
+            ExtractFrustumPlanes(projCull * viewCull, true);
 
         m_Shader->SetMat4("u_View",       viewMatrix.Data());
         m_Shader->SetMat4("u_Projection", projMatrix.Data());
@@ -3021,6 +3050,18 @@ namespace Engine {
             glm::mat4 projGlm;
             std::memcpy(&projGlm, projMatrix.data, sizeof(float) * 16);
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;
+
+            // Static-packet frustum culling: skinningIndex < 0 means
+            // no snapshot deformation reaches this draw; the
+            // upload-time bounds are exact for the rigid transform.
+            if (pkt.skinningIndex < 0) {
+                glm::vec3 centerW;
+                float radius;
+                MeshWorldSphere(modelGlm, cached.boundsMin,
+                                cached.boundsMax, centerW, radius);
+                if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
+                    continue;
+            }
 
             m_Shader->SetMat4("u_Model", pkt.worldMatrix);
             m_Shader->SetMat4("u_MVP",   glm::value_ptr(mvp));
