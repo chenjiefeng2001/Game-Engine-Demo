@@ -410,7 +410,20 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // must EndSkinnedDraw(shader) after drawing.
         std::shared_ptr<class VertexArray> BeginSkinnedDraw(
             class SkinningComponent* skin, class Shader& shader);
-        static void EndSkinnedDraw(class Shader& shader);
+        void EndSkinnedDraw(class Shader& shader);
+
+        // Morph tangent deltas ride an SSBO (binding 5) because every
+        // vertex-attribute location is taken; created lazily by the
+        // morph VAO builders, bound per draw by the Begin helpers and
+        // the snapshot executor.
+        void EnsureMorphTangentSsbo(const void* meshKey,
+                                    const class MorphSet& morphs);
+        void BindMorphTangents(const void* meshKey,
+                               const class MorphSet& morphs,
+                               class Shader& shader);
+        std::map<std::pair<const void*, const void*>,
+                 std::shared_ptr<class VertexBuffer>>
+            m_MorphTangentSsboBuffers;
 
         // Static (unskinned) morph draw: morph VAO keyed by
         // (Mesh, MorphSet); Begin sets morph uniforms + binds.

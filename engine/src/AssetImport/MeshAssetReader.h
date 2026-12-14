@@ -85,6 +85,7 @@ struct MeshAssetMorphTarget
 {
     std::vector<std::array<float, 3>> deltas; // per-vertex, vertex-aligned
     std::vector<std::array<float, 3>> normalDeltas; // empty = none
+    std::vector<std::array<float, 3>> tangentDeltas; // empty = none
 };
 
 struct MeshAsset

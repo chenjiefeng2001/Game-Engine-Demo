@@ -17,6 +17,8 @@ namespace Engine {
 		virtual void Bind() const override;
 		virtual void Unbind() const override;
 
+		GLuint GetRendererID() const { return m_RendererID; }
+
 	private:
 		GladGLContext& m_GL;
 		GLuint m_RendererID = 0;

@@ -191,6 +191,9 @@ struct MorphTargetIR
     // Normal deltas, kept vertex-aligned with positionDeltas (zeros
     // where the source target carries no NORMAL attribute).
     std::vector<std::array<float, 3>> normalDeltas;
+    // Tangent deltas, same alignment (empty when the source carried
+    // no dynamic tangent deltas; statically baked beyond the cap).
+    std::vector<std::array<float, 3>> tangentDeltas;
 };
 
 struct MeshImportIR

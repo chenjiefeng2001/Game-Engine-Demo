@@ -15,6 +15,8 @@ uniform int u_SkinningEnabled=0;
 uniform mat4 u_BoneMatrices[128];
 uniform int u_MorphCount=0;
 uniform float u_MorphWeights[4];
+layout(std430, binding=5) readonly buffer MorphTangents { vec4 u_MorphTangentDeltas[]; };
+uniform int u_MorphTangentVertexCount=0;
 out vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;
 out vec2 v_TexCoord;out float v_Displacement;out vec4 v_LightSpacePos;
 out vec4 v_VertexColor;out vec2 v_TexCoord2;out vec2 v_TexCoord3;
@@ -29,9 +31,14 @@ void main(){
     if(u_MorphCount>1)morphNormal+=u_MorphWeights[1]*a_MorphN1;
     if(u_MorphCount>2)morphNormal+=u_MorphWeights[2]*a_MorphN2;
     if(u_MorphCount>3)morphNormal+=u_MorphWeights[3]*a_MorphN3;
+    vec3 morphTangent=vec3(0.0);
+    if(u_MorphTangentVertexCount>0){
+        for(int t=0;t<u_MorphCount;++t)
+            morphTangent+=u_MorphWeights[t]*u_MorphTangentDeltas[t*u_MorphTangentVertexCount+gl_VertexID].xyz;
+    }
     vec3 modelPos=morphPos;
     vec3 modelNormal=morphNormal;
-    vec3 modelTangent=aTangent.xyz;
+    vec3 modelTangent=aTangent.xyz+morphTangent;
     float tangentSign=aTangent.w<0.0?-1.0:1.0;
     if(u_SkinningEnabled!=0){
         float ws=a_BoneWeights.x+a_BoneWeights.y+a_BoneWeights.z+a_BoneWeights.w;
@@ -42,7 +49,7 @@ void main(){
                  +u_BoneMatrices[a_BoneIndices.w]*wts.w;
         modelPos=(skin*vec4(morphPos,1.0)).xyz;
         modelNormal=mat3(skin)*morphNormal;
-        modelTangent=mat3(skin)*aTangent.xyz;
+        modelTangent=mat3(skin)*modelTangent;
     }
     vec4 worldPos=u_Model*vec4(modelPos,1);
     float disp=0;

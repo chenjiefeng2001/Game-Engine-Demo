@@ -189,6 +189,17 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                         flatNormals.push_back(static_cast<double>(component));
                 entry["normals"] = flatNormals;
             }
+            bool anyTangent = false;
+            for (const auto& delta : target.tangentDeltas)
+                for (float component : delta)
+                    anyTangent = anyTangent || component != 0.0f;
+            if (anyTangent) {
+                Json flatTangents = Json::array();
+                for (const auto& delta : target.tangentDeltas)
+                    for (float component : delta)
+                        flatTangents.push_back(static_cast<double>(component));
+                entry["tangents"] = flatTangents;
+            }
             targets.push_back(entry);
         }
         doc["morphTargets"] = targets;
@@ -396,6 +407,7 @@ MeshImportIR MeshAssetToImportIR(const MeshAsset& asset) {
         MorphTargetIR copy;
         copy.positionDeltas = target.deltas;
         copy.normalDeltas = target.normalDeltas;
+        copy.tangentDeltas = target.tangentDeltas;
         ir.morphTargets.push_back(std::move(copy));
     }
     ir.morphDefaultWeights = asset.morphDefaultWeights;

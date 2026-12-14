@@ -214,6 +214,12 @@ namespace Engine {
                     ndeltas.push_back({d.x, d.y, d.z});
                 mj["normalDeltas"] = std::move(ndeltas);
             }
+            if (m_MorphSet->HasTangentDeltas()) {
+                nlohmann::json tdeltas = nlohmann::json::array();
+                for (const Vec3& d : m_MorphSet->tangentDeltas)
+                    tdeltas.push_back({d.x, d.y, d.z});
+                mj["tangentDeltas"] = std::move(tdeltas);
+            }
             json["morphSet"] = std::move(mj);
         }
 
@@ -414,6 +420,22 @@ namespace Engine {
                     static_cast<size_t>(morphs->targetCount) *
                         morphs->vertexCount)
                     morphs->normalDeltas.clear();
+            }
+            if (mj.contains("tangentDeltas") &&
+                mj["tangentDeltas"].is_array()) {
+                morphs->tangentDeltas.reserve(
+                    mj["tangentDeltas"].size());
+                for (const auto& dj : mj["tangentDeltas"]) {
+                    if (!dj.is_array() || dj.size() < 3)
+                        continue;
+                    morphs->tangentDeltas.push_back(Vec3(
+                        dj[0].get<float>(), dj[1].get<float>(),
+                        dj[2].get<float>()));
+                }
+                if (morphs->tangentDeltas.size() !=
+                    static_cast<size_t>(morphs->targetCount) *
+                        morphs->vertexCount)
+                    morphs->tangentDeltas.clear();
             }
             if (morphs->IsValid())
                 SetMorphSet(std::move(morphs));
