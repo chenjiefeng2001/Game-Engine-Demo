@@ -285,13 +285,52 @@ namespace RHI {
 
             switch (allocation.strategy) {
                 case AllocationStrategy::Pool:
-                case AllocationStrategy::Buddy:
+                case AllocationStrategy::Buddy: {
                     if (allocation.mappedPtr)
                         std::memset(allocation.mappedPtr, 0, static_cast<size_t>(allocation.size));
+                    // Slot-backed pool allocations (pointer inside a
+                    // preset pool block) return their slot to the
+                    // pool free list; direct-block allocations
+                    // release via Trim.
+                    if (allocation.mappedPtr &&
+                        FindPoolBlock(allocation.resourceType,
+                                      allocation.mappedPtr, nullptr)) {
+                        auto pit = m_Pools.find(allocation.resourceType);
+                        if (pit != m_Pools.end()) {
+                            auto* node = static_cast<PoolFreeNode*>(
+                                allocation.mappedPtr);
+                            node->next = pit->second.freeList;
+                            pit->second.freeList = node;
+                            if (pit->second.allocatedCount > 0)
+                                --pit->second.allocatedCount;
+                        }
+                    }
                     break;
-                case AllocationStrategy::Bump:
+                }
+                case AllocationStrategy::Bump: {
+                    // Bump frontiers only grow; track liveness per
+                    // block so Defragment can rewind drained arenas.
+                    if (allocation.block) {
+                        auto* fb = static_cast<FallbackMemoryBlock*>(
+                            allocation.block);
+                        const uint32 live =
+                            fb->GetStats().allocationCount;
+                        if (live > 0) {
+                            uint64 frontier =
+                                fb->GetStats().allocatedBytes;
+                            for (auto& [key, bumpList] : m_BumpBlocks) {
+                                (void)key;
+                                for (auto& entry : bumpList)
+                                    if (entry.first.get() == fb)
+                                        frontier = entry.second;
+                            }
+                            fb->UpdateStats(frontier, live - 1);
+                        }
+                    }
+                    break;
+                }
                 case AllocationStrategy::FrameTransient:
-                    // 不支持单独释放
+                    // 环形帧缓冲按帧回收，不单独释放
                     break;
             }
             allocation = GPUAllocation{};
@@ -308,7 +347,32 @@ namespace RHI {
 
         // ── 内存块管理 ──
         void Defragment() override {
-            s_Log.Info("Fallback Defragment: not implemented (no-op)");
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            // Fallback strategies hold no movable allocations: pool
+            // slots are fixed-size (recycled via the free list on
+            // Deallocate) and frame-transient rings recycle per
+            // frame. The reclaimable fragmentation is bump frontiers
+            // whose allocations have all been released — rewind those
+            // so later allocations reuse the space. Blocks stay alive
+            // for reuse (Trim owns block release).
+            uint64 rewoundBlocks = 0;
+            uint64 reclaimedBytes = 0;
+            for (auto& [key, bumpList] : m_BumpBlocks) {
+                (void)key;
+                for (auto& entry : bumpList) {
+                    auto* block =
+                        static_cast<FallbackMemoryBlock*>(entry.first.get());
+                    if (block->GetStats().allocationCount == 0 &&
+                        entry.second > 0) {
+                        reclaimedBytes += entry.second;
+                        entry.second = 0;
+                        block->UpdateStats(0, 0);
+                        ++rewoundBlocks;
+                    }
+                }
+            }
+            s_Log.Info("Fallback Defragment: bump blocks rewound={} ({} bytes reclaimed)",
+                       rewoundBlocks, reclaimedBytes);
         }
 
         void Trim() override {
@@ -339,6 +403,17 @@ namespace RHI {
             s.fullyFreeBlockCount = 0;
             for (const auto& block : m_Blocks)
                 if (block->GetStats().isFullyFree) s.fullyFreeBlockCount++;
+            // Preset pool blocks are owned by their pools (not
+            // m_Blocks); account them here so totals stay complete.
+            for (const auto& [type, pool] : m_Pools) {
+                (void)type;
+                for (const auto& block : pool.blocks) {
+                    s.totalAllocated += block->GetSize();
+                    s.blockCount++;
+                    if (pool.allocatedCount == 0)
+                        s.fullyFreeBlockCount++;
+                }
+            }
             if (s.totalAllocated > 0)
                 s.internalFragmentation = static_cast<float>(s.totalAllocated - s.totalUsed)
                                           / static_cast<float>(s.totalAllocated);
@@ -391,6 +466,26 @@ namespace RHI {
         const GPUMemoryConfig& GetConfig() const noexcept override { return m_Config; }
 
     private:
+        // Owning preset-pool block for a slot pointer (address-range
+        // search; pool blocks are disjoint from m_Blocks entries).
+        FallbackMemoryBlock* FindPoolBlock(GPUResourceType type,
+                                           const void* ptr,
+                                           uint64* outOffset) const {
+            auto it = m_Pools.find(type);
+            if (it == m_Pools.end() || !ptr) return nullptr;
+            const auto* addr = static_cast<const std::byte*>(ptr);
+            for (const auto& block : it->second.blocks) {
+                const std::byte* base = block->GetRawMemory();
+                if (addr >= base && addr < base + block->GetSize()) {
+                    if (outOffset)
+                        *outOffset =
+                            static_cast<uint64>(addr - base);
+                    return block.get();
+                }
+            }
+            return nullptr;
+        }
+
         // ══════════════════════════════════════════════════════
         // 策略：Pool
         // ══════════════════════════════════════════════════════
@@ -413,6 +508,14 @@ namespace RHI {
                     alloc.strategy = AllocationStrategy::Pool;
                     alloc.nature = nature;
                     alloc.mappedPtr = node; alloc.mappedSize = pool.slotSize;
+                    // IsValid() requires a block: back-fill the owning
+                    // preset block and slot offset.
+                    uint64 slotOffset = 0;
+                    if (auto* owner = FindPoolBlock(resourceType, node,
+                                                    &slotOffset)) {
+                        alloc.block = owner;
+                        alloc.offset = slotOffset;
+                    }
                     return alloc;
                 }
             }
@@ -585,10 +688,11 @@ namespace RHI {
                     GPUResourceTypeToNature(type));
                 block->SetDebugName(GPUResourceTypeName(type));
                 pool.AddBlock(std::move(block));
-                if (!pool.blocks.empty()) {
-                    FallbackMemoryBlock* rawPtr = pool.blocks.back().get();
-                    m_Blocks.push_back(GPUMemoryBlockPtr(static_cast<GPUMemoryBlock*>(rawPtr)));
-                }
+                // NOTE: preset pool blocks stay owned solely by
+                // pool.blocks. They must not also enter m_Blocks: a
+                // second unique_ptr over the same raw block would
+                // double-free at teardown/trim. GetStats accounts
+                // pool blocks explicitly instead.
             }
         }
 
