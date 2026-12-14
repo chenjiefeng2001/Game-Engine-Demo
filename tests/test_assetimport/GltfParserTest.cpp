@@ -1,5 +1,8 @@
 #include "TestSupport.h"
 
+#include "AssetImport/MeshAssetReader.h"
+#include "AssetImport/MeshAssetWriter.h"
+
 #include <gtest/gtest.h>
 
 namespace {
@@ -415,7 +418,7 @@ TEST(GltfParserTest, KhrTextureTransformParsesIntoReference) {
     EXPECT_FLOAT_EQ(ref.uvCenter[0], 0.5f);
 }
 
-TEST(GltfParserTest, TexCoordBeyond1DropsWithWarningInsteadOfRejecting) {
+TEST(GltfParserTest, TexCoordBeyond2DropsWithWarningInsteadOfRejecting) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
     built.doc["images"] = Json::array({Json::object(
@@ -429,8 +432,8 @@ TEST(GltfParserTest, TexCoordBeyond1DropsWithWarningInsteadOfRejecting) {
         Json::array({Json::object({{"source", 0}})});
     built.doc["materials"][0]["pbrMetallicRoughness"] = Json::object(
         {{"baseColorTexture",
-          Json::object({{"index", 0}, {"texCoord", 2}})}});
-    // A third UV attribute set rides along on the primitive.
+          Json::object({{"index", 0}, {"texCoord", 3}})}});
+    // A third UV attribute set rides along on the primitive (supported).
     auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
     attrs["TEXCOORD_2"] = attrs["TEXCOORD_0"];
     built.json = built.doc.dump();
@@ -449,7 +452,47 @@ TEST(GltfParserTest, TexCoordBeyond1DropsWithWarningInsteadOfRejecting) {
     EXPECT_EQ(result.mesh.vertices.size(), 3u);
     ASSERT_EQ(result.mesh.materials.size(), 1u);
     EXPECT_FALSE(result.mesh.materials[0].baseColor.present)
-        << "texture referencing UV set 2 must drop, not clamp or reject";
+        << "texture referencing UV set 3 must drop, not clamp or reject";
+    // TEXCOORD_2 itself parses (same accessor as _0): V-flipped copy.
+    EXPECT_TRUE(result.mesh.vertices[0].flags & kVertexFlagUv3Valid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].uv2[0], 0.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].uv2[1], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].uv2[0], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].uv2[1], 0.0f);
+}
+
+TEST(GltfParserTest, TexCoord2RefAndAttributeAccepted) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);
+    built.doc["images"] = Json::array({Json::object(
+        {{"bufferView", built.doc["bufferViews"].size()},
+         {"mimeType", "image/png"}})});
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0},
+         {"byteOffset", static_cast<uint32_t>(built.bin.size())},
+         {"byteLength", 16}}));
+    built.doc["textures"] =
+        Json::array({Json::object({{"source", 0}})});
+    built.doc["materials"][0]["pbrMetallicRoughness"] = Json::object(
+        {{"baseColorTexture",
+          Json::object({{"index", 0}, {"texCoord", 2}})}});
+    auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
+    attrs["TEXCOORD_2"] = attrs["TEXCOORD_0"];
+    built.json = built.doc.dump();
+    std::vector<uint8_t> binAndImage = built.bin;
+    for (int i = 0; i < 16; ++i) binAndImage.push_back(0xFF);
+
+    const std::vector<uint8_t> glb = MakeGlb(built.json, binAndImage);
+    const ImportResult result = GltfParser::ParseGlb(glb, "");
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(HasDiag(result, kCodeTexCoordSetUnsupported));
+    ASSERT_EQ(result.mesh.materials.size(), 1u);
+    const auto& ref = result.mesh.materials[0].baseColor;
+    ASSERT_TRUE(ref.present);
+    EXPECT_EQ(ref.texCoord, 2u);
+    EXPECT_TRUE(result.mesh.vertices[1].flags & kVertexFlagUv3Valid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv2[0], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv2[1], 1.0f);
 }
 
 TEST(GltfParserTest, KhrMaterialsUnlitParsesAndIsAcceptedAsRequired) {
@@ -1499,6 +1542,53 @@ TEST(GltfParserTest, TexCoordOneParsesIntoUv1) {
     EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv1[0], 1.0f);
     EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv1[1], 1.0f); // v flipped 1-0
     EXPECT_FLOAT_EQ(result.mesh.vertices[2].uv1[1], 0.0f);  // v flipped 1-1
+}
+
+TEST(GltfParserTest, TexCoordTwoParsesAndRoundTripsThroughMeshAsset) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t uv2Offset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.25f, 0.75f, 0.5f, 0.25f, 1.0f, 1.0f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", uv2Offset}, {"byteLength", 24}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC2"}}));
+    built.doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_2"] =
+        accIndex;
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(result.mesh.vertices[0].flags & kVertexFlagUv3Valid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].uv2[0], 0.25f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].uv2[1], 0.25f); // flipped
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv2[0], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].uv2[1], 0.75f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].uv2[0], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].uv2[1], 0.0f);
+
+    // .mesh v2 round-trip preserves the third set + flag.
+    const MeshAssetReadResult read = ReadMeshAssetJson(
+        ToBytes(SerializeMeshAssetJson(result.mesh)));
+    ASSERT_TRUE(read.ok) << read.error;
+    ASSERT_EQ(read.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(read.mesh.vertices[1].flags & kVertexFlagUv3Valid);
+    EXPECT_FLOAT_EQ(read.mesh.vertices[1].uv2[0], 0.5f);
+    EXPECT_FLOAT_EQ(read.mesh.vertices[1].uv2[1], 0.75f);
+    const MeshImportIR back = MeshAssetToImportIR(read.mesh);
+    EXPECT_FLOAT_EQ(back.vertices[2].uv2[0], 1.0f);
+    EXPECT_FLOAT_EQ(back.vertices[2].uv2[1], 0.0f);
 }
 
 TEST(GltfParserTest, MorphTargetsStoredDynamicWhenUnskinned) {

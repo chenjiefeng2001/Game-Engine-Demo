@@ -18,6 +18,7 @@ MeshUploadInputResult BuildMeshUploadInput(const MeshAsset& asset) {
         dst.color = Vec4(src.color[0], src.color[1], src.color[2],
                          src.color[3]);
         dst.uv1 = Vec2(src.uv1[0], src.uv1[1]);
+        dst.uv2 = Vec2(src.uv2[0], src.uv2[1]);
         in.vertexFlags[i] = src.flags;
     }
     in.indices = asset.indices;

@@ -1,7 +1,7 @@
 #version 460 core
 in vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;
 in vec2 v_TexCoord;in float v_Displacement;in vec4 v_LightSpacePos;
-in vec4 v_VertexColor;in vec2 v_TexCoord2;
+in vec4 v_VertexColor;in vec2 v_TexCoord2;in vec2 v_TexCoord3;
 out vec4 FragColor;
 
 uniform sampler2D u_Texture;uniform bool u_HasTexture;uniform vec4 u_ObjectColor;
@@ -336,28 +336,32 @@ void main(){
         dot(normalize(u_ViewPos-v_WorldPos),normalize(v_Normal))));
     vec2 texUv=ApplyUvTransform(v_TexCoord,u_UvOffset,u_UvScale,u_UvRotation,u_UvCenter);
     vec2 texUv2=ApplyUvTransform(v_TexCoord2,u_UvOffset,u_UvScale,u_UvRotation,u_UvCenter);
+    vec2 texUvS2=ApplyUvTransform(v_TexCoord3,u_UvOffset,u_UvScale,u_UvRotation,u_UvCenter);
     vec2 nrmUv=ApplyUvTransform(v_TexCoord,u_NormalUvOffset,u_NormalUvScale,u_NormalUvRotation,u_NormalUvCenter);
     vec2 nrmUv2=ApplyUvTransform(v_TexCoord2,u_NormalUvOffset,u_NormalUvScale,u_NormalUvRotation,u_NormalUvCenter);
+    vec2 nrmUvS2=ApplyUvTransform(v_TexCoord3,u_NormalUvOffset,u_NormalUvScale,u_NormalUvRotation,u_NormalUvCenter);
     vec2 uv=ParallaxOffset(u_HeightMap,texUv,vTS);
     vec2 nrmUvP=ParallaxOffset(u_HeightMap,nrmUv,vTS);
-    vec3 N=GetNormal(u_NormalUvSet==1?nrmUv2:nrmUvP);vec3 V=normalize(u_ViewPos-v_WorldPos);
+    vec3 N=GetNormal(u_NormalUvSet==2?nrmUvS2:(u_NormalUvSet==1?nrmUv2:nrmUvP));vec3 V=normalize(u_ViewPos-v_WorldPos);
     if(!gl_FrontFacing){
         if(u_DoubleSided==0&&u_ViewMode!=2&&u_ViewMode!=3&&u_ViewMode!=4)discard;
         N=-N;
     }
-    vec4 base=u_HasTexture?texture(u_Texture,u_BaseUvSet==1?texUv2:uv):u_ObjectColor;
+    vec4 base=u_HasTexture?texture(u_Texture,u_BaseUvSet==2?texUvS2:(u_BaseUvSet==1?texUv2:uv)):u_ObjectColor;
     base*=v_VertexColor;
     float ao=1.0;if(u_SSAOEnabled)ao=mix(1.0,texture(u_SSAOMap,gl_FragCoord.xy/textureSize(u_SSAOMap,0)).r,u_SSAOStrength);
     if(u_HasOcclusionMap){
         vec2 occUv0=ApplyUvTransform(v_TexCoord,u_OccUvOffset,u_OccUvScale,u_OccUvRotation,u_OccUvCenter);
         vec2 occUv1=ApplyUvTransform(v_TexCoord2,u_OccUvOffset,u_OccUvScale,u_OccUvRotation,u_OccUvCenter);
-        ao*=texture(u_OcclusionMap,u_OcclusionUvSet==1?occUv1:occUv0).r;
+        vec2 occUvS2=ApplyUvTransform(v_TexCoord3,u_OccUvOffset,u_OccUvScale,u_OccUvRotation,u_OccUvCenter);
+        ao*=texture(u_OcclusionMap,u_OcclusionUvSet==2?occUvS2:(u_OcclusionUvSet==1?occUv1:occUv0)).r;
     }
     vec3 mrMap=vec3(1.0);
     if(u_HasMetallicRoughnessMap){
         vec2 mrUv0=ApplyUvTransform(v_TexCoord,u_MrUvOffset,u_MrUvScale,u_MrUvRotation,u_MrUvCenter);
         vec2 mrUv1=ApplyUvTransform(v_TexCoord2,u_MrUvOffset,u_MrUvScale,u_MrUvRotation,u_MrUvCenter);
-        mrMap=texture(u_MetallicRoughnessMap,u_MetallicRoughnessUvSet==1?mrUv1:mrUv0).rgb;
+        vec2 mrUvS2=ApplyUvTransform(v_TexCoord3,u_MrUvOffset,u_MrUvScale,u_MrUvRotation,u_MrUvCenter);
+        mrMap=texture(u_MetallicRoughnessMap,u_MetallicRoughnessUvSet==2?mrUvS2:(u_MetallicRoughnessUvSet==1?mrUv1:mrUv0)).rgb;
     }
     float roughness=clamp(u_Roughness*mrMap.g,0.045,1.0);
     float metallic=clamp(u_Metallic*mrMap.b,0.0,1.0);
@@ -365,20 +369,23 @@ void main(){
     if(u_HasTransmissionMap){
         vec2 transUv0=ApplyUvTransform(v_TexCoord,u_TransUvOffset,u_TransUvScale,u_TransUvRotation,u_TransUvCenter);
         vec2 transUv1=ApplyUvTransform(v_TexCoord2,u_TransUvOffset,u_TransUvScale,u_TransUvRotation,u_TransUvCenter);
-        transmissionAmount*=texture(u_TransmissionMap,u_TransmissionUvSet==1?transUv1:transUv0).r;
+        vec2 transUvS2=ApplyUvTransform(v_TexCoord3,u_TransUvOffset,u_TransUvScale,u_TransUvRotation,u_TransUvCenter);
+        transmissionAmount*=texture(u_TransmissionMap,u_TransmissionUvSet==2?transUvS2:(u_TransmissionUvSet==1?transUv1:transUv0)).r;
     }
     float transThickness=u_ThicknessFactor;
     if(u_HasThicknessMap){
         vec2 thickUv0=ApplyUvTransform(v_TexCoord,u_ThickUvOffset,u_ThickUvScale,u_ThickUvRotation,u_ThickUvCenter);
         vec2 thickUv1=ApplyUvTransform(v_TexCoord2,u_ThickUvOffset,u_ThickUvScale,u_ThickUvRotation,u_ThickUvCenter);
-        transThickness*=texture(u_ThicknessMap,u_ThicknessUvSet==1?thickUv1:thickUv0).g;
+        vec2 thickUvS2=ApplyUvTransform(v_TexCoord3,u_ThickUvOffset,u_ThickUvScale,u_ThickUvRotation,u_ThickUvCenter);
+        transThickness*=texture(u_ThicknessMap,u_ThicknessUvSet==2?thickUvS2:(u_ThicknessUvSet==1?thickUv1:thickUv0)).g;
     }
     float anisoStrength=u_AnisotropyStrength;
     vec2 anisoDir=u_AnisotropyRotation;
     if(u_HasAnisotropyMap){
         vec2 anisoUv0=ApplyUvTransform(v_TexCoord,u_AnisoUvOffset,u_AnisoUvScale,u_AnisoUvRotation,u_AnisoUvCenter);
         vec2 anisoUv1=ApplyUvTransform(v_TexCoord2,u_AnisoUvOffset,u_AnisoUvScale,u_AnisoUvRotation,u_AnisoUvCenter);
-        vec3 anisoTex=texture(u_AnisotropyMap,u_AnisotropyUvSet==1?anisoUv1:anisoUv0).rgb;
+        vec2 anisoUvS2=ApplyUvTransform(v_TexCoord3,u_AnisoUvOffset,u_AnisoUvScale,u_AnisoUvRotation,u_AnisoUvCenter);
+        vec3 anisoTex=texture(u_AnisotropyMap,u_AnisotropyUvSet==2?anisoUvS2:(u_AnisotropyUvSet==1?anisoUv1:anisoUv0)).rgb;
         vec2 rawDir=anisoTex.rg*2.0-vec2(1.0);
         float rawLen=length(rawDir);
         if(rawLen>1e-6){
@@ -399,33 +406,38 @@ void main(){
     if(u_HasClearcoatMap){
         vec2 coatUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatUvOffset,u_ClearcoatUvScale,u_ClearcoatUvRotation,u_ClearcoatUvCenter);
         vec2 coatUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatUvOffset,u_ClearcoatUvScale,u_ClearcoatUvRotation,u_ClearcoatUvCenter);
-        coatAmount*=texture(u_ClearcoatMap,u_ClearcoatUvSet==1?coatUv1:coatUv0).r;
+        vec2 coatUvS2=ApplyUvTransform(v_TexCoord3,u_ClearcoatUvOffset,u_ClearcoatUvScale,u_ClearcoatUvRotation,u_ClearcoatUvCenter);
+        coatAmount*=texture(u_ClearcoatMap,u_ClearcoatUvSet==2?coatUvS2:(u_ClearcoatUvSet==1?coatUv1:coatUv0)).r;
     }
     float coatRoughness=u_ClearcoatRoughnessFactor;
     if(u_HasClearcoatRoughnessMap){
         vec2 coatRUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatRoughUvOffset,u_ClearcoatRoughUvScale,u_ClearcoatRoughUvRotation,u_ClearcoatRoughUvCenter);
         vec2 coatRUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatRoughUvOffset,u_ClearcoatRoughUvScale,u_ClearcoatRoughUvRotation,u_ClearcoatRoughUvCenter);
-        coatRoughness*=texture(u_ClearcoatRoughnessMap,u_ClearcoatRoughnessUvSet==1?coatRUv1:coatRUv0).g;
+        vec2 coatRUvS2=ApplyUvTransform(v_TexCoord3,u_ClearcoatRoughUvOffset,u_ClearcoatRoughUvScale,u_ClearcoatRoughUvRotation,u_ClearcoatRoughUvCenter);
+        coatRoughness*=texture(u_ClearcoatRoughnessMap,u_ClearcoatRoughnessUvSet==2?coatRUvS2:(u_ClearcoatRoughnessUvSet==1?coatRUv1:coatRUv0)).g;
     }
     coatRoughness=clamp(coatRoughness,0.045,1.0);
     vec3 coatN=N;
     if(u_HasClearcoatNormalMap){
         vec2 coatNUv0=ApplyUvTransform(v_TexCoord,u_ClearcoatNormalUvOffset,u_ClearcoatNormalUvScale,u_ClearcoatNormalUvRotation,u_ClearcoatNormalUvCenter);
         vec2 coatNUv1=ApplyUvTransform(v_TexCoord2,u_ClearcoatNormalUvOffset,u_ClearcoatNormalUvScale,u_ClearcoatNormalUvRotation,u_ClearcoatNormalUvCenter);
-        coatN=GetCoatNormal(u_ClearcoatNormalUvSet==1?coatNUv1:coatNUv0);
+        vec2 coatNUvS2=ApplyUvTransform(v_TexCoord3,u_ClearcoatNormalUvOffset,u_ClearcoatNormalUvScale,u_ClearcoatNormalUvRotation,u_ClearcoatNormalUvCenter);
+        coatN=GetCoatNormal(u_ClearcoatNormalUvSet==2?coatNUvS2:(u_ClearcoatNormalUvSet==1?coatNUv1:coatNUv0));
     }
     if(!gl_FrontFacing)coatN=-coatN;
     vec3 sheenColor=u_SheenColor;
     if(u_HasSheenColorMap){
         vec2 sheenCUv0=ApplyUvTransform(v_TexCoord,u_SheenColorUvOffset,u_SheenColorUvScale,u_SheenColorUvRotation,u_SheenColorUvCenter);
         vec2 sheenCUv1=ApplyUvTransform(v_TexCoord2,u_SheenColorUvOffset,u_SheenColorUvScale,u_SheenColorUvRotation,u_SheenColorUvCenter);
-        sheenColor*=texture(u_SheenColorMap,u_SheenColorUvSet==1?sheenCUv1:sheenCUv0).rgb;
+        vec2 sheenCUvS2=ApplyUvTransform(v_TexCoord3,u_SheenColorUvOffset,u_SheenColorUvScale,u_SheenColorUvRotation,u_SheenColorUvCenter);
+        sheenColor*=texture(u_SheenColorMap,u_SheenColorUvSet==2?sheenCUvS2:(u_SheenColorUvSet==1?sheenCUv1:sheenCUv0)).rgb;
     }
     float sheenRoughness=clamp(u_SheenRoughness,0.0,1.0);
     if(u_HasSheenRoughnessMap){
         vec2 sheenRUv0=ApplyUvTransform(v_TexCoord,u_SheenRoughUvOffset,u_SheenRoughUvScale,u_SheenRoughUvRotation,u_SheenRoughUvCenter);
         vec2 sheenRUv1=ApplyUvTransform(v_TexCoord2,u_SheenRoughUvOffset,u_SheenRoughUvScale,u_SheenRoughUvRotation,u_SheenRoughUvCenter);
-        sheenRoughness*=texture(u_SheenRoughnessMap,u_SheenRoughnessUvSet==1?sheenRUv1:sheenRUv0).g;
+        vec2 sheenRUvS2=ApplyUvTransform(v_TexCoord3,u_SheenRoughUvOffset,u_SheenRoughUvScale,u_SheenRoughUvRotation,u_SheenRoughUvCenter);
+        sheenRoughness*=texture(u_SheenRoughnessMap,u_SheenRoughnessUvSet==2?sheenRUvS2:(u_SheenRoughnessUvSet==1?sheenRUv1:sheenRUv0)).g;
     }
     // The authored specular strength only scales the dielectric F0; metals get
     // their reflectance from the albedo, as the metallic workflow requires.
@@ -434,26 +446,30 @@ void main(){
     if(u_HasSpecularMap){
         vec2 specUv0=ApplyUvTransform(v_TexCoord,u_SpecUvOffset,u_SpecUvScale,u_SpecUvRotation,u_SpecUvCenter);
         vec2 specUv1=ApplyUvTransform(v_TexCoord2,u_SpecUvOffset,u_SpecUvScale,u_SpecUvRotation,u_SpecUvCenter);
-        specIntensity*=texture(u_SpecularMap,u_SpecularUvSet==1?specUv1:specUv0).b;
+        vec2 specUvS2=ApplyUvTransform(v_TexCoord3,u_SpecUvOffset,u_SpecUvScale,u_SpecUvRotation,u_SpecUvCenter);
+        specIntensity*=texture(u_SpecularMap,u_SpecularUvSet==2?specUvS2:(u_SpecularUvSet==1?specUv1:specUv0)).b;
     }
     if(u_HasSpecularColorMap){
         vec2 specCUv0=ApplyUvTransform(v_TexCoord,u_SpecColorUvOffset,u_SpecColorUvScale,u_SpecColorUvRotation,u_SpecColorUvCenter);
         vec2 specCUv1=ApplyUvTransform(v_TexCoord2,u_SpecColorUvOffset,u_SpecColorUvScale,u_SpecColorUvRotation,u_SpecColorUvCenter);
-        specColor*=texture(u_SpecularColorMap,u_SpecularColorUvSet==1?specCUv1:specCUv0).rgb;
+        vec2 specCUvS2=ApplyUvTransform(v_TexCoord3,u_SpecColorUvOffset,u_SpecColorUvScale,u_SpecColorUvRotation,u_SpecColorUvCenter);
+        specColor*=texture(u_SpecularColorMap,u_SpecularColorUvSet==2?specCUvS2:(u_SpecularColorUvSet==1?specCUv1:specCUv0)).rgb;
     }
     vec3 dielectricF0=specColor*(u_DielectricF0*specIntensity);
     float iridescence=u_IridescenceFactor;
     if(u_HasIridescenceMap){
         vec2 iridUv0=ApplyUvTransform(v_TexCoord,u_IridescenceUvOffset,u_IridescenceUvScale,u_IridescenceUvRotation,u_IridescenceUvCenter);
         vec2 iridUv1=ApplyUvTransform(v_TexCoord2,u_IridescenceUvOffset,u_IridescenceUvScale,u_IridescenceUvRotation,u_IridescenceUvCenter);
-        iridescence*=texture(u_IridescenceMap,u_IridescenceUvSet==1?iridUv1:iridUv0).r;
+        vec2 iridUvS2=ApplyUvTransform(v_TexCoord3,u_IridescenceUvOffset,u_IridescenceUvScale,u_IridescenceUvRotation,u_IridescenceUvCenter);
+        iridescence*=texture(u_IridescenceMap,u_IridescenceUvSet==2?iridUvS2:(u_IridescenceUvSet==1?iridUv1:iridUv0)).r;
     }
     float iridThickness=u_IridescenceThicknessMax;
     if(u_HasIridescenceThicknessMap){
         vec2 iridThickUv0=ApplyUvTransform(v_TexCoord,u_IridescenceThickUvOffset,u_IridescenceThickUvScale,u_IridescenceThickUvRotation,u_IridescenceThickUvCenter);
         vec2 iridThickUv1=ApplyUvTransform(v_TexCoord2,u_IridescenceThickUvOffset,u_IridescenceThickUvScale,u_IridescenceThickUvRotation,u_IridescenceThickUvCenter);
+        vec2 iridThickUvS2=ApplyUvTransform(v_TexCoord3,u_IridescenceThickUvOffset,u_IridescenceThickUvScale,u_IridescenceThickUvRotation,u_IridescenceThickUvCenter);
         iridThickness=mix(u_IridescenceThicknessMin,u_IridescenceThicknessMax,
-            texture(u_IridescenceThicknessMap,u_IridescenceThickUvSet==1?iridThickUv1:iridThickUv0).g);
+            texture(u_IridescenceThicknessMap,u_IridescenceThickUvSet==2?iridThickUvS2:(u_IridescenceThickUvSet==1?iridThickUv1:iridThickUv0)).g);
     }
     vec3 iridFresnel=iridescence>0.0
         ? IridescentFresnel(1.0,u_IridescenceIor,dielectricF0,iridThickness,clamp(dot(N,V),0.0,1.0))
@@ -587,7 +603,8 @@ void main(){
         if(u_HasEmissiveMap){
             vec2 emiUv0=ApplyUvTransform(v_TexCoord,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
             vec2 emiUv1=ApplyUvTransform(v_TexCoord2,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
-            emissiveTerm*=texture(u_EmissiveMap,u_EmissiveUvSet==1?emiUv1:emiUv0).rgb;
+            vec2 emiUvS2=ApplyUvTransform(v_TexCoord3,u_EmissiveUvOffset,u_EmissiveUvScale,u_EmissiveUvRotation,u_EmissiveUvCenter);
+            emissiveTerm*=texture(u_EmissiveMap,u_EmissiveUvSet==2?emiUvS2:(u_EmissiveUvSet==1?emiUv1:emiUv0)).rgb;
         }
         result+=emissiveTerm;
     }

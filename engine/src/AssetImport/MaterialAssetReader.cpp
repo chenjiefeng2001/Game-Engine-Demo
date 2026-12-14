@@ -76,7 +76,7 @@ bool ReadTextureRef(const Json& j, MaterialTextureRef* out,
         out->assetPath = j["assetPath"].get<std::string>();
     }
     if (j.contains("texCoord")) {
-        if (!ReadU32(j["texCoord"], &out->texCoord) || out->texCoord > 1)
+        if (!ReadU32(j["texCoord"], &out->texCoord) || out->texCoord > 2)
             return false;
     }
     if (j.contains("uvTransform")) {

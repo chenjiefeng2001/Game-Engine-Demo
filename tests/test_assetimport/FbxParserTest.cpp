@@ -574,6 +574,45 @@ TEST(FbxParserTest, BinarySecondUvLayerFillsUv1) {
     EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv1[1], 1.0f);
 }
 
+TEST(FbxParserTest, BinaryThirdUvLayerFillsUv2) {
+    NodeSpec uvLayer1{"LayerElementUV", {},
+                      {NodeSpec{"UV",
+                                {FloatArrayProp({0, 0, 1, 0, 1, 1, 0, 1})}, {}},
+                       NodeSpec{"UVIndex", {IntArrayProp({0, 1, 2, 3})}, {}}}};
+    NodeSpec uvLayer2{"LayerElementUV", {},
+                      {NodeSpec{"UV",
+                                {FloatArrayProp({0, 1, 1, 1, 0, 0, 0, 0})}, {}},
+                       NodeSpec{"UVIndex", {IntArrayProp({3, 2, 1, 0})}, {}}}};
+    NodeSpec uvLayer3{"LayerElementUV", {},
+                      {NodeSpec{"UV",
+                                {FloatArrayProp(
+                                    {0, 0, 0.5f, 0.5f, 0.25f, 0.75f, 1, 0})},
+                                {}},
+                       NodeSpec{"UVIndex", {IntArrayProp({2, 1, 0, 3})}, {}}}};
+    auto quad = GeometryNode(FloatArrayProp({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}),
+                             {0, 1, 2, -4}, nullptr, &uvLayer1);
+    quad.children.push_back(uvLayer2);
+    quad.children.push_back(uvLayer3);
+    auto bytes = BuildFbx(false, 7400,
+                          {NodeSpec{"Objects", {}, {quad}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].code + " " +
+                                    r.diagnostics[0].message);
+    ASSERT_GE(r.mesh.vertices.size(), 4u);
+    bool sawUv2 = false;
+    for (const auto& v : r.mesh.vertices)
+        if (v.flags & Engine::AssetImport::kVertexFlagUv3Valid) sawUv2 = true;
+    EXPECT_TRUE(sawUv2);
+    // Corner 0 uses third-layer index 2 -> (0.25,0.75) -> flipped (0.25,0.25).
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv2[0], 0.25f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv2[1], 0.25f);
+    // The second layer still fills uv1 on the same vertex.
+    EXPECT_TRUE(r.mesh.vertices[0].flags &
+                Engine::AssetImport::kVertexFlagUv2Valid);
+}
+
 TEST(FbxParserTest, AsciiVideoTextureReferenceFillsNormalSlot) {
     const std::string text =
         "; FBX 7.4.0 project file\n"

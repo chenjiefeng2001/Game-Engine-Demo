@@ -43,7 +43,7 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
     if (!hasSkin)
         for (const ImportVertex& v : ir.vertices)
             if (v.flags & (kVertexFlagSkinValid | kVertexFlagColorValid |
-                           kVertexFlagUv2Valid)) {
+                           kVertexFlagUv2Valid | kVertexFlagUv3Valid)) {
                 hasSkin = true;
                 break;
             }
@@ -81,6 +81,11 @@ std::string SerializeMeshAssetJson(const MeshImportIR& ir) {
                 jv["uv1"] = Json::array({
                     static_cast<double>(v.uv1[0]),
                     static_cast<double>(v.uv1[1])});
+            }
+            if (v.flags & kVertexFlagUv3Valid) {
+                jv["uv2"] = Json::array({
+                    static_cast<double>(v.uv2[0]),
+                    static_cast<double>(v.uv2[1])});
             }
         }
         verts.push_back(jv);
@@ -330,8 +335,10 @@ MeshImportIR MeshAssetToImportIR(const MeshAsset& asset) {
             vertex.boneWeights[c] = v.boneWeights[c];
             vertex.color[c] = v.color[c];
         }
-        for (int c = 0; c < 2; ++c)
+        for (int c = 0; c < 2; ++c) {
             vertex.uv1[c] = v.uv1[c];
+            vertex.uv2[c] = v.uv2[c];
+        }
         vertex.flags = v.flags;
         ir.vertices.push_back(vertex);
     }

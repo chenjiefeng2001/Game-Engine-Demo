@@ -7,7 +7,7 @@ layout(location=8)in vec3 a_Morph2;layout(location=9)in vec3 a_Morph3;
 layout(location=10)in vec3 a_MorphN0;layout(location=11)in vec3 a_MorphN1;
 layout(location=12)in vec3 a_MorphN2;layout(location=13)in vec3 a_MorphN3;
 layout(location=14)in vec4 a_VertexColor;
-layout(location=15)in vec2 a_TexCoord2;
+layout(location=15)in vec4 a_TexCoord12;
 uniform mat4 u_Model,u_View,u_Projection,u_NormalMatrix,u_MVP;
 uniform mat4 u_LightSpaceMatrix;uniform float u_DisplacementStrength=0;
 uniform sampler2D u_HeightMap;uniform bool u_HasHeightMap;
@@ -17,7 +17,7 @@ uniform int u_MorphCount=0;
 uniform float u_MorphWeights[4];
 out vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;
 out vec2 v_TexCoord;out float v_Displacement;out vec4 v_LightSpacePos;
-out vec4 v_VertexColor;out vec2 v_TexCoord2;
+out vec4 v_VertexColor;out vec2 v_TexCoord2;out vec2 v_TexCoord3;
 void main(){
     vec3 morphPos=aPos;
     if(u_MorphCount>0)morphPos+=u_MorphWeights[0]*a_Morph0;
@@ -56,7 +56,7 @@ void main(){
         v_Tangent=normalize(mat3(u_Model)*modelTangent);
         v_Bitangent=normalize(cross(v_Normal,v_Tangent));
     }else{v_Tangent=mat3(u_Model)*normalize(cross(modelNormal,vec3(0,0,1)));v_Bitangent=cross(v_Normal,v_Tangent);}
-    v_TexCoord=aTexCoord;v_TexCoord2=a_TexCoord2;v_VertexColor=a_VertexColor;v_ViewDir=(u_View*vec4(0,0,0,1)-u_View*worldPos).xyz;
+    v_TexCoord=aTexCoord;v_TexCoord2=a_TexCoord12.xy;v_TexCoord3=a_TexCoord12.zw;v_VertexColor=a_VertexColor;v_ViewDir=(u_View*vec4(0,0,0,1)-u_View*worldPos).xyz;
     v_LightSpacePos=u_LightSpaceMatrix*worldPos;
     gl_Position=u_MVP*vec4(modelPos,1);
 }

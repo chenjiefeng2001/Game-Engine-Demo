@@ -428,6 +428,24 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_UnlitMaterial"], 0);
     EXPECT_EQ(fake->ints["u_DoubleSided"], 1);
 
+    // Third UV set (texCoord=2) passes through to the shader selects.
+    fake->ints.clear();
+    {
+        auto binding = MakeBinding(/*normalTransformed=*/true);
+        binding.slots[0].material.baseColor.texCoord = 2;
+        binding.slots[0].material.metallicRoughness.texCoord = 2;
+        binding.slots[0].material.normal.texCoord = 2;
+        renderer.SetMeshMaterialBinding(
+            key, std::make_shared<
+                     const Engine::AssetImport::MeshMaterialBinding>(
+                     binding));
+    }
+    glfwMakeContextCurrent(window);
+    renderer.Render(objects);
+    EXPECT_EQ(fake->ints["u_BaseUvSet"], 2);
+    EXPECT_EQ(fake->ints["u_MetallicRoughnessUvSet"], 2);
+    EXPECT_EQ(fake->ints["u_NormalUvSet"], 2);
+
     glfwDestroyWindow(window);
     glfwTerminate();
 }
