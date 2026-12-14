@@ -89,7 +89,10 @@ TEST(EngineSettingsTest, FreshInstance_Graphics_ReportsDocumentedDefaults)
     EXPECT_EQ(g.targetFPS, 60);
     EXPECT_FLOAT_EQ(g.renderScale, 1.0f);
     EXPECT_FALSE(g.enablePostFX);
-    EXPECT_EQ(g.shadowMapSize, 1024);
+    EXPECT_EQ(g.shadowMapSize, 2048);
+    EXPECT_EQ(g.msaaSamples, 4);
+    EXPECT_EQ(g.shadowCascades, 4);
+    EXPECT_FLOAT_EQ(g.shadowDistance, 100.0f);
 }
 
 TEST(EngineSettingsTest, FreshInstance_Audio_ReportsDocumentedDefaults)
@@ -139,6 +142,9 @@ TEST(EngineSettingsTest, SetGraphics_ThenGet_ReflectsEveryField)
     g.renderScale   = 1.5f;
     g.enablePostFX  = true;
     g.shadowMapSize = 2048;
+    g.msaaSamples   = 8;
+    g.shadowCascades = 2;
+    g.shadowDistance = 60.0f;
     s.SetGraphics(g);
 
     const auto r = s.GetGraphics();
@@ -150,6 +156,9 @@ TEST(EngineSettingsTest, SetGraphics_ThenGet_ReflectsEveryField)
     EXPECT_FLOAT_EQ(r.renderScale, 1.5f);
     EXPECT_TRUE(r.enablePostFX);
     EXPECT_EQ(r.shadowMapSize, 2048);
+    EXPECT_EQ(r.msaaSamples, 8);
+    EXPECT_EQ(r.shadowCascades, 2);
+    EXPECT_FLOAT_EQ(r.shadowDistance, 60.0f);
 }
 
 TEST(EngineSettingsTest, SetAudio_ThenGet_ReflectsEveryField)
@@ -237,6 +246,9 @@ TEST(EngineSettingsTest, SaveLoad_AllSections_RoundTripThroughFile)
     g.renderScale   = 0.75f;
     g.enablePostFX  = true;
     g.shadowMapSize = 4096;
+    g.msaaSamples   = 0;
+    g.shadowCascades = 3;
+    g.shadowDistance = 250.0f;
     EngineSettings::Audio a;
     a.masterVolume  = 0.35f;
     a.musicVolume   = 0.45f;
@@ -262,6 +274,9 @@ TEST(EngineSettingsTest, SaveLoad_AllSections_RoundTripThroughFile)
     EXPECT_FLOAT_EQ(rg.renderScale, 0.75f);
     EXPECT_TRUE(rg.enablePostFX);
     EXPECT_EQ(rg.shadowMapSize, 4096);
+    EXPECT_EQ(rg.msaaSamples, 0);
+    EXPECT_EQ(rg.shadowCascades, 3);
+    EXPECT_FLOAT_EQ(rg.shadowDistance, 250.0f);
     const auto ra = dst.GetAudio();
     EXPECT_FLOAT_EQ(ra.masterVolume, 0.35f);
     EXPECT_FLOAT_EQ(ra.musicVolume, 0.45f);
@@ -363,7 +378,8 @@ TEST(EngineSettingsTest, Load_PartialFile_MissingKeysFallBackToDocumentedDefault
     EXPECT_EQ(g.windowWidth, 2560);    // 文件提供
     EXPECT_EQ(g.windowHeight, 720);    // 文件缺失 → 回落默认
     EXPECT_TRUE(g.vsync);
-    EXPECT_EQ(g.shadowMapSize, 1024);
+    EXPECT_EQ(g.shadowMapSize, 2048);
+    EXPECT_EQ(g.msaaSamples, 4);
     // 完全缺失的 section 也回落默认
     EXPECT_EQ(s.GetAudio().audioChannels, 32);
     EXPECT_EQ(s.GetPhysics().positionIterations, 3);
@@ -390,7 +406,7 @@ TEST(EngineSettingsTest, Load_MergeGranularity_IsPerSection_NotPerKey)
     EXPECT_EQ(r.windowWidth, 1600);      // 文件提供的键被采用
     // Config::Load 的合并粒度是 **section**：m_Data[section] = 整个 value，
     // 因此被替换的 section 内缺失的键不会保留旧值，而是回落到默认。
-    EXPECT_EQ(r.shadowMapSize, 1024);
+    EXPECT_EQ(r.shadowMapSize, 2048);
     // 文件未出现的 section 完全不受影响，旧值保留
     EXPECT_EQ(s.GetAudio().audioChannels, 64);
 }
@@ -423,7 +439,7 @@ TEST(EngineSettingsTest, RestoreDefaults_AfterMutation_ResetsAllSections)
     s.RestoreDefaults();
 
     EXPECT_EQ(s.GetGraphics().windowWidth, 1280);
-    EXPECT_EQ(s.GetGraphics().shadowMapSize, 1024);
+    EXPECT_EQ(s.GetGraphics().shadowMapSize, 2048);
     EXPECT_FLOAT_EQ(s.GetAudio().masterVolume, 1.0f);
     EXPECT_EQ(s.GetPhysics().velocityIterations, 8);
 }

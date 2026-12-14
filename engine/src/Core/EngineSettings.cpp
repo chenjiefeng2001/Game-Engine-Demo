@@ -21,7 +21,10 @@ namespace Engine {
         m_Defaults.SetInt("Graphics", "targetFPS", 60);
         m_Defaults.SetFloat("Graphics", "renderScale", 1.0f);
         m_Defaults.SetBool("Graphics", "enablePostFX", false);
-        m_Defaults.SetInt("Graphics", "shadowMapSize", 1024);
+        m_Defaults.SetInt("Graphics", "shadowMapSize", 2048);
+        m_Defaults.SetInt("Graphics", "msaaSamples", 4);
+        m_Defaults.SetInt("Graphics", "shadowCascades", 4);
+        m_Defaults.SetFloat("Graphics", "shadowDistance", 100.0f);
 
         // ── Audio ──
         m_Defaults.SetFloat("Audio", "masterVolume", 1.0f);
@@ -66,6 +69,9 @@ namespace Engine {
         g.renderScale      = m_Config.GetFloat("Graphics", "renderScale", g.renderScale);
         g.enablePostFX     = m_Config.GetBool("Graphics", "enablePostFX", g.enablePostFX);
         g.shadowMapSize    = m_Config.GetInt("Graphics", "shadowMapSize", g.shadowMapSize);
+        g.msaaSamples      = m_Config.GetInt("Graphics", "msaaSamples", g.msaaSamples);
+        g.shadowCascades   = m_Config.GetInt("Graphics", "shadowCascades", g.shadowCascades);
+        g.shadowDistance   = m_Config.GetFloat("Graphics", "shadowDistance", g.shadowDistance);
         return g;
     }
 
@@ -78,6 +84,9 @@ namespace Engine {
         m_Config.SetFloat("Graphics", "renderScale", g.renderScale);
         m_Config.SetBool("Graphics", "enablePostFX", g.enablePostFX);
         m_Config.SetInt("Graphics", "shadowMapSize", g.shadowMapSize);
+        m_Config.SetInt("Graphics", "msaaSamples", g.msaaSamples);
+        m_Config.SetInt("Graphics", "shadowCascades", g.shadowCascades);
+        m_Config.SetFloat("Graphics", "shadowDistance", g.shadowDistance);
     }
 
     // ── Audio ──
