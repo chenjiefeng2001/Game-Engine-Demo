@@ -23,6 +23,7 @@ bool GLShadowMapper::InitializeGL(const ShadowMapperConfig& config) {
     m_Math.SetCascadeCount(m_CascadeLayers);
     m_Math.SetSplitLambda(config.cascadeSplitLambda);
     m_Math.SetBias(config.shadowBias);
+    m_Math.SetShadowDistance(config.shadowDistance);
     m_Math.SetLight(m_LightDir, m_LightPos);
 
     // One depth layer per cascade (sampler2DArray on both the forward

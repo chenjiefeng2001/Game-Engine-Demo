@@ -27,6 +27,12 @@ namespace Rendering {
         void SetSplitLambda(float lambda)  { m_SplitLambda = lambda; }
         void SetBias(float bias)           { m_Bias = bias; }
 
+        /** Cascade coverage clamp in view-depth units; <= 0 disables
+         *  (splits span the full camera far plane). */
+        void SetShadowDistance(float distance) {
+            m_ShadowDistance = distance;
+        }
+
         uint32 GetShadowMapSize() const { return m_ShadowMapSize; }
         uint32 GetCascadeCount()  const { return m_CascadeCount; }
 
@@ -76,15 +82,23 @@ namespace Rendering {
             float cascadeFarDepths[CSMUBOData::kMaxCascades + 1];
             cascadeFarDepths[0] = m_CamNear;
 
+            // Shadow coverage clamp: splits span [near, effFar] so a
+            // large camera far plane does not dilute cascade
+            // resolution at gameplay ranges.
+            const float effFar = m_ShadowDistance > 0.0f
+                ? std::min(m_CamFar,
+                           std::max(m_ShadowDistance, m_CamNear + 1e-4f))
+                : m_CamFar;
+
             // ── 1. 计算级联分割 — 对数/均匀混合 ──
             for (uint32 i = 0; i < m_CascadeCount; ++i) {
                 float p = (float)(i + 1) / (float)m_CascadeCount;
 
                 // 对数分割
-                float logSplit = m_CamNear * std::pow(m_CamFar / m_CamNear, p);
+                float logSplit = m_CamNear * std::pow(effFar / m_CamNear, p);
 
                 // 均匀分割
-                float uniformSplit = m_CamNear + (m_CamFar - m_CamNear) * p;
+                float uniformSplit = m_CamNear + (effFar - m_CamNear) * p;
 
                 // 混合：m_SplitLambda 控制倾向（偏对数 = 近处级联更精细）
                 cascadeFarDepths[i + 1] = logSplit * m_SplitLambda +
@@ -186,6 +200,7 @@ namespace Rendering {
         uint32 m_CascadeCount  = LightConstants::kDefaultCascadeCount;
         float  m_SplitLambda   = LightConstants::kDefaultSplitLambda;
         float  m_Bias          = LightConstants::kDefaultShadowBias;
+        float  m_ShadowDistance = 0.0f; // <=0: full camera far coverage
 
         // ── 相机状态 ──
         Mat4  m_ViewMatrix;

@@ -35,6 +35,7 @@ namespace Rendering {
         uint32 numCascades   = 4;             ///< 级联数量 (CSM)
         float  cascadeSplitLambda = 0.95f;    ///< 对数/均匀分割混合因子
         float  shadowBias    = 0.005f;        ///< 阴影偏移
+        float  shadowDistance = 0.0f;         ///< 级联覆盖距离上限 (0=相机远平面)
         float  lightDistance = 100.0f;        ///< 光源投影距离
         float  sceneRadius   = 50.0f;         ///< 场景包围盒半径
         Vec3   lightDir      = {0.577f, -0.577f, 0.577f};
