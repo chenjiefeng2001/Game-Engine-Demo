@@ -20,7 +20,9 @@ namespace {
 
 using Json = nlohmann::json;
 
+constexpr uint32_t kComponentTypeSByte = 5120;
 constexpr uint32_t kComponentTypeByte = 5121;
+constexpr uint32_t kComponentTypeSShort = 5122;
 constexpr uint32_t kComponentTypeUShort = 5123;
 constexpr uint32_t kComponentTypeUInt = 5125;
 constexpr uint32_t kComponentTypeFloat = 5126;
@@ -272,6 +274,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_volume")
                 continue; // supported (thickness/attenuation)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_mesh_quantization")
+                continue; // supported (normalized integer attributes)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Error, kCodeRequiredExtensionUnsupported,
                      "extensionsRequired",
@@ -314,6 +319,9 @@ void ValidateExtensions(ParserState& s) {
             if (e.is_string() &&
                 e.get<std::string>() == "KHR_materials_volume")
                 continue; // supported (thickness/attenuation)
+            if (e.is_string() &&
+                e.get<std::string>() == "KHR_mesh_quantization")
+                continue; // supported (normalized integer attributes)
             if (e.is_string()) {
                 Diag(s, ImportSeverity::Warning, kCodeExtensionIgnored,
                      "extensionsUsed",
@@ -409,7 +417,9 @@ struct AccessorView
 
 uint32_t ComponentSize(uint32_t componentType) {
     switch (componentType) {
+        case kComponentTypeSByte:
         case kComponentTypeByte: return 1;
+        case kComponentTypeSShort:
         case kComponentTypeUShort: return 2;
         case kComponentTypeUInt: return 4;
         case kComponentTypeFloat: return 4;
@@ -821,10 +831,12 @@ bool ResolveFloatAttribute(ParserState& s, uint32_t accessorIndex,
         return true;
     }
     AccessorView v;
-    if (!ResolveAccessor(s, accessorIndex, &v, location)) return false;
-    if (v.componentType != kComponentTypeFloat) {
+    // Normalized integers (KHR_mesh_quantization) convert to float;
+    // plain integers without the normalized flag stay rejected.
+    if (!ResolveAccessor(s, accessorIndex, &v, location, true)) return false;
+    if (v.componentType != kComponentTypeFloat && !v.normalized) {
         Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported, location,
-             "attribute requires FLOAT componentType (5126)");
+             "attribute requires FLOAT or normalized integer components");
         return false;
     }
     if (v.componentCount != N) {
@@ -833,7 +845,46 @@ bool ResolveFloatAttribute(ParserState& s, uint32_t accessorIndex,
         return false;
     }
     out->resize(static_cast<size_t>(v.count) * N);
-    std::memcpy(out->data(), v.data, static_cast<size_t>(v.count) * N * sizeof(float));
+    if (v.componentType == kComponentTypeFloat) {
+        std::memcpy(out->data(), v.data,
+                    static_cast<size_t>(v.count) * N * sizeof(float));
+    } else {
+        const size_t stride =
+            static_cast<size_t>(v.componentCount) *
+            ComponentSize(v.componentType);
+        for (uint32_t i = 0; i < v.count; ++i) {
+            const uint8_t* row = v.data + static_cast<size_t>(i) * stride;
+            for (uint32_t c = 0; c < v.componentCount; ++c) {
+                float value = 0.0f;
+                switch (v.componentType) {
+                    case kComponentTypeSByte: {
+                        const int8_t raw =
+                            static_cast<int8_t>(row[c]);
+                        value = std::max(raw / 127.0f, -1.0f);
+                        break;
+                    }
+                    case kComponentTypeByte:
+                        value = row[c] / 255.0f;
+                        break;
+                    case kComponentTypeSShort: {
+                        int16_t raw = 0;
+                        std::memcpy(&raw, row + c * 2, 2);
+                        value = std::max(raw / 32767.0f, -1.0f);
+                        break;
+                    }
+                    case kComponentTypeUShort: {
+                        uint16_t raw = 0;
+                        std::memcpy(&raw, row + c * 2, 2);
+                        value = raw / 65535.0f;
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                (*out)[i * N + c] = value;
+            }
+        }
+    }
     *outCount = v.count;
     return true;
 }

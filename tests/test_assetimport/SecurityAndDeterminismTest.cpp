@@ -191,7 +191,9 @@ TEST(AssetImportSecurityTest, PositionRequiresFloatComponent) {
     EXPECT_TRUE(HasDiag(r, kCodeAttrComponentUnsupported));
 }
 
-TEST(AssetImportSecurityTest, NormalizedUvRejected) {
+TEST(AssetImportSecurityTest, NormalizedUvDequantizesInsteadOfRejecting) {
+    // KHR_mesh_quantization (9.174): normalized integer accessors are
+    // accepted and dequantized instead of rejected.
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["accessors"][1]["componentType"] = 5121;
@@ -200,8 +202,13 @@ TEST(AssetImportSecurityTest, NormalizedUvRejected) {
     ScopedTempDir dir;
     dir.Write("tri.bin", built.bin.data(), built.bin.size());
     const ImportResult r = GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
-    EXPECT_FALSE(r.ok);
-    EXPECT_TRUE(HasDiag(r, kCodeAttrNormalizedUnsupported));
+    EXPECT_TRUE(r.ok);
+    EXPECT_FALSE(HasDiag(r, kCodeAttrNormalizedUnsupported));
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    // uv floats {0,0,...} read as ubytes: v0 = (0,0) -> flipped (0,1).
+    EXPECT_TRUE(r.mesh.vertices[0].flags & kVertexFlagUvValid);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv0[0], 0.0f);
+    EXPECT_FLOAT_EQ(r.mesh.vertices[0].uv0[1], 1.0f);
 }
 
 TEST(AssetImportSecurityTest, UnsupportedPrimitiveMode) {
