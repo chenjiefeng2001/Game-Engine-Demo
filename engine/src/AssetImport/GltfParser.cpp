@@ -841,7 +841,8 @@ bool ResolveFloatAttribute(ParserState& s, uint32_t accessorIndex,
 // COLOR_0: float VEC3/VEC4 or normalized ubyte/ushort VEC3/VEC4.
 bool ResolveColorAttribute(ParserState& s, uint32_t accessorIndex,
                            std::vector<std::array<float, 4>>* out,
-                           uint32_t* outCount, const std::string& location) {
+                           uint32_t* outCount, const std::string& location,
+                           const char* attrName = "COLOR_0") {
     if (accessorIndex == 0xFFFFFFFFu) {
         *outCount = 0;
         return true;
@@ -851,14 +852,15 @@ bool ResolveColorAttribute(ParserState& s, uint32_t accessorIndex,
         return false;
     if (v.componentCount != 3 && v.componentCount != 4) {
         Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported, location,
-             "COLOR_0 requires VEC3 or VEC4 components");
+             std::string(attrName) + " requires VEC3 or VEC4 components");
         return false;
     }
     if (v.componentType != kComponentTypeFloat &&
         v.componentType != kComponentTypeByte &&
         v.componentType != kComponentTypeUShort) {
         Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported, location,
-             "COLOR_0 requires FLOAT or normalized integer components");
+             std::string(attrName) +
+                 " requires FLOAT or normalized integer components");
         return false;
     }
     const size_t stride = static_cast<size_t>(v.componentCount) *
@@ -1811,7 +1813,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     }
     const Json& attrs = prim["attributes"];
     for (const auto& a : attrs.items()) {
-        if (a.key().rfind("COLOR_", 0) == 0 && a.key() != "COLOR_0") {
+        if (a.key().rfind("COLOR_", 0) == 0 && a.key() != "COLOR_0" &&
+            a.key() != "COLOR_1") {
             Diag(s, ImportSeverity::Warning, kCodeVertexColorDropped, loc,
                  "additional vertex color sets dropped in v1");
         } else if (a.key().rfind("TEXCOORD_", 0) == 0 &&
@@ -1859,14 +1862,24 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
                                   LocJoin(loc, "TANGENT"))) return false;
     uint32_t colorIdx = 0xFFFFFFFFu;
     GetU32(attrs, "COLOR_0", &colorIdx);
-    std::vector<std::array<float, 4>> colors;
-    uint32_t colorCount = 0;
+    uint32_t color1Idx = 0xFFFFFFFFu;
+    GetU32(attrs, "COLOR_1", &color1Idx);
+    std::vector<std::array<float, 4>> colors, colors1;
+    uint32_t colorCount = 0, color1Count = 0;
     if (!ResolveColorAttribute(s, colorIdx, &colors, &colorCount,
                                LocJoin(loc, "COLOR_0")))
         return false;
     if (colorCount != 0 && colorCount != posCount) {
         Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
              "COLOR_0 count differs from POSITION");
+        return false;
+    }
+    if (!ResolveColorAttribute(s, color1Idx, &colors1, &color1Count,
+                               LocJoin(loc, "COLOR_1"), "COLOR_1"))
+        return false;
+    if (color1Count != 0 && color1Count != posCount) {
+        Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, loc,
+             "COLOR_1 count differs from POSITION");
         return false;
     }
     if (nrmCount != 0 && nrmCount != posCount) {
@@ -2265,9 +2278,20 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             v.uv2[1] = 1.0f - uv2s[vi * 2 + 1];
             v.flags |= kVertexFlagUv3Valid;
         }
-        if (colorCount == posCount && posCount > 0) {
-            for (int c = 0; c < 4; ++c) v.color[c] = colors[vi][c];
-            v.flags |= kVertexFlagColorValid;
+        {
+            // Second color set: promoted when COLOR_0 is absent,
+            // multiplied into COLOR_0 when both are present.
+            const bool hasColor0 = colorCount == posCount && posCount > 0;
+            const bool hasColor1 =
+                color1Count == posCount && posCount > 0;
+            if (hasColor0 || hasColor1) {
+                for (int c = 0; c < 4; ++c) {
+                    float value = hasColor0 ? colors[vi][c] : 1.0f;
+                    if (hasColor1) value *= colors1[vi][c];
+                    v.color[c] = value;
+                }
+                v.flags |= kVertexFlagColorValid;
+            }
         }
         if (tanCount == posCount) {
             float t[3] = {tangents[vi * 4], tangents[vi * 4 + 1],
