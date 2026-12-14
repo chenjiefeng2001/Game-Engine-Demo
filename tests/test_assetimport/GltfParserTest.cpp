@@ -234,6 +234,87 @@ TEST(GltfParserTest, NonIndexedStripExpandsSequentially) {
               (std::vector<uint32_t>{0, 1, 2, 2, 1, 3}));
 }
 
+TEST(GltfParserTest, MissingNormalAttributeGeneratesSmoothNormals) {
+    TriangleData d;
+    d.hasNormals = false;
+    d.positionCount = 4;
+    d.uvCount = 4;
+    d.indexCount = 6;
+    const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    for (int i = 0; i < 12; ++i) d.positions[i] = pos[i];
+    for (int i = 0; i < 8; ++i) d.uvs[i] = uv[i];
+    const uint16_t idx[6] = {0, 1, 2, 1, 0, 3};
+    for (int i = 0; i < 6; ++i) d.indices[i] = idx[i];
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    ASSERT_EQ(result.mesh.vertices.size(), 4u);
+    // Face normals +Z and +Y; shared-edge vertices average them.
+    for (const auto& v : result.mesh.vertices)
+        EXPECT_TRUE(v.flags & kVertexFlagNormalValid);
+    EXPECT_NEAR(result.mesh.vertices[0].normal[0], 0.0f, 1e-6f);
+    EXPECT_NEAR(result.mesh.vertices[0].normal[1], 0.70710678f, 1e-6f);
+    EXPECT_NEAR(result.mesh.vertices[0].normal[2], 0.70710678f, 1e-6f);
+    EXPECT_NEAR(result.mesh.vertices[2].normal[2], 1.0f, 1e-6f);
+    EXPECT_NEAR(result.mesh.vertices[3].normal[1], 1.0f, 1e-6f);
+}
+
+TEST(GltfParserTest, MissingNormalOnStripUsesConvertedIndices) {
+    TriangleData d;
+    d.mode = 5; // TRIANGLE_STRIP
+    d.hasNormals = false;
+    d.positionCount = 4;
+    d.uvCount = 4;
+    d.indexCount = 4;
+    const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    const float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    for (int i = 0; i < 12; ++i) d.positions[i] = pos[i];
+    for (int i = 0; i < 8; ++i) d.uvs[i] = uv[i];
+    d.indices[0] = 0;
+    d.indices[1] = 1;
+    d.indices[2] = 2;
+    d.indices[3] = 3;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    for (const auto& v : result.mesh.vertices) {
+        EXPECT_TRUE(v.flags & kVertexFlagNormalValid);
+        EXPECT_NEAR(v.normal[2], 1.0f, 1e-6f);
+    }
+}
+
+TEST(GltfParserTest, MissingNormalDegenerateOnlyFallsBackToPlusZ) {
+    TriangleData d;
+    d.hasNormals = false;
+    d.positionCount = 3;
+    d.uvCount = 3;
+    d.indexCount = 3;
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 2, 0, 0};
+    const float uv[6] = {0, 0, 1, 0, 0.5f, 1};
+    for (int i = 0; i < 9; ++i) d.positions[i] = pos[i];
+    for (int i = 0; i < 6; ++i) d.uvs[i] = uv[i];
+    d.indices[0] = 0;
+    d.indices[1] = 1;
+    d.indices[2] = 2;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    for (const auto& v : result.mesh.vertices) {
+        EXPECT_TRUE(v.flags & kVertexFlagNormalValid);
+        EXPECT_NEAR(v.normal[2], 1.0f, 1e-6f);
+    }
+}
+
 TEST(GltfParserTest, StripWithTooFewVerticesFailsClosed) {
     TriangleData d;
     d.mode = 5;
