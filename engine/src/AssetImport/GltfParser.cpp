@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -738,31 +739,35 @@ bool ResolveSkinAttributes(ParserState& s, uint32_t jointsIndex,
                            std::vector<std::array<uint32_t, 4>>* joints,
                            std::vector<std::array<float, 4>>* weights,
                            uint32_t* outCount,
-                           const std::string& location) {
+                           const std::string& location,
+                           const char* suffix = "_0") {
+    const std::string jointsName = std::string("JOINTS") + suffix;
+    const std::string weightsName = std::string("WEIGHTS") + suffix;
     AccessorView jv;
-    if (!ResolveAccessor(s, jointsIndex, &jv, LocJoin(location, "JOINTS_0"),
-                         true))
+    if (!ResolveAccessor(s, jointsIndex, &jv,
+                         LocJoin(location, jointsName.c_str()), true))
         return false;
     if (jv.componentCount != 4 ||
         (jv.componentType != kComponentTypeByte &&
          jv.componentType != kComponentTypeUShort)) {
         Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported,
-             LocJoin(location, "JOINTS_0"),
-             "JOINTS_0 requires unsigned byte/short VEC4");
+             LocJoin(location, jointsName.c_str()),
+             jointsName + " requires unsigned byte/short VEC4");
         return false;
     }
     AccessorView wv;
-    if (!ResolveAccessor(s, weightsIndex, &wv, LocJoin(location, "WEIGHTS_0"),
-                         true))
+    if (!ResolveAccessor(s, weightsIndex, &wv,
+                         LocJoin(location, weightsName.c_str()), true))
         return false;
     if (wv.componentCount != 4) {
         Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported,
-             LocJoin(location, "WEIGHTS_0"), "WEIGHTS_0 requires VEC4");
+             LocJoin(location, weightsName.c_str()),
+             weightsName + " requires VEC4");
         return false;
     }
     if (jv.count != wv.count) {
         Diag(s, ImportSeverity::Error, kCodeAttributeCountMismatch, location,
-             "JOINTS_0 count differs from WEIGHTS_0");
+             jointsName + " count differs from " + weightsName);
         return false;
     }
     joints->resize(jv.count);
@@ -797,8 +802,9 @@ bool ResolveSkinAttributes(ParserState& s, uint32_t jointsIndex,
             }
         } else {
             Diag(s, ImportSeverity::Error, kCodeAttrComponentUnsupported,
-                 LocJoin(location, "WEIGHTS_0"),
-                 "WEIGHTS_0 requires FLOAT or normalized unsigned components");
+                 LocJoin(location, weightsName.c_str()),
+                 weightsName +
+                     " requires FLOAT or normalized unsigned components");
             return false;
         }
     }
@@ -1832,10 +1838,9 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     uint32_t jointsIdx = 0xFFFFFFFFu, weightsIdx = 0xFFFFFFFFu;
     GetU32(attrs, "JOINTS_0", &jointsIdx);
     GetU32(attrs, "WEIGHTS_0", &weightsIdx);
-    if (attrs.contains("JOINTS_1") || attrs.contains("WEIGHTS_1")) {
-        Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped, loc,
-             "second skin attribute set dropped in v1");
-    }
+    uint32_t joints1Idx = 0xFFFFFFFFu, weights1Idx = 0xFFFFFFFFu;
+    GetU32(attrs, "JOINTS_1", &joints1Idx);
+    GetU32(attrs, "WEIGHTS_1", &weights1Idx);
 
     std::vector<float> positions, normals, uvs, tangents, uv1s, uv2s;
     uint32_t posCount = 0, nrmCount = 0, uvCount = 0, tanCount = 0, uv1Count = 0,
@@ -1894,6 +1899,8 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
     uint32_t skinCount = 0;
     const bool hasJoints = jointsIdx != 0xFFFFFFFFu;
     const bool hasWeights = weightsIdx != 0xFFFFFFFFu;
+    const bool hasJoints1 = joints1Idx != 0xFFFFFFFFu;
+    const bool hasWeights1 = weights1Idx != 0xFFFFFFFFu;
     if (hasJoints != hasWeights) {
         Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped, loc,
              "JOINTS_0/WEIGHTS_0 must appear together; skin data dropped");
@@ -1907,6 +1914,64 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
             return false;
         }
         s.sawSkinAttributes = true;
+        if (hasJoints1 != hasWeights1) {
+            Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped, loc,
+                 "JOINTS_1/WEIGHTS_1 must appear together; second set "
+                 "dropped");
+        } else if (hasJoints1) {
+            // Second influence set: merge per joint (summing weights
+            // for joints present in both sets), keep the top 4 by
+            // weight; the vertex loop renormalizes the survivors.
+            std::vector<std::array<uint32_t, 4>> joints1;
+            std::vector<std::array<float, 4>> weights1;
+            uint32_t skin1Count = 0;
+            if (!ResolveSkinAttributes(s, joints1Idx, weights1Idx,
+                                       &joints1, &weights1, &skin1Count,
+                                       loc, "_1"))
+                return false;
+            if (skin1Count != posCount) {
+                Diag(s, ImportSeverity::Error,
+                     kCodeAttributeCountMismatch, loc,
+                     "JOINTS_1/WEIGHTS_1 count differs from POSITION");
+                return false;
+            }
+            for (uint32_t vi = 0; vi < posCount; ++vi) {
+                struct Influence {
+                    uint32_t joint;
+                    float weight;
+                };
+                Influence merged[8];
+                int mergedCount = 0;
+                const auto addInfluence = [&](uint32_t joint, float w) {
+                    const float clamped = std::max(0.0f, w);
+                    for (int k = 0; k < mergedCount; ++k) {
+                        if (merged[k].joint == joint) {
+                            merged[k].weight += clamped;
+                            return;
+                        }
+                    }
+                    merged[mergedCount++] = {joint, clamped};
+                };
+                for (int c = 0; c < 4; ++c)
+                    addInfluence(joints[vi][c], weights[vi][c]);
+                for (int c = 0; c < 4; ++c)
+                    addInfluence(joints1[vi][c], weights1[vi][c]);
+                std::stable_sort(
+                    merged, merged + mergedCount,
+                    [](const Influence& a, const Influence& b) {
+                        return a.weight > b.weight;
+                    });
+                for (int c = 0; c < 4; ++c) {
+                    joints[vi][c] =
+                        c < mergedCount ? merged[c].joint : 0u;
+                    weights[vi][c] =
+                        c < mergedCount ? merged[c].weight : 0.0f;
+                }
+            }
+        }
+    } else if (hasJoints1 || hasWeights1) {
+        Diag(s, ImportSeverity::Warning, kCodeSkinWeightsDropped, loc,
+             "JOINTS_1/WEIGHTS_1 without JOINTS_0/WEIGHTS_0 set dropped");
     }
 
     // Morph targets: POSITION deltas are stored for dynamic (GPU)
