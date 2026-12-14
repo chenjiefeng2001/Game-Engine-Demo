@@ -10,6 +10,7 @@
 
 #include "Engine/Core/Config.h"
 #include "Engine/Types.h"
+#include <filesystem>
 #include <string>
 
 namespace Engine {
@@ -81,5 +82,12 @@ namespace Engine {
 
         void BuildDefaults();
     };
+
+    /// Settings hot-reload probe: true when the file's mtime differs
+    /// from *lastWrite (updated on detection). Missing/unreadable file
+    /// returns false and leaves *lastWrite untouched.
+    bool EngineSettingsFileChanged(
+        const std::string& path,
+        std::filesystem::file_time_type& lastWrite);
 
 } // namespace Engine
