@@ -1085,6 +1085,69 @@ TEST(FbxParserTest, BinaryBlendShapeNormalsBecomeNormalDeltas) {
     EXPECT_FLOAT_EQ(target.normalDeltas[2][2], 0.0f);
 }
 
+TEST(FbxParserTest, BinaryBlendShapeTangentsBecomeTangentDeltas) {
+    NodeSpec shapeGeo{
+        "Geometry",
+        {StringProp(std::string("Smile") + '\0' + '\x01' + "Shape"),
+         Int64Prop(960)},
+        {NodeSpec{"Indexes", {IntArrayProp({0, 1, 2})}, {}},
+         NodeSpec{"Vertices",
+                  {DoubleArrayProp({0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                                    2.0})},
+                  {}},
+         NodeSpec{"Tangents",
+                  {DoubleArrayProp({0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+                                    0.0})},
+                  {}}}};
+    NodeSpec channel{
+        "Deformer",
+        {Int64Prop(961),
+         StringProp(std::string("Chan") + '\0' + '\x01' +
+                    "BlendShapeChannel")},
+        {NodeSpec{"FullWeights", {DoubleArrayProp({100.0})}, {}}}};
+    NodeSpec blend{
+        "Deformer",
+        {Int64Prop(962),
+         StringProp(std::string("BS") + '\0' + '\x01' + "BlendShape")},
+        {}};
+    NodeSpec connections{
+        "Connections", {},
+        {NodeSpec{"C",
+                  {StringProp("OO"), Int64Prop(960), Int64Prop(961)}, {}},
+         NodeSpec{"C",
+                  {StringProp("OO"), Int64Prop(961), Int64Prop(962)}, {}},
+         NodeSpec{"C",
+                  {StringProp("OO"), Int64Prop(962), Int64Prop(12345)},
+                  {}}}};
+    auto baseGeom = GeometryNode(DoubleArrayProp({0, 0, 0, 1, 0, 0, 0, 1, 0}),
+                                 {0, 1, -3});
+    baseGeom.children.push_back(NodeSpec{
+        "LayerElementTangent", {},
+        {NodeSpec{"Tangents", {DoubleArrayProp({1.0, 0.0, 0.0})}, {}},
+         NodeSpec{"TangentIndex", {IntArrayProp({0, 0, 0})}, {}}}});
+    auto bytes = BuildFbx(
+        false, 7400,
+        {NodeSpec{"Objects", {}, {baseGeom, shapeGeo, channel, blend}},
+         connections});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                               ? ""
+                               : r.diagnostics[0].message);
+    ASSERT_EQ(r.mesh.morphTargets.size(), 1u);
+    const auto& target = r.mesh.morphTargets[0];
+    ASSERT_EQ(target.tangentDeltas.size(), 3u);
+    // Base tangent is (1,0,0) on every vertex; deltas are shape minus base.
+    EXPECT_FLOAT_EQ(target.tangentDeltas[0][0], -1.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[0][1], 1.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[0][2], 0.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[1][0], 0.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[1][1], 0.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[1][2], 0.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[2][0], 0.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[2][1], 0.0f);
+    EXPECT_FLOAT_EQ(target.tangentDeltas[2][2], 0.0f);
+}
+
 TEST(FbxParserTest, BinaryProgressiveBlendChannelEffectiveWeights) {
     constexpr int64_t kSec = 46186158000LL;
     auto shapeGeo = [](int64_t id, const char* name,

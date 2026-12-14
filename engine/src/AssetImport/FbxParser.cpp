@@ -1321,6 +1321,7 @@ struct FbxShapeMorph {
     std::vector<int64_t> indexes;
     std::vector<double> points;
     std::vector<double> normals; // absolute per-point normals (optional)
+    std::vector<double> tangents; // absolute per-point tangents (optional)
     float weight = 1.0f;               // standalone current weight (0..1)
     float channelDefaultWeight = 0.0f; // channel DeformPercent (0..1)
     float targetWeight = 1.0f;         // FullWeights entry (0..1)
@@ -1340,6 +1341,8 @@ struct FbxBakedMorph {
     // Per-deduped-vertex normal deltas (parallel to vertexControl);
     // empty when the shape carries no Normals.
     std::vector<std::array<float, 3>> vertexNormalDeltas;
+    // Per-deduped-vertex tangent deltas; empty without shape Tangents.
+    std::vector<std::array<float, 3>> vertexTangentDeltas;
     float weight = 1.0f; // channel default weight (DeformPercent, 0..1)
     float targetWeight = 1.0f;
     int64_t channelKey = 0;
@@ -2021,9 +2024,26 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                 bakedNormals = shape.normals;
                 bakeNormalArray(&bakedNormals);
             }
+            const bool shapeTangentsValid =
+                !shape.tangents.empty() &&
+                shape.tangents.size() == shape.points.size() &&
+                shape.tangents.size() % 3 == 0;
+            if (!shape.tangents.empty() && !shapeTangentsValid) {
+                result->diagnostics.push_back(
+                    {ImportSeverity::Warning, kCodeFbxStructure, geom.name,
+                     "blend shape tangents malformed; tangents ignored"});
+            }
+            std::vector<double> bakedTangents;
+            if (shapeTangentsValid) {
+                bakedTangents = shape.tangents;
+                bakeNormalArray(&bakedTangents);
+            }
             std::vector<std::array<float, 3>> controlNormals(
                 controlCount, {0.0f, 0.0f, 0.0f});
             std::vector<char> controlHasNormal(controlCount, 0);
+            std::vector<std::array<float, 3>> controlTangents(
+                controlCount, {0.0f, 0.0f, 0.0f});
+            std::vector<char> controlHasTangent(controlCount, 0);
             for (size_t i = 0; i < pointCount; ++i) {
                 const int64_t cp =
                     dense ? static_cast<int64_t>(i) : shape.indexes[i];
@@ -2044,6 +2064,13 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                         static_cast<float>(bakedNormals[i * 3 + 1]),
                         static_cast<float>(bakedNormals[i * 3 + 2])};
                     controlHasNormal[static_cast<size_t>(cp)] = 1;
+                }
+                if (shapeTangentsValid) {
+                    controlTangents[static_cast<size_t>(cp)] = {
+                        static_cast<float>(bakedTangents[i * 3]),
+                        static_cast<float>(bakedTangents[i * 3 + 1]),
+                        static_cast<float>(bakedTangents[i * 3 + 2])};
+                    controlHasTangent[static_cast<size_t>(cp)] = 1;
                 }
             }
             if (shapeNormalsValid) {
@@ -2066,6 +2093,29 @@ bool ProcessGeometry(const FbxNode& geom, MeshImportIR* ir,
                         shaped[0] - baseVertex.normal[0],
                         shaped[1] - baseVertex.normal[1],
                         shaped[2] - baseVertex.normal[2]};
+                }
+            }
+            if (shapeTangentsValid) {
+                // Per-deduped-vertex deltas against each vertex's own
+                // baked base tangent (zero when the base mesh carries
+                // no tangent layer, so the delta is the absolute).
+                baked.vertexTangentDeltas.assign(vertexControl.size(),
+                                                 {0.0f, 0.0f, 0.0f});
+                for (size_t vi = 0; vi < vertexControl.size(); ++vi) {
+                    const int64_t cp = vertexControl[vi];
+                    if (cp < 0 ||
+                        static_cast<size_t>(cp) >= controlCount ||
+                        !controlHasTangent[static_cast<size_t>(cp)])
+                        continue;
+                    const ImportVertex& baseVertex =
+                        ir->vertices[geomFirstVertex +
+                                     static_cast<uint32_t>(vi)];
+                    const auto& shaped =
+                        controlTangents[static_cast<size_t>(cp)];
+                    baked.vertexTangentDeltas[vi] = {
+                        shaped[0] - baseVertex.tangent[0],
+                        shaped[1] - baseVertex.tangent[1],
+                        shaped[2] - baseVertex.tangent[2]};
                 }
             }
             bakedMorphs->push_back(std::move(baked));
@@ -2283,6 +2333,18 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                 normalsNode && !normalsNode->props.empty())
                 DecodeFbxArray(normalsNode->props.front(), true,
                                &morph->normals, nullptr);
+            if (const FbxNode* tangentsNode = FindChild(node, "Tangents");
+                tangentsNode && !tangentsNode->props.empty())
+                DecodeFbxArray(tangentsNode->props.front(), true,
+                               &morph->tangents, nullptr);
+            else if (const FbxNode* layer =
+                         FindChild(node, "LayerElementTangent");
+                     layer) {
+                if (const FbxNode* arr = FindChild(*layer, "Tangents");
+                    arr && !arr->props.empty())
+                    DecodeFbxArray(arr->props.front(), true,
+                                   &morph->tangents, nullptr);
+            }
             for (const auto& prop : node.props) {
                 std::string text;
                 if (PropStringValue(prop, &text)) {
@@ -2834,6 +2896,18 @@ ImportResult FbxParser::ParseFbx(std::vector<uint8_t> bytes) {
                     if (vi < target.normalDeltas.size())
                         target.normalDeltas[vi] =
                             baked.vertexNormalDeltas[i];
+                }
+            }
+            if (!baked.vertexTangentDeltas.empty()) {
+                target.tangentDeltas.assign(result.mesh.vertices.size(),
+                                            {0.0f, 0.0f, 0.0f});
+                for (size_t i = 0; i < baked.vertexTangentDeltas.size();
+                     ++i) {
+                    const uint32_t vi =
+                        baked.firstVertex + static_cast<uint32_t>(i);
+                    if (vi < target.tangentDeltas.size())
+                        target.tangentDeltas[vi] =
+                            baked.vertexTangentDeltas[i];
                 }
             }
             result.mesh.morphTargets.push_back(std::move(target));
