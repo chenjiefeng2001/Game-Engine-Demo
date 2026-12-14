@@ -123,4 +123,17 @@ namespace Engine {
         m_Config.SetFloat("Physics", "gravityScale", p.gravityScale);
     }
 
+    bool EngineSettingsFileChanged(
+        const std::string& path,
+        std::filesystem::file_time_type& lastWrite) {
+        std::error_code ec;
+        const auto current = std::filesystem::last_write_time(path, ec);
+        if (ec) return false;
+        if (current != lastWrite) {
+            lastWrite = current;
+            return true;
+        }
+        return false;
+    }
+
 } // namespace Engine

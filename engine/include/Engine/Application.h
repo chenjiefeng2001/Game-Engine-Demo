@@ -23,6 +23,7 @@
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
 #include "Engine/Rendering/GraphRetirement.h"
+#include <filesystem>
 #include <functional>
 #include "Engine/Editor/EditorCameraInput.h"
 #include "Engine/Editor/ViewportPanel.h"
@@ -307,6 +308,14 @@ public:
   void SetProductionExposure(float exposure);
   bool ProductionShadowEnabled() const { return m_ProductionShadowEnabled; }
   bool ProductionPostFxEnabled() const { return m_PostFxEnabled; }
+  // Build the production shadow config from current engine settings
+  // (clamped); shared by initial setup and settings hot-reload.
+  Rendering::ShadowMapperConfig BuildProductionShadowConfig() const;
+  // Apply loaded graphics settings to live state (vsync, fps cap,
+  // postfx gate; optionally re-initialize the shadow mapper for
+  // size/cascade/distance changes). MSAA samples apply lazily via
+  // EnsureProductionMsaaTarget's cache key.
+  void ApplyEngineSettings(bool reinitializeShadow);
   bool ProductionShadowValid() const;
   uint32_t ProductionShadowMapSize() const;
   // Frame-rate cap from settings (0 = uncapped); applied by sleeping
@@ -701,6 +710,7 @@ private:
   float m_ProductionSSAOStrength = 1.0f;
   bool m_ProductionShadowEnabled = false;
   bool m_PostFxEnabled = true; // settings enablePostFX; gates FXAA post
+  std::filesystem::file_time_type m_SettingsLastWrite{};
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   // Engine settings (config/engine_settings.json): shadow + MSAA tiers.

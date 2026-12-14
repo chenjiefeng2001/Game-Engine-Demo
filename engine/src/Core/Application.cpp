@@ -254,9 +254,12 @@ bool Application::InitWindow() {
   });
   if (gfx.fullscreen)
     m_Window->SetFullscreen(true);
-  m_Window->SetVSync(gfx.vsync);
-  m_TargetFpsCap = std::max(0, gfx.targetFPS);
-  m_PostFxEnabled = gfx.enablePostFX;
+  ApplyEngineSettings(false);
+  {
+    std::error_code ec;
+    m_SettingsLastWrite = std::filesystem::last_write_time(
+        "assets/config/engine_settings.json", ec);
+  }
   Log::Info("Window created {}x{}", winW, winH);
   return true;
 }
@@ -1133,18 +1136,8 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
         "assets/shaders/depth_only.vert", "assets/shaders/depth_only.frag");
     if (m_GL && depthShader && !depthShader->IsFailed() &&
         depthShader->GetNativeHandle() != 0) {
-      Rendering::ShadowMapperConfig shadowConfig;
-      const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
-      shadowConfig.shadowMapSize = static_cast<uint32_t>(
-          std::max(256, std::min(gfx.shadowMapSize, 8192)));
-      shadowConfig.numCascades = static_cast<uint32_t>(
-          std::max(1, std::min(gfx.shadowCascades, 4)));
-      // Cascades cover the configured view-depth range even if the
-      // camera far plane is raised past it (resolution stays at
-      // gameplay range); <=0 in settings means full far coverage.
-      shadowConfig.shadowDistance = std::max(0.0f, gfx.shadowDistance);
-      shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
-      shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
+      const Rendering::ShadowMapperConfig shadowConfig =
+          BuildProductionShadowConfig();
       m_ProductionShadowMapper =
           std::make_unique<Rendering::GLShadowMapper>(*m_GL);
       if (m_ProductionShadowMapper->InitializeGL(shadowConfig)) {
@@ -1245,6 +1238,43 @@ void Application::SetProductionSurfaceGeneration(uint64_t generation) {
 bool Application::ProductionIBLActive() const {
   return m_Production3DMeshRenderer != nullptr &&
          m_Production3DMeshRenderer->HasIBL();
+}
+
+Rendering::ShadowMapperConfig
+Application::BuildProductionShadowConfig() const {
+  Rendering::ShadowMapperConfig shadowConfig;
+  const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  shadowConfig.shadowMapSize = static_cast<uint32_t>(
+      std::max(256, std::min(gfx.shadowMapSize, 8192)));
+  shadowConfig.numCascades = static_cast<uint32_t>(
+      std::max(1, std::min(gfx.shadowCascades, 4)));
+  // Cascades cover the configured view-depth range even if the
+  // camera far plane is raised past it (resolution stays at gameplay
+  // range); <=0 in settings means full far coverage.
+  shadowConfig.shadowDistance = std::max(0.0f, gfx.shadowDistance);
+  shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
+  shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
+  return shadowConfig;
+}
+
+void Application::ApplyEngineSettings(bool reinitializeShadow) {
+  const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  if (m_Window) m_Window->SetVSync(gfx.vsync);
+  m_TargetFpsCap = std::max(0, gfx.targetFPS);
+  m_PostFxEnabled = gfx.enablePostFX;
+  if (reinitializeShadow && m_GL && m_ProductionShadowMapper) {
+    const Rendering::ShadowMapperConfig shadowConfig =
+        BuildProductionShadowConfig();
+    if (!m_ProductionShadowMapper->InitializeGL(shadowConfig)) {
+      // Mapper object stays alive but invalid; the renderer already
+      // gates all shadow use on IsValid(), so this degrades honestly.
+      Log::Warn("[Shadow] settings reload: depth mapper re-init failed; "
+                "shadows unavailable");
+    } else {
+      Log::Info("[Shadow] depth mapper reloaded ({}, {} cascades)",
+                shadowConfig.shadowMapSize, shadowConfig.numCascades);
+    }
+  }
 }
 
 void Application::SetProductionShadowEnabled(bool enabled) {
@@ -3813,6 +3843,16 @@ void Application::Run() {
 
     // Console key bindings (bind command): rising-edge execution.
     ConsoleCommandRegistry::Instance().PollKeyBindings();
+
+    // Settings hot-reload: stat the settings file every 120 frames;
+    // Preferences-window saves land on the same file (9.188).
+    if (m_FrameCount % 120 == 0 &&
+        EngineSettingsFileChanged("assets/config/engine_settings.json",
+                                  m_SettingsLastWrite)) {
+      m_EngineSettings.Load("assets/config/engine_settings.json");
+      ApplyEngineSettings(true);
+      Log::Info("[Settings] reloaded from assets/config/engine_settings.json");
+    }
 
     // ============================================================
     // 阶段 3：UI 帧开始（内含 NewFrame + 输入抢占）

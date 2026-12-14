@@ -483,3 +483,35 @@ TEST(EngineSettingsTest, Type_IsNonCopyable)
                   "EngineSettings must not be copy-assignable");
     SUCCEED();
 }
+
+// ── EngineSettingsFileChanged（热重载探测）──────────────────────
+TEST(EngineSettingsTest, FileChanged_MissingFileIsFalseAndUntouched)
+{
+    TempSettingsFile f("changed_missing");
+    std::filesystem::file_time_type stamp{};
+    EXPECT_FALSE(EngineSettingsFileChanged(f.path(), stamp));
+    EXPECT_EQ(stamp, std::filesystem::file_time_type{});
+}
+
+TEST(EngineSettingsTest, FileChanged_DetectsCreationAndModification)
+{
+    TempSettingsFile f("changed_detect");
+    std::filesystem::file_time_type stamp{};
+    ASSERT_FALSE(f.exists());
+    EXPECT_FALSE(EngineSettingsFileChanged(f.path(), stamp));
+
+    f.writeText("{}");
+    ASSERT_TRUE(f.exists());
+    EXPECT_TRUE(EngineSettingsFileChanged(f.path(), stamp));
+    // Unchanged since detection: no second trigger.
+    EXPECT_FALSE(EngineSettingsFileChanged(f.path(), stamp));
+
+    // Bump the mtime explicitly (deterministic across filesystems).
+    std::error_code ec;
+    const auto bumped = stamp + std::chrono::seconds(5);
+    std::filesystem::last_write_time(f.path(), bumped, ec);
+    ASSERT_FALSE(ec);
+    EXPECT_TRUE(EngineSettingsFileChanged(f.path(), stamp));
+    EXPECT_EQ(stamp, bumped);
+    EXPECT_FALSE(EngineSettingsFileChanged(f.path(), stamp));
+}
