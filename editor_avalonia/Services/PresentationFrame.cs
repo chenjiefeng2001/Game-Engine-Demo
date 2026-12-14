@@ -23,9 +23,24 @@ namespace AvaloniaEditor.Services;
 public sealed class PresentationFrame
 {
     public const int HeaderBytes = Native.EditorBridgeApi.EngineHostFramePacketHeaderBytes;
-    public const int ExpectedBytes = Native.EditorBridgeApi.EngineHostFramePacketBytes;
-    public const int ExpectedWidth = Native.EditorBridgeApi.EngineHostPresentationWidth;
-    public const int ExpectedHeight = Native.EditorBridgeApi.EngineHostPresentationHeight;
+
+    /// <summary>
+    /// 分配容量（最大尺寸）。v1.5 / Slice E 起它是**容量**而不是"帧的大小"：
+    /// 帧的真实尺寸一律来自 packet header。
+    /// </summary>
+    public const int CapacityBytes = Native.EditorBridgeApi.EngineHostFramePacketBytes;
+
+    /// <summary>默认帧尺寸（未 resize 时的尺寸）。**不是**帧尺寸的权威来源。</summary>
+    public const int ExpectedWidth = Native.EditorBridgeApi.EngineHostPresentationDefaultWidth;
+    public const int ExpectedHeight = Native.EditorBridgeApi.EngineHostPresentationDefaultHeight;
+
+    /// <summary>协议允许的最大帧尺寸；超出即拒绝（不截断）。</summary>
+    public const int MaxWidth = Native.EditorBridgeApi.EngineHostPresentationMaxWidth;
+    public const int MaxHeight = Native.EditorBridgeApi.EngineHostPresentationMaxHeight;
+
+    /// <summary>给定帧尺寸所需的确切字节数。</summary>
+    public static int RequiredBytesFor(int width, int height)
+        => Native.EditorBridgeApi.FramePacketBytesFor(width, height);
 
     public int Width { get; }
     public int Height { get; }
@@ -61,10 +76,9 @@ public sealed class PresentationFrame
         error = string.Empty;
 
         if (buffer is null) { error = "packet buffer is null"; return false; }
-        if (length < HeaderBytes) { error = $"packet is shorter than the {HeaderBytes}B header (got {length})"; return false; }
-        if (length != ExpectedBytes)
+        if (length < HeaderBytes)
         {
-            error = $"packet byte count mismatch: expected {ExpectedBytes}, got {length}";
+            error = $"packet is shorter than the {HeaderBytes}B header (got {length})";
             return false;
         }
 
@@ -73,9 +87,18 @@ public sealed class PresentationFrame
         int height = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(4, 4));
         ulong frameId = BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(8, 8));
 
-        if (width != ExpectedWidth || height != ExpectedHeight)
+        // Slice E：尺寸的**唯一**来源是 header。先做范围校验，再做乘法 ——
+        // 顺序不能反：先乘会让损坏 header（如 w=int.MaxValue）静默溢出，
+        // 得到一个"看起来合法"的小 payload 长度。
+        if (width <= 0 || height <= 0)
         {
-            error = $"unexpected frame size {width}x{height} (expected {ExpectedWidth}x{ExpectedHeight})";
+            error = $"frame size must be positive, got {width}x{height}";
+            return false;
+        }
+        if (width > MaxWidth || height > MaxHeight)
+        {
+            error = $"frame size {width}x{height} exceeds the supported maximum "
+                  + $"{MaxWidth}x{MaxHeight}";
             return false;
         }
         if (frameId == 0)
@@ -84,12 +107,20 @@ public sealed class PresentationFrame
             return false;
         }
 
+        // 范围已收敛 ⇒ 该乘法不会溢出（最大 1920*1080*4）。
         int expectedPayload = width * height * 4;
         int available = length - HeaderBytes;
-        if (available != expectedPayload)
+        if (available < expectedPayload)
         {
-            error = $"payload length mismatch: expected {expectedPayload}, got {available}";
+            // 截断：**不**读取越界内存，也不返回半成品帧。
+            error = $"truncated packet: payload needs {expectedPayload}B, got {available}B";
             return false;
+        }
+        if (length > HeaderBytes + expectedPayload)
+        {
+            // 多余的尾巴只可能来自"按最大容量分配的复用缓冲"，是**预期**的：
+            // 调用方必须按 header 的尺寸使用前 expectedPayload 字节。
+            // 这里刻意不报错，但也不把它当作 payload。
         }
 
         var rgba = new byte[expectedPayload];
