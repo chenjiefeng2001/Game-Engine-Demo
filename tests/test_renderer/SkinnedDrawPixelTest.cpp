@@ -9,6 +9,10 @@
 
 #include "SkinningPixelRig.h"
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
 #include "Engine/Animation/AnimationKeyFrame.h"
 #include "Engine/Animation/AnimationLocalTimeline.h"
 #include "Engine/Animation/Skeleton.h"
@@ -1183,6 +1187,227 @@ TEST(SkinnedDrawPixelTest, MorphTangentDeltaRotatesNormalMappedPixels) {
         << "clearing tangent deltas must restore base shading";
     EXPECT_NEAR(bindR, controlR, 15)
         << "weight-0 and cleared-deltas frames share the base tangent";
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
+// Tangent handedness (9.166): the same 1x1 normal map encodes the
+// tangent-space +Y direction. With tangent w=+1 the bitangent is
+// cross(N,T)=+Y and the lit normal faces the overhead light; with
+// w=-1 the bitangent flips to -Y and the center goes dark. Two
+// static triangles side by side prove both signs in one draw.
+TEST(SkinnedDrawPixelTest, TangentHandednessFlipsNormalMappedPixels) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "TangentHandedness", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+
+    auto shader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // 1x1 normal map, tangent-space (0,1,0) -> RGBA (128,255,128,255).
+    static const uint8_t kNormalPng[] = {
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+        0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+        0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 104, 248, 223, 240,
+        31, 0, 7, 1, 2, 255, 39, 31, 202, 23, 0, 0, 0, 0, 73, 69, 78,
+        68, 174, 66, 96, 130};
+    const std::string normalPath =
+        (std::filesystem::temp_directory_path() /
+         "tangent_handedness_normal.png")
+            .string();
+    {
+        std::ofstream out(normalPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(kNormalPng),
+                  sizeof(kNormalPng));
+    }
+    Engine::TextureGpuCache textureCache;
+    Engine::TextureGpuResourceKey texKey;
+    texKey.identity = Engine::TextureGpuCache::HashBytes(
+        normalPath.data(), normalPath.size());
+    texKey.contentDigest = Engine::TextureGpuCache::HashBytes(
+        kNormalPng, sizeof(kNormalPng));
+    texKey.uploadSemantics = 2;
+    const auto normalTex =
+        textureCache.Acquire(texKey, normalPath, 1, 1, false, *factory);
+    ASSERT_NE(normalTex, nullptr) << "normal texture acquire failed";
+    ASSERT_TRUE(normalTex->IsValid());
+
+    const auto makeTriangle = [](float cx, float handedness) {
+        std::vector<Engine::Vertex3D> verts;
+        const Engine::Vec3 pts[3] = {Engine::Vec3(cx - 0.8f, -0.8f, 0),
+                                     Engine::Vec3(cx + 0.8f, -0.8f, 0),
+                                     Engine::Vec3(cx, 0.8f, 0)};
+        for (const auto& p : pts) {
+            Engine::Vertex3D v;
+            v.position = p;
+            v.normal = Engine::Vec3(0, 0, 1);
+            v.tangent = Engine::Vec4(1, 0, 0, handedness);
+            verts.push_back(v);
+        }
+        return verts;
+    };
+    const auto plusVerts = makeTriangle(-1.5f, 1.0f);
+    const auto minusVerts = makeTriangle(1.5f, -1.0f);
+
+    const auto makeObject = [](const char* name,
+                               const std::vector<Engine::Vertex3D>& verts) {
+        auto go = std::make_shared<GameObject>(name);
+        auto* mc = go->AddComponent<MeshComponent>();
+        mc->m_Color = {1.0f, 1.0f, 1.0f, 1.0f};
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            verts, std::vector<uint32_t>{0, 1, 2}));
+        return go;
+    };
+    auto plusObj = makeObject("HandedPlus", plusVerts);
+    auto minusObj = makeObject("HandedMinus", minusVerts);
+    std::vector<GameObject*> objects{plusObj.get(), minusObj.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(shader);
+    renderer.SetAmbientColor({0.1f, 0.1f, 0.1f});
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0, 0, 6});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+    {
+        MeshRenderer::Light light;
+        light.intensity = 6.0f;
+        renderer.AddLight(light);
+    }
+
+    {
+        Engine::AssetImport::MeshMaterialBinding binding;
+        binding.firstMaterialAvailable = true;
+        binding.slotCount = 1;
+        Engine::AssetImport::MaterialBindingEntry entry;
+        entry.available = true;
+        entry.material.normal.present = true;
+        entry.material.baseColorFactor[0] = 1.0f;
+        entry.material.baseColorFactor[1] = 1.0f;
+        entry.material.baseColorFactor[2] = 1.0f;
+        entry.material.baseColorFactor[3] = 1.0f;
+        entry.material.roughnessFactor = 1.0f;
+        entry.material.metallicFactor = 0.0f;
+        entry.normal.present = true;
+        entry.normal.resolved = true;
+        entry.normal.gpu = normalTex;
+        binding.slots.push_back(entry);
+        const auto sharedBinding =
+            std::make_shared<const Engine::AssetImport::MeshMaterialBinding>(
+                binding);
+        Engine::MeshGpuSpan span;
+        span.firstIndex = 0;
+        span.indexCount = 3;
+        span.materialIndex = 0xFFFFFFFFu;
+        const std::vector<uint8_t> flags(3, 0x07);
+        for (const auto& [obj, verts] :
+             {std::pair<const std::shared_ptr<GameObject>&,
+                        const std::vector<Engine::Vertex3D>&>(plusObj,
+                                                              plusVerts),
+              std::pair<const std::shared_ptr<GameObject>&,
+                        const std::vector<Engine::Vertex3D>&>(minusObj,
+                                                              minusVerts)}) {
+            auto* mc = obj->GetComponent<MeshComponent>();
+            Engine::MeshGpuResourceKey key;
+            key.identity = mc->GetAssetIdentity();
+            key.payloadDigest = Engine::MeshGpuCache::ComputePayloadDigest(
+                verts, std::vector<uint32_t>{0, 1, 2}, {span}, flags);
+            renderer.SetMeshMaterialBinding(key, sharedBinding);
+        }
+    }
+
+    const auto project = [&](const Engine::Vec3& world) {
+        const glm::mat4 view = glm::make_mat4(camera.GetViewMatrix().Data());
+        const glm::mat4 proj =
+            glm::make_mat4(camera.GetProjectionMatrix().Data());
+        const glm::vec4 clip =
+            proj * view * glm::vec4(world.x, world.y, world.z, 1.0f);
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        return std::pair<int, int>{
+            static_cast<int>((ndc.x * 0.5f + 0.5f) * (kSize - 1)),
+            static_cast<int>((ndc.y * 0.5f + 0.5f) * (kSize - 1))};
+    };
+    const auto [plusPx, plusPy] = project({-1.5f, 0.0f, 0.0f});
+    const auto [minusPx, minusPy] = project({1.5f, 0.0f, 0.0f});
+
+    glfwMakeContextCurrent(window);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.Viewport(0, 0, kSize, kSize);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    renderer.Render(objects);
+    gl.Finish();
+    const auto readAt = [&](int px, int py) {
+        std::array<uint8_t, 4> out{0, 0, 0, 0};
+        gl.ReadPixels(px, py, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+        return out;
+    };
+    const auto plusPix = readAt(plusPx, plusPy);
+    const auto minusPix = readAt(minusPx, minusPy);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const int plusR = static_cast<int>(plusPix[0]);
+    const int minusR = static_cast<int>(minusPix[0]);
+    EXPECT_GT(plusR, 50)
+        << "w=+1 center must be lit (normal follows +Y bitangent), got "
+        << plusR;
+    EXPECT_GT(plusR - minusR, 40)
+        << "w=-1 must go dark (bitangent flipped): plus=" << plusR
+        << " minus=" << minusR;
 
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
