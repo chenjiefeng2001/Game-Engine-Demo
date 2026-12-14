@@ -1095,6 +1095,22 @@ TEST_F(EditorBridgeTest, TransformRoundTrip) {
     EXPECT_NE(EditorSession_SetEntityPosition(m_Session, 9999, junk), 0);
 }
 
+TEST_F(EditorBridgeTest, ViewportPickGuardsAndMissesOnSpriteScene) {
+    ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
+
+    // Viewport not yet sized: pick is a guarded miss.
+    EXPECT_EQ(EditorSession_ViewportPick(m_Session, 0.0f, 0.0f), -1);
+
+    // GP01's scene is sprite-only (no MeshComponents), so the CPU
+    // triangle pick deterministically misses everywhere; the hit
+    // path itself is covered by the EngineHost pick-detail tests
+    // over mesh scenes.
+    EditorSession_SetViewportSize(m_Session, 800, 600);
+    EditorSession_SetViewportCameraPosition(m_Session, 0.0f, 0.0f, 4.0f);
+    EXPECT_EQ(EditorSession_ViewportPick(m_Session, 0.0f, 0.0f), -1);
+    EXPECT_EQ(EditorSession_ViewportPick(m_Session, 50.0f, 50.0f), -1);
+}
+
 TEST_F(EditorBridgeTest, AssetQueryContract) {
     ASSERT_EQ(EditorSession_OpenProject(m_Session, kManifest, kScene), 1);
     const int32_t n = EditorSession_GetAssetCount(m_Session);

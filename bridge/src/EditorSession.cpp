@@ -33,6 +33,7 @@
 #include <Engine/Core/Content/Utf8Path.h>
 #include <Engine/Core/GameObject/GameObject.h>
 #include <Engine/Core/GameObject/Component.h>
+#include <Engine/Core/GameObject/MeshComponent.h>
 #include <Engine/Core/GameObject/ComponentRegistry_Go.h>
 #include <Engine/Core/GameObject/SpriteComponent.h>
 #include <Engine/Core/RHI/RenderQueue.h>
@@ -6138,11 +6139,110 @@ void EditorSession::ViewportKeyUp(int32_t key) {
 }
 
 int32_t EditorSession::ViewportPick(float ndcX, float ndcY) {
-    if (!m_ViewportInitialized || !m_EditScene) return -1;
+    if (!m_ViewportInitialized || !m_EditScene || !m_Application) return -1;
 
-    // TODO: Phase 7-B 完成后，这里应从引擎 ViewportPanel 的 ID 纹理读取实体 ID
-    // 当前返回 -1 表示无命中
-    return -1;
+    // CPU raycast against static mesh triangles (same algorithm as
+    // EngineHost::GetViewportPickDetail): cast from the editor camera
+    // through the NDC point and return the nearest MeshComponent hit
+    // entity id, or -1 on miss. Skinned deformations are not modeled
+    // (bind-pose static mesh is tested, matching the host pick).
+    const Engine::EditorCamera& camera =
+        m_Application->GetViewportPanel().GetCamera();
+    const float width = static_cast<float>(m_ViewportWidth);
+    const float height = static_cast<float>(m_ViewportHeight);
+    if (width <= 0.0f || height <= 0.0f) return -1;
+    const float aspect = width / height;
+    const Engine::Vec3 focus = camera.GetFocusPoint();
+    const Engine::Vec3 forward = camera.GetForwardVector();
+    const Engine::Vec3 right = camera.GetRightVector();
+    const Engine::Vec3 up = camera.GetUpVector();
+    const float distance = camera.GetDistance();
+    Engine::Vec3 origin(focus.x - forward.x * distance,
+                        focus.y - forward.y * distance,
+                        focus.z - forward.z * distance);
+    Engine::Vec3 direction = forward;
+    if (camera.GetProjectionType() ==
+        Engine::CameraProjectionType::Orthographic) {
+        const float halfHeight = camera.GetOrthographicSize();
+        origin = Engine::Vec3(
+            origin.x + right.x * ndcX * halfHeight * aspect +
+                         up.x * ndcY * halfHeight,
+            origin.y + right.y * ndcX * halfHeight * aspect +
+                         up.y * ndcY * halfHeight,
+            origin.z + right.z * ndcX * halfHeight * aspect +
+                         up.z * ndcY * halfHeight);
+    } else {
+        const float halfFov =
+            camera.GetFieldOfView() * 3.14159265358979323846f / 360.0f;
+        const float tanHalf = std::tan(halfFov);
+        direction = Engine::Vec3(
+            forward.x + right.x * ndcX * tanHalf * aspect +
+                          up.x * ndcY * tanHalf,
+            forward.y + right.y * ndcX * tanHalf * aspect +
+                          up.y * ndcY * tanHalf,
+            forward.z + right.z * ndcX * tanHalf * aspect +
+                          up.z * ndcY * tanHalf);
+        direction = Engine::Vec3::Normalize(direction);
+    }
+
+    float bestT = std::numeric_limits<float>::max();
+    uint64_t bestEntity = 0;
+    int triangleBudget = 200000;
+    for (Engine::GameObject* object : m_EditScene->GetAllEntities()) {
+        if (triangleBudget <= 0) break;
+        if (!object || !object->IsActiveInHierarchy()) continue;
+        auto* meshComp = object->GetComponent<Engine::MeshComponent>();
+        if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+            continue;
+        const auto mesh = meshComp->GetMesh();
+        if (!mesh || mesh->GetVertices().empty()) continue;
+        const auto& vertices = mesh->GetVertices();
+        const auto& indices = mesh->GetIndices();
+        if (indices.size() < 3) continue;
+        const Engine::Mat4& world = object->GetTransform().GetWorldMatrix();
+        const auto toWorld = [&](const Engine::Vertex3D& vertex) {
+            return Engine::Vec3{
+                world.data[0] * vertex.position.x +
+                    world.data[4] * vertex.position.y +
+                    world.data[8] * vertex.position.z + world.data[12],
+                world.data[1] * vertex.position.x +
+                    world.data[5] * vertex.position.y +
+                    world.data[9] * vertex.position.z + world.data[13],
+                world.data[2] * vertex.position.x +
+                    world.data[6] * vertex.position.y +
+                    world.data[10] * vertex.position.z + world.data[14]};
+        };
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            if (--triangleBudget <= 0) break;
+            const uint32_t i0 = indices[i];
+            const uint32_t i1 = indices[i + 1];
+            const uint32_t i2 = indices[i + 2];
+            if (i0 >= vertices.size() || i1 >= vertices.size() ||
+                i2 >= vertices.size()) {
+                continue;
+            }
+            const Engine::Vec3 a = toWorld(vertices[i0]);
+            const Engine::Vec3 b = toWorld(vertices[i1]);
+            const Engine::Vec3 c = toWorld(vertices[i2]);
+            const Engine::Vec3 edge1 = b - a;
+            const Engine::Vec3 edge2 = c - a;
+            const Engine::Vec3 p = Engine::Vec3::Cross(direction, edge2);
+            const float det = Engine::Vec3::Dot(edge1, p);
+            if (std::fabs(det) < 1e-7f) continue;
+            const float invDet = 1.0f / det;
+            const Engine::Vec3 s = origin - a;
+            const float u = Engine::Vec3::Dot(s, p) * invDet;
+            if (u < 0.0f || u > 1.0f) continue;
+            const Engine::Vec3 q = Engine::Vec3::Cross(s, edge1);
+            const float v = Engine::Vec3::Dot(direction, q) * invDet;
+            if (v < 0.0f || u + v > 1.0f) continue;
+            const float t = Engine::Vec3::Dot(edge2, q) * invDet;
+            if (t <= 1e-4f || t >= bestT) continue;
+            bestT = t;
+            bestEntity = object->GetID();
+        }
+    }
+    return bestEntity != 0 ? static_cast<int32_t>(bestEntity) : -1;
 }
 
 void EditorSession::SetGizmoMode(int32_t mode) {
