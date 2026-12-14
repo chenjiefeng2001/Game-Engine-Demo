@@ -125,11 +125,33 @@ JobHandle JobSystem::ParallelFor(int32 begin, int32 end,
     }();
     if (!counterJob) return JobHandle::Invalid;
 
-    counterJob->unfinishedPrereqs.store(numBatches, std::memory_order_relaxed);
-
-    bool hasDependency = dependency.IsValid();
+    // Publish the prerequisite count BEFORE registering on the
+    // dependency, then resolve it under the same lock OnJobCompleted
+    // uses to copy+erase dependents: either the append lands before
+    // the completion copy (and the completion decrements us), or the
+    // dependency is already gone from the map (already completed) and
+    // we release our own placeholder. Ordering the store first closes
+    // the window where a completion decrement could be overwritten.
+    const bool hasDependency = dependency.IsValid();
+    counterJob->unfinishedPrereqs.store(
+        numBatches + (hasDependency ? 1 : 0), std::memory_order_relaxed);
+    bool waitForDep = false;
     if (hasDependency) {
-        counterJob->unfinishedPrereqs.fetch_add(1, std::memory_order_relaxed);
+        bool found = false;
+        {
+            std::lock_guard lock(m_JobMapMutex);
+            auto it = m_JobMap.find(dependency.id);
+            if (it != m_JobMap.end()) {
+                it->second->dependents.push_back(counterId);
+                found = true;
+            }
+        }
+        if (found) {
+            waitForDep = true;
+        } else {
+            counterJob->unfinishedPrereqs.fetch_sub(
+                1, std::memory_order_acq_rel);
+        }
     }
 
     // 派发各批次（分散到不同 worker 的本地队列）
@@ -150,39 +172,34 @@ JobHandle JobSystem::ParallelFor(int32 begin, int32 end,
             job->id       = id;
             job->func     = std::move(batchFunc);
             job->priority = priority;
+            // A batch gated on the dependency needs prereq 1 so the
+            // dependency's completion decrement (1->0) enqueues it;
+            // with 0 the decrement wraps negative and it never runs.
+            job->unfinishedPrereqs.store(waitForDep ? 1 : 0,
+                                         std::memory_order_relaxed);
             job->dependents.push_back(counterId);
             m_JobMap[id] = std::move(job);
             m_PendingCount.fetch_add(1, std::memory_order_release);
             return id;
         }();
 
-        if (hasDependency) {
-            auto depJob = [&]() -> Job* {
-                std::lock_guard lock(m_JobMapMutex);
-                auto it = m_JobMap.find(dependency.id);
-                return (it != m_JobMap.end()) ? it->second.get() : nullptr;
-            }();
-            if (depJob) {
-                std::lock_guard lock(m_JobMapMutex);
-                depJob->dependents.push_back(batchId);
+        bool enqueuedDirect = !waitForDep;
+        if (waitForDep) {
+            // Attach to the dependency if it is still pending; if it
+            // completed in the meantime (erased from the map), its
+            // completion already decremented the counter via the
+            // registration above, so run this batch directly.
+            std::lock_guard lock(m_JobMapMutex);
+            auto it = m_JobMap.find(dependency.id);
+            if (it != m_JobMap.end()) {
+                it->second->dependents.push_back(batchId);
+                enqueuedDirect = false;
             }
         }
 
-        if (!hasDependency) {
+        if (enqueuedDirect) {
             // 分散到各 worker 本地队列
             EnqueueToWorker(static_cast<uint32>(batch % m_ThreadCount), batchId);
-        }
-    }
-
-    if (hasDependency) {
-        auto depJob = [&]() -> Job* {
-            std::lock_guard lock(m_JobMapMutex);
-            auto it = m_JobMap.find(dependency.id);
-            return (it != m_JobMap.end()) ? it->second.get() : nullptr;
-        }();
-        if (depJob) {
-            std::lock_guard lock(m_JobMapMutex);
-            depJob->dependents.push_back(counterId);
         }
     }
 
