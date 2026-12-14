@@ -613,6 +613,50 @@ TEST(FbxParserTest, BinaryThirdUvLayerFillsUv2) {
                 Engine::AssetImport::kVertexFlagUv2Valid);
 }
 
+TEST(FbxParserTest, BinaryTangentBinormalLayersFillTangentAndHandedness) {
+    NodeSpec normalLayer{"LayerElementNormal", {},
+                         {NodeSpec{"Normals",
+                                  {FloatArrayProp({0, 0, 1})}, {}},
+                          NodeSpec{"NormalIndex",
+                                   {IntArrayProp({0, 0, 0, 0})}, {}}}};
+    NodeSpec tangentLayer{"LayerElementTangent", {},
+                          {NodeSpec{"Tangents",
+                                   {FloatArrayProp({1, 0, 0})}, {}},
+                           NodeSpec{"TangentIndex",
+                                    {IntArrayProp({0, 0, 0, 0})}, {}}}};
+    // Binormal 0 = (0,-1,0) opposes cross(N,T)=(0,1,0): negative
+    // handedness. Binormal 1 = (0,1,0): positive.
+    NodeSpec binormalLayer{"LayerElementBinormal", {},
+                           {NodeSpec{"Binormals",
+                                    {FloatArrayProp({0, -1, 0, 0, 1, 0})}, {}},
+                            NodeSpec{"BinormalIndex",
+                                     {IntArrayProp({0, 1, 0, 1})}, {}}}};
+    auto quad = GeometryNode(FloatArrayProp({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}),
+                             {0, 1, 2, -4}, &normalLayer);
+    quad.children.push_back(tangentLayer);
+    quad.children.push_back(binormalLayer);
+    auto bytes = BuildFbx(false, 7400,
+                          {NodeSpec{"Objects", {}, {quad}}});
+    const ImportResult r = Parse(bytes);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty()
+                              ? ""
+                              : r.diagnostics[0].code + " " +
+                                    r.diagnostics[0].message);
+    ASSERT_GE(r.mesh.vertices.size(), 4u);
+    const auto& v0 = r.mesh.vertices[0];
+    EXPECT_TRUE(v0.flags & Engine::AssetImport::kVertexFlagTangentValid);
+    EXPECT_FLOAT_EQ(v0.tangent[0], 1.0f);
+    EXPECT_FLOAT_EQ(v0.tangent[1], 0.0f);
+    EXPECT_FLOAT_EQ(v0.tangent[2], 0.0f);
+    EXPECT_FLOAT_EQ(v0.normal[2], 1.0f);
+    EXPECT_TRUE(v0.flags &
+                Engine::AssetImport::kVertexFlagTangentNegHanded);
+    const auto& v1 = r.mesh.vertices[1];
+    EXPECT_TRUE(v1.flags & Engine::AssetImport::kVertexFlagTangentValid);
+    EXPECT_EQ(v1.flags & Engine::AssetImport::kVertexFlagTangentNegHanded,
+              0u);
+}
+
 TEST(FbxParserTest, AsciiVideoTextureReferenceFillsNormalSlot) {
     const std::string text =
         "; FBX 7.4.0 project file\n"
