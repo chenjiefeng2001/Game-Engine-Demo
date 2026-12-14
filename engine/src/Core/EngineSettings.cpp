@@ -20,7 +20,7 @@ namespace Engine {
         m_Defaults.SetBool("Graphics", "vsync", true);
         m_Defaults.SetInt("Graphics", "targetFPS", 60);
         m_Defaults.SetFloat("Graphics", "renderScale", 1.0f);
-        m_Defaults.SetBool("Graphics", "enablePostFX", false);
+        m_Defaults.SetBool("Graphics", "enablePostFX", true);
         m_Defaults.SetInt("Graphics", "shadowMapSize", 2048);
         m_Defaults.SetInt("Graphics", "msaaSamples", 4);
         m_Defaults.SetInt("Graphics", "shadowCascades", 4);

@@ -42,7 +42,7 @@ namespace Engine {
             bool   vsync            = true;
             int32  targetFPS        = 60;
             float  renderScale      = 1.0f;
-            bool   enablePostFX     = false;
+            bool   enablePostFX     = true;
             int32  shadowMapSize    = 2048;
             int32  msaaSamples      = 4;     // 0=off, else snapped to 2/4/8
             int32  shadowCascades   = 4;     // 1..4 (Application clamps)
