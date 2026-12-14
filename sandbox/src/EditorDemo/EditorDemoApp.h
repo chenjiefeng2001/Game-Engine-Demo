@@ -69,6 +69,19 @@ protected:
                 if (GameObject* found = m_Scene->FindObject(objectName))
                     m_Editor.OnSelectionChanged(found);
             });
+        // Console 文件:行点击 → VS Code 跳转（code -g）；路径来自引擎
+        // 日志自带的 __FILE__（内部字符串），整参加引号后执行。
+        m_ConsolePanel.SetOpenInIdeCallback(
+            [](const std::string& file, int line) {
+                const std::string cmd =
+                    "code -g \"" + file + ":" + std::to_string(line) + "\"";
+                const int rc = std::system(cmd.c_str());
+                if (rc != 0) {
+                    Engine::Log::Warn(
+                        "[EditorDemo] open-in-ide failed (rc={}): {}:{}",
+                        rc, file, line);
+                }
+            });
         m_Editor.RegisterPerformance(&m_PerfWindow);
         m_HierarchyPanel.Init();          // EventBus 订阅：视口点选 → 树高亮
 

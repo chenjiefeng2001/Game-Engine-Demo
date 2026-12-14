@@ -34,6 +34,29 @@ TEST(ConsolePanelPing, CallbackReceivesObjectName) {
     EXPECT_EQ(calls, 2);
 }
 
+TEST(ConsolePanelPing, OpenInIdeDispatchesFileAndLine) {
+    ConsolePanel panel;
+    // No callback bound: harmless no-op.
+    panel.NotifyOpenInIde("src/main.cpp", 42);
+
+    std::string file;
+    int line = -1;
+    panel.SetOpenInIdeCallback([&](const std::string& f, int l) {
+        file = f;
+        line = l;
+    });
+    panel.NotifyOpenInIde("src/main.cpp", 42);
+    EXPECT_EQ(file, "src/main.cpp");
+    EXPECT_EQ(line, 42);
+
+    // Replacing the callback supersedes the previous one.
+    int second = 0;
+    panel.SetOpenInIdeCallback([&](const std::string&, int) { ++second; });
+    panel.NotifyOpenInIde("src/other.cpp", 7);
+    EXPECT_EQ(second, 1);
+    EXPECT_EQ(file, "src/main.cpp");
+}
+
 TEST(ConsolePanelPing, ReplacementCallbackSupersedesPrevious) {
     ConsolePanel panel;
     int first = 0, second = 0;
