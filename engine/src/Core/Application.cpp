@@ -236,6 +236,9 @@ void Application::RegisterSubsystem(std::string name, SubsystemPhase phase,
 
 bool Application::InitWindow() {
   if (m_Headless) return true;
+  // Engine settings drive the production shadow/MSAA tiers below;
+  // Load never fails (missing/malformed file falls back to defaults).
+  m_EngineSettings.Load("config/engine_settings.json");
   m_Window = m_Factory.CreateWindow(800, 600, "Engine");
   if (!m_Window) {
     Log::Error("Failed to create window");
@@ -1121,11 +1124,15 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
     if (m_GL && depthShader && !depthShader->IsFailed() &&
         depthShader->GetNativeHandle() != 0) {
       Rendering::ShadowMapperConfig shadowConfig;
-      shadowConfig.shadowMapSize = 2048;
-      shadowConfig.numCascades = 4;
-      // Cascades cover 100m of view depth even if the camera far
-      // plane is raised past it (resolution stays at gameplay range).
-      shadowConfig.shadowDistance = 100.0f;
+      const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+      shadowConfig.shadowMapSize = static_cast<uint32_t>(
+          std::max(256, std::min(gfx.shadowMapSize, 8192)));
+      shadowConfig.numCascades = static_cast<uint32_t>(
+          std::max(1, std::min(gfx.shadowCascades, 4)));
+      // Cascades cover the configured view-depth range even if the
+      // camera far plane is raised past it (resolution stays at
+      // gameplay range); <=0 in settings means full far coverage.
+      shadowConfig.shadowDistance = std::max(0.0f, gfx.shadowDistance);
       shadowConfig.lightDir = Vec3::Normalize(Vec3(5.0f, 10.0f, 5.0f));
       shadowConfig.lightPos = Vec3(5.0f, 10.0f, 5.0f);
       m_ProductionShadowMapper =
@@ -1136,7 +1143,8 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
         m_Production3DMeshRenderer->SetDepthShader(depthShader);
         m_Production3DMeshRenderer->SetShadowEnabled(
             m_ProductionShadowEnabled && ProductionShadowValid());
-        Log::Info("[Shadow] depth mapper ready (2048, 4 cascades)");
+        Log::Info("[Shadow] depth mapper ready ({}, {} cascades)",
+                  shadowConfig.shadowMapSize, shadowConfig.numCascades);
       } else {
         m_ProductionShadowMapper.reset();
         Log::Warn("[Shadow] depth mapper init failed; shadows unavailable");
@@ -1254,8 +1262,16 @@ uint32_t Application::ProductionShadowMapSize() const {
 uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
                                                  uint32_t height) {
   if (!m_GL || width == 0 || height == 0) return 0;
-  if (m_ProductionMsaaFbo != 0 && m_ProductionMsaaWidth == width &&
-      m_ProductionMsaaHeight == height)
+  // Quality tier from engine settings, snapped down to a supported
+  // sample count (0 = single-sample direct rendering).
+  const int32_t requestedMsaa = m_EngineSettings.GetGraphics().msaaSamples;
+  const GLsizei kSamples = requestedMsaa >= 8 ? 8
+                           : requestedMsaa >= 4 ? 4
+                           : requestedMsaa >= 2 ? 2
+                                                : 0;
+  if (m_ProductionMsaaFbo != 0 && kSamples > 0 &&
+      m_ProductionMsaaWidth == width && m_ProductionMsaaHeight == height &&
+      m_ProductionMsaaSamples == static_cast<uint32_t>(kSamples))
     return m_ProductionMsaaFbo;
   if (m_ProductionMsaaFbo != 0) {
     m_GL->DeleteFramebuffers(1, &m_ProductionMsaaFbo);
@@ -1269,7 +1285,12 @@ uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
     m_GL->DeleteRenderbuffers(1, &m_ProductionMsaaDepthRb);
     m_ProductionMsaaDepthRb = 0;
   }
-  constexpr GLsizei kSamples = 4;
+  m_ProductionMsaaSamples = 0;
+  if (kSamples == 0) {
+    m_ProductionMsaaWidth = 0;
+    m_ProductionMsaaHeight = 0;
+    return 0;
+  }
   m_GL->GenRenderbuffers(1, &m_ProductionMsaaColorRb);
   m_GL->BindRenderbuffer(GL_RENDERBUFFER, m_ProductionMsaaColorRb);
   m_GL->RenderbufferStorageMultisample(GL_RENDERBUFFER, kSamples, GL_RGBA8,
@@ -1300,10 +1321,12 @@ uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
     m_ProductionMsaaDepthRb = 0;
     m_ProductionMsaaWidth = 0;
     m_ProductionMsaaHeight = 0;
+    m_ProductionMsaaSamples = 0;
     return 0;
   }
   m_ProductionMsaaWidth = width;
   m_ProductionMsaaHeight = height;
+  m_ProductionMsaaSamples = static_cast<uint32_t>(kSamples);
   return m_ProductionMsaaFbo;
 }
 

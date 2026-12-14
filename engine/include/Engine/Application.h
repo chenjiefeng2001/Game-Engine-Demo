@@ -10,6 +10,7 @@
 #include "Engine/Core/Renderer/OrthographicCamera.h"
 #include "Engine/Core/SubsystemManager.h"
 #include "Engine/Core/SubsystemConfig.h"
+#include "Engine/Core/EngineSettings.h"
 #include "Engine/Core/JobSystem.h"
 #include "Engine/Core/MenuManager.h"
 #include "Engine/Core/NavMesh.h"
@@ -696,6 +697,9 @@ private:
   float m_ProductionSSAOStrength = 1.0f;
   bool m_ProductionShadowEnabled = false;
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
+  // Engine settings (config/engine_settings.json): shadow + MSAA tiers.
+  // Loaded in InitWindow; member defaults apply headless/unloaded.
+  EngineSettings m_EngineSettings;
   bool m_ProductionIBLEnabled = true;
   std::shared_ptr<Rendering::IBLBaker> m_ProductionIBLBaker;
   bool m_ProductionIBLBaked = false;
@@ -739,6 +743,7 @@ private:
   uint32_t m_ProductionMsaaDepthRb = 0;
   uint32_t m_ProductionMsaaWidth = 0;
   uint32_t m_ProductionMsaaHeight = 0;
+  uint32_t m_ProductionMsaaSamples = 0;
   uint32_t EnsureProductionMsaaTarget(uint32_t width, uint32_t height);
   // Binds the MSAA target and clears it with the current GL clear state
   // (the host clears the presentation FBO with that state; the MSAA target

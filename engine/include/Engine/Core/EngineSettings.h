@@ -43,7 +43,10 @@ namespace Engine {
             int32  targetFPS        = 60;
             float  renderScale      = 1.0f;
             bool   enablePostFX     = false;
-            int32  shadowMapSize    = 1024;
+            int32  shadowMapSize    = 2048;
+            int32  msaaSamples      = 4;     // 0=off, else snapped to 2/4/8
+            int32  shadowCascades   = 4;     // 1..4 (Application clamps)
+            float  shadowDistance   = 100.0f; // view-depth coverage; <=0 = camera far
         };
 
         Graphics GetGraphics() const;
