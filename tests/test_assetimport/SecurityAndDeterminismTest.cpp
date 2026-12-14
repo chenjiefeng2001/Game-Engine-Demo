@@ -119,11 +119,43 @@ TEST(AssetImportSecurityTest, RequiredExtensionRejected) {
     EXPECT_TRUE(HasDiag(r, kCodeRequiredExtensionUnsupported));
 }
 
-TEST(AssetImportSecurityTest, DataUriBufferRejected) {
+TEST(AssetImportSecurityTest, DataUriBufferAccepted) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    const auto base64Encode = [](const std::vector<uint8_t>& data) {
+        static const char* kAlphabet =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string out;
+        for (size_t i = 0; i < data.size(); i += 3) {
+            const size_t rem = data.size() - i;
+            const uint32_t b0 = data[i];
+            const uint32_t b1 = rem > 1 ? data[i + 1] : 0;
+            const uint32_t b2 = rem > 2 ? data[i + 2] : 0;
+            out.push_back(kAlphabet[b0 >> 2]);
+            out.push_back(kAlphabet[((b0 & 3) << 4) | (b1 >> 4)]);
+            out.push_back(rem > 1 ? kAlphabet[((b1 & 15) << 2) | (b2 >> 6)]
+                                  : '=');
+            out.push_back(rem > 2 ? kAlphabet[b2 & 63] : '=');
+        }
+        return out;
+    };
+    built.doc["buffers"][0]["uri"] =
+        "data:application/octet-stream;base64," +
+        base64Encode(built.bin);
+    built.json = built.doc.dump();
+    const ImportResult r =
+        GltfParser::ParseGltfJson(ToBytes(built.json), "");
+    ASSERT_TRUE(r.ok)
+        << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    EXPECT_FALSE(HasDiag(r, kCodeDataUriUnsupported));
+    EXPECT_EQ(r.mesh.vertices.size(), 3u);
+}
+
+TEST(AssetImportSecurityTest, MalformedDataUriBufferRejected) {
     const ImportResult r = GltfParser::ParseGltfJson(
         ToBytes("{\"asset\":{\"version\":\"2.0\"},"
-                "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAA\",\"byteLength\":3}],"
-                "\"buffers0\":1}"), "");
+                "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAA\",\"byteLength\":3}]}"),
+        "");
     EXPECT_FALSE(r.ok);
     EXPECT_TRUE(HasDiag(r, kCodeDataUriUnsupported));
 }
@@ -136,10 +168,33 @@ TEST(AssetImportSecurityTest, UriTraversalRejected) {
     EXPECT_TRUE(HasDiag(r, kCodeUriTraversal));
 }
 
-TEST(AssetImportSecurityTest, UriPercentRejected) {
+TEST(AssetImportSecurityTest, UriPercentDecodedAccepted) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, false);
     built.doc["buffers"][0]["uri"] = "tri%2Ebin";
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult r =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(r.ok)
+        << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    EXPECT_FALSE(HasDiag(r, kCodeUriPercentUnsupported));
+}
+
+TEST(AssetImportSecurityTest, UriPercentTraversalStillRejected) {
+    const ImportResult r = GltfParser::ParseGltfJson(
+        ToBytes("{\"asset\":{\"version\":\"2.0\"},"
+                "\"buffers\":[{\"uri\":\"%2e%2e/evil.bin\",\"byteLength\":4}]}"),
+        "");
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(HasDiag(r, kCodeUriTraversal));
+}
+
+TEST(AssetImportSecurityTest, UriPercentMalformedRejected) {
+    TriangleData d;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    built.doc["buffers"][0]["uri"] = "tri%zzbin";
     built.json = built.doc.dump();
     const ImportResult r = GltfParser::ParseGltfJson(ToBytes(built.json), "");
     EXPECT_FALSE(r.ok);

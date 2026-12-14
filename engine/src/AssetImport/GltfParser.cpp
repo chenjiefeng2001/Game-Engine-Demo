@@ -1,5 +1,6 @@
 #include "GltfParser.h"
 
+#include "AssetFileReader.h"
 #include "GlbContainerReader.h"
 #include "ImportLimits.h"
 
@@ -183,11 +184,26 @@ void ReportUriFailure(ParserState& s, const std::string& uri,
 bool ReadExternalFile(ParserState& s, const std::string& uri,
                       std::vector<uint8_t>* bytesOut) {
     const std::string loc = "uri=" + uri;
-    ReportUriFailure(s, uri, loc);
+    if (uri.rfind("data:", 0) == 0) {
+        if (DecodeDataUri(uri, bytesOut)) return true;
+        Diag(s, ImportSeverity::Error, kCodeDataUriUnsupported, loc,
+             "malformed data URI: " + uri);
+        return false;
+    }
+    // Percent-encoded relative URIs decode first; the decoded form
+    // must still pass the traversal/scheme rules.
+    std::string effectiveUri = uri;
+    if (uri.find('%') != std::string::npos) {
+        std::string decoded;
+        if (PercentDecodeUri(uri, &decoded))
+            effectiveUri = decoded;
+    }
+    ReportUriFailure(s, effectiveUri, loc);
     if (HasError(*s.diag)) return false;
     std::string dir = s.sourceDir;
     while (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
-    const std::string path = dir.empty() ? uri : (dir + "/" + uri);
+    const std::string path =
+        dir.empty() ? effectiveUri : (dir + "/" + effectiveUri);
     std::ifstream in(path, std::ios::binary);
     if (!in.good()) {
         Diag(s, ImportSeverity::Error, kCodeExternalBufferReadFail, loc,

@@ -76,6 +76,17 @@ bool ExtractTextureUri(const std::vector<std::string>& toks, std::string* uri) {
 
 bool TextureUriAcceptable(std::vector<ImportDiagnostic>& diag, uint32_t line,
                           const std::string& uri) {
+    // data:/percent-encoded URIs resolve in the shared file reader;
+    // probe-decode here so malformed forms still report below.
+    if (uri.rfind("data:", 0) == 0) {
+        std::vector<uint8_t> scratch;
+        if (DecodeDataUri(uri, &scratch)) return true;
+    } else if (uri.find('%') != std::string::npos) {
+        std::string decoded;
+        if (PercentDecodeUri(uri, &decoded) &&
+            ValidateUri(decoded) == UriStatus::Ok)
+            return true;
+    }
     ReportUriFailure(diag, uri, "line " + std::to_string(line));
     for (const auto& d : diag) {
         if (d.severity == ImportSeverity::Error) return false;

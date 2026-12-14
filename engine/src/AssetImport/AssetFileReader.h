@@ -15,6 +15,16 @@ enum class UriStatus : uint8_t { Ok, DataUri, Scheme, Traversal, Percent, Invali
 
 UriStatus ValidateUri(const std::string& uri);
 
+// Decodes a `data:` URI (RFC2397): base64 payload (strict RFC4648 with
+// padding) when the header carries `;base64`, percent-decoded bytes
+// otherwise. False on malformed input, decoded-NUL in percent form, or
+// when the decoded size exceeds kMaxSourceFileBytes; *out untouched.
+bool DecodeDataUri(const std::string& uri, std::vector<uint8_t>* out);
+
+// Percent-decodes a URI path (%XX hex). False on malformed escapes or
+// a decoded NUL. '+' stays literal (URIs are not form data).
+bool PercentDecodeUri(const std::string& uri, std::string* out);
+
 void ReportUriFailure(std::vector<ImportDiagnostic>& diag,
                       const std::string& uri, const std::string& location);
 
