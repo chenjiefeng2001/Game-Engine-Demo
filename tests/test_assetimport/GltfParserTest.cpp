@@ -1148,6 +1148,128 @@ TEST(GltfParserTest, JointAndWeightAttributesPopulateSkinData) {
     EXPECT_EQ(v2.flags & kVertexFlagSkinValid, 0u);
 }
 
+TEST(GltfParserTest, SecondSkinSetMergesTop4Influences) {
+    // Custom doc: POSITION + JOINTS_0/WEIGHTS_0 + JOINTS_1/WEIGHTS_1.
+    // v0: set0 joints {0,1,2,3} w {.1,.1,.1,.1}; set1 joints {4,..}
+    // w {.6,0,0,0} -> merged top4 {4:.6, 0:.1, 1:.1, 2:.1} /0.9.
+    // v1: joint 7 in both sets (.2+.3=.5), 1 (.2), 2 (.1) -> top3.
+    BuiltDoc built;
+    std::vector<uint8_t>& bin = built.bin;
+    const float positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    for (float f : positions) AppendFloat(bin, f);
+    const uint32_t j0Offset = static_cast<uint32_t>(bin.size());
+    const uint8_t j0[12] = {0, 1, 2, 3, 7, 1, 0, 0, 0, 0, 0, 0};
+    bin.insert(bin.end(), j0, j0 + 12);
+    const uint32_t w0Offset = static_cast<uint32_t>(bin.size());
+    const float w0[12] = {0.1f, 0.1f, 0.1f, 0.1f, 0.2f, 0.2f, 0, 0, 0, 0, 0, 0};
+    for (float f : w0) AppendFloat(bin, f);
+    const uint32_t j1Offset = static_cast<uint32_t>(bin.size());
+    const uint8_t j1[12] = {4, 5, 6, 7, 7, 2, 0, 0, 0, 0, 0, 0};
+    bin.insert(bin.end(), j1, j1 + 12);
+    const uint32_t w1Offset = static_cast<uint32_t>(bin.size());
+    const float w1[12] = {0.6f, 0, 0, 0, 0.3f, 0.1f, 0, 0, 0, 0, 0, 0};
+    for (float f : w1) AppendFloat(bin, f);
+    const uint32_t indicesOffset = static_cast<uint32_t>(bin.size());
+    AppendU16(bin, 0);
+    AppendU16(bin, 1);
+    AppendU16(bin, 2);
+
+    Json& doc = built.doc;
+    doc["asset"] = {{"version", "2.0"}};
+    doc["buffers"] = Json::array(
+        {Json::object({{"uri", "skin2.bin"},
+                       {"byteLength", static_cast<uint32_t>(bin.size())}})});
+    doc["bufferViews"] = Json::array({
+        Json::object({{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}}),
+        Json::object({{"buffer", 0}, {"byteOffset", j0Offset}, {"byteLength", 12}}),
+        Json::object({{"buffer", 0}, {"byteOffset", w0Offset}, {"byteLength", 48}}),
+        Json::object({{"buffer", 0}, {"byteOffset", j1Offset}, {"byteLength", 12}}),
+        Json::object({{"buffer", 0}, {"byteOffset", w1Offset}, {"byteLength", 48}}),
+        Json::object({{"buffer", 0}, {"byteOffset", indicesOffset}, {"byteLength", 6}}),
+    });
+    doc["accessors"] = Json::array({
+        Json::object({{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}),
+        Json::object({{"bufferView", 1}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}),
+        Json::object({{"bufferView", 2}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}),
+        Json::object({{"bufferView", 3}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}),
+        Json::object({{"bufferView", 4}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}),
+        Json::object({{"bufferView", 5}, {"componentType", 5123}, {"count", 3}, {"type", "SCALAR"}}),
+    });
+    Json prim = {{"mode", 4},
+                 {"attributes",
+                  {{"POSITION", 0},
+                   {"JOINTS_0", 1},
+                   {"WEIGHTS_0", 2},
+                   {"JOINTS_1", 3},
+                   {"WEIGHTS_1", 4}}},
+                 {"indices", 5}};
+    Json meshJson;
+    meshJson["primitives"] = Json::array({prim});
+    doc["meshes"] = Json::array({meshJson});
+    doc["nodes"] = Json::array({Json::object({{"mesh", 0}, {"name", "Root"}})});
+    doc["scenes"] = Json::array({Json::object({{"nodes", Json::array({0})}})});
+    doc["scene"] = 0;
+    built.json = doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("skin2.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok) << (result.diagnostics.empty()
+                                   ? ""
+                                   : result.diagnostics[0].message);
+    EXPECT_FALSE(HasDiag(result, kCodeSkinWeightsDropped));
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    const auto& v0 = result.mesh.vertices[0];
+    EXPECT_TRUE(v0.flags & kVertexFlagSkinValid);
+    EXPECT_EQ(v0.boneIndices[0], 4u);
+    EXPECT_EQ(v0.boneIndices[1], 0u);
+    EXPECT_EQ(v0.boneIndices[2], 1u);
+    EXPECT_EQ(v0.boneIndices[3], 2u);
+    EXPECT_NEAR(v0.boneWeights[0], 0.6f / 0.9f, 1e-6f);
+    EXPECT_NEAR(v0.boneWeights[1], 0.1f / 0.9f, 1e-6f);
+    const auto& v1 = result.mesh.vertices[1];
+    EXPECT_TRUE(v1.flags & kVertexFlagSkinValid);
+    // Joint 7 summed across sets (.2+.3=.5), then 1 (.2), then 2 (.1).
+    EXPECT_EQ(v1.boneIndices[0], 7u);
+    EXPECT_EQ(v1.boneIndices[1], 1u);
+    EXPECT_EQ(v1.boneIndices[2], 2u);
+    EXPECT_NEAR(v1.boneWeights[0], 0.5f / 0.8f, 1e-6f);
+    EXPECT_NEAR(v1.boneWeights[1], 0.2f / 0.8f, 1e-6f);
+    EXPECT_NEAR(v1.boneWeights[2], 0.1f / 0.8f, 1e-6f);
+    EXPECT_FLOAT_EQ(v1.boneWeights[3], 0.0f);
+}
+
+TEST(GltfParserTest, UnpairedSecondSkinSetDroppedWithWarning) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t j1Offset = static_cast<uint32_t>(bin.size());
+    const uint8_t zeros[12] = {};
+    bin.insert(bin.end(), zeros, zeros + 12);
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(Json::object(
+        {{"buffer", 0}, {"byteOffset", j1Offset}, {"byteLength", 12}}));
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}));
+    // JOINTS_1 without WEIGHTS_1 (and no _0 set): dropped with warning.
+    built.doc["meshes"][0]["primitives"][0]["attributes"]["JOINTS_1"] =
+        accIndex;
+    built.json = built.doc.dump();
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_TRUE(HasDiag(result, kCodeSkinWeightsDropped));
+    for (const auto& v : result.mesh.vertices)
+        EXPECT_EQ(v.flags & kVertexFlagSkinValid, 0u);
+}
+
 TEST(GltfParserTest, SkinJointsBuildSkeletonFromNodeHierarchy) {
     BuiltDoc built = MakeDefaultTriangle(false);
     // Append JOINTS_0/WEIGHTS_0 accessors + a joint node hierarchy + skin.
