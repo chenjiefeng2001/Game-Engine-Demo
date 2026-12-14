@@ -24,6 +24,8 @@ constexpr uint32_t kComponentTypeUShort = 5123;
 constexpr uint32_t kComponentTypeUInt = 5125;
 constexpr uint32_t kComponentTypeFloat = 5126;
 constexpr uint32_t kPrimitiveModeTriangles = 4;
+constexpr uint32_t kPrimitiveModeTriangleStrip = 5;
+constexpr uint32_t kPrimitiveModeTriangleFan = 6;
 constexpr uint32_t kMaterialNone = 0xFFFFFFFFu;
 
 struct MatCM
@@ -1781,9 +1783,12 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         }
         mode = m;
     }
-    if (mode != kPrimitiveModeTriangles) {
+    if (mode != kPrimitiveModeTriangles &&
+        mode != kPrimitiveModeTriangleStrip &&
+        mode != kPrimitiveModeTriangleFan) {
         Diag(s, ImportSeverity::Error, kCodePrimitiveModeUnsupported, loc,
-             "unsupported primitive mode (only TRIANGLES=4 in v1)");
+             "unsupported primitive mode (TRIANGLES=4, TRIANGLE_STRIP=5, "
+             "TRIANGLE_FAN=6 in v1)");
         return false;
     }
     if (prim.contains("extensions")) {
@@ -2003,6 +2008,42 @@ bool InstantiatePrimitive(ParserState& s, const Json& mesh, uint32_t primIdx,
         indicesCount = posCount;
         localIndices.resize(posCount);
         for (uint32_t i = 0; i < posCount; ++i) localIndices[i] = i;
+    }
+
+    // Strip/fan sequences expand to a plain triangle list (OpenGL
+    // winding conventions: odd strip triangles swap the first two
+    // indices). Degenerate strip triangles are kept, matching GPU
+    // strip semantics (zero-area, invisible).
+    if (mode == kPrimitiveModeTriangleStrip ||
+        mode == kPrimitiveModeTriangleFan) {
+        if (localIndices.size() < 3) {
+            Diag(s, ImportSeverity::Error, kCodeValueInvalid, loc,
+                 "triangle strip/fan primitive has fewer than 3 vertices");
+            return false;
+        }
+        std::vector<uint32_t> tris;
+        tris.reserve((localIndices.size() - 2) * 3);
+        if (mode == kPrimitiveModeTriangleStrip) {
+            for (size_t i = 0; i + 2 < localIndices.size(); ++i) {
+                if (i % 2 == 0) {
+                    tris.push_back(localIndices[i]);
+                    tris.push_back(localIndices[i + 1]);
+                    tris.push_back(localIndices[i + 2]);
+                } else {
+                    tris.push_back(localIndices[i + 1]);
+                    tris.push_back(localIndices[i]);
+                    tris.push_back(localIndices[i + 2]);
+                }
+            }
+        } else {
+            for (size_t i = 1; i + 1 < localIndices.size(); ++i) {
+                tris.push_back(localIndices[0]);
+                tris.push_back(localIndices[i]);
+                tris.push_back(localIndices[i + 1]);
+            }
+        }
+        localIndices = std::move(tris);
+        indicesCount = static_cast<uint32_t>(localIndices.size());
     }
 
     if (s.totalInstancedPrimitives >= kMaxPrimitives) {

@@ -147,6 +147,111 @@ TEST(GltfParserTest, NonIndexedPrimitiveGeneratesSequentialIndices) {
     EXPECT_EQ(result.mesh.indices[2], 2u);
 }
 
+TEST(GltfParserTest, TriangleStripExpandsWithAlternatingWinding) {
+    TriangleData d;
+    d.mode = 5; // TRIANGLE_STRIP
+    d.positionCount = 4;
+    d.normalCount = 4;
+    d.uvCount = 4;
+    d.indexCount = 4;
+    const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    const float nrm[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    for (int i = 0; i < 12; ++i) {
+        d.positions[i] = pos[i];
+        d.normals[i] = nrm[i];
+    }
+    for (int i = 0; i < 8; ++i) d.uvs[i] = uv[i];
+    d.indices[0] = 0;
+    d.indices[1] = 1;
+    d.indices[2] = 2;
+    d.indices[3] = 3;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    // Strip (0,1,2,3): even tri (0,1,2), odd tri swaps first two
+    // -> (2,1,3), preserving winding.
+    EXPECT_EQ(result.mesh.indices,
+              (std::vector<uint32_t>{0, 1, 2, 2, 1, 3}));
+    EXPECT_EQ(result.mesh.primitives[0].indexCount, 6u);
+}
+
+TEST(GltfParserTest, TriangleFanExpandsAroundFirstVertex) {
+    TriangleData d;
+    d.mode = 6; // TRIANGLE_FAN
+    d.positionCount = 4;
+    d.normalCount = 4;
+    d.uvCount = 4;
+    d.indexCount = 4;
+    const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0, 0};
+    const float nrm[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const float uv[8] = {0.5f, 0.5f, 1, 0.5f, 0.5f, 1, 0, 0.5f};
+    for (int i = 0; i < 12; ++i) {
+        d.positions[i] = pos[i];
+        d.normals[i] = nrm[i];
+    }
+    for (int i = 0; i < 8; ++i) d.uvs[i] = uv[i];
+    d.indices[0] = 0;
+    d.indices[1] = 1;
+    d.indices[2] = 2;
+    d.indices[3] = 3;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_EQ(result.mesh.indices,
+              (std::vector<uint32_t>{0, 1, 2, 0, 2, 3}));
+    EXPECT_EQ(result.mesh.primitives[0].indexCount, 6u);
+}
+
+TEST(GltfParserTest, NonIndexedStripExpandsSequentially) {
+    TriangleData d;
+    d.mode = 5;
+    d.hasIndices = false;
+    d.positionCount = 4;
+    d.normalCount = 4;
+    d.uvCount = 4;
+    const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    const float nrm[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    for (int i = 0; i < 12; ++i) {
+        d.positions[i] = pos[i];
+        d.normals[i] = nrm[i];
+    }
+    for (int i = 0; i < 8; ++i) d.uvs[i] = uv[i];
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_EQ(result.mesh.indices,
+              (std::vector<uint32_t>{0, 1, 2, 2, 1, 3}));
+}
+
+TEST(GltfParserTest, StripWithTooFewVerticesFailsClosed) {
+    TriangleData d;
+    d.mode = 5;
+    d.positionCount = 2;
+    d.normalCount = 2;
+    d.uvCount = 2;
+    d.indexCount = 2;
+    d.indices[0] = 0;
+    d.indices[1] = 1;
+    BuiltDoc built = MakeTriangleGltf(d, false);
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(HasDiag(result, kCodeValueInvalid));
+}
+
 TEST(GltfParserTest, GlbEmbeddedTriangleAndBufferViewImage) {
     TriangleData d;
     BuiltDoc built = MakeTriangleGltf(d, /*embedded*/ true);

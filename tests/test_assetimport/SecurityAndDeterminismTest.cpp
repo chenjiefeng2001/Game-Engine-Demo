@@ -206,7 +206,7 @@ TEST(AssetImportSecurityTest, NormalizedUvRejected) {
 
 TEST(AssetImportSecurityTest, UnsupportedPrimitiveMode) {
     TriangleData d;
-    d.mode = 5; // TRIANGLE_STRIP
+    d.mode = 1; // LINES (strip/fan import since 9.162)
     BuiltDoc built = MakeTriangleGltf(d, false);
     ScopedTempDir dir;
     dir.Write("tri.bin", built.bin.data(), built.bin.size());
