@@ -577,4 +577,118 @@ TEST(CSMShadowMathTest, ShadowDistanceClampsSplits) {
             math.GetCSMData().cascades[i].splitDepth));
 }
 
+// Main-pass frustum culling: rigid cubes behind the camera or beyond
+// the far plane must not be drawn; the visible cube draws exactly
+// once and stays lit.
+TEST(ShadowMappingPixelTest, MainPassCullsOutsideFrustum) {
+    if (!glfwInit()) GTEST_SKIP() << "glfwInit failed; pixel test did not run";
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* window =
+        glfwCreateWindow(kSize, kSize, "FrustumCull", nullptr, nullptr);
+    if (!window) {
+        glfwTerminate();
+        GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
+    }
+    glfwMakeContextCurrent(window);
+
+    std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
+        std::make_unique<Engine::OpenGLGraphicsFactory>();
+    std::unique_ptr<Engine::IRenderContext> context =
+        factory->CreateRenderContext(static_cast<void*>(window));
+    if (!context) {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
+    }
+    glfwMakeContextCurrent(window);
+    context->Init();
+    context->OnResize(kSize, kSize);
+
+    GladGLContext& gl =
+        static_cast<Engine::OpenGLContext&>(*context).GetGL();
+    Engine::OpenGLContext& rendererContext =
+        static_cast<Engine::OpenGLContext&>(*context);
+
+    auto litShader = factory->CreateShader(
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.vert"),
+        Engine::Test::ResolveRepoAssetPath("assets/shaders/3d_lit.frag"));
+    ASSERT_TRUE(litShader && litShader->GetNativeHandle() != 0)
+        << "3d_lit program failed to compile/link";
+
+    uint32_t fbo = 0, fboColor = 0, fboDepth = 0;
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.GenTextures(1, &fboColor);
+    gl.BindTexture(GL_TEXTURE_2D, fboColor);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                  GL_UNSIGNED_BYTE, nullptr);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                            GL_TEXTURE_2D, fboColor, 0);
+    gl.GenRenderbuffers(1, &fboDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSize,
+                           kSize);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, fboDepth);
+    ASSERT_EQ(gl.CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<uint32_t>(GL_FRAMEBUFFER_COMPLETE));
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    auto visible = BoxAt("Visible", {0, 0, 0}, 2.0f, 2.0f, 2.0f);
+    // On the view axis extended behind the camera at (6,6,8).
+    auto behind = BoxAt("Behind", {12.0f, 12.0f, 16.0f}, 1.0f, 1.0f, 1.0f);
+    // ~500m along the view-forward axis: beyond the 100m far plane.
+    auto beyondFar =
+        BoxAt("BeyondFar", {-250.0f, -250.0f, -340.0f}, 10.0f, 10.0f, 10.0f);
+    std::vector<GameObject*> objects{visible.get(), behind.get(),
+                                     beyondFar.get()};
+
+    MeshRenderer renderer(*factory, *context);
+    renderer.SetShader(litShader);
+    renderer.SetAmbientColor({0.30f, 0.30f, 0.40f});
+    renderer.AddLight({{2.5f, 5.0f, 2.5f}, {1.0f, 1.0f, 1.0f}, 3.0f});
+    PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({6.0f, 6.0f, 8.0f});
+    camera.LookAt({0, 0, 0});
+    renderer.SetCamera(&camera);
+
+    glfwMakeContextCurrent(window);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.Viewport(0, 0, kSize, kSize);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.ClearDepth(0.0);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.DepthFunc(GL_GREATER);
+    rendererContext.GetAndResetDrawCallCount();
+    renderer.Render(objects);
+    gl.Finish();
+    const uint32_t draws = rendererContext.GetAndResetDrawCallCount();
+    EXPECT_EQ(draws, 1u)
+        << "only the visible cube may draw (behind/far culled), draws="
+        << draws;
+
+    const glm::mat4 view = glm::make_mat4(camera.GetViewMatrix().Data());
+    const glm::mat4 proj = glm::make_mat4(camera.GetProjectionMatrix().Data());
+    const glm::vec4 clip = proj * view * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    ASSERT_GT(clip.w, 0.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    const int px = static_cast<int>((ndc.x * 0.5f + 0.5f) * (kSize - 1));
+    const int py = static_cast<int>((ndc.y * 0.5f + 0.5f) * (kSize - 1));
+    std::array<uint8_t, 4> center{0, 0, 0, 0};
+    gl.ReadPixels(px, py, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, center.data());
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    EXPECT_GT(static_cast<int>(center[0]), 40)
+        << "visible cube center must stay lit, got " << (int)center[0];
+
+    gl.DeleteFramebuffers(1, &fbo);
+    gl.DeleteTextures(1, &fboColor);
+    gl.DeleteRenderbuffers(1, &fboDepth);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
 } // namespace
