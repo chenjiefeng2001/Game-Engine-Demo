@@ -643,11 +643,16 @@ ImportResult PlyParser::ParsePly(std::vector<uint8_t> bytes) {
                 double ny = uz * vx - ux * vz;
                 double nz = ux * vy - uy * vx;
                 const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
-                const bool valid = len > 1e-300;
-                if (valid) {
+                if (len > 1e-300) {
                     nx /= len;
                     ny /= len;
                     nz /= len;
+                } else {
+                    // Zero-area face: +Z fallback, matching the OBJ /
+                    // glTF generated-normal degenerate policy.
+                    nx = 0.0;
+                    ny = 0.0;
+                    nz = 1.0;
                 }
                 for (int c = 0; c < 3; ++c) {
                     if (ir.vertices.size() >= kMaxTotalVertices) {
@@ -659,12 +664,10 @@ ImportResult PlyParser::ParsePly(std::vector<uint8_t> bytes) {
                     v.position[0] = static_cast<float>(p[c][0]);
                     v.position[1] = static_cast<float>(p[c][1]);
                     v.position[2] = static_cast<float>(p[c][2]);
-                    if (valid) {
-                        v.normal[0] = static_cast<float>(nx);
-                        v.normal[1] = static_cast<float>(ny);
-                        v.normal[2] = static_cast<float>(nz);
-                        v.flags |= kVertexFlagNormalValid;
-                    }
+                    v.normal[0] = static_cast<float>(nx);
+                    v.normal[1] = static_cast<float>(ny);
+                    v.normal[2] = static_cast<float>(nz);
+                    v.flags |= kVertexFlagNormalValid;
                     if (cols.hasUv) {
                         const auto& uv =
                             data.uvs[static_cast<size_t>(tri[c])];

@@ -228,6 +228,26 @@ TEST(PlyParserTest, OutOfRangeAndDegenerateFacesFailClosed) {
     EXPECT_TRUE(HasCode(deg, Engine::AssetImport::kCodePlyFaceDegenerate));
 }
 
+TEST(PlyParserTest, ZeroAreaFaceWithoutNormalsFallsBackToPlusZ) {
+    // Collinear positions: 3 indices but zero area. The flat-shading
+    // path must emit the +Z fallback normal (OBJ/glTF policy), not a
+    // zero normal with the valid flag clear.
+    const ImportResult r = Parse(BytesOf(
+        "ply\nformat ascii 1.0\nelement vertex 3\n"
+        "property float x\nproperty float y\nproperty float z\n"
+        "element face 1\nproperty list uchar int vertex_indices\n"
+        "end_header\n0 0 0\n1 0 0\n2 0 0\n3 0 1 2\n"));
+    ASSERT_TRUE(r.ok);
+    ASSERT_EQ(r.mesh.vertices.size(), 3u);
+    for (const auto& v : r.mesh.vertices) {
+        EXPECT_TRUE(v.flags &
+                    Engine::AssetImport::kVertexFlagNormalValid);
+        EXPECT_FLOAT_EQ(v.normal[0], 0.0f);
+        EXPECT_FLOAT_EQ(v.normal[1], 0.0f);
+        EXPECT_FLOAT_EQ(v.normal[2], 1.0f);
+    }
+}
+
 TEST(PlyParserTest, TruncatedBinaryFailsClosed) {
     std::vector<uint8_t> bytes = BytesOf(
         "ply\nformat binary_little_endian 1.0\nelement vertex 3\n"
