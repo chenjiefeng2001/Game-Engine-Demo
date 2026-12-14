@@ -1717,6 +1717,89 @@ TEST(GltfParserTest, ColorZeroFloatVec3ParsesIntoIr) {
     EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[3], 1.0f);
 }
 
+TEST(GltfParserTest, ColorOnePromotedWhenColorZeroAbsent) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t colorOffset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.25f, 0.5f, 0.75f, 0.5f, 0.25f, 0.0f, 1.0f, 1.0f, 0.5f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", colorOffset}, {"byteLength", 36}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
+    attrs["COLOR_1"] = accIndex;
+    attrs["COLOR_2"] = accIndex; // beyond _1: still warns + drops
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_TRUE(HasDiag(result, kCodeVertexColorDropped))
+        << "COLOR_2 must still warn";
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    EXPECT_TRUE(result.mesh.vertices[0].flags & kVertexFlagColorValid);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[0], 0.25f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[1], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[2], 0.75f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[3], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].color[0], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[0], 1.0f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[2], 0.5f);
+}
+
+TEST(GltfParserTest, ColorZeroAndOneMultiply) {
+    BuiltDoc built = MakeDefaultTriangle(false);
+    auto& bin = built.bin;
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const uint32_t c0Offset = static_cast<uint32_t>(bin.size());
+    for (float f : {1.0f, 0.5f, 0.25f, 0.5f, 1.0f, 0.5f, 0.25f, 0.25f, 1.0f})
+        AppendFloat(bin, f);
+    const uint32_t c1Offset = static_cast<uint32_t>(bin.size());
+    for (float f : {0.5f, 0.5f, 1.0f, 1.0f, 0.25f, 0.5f, 0.5f, 1.0f, 0.5f})
+        AppendFloat(bin, f);
+    built.doc["buffers"][0]["byteLength"] = static_cast<uint32_t>(bin.size());
+    const uint32_t bvIndex =
+        static_cast<uint32_t>(built.doc["bufferViews"].size());
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", c0Offset}, {"byteLength", 36}}));
+    built.doc["bufferViews"].push_back(
+        Json::object({{"buffer", 0}, {"byteOffset", c1Offset}, {"byteLength", 36}}));
+    const uint32_t accIndex =
+        static_cast<uint32_t>(built.doc["accessors"].size());
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    built.doc["accessors"].push_back(Json::object(
+        {{"bufferView", bvIndex + 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}));
+    auto& attrs = built.doc["meshes"][0]["primitives"][0]["attributes"];
+    attrs["COLOR_0"] = accIndex;
+    attrs["COLOR_1"] = accIndex + 1;
+    built.json = built.doc.dump();
+
+    ScopedTempDir dir;
+    dir.Write("tri.bin", built.bin.data(), built.bin.size());
+    const ImportResult result =
+        GltfParser::ParseGltfJson(ToBytes(built.json), dir.Path());
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(HasDiag(result, kCodeVertexColorDropped));
+    ASSERT_EQ(result.mesh.vertices.size(), 3u);
+    // Component-wise product: v0 (1,.5,.25)x(.5,.5,1) = (.5,.25,.25).
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[0], 0.5f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[1], 0.25f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[0].color[2], 0.25f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[1].color[1], 0.25f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[0], 0.125f);
+    EXPECT_FLOAT_EQ(result.mesh.vertices[2].color[2], 0.5f);
+}
+
 TEST(GltfParserTest, TexCoordOneParsesIntoUv1) {
     BuiltDoc built = MakeDefaultTriangle(false);
     auto& bin = built.bin;
