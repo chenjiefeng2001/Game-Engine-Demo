@@ -15,6 +15,7 @@
 #include "Engine/ConsoleCommandRegistry.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
+#include "Engine/Debug/ScreenshotCapture.h"
 
 using namespace Engine;
 
@@ -158,6 +159,63 @@ TEST(ConsoleLog, LevelGlobalAndPerCategory) {
     EXPECT_NE(out.find("No keyword filter support"), std::string::npos) << out;
     // Restore a neutral global level for later suites in this process.
     ASSERT_TRUE(Execute("log level info", out));
+}
+
+TEST(ConsoleQuit, NoApplicationReportsUnavailable) {
+    ASSERT_EQ(Application::GetInstance(), nullptr);
+    std::string out;
+    ASSERT_TRUE(Execute("quit", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("exit", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+}
+
+TEST(ConsoleQuit, HeadlessApplicationCannotQuit) {
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_FALSE(app.RequestQuit());
+        std::string out;
+        ASSERT_TRUE(Execute("quit", out));
+        EXPECT_NE(out.find("headless"), std::string::npos) << out;
+    }
+    EXPECT_EQ(Application::GetInstance(), nullptr);
+}
+
+TEST(ConsoleScreenshot, NoFrameYetReportsUnavailable) {
+    ScreenshotCapture::Clear();
+    TempDirGuard guard;
+    std::string out;
+    ASSERT_TRUE(Execute(("screenshot " + guard.File("none.png")).c_str(), out));
+    EXPECT_NE(out.find("No captured frame"), std::string::npos) << out;
+}
+
+TEST(ConsoleScreenshot, SavesCapturedFrameAsTga) {
+    TempDirGuard guard;
+    // 2x2 RGBA frame with distinct pixels.
+    const uint8_t px[16] = {
+        255, 0, 0, 255, 0, 255, 0, 255,
+        0, 0, 255, 255, 255, 255, 0, 255,
+    };
+    ScreenshotCapture::CaptureFrame(2, 2, px, 4);
+    const std::string base = guard.File("shot");
+    std::string out;
+    ASSERT_TRUE(Execute(("screenshot " + base).c_str(), out));
+    EXPECT_NE(out.find("saved to"), std::string::npos) << out;
+    EXPECT_NE(out.find(".tga"), std::string::npos) << out;
+
+    const std::string tgaPath = base + ".tga";
+    ASSERT_TRUE(std::filesystem::exists(tgaPath));
+    std::ifstream in(tgaPath, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+    ASSERT_EQ(bytes.size(), 18u + 2u * 2u * 3u); // header + RGB24 payload
+    EXPECT_EQ(static_cast<uint8_t>(bytes[2]), 2); // TGA truecolor
+    EXPECT_EQ(static_cast<uint8_t>(bytes[12]) +
+                  (static_cast<uint8_t>(bytes[13]) << 8),
+              2); // width
+    ScreenshotCapture::Clear();
 }
 
 TEST(ConsoleConfig, SaveLoadResetRoundTrip) {

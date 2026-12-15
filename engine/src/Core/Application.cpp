@@ -150,6 +150,12 @@ Application::~Application() {
   CrashHandler::Shutdown();
 }
 
+bool Application::RequestQuit() {
+  if (!m_Window) return false;
+  m_Window->SetShouldClose(true);
+  return true;
+}
+
 bool Application::InitializeHeadless() {
   if (!m_Headless) return false;
   if (m_Initialized) return true;

@@ -121,6 +121,9 @@ public:
   void Shutdown();
   bool IsInitialized() const { return m_Initialized; }
   bool IsHeadless() const { return m_Headless; }
+  /// Ask the main window to close (console `exit`); false when there
+  /// is no window to close (headless).
+  bool RequestQuit();
 
   /// Monotonic application frame counter used by structured logging. It
   /// advances once per PumpOneFrame, independent of render success.
