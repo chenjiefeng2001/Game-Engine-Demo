@@ -75,6 +75,25 @@ public:
     /** 直到 1x1 所需级数（含 level 0），上限 16 */
     static uint32_t LevelCountFor(uint32_t width, uint32_t height) noexcept;
 
+    /**
+     * @brief 选择覆盖 rect 的金字塔级：floor(log2(max(rectW,rectH)))
+     * 钳到 [0, levelCount-1]。越粗的级 min 面越保守（更不易判遮挡）。
+     */
+    static uint32_t LevelForRect(uint32_t rectW, uint32_t rectH,
+                                 uint32_t levelCount) noexcept;
+
+    /**
+     * @brief 查询某级矩形内「各 texel 最小深度」的最大值（子矩形回读）
+     *
+     * 遮挡判定（消费者侧）：被测_bounds 最近点深度 > 本返回值时，
+     * 矩形内每个 texel 的现存表面都比该界更近 → 可判遮挡。
+     * 矩形越界部分钳到级边界；空矩形/未就绪/级别越界返回 false。
+     * @param level 级别；x/y/w/h 为该级 texel 坐标
+     */
+    bool QueryRectMaxMinDepth(uint32_t level, uint32_t x, uint32_t y,
+                              uint32_t w, uint32_t h,
+                              float* outMaxMin) const;
+
 private:
     bool EnsureResources();
     bool EnsureProgram();
