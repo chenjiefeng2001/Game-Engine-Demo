@@ -110,9 +110,11 @@ void PhysicsDebugDrawAdapter3D::DrawBox(const Vec3& center,
             center + Vec3(halfExtents.x, halfExtents.y, halfExtents.z),
             center + Vec3(-halfExtents.x, halfExtents.y, halfExtents.z),
         };
+        // Corners above are sequentially numbered (not bit-indexed
+        // like Collector::WireBox), so front/back loops are 4-5-6-7.
         constexpr int kEdges[12][2] = {
-            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 7},
-            {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+            {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
         };
         for (const auto& edge : kEdges) {
             AddLine(corners[edge[0]], corners[edge[1]], color);

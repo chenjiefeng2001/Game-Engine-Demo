@@ -13,6 +13,9 @@
 #include "Engine/Core/RHI/IRHICommandList.h"
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/RHI/PSODesc.h"
+#include "Engine/Rendering/DebugDraw/OpenGL/OpenGL46DebugDrawRenderer.h"
+#include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter2D.h"
+#include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter3D.h"
 #include "Engine/Rendering/DeferredLightingPass.h"
 #include "Engine/Rendering/PostProcessPipeline.h"
 #include "Engine/OpenGL/OpenGLContext.h"
@@ -20,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -1371,6 +1375,89 @@ TEST_F(GL46GraphicsTest, DeferredSpotLightPixel) {
     EXPECT_NEAR(px[0], expectedR, 4) << "R got " << (int)px[0] << " want " << expectedR;
     EXPECT_LT(px[1], 8) << "G got " << (int)px[1];
     EXPECT_LT(px[2], 8) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, PhysicsDebugAdaptersRasterizeIntoFrame) {
+    // Pixel proof for the consolidated T-5 physics adapters in
+    // buffered mode (9.262): segments submitted outside the
+    // DebugDraw frame window replay inside it and rasterize.
+    using DebugDrawService = Engine::Rendering::DebugDraw::DebugDraw;
+    using DebugStatus = Engine::Rendering::DebugDraw::Status;
+
+    auto renderer =
+        std::make_unique<Engine::Rendering::DebugDraw::OpenGL46DebugDrawRenderer>(
+            *fixture_.gl, fixture_.context.get());
+    DebugDrawService service;
+    ASSERT_EQ(service.Initialize(std::move(renderer)), DebugStatus::Ok);
+
+    Engine::Rendering::DebugDraw::PhysicsDebugDrawAdapter3D adapter3(service);
+    adapter3.SetBuffered(true);
+    Engine::Rendering::DebugDraw::PhysicsDebugDrawAdapter2D adapter2(service);
+    adapter2.SetBuffered(true);
+
+    // Submissions happen BEFORE BeginFrame (like physics Step).
+    adapter3.DrawBox(Vec3(0.0f, 0.0f, 0.0f), Vec3(0.5f, 0.5f, 0.5f),
+                     Vec4(1.0f, 1.0f, 1.0f, 1.0f), true);
+    adapter3.DrawLine(Vec3(-1.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f),
+                      Vec4(1.0f, 0.0f, 0.0f, 1.0f));
+    adapter2.DrawSegment(Vec2(-0.75f, -0.75f), Vec2(0.75f, -0.75f),
+                         DebugColor(0.0f, 1.0f, 0.0f, 1.0f));
+    ASSERT_GT(adapter3.BufferedSegmentCount(), 12u);
+    ASSERT_GT(adapter2.BufferedSegmentCount(), 0u);
+
+    fixture_.ClearBlack();
+    Engine::Rendering::DebugDraw::View view{};
+    view.viewProjection.Identity();
+    ASSERT_EQ(service.BeginFrame(view, 0.016f), DebugStatus::Ok);
+    adapter3.ReplayBuffered(service);
+    adapter2.ReplayBuffered(service);
+    EXPECT_EQ(adapter3.BufferedSegmentCount(), 0u);
+    EXPECT_EQ(adapter2.BufferedSegmentCount(), 0u);
+    ASSERT_EQ(service.EndFrame(), DebugStatus::Ok);
+    fixture_.gl->Finish();
+
+    std::vector<uint8_t> pixels(static_cast<size_t>(kSize) * kSize * 4, 0);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fixture_.fbo);
+    fixture_.gl->ReadBuffer(GL_COLOR_ATTACHMENT0);
+    fixture_.gl->ReadPixels(0, 0, kSize, kSize, GL_RGBA, GL_UNSIGNED_BYTE,
+                            pixels.data());
+    const auto at = [&](int x, int y) {
+        const size_t i = (static_cast<size_t>(y) * kSize + x) * 4;
+        return std::array<int, 4>{pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]};
+    };
+    int lit = 0;
+    for (int y = 0; y < kSize; ++y) {
+        for (int x = 0; x < kSize; ++x) {
+            const auto p = at(x, y);
+            if (p[0] > 32 || p[1] > 32 || p[2] > 32) ++lit;
+        }
+    }
+    EXPECT_GT(lit, 200) << "box edges + cross lines must rasterize, lit=" << lit;
+
+    // Scan-based assertions: lines exactly on pixel boundaries
+    // (y=0, y=-0.75) rasterize to either neighbouring row, so pin
+    // counts/locations with tolerance instead of single pixels.
+    int redDom = 0, greenDom = 0, whitePx = 0;
+    int greenMinY = kSize, greenMaxY = -1;
+    for (int y = 0; y < kSize; ++y) {
+        for (int x = 0; x < kSize; ++x) {
+            const auto p = at(x, y);
+            if (p[0] > 200 && p[1] < 80) ++redDom;
+            if (p[1] > 200 && p[0] < 80) {
+                ++greenDom;
+                greenMinY = (std::min)(greenMinY, y);
+                greenMaxY = (std::max)(greenMaxY, y);
+            }
+            if (p[0] > 200 && p[1] > 200 && p[2] > 200) ++whitePx;
+        }
+    }
+    EXPECT_GT(whitePx, 200) << "white box edges rasterized, white=" << whitePx;
+    EXPECT_GE(redDom, 100) << "red cross line rasterized, redDom=" << redDom;
+    EXPECT_GE(greenDom, 80) << "green 2D segment rasterized, greenDom=" << greenDom;
+    EXPECT_GE(greenMinY, 14) << "green segment near NDC y=-0.75 row";
+    EXPECT_LE(greenMaxY, 17) << "green segment near NDC y=-0.75 row";
+
+    EXPECT_EQ(service.Shutdown(), DebugStatus::Ok);
 }
 
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
