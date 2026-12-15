@@ -208,11 +208,14 @@ namespace RHI {
         Format   GetFormat() const noexcept override;
         uint32_t GetGLHandle() const noexcept { return m_GLTex; }
         void SetGLHandle(uint32_t handle) noexcept { m_GLTex = handle; }
+        uint32_t GetTarget() const noexcept { return m_Target; }
+        void SetTarget(uint32_t target) noexcept { m_Target = target; }
         void SetSize(uint32_t w, uint32_t h, Format f) noexcept {
             m_Width = w; m_Height = h; m_Format = f;
         }
     private:
         uint32_t m_GLTex = 0;
+        uint32_t m_Target = GL_TEXTURE_2D;
         uint32_t m_Width = 0;
         uint32_t m_Height = 0;
         Format   m_Format = Format::Unknown;
