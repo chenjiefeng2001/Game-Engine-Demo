@@ -391,6 +391,7 @@ add_executable(test_io
     test_io/ConsoleKeyBindingsTest.cpp
     test_io/ConsoleAudioTest.cpp
     test_io/ConsolePhysTest.cpp
+    test_io/ConsoleRDebugTest.cpp
     test_io/ConsoleDisplayTest.cpp
     test_io/ConsoleConfigExecTest.cpp
     test_io/ConsoleCVarTest.cpp
