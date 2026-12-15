@@ -224,6 +224,27 @@ namespace RHI {
          */
         virtual void SetComputeInt(const char* name, int32_t value) { (void)name; (void)value; }
 
+        /**
+         * @brief 设置图形着色器 float uniform（9.246 起；默认空实现）
+         *
+         * 与 SetCompute* 对偶：值由后端在绘制时写入当前图形程序。
+         * 后端基类之外的命令列表默认无操作。
+         */
+        virtual void SetGraphicsFloat(const char* name, float value) { (void)name; (void)value; }
+
+        /** @brief 设置图形着色器 vec3 uniform */
+        virtual void SetGraphicsVec3(const char* name, float x, float y, float z) {
+            (void)name; (void)x; (void)y; (void)z;
+        }
+
+        /** @brief 设置图形着色器 int uniform */
+        virtual void SetGraphicsInt(const char* name, int32_t value) { (void)name; (void)value; }
+
+        /** @brief 设置图形着色器 mat4 uniform（列主序 16 floats） */
+        virtual void SetGraphicsMat4(const char* name, const float* columnMajor16) {
+            (void)name; (void)columnMajor16;
+        }
+
         // ── 描述符绑定 ──
 
         /**

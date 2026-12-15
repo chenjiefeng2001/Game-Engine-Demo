@@ -486,7 +486,6 @@ TEST_F(GL46GraphicsTest, ToneMappingMatchesAcesCurve) {
         params.exposure, params.gamma);
     cmd->End();
     fixture_.gl->Finish();
-    std::fprintf(stderr, "[DBG] after End glerr=%u\n", fixture_.gl->GetError());
 
     const double x = 128.0 / 255.0;
     const double aces = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
@@ -495,6 +494,68 @@ TEST_F(GL46GraphicsTest, ToneMappingMatchesAcesCurve) {
     EXPECT_NEAR(px[0], expected, 3) << "R got " << (int)px[0] << " want " << expected;
     EXPECT_NEAR(px[1], expected, 3) << "G got " << (int)px[1];
     EXPECT_NEAR(px[2], expected, 3) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, DeferredEmissiveOnlyPixel) {
+    Rendering::DeferredLightingPass pass;
+    ASSERT_TRUE(pass.Initialize(*fixture_.device));
+
+    auto makeTex = [&](Format fmt, const void* data) {
+        TextureDesc td;
+        td.width = 8;
+        td.height = 8;
+        td.format = fmt;
+        td.initialData = data;
+        return fixture_.device->CreateTexture(td);
+    };
+    std::vector<uint8_t> albedo(8 * 8 * 4, 255); // white, ao alpha=1
+    std::vector<uint8_t> emissive(8 * 8 * 4, 0);
+    std::vector<uint8_t> normal(8 * 8 * 4);
+    for (int i = 0; i < 64; ++i) {
+        emissive[i * 4 + 1] = 255; // pure green
+        emissive[i * 4 + 3] = 255;
+        normal[i * 4 + 0] = 128;
+        normal[i * 4 + 1] = 128;
+        normal[i * 4 + 2] = 128; // roughness 0.5
+        normal[i * 4 + 3] = 128;
+    }
+    std::vector<float> depth(64, 0.5f);
+    auto tAlbedo = makeTex(Format::RGBA8_UNorm, albedo.data());
+    auto tNormal = makeTex(Format::RGBA8_UNorm, normal.data());
+    auto tEmissive = makeTex(Format::RGBA8_UNorm, emissive.data());
+    auto tDepth = makeTex(Format::D32_Float, depth.data());
+    ASSERT_NE(dynamic_cast<GL46Texture*>(tDepth.get())->GetGLHandle(), 0u);
+
+    Rendering::GPULight light{};
+    light.position = Engine::Vec3(0.0f, 0.0f, 5.0f);
+    light.direction = Engine::Vec3(0.0f, -1.0f, 0.0f);
+    light.color = Engine::Vec4(1.0f, 1.0f, 1.0f, 0.0f); // intensity 0
+    light.range = 10.0f;
+    light.type = 1; // Point (no CSM sampling on this path)
+
+    const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(1, 0, tAlbedo.get());
+    cmd->SetShaderResource(1, 1, tNormal.get());
+    cmd->SetShaderResource(1, 2, tEmissive.get());
+    cmd->SetShaderResource(1, 3, tDepth.get());
+    cmd->SetGraphicsVec3("u_ViewPos", 0.0f, 0.0f, 5.0f);
+    cmd->SetGraphicsVec3("u_AmbientColor", 0.0f, 0.0f, 0.0f);
+    cmd->SetGraphicsMat4("u_View", identity);
+    cmd->SetGraphicsMat4("u_Proj", identity);
+    cmd->SetGraphicsMat4("u_InvProj", identity);
+    pass.Execute(*cmd, &light, 1, nullptr);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_LT(px[0], 8) << "R got " << (int)px[0];
+    EXPECT_GT(px[1], 250) << "G got " << (int)px[1];
+    EXPECT_LT(px[2], 8) << "B got " << (int)px[2];
 }
 
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
