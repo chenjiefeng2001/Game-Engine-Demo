@@ -25,16 +25,7 @@ namespace Rendering {
         constexpr uint32_t kStageGeometry = 1u << 3;
         constexpr uint32_t kStageTessCtrl = 1u << 4;
         constexpr uint32_t kStageTessEval = 1u << 5;
-
-        uint32_t StageFlagsFromSet(uint32_t setIndex) noexcept {
-            // 简单映射：set 0 = vertex, set 1 = fragment, set 2 = compute
-            switch (setIndex) {
-                case 0:  return kStageVertex;
-                case 1:  return kStageFragment;
-                case 2:  return kStageCompute;
-                default: return kStageVertex | kStageFragment;
-            }
-        }
+        // (stageFlags 按反射实际所在阶段赋值，不再按 set 号猜测——9.227)
     }
 
     // ════════════════════════════════════════════════════════
@@ -45,42 +36,57 @@ namespace Rendering {
     {
         PipelineLayoutDesc desc;
 
-        // 合并所有阶段中的 UniformBlock
-        auto allUBs = reflection.GetAllUniformBlocks();
-        for (const auto& ub : allUBs) {
-            DescriptorBinding binding;
-            binding.set     = ub.set;
-            binding.binding = ub.binding;
-            binding.type    = DescriptorType::UniformBuffer;
-            binding.count   = 1;
-            binding.stageFlags = StageFlagsFromSet(ub.set);
-            desc.bindings.push_back(binding);
+        // 逐阶段合并：真实阶段位来自反射所在阶段（此前按 set 号猜测
+        // 阶段是错的）；同一 (set,binding,type) 在多阶段出现时合并为
+        // 一条并或运算 stageFlags（此前 GetAll* 展平后产生重复条目）。
+        const auto addBinding = [&desc](uint32_t set, uint32_t binding,
+                                        DescriptorType type,
+                                        uint32_t stageFlag) {
+            for (auto& existing : desc.bindings) {
+                if (existing.set == set && existing.binding == binding &&
+                    existing.type == type) {
+                    existing.stageFlags |= stageFlag;
+                    return;
+                }
+            }
+            DescriptorBinding b;
+            b.set = set;
+            b.binding = binding;
+            b.type = type;
+            b.count = 1;
+            b.stageFlags = stageFlag;
+            desc.bindings.push_back(b);
+        };
+
+        const struct {
+            const StageReflection* stage;
+            uint32_t flag;
+        } stages[] = {
+            {&reflection.vertex,   kStageVertex},
+            {&reflection.fragment, kStageFragment},
+            {&reflection.geometry, kStageGeometry},
+            {&reflection.compute,  kStageCompute},
+        };
+        for (const auto& entry : stages) {
+            for (const auto& ub : entry.stage->uniformBlocks) {
+                addBinding(ub.set, ub.binding,
+                           DescriptorType::UniformBuffer, entry.flag);
+            }
+            for (const auto& sampler : entry.stage->samplers) {
+                addBinding(sampler.set, sampler.binding,
+                           DescriptorType::SampledImage, entry.flag);
+            }
+            desc.pushConstantSize =
+                std::max(desc.pushConstantSize, entry.stage->pushConstantSize);
         }
 
-        // 合并所有阶段中的 Sampler
-        auto allSamplers = reflection.GetAllSamplers();
-        for (const auto& sampler : allSamplers) {
-            DescriptorBinding binding;
-            binding.set     = sampler.set;
-            binding.binding = sampler.binding;
-            binding.type    = DescriptorType::SampledImage;
-            binding.count   = 1;
-            binding.stageFlags = StageFlagsFromSet(sampler.set);
-            desc.bindings.push_back(binding);
-        }
-
-        // Push Constants
-        desc.pushConstantSize = reflection.vertex.pushConstantSize;
-        if (reflection.fragment.pushConstantSize > desc.pushConstantSize)
-            desc.pushConstantSize = reflection.fragment.pushConstantSize;
-        if (reflection.compute.pushConstantSize > desc.pushConstantSize)
-            desc.pushConstantSize = reflection.compute.pushConstantSize;
-
-        // 按 set 排序
+        // 按 (set, binding, type) 排序，保证 ComputeKey 与反射迭代序无关
         std::sort(desc.bindings.begin(), desc.bindings.end(),
             [](const DescriptorBinding& a, const DescriptorBinding& b) {
                 if (a.set != b.set) return a.set < b.set;
-                return a.binding < b.binding;
+                if (a.binding != b.binding) return a.binding < b.binding;
+                return static_cast<uint8_t>(a.type) <
+                       static_cast<uint8_t>(b.type);
             });
 
         return desc;
