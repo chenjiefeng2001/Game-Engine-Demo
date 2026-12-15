@@ -569,14 +569,38 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "设置抗锯齿模式",
         "r_aa [0|2|4|8|off]",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 2) {
-                out = "Current AA: MSAA x4\n"
-                      "  Options: off, 2, 4, 8\n"
-                      "^3(AA toggle pending GPU backend)^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; display unavailable^7";
                 return;
             }
-            out = "^2Anti-aliasing set to^7 " + args[1]
-                + " ^3(NYI: renderer re-initialization)^7";
+            if (args.size() < 2) {
+                const int32_t samples = app->ProductionMsaaSamples();
+                out = samples > 0
+                          ? "Current AA: MSAA x" + std::to_string(samples) +
+                                "\n  Options: off, 2, 4, 8"
+                          : "Current AA: off\n  Options: off, 2, 4, 8";
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            int32_t requested = -1;
+            if (arg == "off" || arg == "0") {
+                requested = 0;
+            } else {
+                int32 parsed = 0;
+                if (SafeStoi(args[1], parsed)) requested = parsed;
+            }
+            if (requested < 0) {
+                out = "^1Invalid AA mode:^7 '" + args[1] +
+                      "'. Use off, 2, 4, 8";
+                return;
+            }
+            app->SetProductionMsaaSamples(requested);
+            const int32_t applied = app->ProductionMsaaSamples();
+            out = applied > 0
+                      ? "^2Anti-aliasing set to MSAA x" +
+                            std::to_string(applied) + "^7"
+                      : "^2Anti-aliasing off^7";
         }
     });
 

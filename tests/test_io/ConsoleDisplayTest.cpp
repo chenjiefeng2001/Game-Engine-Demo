@@ -85,6 +85,8 @@ TEST(ConsoleDisplay, NoApplicationReportsUnavailable) {
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
     ASSERT_TRUE(Execute("r_fullscreen", out));
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("r_aa 4", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
 }
 
 TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
@@ -120,6 +122,20 @@ TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
         ASSERT_TRUE(Execute("r_fps 0", out));
         EXPECT_EQ(app.ProductionTargetFpsCap(), 0);
         EXPECT_NE(out.find("unlimited"), std::string::npos) << out;
+
+        // AA: default x4 from settings template; settable with snapping.
+        ASSERT_TRUE(Execute("r_aa", out));
+        EXPECT_NE(out.find("MSAA x4"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("r_aa 8", out));
+        EXPECT_EQ(app.ProductionMsaaSamples(), 8);
+        ASSERT_TRUE(Execute("r_aa 3", out));
+        EXPECT_EQ(app.ProductionMsaaSamples(), 2);
+        EXPECT_NE(out.find("MSAA x2"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("r_aa bogus", out));
+        EXPECT_NE(out.find("Invalid AA"), std::string::npos) << out;
+        EXPECT_EQ(app.ProductionMsaaSamples(), 2);
+        ASSERT_TRUE(Execute("r_aa off", out));
+        EXPECT_EQ(app.ProductionMsaaSamples(), 0);
 
         // Fullscreen needs a window.
         ASSERT_TRUE(Execute("r_fullscreen", out));
