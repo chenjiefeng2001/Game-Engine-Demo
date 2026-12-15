@@ -693,6 +693,140 @@ TEST_F(GL46GraphicsTest, DeferredDirectionalLightPixel) {
     EXPECT_LT(px[2], 8) << "B got " << (int)px[2];
 }
 
+namespace {
+
+std::shared_ptr<IRHITexture> MakeConstantTexture(GL46Device& device, Format fmt,
+                                                 const uint8_t* data, uint32_t w,
+                                                 uint32_t h) {
+    TextureDesc td;
+    td.width = w;
+    td.height = h;
+    td.format = fmt;
+    td.initialData = data;
+    return device.CreateTexture(td);
+}
+
+} // namespace
+
+TEST_F(GL46GraphicsTest, BloomExtractThresholdPixel) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+
+    // Bloom Extract has no pipeline slot: create via the registry pair.
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("post_fullscreen_vs");
+    desc.pixelShader = SID("post_bloom_extract");
+    desc.blend.enable = false;
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    auto extractPso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(extractPso.get())->program, 0u);
+
+    uint8_t scene[8 * 8 * 4];
+    for (int i = 0; i < 64; ++i) {
+        scene[i * 4 + 0] = 200;
+        scene[i * 4 + 1] = 100;
+        scene[i * 4 + 2] = 50;
+        scene[i * 4 + 3] = 255;
+    }
+    auto sceneTex = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm,
+                                        scene, 8, 8);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(sceneTex.get())->GetGLHandle(), 0u);
+
+    Rendering::PostProcessUBO params;
+    params.bloomThreshold = 0.25f;
+    params.bloomIntensity = 2.0f;
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    pipeline.UploadParams(*cmd, params);
+    cmd->SetShaderResource(0, 0, sceneTex.get());
+    cmd->SetPipelineState(extractPso.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const double lum = (200.0 / 255.0) * 0.2126 + (100.0 / 255.0) * 0.7152 +
+                       (50.0 / 255.0) * 0.0722;
+    const double amount = std::min(1.0, std::max(0.0, lum - 0.25));
+    const int wantR = static_cast<int>((200.0 / 255.0) * amount * 2.0 * 255.0 + 0.5);
+    const int wantG = static_cast<int>((100.0 / 255.0) * amount * 2.0 * 255.0 + 0.5);
+    const int wantB = static_cast<int>((50.0 / 255.0) * amount * 2.0 * 255.0 + 0.5);
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], wantR, 3) << "R got " << (int)px[0] << " want " << wantR;
+    EXPECT_NEAR(px[1], wantG, 3) << "G got " << (int)px[1] << " want " << wantG;
+    EXPECT_NEAR(px[2], wantB, 3) << "B got " << (int)px[2] << " want " << wantB;
+}
+
+TEST_F(GL46GraphicsTest, FxaaUniformTexturePassesThrough) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::FXAA);
+    ASSERT_NE(pso, nullptr);
+
+    uint8_t color[8 * 8 * 4];
+    for (int i = 0; i < 64; ++i) {
+        color[i * 4 + 0] = 90;
+        color[i * 4 + 1] = 140;
+        color[i * 4 + 2] = 200;
+        color[i * 4 + 3] = 255;
+    }
+    auto tex = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, color, 8, 8);
+    ASSERT_NE(tex, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(0, 0, tex.get());
+    cmd->SetGraphicsVec2("u_TexelSize", 1.0f / 128.0f, 1.0f / 128.0f);
+    cmd->SetPipelineState(pso);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // Uniform input has zero luma edge -> blend 0 -> passthrough.
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 90, 2) << "R got " << (int)px[0];
+    EXPECT_NEAR(px[1], 140, 2) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], 200, 2) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, DofCocPixel) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::DepthOfField);
+    ASSERT_NE(pso, nullptr);
+
+    std::vector<float> depth(64, 0.75f);
+    auto tex = MakeConstantTexture(*fixture_.device, Format::D32_Float,
+                                   reinterpret_cast<const uint8_t*>(depth.data()),
+                                   8, 8);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(tex.get())->GetGLHandle(), 0u);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(0, 0, tex.get());
+    cmd->SetGraphicsFloat("u_FocusDistance", 0.5f);
+    cmd->SetGraphicsFloat("u_FocusRange", 0.5f);
+    cmd->SetPipelineState(pso);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // coc = |0.75 - 0.5| / 0.5 = 0.5 -> R channel ~128.
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 128, 4) << "R got " << (int)px[0];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;

@@ -232,6 +232,11 @@ namespace RHI {
          */
         virtual void SetGraphicsFloat(const char* name, float value) { (void)name; (void)value; }
 
+        /** @brief 设置图形着色器 vec2 uniform */
+        virtual void SetGraphicsVec2(const char* name, float x, float y) {
+            (void)name; (void)x; (void)y;
+        }
+
         /** @brief 设置图形着色器 vec3 uniform */
         virtual void SetGraphicsVec3(const char* name, float x, float y, float z) {
             (void)name; (void)x; (void)y; (void)z;

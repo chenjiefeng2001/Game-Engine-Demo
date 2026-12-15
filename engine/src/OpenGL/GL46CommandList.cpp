@@ -28,6 +28,7 @@ static Logger s_Log("GL46CommandList");
 // Uniform 值类型枚举（compute 与 graphics 共用结构）
 enum class UniformType : uint8_t {
     Float,
+    Vec2,
     Vec3,
     Int,
     Mat4
@@ -749,6 +750,13 @@ void GL46CommandList::SetGraphicsFloat(const char* name, float value) {
                           UniformType::Float, &value, sizeof(value), 0);
 }
 
+void GL46CommandList::SetGraphicsVec2(const char* name, float x, float y) {
+    if (!name) return;
+    const float values[2] = {x, y};
+    UpsertGraphicsUniform(m_Impl->pendingGraphicsUniforms, name,
+                          UniformType::Vec2, values, sizeof(values), 0);
+}
+
 void GL46CommandList::SetGraphicsVec3(const char* name, float x, float y, float z) {
     if (!name) return;
     const float values[3] = {x, y, z};
@@ -776,6 +784,9 @@ void GL46CommandList::ApplyPendingGraphicsUniforms(uint32_t program) {
         switch (u.type) {
             case UniformType::Float:
                 m_GL->Uniform1f(loc, u.data.floatVal[0]);
+                break;
+            case UniformType::Vec2:
+                m_GL->Uniform2f(loc, u.data.floatVal[0], u.data.floatVal[1]);
                 break;
             case UniformType::Vec3:
                 m_GL->Uniform3f(loc, u.data.floatVal[0], u.data.floatVal[1],
