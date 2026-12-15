@@ -14,12 +14,19 @@
 namespace Engine {
 
     // ── 1. 基础网格资产 ──
-    struct Mesh {
+    // NOTE (9.258): this struct was named `Mesh`, colliding with
+    // Engine::Mesh (Core/Renderer/Mesh.h, the CPU geometry class).
+    // Two different types sharing one mangled name is an ODR
+    // violation: the linker could pick the wrong destructor for a
+    // stack instance, which crashed GPUSkinningPixelTest's product
+    // draw case (vector<MeshSpan> teardown over a 24-byte struct).
+    // Renamed to ComponentMesh; Engine::Mesh is solely the geometry class.
+    struct ComponentMesh {
         std::shared_ptr<VertexArray> VAO;
         uint32 IndexCount = 0;
 
-        Mesh() = default;
-        Mesh(std::shared_ptr<VertexArray> vao, uint32 count)
+        ComponentMesh() = default;
+        ComponentMesh(std::shared_ptr<VertexArray> vao, uint32 count)
             : VAO(std::move(vao)), IndexCount(count) {}
     };
 
@@ -41,11 +48,11 @@ namespace Engine {
         const char* GetTypeDisplayName() const override { return "Mesh Renderer"; }
 
         // 公有成员 — 渲染管线直接访问，无需 getter 间接跳转
-        std::shared_ptr<Mesh> TargetMesh;
+        std::shared_ptr<ComponentMesh> TargetMesh;
         std::shared_ptr<Material> TargetMaterial;
 
-        void SetMesh(std::shared_ptr<Mesh> mesh) { TargetMesh = std::move(mesh); }
-        std::shared_ptr<Mesh> GetMesh() const { return TargetMesh; }
+        void SetMesh(std::shared_ptr<ComponentMesh> mesh) { TargetMesh = std::move(mesh); }
+        std::shared_ptr<ComponentMesh> GetMesh() const { return TargetMesh; }
 
         void SetMaterial(std::shared_ptr<Material> material) { TargetMaterial = std::move(material); }
         std::shared_ptr<Material> GetMaterial() const { return TargetMaterial; }
