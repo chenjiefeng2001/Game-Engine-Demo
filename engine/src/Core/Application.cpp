@@ -1322,6 +1322,15 @@ EngineSettings::Audio Application::SanitizeAudioSettings(
   return out;
 }
 
+Audio::AudioBusGains Application::BusGainsFromSettings(
+    const EngineSettings::Audio& in) {
+  const EngineSettings::Audio clean = SanitizeAudioSettings(in);
+  Audio::AudioBusGains gains;
+  gains.music = clean.musicVolume;
+  gains.sfx = clean.sfxVolume;
+  return gains;
+}
+
 bool Application::InitAudio() {
   // Headless/editor hosts stay device-free (same precedent as
   // ResourceManager/FileWatcher above).

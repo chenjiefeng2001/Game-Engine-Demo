@@ -48,6 +48,32 @@ TEST(AudioSettingsSanitize, NonFiniteVolumesFallBackPerField) {
     EXPECT_FLOAT_EQ(out.sfxVolume, 1.0f);
 }
 
+TEST(AudioBusGainsMapping, DefaultsAndPassthrough) {
+    const EngineSettings::Audio defaults;
+    const Audio::AudioBusGains fromDefaults =
+        Application::BusGainsFromSettings(defaults);
+    EXPECT_FLOAT_EQ(fromDefaults.music, 0.8f);
+    EXPECT_FLOAT_EQ(fromDefaults.sfx, 1.0f);
+
+    EngineSettings::Audio in;
+    in.musicVolume = 0.3f;
+    in.sfxVolume = 0.6f;
+    const Audio::AudioBusGains gains = Application::BusGainsFromSettings(in);
+    EXPECT_FLOAT_EQ(gains.music, 0.3f);
+    EXPECT_FLOAT_EQ(gains.sfx, 0.6f);
+    EXPECT_FLOAT_EQ(gains.Gain(Audio::AudioBus::Music), 0.3f);
+    EXPECT_FLOAT_EQ(gains.Gain(Audio::AudioBus::Sfx), 0.6f);
+}
+
+TEST(AudioBusGainsMapping, SanitizesOutOfRangeValues) {
+    EngineSettings::Audio in;
+    in.musicVolume = 5.0f;
+    in.sfxVolume = std::numeric_limits<float32>::quiet_NaN();
+    const Audio::AudioBusGains gains = Application::BusGainsFromSettings(in);
+    EXPECT_FLOAT_EQ(gains.music, 1.0f);
+    EXPECT_FLOAT_EQ(gains.sfx, 1.0f);
+}
+
 TEST(AudioSettingsSanitize, ChannelsFallbackAndClamp) {
     EngineSettings::Audio in;
     in.audioChannels = 0;
