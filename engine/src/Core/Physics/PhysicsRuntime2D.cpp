@@ -171,6 +171,7 @@ bool PhysicsRuntime2D::SetGravity(const Vec2& gravity) {
     if (!m_Running || !m_World) return false;
     if (!std::isfinite(gravity.x) || !std::isfinite(gravity.y)) return false;
     m_World->SetGravity(gravity);
+    m_World->WakeAllBodies(); // sleeping bodies must see the new gravity
     if (m_Scene) m_Scene->SetGravity(gravity);
     return true;
 }

@@ -651,6 +651,17 @@ Vec3 JoltPhysicsWorld::GetGravity() const {
     return Vec3(g.GetX(), g.GetY(), g.GetZ());
 }
 
+void JoltPhysicsWorld::WakeAllBodies() {
+    if (m_BodyMap.empty()) return;
+    std::vector<JPH::BodyID> ids;
+    ids.reserve(m_BodyMap.size());
+    for (const auto& entry : m_BodyMap) {
+        ids.push_back(U64ToBodyID(entry.first));
+    }
+    m_PhysicsSystem.GetBodyInterface().ActivateBodies(
+        ids.data(), static_cast<int>(ids.size()));
+}
+
 void JoltPhysicsWorld::SetContactBeginCallback(ContactCallback3D cb) {
     m_ContactBegin = std::move(cb);
 }

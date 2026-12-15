@@ -151,6 +151,7 @@ bool PhysicsRuntime3D::SetGravity(const Vec3& gravity) {
     if (!std::isfinite(gravity.x) || !std::isfinite(gravity.y) ||
         !std::isfinite(gravity.z)) return false;
     m_World->SetGravity(gravity);
+    m_World->WakeAllBodies(); // Jolt gravity alone does not wake sleepers
     if (m_Scene) m_Scene->SetGravity(Vec2(gravity.x, gravity.y));
     return true;
 }

@@ -77,6 +77,7 @@ public:
 
     void SetGravity(const Vec3& gravity) override;
     Vec3 GetGravity() const override;
+    void WakeAllBodies() override;
 
     void SetContactBeginCallback(ContactCallback3D callback) override;
     void SetContactEndCallback(ContactCallback3D callback) override;
