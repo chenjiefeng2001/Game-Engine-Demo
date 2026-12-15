@@ -5,6 +5,8 @@
 #include "Engine/Platform/PlatformUtils.h"
 #include "Engine/UIManager.h"
 #include "Engine/Core/EditorTheme.h"
+#include "Engine/Application.h"
+#include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
 #include <sstream>
 #include <ctime>
@@ -643,18 +645,31 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "设置主音量（0.0 ~ 1.0）",
         "s_volume <level>",
         [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
             if (args.size() < 2) {
-                out = "Master volume: 1.0 (100%%)";
+                if (!app) {
+                    out = "^3No application instance; audio unavailable^7";
+                    return;
+                }
+                const float cur = app->ProductionAudioMasterVolume();
+                out = "Master volume: " + std::to_string(cur) + " (" +
+                      std::to_string(static_cast<int>(cur * 100.0f)) + "%)" +
+                      (app->ProductionAudioMuted() ? " ^3[muted]^7" : "");
                 return;
             }
             float vol;
-            if (SafeStof(args[1], vol)) {
-                vol = std::max(0.0f, std::min(1.0f, vol));
-                out = "^2Master volume set to^7 " + std::to_string(static_cast<int>(vol * 100.0f)) + "%"
-                    + " ^3(NYI: apply to AudioEngine)^7";
-            } else {
+            if (!SafeStof(args[1], vol)) {
                 out = "^1Invalid volume:^7 '" + args[1] + "'. Use 0.0 ~ 1.0";
+                return;
             }
+            if (!app) {
+                out = "^3No application instance; volume unchanged^7";
+                return;
+            }
+            app->SetProductionAudioMasterVolume(vol);
+            const float applied = app->ProductionAudioMasterVolume();
+            out = "^2Master volume set to^7 " +
+                  std::to_string(static_cast<int>(applied * 100.0f)) + "%";
         }
     });
 
@@ -663,7 +678,18 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "静音/取消静音",
         "s_mute",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^3Mute toggle — pending AudioEngine integration^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; audio unavailable^7";
+                return;
+            }
+            const bool nowMuted = !app->ProductionAudioMuted();
+            app->SetProductionAudioMuted(nowMuted);
+            out = nowMuted ? "^2Muted^7 (s_volume to unmute)"
+                           : "^2Unmuted^7 at " +
+                                 std::to_string(static_cast<int>(
+                                     app->ProductionAudioMasterVolume() * 100.0f)) +
+                                 "%";
         }
     });
 
@@ -672,7 +698,34 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "显示音频调试信息（活动音源/缓冲等）",
         "s_debug",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^3Audio debug — pending AudioEngine query API^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; audio unavailable^7";
+                return;
+            }
+            const char* stateName = "no-engine";
+            std::string stateBuf;
+            if (IAudioEngine* engine = app->GetAudioEngine()) {
+                switch (engine->GetState()) {
+                    case AudioEngineState::Uninitialized: stateName = "uninitialized"; break;
+                    case AudioEngineState::Ready:         stateName = "ready"; break;
+                    case AudioEngineState::Failed:        stateName = "failed"; break;
+                    case AudioEngineState::ShuttingDown:  stateName = "shutting-down"; break;
+                    case AudioEngineState::Shutdown:      stateName = "shutdown"; break;
+                }
+                stateBuf = stateName;
+            }
+            std::ostringstream oss;
+            oss << "Audio: ready=" << (app->ProductionAudioReady() ? "true" : "false")
+                << " state=" << stateBuf
+                << " headless=" << (app->IsHeadless() ? "true" : "false") << "\n"
+                << " master=" << app->ProductionAudioMasterVolume()
+                << " music=" << app->ProductionAudioMusicVolume()
+                << " sfx=" << app->ProductionAudioSfxVolume()
+                << " channels=" << app->ProductionAudioChannels()
+                << " muted=" << (app->ProductionAudioMuted() ? "true" : "false") << "\n"
+                << " active one-shots: " << Audio::GetActiveOneShotCount();
+            out = oss.str();
         }
     });
 
@@ -681,7 +734,18 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "重启音频引擎",
         "s_restart",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^3Audio restart — pending AudioEngine lifecycle^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; audio unavailable^7";
+                return;
+            }
+            if (app->IsHeadless()) {
+                out = "^3Headless application: audio subsystem disabled^7";
+                return;
+            }
+            const bool ready = app->RestartProductionAudio();
+            out = ready ? "^2Audio engine restarted^7"
+                        : "^1Audio restart failed (no device?)^7";
         }
     });
 

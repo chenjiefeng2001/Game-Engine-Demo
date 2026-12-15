@@ -1290,6 +1290,9 @@ void Application::ApplyEngineSettings(bool reinitializeShadow) {
   m_AudioMusicVolume = audioSettings.musicVolume;
   m_AudioSfxVolume = audioSettings.sfxVolume;
   m_AudioChannels = audioSettings.audioChannels;
+  // Settings are authoritative on (re)load: clear transient mute.
+  m_AudioMuted = false;
+  m_AudioPreMuteVolume = m_AudioMasterVolume;
   ApplyAudioSettingsToEngine();
   if (reinitializeShadow && m_GL && m_ProductionShadowMapper) {
     const Rendering::ShadowMapperConfig shadowConfig =
@@ -1369,6 +1372,32 @@ void Application::ApplyAudioSettingsToEngine() {
 
 bool Application::ProductionAudioReady() const {
   return m_AudioEngine && m_AudioEngine->IsInitialized();
+}
+
+void Application::SetProductionAudioMasterVolume(float volume) {
+  m_AudioMasterVolume =
+      std::isfinite(volume) ? std::clamp(volume, 0.0f, 1.0f) : 1.0f;
+  m_AudioPreMuteVolume = m_AudioMasterVolume;
+  m_AudioMuted = false;
+  ApplyAudioSettingsToEngine();
+}
+
+void Application::SetProductionAudioMuted(bool muted) {
+  if (muted == m_AudioMuted) return;
+  if (muted) {
+    m_AudioPreMuteVolume = m_AudioMasterVolume;
+    m_AudioMasterVolume = 0.0f;
+  } else {
+    m_AudioMasterVolume = m_AudioPreMuteVolume;
+  }
+  m_AudioMuted = muted;
+  ApplyAudioSettingsToEngine();
+}
+
+bool Application::RestartProductionAudio() {
+  ShutdownAudio();
+  (void)InitAudio();
+  return ProductionAudioReady();
 }
 
 void Application::SetProductionShadowEnabled(bool enabled) {
