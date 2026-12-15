@@ -933,6 +933,261 @@ TEST_F(GL46GraphicsTest, TextureArraySampleLayer0) {
     EXPECT_NEAR(px[0], 26, 4) << "R got " << (int)px[0]; // 0.1 * 255
 }
 
+TEST_F(GL46GraphicsTest, BloomDownsampleConstantPixel) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::Bloom_Downsample);
+    ASSERT_NE(pso, nullptr);
+
+    uint8_t color[8 * 8 * 4];
+    for (int i = 0; i < 64; ++i) {
+        color[i * 4 + 0] = 80;
+        color[i * 4 + 1] = 160;
+        color[i * 4 + 2] = 240;
+        color[i * 4 + 3] = 255;
+    }
+    auto tex = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, color, 8, 8);
+    ASSERT_NE(tex, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(0, 0, tex.get());
+    cmd->SetGraphicsVec2("u_TexelSize", 1.0f / 8.0f, 1.0f / 8.0f);
+    cmd->SetPipelineState(pso);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // All four Kawase taps land on the same texel color -> average == input.
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 80, 2) << "R got " << (int)px[0];
+    EXPECT_NEAR(px[1], 160, 2) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], 240, 2) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, BloomUpsampleAddsScaledHighPixel) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::Bloom_Upsample);
+    ASSERT_NE(pso, nullptr);
+
+    uint8_t low[8 * 8 * 4], high[8 * 8 * 4];
+    for (int i = 0; i < 64; ++i) {
+        low[i * 4 + 0] = 40;  low[i * 4 + 1] = 80;  low[i * 4 + 2] = 120; low[i * 4 + 3] = 255;
+        high[i * 4 + 0] = 100; high[i * 4 + 1] = 140; high[i * 4 + 2] = 60; high[i * 4 + 3] = 255;
+    }
+    auto tLow = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, low, 8, 8);
+    auto tHigh = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, high, 8, 8);
+    ASSERT_NE(tLow, nullptr);
+    ASSERT_NE(tHigh, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(0, 0, tLow.get());
+    cmd->SetShaderResource(0, 1, tHigh.get());
+    cmd->SetGraphicsFloat("u_Intensity", 0.5f);
+    cmd->SetPipelineState(pso);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // low + high * 0.5 (operand order locked: bindings 0/1 distinct).
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 90, 3) << "R got " << (int)px[0];
+    EXPECT_NEAR(px[1], 150, 3) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], 150, 3) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, BloomCompositeAddsScaledBloomPixel) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::Bloom_Composite);
+    ASSERT_NE(pso, nullptr);
+
+    uint8_t scene[8 * 8 * 4], bloom[8 * 8 * 4];
+    for (int i = 0; i < 64; ++i) {
+        scene[i * 4 + 0] = 50; scene[i * 4 + 1] = 80; scene[i * 4 + 2] = 110; scene[i * 4 + 3] = 255;
+        bloom[i * 4 + 0] = 60; bloom[i * 4 + 1] = 90; bloom[i * 4 + 2] = 120; bloom[i * 4 + 3] = 255;
+    }
+    auto tScene = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, scene, 8, 8);
+    auto tBloom = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, bloom, 8, 8);
+    ASSERT_NE(tScene, nullptr);
+    ASSERT_NE(tBloom, nullptr);
+
+    Rendering::PostProcessUBO params;
+    params.bloomIntensity = 0.5f;
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    pipeline.UploadParams(*cmd, params);
+    cmd->SetShaderResource(0, 0, tScene.get());
+    cmd->SetShaderResource(0, 1, tBloom.get());
+    cmd->SetPipelineState(pso);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // scene + bloom * bloomIntensity(UBO).
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 80, 3) << "R got " << (int)px[0];
+    EXPECT_NEAR(px[1], 125, 3) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], 170, 3) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, BloomChainExtractDownUpCompositePixel) {
+    // End-to-end bloom chain through real intermediate render targets.
+    // ExecuteBloom itself is only a stage sequencer (target/texture
+    // switching is the caller's job, e.g. a RenderGraph pass); this
+    // test performs that switching the way a pass would: per-stage
+    // FBO (wrapping a device texture) + viewport + source bindings.
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+
+    GraphicsPSODesc extractDesc = GraphicsPSODesc::DefaultUI();
+    extractDesc.vertexShader = SID("post_fullscreen_vs");
+    extractDesc.pixelShader = SID("post_bloom_extract");
+    extractDesc.blend.enable = false;
+    extractDesc.depthStencil.depthTest = false;
+    extractDesc.depthStencil.depthWrite = false;
+    extractDesc.rasterizer.cullMode = CullMode::None;
+    auto extractPso = fixture_.device->CreateGraphicsPSO(extractDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(extractPso.get())->program, 0u);
+
+    uint8_t scene[8 * 8 * 4];
+    for (int i = 0; i < 64; ++i) {
+        scene[i * 4 + 0] = 200;
+        scene[i * 4 + 1] = 100;
+        scene[i * 4 + 2] = 50;
+        scene[i * 4 + 3] = 255;
+    }
+    auto tScene = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, scene, 8, 8);
+    auto tExtract = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, nullptr, 8, 8);
+    auto tDown = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, nullptr, 8, 8);
+    auto tUp = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, nullptr, 8, 8);
+    ASSERT_NE(tExtract, nullptr);
+    ASSERT_NE(tScene, nullptr);
+
+    const auto makeFbo = [&](const std::shared_ptr<IRHITexture>& tex) {
+        auto* glTex = dynamic_cast<GL46Texture*>(tex.get());
+        EXPECT_NE(glTex, nullptr);
+        EXPECT_NE(glTex->GetGLHandle(), 0u);
+        GLuint fbo = 0;
+        fixture_.gl->GenFramebuffers(1, &fbo);
+        fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        fixture_.gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                          GL_TEXTURE_2D, glTex->GetGLHandle(), 0);
+        const GLenum status = fixture_.gl->CheckFramebufferStatus(GL_FRAMEBUFFER);
+        EXPECT_EQ(status, GL_FRAMEBUFFER_COMPLETE);
+        return fbo;
+    };
+    const GLuint fboExtract = makeFbo(tExtract);
+    const GLuint fboDown = makeFbo(tDown);
+    const GLuint fboUp = makeFbo(tUp);
+
+    Rendering::PostProcessUBO extractParams;
+    extractParams.bloomThreshold = 0.25f;
+    extractParams.bloomIntensity = 2.0f;
+    Rendering::PostProcessUBO compositeParams;
+    compositeParams.bloomIntensity = 1.0f;
+
+    const auto viewport8 = [] {
+        Viewport vp;
+        vp.x = 0.0f; vp.y = 0.0f; vp.width = 8.0f; vp.height = 8.0f;
+        return vp;
+    };
+    const auto viewportFull = [] {
+        Viewport vp;
+        vp.x = 0.0f; vp.y = 0.0f; vp.width = 128.0f; vp.height = 128.0f;
+        return vp;
+    };
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    // Stage 1: Extract (scene -> tExtract), intensity 2 via UBO.
+    cmd->BindNativeFramebuffer(fboExtract);
+    cmd->SetViewport(viewport8());
+    pipeline.UploadParams(*cmd, extractParams);
+    cmd->SetShaderResource(0, 0, tScene.get());
+    cmd->SetPipelineState(extractPso.get());
+    cmd->Draw(3, 0);
+    // Render-target -> sampler transitions between stages: on this
+    // driver (RTX 3070 Laptop, NVIDIA 621.47) a GL memory barrier
+    // alone is NOT sufficient — back-to-back submission samples the
+    // just-written texture as black; draining the queue (Finish) at
+    // the boundary makes each stage read its predecessor correctly
+    // (verified: barrier-only variant fails with pure-scene output).
+    // A GL46 RenderGraph must respect the same pass-boundary drain
+    // when chaining render targets into samplers.
+    const auto passBoundary = [&] {
+        ResourceBarrierDesc barrier;
+        barrier.type = ResourceBarrierDesc::Type::Transition;
+        cmd->ResourceBarrier(1, &barrier);
+        fixture_.gl->Finish();
+    };
+    passBoundary();
+    // Stage 2: Downsample (tExtract -> tDown); constant input passes through.
+    cmd->BindNativeFramebuffer(fboDown);
+    cmd->SetViewport(viewport8());
+    cmd->SetShaderResource(0, 0, tExtract.get());
+    cmd->SetGraphicsVec2("u_TexelSize", 1.0f / 8.0f, 1.0f / 8.0f);
+    cmd->SetPipelineState(pipeline.GetPSO(Rendering::PostProcessEffect::Bloom_Downsample));
+    cmd->Draw(3, 0);
+    passBoundary();
+    // Stage 3: Upsample (low=tDown + high=tExtract * 1) -> tUp.
+    cmd->BindNativeFramebuffer(fboUp);
+    cmd->SetViewport(viewport8());
+    cmd->SetShaderResource(0, 0, tDown.get());
+    cmd->SetShaderResource(0, 1, tExtract.get());
+    cmd->SetGraphicsFloat("u_Intensity", 1.0f);
+    cmd->SetPipelineState(pipeline.GetPSO(Rendering::PostProcessEffect::Bloom_Upsample));
+    cmd->Draw(3, 0);
+    passBoundary();
+    // Stage 4: Composite (scene + tUp * 1) -> fixture FBO.
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetViewport(viewportFull());
+    pipeline.UploadParams(*cmd, compositeParams);
+    cmd->SetShaderResource(0, 0, tScene.get());
+    cmd->SetShaderResource(0, 1, tUp.get());
+    cmd->SetPipelineState(pipeline.GetPSO(Rendering::PostProcessEffect::Bloom_Composite));
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    fixture_.gl->DeleteFramebuffers(1, &fboExtract);
+    fixture_.gl->DeleteFramebuffers(1, &fboDown);
+    fixture_.gl->DeleteFramebuffers(1, &fboUp);
+
+    // Mirror the chain in float, including 8-bit quantization at each
+    // intermediate store (extract, then down==extract, up==2*extract).
+    const auto q8 = [](double v) {
+        return static_cast<double>(static_cast<int>(std::min(1.0, std::max(0.0, v)) * 255.0 + 0.5)) / 255.0;
+    };
+    const double s[3] = {200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0};
+    const double lum = s[0] * 0.2126 + s[1] * 0.7152 + s[2] * 0.0722;
+    const double amount = std::min(1.0, std::max(0.0, lum - 0.25));
+    double want[3];
+    for (int c = 0; c < 3; ++c) {
+        const double extracted = q8(s[c] * amount * 2.0); // extract store; down passes through
+        const double up = q8(extracted + extracted);      // up store (intensity 1)
+        want[c] = std::min(1.0, s[c] + up) * 255.0;        // composite, intensity 1
+    }
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], want[0], 4) << "R got " << (int)px[0] << " want " << want[0];
+    EXPECT_NEAR(px[1], want[1], 4) << "G got " << (int)px[1] << " want " << want[1];
+    EXPECT_NEAR(px[2], want[2], 4) << "B got " << (int)px[2] << " want " << want[2];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;
