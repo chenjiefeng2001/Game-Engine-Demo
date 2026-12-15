@@ -174,6 +174,7 @@ add_test(NAME test_gp01 COMMAND test_gp01)
 add_executable(test_e2e
     test_e2e/EngineBootTest.cpp
     test_e2e/WindowVSyncTest.cpp
+    test_e2e/RenderScaleTest.cpp
     main.cpp
 )
 target_link_libraries(test_e2e PRIVATE ${COMMON_LIBS})

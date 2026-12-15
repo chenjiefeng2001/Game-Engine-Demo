@@ -1262,6 +1262,9 @@ void Application::ApplyEngineSettings(bool reinitializeShadow) {
   if (m_Window) m_Window->SetVSync(gfx.vsync);
   m_TargetFpsCap = std::max(0, gfx.targetFPS);
   m_PostFxEnabled = gfx.enablePostFX;
+  m_RenderScale = (std::isfinite(gfx.renderScale) && gfx.renderScale > 0.0f)
+                      ? std::max(0.25f, std::min(gfx.renderScale, 2.0f))
+                      : 1.0f;
   if (reinitializeShadow && m_GL && m_ProductionShadowMapper) {
     const Rendering::ShadowMapperConfig shadowConfig =
         BuildProductionShadowConfig();
@@ -1297,6 +1300,19 @@ bool Application::ProductionShadowValid() const {
 
 uint32_t Application::ProductionShadowMapSize() const {
   return m_ProductionShadowMapper ? m_ProductionShadowMapper->GetMapSize() : 0;
+}
+
+void Application::ScaledRenderSize(uint32_t width, uint32_t height,
+                                   float scale, uint32_t* outWidth,
+                                   uint32_t* outHeight) {
+  const float effective =
+      (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;
+  const auto scaleOne = [effective](uint32_t v) {
+    const long rounded = std::lround(static_cast<double>(v) * effective);
+    return static_cast<uint32_t>(std::max(1L, rounded));
+  };
+  if (outWidth) *outWidth = scaleOne(width);
+  if (outHeight) *outHeight = scaleOne(height);
 }
 
 uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
@@ -1375,6 +1391,12 @@ void Application::BeginProductionMsaaTarget() {
   const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
   m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionMsaaFbo);
   if (scissorWasEnabled) m_GL->Disable(GL_SCISSOR_TEST);
+  // Scaled render (full-frame mode only): the caller's viewport is in
+  // presentation pixels; without this the scene would render into the
+  // scaled target at presentation-sized viewport coords (clipped).
+  if (m_ActiveRenderWidth > 0)
+    m_GL->Viewport(0, 0, static_cast<GLint>(m_ActiveRenderWidth),
+                   static_cast<GLint>(m_ActiveRenderHeight));
   m_GL->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
 }
@@ -1384,12 +1406,30 @@ void Application::ResolveProductionMsaa(uint32_t width, uint32_t height) {
     return;
   m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionMsaaFbo);
   m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
-  // Depth blits alongside color so the cavity/AO post (which samples the
-  // presentation depth texture) sees the same surface the resolve drew.
-  m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(width),
-                        static_cast<GLint>(height), 0, 0,
-                        static_cast<GLint>(width), static_cast<GLint>(height),
-                        GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+  const uint32_t srcW = m_ProductionMsaaWidth;
+  const uint32_t srcH = m_ProductionMsaaHeight;
+  if (srcW == width && srcH == height) {
+    // Depth blits alongside color so the cavity/AO post (which samples the
+    // presentation depth texture) sees the same surface the resolve drew.
+    m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(width),
+                          static_cast<GLint>(height), 0, 0,
+                          static_cast<GLint>(width), static_cast<GLint>(height),
+                          GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+  } else {
+    // Scaled resolve: color LINEAR (the scaling filter), depth NEAREST
+    // (the only legal filter for depth blits). One blit cannot mix
+    // filters per attachment, so split by buffer kind.
+    m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(srcW),
+                          static_cast<GLint>(srcH), 0, 0,
+                          static_cast<GLint>(width), static_cast<GLint>(height),
+                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(srcW),
+                          static_cast<GLint>(srcH), 0, 0,
+                          static_cast<GLint>(width), static_cast<GLint>(height),
+                          GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    // Restore the presentation-sized viewport for downstream post passes.
+    m_GL->Viewport(0, 0, static_cast<GLint>(width), static_cast<GLint>(height));
+  }
   m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionRenderTargetFbo);
   m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
 }
@@ -2873,7 +2913,23 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   // MSAA: render the mesh pass into a multisample target sized to the
   // presentation target, then resolve color+depth back before AO/overlays.
   // Zero (creation failed) keeps the single-sample behavior exactly.
-  const uint32_t msaaFbo = EnsureProductionMsaaTarget(targetWidth, targetHeight);
+  // Render scale applies to the internal MSAA target only, and only
+  // in full-frame mode (pane/viewport-rect mode keeps 1.0 so pane
+  // rects stay in presentation pixels). The presentation target and
+  // camera aspect are untouched (uniform scale preserves aspect).
+  m_ActiveRenderWidth = 0;
+  m_ActiveRenderHeight = 0;
+  uint32_t renderWidth = targetWidth;
+  uint32_t renderHeight = targetHeight;
+  if (viewportWidth == 0 && m_RenderScale != 1.0f) {
+    ScaledRenderSize(targetWidth, targetHeight, m_RenderScale, &renderWidth,
+                     &renderHeight);
+    if (renderWidth != targetWidth || renderHeight != targetHeight) {
+      m_ActiveRenderWidth = renderWidth;
+      m_ActiveRenderHeight = renderHeight;
+    }
+  }
+  const uint32_t msaaFbo = EnsureProductionMsaaTarget(renderWidth, renderHeight);
 
   // P4-E Gate B: RenderGraph production path vs Direct Renderer.
   // Default: Direct Renderer (unchanged behavior).
@@ -2902,9 +2958,14 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         [&](Rendering::RenderPassBuilder& b) {
           b.ImportTexture(sPresentation, nullptr, m_ProductionRenderTargetFbo);
           b.WriteTexture(sPresentation);
-          b.SetViewport(static_cast<float>(viewportX),
-              static_cast<float>(viewportY),
-              static_cast<float>(vpWidth), static_cast<float>(vpHeight));
+          if (m_ActiveRenderWidth > 0) {
+            b.SetViewport(0.0f, 0.0f, static_cast<float>(m_ActiveRenderWidth),
+                          static_cast<float>(m_ActiveRenderHeight));
+          } else {
+            b.SetViewport(static_cast<float>(viewportX),
+                static_cast<float>(viewportY),
+                static_cast<float>(vpWidth), static_cast<float>(vpHeight));
+          }
         },
         [&](Engine::RHI::IRHICommandList&) {
           // RenderGraph binds the presentation FBO before this pass.
