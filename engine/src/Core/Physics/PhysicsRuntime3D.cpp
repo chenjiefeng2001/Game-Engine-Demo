@@ -118,6 +118,21 @@ bool PhysicsRuntime3D::Step(float32 realDt, std::string* error) {
     return true;
 }
 
+bool PhysicsRuntime3D::GetGravity(Vec3& out) const {
+    if (!m_Running || !m_World) return false;
+    out = m_World->GetGravity();
+    return true;
+}
+
+bool PhysicsRuntime3D::SetGravity(const Vec3& gravity) {
+    if (!m_Running || !m_World) return false;
+    if (!std::isfinite(gravity.x) || !std::isfinite(gravity.y) ||
+        !std::isfinite(gravity.z)) return false;
+    m_World->SetGravity(gravity);
+    if (m_Scene) m_Scene->SetGravity(Vec2(gravity.x, gravity.y));
+    return true;
+}
+
 size_t PhysicsRuntime3D::GetBodyCount() const {
     return m_Adapter ? m_Adapter->GetBodyCount() : 0u;
 }

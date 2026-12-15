@@ -224,3 +224,49 @@ TEST(T1C_PhysicsRuntime, InvalidDeltaFailsCleanlyAndRuntimeRecovers) {
     EXPECT_TRUE(runtime.Step(1.0f / 60.0f, &error)) << error;
     EXPECT_EQ(runtime.GetBodyCount(), 1u);
 }
+
+TEST(T1C_PhysicsRuntime, GravityAccessorsRoundTripAndGateMotion) {
+    PhysicsRuntime2D idle;
+    Vec2 idleGravity;
+    EXPECT_FALSE(idle.GetGravity(idleGravity)) << "no world while not running";
+    EXPECT_FALSE(idle.SetGravity(Vec2(0.0f, -20.0f)));
+
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f);
+    AddBoxCollider(*body, 0.5f, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime2D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+
+    Vec2 gravity;
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.x, scene.GetGravity().x, 1e-6f);
+    EXPECT_NEAR(gravity.y, scene.GetGravity().y, 1e-6f);
+
+    // NaN/inf rejected, value unchanged.
+    EXPECT_FALSE(runtime.SetGravity(Vec2(0.0f, std::numeric_limits<float>::quiet_NaN())));
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, scene.GetGravity().y, 1e-6f);
+
+    // Zero-G round-trips to world and scene, and the body stops falling.
+    ASSERT_TRUE(runtime.SetGravity(Vec2(0.0f, 0.0f)));
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, 0.0f, 1e-6f);
+    EXPECT_NEAR(scene.GetGravity().y, 0.0f, 1e-6f);
+    const float startY = body->GetTransform().GetPosition().y;
+    StepFrames(runtime, 60);
+    EXPECT_NEAR(body->GetTransform().GetPosition().y, startY, 1e-5f)
+        << "zero gravity: dynamic body must not fall";
+
+    // Restoring scene gravity resumes falling (write-back survives restart).
+    ASSERT_TRUE(runtime.SetGravity(Vec2(0.0f, -9.81f)));
+    runtime.Stop();
+    EXPECT_FALSE(runtime.GetGravity(gravity));
+    ASSERT_TRUE(runtime.Start(scene));
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, -9.81f, 1e-6f);
+    StepFrames(runtime, 30);
+    EXPECT_LT(body->GetTransform().GetPosition().y, startY);
+    runtime.Stop();
+}

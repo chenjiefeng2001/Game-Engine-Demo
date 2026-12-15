@@ -725,16 +725,19 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "设置/查看物理世界重力",
         "phys_gravity <x> <y>",
         [](const std::vector<std::string>& args, std::string& out) {
+            // No live-world access at this layer: never fabricate a
+            // gravity value. The editor bridge shadows this stub
+            // during Play, when runtimes own their worlds (9.253).
             if (args.size() < 3) {
-                out = "Current gravity: (0.0, -9.81)\n"
+                out = "^3Gravity unavailable (no live physics world; "
+                      "gravity applies during editor Play)^7\n"
                       "  Usage: phys_gravity <x> <y>\n"
                       "  e.g. 'phys_gravity 0 -20' for heavier gravity\n"
-                      "       'phys_gravity 0 0' for zero-G\n"
-                      "^3(Gravity change pending physics world access)^7";
+                      "       'phys_gravity 0 0' for zero-G";
                 return;
             }
-            out = "^2Gravity set to^7 (" + args[1] + ", " + args[2] + ")"
-                + " ^3(NYI: apply to physics world)^7";
+            out = "^3No live physics world (gravity applies during "
+                  "editor Play)^7";
         }
     });
 

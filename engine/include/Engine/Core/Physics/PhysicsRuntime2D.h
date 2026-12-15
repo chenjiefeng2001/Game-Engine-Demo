@@ -4,8 +4,10 @@
  * @file PhysicsRuntime2D.h
  * @brief T-1-C：GameObject 生产路径的 2D 物理运行时
  *
- * 所有权：本对象拥有 Box2D World 与 PhysicsColliderAdapter；EditorSession 的
- * Play/Stop 管理本对象的生命周期。头文件不暴露 Box2D 类型。
+ * 所有权：本对象是 2D 物理世界的唯一所有者（拥有 Box2D World 与
+ * PhysicsColliderAdapter）；EditorSession 的 Play/Stop 管理本对象的
+ * 生命周期。并行设计 PhysicsSystemManager 零调用方、已于 9.253 移除。
+ * 头文件不暴露 Box2D 类型。
  *
  * 步进：固定 1/60s，最多 8 个子步；输入 realDt 被钳制到 0.25s。
  * 同步：Kinematic 由 Transform → Body；Dynamic/Kinematic 在步进后 Body → Transform。
@@ -45,6 +47,11 @@ namespace Engine {
 
         /// 固定步长推进；失败时 error 提供诊断且不继续使用无效 World。
         bool Step(float32 realDt, std::string* error = nullptr);
+
+        /// 重力由存活的 World 持有：未运行时读写均返回 false。
+        /// SetGravity 同时写回 Scene，使 Stop/Start 后取值不丢失。
+        bool GetGravity(Vec2& out) const;
+        bool SetGravity(const Vec2& gravity);
 
         bool IsRunning() const noexcept { return m_Running; }
         size_t GetBodyCount() const;

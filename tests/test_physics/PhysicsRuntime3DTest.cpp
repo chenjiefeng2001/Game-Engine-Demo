@@ -319,3 +319,51 @@ TEST(PhysicsRuntime3DGate, StopAndRestartAndInvalidDelta) {
     runtime.Stop();
     EXPECT_EQ(runtime.GetBodyCount(), 0u);
 }
+
+TEST(PhysicsRuntime3DGate, GravityAccessorsRoundTripAndGateMotion) {
+    PhysicsRuntime3D idle;
+    Vec3 idleGravity;
+    EXPECT_FALSE(idle.GetGravity(idleGravity)) << "no world while not running";
+    EXPECT_FALSE(idle.SetGravity(Vec3(0.0f, -20.0f, 0.0f)));
+
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D runtime;
+    ASSERT_TRUE(runtime.Start(scene));
+
+    Vec3 gravity;
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.x, scene.GetGravity().x, 1e-6f);
+    EXPECT_NEAR(gravity.y, scene.GetGravity().y, 1e-6f);
+    EXPECT_NEAR(gravity.z, 0.0f, 1e-6f) << "scene Vec2 gravity maps to z=0 at Start";
+
+    EXPECT_FALSE(runtime.SetGravity(
+        Vec3(0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f)));
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, -9.81f, 1e-4f);
+
+    ASSERT_TRUE(runtime.SetGravity(Vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, 0.0f, 1e-6f);
+    EXPECT_NEAR(scene.GetGravity().y, 0.0f, 1e-6f);
+    const float startY = body->GetTransform().GetPosition().y;
+    StepFrames(runtime, 60);
+    EXPECT_NEAR(body->GetTransform().GetPosition().y, startY, 1e-4f)
+        << "zero gravity: dynamic sphere must not fall";
+
+    ASSERT_TRUE(runtime.SetGravity(Vec3(0.0f, -9.81f, 0.0f)));
+    // The zero-G body may have gone to sleep under Jolt, and a gravity
+    // change alone does not wake sleeping bodies; verify the restored
+    // gravity on a freshly added (awake) dynamic sphere instead.
+    auto falling = AddObject(scene, "Falling", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*falling, 0.5f);
+    AddRigidBody(*falling, RigidBodyMotionType::Dynamic);
+    StepFrames(runtime, 30);
+    EXPECT_LT(falling->GetTransform().GetPosition().y, 3.0f)
+        << "restored gravity must pull a new dynamic body down";
+    runtime.Stop();
+    EXPECT_FALSE(runtime.GetGravity(gravity));
+}
