@@ -2975,6 +2975,15 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   m_LastProductionUsedRenderGraph = false;
   m_LastProductionAOPostRan = false;
 
+  // Resources first: InitProduction3DRenderResources creates
+  // m_Production3DCamera, so selecting the active camera before it
+  // would spuriously fail the first frame for hosts that never call
+  // InitProduction3DRenderResources explicitly (native fixtures;
+  // EngineHost pre-initializes and simply skips via the ready flag).
+  if (!m_Production3DRenderReady && !InitProduction3DRenderResources(context)) {
+    return false;
+  }
+
   EditorCamera *activeCamera =
       cameraOverride ? cameraOverride : m_Production3DCamera.get();
   if (!activeCamera) return false;
@@ -2983,10 +2992,6 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   // pyramid; override/pane frames suppress them for this frame.
   m_ProductionHiZSuppressed =
       cameraOverride != nullptr || viewportWidth > 0;
-
-  if (!m_Production3DRenderReady && !InitProduction3DRenderResources(context)) {
-    return false;
-  }
 
   if (m_ProductionHiZEnabled && m_Production3DMeshRenderer &&
       !m_ProductionHiZCallbackInstalled) {
