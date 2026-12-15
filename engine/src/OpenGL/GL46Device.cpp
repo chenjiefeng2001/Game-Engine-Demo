@@ -203,6 +203,13 @@ static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
     { "gl46_tex_vs", "gl46_tex_ps", "gl46_tex.vert", "gl46_tex.frag", "PS_Gl46Tex" },
     { "gl46_ubo_vs", "gl46_ubo_ps", "gl46_ubo.vert", "gl46_ubo.frag", "PS_Gl46Ubo" },
     { "deferred_lighting_vs", "deferred_lighting_ps", "deferred_fullscreen.vert", "deferred_light.frag", "PS_DeferredLighting" },
+    { "post_fullscreen_vs", "post_bloom_extract", "post_fullscreen.vert", "post_bloom_extract.frag", "PS_PostExtract" },
+    { "post_fullscreen_vs", "post_bloom_down", "post_fullscreen.vert", "post_bloom_down.frag", "PS_PostBloomDown" },
+    { "post_fullscreen_vs", "post_bloom_up", "post_fullscreen.vert", "post_bloom_up.frag", "PS_PostBloomUp" },
+    { "post_fullscreen_vs", "post_bloom_composite", "post_fullscreen.vert", "post_bloom_composite.frag", "PS_PostBloomComposite" },
+    { "post_fullscreen_vs", "post_tonemap_aces", "post_fullscreen.vert", "post_tonemap_aces.frag", "PS_PostTonemap" },
+    { "post_fullscreen_vs", "post_fxaa", "post_fullscreen.vert", "post_fxaa.frag", "PS_PostFxaa" },
+    { "post_fullscreen_vs", "post_dof_coc", "post_fullscreen.vert", "post_dof_coc.frag", "PS_PostDof" },
 };
 
 uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {

@@ -11,14 +11,17 @@
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RHI/GL46AZDODevice.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
+#include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Rendering/DeferredLightingPass.h"
+#include "Engine/Rendering/PostProcessPipeline.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenGL/OpenGLGraphicsFactory.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -57,6 +60,9 @@ struct Gl46Fixture {
         context->Init();
         context->OnResize(kSize, kSize);
         gl = &static_cast<OpenGLContext&>(*context).GetGL();
+        // PSOCache is process-global but GL programs are per-context:
+        // drop entries from any previous fixture's context.
+        RHI::PSOCache::Get().Clear();
         device = std::make_unique<GL46Device>();
         if (!device->InitializeWithGLContext(gl, kSize, kSize)) return false;
 
@@ -425,6 +431,70 @@ TEST_F(GL46GraphicsTest, DeferredPairCompilesAndPassExecutes) {
     cmd->End();
     fixture_.gl->Finish();
     EXPECT_EQ(fixture_.gl->GetError(), GL_NO_ERROR);
+}
+
+TEST_F(GL46GraphicsTest, PostProcessProgramsCompile) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    const Rendering::PostProcessEffect effects[] = {
+        Rendering::PostProcessEffect::Bloom_Downsample,
+        Rendering::PostProcessEffect::Bloom_Upsample,
+        Rendering::PostProcessEffect::Bloom_Composite,
+        Rendering::PostProcessEffect::ToneMapping,
+        Rendering::PostProcessEffect::FXAA,
+        Rendering::PostProcessEffect::DepthOfField,
+    };
+    for (auto effect : effects) {
+        auto* pso = pipeline.GetPSO(effect);
+        ASSERT_NE(pso, nullptr) << "effect " << static_cast<int>(effect);
+        auto* glPso = dynamic_cast<GL46PipelineState*>(pso);
+        ASSERT_NE(glPso, nullptr);
+        ASSERT_NE(glPso->program, 0u)
+            << "effect " << static_cast<int>(effect) << " must compile from embedded sources";
+    }
+    EXPECT_EQ(pipeline.GetPSO(Rendering::PostProcessEffect::ColorGrading), nullptr);
+}
+
+TEST_F(GL46GraphicsTest, ToneMappingMatchesAcesCurve) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+
+    // Constant HDR gray 128/255 through ACES + gamma(2.2).
+    const uint8_t texels[16] = {
+        128, 128, 128, 255, 128, 128, 128, 255,
+        128, 128, 128, 255, 128, 128, 128, 255,
+    };
+    TextureDesc td;
+    td.width = 2;
+    td.height = 2;
+    td.format = Format::RGBA8_UNorm;
+    td.initialData = texels;
+    auto hdr = fixture_.device->CreateTexture(td);
+    ASSERT_NE(hdr, nullptr);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(hdr.get())->GetGLHandle(), 0u);
+
+    Rendering::PostProcessUBO params; // defaults: exposure 1, gamma 2.2, grading neutral
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    pipeline.UploadParams(*cmd, params);
+    cmd->SetShaderResource(0, 0, hdr.get());
+    Rendering::ExecuteToneMapping(
+        *cmd, pipeline.GetPSO(Rendering::PostProcessEffect::ToneMapping),
+        params.exposure, params.gamma);
+    cmd->End();
+    fixture_.gl->Finish();
+    std::fprintf(stderr, "[DBG] after End glerr=%u\n", fixture_.gl->GetError());
+
+    const double x = 128.0 / 255.0;
+    const double aces = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+    const int expected = static_cast<int>(std::pow(aces, 1.0 / 2.2) * 255.0 + 0.5);
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], expected, 3) << "R got " << (int)px[0] << " want " << expected;
+    EXPECT_NEAR(px[1], expected, 3) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], expected, 3) << "B got " << (int)px[2];
 }
 
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {

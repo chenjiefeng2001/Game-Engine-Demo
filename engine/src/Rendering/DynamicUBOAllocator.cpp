@@ -91,12 +91,14 @@ namespace Rendering {
         m_Buffer = buffer.get();
 
         // 持久映射（对于 HOST_VISIBLE | HOST_COHERENT 内存是合法的）
-        // 在 Vulkan 中: vkMapMemory(device, allocation.memory, allocation.offset, m_BufferSize, 0, &m_MappedPtr)
-        // 在 D3D12 中: ID3D12Resource::Map(0, nullptr, &m_MappedPtr)
-        //
+        // 首选 buffer 自身的 GetMappedPtr（GL46 持久映射即此路）；无
+        // 内存分配器时此前的间接路径永远拿不到指针，真实 GL 路径下
+        // UBO 内容因此全零（9.246 在真实设备测试中暴露）。
+        m_MappedPtr = buffer->GetMappedPtr();
+
         // 由于 RHI 抽象未提供 Map 接口，此处通过 IGPUMemoryAllocator 获取映射指针
         auto* allocator = device.GetMemoryAllocator();
-        if (allocator) {
+        if (allocator && !m_MappedPtr) {
             const auto& allocation = m_Buffer->GetAllocation();
             if (allocation.mappedPtr) {
                 m_MappedPtr = allocation.mappedPtr;

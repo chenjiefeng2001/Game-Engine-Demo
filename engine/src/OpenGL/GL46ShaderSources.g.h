@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (10 files)
+// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (18 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -1029,6 +1029,149 @@ void main() {
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_bloom_composite.frag  md5:d63eb80b796cdaae428f7b6946134e84
+    { "post_bloom_composite.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D u_SceneColor;
+layout(binding = 1) uniform sampler2D u_Bloom;
+in vec2 v_UV;
+layout(std140, binding=0) uniform PostProcessUBO {
+    float bloomIntensity; float bloomThreshold; float bloomRadius; float _pad0;
+    float exposure; float gamma; float _pad1a; float _pad1b;  // scalar pads: std140 arrays stride 16B would diverge from the C++ 48B layout
+    float brightness; float contrast; float saturation; float colorGradingStrength;
+};
+void main() {
+    vec3 scene = texture(u_SceneColor, v_UV).rgb;
+    vec3 bloom = texture(u_Bloom, v_UV).rgb;
+    FragColor = vec4(scene + bloom * bloomIntensity, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_bloom_down.frag  md5:e617b47b5da6c26d3615dfc8aa69af3b
+    { "post_bloom_down.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D u_Source;
+in vec2 v_UV;
+uniform vec2 u_TexelSize;
+void main() {
+    vec2 size = u_TexelSize;
+    vec3 s00 = texture(u_Source, v_UV + vec2(-1, -1) * size).rgb;
+    vec3 s01 = texture(u_Source, v_UV + vec2(-1,  1) * size).rgb;
+    vec3 s10 = texture(u_Source, v_UV + vec2( 1, -1) * size).rgb;
+    vec3 s11 = texture(u_Source, v_UV + vec2( 1,  1) * size).rgb;
+    FragColor = vec4((s00 + s01 + s10 + s11) * 0.25, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_bloom_extract.frag  md5:111ee643b65f2846d7bd5d3313fe406c
+    { "post_bloom_extract.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D u_SceneColor;
+layout(std140, binding=0) uniform PostProcessUBO {
+    float bloomIntensity; float bloomThreshold; float bloomRadius; float _pad0;
+    float exposure; float gamma; float _pad1a; float _pad1b;  // scalar pads: std140 arrays stride 16B would diverge from the C++ 48B layout
+    float brightness; float contrast; float saturation; float colorGradingStrength;
+};
+in vec2 v_UV;
+void main() {
+    vec3 color = texture(u_SceneColor, v_UV).rgb;
+    float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float amount = clamp(luminance - bloomThreshold, 0.0, 1.0);
+    FragColor = vec4(color * amount * bloomIntensity, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_bloom_up.frag  md5:94b2fd8a756b25fa3ae805956a008934
+    { "post_bloom_up.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D u_LowRes;
+layout(binding = 1) uniform sampler2D u_HighRes;
+in vec2 v_UV;
+uniform float u_Intensity;
+void main() {
+    vec3 low = texture(u_LowRes, v_UV).rgb;
+    vec3 high = texture(u_HighRes, v_UV).rgb;
+    FragColor = vec4(low + high * u_Intensity, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_dof_coc.frag  md5:3f0a36af339b49135b34f4c47f98f5e6
+    { "post_dof_coc.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out float FragColor;
+layout(binding = 0) uniform sampler2D u_Depth;
+in vec2 v_UV;
+uniform float u_FocusDistance;
+uniform float u_FocusRange;
+void main() {
+    float depth = texture(u_Depth, v_UV).r;
+    float coc = abs(depth - u_FocusDistance) / u_FocusRange;
+    FragColor = clamp(coc, 0.0, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_fullscreen.vert  md5:f6da42039db59c719bccb2e04f8ded99
+    { "post_fullscreen.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec2 v_UV;
+void main() {
+    // gl_VertexID bit trick (avoids gl_VertexIndex, which NVIDIA
+    // desktop GLSL rejects without GL_ARB_shader_draw_parameters).
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    v_UV = p; // uv = clip*0.5+0.5 with clip = 2p-1 (range 0..2)
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_fxaa.frag  md5:45f66fcdd3eb86898eaa4cc9386016ae
+    { "post_fxaa.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D u_Color;
+in vec2 v_UV;
+uniform vec2 u_TexelSize;
+void main() {
+    vec3 color = texture(u_Color, v_UV).rgb;
+    float luma = dot(color, vec3(0.299, 0.587, 0.114));
+    float lumaL = dot(texture(u_Color, v_UV + vec2(-1, 0) * u_TexelSize).rgb, vec3(0.299, 0.587, 0.114));
+    float lumaR = dot(texture(u_Color, v_UV + vec2( 1, 0) * u_TexelSize).rgb, vec3(0.299, 0.587, 0.114));
+    float lumaU = dot(texture(u_Color, v_UV + vec2(0, -1) * u_TexelSize).rgb, vec3(0.299, 0.587, 0.114));
+    float lumaD = dot(texture(u_Color, v_UV + vec2(0,  1) * u_TexelSize).rgb, vec3(0.299, 0.587, 0.114));
+    float edge = max(abs(luma - lumaL), max(abs(luma - lumaR), max(abs(luma - lumaU), abs(luma - lumaD))));
+    float blend = smoothstep(0.1, 0.3, edge);
+    vec3 avg = (texture(u_Color, v_UV + vec2(-1, -1) * u_TexelSize).rgb +
+                texture(u_Color, v_UV + vec2( 1, -1) * u_TexelSize).rgb +
+                texture(u_Color, v_UV + vec2(-1,  1) * u_TexelSize).rgb +
+                texture(u_Color, v_UV + vec2( 1,  1) * u_TexelSize).rgb) * 0.25;
+    FragColor = vec4(mix(color, avg, blend), 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/post_tonemap_aces.frag  md5:428b58d82ef8040bea565ea0bcd5b954
+    { "post_tonemap_aces.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D u_HDRColor;
+in vec2 v_UV;
+layout(std140, binding=0) uniform PostProcessUBO {
+    float bloomIntensity; float bloomThreshold; float bloomRadius; float _pad0;
+    float exposure; float gamma; float _pad1a; float _pad1b;  // scalar pads: std140 arrays stride 16B would diverge from the C++ 48B layout
+    float brightness; float contrast; float saturation; float colorGradingStrength;
+};
+vec3 ACESFilm(vec3 x) {
+    float a = 2.51; float b = 0.03;
+    float c = 2.43; float d = 0.59; float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+void main() {
+    vec3 hdr = texture(u_HDRColor, v_UV).rgb;
+    hdr *= exposure;
+    vec3 color = ACESFilm(hdr);
+    color = pow(color, vec3(1.0 / gamma));
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(vec3(luma), color, saturation);
+    color = (color - 0.5) * contrast + 0.5;
+    color += brightness - 1.0;
+    FragColor = vec4(color, 1.0);
 }
 )GLSL_EMBED_7F3A" },
 };
