@@ -19,3 +19,4 @@ post_bloom_composite.frag
 post_tonemap_aces.frag
 post_fxaa.frag
 post_dof_coc.frag
+gl46_arr.frag
