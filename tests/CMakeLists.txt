@@ -29,6 +29,7 @@ add_executable(test_core
     test_core/InputBindingsTest.cpp
     test_core/GpuAllocatorFallbackTest.cpp
     test_core/DeferredLightingPassTest.cpp
+    test_core/PostProcessPipelineTest.cpp
     main.cpp
 )
 target_link_libraries(test_core PRIVATE ${COMMON_LIBS})

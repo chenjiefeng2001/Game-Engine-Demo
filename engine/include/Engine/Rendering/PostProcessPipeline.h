@@ -3,6 +3,7 @@
 #include "Engine/Core/StringID.h"
 #include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
+#include "Engine/Rendering/DynamicUBOAllocator.h"
 #include <memory>
 #include <cstdint>
 
@@ -40,6 +41,10 @@ namespace Engine { namespace Rendering {
     private:
         bool m_Initialized = false;
         std::shared_ptr<::Engine::RHI::IRHIPipelineState> m_PSOs[static_cast<uint8>(PostProcessEffect::COUNT)] = {};
+        // 参数 UBO 动态环：UploadParams 每帧从中分配并在帧尾回绕
+        // （与 DeferredLightingPass 同一模式，9.226）。
+        DynamicUBOAllocator m_Allocator;
+        uint64 m_FrameIndex = 0;
     };
 
     struct BloomConfig { uint32_t downsampleLevels = 4; float filterRadius = 0.005f; bool useKawase = true; };
