@@ -10,6 +10,8 @@
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/Log.h"
 
+#include <cstring>
+
 namespace {
     Engine::Logger s_Log("DeferredLight");
 }
@@ -41,6 +43,13 @@ namespace Rendering {
             return false;
         }
 
+        // 动态 UBO 环（1MiB：光源 64B/盏 + CSM 336B，余量充足；溢出时
+        // Execute 跳过绑定并报错，不静默画错光照）。
+        if (!m_Allocator.Initialize(device, 1u * 1024u * 1024u)) {
+            s_Log.Error("Failed to initialize deferred lighting UBO allocator");
+            return false;
+        }
+
         m_Initialized = true;
         s_Log.Info("DeferredLightingPass initialized");
         return true;
@@ -63,17 +72,45 @@ namespace Rendering {
         cmd.SetPipelineState(m_DeferredLightingPSO.get());
         cmd.SetPrimitiveTopology(RHI::PrimitiveTopology::TriangleList);
 
-        // 绑定光源数据 UBO
-        // TODO: 通过 DynamicUBOAllocator 上传 GPULight 数组
-        // cmd.SetConstantBuffer(0, 0, lightUBO, 0, sizeof(GPULight) * lightCount);
-        (void)lights;
-        (void)lightCount;
-
-        // 绑定级联阴影数据
-        if (csmData) {
-            // cmd.SetConstantBuffer(0, 1, csmUBO, 0, sizeof(CSMUBOData));
+        // 绑定光源数据 UBO（set 0 / binding 0）：从动态分配器取一段，
+        // 有持久映射时直接 memcpy（与 MaterialInstance::Apply 同一路径）；
+        // 无映射的后端（GL staging 未落地）只绑定不写入——该限制沿用
+        // DynamicUBOAllocator 既有语义，在此不另行发明上传路径。
+        if (lights && lightCount > 0) {
+            const uint64 size = sizeof(GPULight) * static_cast<uint64>(lightCount);
+            const UBOAllocation alloc = m_Allocator.Allocate(size);
+            if (alloc.valid) {
+                if (alloc.cpuPtr) {
+                    std::memcpy(alloc.cpuPtr, lights, static_cast<size_t>(size));
+                }
+                if (RHI::IRHIBuffer* buffer = m_Allocator.GetBuffer()) {
+                    cmd.SetConstantBuffer(0, 0, buffer, alloc.gpuOffset, size);
+                } else {
+                    s_Log.Error("DeferredLightingPass: UBO buffer unavailable for lights");
+                }
+            } else {
+                s_Log.Error("DeferredLightingPass: light UBO allocation failed "
+                            "({} lights, {} bytes)", lightCount, size);
+            }
         }
-        (void)csmData;
+
+        // 绑定级联阴影数据（set 0 / binding 1）
+        if (csmData) {
+            const UBOAllocation alloc = m_Allocator.Allocate(sizeof(CSMUBOData));
+            if (alloc.valid) {
+                if (alloc.cpuPtr) {
+                    std::memcpy(alloc.cpuPtr, csmData, sizeof(CSMUBOData));
+                }
+                if (RHI::IRHIBuffer* buffer = m_Allocator.GetBuffer()) {
+                    cmd.SetConstantBuffer(0, 1, buffer, alloc.gpuOffset,
+                                          sizeof(CSMUBOData));
+                } else {
+                    s_Log.Error("DeferredLightingPass: UBO buffer unavailable for CSM");
+                }
+            } else {
+                s_Log.Error("DeferredLightingPass: CSM UBO allocation failed");
+            }
+        }
 
         // 绑定 GBuffer 纹理（假设已由 RenderGraph 的 barrier 管理状态）
         // 着色器期望：
@@ -85,6 +122,10 @@ namespace Rendering {
 
         // 绘制全屏四边形（3 个顶点，三角形列表）
         cmd.Draw(3, 0);
+
+        // 帧尾回绕动态 UBO 环（EndFrame 假定 GPU 已消费完本帧数据，
+        // 与分配器既有契约一致）。
+        m_Allocator.EndFrame(m_FrameIndex++);
     }
 
 } // namespace Rendering
