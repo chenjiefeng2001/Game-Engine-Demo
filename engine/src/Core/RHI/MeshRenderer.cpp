@@ -3147,6 +3147,17 @@ namespace Engine {
                                 cached.boundsMax, centerW, radius);
                 if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
                     continue;
+                // Hi-Z 遮挡（与主 Render 通道同一回调；快照包同样使用
+                // 上一帧深度，保守语义不变）。阴影/深度预 pass 不查：
+                // 它们的视角与该金字塔不对应。
+                if (m_HiZTest) {
+                    HiZOcclusionInput hizInput;
+                    if (ComputeHiZOcclusionInput(centerW, radius, viewGlm,
+                                                 projGlm, &hizInput) &&
+                        m_HiZTest(hizInput)) {
+                        continue;
+                    }
+                }
             }
 
             m_Shader->SetMat4("u_Model", pkt.worldMatrix);
