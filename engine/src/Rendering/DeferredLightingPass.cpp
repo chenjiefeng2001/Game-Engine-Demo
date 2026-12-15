@@ -29,7 +29,7 @@ namespace Rendering {
 
         // 构建延迟渲染全屏四边形 PSO
         RHI::GraphicsPSODesc desc = RHI::GraphicsPSODesc::DefaultUI();
-        desc.vertexShader = SID("fullscreen_quad_vs");
+        desc.vertexShader = SID("deferred_lighting_vs");
         desc.pixelShader  = SID("deferred_lighting_ps");
         desc.blend.enable = false;          // 不混合，直接覆盖
         desc.depthStencil.depthTest  = false;  // GBuffer 已完成深度测试

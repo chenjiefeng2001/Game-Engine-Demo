@@ -23,7 +23,8 @@ namespace Rendering {
     }
 
     DynamicUBOAllocator::DynamicUBOAllocator(DynamicUBOAllocator&& other) noexcept
-        : m_Buffer(other.m_Buffer)
+        : m_BufferOwner(std::move(other.m_BufferOwner))
+        , m_Buffer(other.m_Buffer)
         , m_MappedPtr(other.m_MappedPtr)
         , m_BufferSize(other.m_BufferSize)
         , m_Alignment(other.m_Alignment)
@@ -40,6 +41,7 @@ namespace Rendering {
         if (this != &other) {
             Shutdown();
 
+            m_BufferOwner  = std::move(other.m_BufferOwner);
             m_Buffer       = other.m_Buffer;
             m_MappedPtr    = other.m_MappedPtr;
             m_BufferSize   = other.m_BufferSize;
@@ -85,6 +87,7 @@ namespace Rendering {
             return false;
         }
 
+        m_BufferOwner = buffer;
         m_Buffer = buffer.get();
 
         // 持久映射（对于 HOST_VISIBLE | HOST_COHERENT 内存是合法的）
@@ -184,8 +187,9 @@ namespace Rendering {
     void DynamicUBOAllocator::Shutdown() {
         if (!m_Initialized) return;
 
-        // Buffer 由 shared_ptr 管理，不需要手动删除
-        // 在 IRHIDevice 析构时自动释放
+        // Buffer 由 m_BufferOwner 持有（Initialize 时捕获的
+        // shared_ptr），在此释放。
+        m_BufferOwner.reset();
         m_Buffer     = nullptr;
         m_MappedPtr  = nullptr;
         m_Initialized = false;

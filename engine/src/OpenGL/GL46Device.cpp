@@ -202,6 +202,7 @@ static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
     { "gl46_tri_vs", "gl46_tri_ps", "gl46_tri.vert", "gl46_tri.frag", "PS_Gl46Tri" },
     { "gl46_tex_vs", "gl46_tex_ps", "gl46_tex.vert", "gl46_tex.frag", "PS_Gl46Tex" },
     { "gl46_ubo_vs", "gl46_ubo_ps", "gl46_ubo.vert", "gl46_ubo.frag", "PS_Gl46Ubo" },
+    { "deferred_lighting_vs", "deferred_lighting_ps", "deferred_fullscreen.vert", "deferred_light.frag", "PS_DeferredLighting" },
 };
 
 uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {

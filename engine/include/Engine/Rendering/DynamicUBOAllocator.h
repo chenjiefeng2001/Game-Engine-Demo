@@ -121,6 +121,10 @@ namespace Rendering {
 
     private:
         // ── GPU 资源 ──
+        // Owning reference: CreateBuffer's shared_ptr must outlive
+        // every Allocate/bind (the raw pointer alone dangled once
+        // Initialize's local went out of scope — 9.245).
+        std::shared_ptr<RHI::IRHIBuffer> m_BufferOwner;
         RHI::IRHIBuffer* m_Buffer  = nullptr;
         void*            m_MappedPtr = nullptr;   ///< 持久映射的 CPU 指针
 
