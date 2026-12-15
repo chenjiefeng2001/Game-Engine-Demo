@@ -748,8 +748,11 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         [](const std::vector<std::string>& args, std::string& out) {
             bool enable = (args.size() < 2) || (ToLower(args[1]) == "on" || args[1] == "1");
             if (args.size() >= 2 && ToLower(args[1]) == "off") enable = false;
+            // No renderer backend exists at this layer; the editor
+            // bridge shadows this stub and drives the runtimes'
+            // debug-draw seam (9.255).
             out = "^2Physics debug draw^7 " + std::string(enable ? "ON" : "OFF")
-                + " ^3(NYI: wire up to Box2DDebugDraw)^7";
+                + " ^3(core layer: no backend installed)^7";
         }
     });
 

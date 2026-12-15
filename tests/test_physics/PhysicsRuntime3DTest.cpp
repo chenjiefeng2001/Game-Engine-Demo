@@ -12,6 +12,7 @@
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/RigidBodyComponent.h"
+#include "Engine/Core/Physics/IPhysicsDebugDraw3D.h"
 #include "Engine/Core/Physics/PhysicsRuntime3D.h"
 #include "Engine/Core/Scene/Scene.h"
 #include "Engine/Jolt/JoltPhysicsWorld.h"
@@ -406,4 +407,56 @@ TEST(PhysicsRuntime3DGate, WorldInitAppliesSolverSteps) {
     ASSERT_TRUE(clamped.Init(config));
     EXPECT_EQ(clamped.GetPhysicsSystem().GetPhysicsSettings().mNumVelocitySteps, 2u);
     clamped.Shutdown();
+}
+
+namespace {
+
+struct CountingDebugDraw3D : IPhysicsDebugDraw3D {
+    int totalCalls = 0;
+    void DrawLine(const Vec3&, const Vec3&, const Vec4&) override { ++totalCalls; }
+    void DrawTriangle(const Vec3&, const Vec3&, const Vec3&, const Vec4&, bool) override { ++totalCalls; }
+    void DrawSphere(const Vec3&, float32, const Vec4&, int32) override { ++totalCalls; }
+    void DrawBox(const Vec3&, const Vec3&, const Vec4&, bool) override { ++totalCalls; }
+    void DrawCapsule(const Vec3&, float32, float32, const Vec4&, bool) override { ++totalCalls; }
+    void DrawCylinder(const Vec3&, float32, float32, const Vec4&, bool) override { ++totalCalls; }
+    void DrawText3D(const Vec3&, const char*, const Vec4&) override { ++totalCalls; }
+    void DrawAxes(const Mat4&, float32) override { ++totalCalls; }
+    void Clear() override {}
+    void Flush() override {}
+};
+
+} // namespace
+
+TEST(PhysicsRuntime3DGate, DebugDrawSeamInstalledAtStartAndGatedByEnable) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    CountingDebugDraw3D draw;
+    PhysicsRuntime3D runtime;
+    runtime.SetDebugDraw(&draw);
+    ASSERT_EQ(runtime.GetDebugDraw(), &draw);
+
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error)) << error;
+
+    StepFrames(runtime, 3);
+    EXPECT_EQ(draw.totalCalls, 0) << "disabled by default";
+
+    runtime.SetDebugDrawEnabled(true);
+    StepFrames(runtime, 3);
+    EXPECT_GT(draw.totalCalls, 0) << "enabled seam must feed the backend";
+
+    const int afterEnabled = draw.totalCalls;
+    runtime.SetDebugDrawEnabled(false);
+    StepFrames(runtime, 3);
+    EXPECT_EQ(draw.totalCalls, afterEnabled);
+
+    runtime.SetDebugDrawEnabled(true);
+    runtime.SetDebugDraw(nullptr);
+    StepFrames(runtime, 3);
+    EXPECT_EQ(draw.totalCalls, afterEnabled);
+
+    runtime.Stop();
 }

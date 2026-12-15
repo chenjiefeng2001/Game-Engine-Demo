@@ -91,6 +91,7 @@ bool PhysicsRuntime2D::Start(Scene& scene, std::string* error,
     auto adapter = std::make_unique<PhysicsColliderAdapter>();
     adapter->SetWorld(world);
     m_World = std::move(world);
+    if (m_DebugDraw) m_World->SetDebugDraw(m_DebugDraw);
     m_Adapter = std::move(adapter);
     m_Scene = &scene;
     m_Accumulator = 0.0f;
@@ -111,6 +112,9 @@ void PhysicsRuntime2D::Stop() {
         m_Adapter->ReleaseWorld();
         m_Adapter.reset();
     }
+    // Uninstall before the world dies so the backend never receives
+    // calls through a stale world between Stop and backend teardown.
+    if (m_World) m_World->SetDebugDraw(nullptr);
     m_World.reset();
     m_Observed.clear();
     m_Accumulator = 0.0f;
@@ -133,10 +137,17 @@ bool PhysicsRuntime2D::Step(float32 realDt, std::string* error) {
     // 运行时可能由 Lua 生成/销毁实体，每帧刷新观察集合。
     RefreshObservations();
 
+    const auto debugDrawIfEnabled = [&] {
+        if (m_DebugDrawEnabled && m_DebugDraw) m_World->DebugDraw();
+    };
+
     m_Accumulator += (std::min)(realDt, kMaxFrameDt);
     int32 steps = static_cast<int32>(m_Accumulator / kFixedDt);
     steps = (std::min)(steps, kMaxSubSteps);
-    if (steps <= 0) return true;
+    if (steps <= 0) {
+        debugDrawIfEnabled();
+        return true;
+    }
 
     SyncKinematicBodies();
     for (int32 i = 0; i < steps; ++i) {
@@ -146,6 +157,7 @@ bool PhysicsRuntime2D::Step(float32 realDt, std::string* error) {
     if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;
 
     SyncPhysicsToTransforms();
+    debugDrawIfEnabled();
     return true;
 }
 
@@ -161,6 +173,11 @@ bool PhysicsRuntime2D::SetGravity(const Vec2& gravity) {
     m_World->SetGravity(gravity);
     if (m_Scene) m_Scene->SetGravity(gravity);
     return true;
+}
+
+void PhysicsRuntime2D::SetDebugDraw(IPhysicsDebugDraw* draw) {
+    m_DebugDraw = draw;
+    if (m_Running && m_World) m_World->SetDebugDraw(draw);
 }
 
 size_t PhysicsRuntime2D::GetBodyCount() const {

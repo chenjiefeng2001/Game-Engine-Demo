@@ -25,6 +25,7 @@ namespace Engine {
     class Scene;
     class GameObject;
     class IPhysicsWorld3D;
+    class IPhysicsDebugDraw3D;
     class PhysicsColliderAdapter3D;
 
     class PhysicsRuntime3D {
@@ -59,6 +60,16 @@ namespace Engine {
         bool GetGravity(Vec3& out) const;
         bool SetGravity(const Vec3& gravity);
 
+        /// Non-owning debug-draw backend (see IPhysicsDebugDraw3D).
+        /// Installed on the world at Start, or immediately when
+        /// running; while enabled, the world renders its debug
+        /// shapes after every Step. The caller must uninstall
+        /// (nullptr) before destroying the backend object.
+        void SetDebugDraw(IPhysicsDebugDraw3D* draw);
+        IPhysicsDebugDraw3D* GetDebugDraw() const noexcept { return m_DebugDraw; }
+        void SetDebugDrawEnabled(bool enabled) noexcept { m_DebugDrawEnabled = enabled; }
+        bool IsDebugDrawEnabled() const noexcept { return m_DebugDrawEnabled; }
+
         // Category-filtered queries delegate to the world (empty when
         // not running). categoryMask 0xFFFF disables filtering.
         std::vector<RayCastResult3D> RayCast(const Vec3& from, const Vec3& to,
@@ -85,6 +96,8 @@ namespace Engine {
         Scene* m_Scene = nullptr;
         std::vector<std::weak_ptr<GameObject>> m_Observed;
         float32 m_Accumulator = 0.0f;
+        IPhysicsDebugDraw3D* m_DebugDraw = nullptr;
+        bool m_DebugDrawEnabled = false;
         std::string m_LastError;
         bool m_Running = false;
     };

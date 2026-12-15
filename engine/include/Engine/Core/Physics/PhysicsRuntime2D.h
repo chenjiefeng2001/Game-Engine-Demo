@@ -25,6 +25,7 @@ namespace Engine {
     class Scene;
     class GameObject;
     class IPhysicsWorld;
+    class IPhysicsDebugDraw;
     class PhysicsColliderAdapter;
 
     class PhysicsRuntime2D {
@@ -63,6 +64,16 @@ namespace Engine {
         bool GetGravity(Vec2& out) const;
         bool SetGravity(const Vec2& gravity);
 
+        /// Non-owning debug-draw backend (see IPhysicsDebugDraw).
+        /// Installed on the world at Start, or immediately when
+        /// running; while enabled, the world renders its debug
+        /// shapes after every Step. The caller must uninstall
+        /// (nullptr) before destroying the backend object.
+        void SetDebugDraw(IPhysicsDebugDraw* draw);
+        IPhysicsDebugDraw* GetDebugDraw() const noexcept { return m_DebugDraw; }
+        void SetDebugDrawEnabled(bool enabled) noexcept { m_DebugDrawEnabled = enabled; }
+        bool IsDebugDrawEnabled() const noexcept { return m_DebugDrawEnabled; }
+
         bool IsRunning() const noexcept { return m_Running; }
         size_t GetBodyCount() const;
         size_t GetObservedObjectCount() const { return m_Observed.size(); }
@@ -78,6 +89,8 @@ namespace Engine {
         Scene* m_Scene = nullptr;
         std::vector<std::weak_ptr<GameObject>> m_Observed;
         float32 m_Accumulator = 0.0f;
+        IPhysicsDebugDraw* m_DebugDraw = nullptr;
+        bool m_DebugDrawEnabled = false;
         int32 m_VelocityIterations = 8;
         int32 m_PositionIterations = 3;
         std::string m_LastError;

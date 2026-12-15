@@ -12,6 +12,7 @@
 #include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/RigidBodyComponent.h"
+#include "Engine/Core/Physics/IPhysicsDebugDraw.h"
 #include "Engine/Core/Physics/PhysicsRuntime2D.h"
 #include "Engine/Core/Scene/Scene.h"
 
@@ -297,5 +298,60 @@ TEST(T1C_PhysicsRuntime, StartAppliesGravityScaleFromConfig) {
     ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
     ASSERT_TRUE(runtime.GetGravity(gravity));
     EXPECT_NEAR(gravity.y, -9.81f, 1e-4f);
+    runtime.Stop();
+}
+
+namespace {
+
+struct CountingDebugDraw2D : IPhysicsDebugDraw {
+    int totalCalls = 0;
+    uint32_t flags = DebugDraw_All;
+    void DrawPolygon(const Vec2*, int32, const DebugColor&) override { ++totalCalls; }
+    void DrawSolidPolygon(const Vec2*, int32, const DebugColor&) override { ++totalCalls; }
+    void DrawCircle(const Vec2&, float32, const DebugColor&) override { ++totalCalls; }
+    void DrawSolidCircle(const Vec2&, float32, const Vec2&, const DebugColor&) override { ++totalCalls; }
+    void DrawSegment(const Vec2&, const Vec2&, const DebugColor&) override { ++totalCalls; }
+    void DrawTransform(const Vec2&, float32) override { ++totalCalls; }
+    void DrawPoint(const Vec2&, float32, const DebugColor&) override { ++totalCalls; }
+    void SetFlags(uint32 value) override { flags = value; }
+    uint32_t GetFlags() const override { return flags; }
+};
+
+} // namespace
+
+TEST(T1C_PhysicsRuntime, DebugDrawSeamInstalledAtStartAndGatedByEnable) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f);
+    AddBoxCollider(*body, 0.5f, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    CountingDebugDraw2D draw;
+    PhysicsRuntime2D runtime;
+    runtime.SetDebugDraw(&draw);
+    ASSERT_EQ(runtime.GetDebugDraw(), &draw);
+
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error)) << error;
+
+    // Disabled by default: stepping submits nothing.
+    StepFrames(runtime, 3);
+    EXPECT_EQ(draw.totalCalls, 0);
+
+    runtime.SetDebugDrawEnabled(true);
+    StepFrames(runtime, 3);
+    EXPECT_GT(draw.totalCalls, 0) << "enabled seam must feed the backend";
+
+    const int afterEnabled = draw.totalCalls;
+    runtime.SetDebugDrawEnabled(false);
+    StepFrames(runtime, 3);
+    EXPECT_EQ(draw.totalCalls, afterEnabled);
+
+    // Uninstall while enabled: no further calls, no dangling backend.
+    runtime.SetDebugDrawEnabled(true);
+    runtime.SetDebugDraw(nullptr);
+    EXPECT_EQ(runtime.GetDebugDraw(), nullptr);
+    StepFrames(runtime, 3);
+    EXPECT_EQ(draw.totalCalls, afterEnabled);
+
     runtime.Stop();
 }
