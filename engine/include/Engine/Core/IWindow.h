@@ -62,6 +62,8 @@ namespace Engine {
 		/// Show/hide the OS mouse cursor (default: no-op, always visible).
 		virtual void SetCursorVisible(bool visible) { (void)visible; }
 		virtual bool IsCursorVisible() const { return true; }
+		/// Resize the window (default: no-op).
+		virtual void SetWindowSize(int32 width, int32 height) { (void)width; (void)height; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) = 0;
 		virtual void* GetNativeHandle() const = 0;
 	};

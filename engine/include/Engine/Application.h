@@ -361,6 +361,12 @@ public:
   /// applied at window creation).
   bool ProductionCursorVisible() const { return m_CursorVisible; }
   bool SetProductionCursorVisible(bool visible);
+  /// Transient window size (console r_resolution); returns true when
+  /// applied to a live window (false headless: stored, used at next
+  /// window creation instead of the settings size). Values <= 0 are
+  /// rejected and leave the cache unchanged.
+  bool SetProductionWindowSize(int32_t width, int32_t height);
+  void ProductionWindowSize(int32_t* outWidth, int32_t* outHeight) const;
   /// Toggle fullscreen on the live window; false when headless/no window.
   bool ToggleProductionFullscreen();
   bool ProductionFullscreen() const {
@@ -828,6 +834,8 @@ private:
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   bool m_VSyncEnabled = true; // settings vsync / transient console state
   bool m_CursorVisible = true; // transient console cursor state
+  int32_t m_PendingWindowWidth = 0;  // 0 = unset (use settings size)
+  int32_t m_PendingWindowHeight = 0;
   float m_CameraSensitivity = 1.0f; // transient console camera state
   bool m_CameraInvertY = false;
   float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]

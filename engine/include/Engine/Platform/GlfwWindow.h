@@ -36,6 +36,7 @@ namespace Engine {
 		virtual bool IsVSyncEnabled() const override { return m_VSync; }
 		virtual void SetCursorVisible(bool visible) override;
 		virtual bool IsCursorVisible() const override { return m_CursorVisible; }
+		virtual void SetWindowSize(int width, int height) override;
 		virtual void SetEventCallback(const EventCallbackFn& callback) override
 		{
 			m_EventCallback = callback;

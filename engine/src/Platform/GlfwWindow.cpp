@@ -332,6 +332,13 @@ namespace Engine {
 		m_CursorVisible = visible;
 	}
 
+	void GlfwWindow::SetWindowSize(int width, int height)
+	{
+		if (m_OwnerThreadId != std::this_thread::get_id()) return;
+		if (!m_Window || width <= 0 || height <= 0) return;
+		glfwSetWindowSize(m_Window, width, height);
+	}
+
 	//Register the GLFW Recall
 
 	void GlfwWindow::OnMouseMove(double x, double y) {

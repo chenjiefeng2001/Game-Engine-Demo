@@ -93,6 +93,8 @@ TEST(ConsoleDisplay, NoApplicationReportsUnavailable) {
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
     ASSERT_TRUE(Execute("cl_showmouse off", out));
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("r_resolution 1024 768", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
 }
 
 TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
@@ -170,6 +172,22 @@ TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
         EXPECT_FALSE(app.ProductionCursorVisible());
         ASSERT_TRUE(Execute("cl_showmouse on", out));
         EXPECT_TRUE(app.ProductionCursorVisible());
+
+        // Resolution: stored headless, applied at next window creation.
+        ASSERT_TRUE(Execute("r_resolution", out));
+        EXPECT_NE(out.find("Usage: r_resolution"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("r_resolution 1024 768", out));
+        EXPECT_NE(out.find("1024x768"), std::string::npos) << out;
+        EXPECT_NE(out.find("stored for next creation"), std::string::npos) << out;
+        int32_t pw = 0, ph = 0;
+        app.ProductionWindowSize(&pw, &ph);
+        EXPECT_EQ(pw, 1024);
+        EXPECT_EQ(ph, 768);
+        ASSERT_TRUE(Execute("r_resolution 0 100", out));
+        EXPECT_NE(out.find("Invalid resolution"), std::string::npos) << out;
+        app.ProductionWindowSize(&pw, &ph);
+        EXPECT_EQ(pw, 1024);
+        EXPECT_EQ(ph, 768);
 
         // Fullscreen needs a window.
         ASSERT_TRUE(Execute("r_fullscreen", out));

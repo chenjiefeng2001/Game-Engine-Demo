@@ -262,8 +262,15 @@ bool Application::InitWindow() {
   // Same path the editor Preferences window uses, so one file rules.
   m_EngineSettings.Load("assets/config/engine_settings.json");
   const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
-  const int winW = std::max(320, std::min(gfx.windowWidth, 16384));
-  const int winH = std::max(200, std::min(gfx.windowHeight, 16384));
+  int winW = std::max(320, std::min(gfx.windowWidth, 16384));
+  int winH = std::max(200, std::min(gfx.windowHeight, 16384));
+  // A transient console size (r_resolution) wins over settings.
+  if (m_PendingWindowWidth > 0 && m_PendingWindowHeight > 0) {
+    winW = m_PendingWindowWidth;
+    winH = m_PendingWindowHeight;
+  }
+  m_PendingWindowWidth = winW;
+  m_PendingWindowHeight = winH;
   m_Window = m_Factory.CreateWindow(winW, winH, "Engine");
   if (!m_Window) {
     Log::Error("Failed to create window");
@@ -1442,6 +1449,20 @@ bool Application::SetProductionCursorVisible(bool visible) {
   m_CursorVisible = visible;
   if (m_Window) m_Window->SetCursorVisible(visible);
   return m_Window != nullptr;
+}
+
+bool Application::SetProductionWindowSize(int32_t width, int32_t height) {
+  if (width <= 0 || height <= 0) return false;
+  m_PendingWindowWidth = width;
+  m_PendingWindowHeight = height;
+  if (m_Window) m_Window->SetWindowSize(width, height);
+  return m_Window != nullptr;
+}
+
+void Application::ProductionWindowSize(int32_t* outWidth,
+                                       int32_t* outHeight) const {
+  if (outWidth) *outWidth = m_PendingWindowWidth;
+  if (outHeight) *outHeight = m_PendingWindowHeight;
 }
 
 bool Application::ToggleProductionFullscreen() {

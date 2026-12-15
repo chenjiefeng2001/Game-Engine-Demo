@@ -79,3 +79,26 @@ TEST(WindowCursor, ToggleAppliesToGlfwInputMode) {
         EXPECT_EQ(glfwGetInputMode(win, GLFW_CURSOR), GLFW_CURSOR_NORMAL);
     } // GlfwWindow dtor destroys the native window
 }
+
+TEST(WindowSize, SetWindowSizeAppliesToGlfwWindow) {
+    GlfwGuard guard;
+    if (!guard.init) GTEST_SKIP() << "glfwInit failed; window test skipped";
+    GLFWwindow* win = glfwCreateWindow(1, 1, "size-a", nullptr, nullptr);
+    if (!win) {
+        glfwTerminate();
+        GTEST_SKIP() << "hidden windows unavailable";
+    }
+    {
+        GlfwWindow window(win, nullptr);
+        window.SetWindowSize(320, 240);
+        int w = 0, h = 0;
+        glfwGetWindowSize(win, &w, &h);
+        EXPECT_EQ(w, 320);
+        EXPECT_EQ(h, 240);
+        // Non-positive sizes are ignored.
+        window.SetWindowSize(0, 100);
+        glfwGetWindowSize(win, &w, &h);
+        EXPECT_EQ(w, 320);
+        EXPECT_EQ(h, 240);
+    } // GlfwWindow dtor destroys the native window
+}
