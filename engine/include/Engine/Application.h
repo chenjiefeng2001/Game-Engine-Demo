@@ -23,6 +23,7 @@
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Audio/AudioSystem.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
+#include "Engine/Rendering/PhysicsDebugDrawAdapter.h"
 #include "Engine/Rendering/GraphRetirement.h"
 #include <filesystem>
 #include <functional>
@@ -233,6 +234,17 @@ public:
       std::function<void(Engine::Rendering::DebugDraw::DebugDraw &)>;
   void SetProductionDebugDrawCallback(ProductionDebugDrawCallback cb) {
     m_ProductionDebugDrawCallback = std::move(cb);
+  }
+
+  // Physics debug-draw adapters (9.256): owned here because the
+  // production DebugDraw collector lifetime is owned here. The Play
+  // owner (EditorSession) installs these pointers into the physics
+  // runtimes; buffered segments replay inside the overlay window.
+  IPhysicsDebugDraw *GetPhysicsDebugDraw2D() {
+    return &m_PhysicsDebugDraw2DAdapter;
+  }
+  IPhysicsDebugDraw3D *GetPhysicsDebugDraw3D() {
+    return &m_PhysicsDebugDraw3DAdapter;
   }
 
   // VP5: production world grid drawn through the depth-tested DebugDraw pass.
@@ -813,6 +825,8 @@ private:
   std::unique_ptr<Engine::Rendering::DebugDraw::DebugDraw> m_ProductionDebugDraw;
   bool m_ProductionDebugDrawReady = false;
   ProductionDebugDrawCallback m_ProductionDebugDrawCallback;
+  Engine::Rendering::PhysicsDebugDraw2DAdapter m_PhysicsDebugDraw2DAdapter;
+  Engine::Rendering::PhysicsDebugDraw3DAdapter m_PhysicsDebugDraw3DAdapter;
   bool m_ProductionGridVisible = false;
   float m_ProductionGridBaseCellSize = 1.0f;
   float m_ProductionGridOpacity = 1.0f;

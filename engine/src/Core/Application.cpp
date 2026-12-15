@@ -3152,6 +3152,10 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     if (m_ProductionDebugDrawCallback) {
       m_ProductionDebugDrawCallback(*m_ProductionDebugDraw);
     }
+    // Physics debug segments buffered by the adapters during
+    // RuntimeTick replay inside this frame window (9.256).
+    m_PhysicsDebugDraw2DAdapter.ReplayAndClear(*m_ProductionDebugDraw);
+    m_PhysicsDebugDraw3DAdapter.ReplayAndClear(*m_ProductionDebugDraw);
   }
 
   if (meshObjects.empty()) {
