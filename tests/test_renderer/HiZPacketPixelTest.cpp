@@ -133,6 +133,7 @@ TEST(HiZPacketPixel, CallbackCullsNearPacketAndRevealsFarPacket) {
     const std::vector<uint8_t> baseline = drawPacketsCenter();
     EXPECT_GT(baseline[0], 200) << "baseline center must be red-dominant";
     EXPECT_LT(baseline[1], 80) << "baseline center must be red-dominant";
+    EXPECT_EQ(renderer.HiZCulledCount(), 0u);
 
     std::vector<float> seenNearest;
     renderer.SetHiZOcclusionTest(
@@ -143,6 +144,7 @@ TEST(HiZPacketPixel, CallbackCullsNearPacketAndRevealsFarPacket) {
     const std::vector<uint8_t> culled = drawPacketsCenter();
     EXPECT_GT(culled[1], 200) << "center must become green after near cull";
     EXPECT_LT(culled[0], 80) << "center must become green after near cull";
+    EXPECT_EQ(renderer.HiZCulledCount(), 1u);
     ASSERT_EQ(seenNearest.size(), 2u) << "both rigid packets must be queried";
     EXPECT_NEAR(seenNearest[0], 6.0f - std::sqrt(3.0f), 0.35f);
     EXPECT_NEAR(seenNearest[1], 12.0f - std::sqrt(3.0f), 0.35f);

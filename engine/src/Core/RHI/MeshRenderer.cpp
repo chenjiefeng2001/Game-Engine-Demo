@@ -1962,6 +1962,7 @@ namespace Engine {
     }
 
     void MeshRenderer::Render(const std::vector<GameObject*>& objects) {
+        m_HiZCulled = 0;
         if (!m_Shader || (!m_Camera && !m_UseRawMatrices))
             return;
 
@@ -2125,6 +2126,7 @@ namespace Engine {
                     if (ComputeHiZOcclusionInput(centerW, radius, viewGlm,
                                                  projGlm, &hizInput) &&
                         m_HiZTest(hizInput)) {
+                        ++m_HiZCulled;
                         continue;
                     }
                 }
@@ -3046,6 +3048,7 @@ namespace Engine {
 
     void MeshRenderer::ExecuteRenderPackets(const RHI::SceneExtraction& extraction)
     {
+        m_HiZCulled = 0;
         if (!m_Shader || (!m_Camera && !m_UseRawMatrices))
             return;
 
@@ -3155,6 +3158,7 @@ namespace Engine {
                     if (ComputeHiZOcclusionInput(centerW, radius, viewGlm,
                                                  projGlm, &hizInput) &&
                         m_HiZTest(hizInput)) {
+                        ++m_HiZCulled;
                         continue;
                     }
                 }

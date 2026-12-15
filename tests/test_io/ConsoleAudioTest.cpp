@@ -135,6 +135,7 @@ TEST(ConsoleAudio, VolumeMuteDebugRestartWithHeadlessApplication) {
         EXPECT_NE(out.find("headless=true"), std::string::npos) << out;
         EXPECT_NE(out.find("channels=32"), std::string::npos) << out;
         EXPECT_NE(out.find("active one-shots: 0"), std::string::npos) << out;
+        EXPECT_NE(out.find("hi-z culled (last frame): 0"), std::string::npos) << out;
 
         ASSERT_TRUE(Execute("s_restart", out));
         EXPECT_NE(out.find("Headless"), std::string::npos) << out;

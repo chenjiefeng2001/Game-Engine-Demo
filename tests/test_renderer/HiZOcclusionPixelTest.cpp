@@ -135,6 +135,7 @@ TEST(HiZOcclusionPixel, CallbackCullsNearCubeAndRevealsFarCube) {
     const std::vector<uint8_t> baseline = drawAndReadCenter();
     EXPECT_GT(baseline[0], 200) << "baseline center must be red-dominant";
     EXPECT_LT(baseline[1], 80) << "baseline center must be red-dominant";
+    EXPECT_EQ(renderer.HiZCulledCount(), 0u);
 
     // With callback culling only the near cube -> green shows through.
     std::vector<MeshRenderer::HiZOcclusionInput> seen;
@@ -147,6 +148,7 @@ TEST(HiZOcclusionPixel, CallbackCullsNearCubeAndRevealsFarCube) {
     const std::vector<uint8_t> culled = drawAndReadCenter();
     EXPECT_GT(culled[1], 200) << "center must become green after near cull";
     EXPECT_LT(culled[0], 80) << "center must become green after near cull";
+    EXPECT_EQ(renderer.HiZCulledCount(), 1u);
 
     // Callback inputs: both cubes queried, sane geometry.
     ASSERT_GE(seen.size(), 2u) << "both cubes must reach the Hi-Z test";
@@ -181,6 +183,7 @@ TEST(HiZOcclusionPixel, CallbackCullsNearCubeAndRevealsFarCube) {
     const std::vector<uint8_t> restored = drawAndReadCenter();
     EXPECT_GT(restored[0], 200);
     EXPECT_LT(restored[1], 80);
+    EXPECT_EQ(renderer.HiZCulledCount(), 0u);
 
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &color);
