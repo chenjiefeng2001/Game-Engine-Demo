@@ -470,7 +470,29 @@ void GL46CommandList::Draw(uint32 vertexCount, uint32 startVertex) {
                      static_cast<GLint>(startVertex),
                      static_cast<GLsizei>(vertexCount));
 }
-void GL46CommandList::DrawIndexedIndirect(IRHIBuffer*, uint32) {}
+void GL46CommandList::DrawIndexedIndirect(IRHIBuffer* argsBuffer, uint32 offset) {
+    if (!m_Impl->isRecording || !m_GL || !argsBuffer) return;
+    const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;
+    if (!pso || !pso->program) return;
+    if (!m_Impl->indexSet || m_Impl->indexBufferHandle == 0) {
+        s_Log.Warn("DrawIndexedIndirect: no index buffer bound; skipped");
+        return;
+    }
+    auto* glArgs = dynamic_cast<GL46Buffer*>(argsBuffer);
+    if (!glArgs || glArgs->GetGLHandle() == 0) {
+        s_Log.Warn("DrawIndexedIndirect: args buffer is not a GL46 buffer with a handle");
+        return;
+    }
+    if (!ConfigureVertexLayout(pso->Desc)) return;
+    ApplyPendingGraphicsUniforms(pso->program);
+    m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
+    m_GL->BindBuffer(GL_DRAW_INDIRECT_BUFFER, glArgs->GetGLHandle());
+    m_GL->DrawElementsIndirect(
+        ToGLTopology(m_Impl->topology), GL_UNSIGNED_INT,
+        reinterpret_cast<const GLvoid*>(static_cast<uintptr_t>(offset)));
+    m_GL->BindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+    m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+}
 void GL46CommandList::SetViewport(const Viewport& vp) {
     if (!m_GL) return;
     m_GL->Viewport(static_cast<GLint>(vp.x), static_cast<GLint>(vp.y),
