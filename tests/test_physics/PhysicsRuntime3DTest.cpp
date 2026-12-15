@@ -15,6 +15,7 @@
 #include "Engine/Core/Physics/PhysicsRuntime3D.h"
 #include "Engine/Core/Scene/Scene.h"
 #include "Engine/Jolt/JoltPhysicsWorld.h"
+#include <Jolt/Physics/PhysicsSettings.h>
 
 #include <cmath>
 #include <limits>
@@ -366,4 +367,43 @@ TEST(PhysicsRuntime3DGate, GravityAccessorsRoundTripAndGateMotion) {
         << "restored gravity must pull a new dynamic body down";
     runtime.Stop();
     EXPECT_FALSE(runtime.GetGravity(gravity));
+}
+
+TEST(PhysicsRuntime3DGate, StartAppliesGravityScaleFromConfig) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f, 0.0f);
+    AddSphere3D(*body, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime3D::Config config;
+    config.gravityScale = 2.0f;
+
+    PhysicsRuntime3D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    Vec3 gravity;
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, -19.62f, 1e-4f);
+    EXPECT_NEAR(scene.GetGravity().y, -9.81f, 1e-6f);
+    runtime.Stop();
+}
+
+TEST(PhysicsRuntime3DGate, WorldInitAppliesSolverSteps) {
+    PhysicsWorldConfig3D config;
+    config.velocitySteps = 4;
+    config.positionSteps = 5;
+
+    JoltPhysicsWorld world;
+    ASSERT_TRUE(world.Init(config));
+    const JPH::PhysicsSettings& applied = world.GetPhysicsSystem().GetPhysicsSettings();
+    EXPECT_EQ(applied.mNumVelocitySteps, 4u);
+    EXPECT_EQ(applied.mNumPositionSteps, 5u);
+    world.Shutdown();
+
+    // Jolt needs >= 2 velocity steps for friction; Init clamps.
+    config.velocitySteps = 1;
+    JoltPhysicsWorld clamped;
+    ASSERT_TRUE(clamped.Init(config));
+    EXPECT_EQ(clamped.GetPhysicsSystem().GetPhysicsSettings().mNumVelocitySteps, 2u);
+    clamped.Shutdown();
 }

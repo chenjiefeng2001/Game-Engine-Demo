@@ -39,8 +39,18 @@ namespace Engine {
         PhysicsRuntime2D(const PhysicsRuntime2D&) = delete;
         PhysicsRuntime2D& operator=(const PhysicsRuntime2D&) = delete;
 
+        /// 启动配置（由所有者如 EditorSession 从 EngineSettings 填入；
+        /// 默认值与历史行为一致）。gravityScale 乘在场景重力上建世界，
+        /// 迭代次数传给每次固定的 World::Step。
+        struct Config {
+            int32   velocityIterations = 8;
+            int32   positionIterations = 3;
+            float32 gravityScale       = 1.0f;
+        };
+
         /// 创建 World、观察场景对象并按 RigidBody+Collider 建体。
-        bool Start(Scene& scene, std::string* error = nullptr);
+        bool Start(Scene& scene, std::string* error = nullptr,
+                   const Config& config = Config{});
 
         /// 销毁全部 body/World 并清除观察到对象上的变更钩子。
         void Stop();
@@ -68,6 +78,8 @@ namespace Engine {
         Scene* m_Scene = nullptr;
         std::vector<std::weak_ptr<GameObject>> m_Observed;
         float32 m_Accumulator = 0.0f;
+        int32 m_VelocityIterations = 8;
+        int32 m_PositionIterations = 3;
         std::string m_LastError;
         bool m_Running = false;
     };

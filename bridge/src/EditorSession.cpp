@@ -39,6 +39,7 @@
 #include <Engine/Core/RHI/RenderQueue.h>
 #include <Engine/Core/Physics/PhysicsRuntime2D.h>
 #include <Engine/Core/Physics/PhysicsRuntime3D.h>
+#include <Engine/Core/EngineSettings.h>
 #include <Engine/Core/Scene/Scene.h>
 #include <Engine/Core/Log.h>
 #include <Engine/ConsoleCommandRegistry.h>
@@ -5294,10 +5295,26 @@ bool EditorSession::Play(int32_t assetIndex) {
             return Fail("play: scene clone failed");
         }
 
+        // Physics settings (9.254): read the canonical settings file
+        // when present; a missing file uses built-in defaults WITHOUT
+        // Load()'s create-template side effect.
+        Engine::EngineSettings engineSettings;
+        const std::string physicsSettingsPath =
+            "assets/config/engine_settings.json";
+        if (std::filesystem::exists(physicsSettingsPath)) {
+            engineSettings.Load(physicsSettingsPath);
+        }
+        const Engine::EngineSettings::Physics physicsSettings =
+            engineSettings.GetPhysics();
+
         // T-1-C：在运行场景上建立 2D 物理 World；失败则不进入 Play。
+        Engine::PhysicsRuntime2D::Config physicsConfig2d;
+        physicsConfig2d.velocityIterations = physicsSettings.velocityIterations;
+        physicsConfig2d.positionIterations = physicsSettings.positionIterations;
+        physicsConfig2d.gravityScale = physicsSettings.gravityScale;
         auto physics = std::make_unique<Engine::PhysicsRuntime2D>();
         std::string physicsError;
-        if (!physics->Start(*rt, &physicsError)) {
+        if (!physics->Start(*rt, &physicsError, physicsConfig2d)) {
             m_RuntimeError = physicsError;
             m_RuntimeScriptPath.clear();
             PublishRuntimeState();
@@ -5305,8 +5322,12 @@ bool EditorSession::Play(int32_t assetIndex) {
         }
 
         // 3D physics on the same runtime scene (3D shapes only).
+        Engine::PhysicsRuntime3D::Config physicsConfig3d;
+        physicsConfig3d.velocityIterations = physicsSettings.velocityIterations;
+        physicsConfig3d.positionIterations = physicsSettings.positionIterations;
+        physicsConfig3d.gravityScale = physicsSettings.gravityScale;
         auto physics3d = std::make_unique<Engine::PhysicsRuntime3D>();
-        if (!physics3d->Start(*rt, &physicsError)) {
+        if (!physics3d->Start(*rt, &physicsError, physicsConfig3d)) {
             m_RuntimeError = physicsError;
             m_RuntimeScriptPath.clear();
             PublishRuntimeState();
