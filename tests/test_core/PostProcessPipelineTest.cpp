@@ -131,14 +131,17 @@ TEST(PostProcessPipeline, InitializeCreatesDistinctPsoPerEffect) {
     PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(device));
     EXPECT_TRUE(pipeline.IsInitialized());
-    EXPECT_EQ(device.createGraphicsPsoCalls,
-              static_cast<int>(PostProcessEffect::COUNT));
+    // Six shader-backed effects (ColorGrading has no shader -> null).
+    EXPECT_EQ(device.createGraphicsPsoCalls, 6);
+    EXPECT_EQ(pipeline.GetPSO(PostProcessEffect::ColorGrading), nullptr);
 
     for (uint8_t a = 0; a < static_cast<uint8_t>(PostProcessEffect::COUNT); ++a) {
         auto* pa = pipeline.GetPSO(static_cast<PostProcessEffect>(a));
+        if (a == static_cast<uint8_t>(PostProcessEffect::ColorGrading)) continue;
         ASSERT_NE(pa, nullptr) << "effect " << static_cast<int>(a);
         for (uint8_t b = static_cast<uint8_t>(a + 1);
              b < static_cast<uint8_t>(PostProcessEffect::COUNT); ++b) {
+            if (b == static_cast<uint8_t>(PostProcessEffect::ColorGrading)) continue;
             EXPECT_NE(pa, pipeline.GetPSO(static_cast<PostProcessEffect>(b)))
                 << "effects " << static_cast<int>(a) << "/" << static_cast<int>(b);
         }
@@ -146,8 +149,7 @@ TEST(PostProcessPipeline, InitializeCreatesDistinctPsoPerEffect) {
 
     // Second Initialize is a no-op.
     EXPECT_TRUE(pipeline.Initialize(device));
-    EXPECT_EQ(device.createGraphicsPsoCalls,
-              static_cast<int>(PostProcessEffect::COUNT));
+    EXPECT_EQ(device.createGraphicsPsoCalls, 6);
 }
 
 TEST(PostProcessPipeline, UploadParamsBindsCopiesAndRewinds) {

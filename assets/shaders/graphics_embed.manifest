@@ -11,3 +11,11 @@ gl46_ubo.vert
 gl46_ubo.frag
 deferred_fullscreen.vert
 deferred_light.frag
+post_fullscreen.vert
+post_bloom_extract.frag
+post_bloom_down.frag
+post_bloom_up.frag
+post_bloom_composite.frag
+post_tonemap_aces.frag
+post_fxaa.frag
+post_dof_coc.frag
