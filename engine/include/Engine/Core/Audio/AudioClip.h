@@ -30,6 +30,7 @@
 #include "Engine/Core/Resources/Resource.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include <string>
+#include <vector>
 
 namespace Engine {
 
@@ -99,9 +100,18 @@ public:
         return m_BufferID != 0 && m_Info.dataSize > 0 && IsLoaded();
     }
 
+    // ── 保留的解码 PCM（9.221）──
+    // LoadPCM 成功后保留解码 PCM 副本，使 canonical IAudioEngine 路径
+    // （CreateBuffer→IAudioSource::Play）可用，无需裸 AL 绑定。代价：
+    // PCM 内存与 GPU buffer 并存（约 2× dataSize）；Release 清除。
+    const uint8_t* GetPcmData() const { return m_PcmData.data(); }
+    int32 GetPcmSize() const { return static_cast<int32>(m_PcmData.size()); }
+    bool HasPcmData() const { return !m_PcmData.empty(); }
+
     // ── Resource 重写 ──
     size_t EstimatedMemoryBytes() const noexcept override {
-        return static_cast<size_t>(m_Info.dataSize);
+        // GPU buffer (≈dataSize) + retained decoded PCM.
+        return static_cast<size_t>(m_Info.dataSize) + m_PcmData.size();
     }
 
     /** 加载后初始化：验证 OpenAL buffer 已就绪 */
@@ -134,6 +144,7 @@ private:
 
     uint32        m_BufferID = 0;
     AudioClipInfo m_Info{};
+    std::vector<uint8_t> m_PcmData; // 解码 PCM 保留（LoadPCM 成功后）
 };
 
 } // namespace Engine

@@ -19,7 +19,22 @@ namespace Engine { namespace Audio {
     struct OneShotEntry {
         std::shared_ptr<IAudioSource> source;
         AudioClip*                    clip = nullptr;  // 仅引用，不拥有
+        // canonical 路径创建的 IAudioBuffer（须活过整个播放期，回收时
+        // 在销毁源之后显式 DestroyBuffer）；legacy 裸绑定路径为 nullptr。
+        std::shared_ptr<IAudioBuffer> buffer;
     };
+
+    // 回收一条 one-shot：先停源、销毁源，再销毁其 buffer（顺序不可反）。
+    void ReclaimOneShot(IAudioEngine& engine, OneShotEntry& entry) {
+        if (entry.source) {
+            (void)entry.source->Stop();
+            engine.DestroySource(entry.source.get());
+        }
+        if (entry.buffer) {
+            engine.DestroyBuffer(entry.buffer.get());
+            entry.buffer.reset();
+        }
+    }
 
     // 全局活跃列表
     static std::vector<OneShotEntry> s_ActiveOneShots;
@@ -70,7 +85,29 @@ namespace Engine { namespace Audio {
         source->SetVolume(EffectiveBusGain(volume, 1.0f));
         source->SetPitch(1.0f);
 
-        // 绑定 AudioClip 的 OpenAL 缓冲区
+        // canonical 路径（clip 保留了 PCM 时）：engine.CreateBuffer +
+        // IAudioSource::Play，全程走接口。buffer 由条目持有至回收。
+        if (clip.HasPcmData()) {
+            auto buffer = engine.CreateBuffer(clip.GetPcmData(),
+                                              clip.GetPcmSize(), clip.GetInfo());
+            if (!buffer) {
+                s_Log.Error("[Audio::PlayOneShot] Failed to create audio buffer");
+                engine.DestroySource(source.get());
+                return;
+            }
+            if (source->Play(buffer) != AudioStatus::Ok) {
+                s_Log.Error("[Audio::PlayOneShot] Failed to play buffer (status {})",
+                            static_cast<int>(source->GetLastStatus()));
+                engine.DestroyBuffer(buffer.get());
+                engine.DestroySource(source.get());
+                return;
+            }
+            s_ActiveOneShots.push_back(
+                {std::move(source), &clip, std::move(buffer)});
+            return;
+        }
+
+        // legacy 路径：绑定 AudioClip 的裸 OpenAL 缓冲区
         ALuint bufferHandle = clip.GetBufferHandle();
         ALuint sourceHandle = source->GetNativeHandle();
         alSourcei(sourceHandle, AL_BUFFER, static_cast<ALint>(bufferHandle));
@@ -93,7 +130,7 @@ namespace Engine { namespace Audio {
         }
 
         // 加入跟踪列表
-        s_ActiveOneShots.push_back({std::move(source), &clip});
+        s_ActiveOneShots.push_back({std::move(source), &clip, nullptr});
     }
 
     // ============================================================
@@ -118,10 +155,7 @@ namespace Engine { namespace Audio {
             }
 
             if (finished) {
-                // 销毁音源释放 OpenAL 资源
-                if (it->source) {
-                    engine.DestroySource(it->source.get());
-                }
+                ReclaimOneShot(engine, *it);
                 it = s_ActiveOneShots.erase(it);
             } else {
                 ++it;
@@ -135,10 +169,7 @@ namespace Engine { namespace Audio {
 
     void StopAllOneShots(IAudioEngine& engine) {
         for (auto& entry : s_ActiveOneShots) {
-            if (entry.source) {
-                entry.source->Stop();
-                engine.DestroySource(entry.source.get());
-            }
+            ReclaimOneShot(engine, entry);
         }
         s_ActiveOneShots.clear();
     }
