@@ -1,0 +1,95 @@
+#pragma once
+
+/**
+ * @file HiZPyramid.h
+ * @brief GPU 最小深度金字塔（Hi-Z）生成组件 — 逐级 2x2 min 下采样
+ *
+ * 用途：从生产帧的深度纹理生成 mip 链（level 0 为深度拷贝，后续每级
+ * 为上一级 2x2 邻域的最小深度），供下一阶段的遮挡剔除查询消费
+ * （CPU 侧按屏幕矩形选级读数比较，或 GPU 侧采样）。本组件只负责
+ * 生成与尺寸记账；查询/消费路径属后续切片。
+ *
+ * 约定：
+ *  - 各级尺寸为 ceil(w / 2^level)，保证整幅覆盖；边缘 tap 坐标钳到
+ *    上一级边界（重复边缘值），min 语义不变。
+ *  - 采样端用 texelFetch 精确取格，不依赖过滤/环绕模式。
+ *  - 存储为 GL_R32F；若当前上下文不支持浮点颜色附件（FBO 不完整），
+ *    BuildFromDepthTexture 返回 false 且 IsReady() 为 false，不降级。
+ */
+
+#include "Engine/Types.h"
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+struct GladGLContext;
+
+namespace Engine {
+namespace Rendering {
+
+class HiZPyramid {
+public:
+    explicit HiZPyramid(GladGLContext& gl);
+    ~HiZPyramid();
+
+    HiZPyramid(const HiZPyramid&) = delete;
+    HiZPyramid& operator=(const HiZPyramid&) = delete;
+
+    /**
+     * @brief 从深度纹理重建金字塔（尺寸变化时自动重分配纹理）
+     * @param depthTexture 深度纹理 id（DEPTH_COMPONENT 家族，texelFetch.r 为深度）
+     * @param width/height 源深度纹理尺寸（像素）
+     * @return true 表示各级全部生成完毕
+     */
+    bool BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
+                               uint32_t height);
+
+    bool IsReady() const noexcept { return m_Ready; }
+
+    /** level 0 纹理 id（0 = 未分配）；完整链路见 LevelTexture */
+    uint32_t Texture() const noexcept {
+        return m_LevelTextures.empty() ? 0 : m_LevelTextures[0];
+    }
+
+    /** 指定级纹理 id（越界时 0）。各级是独立纹理（非 mip 链单纹理）：
+     *  目标驱动对 mutable 纹理非 0 级附件的完整性判定不可靠，独立
+     *  纹理同时方便 CPU 逐级回读消费。 */
+    uint32_t LevelTexture(uint32_t level) const noexcept {
+        return level < m_LevelTextures.size() ? m_LevelTextures[level] : 0;
+    }
+
+    uint32_t Width() const noexcept { return m_Width; }
+    uint32_t Height() const noexcept { return m_Height; }
+    uint32_t LevelCount() const noexcept {
+        return static_cast<uint32_t>(m_LevelSizes.size());
+    }
+
+    /** 级尺寸；level 越界时输出 0,0 */
+    void LevelSize(uint32_t level, uint32_t* outWidth,
+                   uint32_t* outHeight) const noexcept;
+
+    /** ceil(w / 2^level)，最小 1 — 纯函数，供组件与测试共用 */
+    static uint32_t LevelDim(uint32_t full, uint32_t level) noexcept;
+
+    /** 直到 1x1 所需级数（含 level 0），上限 16 */
+    static uint32_t LevelCountFor(uint32_t width, uint32_t height) noexcept;
+
+private:
+    bool EnsureResources();
+    bool EnsureProgram();
+    void ReleaseTexture();
+
+    GladGLContext& m_GL;
+    uint32_t m_Program = 0;
+    uint32_t m_Vao = 0;
+    uint32_t m_Fbo = 0;
+    std::vector<uint32_t> m_LevelTextures;
+    uint32_t m_Width = 0;
+    uint32_t m_Height = 0;
+    bool m_Ready = false;
+    std::vector<std::pair<uint32_t, uint32_t>> m_LevelSizes;
+};
+
+} // namespace Rendering
+} // namespace Engine
