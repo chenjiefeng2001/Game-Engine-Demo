@@ -1,0 +1,5 @@
+# GL46 graphics shaders embedded into GL46ShaderSources.g.h (9.242).
+# One filename per line; keep in sync with the graphics registry
+# table in engine/src/OpenGL/GL46Device.cpp (kGraphicsProgs).
+gl46_probe.vert
+gl46_probe.frag

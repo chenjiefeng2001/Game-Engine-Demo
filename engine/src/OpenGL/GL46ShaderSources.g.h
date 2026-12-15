@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files)
+// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (2 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -592,6 +592,39 @@ void main() {
 /** 按 PSO 注册名查找源码；未命中返回 nullptr */
 inline const Entry* Find(std::string_view name) {
     for (const Entry& e : kCompute)
+        if (e.name == name) return &e;
+    return nullptr;
+}
+
+inline constexpr Entry kGraphics[] = {
+    // assets/shaders/gl46_probe.frag  md5:25b135d4b23a84ea99c5e8b145cde299
+    { "gl46_probe.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 graphics execution probe fragment shader (9.242): constant
+// color so the first real GL46 Draw can be pixel-verified.
+layout(location = 0) out vec4 o_color;
+void main() {
+    o_color = vec4(1.0, 0.25, 0.0, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_probe.vert  md5:ee471c9cd1350d0c3d6117f2cc440095
+    { "gl46_probe.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 graphics execution probe vertex shader (9.242): gl_VertexID
+// fullscreen triangle consuming no vertex buffers, so the first
+// real GL46 Draw path can be pixel-verified without vertex layout.
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    v_uv = p;
+}
+)GLSL_EMBED_7F3A" },
+};
+
+/** 按文件名（含扩展，如 "3d_lit.vert"）查找图形着色器源码 */
+inline const Entry* FindGraphics(std::string_view name) {
+    for (const Entry& e : kGraphics)
         if (e.name == name) return &e;
     return nullptr;
 }

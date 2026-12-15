@@ -50,10 +50,51 @@ foreach(f ${shader_files})
     math(EXPR list_count "${list_count} + 1")
 endforeach()
 
+# ── Graphics shaders (GL46 graphics execution layer, 9.242) ──
+# 清单驱动：仅 SHADER_DIR/graphics_embed.manifest 列出的文件嵌入
+# （登记表在 GL46Device.cpp，两处同源）。全量 glob 不可行：存量
+# .vert/.frag 含 GBK 编码的中文注释，整文件嵌入会破坏生成头解析
+# （C2026/C2131 类错误），且多数图形着色器当前经文件加载而非嵌入。
+# 条目名 = 文件名（含扩展，如 "gl46_probe.vert"）。
+if(NOT EXISTS "${SHADER_DIR}/graphics_embed.manifest")
+    message(FATAL_ERROR "embed_shaders: graphics_embed.manifest missing in ${SHADER_DIR}")
+endif()
+file(STRINGS "${SHADER_DIR}/graphics_embed.manifest" graphics_lines)
+set(graphics_files "")
+foreach(line ${graphics_lines})
+    string(STRIP "${line}" line)
+    if(line STREQUAL "" OR line MATCHES "^#")
+        continue()
+    endif()
+    list(APPEND graphics_files "${SHADER_DIR}/${line}")
+endforeach()
+list(SORT graphics_files)
+set(gbody "")
+set(glist_count 0)
+foreach(f ${graphics_files})
+    file(READ "${f}" src ENCODING UTF-8)
+    string(MD5 hash "${src}")
+
+    if(src MATCHES "\\)${delimiter}\"")
+        message(FATAL_ERROR "embed_shaders: ${f} contains raw-string terminator )${delimiter}\"")
+    endif()
+
+    get_filename_component(entry_name "${f}" NAME)
+
+    set(disp "${f}")
+    string(REGEX REPLACE "^.*/assets/shaders/" "assets/shaders/" disp "${disp}")
+
+    string(APPEND gbody
+        "    // ${disp}  md5:${hash}\n"
+        "    { \"${entry_name}\",\n"
+        "      R\"${delimiter}(${src})${delimiter}\" },\n")
+    math(EXPR glist_count "${glist_count} + 1")
+endforeach()
+
 set(header "// ═════════════════════════════════════════════════════════\n")
 string(APPEND header
     "// GENERATED FILE — DO NOT EDIT\n"
-    "// Source of truth : assets/shaders/*.comp.glsl (${list_count} files)\n"
+    "// Source of truth : assets/shaders/*.comp.glsl (${list_count} files) + *.vert/*.frag (${glist_count} files)\n"
     "// Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)\n"
     "// Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1\n"
     "// ═════════════════════════════════════════════════════════\n\n"
@@ -72,6 +113,15 @@ string(APPEND header
     "/** 按 PSO 注册名查找源码；未命中返回 nullptr */\n"
     "inline const Entry* Find(std::string_view name) {\n"
     "    for (const Entry& e : kCompute)\n"
+    "        if (e.name == name) return &e;\n"
+    "    return nullptr;\n"
+    "}\n\n"
+    "inline constexpr Entry kGraphics[] = {\n"
+    "${gbody}"
+    "};\n\n"
+    "/** 按文件名（含扩展，如 \"3d_lit.vert\"）查找图形着色器源码 */\n"
+    "inline const Entry* FindGraphics(std::string_view name) {\n"
+    "    for (const Entry& e : kGraphics)\n"
     "        if (e.name == name) return &e;\n"
     "    return nullptr;\n"
     "}\n\n"

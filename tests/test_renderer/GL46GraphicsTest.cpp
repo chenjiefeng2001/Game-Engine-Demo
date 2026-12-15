@@ -1,0 +1,188 @@
+// GL46 graphics execution layer (9.242): a registered shader pair
+// compiles at CreateGraphicsPSO, SetPipelineState binds it, and
+// Draw(3) issues a real glDrawArrays whose output is pixel-visible.
+// Unregistered pairs compile to program=0 and draw nothing (no
+// crash); a stub device (no GL context) is likewise safe.
+
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+
+#include "Engine/Core/IGraphicsFactory.h"
+#include "Engine/Core/IRenderContext.h"
+#include "Engine/Core/RHI/GL46AZDODevice.h"
+#include "Engine/Core/RHI/IRHICommandList.h"
+#include "Engine/Core/RHI/PSODesc.h"
+#include "Engine/OpenGL/OpenGLContext.h"
+#include "Engine/OpenGL/OpenGLGraphicsFactory.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace {
+
+using namespace Engine;
+using namespace Engine::RHI;
+
+constexpr int kSize = 128;
+
+struct Gl46Fixture {
+    GLFWwindow* window = nullptr;
+    std::unique_ptr<OpenGLGraphicsFactory> factory;
+    std::unique_ptr<IRenderContext> context;
+    // unique_ptr so Teardown can destroy the device (its Shutdown
+    // deletes GL programs through m_GL) BEFORE the context dies.
+    std::unique_ptr<GL46Device> device;
+    GladGLContext* gl = nullptr;
+    uint32_t fbo = 0;
+    uint32_t colorTex = 0;
+
+    bool Setup() {
+        if (!glfwInit()) return false;
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        window = glfwCreateWindow(kSize, kSize, "GL46Graphics", nullptr, nullptr);
+        if (!window) return false;
+        glfwMakeContextCurrent(window);
+        factory = std::make_unique<OpenGLGraphicsFactory>();
+        context = factory->CreateRenderContext(static_cast<void*>(window));
+        if (!context) return false;
+        glfwMakeContextCurrent(window);
+        context->Init();
+        context->OnResize(kSize, kSize);
+        gl = &static_cast<OpenGLContext&>(*context).GetGL();
+        device = std::make_unique<GL46Device>();
+        if (!device->InitializeWithGLContext(gl, kSize, kSize)) return false;
+
+        gl->GenTextures(1, &colorTex);
+        gl->BindTexture(GL_TEXTURE_2D, colorTex);
+        gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0, GL_RGBA,
+                       GL_UNSIGNED_BYTE, nullptr);
+        gl->GenFramebuffers(1, &fbo);
+        gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                 GL_TEXTURE_2D, colorTex, 0);
+        return gl->CheckFramebufferStatus(GL_FRAMEBUFFER) ==
+               GL_FRAMEBUFFER_COMPLETE;
+    }
+
+    void Teardown() {
+        device.reset(); // Shutdown deletes programs via m_GL first
+        if (gl) {
+            gl->DeleteFramebuffers(1, &fbo);
+            gl->DeleteTextures(1, &colorTex);
+        }
+        context.reset();
+        factory.reset();
+        if (window) {
+            glfwDestroyWindow(window);
+            window = nullptr;
+        }
+        glfwTerminate();
+    }
+
+    std::vector<uint8_t> ReadCenter() {
+        std::vector<uint8_t> px(4, 0);
+        gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl->ReadBuffer(GL_COLOR_ATTACHMENT0);
+        gl->ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                       px.data());
+        return px;
+    }
+
+    void ClearBlack() {
+        gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl->Viewport(0, 0, kSize, kSize);
+        gl->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        gl->Clear(GL_COLOR_BUFFER_BIT);
+    }
+};
+
+class GL46GraphicsTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        teardownNeeded_ = true;
+        if (!fixture_.Setup()) {
+            GTEST_SKIP() << "GL 4.6 context unavailable; graphics test skipped";
+        }
+    }
+    void TearDown() override {
+        if (teardownNeeded_) fixture_.Teardown();
+    }
+    Gl46Fixture fixture_;
+    bool teardownNeeded_ = false;
+};
+
+GraphicsPSODesc ProbeDesc() {
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("gl46_probe_vs");
+    desc.pixelShader = SID("gl46_probe_ps");
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    return desc;
+}
+
+} // namespace
+
+TEST_F(GL46GraphicsTest, RegisteredPairCompilesAndDraws) {
+    auto pso = fixture_.device->CreateGraphicsPSO(ProbeDesc());
+    ASSERT_NE(pso, nullptr);
+    auto* glPso = dynamic_cast<GL46PipelineState*>(pso.get());
+    ASSERT_NE(glPso, nullptr);
+    ASSERT_NE(glPso->program, 0u) << "probe pair must compile from embedded sources";
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 250) << "center R expected ~255, got " << (int)px[0];
+    EXPECT_NEAR(px[1], 64, 3) << "center G expected ~64 (0.25), got " << (int)px[1];
+    EXPECT_LT(px[2], 8) << "center B expected ~0, got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, UnregisteredPairDrawsNothingSafely) {
+    GraphicsPSODesc desc = ProbeDesc();
+    desc.vertexShader = SID("gl46_nope_vs");
+    desc.pixelShader = SID("gl46_nope_ps");
+    auto pso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(pso, nullptr);
+    auto* glPso = dynamic_cast<GL46PipelineState*>(pso.get());
+    ASSERT_NE(glPso, nullptr);
+    EXPECT_EQ(glPso->program, 0u);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_EQ(px[0], 0);
+    EXPECT_EQ(px[1], 0);
+    EXPECT_EQ(px[2], 0);
+}
+
+TEST(GL46GraphicsStub, UninitializedDeviceIsSafe) {
+    GL46Device stub;
+    auto pso = stub.CreateGraphicsPSO(ProbeDesc());
+    ASSERT_NE(pso, nullptr);
+    auto* glPso = dynamic_cast<GL46PipelineState*>(pso.get());
+    ASSERT_NE(glPso, nullptr);
+    EXPECT_EQ(glPso->program, 0u);
+}
