@@ -61,6 +61,7 @@ namespace Rendering {
 class RenderGraph;
 class TransientHeap;
 class IBLBaker;
+class HiZPyramid;
 }
 
 namespace RHI {
@@ -323,6 +324,18 @@ public:
   // the remainder of the frame budget at the end of Run()'s loop.
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
   float ProductionRenderScale() const { return m_RenderScale; }
+
+  // ── Hi-Z occlusion (gated; default off = zero behavior change) ──
+  // When enabled, the production 3D frame builds a linearized-depth
+  // pyramid from the presentation depth texture (full-frame, main
+  // camera only) and MeshRenderer's main pass queries it through a
+  // callback. Queries use the previous frame's pyramid. Camera-
+  // override and pane (viewport-rect) frames suppress queries.
+  void SetProductionHiZEnabled(bool enabled);
+  bool ProductionHiZEnabled() const { return m_ProductionHiZEnabled; }
+  bool ProductionHiZReady() const;
+  bool ProductionHiZOccluded(float nearestForwardDepth, float ndcMinX,
+                             float ndcMinY, float ndcMaxX, float ndcMaxY);
 
   // ── Production audio (canonical IAudioEngine, Stack 2) ──
   // Owned by the "Audio" subsystem (Resources phase; skipped when
@@ -750,6 +763,11 @@ private:
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]
+  // Hi-Z occlusion state (see SetProductionHiZEnabled).
+  std::unique_ptr<Rendering::HiZPyramid> m_ProductionHiZ;
+  bool m_ProductionHiZEnabled = false;
+  bool m_ProductionHiZSuppressed = false;
+  bool m_ProductionHiZCallbackInstalled = false;
   // Sanitized audio settings (see SanitizeAudioSettings); master is
   // applied to the engine, the rest are cached pending bus routing.
   float m_AudioMasterVolume = 1.0f;
