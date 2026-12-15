@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -298,6 +299,109 @@ TEST_F(GL46GraphicsTest, MissingIndexBufferSkipsDrawSafely) {
     EXPECT_EQ(px[0], 0);
     EXPECT_EQ(px[1], 0);
     EXPECT_EQ(px[2], 0);
+}
+
+TEST_F(GL46GraphicsTest, TextureSampleDrawsCenterTexel) {
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("gl46_tex_vs");
+    desc.pixelShader = SID("gl46_tex_ps");
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    auto pso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(pso, nullptr);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+
+    // 2x2 RGBA8, rows bottom-up: red/green bottom, blue/white top.
+    const uint8_t texels[16] = {
+        255, 0, 0, 255,   0, 255, 0, 255,
+        0, 0, 255, 255,   255, 255, 255, 255,
+    };
+    TextureDesc td;
+    td.width = 2;
+    td.height = 2;
+    td.format = Format::RGBA8_UNorm;
+    td.initialData = texels;
+    auto texture = fixture_.device->CreateTexture(td);
+    ASSERT_NE(texture, nullptr);
+    EXPECT_EQ(texture->GetWidth(), 2u);
+    EXPECT_EQ(texture->GetHeight(), 2u);
+    auto* glTex = dynamic_cast<GL46Texture*>(texture.get());
+    ASSERT_NE(glTex, nullptr);
+    ASSERT_NE(glTex->GetGLHandle(), 0u);
+    fixture_.gl->TextureParameteri(glTex->GetGLHandle(), GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    fixture_.gl->TextureParameteri(glTex->GetGLHandle(), GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetShaderResource(1, 0, texture.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // Center fragment samples (0.5,0.5) -> texel (1,1) = white.
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 250) << "R got " << (int)px[0];
+    EXPECT_GT(px[1], 250) << "G got " << (int)px[1];
+    EXPECT_GT(px[2], 250) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, UboBindDrivesFragmentColor) {
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("gl46_ubo_vs");
+    desc.pixelShader = SID("gl46_ubo_ps");
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    auto pso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(pso, nullptr);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+
+    RHIBufferDesc bd;
+    bd.size = 16;
+    bd.memoryUsage = MemoryUsage::CPU_To_GPU;
+    auto buffer = fixture_.device->CreateBuffer(bd);
+    ASSERT_NE(buffer, nullptr);
+    void* mapped = buffer->GetMappedPtr();
+    ASSERT_NE(mapped, nullptr);
+    const float color[4] = {0.0f, 1.0f, 0.5f, 1.0f};
+    std::memcpy(mapped, color, sizeof(color));
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetConstantBuffer(0, 0, buffer.get(), 0, sizeof(color));
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_LT(px[0], 8) << "R got " << (int)px[0];
+    EXPECT_GT(px[1], 250) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], 128, 4) << "B got " << (int)px[2];
+}
+
+TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
+    GL46Device stub;
+    TextureDesc td;
+    td.width = 4;
+    td.height = 8;
+    td.format = Format::RGBA8_UNorm;
+    auto texture = stub.CreateTexture(td);
+    ASSERT_NE(texture, nullptr);
+    EXPECT_EQ(texture->GetWidth(), 4u);
+    EXPECT_EQ(texture->GetHeight(), 8u);
+    EXPECT_EQ(texture->GetFormat(), Format::RGBA8_UNorm);
+    auto* glTex = dynamic_cast<GL46Texture*>(texture.get());
+    ASSERT_NE(glTex, nullptr);
+    EXPECT_EQ(glTex->GetGLHandle(), 0u);
 }
 
 TEST(GL46GraphicsStub, UninitializedDeviceIsSafe) {

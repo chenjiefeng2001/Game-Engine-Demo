@@ -201,8 +201,15 @@ namespace RHI {
         uint32_t GetHeight() const noexcept override;
         Format   GetFormat() const noexcept override;
         uint32_t GetGLHandle() const noexcept { return m_GLTex; }
+        void SetGLHandle(uint32_t handle) noexcept { m_GLTex = handle; }
+        void SetSize(uint32_t w, uint32_t h, Format f) noexcept {
+            m_Width = w; m_Height = h; m_Format = f;
+        }
     private:
         uint32_t m_GLTex = 0;
+        uint32_t m_Width = 0;
+        uint32_t m_Height = 0;
+        Format   m_Format = Format::Unknown;
     };
 
     class GL46PipelineState final : public IRHIPipelineState {
