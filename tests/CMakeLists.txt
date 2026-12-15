@@ -75,6 +75,7 @@ add_executable(test_renderer
     test_renderer/ExtractSceneProbePixelTest.cpp
     test_renderer/ShadowMappingPixelTest.cpp
     test_renderer/MsaaResolvePixelTest.cpp
+    test_renderer/HiZPyramidPixelTest.cpp
     test_renderer/RenderedModePixelTest.cpp
     test_renderer/FxaaPixelTest.cpp
     test_renderer/SkinnedDrawPixelTest.cpp
