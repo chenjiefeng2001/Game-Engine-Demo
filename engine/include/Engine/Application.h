@@ -416,6 +416,14 @@ public:
     return BusGainsFromSettings(m_EngineSettings.GetAudio());
   }
 
+  /// Play a one-shot through the owned audio engine with the cached
+  /// bus gains. Returns false when audio is not ready (headless or
+  /// no device); true means dispatched (per-source failures are
+  /// logged by AudioSystem, mirroring its free-function contract).
+  bool PlayProductionOneShot(AudioClip& clip, Audio::AudioBus bus,
+                             const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
+                             float volume = 1.0f);
+
   // Transient (non-persisted) audio controls for the console: volume
   // set clears mute; mute remembers the pre-mute volume. Settings-file
   // values (ApplyEngineSettings) remain authoritative on reload and

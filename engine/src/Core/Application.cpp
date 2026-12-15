@@ -1342,6 +1342,14 @@ EngineSettings::Audio Application::SanitizeAudioSettings(
   return out;
 }
 
+bool Application::PlayProductionOneShot(AudioClip& clip, Audio::AudioBus bus,
+                                        const Vec3& position, float volume) {
+  if (!ProductionAudioReady()) return false;
+  Audio::PlayOneShot(*m_AudioEngine, clip, bus, ProductionAudioBusGains(),
+                     position, volume);
+  return true;
+}
+
 Audio::AudioBusGains Application::BusGainsFromSettings(
     const EngineSettings::Audio& in) {
   const EngineSettings::Audio clean = SanitizeAudioSettings(in);
