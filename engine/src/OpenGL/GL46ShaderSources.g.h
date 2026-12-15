@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (2 files)
+// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (4 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -618,6 +618,29 @@ void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
     v_uv = p;
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_tri.frag  md5:7b78e8ca0ebd0eefbf6e05a1659f742d
+    { "gl46_tri.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 graphics vertex-input probe fragment (9.243, G2).
+layout(location = 0) in vec4 v_color;
+layout(location = 0) out vec4 o_color;
+void main() {
+    o_color = v_color;
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_tri.vert  md5:745b493297968f3faaec92622e1c8387
+    { "gl46_tri.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 graphics vertex-input probe (9.243, G2): interleaved
+// position+color attributes consumed through the PSO vertex layout.
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec4 a_color;
+out vec4 v_color;
+void main() {
+    gl_Position = vec4(a_pos, 1.0);
+    v_color = a_color;
 }
 )GLSL_EMBED_7F3A" },
 };

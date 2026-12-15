@@ -199,6 +199,7 @@ struct GraphicsProgDescInfo {
 };
 static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
     { "gl46_probe_vs", "gl46_probe_ps", "gl46_probe.vert", "gl46_probe.frag", "PS_Gl46Probe" },
+    { "gl46_tri_vs", "gl46_tri_ps", "gl46_tri.vert", "gl46_tri.frag", "PS_Gl46Tri" },
 };
 
 uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {
