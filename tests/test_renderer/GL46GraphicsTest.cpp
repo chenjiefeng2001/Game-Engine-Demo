@@ -1631,6 +1631,185 @@ TEST_F(GL46GraphicsTest, ScopeClearFalsePreservesAndInvalidDescIsNoop) {
     EXPECT_LT(px[2], 16) << "B=" << (int)px[2];
 }
 
+TEST_F(GL46GraphicsTest, BlendStateAppliesAtDraw) {
+    const auto makeUboPso = [&](bool blend) {
+        GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+        desc.vertexShader = SID("gl46_ubo_vs");
+        desc.pixelShader = SID("gl46_ubo_ps");
+        desc.blend.enable = blend; // SrcAlpha / InvSrcAlpha defaults
+        desc.depthStencil.depthTest = false;
+        desc.depthStencil.depthWrite = false;
+        desc.rasterizer.cullMode = CullMode::None;
+        auto pso = fixture_.device->CreateGraphicsPSO(desc);
+        EXPECT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+        return pso;
+    };
+    auto opaquePso = makeUboPso(false);
+    auto blendPso = makeUboPso(true);
+
+    const auto makeColorBuffer = [&](float r, float g, float b, float a) {
+        RHIBufferDesc bd;
+        bd.size = 16;
+        bd.memoryUsage = MemoryUsage::CPU_To_GPU;
+        auto buffer = fixture_.device->CreateBuffer(bd);
+        EXPECT_NE(buffer, nullptr);
+        void* mapped = buffer ? buffer->GetMappedPtr() : nullptr;
+        EXPECT_NE(mapped, nullptr);
+        const float color[4] = {r, g, b, a};
+        if (mapped) std::memcpy(mapped, color, sizeof(color));
+        return buffer;
+    };
+    auto redBuf = makeColorBuffer(1.0f, 0.0f, 0.0f, 1.0f);
+    auto greenHalfBuf = makeColorBuffer(0.0f, 1.0f, 0.0f, 0.5f);
+
+    const auto drawWith = [&](IRHIPipelineState* pso, IRHIBuffer* buf) {
+        auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+        EXPECT_NE(cmd, nullptr);
+        cmd->Begin();
+        cmd->BindNativeFramebuffer(fixture_.fbo);
+        cmd->SetPipelineState(pso);
+        cmd->SetConstantBuffer(0, 0, buf, 0, 16);
+        cmd->Draw(3, 0);
+        cmd->End();
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    fixture_.ClearBlack();
+    std::vector<uint8_t> px = drawWith(opaquePso.get(), redBuf.get());
+    EXPECT_GT(px[0], 250) << "opaque red R=" << (int)px[0];
+    EXPECT_LT(px[1], 8) << "opaque red G=" << (int)px[1];
+
+    // SrcAlpha/InvSrcAlpha: 0.5*green + 0.5*red.
+    px = drawWith(blendPso.get(), greenHalfBuf.get());
+    EXPECT_NEAR(px[0], 128, 4) << "blended R=" << (int)px[0];
+    EXPECT_NEAR(px[1], 128, 4) << "blended G=" << (int)px[1];
+    EXPECT_LT(px[2], 8) << "blended B=" << (int)px[2];
+
+    // Blend disabled again: fragment replaces, alpha written as-is.
+    px = drawWith(opaquePso.get(), greenHalfBuf.get());
+    EXPECT_LT(px[0], 8) << "overwrite R=" << (int)px[0];
+    EXPECT_GT(px[1], 250) << "overwrite G=" << (int)px[1];
+    EXPECT_NEAR(px[3], 128, 4) << "overwrite A=" << (int)px[3];
+}
+
+TEST_F(GL46GraphicsTest, DepthStateAppliesAtDraw) {
+    TextureDesc colorDesc;
+    colorDesc.width = 8;
+    colorDesc.height = 8;
+    colorDesc.format = Format::RGBA8_UNorm;
+    auto target = fixture_.device->CreateTexture(colorDesc);
+    TextureDesc depthDesc = colorDesc;
+    depthDesc.format = Format::D32_Float;
+    auto depth = fixture_.device->CreateTexture(depthDesc);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(target.get())->GetGLHandle(), 0u);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(depth.get())->GetGLHandle(), 0u);
+
+    const auto makeColorBuffer = [&](float r, float g, float b, float a) {
+        RHIBufferDesc bd;
+        bd.size = 16;
+        bd.memoryUsage = MemoryUsage::CPU_To_GPU;
+        auto buffer = fixture_.device->CreateBuffer(bd);
+        EXPECT_NE(buffer, nullptr);
+        void* mapped = buffer ? buffer->GetMappedPtr() : nullptr;
+        EXPECT_NE(mapped, nullptr);
+        const float color[4] = {r, g, b, a};
+        if (mapped) std::memcpy(mapped, color, sizeof(color));
+        return buffer;
+    };
+    auto blueBuf = makeColorBuffer(0.0f, 0.0f, 1.0f, 1.0f);
+    auto greenBuf = makeColorBuffer(0.0f, 1.0f, 0.0f, 1.0f);
+    auto redBuf = makeColorBuffer(1.0f, 0.0f, 0.0f, 1.0f);
+
+    const auto makeDepthPso = [&](CompareFunc func) {
+        GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+        desc.vertexShader = SID("gl46_ubo_vs");
+        desc.pixelShader = SID("gl46_ubo_ps");
+        desc.blend.enable = false;
+        desc.depthStencil.depthTest = true;
+        desc.depthStencil.depthWrite = true;
+        desc.depthStencil.depthFunc = func;
+        desc.rasterizer.cullMode = CullMode::None;
+        auto pso = fixture_.device->CreateGraphicsPSO(desc);
+        EXPECT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+        return pso;
+    };
+    auto psoLessEqual = makeDepthPso(CompareFunc::LessEqual);
+    auto psoLess = makeDepthPso(CompareFunc::Less);
+    auto psoAlways = makeDepthPso(CompareFunc::Always);
+
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    const auto drawScope = [&](bool clear, IRHIPipelineState* pso, IRHIBuffer* buf) {
+        auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+        EXPECT_NE(cmd, nullptr);
+        cmd->Begin();
+        RenderTargetDesc desc{};
+        desc.color[0] = target.get();
+        desc.colorCount = 1;
+        desc.depth = depth.get();
+        desc.clear = clear;
+        desc.clearColor[3] = 1.0f;
+        cmd->BeginRendering(desc);
+        cmd->SetPipelineState(pso);
+        cmd->SetConstantBuffer(0, 0, buf, 0, 16);
+        cmd->Draw(3, 0);
+        cmd->EndRendering();
+        cmd->End();
+        fixture_.gl->Finish();
+    };
+    const auto sampleCenter = [&] {
+        fixture_.ClearBlack();
+        auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+        EXPECT_NE(cmd, nullptr);
+        cmd->Begin();
+        cmd->BindNativeFramebuffer(fixture_.fbo);
+        Viewport vp{};
+        vp.x = 0.0f;
+        vp.y = 0.0f;
+        vp.width = static_cast<float>(kSize);
+        vp.height = static_cast<float>(kSize);
+        cmd->SetViewport(vp);
+        cmd->SetPipelineState(texPso.get());
+        cmd->SetShaderResource(0, 0, target.get());
+        cmd->Draw(3, 0);
+        cmd->End();
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    // A: blue at depth 0.5 vs cleared 1.0 (LessEqual) -> shaded.
+    drawScope(true, psoLessEqual.get(), blueBuf.get());
+    std::vector<uint8_t> px = sampleCenter();
+    EXPECT_GT(px[2], 240) << "A blue B=" << (int)px[2];
+    EXPECT_LT(px[0], 16) << "A blue R=" << (int)px[0];
+
+    // B: green at equal depth with strict Less -> rejected, stays blue.
+    drawScope(false, psoLess.get(), greenBuf.get());
+    px = sampleCenter();
+    EXPECT_GT(px[2], 240) << "B still blue B=" << (int)px[2];
+    EXPECT_LT(px[1], 16) << "B green rejected G=" << (int)px[1];
+
+    // C: green with LessEqual at equal depth -> passes.
+    drawScope(false, psoLessEqual.get(), greenBuf.get());
+    px = sampleCenter();
+    EXPECT_GT(px[1], 240) << "C green G=" << (int)px[1];
+    EXPECT_LT(px[2], 16) << "C green B=" << (int)px[2];
+
+    // D: red with Always overwrites regardless of depth.
+    drawScope(false, psoAlways.get(), redBuf.get());
+    px = sampleCenter();
+    EXPECT_GT(px[0], 240) << "D red R=" << (int)px[0];
+    EXPECT_LT(px[1], 16) << "D red G=" << (int)px[1];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;
