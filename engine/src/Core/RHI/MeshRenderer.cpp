@@ -1173,6 +1173,47 @@ namespace Engine {
             maxScale;
     }
 
+    // Hi-Z 查询输入：世界球 → 最近前向深度 + 投影 NDC 矩形。
+    // 六个轴向端点投影取包围盒（球的保守屏幕包围）；任一点在相机
+    // 后方（clip.w<=0）或最近点跨过相机平面时返回 false（视为可见，
+    // 绝不误剔）。NDC 矩形不钳位（消费者换算像素时自行钳）。
+    static bool ComputeHiZOcclusionInput(
+        const glm::vec3& centerW, float radius, const glm::mat4& view,
+        const glm::mat4& proj, MeshRenderer::HiZOcclusionInput* out) {
+        const glm::vec3 centerV = glm::vec3(view * glm::vec4(centerW, 1.0f));
+        const float nearestForward = -centerV.z - radius;
+        if (nearestForward <= 0.0f) return false;
+
+        float minX = 0.0f, minY = 0.0f, maxX = 0.0f, maxY = 0.0f;
+        const glm::vec3 axes[3] = {glm::vec3(radius, 0.0f, 0.0f),
+                                   glm::vec3(0.0f, radius, 0.0f),
+                                   glm::vec3(0.0f, 0.0f, radius)};
+        for (int a = 0; a < 3; ++a) {
+            for (int s = -1; s <= 1; s += 2) {
+                const glm::vec3 p = centerV + axes[a] * static_cast<float>(s);
+                const glm::vec4 clip = proj * glm::vec4(p, 1.0f);
+                if (clip.w <= 0.0f) return false;
+                const float ndcX = clip.x / clip.w;
+                const float ndcY = clip.y / clip.w;
+                if (a == 0 && s == -1) {
+                    minX = maxX = ndcX;
+                    minY = maxY = ndcY;
+                } else {
+                    minX = std::min(minX, ndcX);
+                    maxX = std::max(maxX, ndcX);
+                    minY = std::min(minY, ndcY);
+                    maxY = std::max(maxY, ndcY);
+                }
+            }
+        }
+        out->nearestForwardDepth = nearestForward;
+        out->ndcMinX = minX;
+        out->ndcMinY = minY;
+        out->ndcMaxX = maxX;
+        out->ndcMaxY = maxY;
+        return true;
+    }
+
     // ════════════════════════════════════════════════
     // 阴影渲染 — 从光源视角渲染深度图
     // ════════════════════════════════════════════════
@@ -2076,6 +2117,17 @@ namespace Engine {
                     0.5f * std::abs(meshComp->m_DisplacementStrength);
                 if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
                     continue;
+                // Hi-Z 遮挡（可选回调）：输入无效（球跨相机平面/端点
+                // 在相机后）时不剔除。回调捕获的是上一帧深度数据，
+                // 其保守语义保证最坏结果是漏剔而非误删。
+                if (m_HiZTest) {
+                    HiZOcclusionInput hizInput;
+                    if (ComputeHiZOcclusionInput(centerW, radius, viewGlm,
+                                                 projGlm, &hizInput) &&
+                        m_HiZTest(hizInput)) {
+                        continue;
+                    }
+                }
             }
 
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;

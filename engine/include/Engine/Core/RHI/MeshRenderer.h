@@ -11,6 +11,7 @@
 #include "Engine/Rendering/ShadowMapper.h"
 #include "Engine/Rendering/IBLBaker.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -162,6 +163,27 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void SetPVS(const PotentiallyVisibleSet* pvs) { m_PVS = pvs; }
         const PotentiallyVisibleSet* GetPVS() const { return m_PVS; }
 
+        // ── Hi-Z 遮挡查询（可选，主 Render 通道）──
+        // 回调返回 true 表示该世界球被保守判定遮挡 → 跳过绘制。
+        // 输入由渲染器在剔除点计算：最近前向深度（-viewZ，>0 在相机
+        // 前方）与世界球投影的 NDC 矩形；像素换算/深度数据读取由
+        // 回调实现方（Application）负责——渲染器是 RHI 层，不持有
+        // GL 金字塔。pick 通道（RenderObjectIds）刻意不调用本回调：
+        // 遮挡剔除会改变命中集。未设置时行为逐字节不变。
+        struct HiZOcclusionInput {
+            float nearestForwardDepth = 0.0f;
+            float ndcMinX = -1.0f;
+            float ndcMinY = -1.0f;
+            float ndcMaxX = 1.0f;
+            float ndcMaxY = 1.0f;
+        };
+        using HiZOcclusionTest =
+            std::function<bool(const HiZOcclusionInput&)>;
+        void SetHiZOcclusionTest(HiZOcclusionTest test) {
+            m_HiZTest = std::move(test);
+        }
+        bool HasHiZOcclusionTest() const { return static_cast<bool>(m_HiZTest); }
+
         void RenderWithPVS(const std::vector<GameObject*>& objects,
                            const Vec3& cameraPos);
 
@@ -295,6 +317,7 @@ namespace AssetImport { struct MeshMaterialBinding; }
 
     private:
         const PotentiallyVisibleSet* m_PVS = nullptr;
+        HiZOcclusionTest m_HiZTest;
         std::unique_ptr<IPrimitiveBatch> m_Batch;
 
         void InitFullscreenQuad();
