@@ -25,11 +25,12 @@ namespace RHI {
 
 static Logger s_Log("GL46CommandList");
 
-// Uniform 值类型枚举
+// Uniform 值类型枚举（compute 与 graphics 共用结构）
 enum class UniformType : uint8_t {
     Float,
     Vec3,
-    Int
+    Int,
+    Mat4
 };
 
 // 缓存的 Uniform 值
@@ -37,7 +38,7 @@ struct CachedUniform {
     std::string name;
     UniformType type;
     union {
-        float floatVal[4];
+        float floatVal[16];
         int32_t intVal;
     } data;
 };
@@ -60,6 +61,7 @@ struct GL46CommandList::Impl {
         bool     set = false;
     };
     VertexBufferSlot vertexBuffers[kMaxVertexBuffers];
+    std::vector<CachedUniform> pendingGraphicsUniforms;
     uint32_t indexBufferHandle = 0;
     uint32_t indexBufferOffset = 0;
     bool     indexSet = false;
@@ -104,6 +106,7 @@ void GL46CommandList::Begin() {
     m_Impl->indexSet = false;
     m_Impl->enabledAttribMask = 0;
     m_Impl->pendingUniforms.clear();
+    m_Impl->pendingGraphicsUniforms.clear();
 }
 
 void GL46CommandList::End() {
@@ -125,6 +128,7 @@ void GL46CommandList::Reset() {
     m_Impl->indexSet = false;
     m_Impl->enabledAttribMask = 0;
     m_Impl->pendingUniforms.clear();
+    m_Impl->pendingGraphicsUniforms.clear();
 }
 
 namespace {
@@ -445,6 +449,7 @@ void GL46CommandList::DrawIndexed(uint32 indexCount, uint32 startIndex,
         return;
     }
     if (!ConfigureVertexLayout(pso->Desc)) return;
+    ApplyPendingGraphicsUniforms(pso->program);
     m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
     const GLvoid* ptr = reinterpret_cast<const GLvoid*>(
         static_cast<uintptr_t>(m_Impl->indexBufferOffset +
@@ -460,6 +465,7 @@ void GL46CommandList::Draw(uint32 vertexCount, uint32 startVertex) {
     const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;
     if (!pso || !pso->program || vertexCount == 0) return;
     if (!ConfigureVertexLayout(pso->Desc)) return;
+    ApplyPendingGraphicsUniforms(pso->program);
     m_GL->DrawArrays(ToGLTopology(m_Impl->topology),
                      static_cast<GLint>(startVertex),
                      static_cast<GLsizei>(vertexCount));
@@ -687,6 +693,80 @@ void GL46CommandList::SetComputeInt(const char* name, int32_t value) {
     cu.type = UniformType::Int;
     cu.data.intVal = value;
     m_Impl->pendingUniforms.push_back(std::move(cu));
+}
+
+// ── Graphics uniforms (G6): cached by name, flushed at Draw via
+// glUniform* against the bound graphics program. ──
+
+namespace {
+void UpsertGraphicsUniform(std::vector<CachedUniform>& cache,
+                           const char* name, UniformType type,
+                           const float* values, size_t valueBytes,
+                           int32_t intValue) {
+    for (auto& existing : cache) {
+        if (existing.name == name && existing.type == type) {
+            // NB: intVal aliases floatVal[0] in the union — writing it
+            // for float-family types would zero their first element.
+            if (type == UniformType::Int) existing.data.intVal = intValue;
+            else if (values) std::memcpy(existing.data.floatVal, values, valueBytes);
+            return;
+        }
+    }
+    CachedUniform cu;
+    cu.name = name;
+    cu.type = type;
+    if (type == UniformType::Int) cu.data.intVal = intValue;
+    else if (values) std::memcpy(cu.data.floatVal, values, valueBytes);
+    cache.push_back(std::move(cu));
+}
+} // namespace
+
+void GL46CommandList::SetGraphicsFloat(const char* name, float value) {
+    if (!name) return;
+    UpsertGraphicsUniform(m_Impl->pendingGraphicsUniforms, name,
+                          UniformType::Float, &value, sizeof(value), 0);
+}
+
+void GL46CommandList::SetGraphicsVec3(const char* name, float x, float y, float z) {
+    if (!name) return;
+    const float values[3] = {x, y, z};
+    UpsertGraphicsUniform(m_Impl->pendingGraphicsUniforms, name,
+                          UniformType::Vec3, values, sizeof(values), 0);
+}
+
+void GL46CommandList::SetGraphicsInt(const char* name, int32_t value) {
+    if (!name) return;
+    UpsertGraphicsUniform(m_Impl->pendingGraphicsUniforms, name,
+                          UniformType::Int, nullptr, 0, value);
+}
+
+void GL46CommandList::SetGraphicsMat4(const char* name, const float* columnMajor16) {
+    if (!name || !columnMajor16) return;
+    UpsertGraphicsUniform(m_Impl->pendingGraphicsUniforms, name,
+                          UniformType::Mat4, columnMajor16,
+                          16 * sizeof(float), 0);
+}
+
+void GL46CommandList::ApplyPendingGraphicsUniforms(uint32_t program) {
+    for (const auto& u : m_Impl->pendingGraphicsUniforms) {
+        GLint loc = m_GL->GetUniformLocation(program, u.name.c_str());
+        if (loc < 0) continue;
+        switch (u.type) {
+            case UniformType::Float:
+                m_GL->Uniform1f(loc, u.data.floatVal[0]);
+                break;
+            case UniformType::Vec3:
+                m_GL->Uniform3f(loc, u.data.floatVal[0], u.data.floatVal[1],
+                                u.data.floatVal[2]);
+                break;
+            case UniformType::Int:
+                m_GL->Uniform1i(loc, u.data.intVal);
+                break;
+            case UniformType::Mat4:
+                m_GL->UniformMatrix4fv(loc, 1, GL_FALSE, u.data.floatVal);
+                break;
+        }
+    }
 }
 
 CommandListType GL46CommandList::GetType() const noexcept { return CommandListType::Direct; }

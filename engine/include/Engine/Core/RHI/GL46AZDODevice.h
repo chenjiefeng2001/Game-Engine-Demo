@@ -168,6 +168,10 @@ namespace RHI {
         void SetComputeFloat(const char* name, float value) override;
         void SetComputeVec3(const char* name, float x, float y, float z) override;
         void SetComputeInt(const char* name, int32_t value) override;
+        void SetGraphicsFloat(const char* name, float value) override;
+        void SetGraphicsVec3(const char* name, float x, float y, float z) override;
+        void SetGraphicsInt(const char* name, int32_t value) override;
+        void SetGraphicsMat4(const char* name, const float* columnMajor16) override;
         CommandListType GetType() const noexcept override;
 
         // ── GPU 时间戳（Phase 0 Benchmark Baseline）──
@@ -190,6 +194,8 @@ namespace RHI {
         /// (Re)configure the command list VAO from the PSO vertex
         /// layout and currently bound vertex buffers (G2).
         bool ConfigureVertexLayout(const GraphicsPSODesc& desc);
+        /// Flush cached graphics uniforms to the bound program (G6).
+        void ApplyPendingGraphicsUniforms(uint32_t program);
     };
 
     // ══════════════════════════════════════════════════════
