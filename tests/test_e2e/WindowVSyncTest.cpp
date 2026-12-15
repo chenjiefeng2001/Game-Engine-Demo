@@ -59,3 +59,23 @@ TEST(WindowVSync, ToggleAppliesAndRestoresCurrentContext) {
 
     glfwDestroyWindow(other);
 }
+
+TEST(WindowCursor, ToggleAppliesToGlfwInputMode) {
+    GlfwGuard guard;
+    if (!guard.init) GTEST_SKIP() << "glfwInit failed; window test skipped";
+    GLFWwindow* win = glfwCreateWindow(1, 1, "cursor-a", nullptr, nullptr);
+    if (!win) {
+        glfwTerminate();
+        GTEST_SKIP() << "hidden windows unavailable";
+    }
+    {
+        GlfwWindow window(win, nullptr);
+        EXPECT_TRUE(window.IsCursorVisible());
+        window.SetCursorVisible(false);
+        EXPECT_FALSE(window.IsCursorVisible());
+        EXPECT_EQ(glfwGetInputMode(win, GLFW_CURSOR), GLFW_CURSOR_HIDDEN);
+        window.SetCursorVisible(true);
+        EXPECT_TRUE(window.IsCursorVisible());
+        EXPECT_EQ(glfwGetInputMode(win, GLFW_CURSOR), GLFW_CURSOR_NORMAL);
+    } // GlfwWindow dtor destroys the native window
+}

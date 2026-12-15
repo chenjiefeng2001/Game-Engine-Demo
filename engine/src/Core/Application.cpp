@@ -263,6 +263,7 @@ bool Application::InitWindow() {
     Log::Error("Failed to create window");
     return false;
   }
+  m_Window->SetCursorVisible(m_CursorVisible);
   m_MenuManager.SetFullscreenChangedCallback([this](bool fullscreen) {
     if (m_Window) m_Window->SetFullscreen(fullscreen);
   });
@@ -1414,6 +1415,12 @@ int32_t Application::ProductionMsaaSamples() const {
 bool Application::SetProductionVSync(bool enabled) {
   m_VSyncEnabled = enabled;
   if (m_Window) m_Window->SetVSync(enabled);
+  return m_Window != nullptr;
+}
+
+bool Application::SetProductionCursorVisible(bool visible) {
+  m_CursorVisible = visible;
+  if (m_Window) m_Window->SetCursorVisible(visible);
   return m_Window != nullptr;
 }
 

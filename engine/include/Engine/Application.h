@@ -345,6 +345,11 @@ public:
   /// Returns true when applied to a window (false headless: stored only).
   bool ProductionVSyncEnabled() const { return m_VSyncEnabled; }
   bool SetProductionVSync(bool enabled);
+  /// Transient cursor visibility (console cl_showmouse); returns
+  /// true when applied to a live window (false headless: stored only,
+  /// applied at window creation).
+  bool ProductionCursorVisible() const { return m_CursorVisible; }
+  bool SetProductionCursorVisible(bool visible);
   /// Toggle fullscreen on the live window; false when headless/no window.
   bool ToggleProductionFullscreen();
   bool ProductionFullscreen() const {
@@ -811,6 +816,7 @@ private:
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   bool m_VSyncEnabled = true; // settings vsync / transient console state
+  bool m_CursorVisible = true; // transient console cursor state
   float m_CameraSensitivity = 1.0f; // transient console camera state
   bool m_CameraInvertY = false;
   float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]

@@ -91,6 +91,8 @@ TEST(ConsoleDisplay, NoApplicationReportsUnavailable) {
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
     ASSERT_TRUE(Execute("cl_invert", out));
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("cl_showmouse off", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
 }
 
 TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
@@ -156,6 +158,18 @@ TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
         ASSERT_TRUE(Execute("cl_invert bogus", out));
         EXPECT_NE(out.find("Invalid invert"), std::string::npos) << out;
         EXPECT_FALSE(app.ProductionCameraInvertY());
+
+        // Cursor visibility: stored headless, applied at window creation.
+        ASSERT_TRUE(Execute("cl_showmouse", out));
+        EXPECT_NE(out.find("visible"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("cl_showmouse off", out));
+        EXPECT_FALSE(app.ProductionCursorVisible());
+        EXPECT_NE(out.find("stored only"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("cl_showmouse bogus", out));
+        EXPECT_NE(out.find("Invalid cursor"), std::string::npos) << out;
+        EXPECT_FALSE(app.ProductionCursorVisible());
+        ASSERT_TRUE(Execute("cl_showmouse on", out));
+        EXPECT_TRUE(app.ProductionCursorVisible());
 
         // Fullscreen needs a window.
         ASSERT_TRUE(Execute("r_fullscreen", out));
