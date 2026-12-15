@@ -12,6 +12,7 @@
 #include "Engine/Core/RHI/GL46AZDODevice.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
 #include "Engine/Core/RHI/PSODesc.h"
+#include "Engine/Rendering/DeferredLightingPass.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenGL/OpenGLGraphicsFactory.h"
 
@@ -386,6 +387,44 @@ TEST_F(GL46GraphicsTest, UboBindDrivesFragmentColor) {
     EXPECT_LT(px[0], 8) << "R got " << (int)px[0];
     EXPECT_GT(px[1], 250) << "G got " << (int)px[1];
     EXPECT_NEAR(px[2], 128, 4) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, DeferredPairCompilesAndPassExecutes) {
+    // The real deferred_light.frag must link against the registered
+    // fullscreen VS (varying names must match).
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("deferred_lighting_vs");
+    desc.pixelShader = SID("deferred_lighting_ps");
+    desc.blend.enable = false;
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    auto pso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(pso, nullptr);
+    auto* glPso = dynamic_cast<GL46PipelineState*>(pso.get());
+    ASSERT_NE(glPso, nullptr);
+    ASSERT_NE(glPso->program, 0u)
+        << "deferred_lighting pair must compile/link from embedded sources";
+
+    // The pass initializes (PSO + UBO allocator) and executes a draw
+    // without crashing (GBuffer samplers unbound here: GL yields
+    // black texels; pixel content is a later slice's concern).
+    Rendering::DeferredLightingPass pass;
+    ASSERT_TRUE(pass.Initialize(*fixture_.device));
+    Rendering::GPULight light{};
+    light.direction = Engine::Vec3(0.0f, -1.0f, 0.0f);
+    light.color = Engine::Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    light.type = static_cast<uint32_t>(Rendering::LightType::Directional);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    pass.Execute(*cmd, &light, 1, nullptr);
+    cmd->End();
+    fixture_.gl->Finish();
+    EXPECT_EQ(fixture_.gl->GetError(), GL_NO_ERROR);
 }
 
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {

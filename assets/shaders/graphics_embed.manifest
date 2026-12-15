@@ -9,3 +9,5 @@ gl46_tex.vert
 gl46_tex.frag
 gl46_ubo.vert
 gl46_ubo.frag
+deferred_fullscreen.vert
+deferred_light.frag
