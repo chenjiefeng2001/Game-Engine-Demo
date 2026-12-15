@@ -30,6 +30,7 @@
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenAL/OpenALAudioEngine.h"
+#include "Engine/Rendering/HiZPyramid.h"
 #include "Engine/Rendering/IBLBaker.h"
 // HRC-3 P1：production scene render（sprite batch 路径）。刻意**不**引入
 // ViewportPanel / EngineEditor 的任何渲染依赖（P1-H1 / P1-H2）。
@@ -179,6 +180,12 @@ bool Application::PumpOneFrame(float32 dt) {
 
 void Application::Shutdown() {
   if (m_ShutdownComplete) return;
+  // Detach the Hi-Z callback (it captures this) before anything else
+  // can run the renderer during teardown.
+  if (m_Production3DMeshRenderer && m_ProductionHiZCallbackInstalled) {
+    m_Production3DMeshRenderer->SetHiZOcclusionTest(nullptr);
+    m_ProductionHiZCallbackInstalled = false;
+  }
   // E2.3: release the baked IBL textures while the GL context is still
   // current, and detach the renderer's non-owning pointer first so it can
   // never outlive the baker during teardown.
@@ -1375,6 +1382,70 @@ bool Application::ProductionShadowValid() const {
 
 uint32_t Application::ProductionShadowMapSize() const {
   return m_ProductionShadowMapper ? m_ProductionShadowMapper->GetMapSize() : 0;
+}
+
+void Application::SetProductionHiZEnabled(bool enabled) {
+  m_ProductionHiZEnabled = enabled;
+  if (!enabled && m_Production3DMeshRenderer &&
+      m_ProductionHiZCallbackInstalled) {
+    m_Production3DMeshRenderer->SetHiZOcclusionTest(nullptr);
+    m_ProductionHiZCallbackInstalled = false;
+  }
+  // Enabling installs lazily inside RenderProduction3DFrame (the
+  // renderer is created there on first use).
+}
+
+bool Application::ProductionHiZReady() const {
+  return m_ProductionHiZ && m_ProductionHiZ->IsReady();
+}
+
+bool Application::ProductionHiZOccluded(float nearestForwardDepth,
+                                        float ndcMinX, float ndcMinY,
+                                        float ndcMaxX, float ndcMaxY) {
+  if (m_ProductionHiZSuppressed || !ProductionHiZReady()) return false;
+  const uint32_t width = m_ProductionHiZ->Width();
+  const uint32_t height = m_ProductionHiZ->Height();
+  if (width == 0 || height == 0) return false;
+
+  // NDC [-1,1] (y up) -> presentation pixels (y up, matching the
+  // framebuffer/texture orientation the pyramid was built from).
+  const int32_t px0 = std::max(
+      0, std::min(static_cast<int32_t>(width),
+                  static_cast<int32_t>(std::floor((ndcMinX + 1.0f) * 0.5f *
+                                                   static_cast<float>(width)))));
+  const int32_t py0 = std::max(
+      0, std::min(static_cast<int32_t>(height),
+                  static_cast<int32_t>(std::floor((ndcMinY + 1.0f) * 0.5f *
+                                                   static_cast<float>(height)))));
+  const int32_t px1 = std::max(
+      0, std::min(static_cast<int32_t>(width),
+                  static_cast<int32_t>(std::ceil((ndcMaxX + 1.0f) * 0.5f *
+                                                  static_cast<float>(width)))));
+  const int32_t py1 = std::max(
+      0, std::min(static_cast<int32_t>(height),
+                  static_cast<int32_t>(std::ceil((ndcMaxY + 1.0f) * 0.5f *
+                                                  static_cast<float>(height)))));
+  if (px1 <= px0 || py1 <= py0) return false;
+
+  const uint32_t level = Rendering::HiZPyramid::LevelForRect(
+      static_cast<uint32_t>(px1 - px0), static_cast<uint32_t>(py1 - py0),
+      m_ProductionHiZ->LevelCount());
+  const int32_t scale = 1 << level;
+  const uint32_t tx0 = static_cast<uint32_t>(px0 / scale);
+  const uint32_t ty0 = static_cast<uint32_t>(py0 / scale);
+  const uint32_t tx1 = static_cast<uint32_t>(
+      std::max(px0 + 1, (px1 + scale - 1) / scale));
+  const uint32_t ty1 = static_cast<uint32_t>(
+      std::max(py0 + 1, (py1 + scale - 1) / scale));
+
+  float maxMin = 0.0f;
+  if (!m_ProductionHiZ->QueryRectMaxMinDepth(level, tx0, ty0, tx1 - tx0,
+                                             ty1 - ty0, &maxMin)) {
+    return false;
+  }
+  // Strictly behind every stored nearest surface in the rect -> occluded.
+  // Equality (touching the occluder) stays visible.
+  return nearestForwardDepth > maxMin;
 }
 
 void Application::ScaledRenderSize(uint32_t width, uint32_t height,
@@ -2904,8 +2975,23 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       cameraOverride ? cameraOverride : m_Production3DCamera.get();
   if (!activeCamera) return false;
 
+  // Hi-Z queries are only valid against the full-frame main-camera
+  // pyramid; override/pane frames suppress them for this frame.
+  m_ProductionHiZSuppressed =
+      cameraOverride != nullptr || viewportWidth > 0;
+
   if (!m_Production3DRenderReady && !InitProduction3DRenderResources(context)) {
     return false;
+  }
+
+  if (m_ProductionHiZEnabled && m_Production3DMeshRenderer &&
+      !m_ProductionHiZCallbackInstalled) {
+    m_Production3DMeshRenderer->SetHiZOcclusionTest(
+        [this](const MeshRenderer::HiZOcclusionInput& in) {
+          return ProductionHiZOccluded(in.nearestForwardDepth, in.ndcMinX,
+                                       in.ndcMinY, in.ndcMaxX, in.ndcMaxY);
+        });
+    m_ProductionHiZCallbackInstalled = true;
   }
   if (targetWidth == 0 || targetHeight == 0) {
     return false;
@@ -3158,6 +3244,25 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
        m_ProductionViewMode == ViewMode::Rendered)) {
     RenderProductionFxaaPost(targetWidth, targetHeight);
   }
+
+  // Hi-Z: build next frame's occlusion pyramid from this frame's
+  // presentation depth. Must run before the pick pass below (which
+  // clears depth). Skipped entirely when suppressed (override/pane).
+  if (m_ProductionHiZEnabled && !m_ProductionHiZSuppressed && m_GL &&
+      m_ProductionRenderTargetDepthTexture != 0 && targetWidth > 0 &&
+      targetHeight > 0) {
+    if (!m_ProductionHiZ)
+      m_ProductionHiZ = std::make_unique<Rendering::HiZPyramid>(*m_GL);
+    const glm::mat4 proj = glm::make_mat4(projMat.Data());
+    const glm::mat4 invProj = glm::inverse(proj);
+    if (!m_ProductionHiZ->BuildFromDepthTexture(
+            m_ProductionRenderTargetDepthTexture, targetWidth, targetHeight,
+            glm::value_ptr(invProj))) {
+      Log::Warn("[HiZ] pyramid build failed; occlusion queries "
+                "disabled until a build succeeds");
+    }
+  }
+  m_ProductionHiZSuppressed = false;
 
   // C5-1: DebugDraw EndFrame after scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
