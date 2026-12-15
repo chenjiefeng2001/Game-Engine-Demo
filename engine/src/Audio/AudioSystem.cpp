@@ -1,6 +1,7 @@
 #include "Engine/Audio/AudioSystem.h"
 #include "Engine/Core/Log.h"
 #include <algorithm>
+#include <cmath>
 
 namespace {
     Engine::Logger s_Log("AudioSystem");
@@ -24,11 +25,32 @@ namespace Engine { namespace Audio {
     static std::vector<OneShotEntry> s_ActiveOneShots;
 
     // ============================================================
+    // Bus gains
+    // ============================================================
+
+    float EffectiveBusGain(float volume, float busGain) {
+        const float v = std::isfinite(volume)
+                            ? std::clamp(volume, 0.0f, 1.0f)
+                            : 1.0f;
+        const float g = std::isfinite(busGain)
+                            ? std::clamp(busGain, 0.0f, 1.0f)
+                            : 1.0f;
+        return v * g;
+    }
+
+    // ============================================================
     // PlayOneShot — 播放一次性音效
     // ============================================================
 
     void PlayOneShot(IAudioEngine& engine, AudioClip& clip,
-                     const Vec3& position) {
+                     AudioBus bus, const AudioBusGains& gains,
+                     const Vec3& position, float volume) {
+        PlayOneShot(engine, clip, position,
+                    EffectiveBusGain(volume, gains.Gain(bus)));
+    }
+
+    void PlayOneShot(IAudioEngine& engine, AudioClip& clip,
+                     const Vec3& position, float volume) {
         if (!clip.IsValid()) {
             s_Log.Error("[Audio::PlayOneShot] AudioClip is not valid");
             return;
@@ -41,6 +63,13 @@ namespace Engine { namespace Audio {
             return;
         }
 
+        // 先设属性（位置/循环/音量/音调与缓冲区绑定无关；先行设置使
+        // 绑定失败路径上音量也已落到源上，便于测试替身观测）。
+        source->SetPosition(position);
+        source->SetLooping(false);
+        source->SetVolume(EffectiveBusGain(volume, 1.0f));
+        source->SetPitch(1.0f);
+
         // 绑定 AudioClip 的 OpenAL 缓冲区
         ALuint bufferHandle = clip.GetBufferHandle();
         ALuint sourceHandle = source->GetNativeHandle();
@@ -52,14 +81,6 @@ namespace Engine { namespace Audio {
             engine.DestroySource(source.get());
             return;
         }
-
-        // 设置 3D 位置
-        source->SetPosition(position);
-
-        // 一次性音效：非循环、默认音量/音调
-        source->SetLooping(false);
-        source->SetVolume(1.0f);
-        source->SetPitch(1.0f);
 
         // 直接调用 OpenAL 播放（buffer 已通过 alSourcei 绑定，
         // 不能传 nullptr 给 IAudioSource::Play，它会在 !buffer 处拒绝）

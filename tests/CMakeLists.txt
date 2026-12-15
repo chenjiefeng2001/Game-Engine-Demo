@@ -355,6 +355,7 @@ add_executable(test_audio
     test_audio/ListenerTest.cpp
     test_audio/AudioLoaderTest.cpp
     test_audio/OpenALRuntimeTest.cpp
+    test_audio/AudioSystemBusTest.cpp
     main.cpp
 )
 target_link_libraries(test_audio PRIVATE ${COMMON_LIBS})
