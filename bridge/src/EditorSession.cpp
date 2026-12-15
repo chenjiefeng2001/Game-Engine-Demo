@@ -41,6 +41,7 @@
 #include <Engine/Core/Physics/PhysicsRuntime3D.h>
 #include <Engine/Core/Scene/Scene.h>
 #include <Engine/Core/Log.h>
+#include <Engine/ConsoleCommandRegistry.h>
 #include <Engine/Scripting/GameplayAPI.h>
 #include <Engine/Scripting/LuaEngine.h>
 #include <Engine/Scripting/ScriptAPI.h>
@@ -68,6 +69,7 @@ EditorSession::EditorSession()
     : m_OwnedGfx(std::make_unique<Engine::OpenGLGraphicsFactory>())
     , m_Gfx(m_OwnedGfx.get())
     , m_TexMgr(*m_Gfx) {
+    RegisterEditorConsoleCommands();
 }
 
 EditorSession::EditorSession(Engine::OpenGLGraphicsFactory& factory,
@@ -75,9 +77,11 @@ EditorSession::EditorSession(Engine::OpenGLGraphicsFactory& factory,
     : m_Gfx(&factory)
     , m_Application(application)
     , m_TexMgr(factory) {
+    RegisterEditorConsoleCommands();
 }
 
 EditorSession::~EditorSession() {
+    UnregisterEditorConsoleCommands();
     SetEventCallback(nullptr);
     if (m_Playing.load()) Stop();
     if (m_Physics) {
@@ -88,6 +92,57 @@ EditorSession::~EditorSession() {
     Engine::Scripting::ScriptAPI::Reset();
     PublishRuntimeState();
     if (m_Application) m_Application->SetPlaying(false);
+}
+
+void EditorSession::RegisterEditorConsoleCommands() {
+    auto& registry = Engine::ConsoleCommandRegistry::Instance();
+    registry.Register(Engine::ConsoleCommand(
+        "save", "Save the open project scene", "save [ignored-path]", "Editor",
+        [this](const std::vector<std::string>& args, std::string& out) {
+            const bool ok = SaveProject();
+            out = ok ? "^2Scene saved^7" : "^1Save failed^7 (no project loaded?)";
+            if (args.size() > 1) {
+                out += " ^3(path ignored; project path used)^7";
+            }
+        }));
+    registry.Register(Engine::ConsoleCommand(
+        "load", "Open a project (manifest + scene)", "load <manifest> <scene>",
+        "Editor",
+        [this](const std::vector<std::string>& args, std::string& out) {
+            if (args.size() < 3) {
+                out = "^1Usage:^7 load <manifest> <scene>";
+                return;
+            }
+            out = OpenProject(args[1], args[2])
+                      ? "^2Scene loaded^7 " + args[2]
+                      : "^1Load failed^7 (check paths)";
+        }));
+    registry.Register(Engine::ConsoleCommand(
+        "undo", "Undo the last scene edit", "undo", "Editor",
+        [this](const std::vector<std::string>&, std::string& out) {
+            if (!CanUndoSceneEdit()) {
+                out = "^3Nothing to undo^7";
+                return;
+            }
+            out = UndoSceneEdit() ? "^2Undone^7" : "^1Undo failed^7";
+        }));
+    registry.Register(Engine::ConsoleCommand(
+        "redo", "Redo the last undone scene edit", "redo", "Editor",
+        [this](const std::vector<std::string>&, std::string& out) {
+            if (!CanRedoSceneEdit()) {
+                out = "^3Nothing to redo^7";
+                return;
+            }
+            out = RedoSceneEdit() ? "^2Redone^7" : "^1Redo failed^7";
+        }));
+}
+
+void EditorSession::UnregisterEditorConsoleCommands() {
+    auto& registry = Engine::ConsoleCommandRegistry::Instance();
+    registry.Unregister("save");
+    registry.Unregister("load");
+    registry.Unregister("undo");
+    registry.Unregister("redo");
 }
 
 namespace {

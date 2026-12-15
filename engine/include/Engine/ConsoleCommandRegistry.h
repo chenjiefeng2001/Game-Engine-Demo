@@ -133,6 +133,17 @@ namespace Engine {
         std::unordered_map<std::string, ConsoleCommand> m_Commands;
         std::unordered_map<KeyCode, std::string> m_KeyBindings;
         bool m_BuiltinsRegistered = false;
+        /// Pristine builtin set (snapshotted after RegisterBuiltins);
+        /// m_ShadowedBuiltins holds builtins displaced by a later
+        /// Register, restored by Unregister (e.g. EditorSession
+        /// shadowing save/load/undo/redo stubs for its lifetime).
+        std::unordered_map<std::string, ConsoleCommand> m_BuiltinSnapshot;
+        struct ShadowedBuiltin {
+            ConsoleCommand builtin;
+            int refCount = 0;
+        };
+        std::unordered_map<std::string, ShadowedBuiltin> m_ShadowedBuiltins;
+        bool m_RegisteringBuiltins = false;
     };
 
 } // namespace Engine
