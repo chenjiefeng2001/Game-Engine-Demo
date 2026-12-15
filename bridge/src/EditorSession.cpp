@@ -5377,9 +5377,15 @@ bool EditorSession::Play(int32_t assetIndex) {
             return Fail("play: physics3D init failed: " + physicsError);
         }
 
-        // phys_debug 的会话级开关跨 Play 保值，注入新运行时（9.255）。
+        // phys_debug 的会话级开关跨 Play 保值，注入新运行时（9.255）；
+        // Application 持有的生产适配器指针一并装入（9.256），无
+        // Application 的会话（无头测试）则保持未安装、控制台如实回报。
         physics->SetDebugDrawEnabled(m_PhysicsDebugDrawEnabled);
         physics3d->SetDebugDrawEnabled(m_PhysicsDebugDrawEnabled);
+        if (m_Application) {
+            physics->SetDebugDraw(m_Application->GetPhysicsDebugDraw2D());
+            physics3d->SetDebugDraw(m_Application->GetPhysicsDebugDraw3D());
+        }
 
         // ── 绑定 GameplayAPI 到运行场景并登记句柄 ──
         Engine::Scripting::GameplayAPI::Reset();
