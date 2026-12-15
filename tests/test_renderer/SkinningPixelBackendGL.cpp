@@ -309,8 +309,9 @@ SkinCapture GLSkinningPixelBackend::DrawProductPath(float boneX)
 
     GladGLContext& gl = GlOf(*context_);
 
-    // 走生产构建资源的那条路：Mesh 持有 VAO 与索引数。
-    Mesh mesh(rig.vao, 6);
+    // 走生产构建资源的那条路：ComponentMesh 持有 VAO 与索引数。
+    // (Was Engine::Mesh the struct; renamed 9.258 after the ODR crash.)
+    ComponentMesh mesh(rig.vao, 6);
 
     // 两根骨骼：0 号承载几何，1 号保持单位阵。
     const auto makeBones = [](float bone1X, std::vector<Mat4>& out) {

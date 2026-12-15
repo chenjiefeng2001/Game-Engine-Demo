@@ -265,7 +265,7 @@ protected:
         vao->AddVertexBuffer(vb, attrs, 2);
         vao->SetIndexBuffer(ib);
 
-        m_CubeMesh = std::make_shared<Mesh>(vao, 36);
+        m_CubeMesh = std::make_shared<ComponentMesh>(vao, 36);
         std::cout << "  CubeMesh: 24 verts (pos+normal), 36 idx, shader=simple" << std::endl;
     }
 
@@ -358,7 +358,7 @@ protected:
 
     // 由 SkinnedMesh 构建 GPU 顶点数组；顶点布局在此固化。
     void BuildSkinnedMeshResource(const Engine::SkinnedMesh& src,
-                                  std::shared_ptr<Mesh>& outMesh,
+                                  std::shared_ptr<ComponentMesh>& outMesh,
                                   uint32& outIndexCount) {
         outMesh.reset();
         outIndexCount = 0;
@@ -405,12 +405,12 @@ protected:
         vao->SetIndexBuffer(ib);
 
         outIndexCount = static_cast<uint32>(indices.size());
-        outMesh = std::make_shared<Mesh>(vao, outIndexCount);
+        outMesh = std::make_shared<ComponentMesh>(vao, outIndexCount);
     }
 
     // 从骨骼矩阵绘制一次。矩阵数量不足时不绘制，避免用未初始化数据出图。
     // 绘制步骤本身走 DrawSkinnedMeshIndexed，与 headless 验证共用同一份实现。
-    void RenderSkinnedGameObject(const std::shared_ptr<Mesh>& mesh,
+    void RenderSkinnedGameObject(const std::shared_ptr<ComponentMesh>& mesh,
                                  const Material& material,
                                  const Engine::SkinningComponent& skin,
                                  const glm::mat4& vp,
@@ -685,7 +685,7 @@ protected:
         auto vao = m_Factory.CreateVertexArray();
         vao->AddVertexBuffer(vb, attrs, 2);
         vao->SetIndexBuffer(ib);
-        m_BillboardMesh = std::make_shared<Mesh>(vao, 6);
+        m_BillboardMesh = std::make_shared<ComponentMesh>(vao, 6);
         std::cout << "  Billboard quad: 4 verts (pos+uv), 6 idx, shader=billboard" << std::endl;
     }
 
@@ -771,12 +771,12 @@ private:
 
     std::shared_ptr<Shader> m_SimpleShader;
     std::shared_ptr<Shader> m_BillboardShader;  // Billboard 着色器
-    std::shared_ptr<Mesh> m_BillboardMesh;       // Billboard 四边形网格
-    std::shared_ptr<Mesh> m_CubeMesh;
+    std::shared_ptr<ComponentMesh> m_BillboardMesh;       // Billboard 四边形网格
+    std::shared_ptr<ComponentMesh> m_CubeMesh;
     std::shared_ptr<Material> m_DefaultMaterial;
     // GPU 蒙皮资源：skinned_lit shader + 由 SkinnedMesh 构建的顶点数组
     std::shared_ptr<Shader> m_SkinnedShader;
-    std::shared_ptr<Mesh> m_SkinnedMesh;
+    std::shared_ptr<ComponentMesh> m_SkinnedMesh;
     std::shared_ptr<Material> m_SkinnedMaterial;
 
     SceneHierarchyPanel m_HierarchyPanel;
