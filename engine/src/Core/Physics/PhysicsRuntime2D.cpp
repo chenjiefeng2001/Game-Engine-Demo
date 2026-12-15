@@ -132,6 +132,20 @@ bool PhysicsRuntime2D::Step(float32 realDt, std::string* error) {
     return true;
 }
 
+bool PhysicsRuntime2D::GetGravity(Vec2& out) const {
+    if (!m_Running || !m_World) return false;
+    out = m_World->GetGravity();
+    return true;
+}
+
+bool PhysicsRuntime2D::SetGravity(const Vec2& gravity) {
+    if (!m_Running || !m_World) return false;
+    if (!std::isfinite(gravity.x) || !std::isfinite(gravity.y)) return false;
+    m_World->SetGravity(gravity);
+    if (m_Scene) m_Scene->SetGravity(gravity);
+    return true;
+}
+
 size_t PhysicsRuntime2D::GetBodyCount() const {
     return m_Adapter ? m_Adapter->GetBodyCount() : 0u;
 }

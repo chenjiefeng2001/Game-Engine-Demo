@@ -135,6 +135,55 @@ void EditorSession::RegisterEditorConsoleCommands() {
             }
             out = RedoSceneEdit() ? "^2Redone^7" : "^1Redo failed^7";
         }));
+    // phys_gravity shadows the EngineCore stub (which has no world
+    // access): during Play the live runtimes own their worlds'
+    // gravity; outside Play the handler says so instead of faking a
+    // value.
+    registry.Register(Engine::ConsoleCommand(
+        "phys_gravity", "Show/set live physics gravity (Play only)",
+        "phys_gravity [x y]", "Editor",
+        [this](const std::vector<std::string>& args, std::string& out) {
+            Engine::Vec2 gravity2d;
+            Engine::Vec3 gravity3d;
+            const bool has2d = m_Physics && m_Physics->GetGravity(gravity2d);
+            const bool has3d = m_Physics3D && m_Physics3D->GetGravity(gravity3d);
+            if (args.size() < 3) {
+                if (has2d || has3d) {
+                    out = "^2Gravity^7 (2D): (" + std::to_string(gravity2d.x) +
+                          ", " + std::to_string(gravity2d.y) + ")";
+                    if (has3d) {
+                        out += "  (3D): (" + std::to_string(gravity3d.x) + ", " +
+                               std::to_string(gravity3d.y) + ", " +
+                               std::to_string(gravity3d.z) + ")";
+                    }
+                } else {
+                    out = "^3Physics not running (gravity applies during Play)^7\n"
+                          "  Usage: phys_gravity <x> <y>";
+                }
+                return;
+            }
+            const auto parseFloat = [](const std::string& text, float& value) {
+                char* end = nullptr;
+                value = std::strtof(text.c_str(), &end);
+                return end != text.c_str() && *end == '\0' && std::isfinite(value);
+            };
+            float gx = 0.0f, gy = 0.0f;
+            if (!parseFloat(args[1], gx) || !parseFloat(args[2], gy)) {
+                out = "^1Invalid gravity:^7 '" + args[1] + " " + args[2] +
+                      "'  Usage: phys_gravity <x> <y>";
+                return;
+            }
+            bool applied = false;
+            if (has2d) applied = m_Physics->SetGravity(Engine::Vec2(gx, gy)) || applied;
+            if (has3d) {
+                applied = m_Physics3D->SetGravity(
+                              Engine::Vec3(gx, gy, gravity3d.z)) || applied;
+            }
+            out = applied
+                      ? "^2Gravity set to^7 (" + std::to_string(gx) + ", " +
+                            std::to_string(gy) + ")"
+                      : "^3Physics not running (gravity applies during Play)^7";
+        }));
 }
 
 void EditorSession::UnregisterEditorConsoleCommands() {
@@ -143,6 +192,7 @@ void EditorSession::UnregisterEditorConsoleCommands() {
     registry.Unregister("load");
     registry.Unregister("undo");
     registry.Unregister("redo");
+    registry.Unregister("phys_gravity");
 }
 
 namespace {

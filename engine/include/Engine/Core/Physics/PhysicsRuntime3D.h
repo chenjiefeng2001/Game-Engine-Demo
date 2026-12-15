@@ -9,6 +9,8 @@
  * 建体，2D 形状失败关闭），Step 固定 1/60s（最多 8 子步、输入钳制
  * 0.25s），Kinematic 由 Transform→Body，Dynamic/Kinematic 步进后
  * Body→Transform。EditorSession 的 Play/Stop 管理生命周期。
+ * 所有权唯一归本类；并行设计 PhysicsSystemManager 零调用方、已于
+ * 9.253 移除。
  */
 
 #include "Engine/Core/Physics/PhysicsDefs3D.h"
@@ -40,6 +42,12 @@ namespace Engine {
         bool Start(Scene& scene, std::string* error = nullptr);
         void Stop();
         bool Step(float32 realDt, std::string* error = nullptr);
+
+        /// 重力由存活的 World 持有：未运行时读写均返回 false。
+        /// SetGravity 同时以 (x,y) 写回 Scene（Scene 重力为 Vec2，
+        /// Start 时映射为 (x, y, 0)），World 的 z 分量不受 Scene 限制。
+        bool GetGravity(Vec3& out) const;
+        bool SetGravity(const Vec3& gravity);
 
         // Category-filtered queries delegate to the world (empty when
         // not running). categoryMask 0xFFFF disables filtering.

@@ -59,3 +59,32 @@ TEST(EditorConsole, SessionShadowsStubsAndUnregistersAfter) {
     ASSERT_TRUE(Execute("save", out));
     EXPECT_NE(out.find("NYI: serialization"), std::string::npos) << out;
 }
+
+TEST(EditorConsole, PhysGravityShadowLifecycle) {
+    // No session: the EngineCore stub must not fabricate a value.
+    std::string out;
+    ASSERT_TRUE(Execute("phys_gravity", out));
+    EXPECT_NE(out.find("Gravity unavailable"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("phys_gravity 0 -20", out));
+    EXPECT_NE(out.find("No live physics world"), std::string::npos) << out;
+
+    {
+        editor_bridge::EditorSession session;
+
+        // Session live but not Playing: worlds do not exist yet.
+        ASSERT_TRUE(Execute("phys_gravity", out));
+        EXPECT_NE(out.find("Physics not running"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("phys_gravity 0 -20", out));
+        EXPECT_NE(out.find("Physics not running"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("phys_gravity abc def", out));
+        EXPECT_NE(out.find("Invalid gravity"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("phys_gravity 0", out));
+        EXPECT_NE(out.find("Physics not running"), std::string::npos) << out;
+    }
+    // Session destroyed: stub restored.
+    ASSERT_TRUE(Execute("phys_gravity", out));
+    EXPECT_NE(out.find("Gravity unavailable"), std::string::npos) << out;
+}
