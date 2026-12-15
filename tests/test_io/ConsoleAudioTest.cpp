@@ -130,6 +130,10 @@ TEST(ConsoleAudio, VolumeMuteDebugRestartWithHeadlessApplication) {
         EXPECT_FALSE(app.ProductionAudioMuted());
         EXPECT_FLOAT_EQ(app.ProductionAudioMasterVolume(), 0.5f);
 
+        // Production one-shot dispatch requires a ready engine.
+        AudioClip clip;
+        EXPECT_FALSE(app.PlayProductionOneShot(clip, Audio::AudioBus::Sfx));
+
         ASSERT_TRUE(Execute("s_debug", out));
         EXPECT_NE(out.find("ready=false"), std::string::npos) << out;
         EXPECT_NE(out.find("headless=true"), std::string::npos) << out;
