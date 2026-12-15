@@ -6,6 +6,7 @@
 #include "Engine/UIManager.h"
 #include "Engine/Core/EditorTheme.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Debug/ScreenshotCapture.h"
 #include "Engine/Application.h"
 #include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
@@ -110,6 +111,18 @@ namespace {
         out = "^2exec^7 " + path + ": " + std::to_string(ok) + " ok, " +
               std::to_string(failed) + " failed";
         return true;
+    }
+
+    // quit/exit shared handler: asks the Application's window to close.
+    void ConsoleQuit(std::string& out) {
+        Application* app = Application::GetInstance();
+        if (!app) {
+            out = "^3No application instance; nothing to quit^7";
+            return;
+        }
+        out = app->RequestQuit()
+                  ? "^1Quit requested^7 — closing application..."
+                  : "^3No window (headless); cannot quit via console^7";
     }
 
 } // anonymous namespace
@@ -948,10 +961,7 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "退出游戏/编辑器",
         "quit",
         [](const std::vector<std::string>&, std::string& out) {
-            // 这里不能直接关闭窗口，需要 Application 接收信号
-            out = "^1Quit requested^7 — closing application...";
-            // 注意：Application 需要在主循环中检查这个状态
-            // 可以通过标记 CVar 或设置窗口关闭标志
+            ConsoleQuit(out);
         }
     });
 
@@ -960,7 +970,7 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "quit 的别名 — 退出程序",
         "exit",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^1Exit requested^7 — closing application...";
+            ConsoleQuit(out);
         }
     });
 
@@ -1087,8 +1097,20 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "截取当前帧到文件",
         "screenshot [filename]",
         [](const std::vector<std::string>& args, std::string& out) {
-            std::string name = (args.size() > 1) ? args[1] : "screenshot_" + std::to_string(std::time(nullptr)) + ".png";
-            out = "^2Screenshot saved to^7 " + name + " ^3(NYI: capture and encode)^7";
+            // 保存周期性捕获的最近帧（Run 循环每 30 帧 CaptureFrame）；
+            // SaveLastFrame 无扩展名时补 .tga，回报中的名字与之对齐。
+            if (!ScreenshotCapture::HasFrame()) {
+                out = "^3No captured frame yet (let the app run a few frames first)^7";
+                return;
+            }
+            std::string name = (args.size() > 1)
+                                   ? args[1]
+                                   : "screenshot_" + std::to_string(std::time(nullptr)) + ".png";
+            const std::string written =
+                name.find('.') == std::string::npos ? name + ".tga" : name;
+            out = ScreenshotCapture::SaveLastFrame(name)
+                      ? "^2Screenshot saved to^7 " + written
+                      : "^1Failed to write screenshot:^7 " + written;
         }
     });
 
