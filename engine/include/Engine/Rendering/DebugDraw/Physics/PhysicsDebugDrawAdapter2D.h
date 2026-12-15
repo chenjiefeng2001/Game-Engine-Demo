@@ -3,6 +3,8 @@
 #include "Engine/Core/Physics/IPhysicsDebugDraw.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
 
+#include <vector>
+
 namespace Engine {
 namespace Rendering {
 namespace DebugDraw {
@@ -26,6 +28,13 @@ public:
 
     Status GetLastStatus() const { return m_LastStatus; }
     void ResetLastStatus() { m_LastStatus = Status::Ok; }
+
+    // Buffered mode (9.262): see PhysicsDebugDrawAdapter3D. Default
+    // is direct submission inside the caller's frame window.
+    void SetBuffered(bool buffered) { m_Buffered = buffered; }
+    bool IsBuffered() const { return m_Buffered; }
+    size_t BufferedSegmentCount() const noexcept { return m_Buffer.size(); }
+    void ReplayBuffered(DebugDraw& service);
 
     void DrawPolygon(const Vec2* vertices, int32 vertexCount,
                      const DebugColor& color) override;
@@ -55,6 +64,9 @@ private:
     Mat4 m_PhysicsToWorld;
     uint32 m_Flags = DebugDraw_All;
     Status m_LastStatus = Status::Ok;
+    bool m_Buffered = false;
+    struct BufferedSegment { Vec3 from; Vec3 to; Vec4 color; };
+    std::vector<BufferedSegment> m_Buffer;
 };
 
 } // namespace DebugDraw

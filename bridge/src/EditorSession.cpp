@@ -197,6 +197,17 @@ void EditorSession::RegisterEditorConsoleCommands() {
                 m_PhysicsDebugDrawEnabled = enabled;
                 if (m_Physics) m_Physics->SetDebugDrawEnabled(enabled);
                 if (m_Physics3D) m_Physics3D->SetDebugDrawEnabled(enabled);
+                // Adapters are created lazily with the production
+                // DebugDraw service; retry installation so toggling
+                // after initialization picks them up (9.262).
+                if (m_Application) {
+                    if (m_Physics) {
+                        m_Physics->SetDebugDraw(m_Application->GetPhysicsDebugDraw2D());
+                    }
+                    if (m_Physics3D) {
+                        m_Physics3D->SetDebugDraw(m_Application->GetPhysicsDebugDraw3D());
+                    }
+                }
             };
             const auto installed = [this] {
                 return (m_Physics && m_Physics->GetDebugDraw() != nullptr) ||

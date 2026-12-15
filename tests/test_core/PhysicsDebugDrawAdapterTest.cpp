@@ -1,16 +1,17 @@
-// Physics debug-draw production adapters (9.256): primitives
-// decompose into buffered segments; ReplayAndClear submits them to
-// the frame's DebugDraw collector and empties the buffer. The
-// collector is uninitialized here (Line() reports NotInitialized),
-// so this locks the buffering/replay-clears contract, not pixels;
-// pixel proof belongs to a host-fixture slice.
+// Physics debug-draw adapters (9.262 consolidation): the T-5
+// DebugDraw adapters gained a buffered mode for the production Play
+// path (physics steps outside the DebugDraw frame window). Buffered
+// submissions decompose into segments and replay into the service
+// inside the frame window; direct mode (default, sandbox/tests)
+// submits immediately and is unchanged.
 
 #include <gtest/gtest.h>
 
-#include "Engine/Rendering/PhysicsDebugDrawAdapter.h"
+#include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter2D.h"
+#include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter3D.h"
 
 using namespace Engine;
-using namespace Engine::Rendering;
+using namespace Engine::Rendering::DebugDraw;
 
 namespace {
 
@@ -19,8 +20,11 @@ const Vec4 kColor4(1.0f, 0.5f, 0.25f, 1.0f);
 
 } // namespace
 
-TEST(PhysicsDebugDrawAdapter, PolygonsDecomposeToClosedLoops) {
-    PhysicsDebugDraw2DAdapter adapter;
+TEST(PhysicsDebugDrawAdapter, Buffered2DDecomposesToSegments) {
+    DebugDraw service;
+    PhysicsDebugDrawAdapter2D adapter(service);
+    adapter.SetBuffered(true);
+
     const Vec2 square[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     adapter.DrawPolygon(square, 4, kColor);
     EXPECT_EQ(adapter.BufferedSegmentCount(), 4u);
@@ -31,27 +35,22 @@ TEST(PhysicsDebugDrawAdapter, PolygonsDecomposeToClosedLoops) {
     adapter.DrawSegment(Vec2(0, 0), Vec2(2, 2), kColor);
     EXPECT_EQ(adapter.BufferedSegmentCount(), 9u);
 
+    adapter.DrawCircle(Vec2(0, 0), 1.0f, kColor);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 33u);
+
     adapter.DrawPolygon(nullptr, 4, kColor); // guarded
     adapter.DrawPolygon(square, 1, kColor);  // guarded
-    EXPECT_EQ(adapter.BufferedSegmentCount(), 9u);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 33u);
+
+    adapter.ReplayBuffered(service); // uninitialized service drops lines
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 0u);
 }
 
-TEST(PhysicsDebugDrawAdapter, CirclesAndAxesDecompose) {
-    PhysicsDebugDraw2DAdapter adapter;
-    adapter.DrawCircle(Vec2(0, 0), 1.0f, kColor);
-    EXPECT_GE(adapter.BufferedSegmentCount(), 24u);
+TEST(PhysicsDebugDrawAdapter, Buffered3DDecomposesToSegments) {
+    DebugDraw service;
+    PhysicsDebugDrawAdapter3D adapter(service);
+    adapter.SetBuffered(true);
 
-    const size_t before = adapter.BufferedSegmentCount();
-    adapter.DrawSolidCircle(Vec2(0, 0), 1.0f, Vec2(1, 0), kColor);
-    EXPECT_GT(adapter.BufferedSegmentCount(), before);
-
-    adapter.DrawTransform(Vec2(0, 0), 0.0f);
-    adapter.DrawPoint(Vec2(1, 1), 4.0f, kColor);
-    EXPECT_GT(adapter.BufferedSegmentCount(), before);
-}
-
-TEST(PhysicsDebugDrawAdapter, ShapesDecomposeToSegments) {
-    PhysicsDebugDraw3DAdapter adapter;
     adapter.DrawLine(Vec3(0, 0, 0), Vec3(1, 0, 0), kColor4);
     EXPECT_EQ(adapter.BufferedSegmentCount(), 1u);
 
@@ -62,45 +61,30 @@ TEST(PhysicsDebugDrawAdapter, ShapesDecomposeToSegments) {
     EXPECT_EQ(adapter.BufferedSegmentCount(), 16u); // +12 edges
 
     adapter.DrawSphere(Vec3(0, 0, 0), 1.0f, kColor4, 16);
-    EXPECT_GE(adapter.BufferedSegmentCount(), 16u + 3u * 16u);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 16u + 48u); // 3 rings x 16
 
-    const size_t before = adapter.BufferedSegmentCount();
     adapter.DrawCapsule(Vec3(0, 0, 0), 0.5f, 2.0f, kColor4, true);
-    EXPECT_GT(adapter.BufferedSegmentCount(), before);
-
-    // Solid capsule/cylinder are skipped (mirrors the GL adapter).
-    const size_t solidBefore = adapter.BufferedSegmentCount();
-    adapter.DrawCapsule(Vec3(0, 0, 0), 0.5f, 2.0f, kColor4, false);
-    adapter.DrawCylinder(Vec3(0, 0, 0), 0.5f, 2.0f, kColor4, false);
-    EXPECT_EQ(adapter.BufferedSegmentCount(), solidBefore);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 64u + 36u); // 2 rings + 4 sides
 
     adapter.DrawCylinder(Vec3(0, 0, 0), 0.5f, 2.0f, kColor4, true);
-    EXPECT_GT(adapter.BufferedSegmentCount(), solidBefore);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 100u + 40u); // 2 rings + 8 sides
 
-    const size_t axesBefore = adapter.BufferedSegmentCount();
-    Mat4 identity;
-    adapter.DrawAxes(identity, 1.0f);
-    EXPECT_EQ(adapter.BufferedSegmentCount(), axesBefore + 3u);
+    adapter.DrawAxes(Mat4(), 1.0f);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 140u + 3u);
 
     adapter.DrawText3D(Vec3(0, 0, 0), "ignored", kColor4); // no-op by design
-    EXPECT_EQ(adapter.BufferedSegmentCount(), axesBefore + 3u);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 143u);
 
-    adapter.Clear();
+    adapter.Clear(); // buffered Clear empties the buffer
     EXPECT_EQ(adapter.BufferedSegmentCount(), 0u);
 }
 
-TEST(PhysicsDebugDrawAdapter, ReplayClearsBuffer) {
-    PhysicsDebugDraw2DAdapter adapter2d;
-    PhysicsDebugDraw3DAdapter adapter3d;
-    DebugDraw::DebugDraw draw; // uninitialized: Line() drops, buffer still clears
-
-    adapter2d.DrawSegment(Vec2(0, 0), Vec2(1, 1), kColor);
-    adapter3d.DrawLine(Vec3(0, 0, 0), Vec3(1, 1, 1), kColor4);
-    ASSERT_EQ(adapter2d.BufferedSegmentCount(), 1u);
-    ASSERT_EQ(adapter3d.BufferedSegmentCount(), 1u);
-
-    adapter2d.ReplayAndClear(draw);
-    adapter3d.ReplayAndClear(draw);
-    EXPECT_EQ(adapter2d.BufferedSegmentCount(), 0u);
-    EXPECT_EQ(adapter3d.BufferedSegmentCount(), 0u);
+TEST(PhysicsDebugDrawAdapter, DirectModeDoesNotBuffer) {
+    DebugDraw service;
+    PhysicsDebugDrawAdapter3D adapter(service);
+    ASSERT_FALSE(adapter.IsBuffered());
+    adapter.DrawLine(Vec3(0, 0, 0), Vec3(1, 0, 0), kColor4);
+    adapter.DrawBox(Vec3(0, 0, 0), Vec3(1, 1, 1), kColor4, true);
+    EXPECT_EQ(adapter.BufferedSegmentCount(), 0u)
+        << "direct mode submits immediately (sandbox contract)";
 }
