@@ -1188,6 +1188,191 @@ TEST_F(GL46GraphicsTest, BloomChainExtractDownUpCompositePixel) {
     EXPECT_NEAR(px[2], want[2], 4) << "B got " << (int)px[2] << " want " << want[2];
 }
 
+namespace {
+
+// C++ mirror of the deferred FS response (red channel, unit
+// radiance) for the constant GBuffer used below: octahedral normal
+// (128,255) -> N~up, roughness 128/255, white albedo, view position
+// (0,0,5), world position (wx, wy, 0) under identity matrices.
+double MirrorDeferredRed(double wx, double wy, const double L[3]) {
+    double N[3] = {128.0 / 255.0 * 2.0 - 1.0, 1.0, 0.0};
+    N[2] = 1.0 - std::abs(N[0]) - std::abs(N[1]);
+    const double nLen = std::sqrt(N[0] * N[0] + N[1] * N[1] + N[2] * N[2]);
+    N[0] /= nLen; N[1] /= nLen; N[2] /= nLen;
+    double V[3] = {-wx, -wy, 5.0};
+    const double vLen = std::sqrt(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
+    V[0] /= vLen; V[1] /= vLen; V[2] /= vLen;
+    double H[3] = {V[0] + L[0], V[1] + L[1], V[2] + L[2]};
+    const double hLen = std::sqrt(H[0] * H[0] + H[1] * H[1] + H[2] * H[2]);
+    H[0] /= hLen; H[1] /= hLen; H[2] /= hLen;
+    const double roughness = 128.0 / 255.0;
+    const double a = roughness * roughness;
+    const double ndh = std::max(N[0] * H[0] + N[1] * H[1] + N[2] * H[2], 0.0);
+    const double denom = ndh * ndh * (a * a - 1.0) + 1.0;
+    const double ndf = a * a / (3.141592653589793 * denom * denom);
+    const double r_ = roughness + 1.0;
+    const double k = r_ * r_ / 8.0;
+    const auto g1 = [k](double v) { return v / (v * (1.0 - k) + k); };
+    const double ndv = std::max(N[0] * V[0] + N[1] * V[1] + N[2] * V[2], 0.0);
+    const double ndl = std::max(N[0] * L[0] + N[1] * L[1] + N[2] * L[2], 0.0);
+    const double G = g1(ndv) * g1(ndl);
+    const double hv = std::max(H[0] * V[0] + H[1] * V[1] + H[2] * V[2], 0.0);
+    const double F = 0.04 + 0.96 * std::pow(1.0 - hv, 5.0);
+    const double spec = ndf * G * F / std::max(4.0 * ndv * ndl, 0.001);
+    const double diff = (1.0 - F) / 3.141592653589793;
+    return (diff + spec) * ndl;
+}
+
+double DeferredAttenuation(double dist, double range) {
+    const double ratio = dist / range;
+    double attenuation = 1.0 / (dist * dist + 1.0);
+    attenuation *= std::min(1.0, std::max(0.0, 1.0 - ratio * ratio * ratio * ratio));
+    return attenuation * attenuation;
+}
+
+} // namespace
+
+TEST_F(GL46GraphicsTest, DeferredPointLightPixel) {
+    Rendering::DeferredLightingPass pass;
+    ASSERT_TRUE(pass.Initialize(*fixture_.device));
+
+    auto makeTex = [&](Format fmt, const void* data) {
+        TextureDesc td;
+        td.width = 8;
+        td.height = 8;
+        td.format = fmt;
+        td.initialData = data;
+        return fixture_.device->CreateTexture(td);
+    };
+    std::vector<uint8_t> albedo(8 * 8 * 4, 255);
+    std::vector<uint8_t> emissive(8 * 8 * 4, 0);
+    std::vector<uint8_t> normalRough(8 * 8 * 4);
+    for (int i = 0; i < 64; ++i) {
+        normalRough[i * 4 + 0] = 128;
+        normalRough[i * 4 + 1] = 255;
+        normalRough[i * 4 + 2] = 128;
+        normalRough[i * 4 + 3] = 255;
+    }
+    std::vector<float> depth(64, 0.5f);
+    auto tAlbedo = makeTex(Format::RGBA8_UNorm, albedo.data());
+    auto tNormal = makeTex(Format::RGBA8_UNorm, normalRough.data());
+    auto tEmissive = makeTex(Format::RGBA8_UNorm, emissive.data());
+    auto tDepth = makeTex(Format::D32_Float, depth.data());
+
+    Rendering::GPULight light{};
+    light.position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    light.color = Engine::Vec4(1.0f, 0.0f, 0.0f, 2.0f); // red, intensity 2
+    light.range = 10.0f;
+    light.type = 1; // Point
+
+    const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(1, 0, tAlbedo.get());
+    cmd->SetShaderResource(1, 1, tNormal.get());
+    cmd->SetShaderResource(1, 2, tEmissive.get());
+    cmd->SetShaderResource(1, 3, tDepth.get());
+    cmd->SetGraphicsVec3("u_ViewPos", 0.0f, 0.0f, 5.0f);
+    cmd->SetGraphicsVec3("u_AmbientColor", 0.0f, 0.0f, 0.0f);
+    cmd->SetGraphicsMat4("u_View", identity);
+    cmd->SetGraphicsMat4("u_Proj", identity);
+    cmd->SetGraphicsMat4("u_InvProj", identity);
+    pass.Execute(*cmd, &light, 1, nullptr);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const double wx = 64.5 / 128.0 * 2.0 - 1.0;
+    const double wy = 64.5 / 128.0 * 2.0 - 1.0;
+    const double lv[3] = {0.0 - wx, 1.0 - wy, 0.0};
+    const double dist = std::sqrt(lv[0] * lv[0] + lv[1] * lv[1] + lv[2] * lv[2]);
+    const double L[3] = {lv[0] / dist, lv[1] / dist, lv[2] / dist};
+    const double expectedR =
+        MirrorDeferredRed(wx, wy, L) * DeferredAttenuation(dist, 10.0) * 2.0 * 255.0;
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], expectedR, 4) << "R got " << (int)px[0] << " want " << expectedR;
+    EXPECT_LT(px[1], 8) << "G got " << (int)px[1];
+    EXPECT_LT(px[2], 8) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, DeferredSpotLightPixel) {
+    Rendering::DeferredLightingPass pass;
+    ASSERT_TRUE(pass.Initialize(*fixture_.device));
+
+    auto makeTex = [&](Format fmt, const void* data) {
+        TextureDesc td;
+        td.width = 8;
+        td.height = 8;
+        td.format = fmt;
+        td.initialData = data;
+        return fixture_.device->CreateTexture(td);
+    };
+    std::vector<uint8_t> albedo(8 * 8 * 4, 255);
+    std::vector<uint8_t> emissive(8 * 8 * 4, 0);
+    std::vector<uint8_t> normalRough(8 * 8 * 4);
+    for (int i = 0; i < 64; ++i) {
+        normalRough[i * 4 + 0] = 128;
+        normalRough[i * 4 + 1] = 255;
+        normalRough[i * 4 + 2] = 128;
+        normalRough[i * 4 + 3] = 255;
+    }
+    std::vector<float> depth(64, 0.5f);
+    auto tAlbedo = makeTex(Format::RGBA8_UNorm, albedo.data());
+    auto tNormal = makeTex(Format::RGBA8_UNorm, normalRough.data());
+    auto tEmissive = makeTex(Format::RGBA8_UNorm, emissive.data());
+    auto tDepth = makeTex(Format::D32_Float, depth.data());
+
+    Rendering::GPULight light{};
+    light.position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+    light.direction = Engine::Vec3(0.8f, -1.0f, 0.0f); // tilted off-axis
+    light.color = Engine::Vec4(1.0f, 0.0f, 0.0f, 50.0f);
+    light.range = 100.0f;
+    light.spotInnerAngle = 0.9f; // cos(inner)
+    light.spotOuterAngle = 0.7f; // cos(outer)
+    light.type = 2;              // Spot
+
+    const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(1, 0, tAlbedo.get());
+    cmd->SetShaderResource(1, 1, tNormal.get());
+    cmd->SetShaderResource(1, 2, tEmissive.get());
+    cmd->SetShaderResource(1, 3, tDepth.get());
+    cmd->SetGraphicsVec3("u_ViewPos", 0.0f, 0.0f, 5.0f);
+    cmd->SetGraphicsVec3("u_AmbientColor", 0.0f, 0.0f, 0.0f);
+    cmd->SetGraphicsMat4("u_View", identity);
+    cmd->SetGraphicsMat4("u_Proj", identity);
+    cmd->SetGraphicsMat4("u_InvProj", identity);
+    pass.Execute(*cmd, &light, 1, nullptr);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const double wx = 64.5 / 128.0 * 2.0 - 1.0;
+    const double wy = 64.5 / 128.0 * 2.0 - 1.0;
+    const double lv[3] = {0.0 - wx, 2.0 - wy, 0.0};
+    const double dist = std::sqrt(lv[0] * lv[0] + lv[1] * lv[1] + lv[2] * lv[2]);
+    const double L[3] = {lv[0] / dist, lv[1] / dist, lv[2] / dist};
+    const double dirLen = std::sqrt(0.8 * 0.8 + 1.0);
+    const double cosAngle =
+        (-L[0]) * (0.8 / dirLen) + (-L[1]) * (-1.0 / dirLen) + (-L[2]) * 0.0;
+    double t = (cosAngle - 0.7) / (0.9 - 0.7);
+    t = std::min(1.0, std::max(0.0, t));
+    const double spotFactor = t * t * (3.0 - 2.0 * t);
+    const double expectedR = MirrorDeferredRed(wx, wy, L) *
+                             DeferredAttenuation(dist, 100.0) * spotFactor * 50.0 * 255.0;
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], expectedR, 4) << "R got " << (int)px[0] << " want " << expectedR;
+    EXPECT_LT(px[1], 8) << "G got " << (int)px[1];
+    EXPECT_LT(px[2], 8) << "B got " << (int)px[2];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;
