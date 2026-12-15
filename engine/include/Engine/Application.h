@@ -365,6 +365,17 @@ public:
     return BusGainsFromSettings(m_EngineSettings.GetAudio());
   }
 
+  // Transient (non-persisted) audio controls for the console: volume
+  // set clears mute; mute remembers the pre-mute volume. Settings-file
+  // values (ApplyEngineSettings) remain authoritative on reload and
+  // also clear the mute state.
+  void SetProductionAudioMasterVolume(float volume);
+  void SetProductionAudioMuted(bool muted);
+  bool ProductionAudioMuted() const { return m_AudioMuted; }
+  /// Shut down and re-initialize the audio subsystem; returns the
+  /// resulting readiness (false when headless or no device).
+  bool RestartProductionAudio();
+
   /// Render-target size under a render scale: round(w*scale) clamped
   /// to >= 1px per axis. Non-finite or non-positive scale means 1.0
   /// (identity), matching ApplyEngineSettings' sanitation.
@@ -782,6 +793,8 @@ private:
   float m_AudioMusicVolume = 0.8f;
   float m_AudioSfxVolume = 1.0f;
   int32_t m_AudioChannels = 32;
+  bool m_AudioMuted = false;
+  float m_AudioPreMuteVolume = 1.0f;
   // Per-frame scaled MSAA dimensions (0 = scaling inactive this frame,
   // e.g. pane/viewport-rect mode or scale == 1).
   uint32_t m_ActiveRenderWidth = 0;
