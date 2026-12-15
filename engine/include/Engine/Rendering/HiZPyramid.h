@@ -47,7 +47,10 @@ public:
      * @param depthTexture 深度纹理 id（DEPTH_COMPONENT 家族，texelFetch.r 为深度值）
      * @param width/height 源深度纹理尺寸（像素）
      * @param invProjColumnMajor16 逆投影矩阵（列主序 16 floats），把深度
-     *        重建为 view 空间前向深度；为空则失败
+     *        重建为 view 空间前向深度；为空则失败。重建恒以
+     *        ndcZ = 2*depth01-1 输入（GL 视口变换不变量）；无法由该
+     *        投影表达的深度（如 ZO 相机清深度 0 的背景 texel）重建
+     *        为 ≤0/NaN，着色器将其钳为极大值（视为无穷远），不污染 min。
      * @return true 表示各级全部生成完毕
      */
     bool BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
@@ -102,6 +105,16 @@ public:
     bool QueryRectMaxMinDepth(uint32_t level, uint32_t x, uint32_t y,
                               uint32_t w, uint32_t h,
                               float* outMaxMin) const;
+
+    /**
+     * @brief 完整遮挡判定：NDC 矩形（y-up，与深度纹理 texel 行向一致）
+     * → 像素矩形 → LevelForRect 选级 → 子矩形回读 →
+     * nearestForwardDepth > 矩形内 max-of-min 时判遮挡。
+     * 未就绪/空矩形返回 false（可见）。Application 回调经此唯一实现
+     * （9.218 下沉前其数学在 Application::ProductionHiZOccluded）。
+     */
+    bool QueryOccluded(float nearestForwardDepth, float ndcMinX,
+                       float ndcMinY, float ndcMaxX, float ndcMaxY) const;
 
 private:
     bool EnsureResources();

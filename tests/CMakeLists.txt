@@ -79,6 +79,7 @@ add_executable(test_renderer
     test_renderer/HiZPyramidPixelTest.cpp
     test_renderer/HiZOcclusionPixelTest.cpp
     test_renderer/HiZPacketPixelTest.cpp
+    test_renderer/HiZEndToEndPixelTest.cpp
     test_renderer/RenderedModePixelTest.cpp
     test_renderer/FxaaPixelTest.cpp
     test_renderer/SkinnedDrawPixelTest.cpp
