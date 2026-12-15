@@ -1810,6 +1810,164 @@ TEST_F(GL46GraphicsTest, DepthStateAppliesAtDraw) {
     EXPECT_LT(px[1], 16) << "D red G=" << (int)px[1];
 }
 
+TEST_F(GL46GraphicsTest, SwapChainBackBuffersRenderPresentResize) {
+    SwapChainDesc desc;
+    desc.width = 8;
+    desc.height = 8;
+    desc.format = Format::RGBA8_UNorm;
+    desc.bufferCount = 2;
+    auto swapChain = fixture_.device->CreateSwapChain(desc);
+    ASSERT_NE(swapChain, nullptr);
+    EXPECT_EQ(swapChain->GetBufferCount(), 2u);
+    EXPECT_EQ(swapChain->GetCurrentBackBufferIndex(), 0u);
+    IRHITexture* bb0 = swapChain->GetBackBuffer(0);
+    IRHITexture* bb1 = swapChain->GetBackBuffer(1);
+    ASSERT_NE(bb0, nullptr);
+    ASSERT_NE(bb1, nullptr);
+    EXPECT_NE(bb0, bb1);
+    EXPECT_EQ(bb0->GetWidth(), 8u);
+    EXPECT_EQ(bb0->GetHeight(), 8u);
+    EXPECT_EQ(swapChain->GetBackBuffer(2), nullptr);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(bb0)->GetGLHandle(), 0u);
+
+    // Render the probe triangle into backbuffer 0 through a scope.
+    auto pso = fixture_.device->CreateGraphicsPSO(ProbeDesc());
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    RenderTargetDesc scope{};
+    scope.color[0] = bb0;
+    scope.colorCount = 1;
+    scope.clearColor[3] = 1.0f;
+    cmd->BeginRendering(scope);
+    cmd->SetPipelineState(pso.get());
+    cmd->Draw(3, 0);
+    cmd->EndRendering();
+    cmd->End();
+    fixture_.gl->Finish();
+
+    swapChain->Present();
+    EXPECT_EQ(swapChain->GetCurrentBackBufferIndex(), 1u);
+    swapChain->Present();
+    EXPECT_EQ(swapChain->GetCurrentBackBufferIndex(), 0u);
+
+    // Sample backbuffer 0 back through the texture probe.
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    fixture_.ClearBlack();
+    auto sample = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(sample, nullptr);
+    sample->Begin();
+    sample->BindNativeFramebuffer(fixture_.fbo);
+    Viewport vp{};
+    vp.x = 0.0f;
+    vp.y = 0.0f;
+    vp.width = static_cast<float>(kSize);
+    vp.height = static_cast<float>(kSize);
+    sample->SetViewport(vp);
+    sample->SetPipelineState(texPso.get());
+    sample->SetShaderResource(0, 0, bb0);
+    sample->Draw(3, 0);
+    sample->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 240) << "probe in backbuffer R=" << (int)px[0];
+    EXPECT_NEAR(px[1], 64, 10) << "probe in backbuffer G=" << (int)px[1];
+
+    swapChain->Resize(16, 16);
+    EXPECT_EQ(swapChain->GetBufferCount(), 2u);
+    ASSERT_NE(swapChain->GetBackBuffer(0), nullptr);
+    EXPECT_EQ(swapChain->GetBackBuffer(0)->GetWidth(), 16u);
+    EXPECT_EQ(swapChain->GetBackBuffer(0)->GetHeight(), 16u);
+    swapChain->Resize(0, 0); // ignored
+    EXPECT_EQ(swapChain->GetBackBuffer(0)->GetWidth(), 16u);
+    swapChain->Present(); // safe after resize
+}
+
+TEST_F(GL46GraphicsTest, TextureFormatsAllocateAndBgraSwizzles) {
+    // Every uncompressed format with a GL equivalent must allocate
+    // (handle != 0); BCn formats stay unmapped by design.
+    const Format formats[] = {
+        Format::R8_UNorm, Format::R8_SNorm, Format::R8_UInt, Format::R8_SInt,
+        Format::R16_UNorm, Format::R16_SNorm, Format::R16_UInt, Format::R16_SInt,
+        Format::R16_Float,
+        Format::RG8_UNorm, Format::RG8_SNorm, Format::RG8_UInt, Format::RG8_SInt,
+        Format::R32_UInt, Format::R32_SInt, Format::R32_Float,
+        Format::RG16_UNorm, Format::RG16_SNorm, Format::RG16_UInt, Format::RG16_SInt,
+        Format::RG16_Float,
+        Format::RGBA8_UNorm, Format::RGBA8_SNorm, Format::RGBA8_UInt, Format::RGBA8_SInt,
+        Format::RGBA8_sRGB, Format::BGRA8_UNorm, Format::BGRA8_sRGB,
+        Format::RG32_UInt, Format::RG32_SInt, Format::RG32_Float,
+        Format::RGB32_UInt, Format::RGB32_SInt, Format::RGB32_Float,
+        Format::RGBA16_UNorm, Format::RGBA16_SNorm, Format::RGBA16_UInt,
+        Format::RGBA16_SInt, Format::RGBA16_Float,
+        Format::RGBA32_UInt, Format::RGBA32_SInt, Format::RGBA32_Float,
+        Format::D16_UNorm, Format::D24_UNorm_S8_UInt, Format::D32_Float,
+        Format::D32_Float_S8_UInt,
+    };
+    for (Format fmt : formats) {
+        TextureDesc td;
+        td.width = 4;
+        td.height = 4;
+        td.format = fmt;
+        auto tex = fixture_.device->CreateTexture(td);
+        ASSERT_NE(tex, nullptr) << "format " << static_cast<int>(fmt);
+        EXPECT_NE(dynamic_cast<GL46Texture*>(tex.get())->GetGLHandle(), 0u)
+            << "format " << static_cast<int>(fmt) << " must allocate";
+    }
+    EXPECT_EQ(fixture_.gl->GetError(), GL_NO_ERROR);
+
+    // BGRA8_UNorm: memory order B,G,R,A must sample back as R,G,B.
+    uint8_t bgra[4 * 4 * 4];
+    for (int i = 0; i < 16; ++i) {
+        bgra[i * 4 + 0] = 10;  // B
+        bgra[i * 4 + 1] = 20;  // G
+        bgra[i * 4 + 2] = 30;  // R
+        bgra[i * 4 + 3] = 255; // A
+    }
+    TextureDesc td;
+    td.width = 4;
+    td.height = 4;
+    td.format = Format::BGRA8_UNorm;
+    td.initialData = bgra;
+    auto bgraTex = fixture_.device->CreateTexture(td);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(bgraTex.get())->GetGLHandle(), 0u);
+
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(texPso.get());
+    cmd->SetShaderResource(0, 0, bgraTex.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 30, 2) << "swizzled R=" << (int)px[0];
+    EXPECT_NEAR(px[1], 20, 2) << "G=" << (int)px[1];
+    EXPECT_NEAR(px[2], 10, 2) << "swizzled B=" << (int)px[2];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;
@@ -1840,6 +1998,20 @@ TEST(GL46GraphicsStub, UninitializedDeviceIsSafe) {
     EXPECT_EQ(queue->GetType(), QueueType::Graphics);
     queue->WaitIdle();
     stub.WaitIdle();
+
+    // Swapchain on a stub device: recorded dims, safe Present/Resize.
+    SwapChainDesc scDesc;
+    scDesc.width = 4;
+    scDesc.height = 4;
+    scDesc.bufferCount = 2;
+    auto swapChain = stub.CreateSwapChain(scDesc);
+    ASSERT_NE(swapChain, nullptr);
+    EXPECT_EQ(swapChain->GetBufferCount(), 2u);
+    ASSERT_NE(swapChain->GetBackBuffer(0), nullptr);
+    EXPECT_EQ(swapChain->GetBackBuffer(0)->GetWidth(), 4u);
+    swapChain->Present();
+    swapChain->Resize(8, 8);
+    EXPECT_EQ(swapChain->GetBackBuffer(0)->GetWidth(), 8u);
 }
 
 TEST_F(GL46GraphicsTest, QueueWaitIdleCompletesPendingWork) {
