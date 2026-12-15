@@ -71,6 +71,11 @@ namespace Engine {
         virtual void SetGravity(const Vec2& gravity) = 0;
         virtual Vec2 GetGravity() const = 0;
 
+        /// 唤醒全部刚体。重力变更后须调用，否则休眠刚体不会响应
+        /// 新重力（后端可能不自动唤醒）。默认空实现：无休眠语义
+        /// 的后端可不覆写。
+        virtual void WakeAllBodies() {}
+
         virtual void SetContactBeginCallback(ContactCallback callback) = 0;
         virtual void SetContactEndCallback(ContactCallback callback) = 0;
         virtual void SetContactPreSolveCallback(ContactFilterCallback callback) = 0;

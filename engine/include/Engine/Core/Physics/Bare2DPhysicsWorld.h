@@ -124,6 +124,11 @@ namespace Engine {
 
         void SetGravity(const Vec2& gravity) override { m_Gravity = gravity; }
         Vec2 GetGravity() const override { return m_Gravity; }
+        void WakeAllBodies() override {
+            for (auto& body : m_Bodies) {
+                if (body) body->SetAwake(true);
+            }
+        }
 
         void SetContactBeginCallback(ContactCallback callback) override { m_ContactBeginCallback = std::move(callback); }
         void SetContactEndCallback(ContactCallback callback) override { m_ContactEndCallback = std::move(callback); }

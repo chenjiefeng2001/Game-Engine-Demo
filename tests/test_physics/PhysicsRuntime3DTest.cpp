@@ -357,15 +357,12 @@ TEST(PhysicsRuntime3DGate, GravityAccessorsRoundTripAndGateMotion) {
         << "zero gravity: dynamic sphere must not fall";
 
     ASSERT_TRUE(runtime.SetGravity(Vec3(0.0f, -9.81f, 0.0f)));
-    // The zero-G body may have gone to sleep under Jolt, and a gravity
-    // change alone does not wake sleeping bodies; verify the restored
-    // gravity on a freshly added (awake) dynamic sphere instead.
-    auto falling = AddObject(scene, "Falling", 0.0f, 3.0f, 0.0f);
-    AddSphere3D(*falling, 0.5f);
-    AddRigidBody(*falling, RigidBodyMotionType::Dynamic);
+    // The zero-G body went to sleep under Jolt; SetGravity must wake
+    // it (WakeAllBodies), otherwise it would stay at startY forever
+    // (the pre-9.257 behavior this assertion regressed on).
     StepFrames(runtime, 30);
-    EXPECT_LT(falling->GetTransform().GetPosition().y, 3.0f)
-        << "restored gravity must pull a new dynamic body down";
+    EXPECT_LT(body->GetTransform().GetPosition().y, startY)
+        << "restored gravity must wake and pull the sleeping body down";
     runtime.Stop();
     EXPECT_FALSE(runtime.GetGravity(gravity));
 }

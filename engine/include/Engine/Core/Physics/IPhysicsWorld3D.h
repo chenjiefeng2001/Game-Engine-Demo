@@ -116,6 +116,11 @@ namespace Engine {
         virtual void  SetGravity(const Vec3& gravity) = 0;
         virtual Vec3  GetGravity() const = 0;
 
+        /// 唤醒全部刚体。重力变更后须调用，否则休眠刚体不会响应
+        /// 新重力（Jolt 的 SetGravity 不唤醒休眠刚体）。默认空实现：
+        /// 无休眠语义的后端可不覆写。
+        virtual void WakeAllBodies() {}
+
         // ── 碰撞事件 ──
         virtual void SetContactBeginCallback(ContactCallback3D callback) = 0;
         virtual void SetContactEndCallback(ContactCallback3D callback) = 0;

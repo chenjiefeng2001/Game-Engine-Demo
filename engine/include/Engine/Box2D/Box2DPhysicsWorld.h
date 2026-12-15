@@ -44,6 +44,7 @@ namespace Engine {
 
         void SetGravity(const Vec2& gravity) override;
         Vec2 GetGravity() const override;
+        void WakeAllBodies() override;
 
         void SetContactBeginCallback(ContactCallback callback) override;
         void SetContactEndCallback(ContactCallback callback) override;

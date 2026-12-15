@@ -480,6 +480,13 @@ namespace Engine {
         return FromB2(b2World_GetGravity(m_WorldId));
     }
 
+    void Box2DPhysicsWorld::WakeAllBodies() {
+        if (!b2World_IsValid(m_WorldId)) return;
+        for (auto& body : m_Bodies) {
+            if (body) body->SetAwake(true);
+        }
+    }
+
     // ============================================================
     // 碰撞回调注册
     // ============================================================
