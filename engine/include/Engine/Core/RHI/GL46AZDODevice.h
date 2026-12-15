@@ -241,11 +241,25 @@ namespace RHI {
 
     class GL46SwapChain final : public IRHISwapChain {
     public:
+        GL46SwapChain(GL46Device* owner, GladGLContext* gl,
+                      const SwapChainDesc& desc);
         void Present() override;
         void Resize(uint32_t w, uint32_t h) override;
         IRHITexture* GetBackBuffer(uint32_t idx) const override;
         uint32_t GetCurrentBackBufferIndex() const override;
         uint32_t GetBufferCount() const override;
+
+    private:
+        void Rebuild(uint32_t width, uint32_t height);
+
+        GL46Device* m_Owner = nullptr; // non-owning; device outlives swapchain
+        GladGLContext* m_GL = nullptr;
+        Format m_Format = Format::RGBA8_UNorm;
+        uint32_t m_Width = 0;
+        uint32_t m_Height = 0;
+        uint32_t m_Current = 0;
+        uint32_t m_RequestedCount = 1;
+        std::vector<std::shared_ptr<IRHITexture>> m_BackBuffers;
     };
 
     class GL46Queue final : public IRHICommandQueue {

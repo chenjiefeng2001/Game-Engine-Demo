@@ -332,15 +332,19 @@ struct GLTextureFormatInfo {
     GLenum type = GL_UNSIGNED_BYTE;
 };
 
-// Subset needed by current RHI graphics consumers; unmapped formats
-// return {} and the caller leaves the texture unallocated (handle 0,
-// dims still recorded) rather than guessing a layout.
+// All uncompressed formats with direct GL equivalents (9.267).
+// BCn compressed formats stay unmapped ({}): the caller leaves the
+// texture unallocated (handle 0, dims recorded) rather than guessing
+// a compressed layout/upload path with no current consumer.
 GLTextureFormatInfo ToGLTextureFormat(Format format) {
     switch (format) {
         case Format::RGBA8_UNorm:  return {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
         case Format::RGBA8_sRGB:   return {GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE};
-        // BGRA8: vendor glad exposes no GL_BGRA8 internal format; left
-        // unmapped (handle 0) rather than guessing a swizzle layout.
+        // BGRA8: core GL has no BGRA8 internal format; storage uses
+        // RGBA8/SRGB8_ALPHA8 and CreateTexture applies an R<->B
+        // swizzle (sampling side). Render-target writes stay RGBA.
+        case Format::BGRA8_UNorm:  return {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
+        case Format::BGRA8_sRGB:   return {GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE};
         case Format::RGBA8_SNorm:  return {GL_RGBA8_SNORM, GL_RGBA, GL_BYTE};
         case Format::RGBA8_UInt:   return {GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE};
         case Format::RGBA8_SInt:   return {GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE};
@@ -348,15 +352,41 @@ GLTextureFormatInfo ToGLTextureFormat(Format format) {
         case Format::R8_SNorm:    return {GL_R8_SNORM, GL_RED, GL_BYTE};
         case Format::R8_UInt:     return {GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE};
         case Format::R8_SInt:     return {GL_R8I, GL_RED_INTEGER, GL_BYTE};
-        case Format::RG8_UNorm:   return {GL_RG8, GL_RG, GL_UNSIGNED_BYTE};
-        case Format::RG8_SNorm:   return {GL_RG8_SNORM, GL_RG, GL_BYTE};
-        case Format::RG16_UNorm:  return {GL_RG16, GL_RG, GL_UNSIGNED_SHORT};
-        case Format::RGBA16_Float:return {GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT};
-        case Format::R16_Float:   return {GL_R16F, GL_RED, GL_HALF_FLOAT};
-        case Format::R32_Float:   return {GL_R32F, GL_RED, GL_FLOAT};
-        case Format::RGBA32_Float:return {GL_RGBA32F, GL_RGBA, GL_FLOAT};
-        case Format::D32_Float:         return {GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT};
-        case Format::D24_UNorm_S8_UInt: return {GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8};
+        case Format::R16_UNorm:    return {GL_R16, GL_RED, GL_UNSIGNED_SHORT};
+        case Format::R16_SNorm:    return {GL_R16_SNORM, GL_RED, GL_SHORT};
+        case Format::R16_UInt:     return {GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT};
+        case Format::R16_SInt:     return {GL_R16I, GL_RED_INTEGER, GL_SHORT};
+        case Format::R16_Float:    return {GL_R16F, GL_RED, GL_HALF_FLOAT};
+        case Format::R32_UInt:     return {GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT};
+        case Format::R32_SInt:     return {GL_R32I, GL_RED_INTEGER, GL_INT};
+        case Format::R32_Float:    return {GL_R32F, GL_RED, GL_FLOAT};
+        case Format::RG8_UNorm:    return {GL_RG8, GL_RG, GL_UNSIGNED_BYTE};
+        case Format::RG8_SNorm:    return {GL_RG8_SNORM, GL_RG, GL_BYTE};
+        case Format::RG8_UInt:     return {GL_RG8UI, GL_RG_INTEGER, GL_UNSIGNED_BYTE};
+        case Format::RG8_SInt:     return {GL_RG8I, GL_RG_INTEGER, GL_BYTE};
+        case Format::RG16_UNorm:   return {GL_RG16, GL_RG, GL_UNSIGNED_SHORT};
+        case Format::RG16_SNorm:   return {GL_RG16_SNORM, GL_RG, GL_SHORT};
+        case Format::RG16_UInt:    return {GL_RG16UI, GL_RG_INTEGER, GL_UNSIGNED_SHORT};
+        case Format::RG16_SInt:    return {GL_RG16I, GL_RG_INTEGER, GL_SHORT};
+        case Format::RG16_Float:   return {GL_RG16F, GL_RG, GL_HALF_FLOAT};
+        case Format::RG32_UInt:    return {GL_RG32UI, GL_RG_INTEGER, GL_UNSIGNED_INT};
+        case Format::RG32_SInt:    return {GL_RG32I, GL_RG_INTEGER, GL_INT};
+        case Format::RG32_Float:   return {GL_RG32F, GL_RG, GL_FLOAT};
+        case Format::RGB32_UInt:   return {GL_RGB32UI, GL_RGB_INTEGER, GL_UNSIGNED_INT};
+        case Format::RGB32_SInt:   return {GL_RGB32I, GL_RGB_INTEGER, GL_INT};
+        case Format::RGB32_Float:  return {GL_RGB32F, GL_RGB, GL_FLOAT};
+        case Format::RGBA16_UNorm: return {GL_RGBA16, GL_RGBA, GL_UNSIGNED_SHORT};
+        case Format::RGBA16_SNorm: return {GL_RGBA16_SNORM, GL_RGBA, GL_SHORT};
+        case Format::RGBA16_UInt:  return {GL_RGBA16UI, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT};
+        case Format::RGBA16_SInt:  return {GL_RGBA16I, GL_RGBA_INTEGER, GL_SHORT};
+        case Format::RGBA16_Float: return {GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT};
+        case Format::RGBA32_UInt:  return {GL_RGBA32UI, GL_RGBA_INTEGER, GL_UNSIGNED_INT};
+        case Format::RGBA32_SInt:  return {GL_RGBA32I, GL_RGBA_INTEGER, GL_INT};
+        case Format::RGBA32_Float: return {GL_RGBA32F, GL_RGBA, GL_FLOAT};
+        case Format::D16_UNorm:            return {GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT};
+        case Format::D32_Float:            return {GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT};
+        case Format::D24_UNorm_S8_UInt:    return {GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8};
+        case Format::D32_Float_S8_UInt:    return {GL_DEPTH32F_STENCIL8, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV};
         default:                    return {};
     }
 }
@@ -405,6 +435,13 @@ std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc& desc) 
     gl.TextureParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     gl.TextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl.TextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (desc.format == Format::BGRA8_UNorm || desc.format == Format::BGRA8_sRGB) {
+        // Storage is RGBA-ordered; BGRA uploads/samples swap R<->B.
+        gl.TextureParameteri(handle, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+        gl.TextureParameteri(handle, GL_TEXTURE_SWIZZLE_G, GL_GREEN);
+        gl.TextureParameteri(handle, GL_TEXTURE_SWIZZLE_B, GL_RED);
+        gl.TextureParameteri(handle, GL_TEXTURE_SWIZZLE_A, GL_ALPHA);
+    }
     if (desc.initialData) {
         if (layered) {
             // Single-layer upload to layer 0 via 2D subimage.
@@ -449,8 +486,8 @@ IRHICommandQueue* GL46Device::GetQueue(QueueType) {
     return m_Queue.get();
 }
 
-std::unique_ptr<IRHISwapChain> GL46Device::CreateSwapChain(const SwapChainDesc&) {
-    return std::make_unique<GL46SwapChain>();
+std::unique_ptr<IRHISwapChain> GL46Device::CreateSwapChain(const SwapChainDesc& desc) {
+    return std::make_unique<GL46SwapChain>(this, m_GL, desc);
 }
 
 void GL46Device::WaitIdle() { if (m_GL && !m_IsStub) m_GL->Finish(); }
