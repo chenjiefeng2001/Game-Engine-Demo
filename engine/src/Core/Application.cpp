@@ -1203,6 +1203,8 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   m_Production3DCamera->SetExternalInputMode(true);
   m_Production3DCamera->SetViewportSize(800.0f, 600.0f);
   m_Production3DCamera->SetProjectionType(CameraProjectionType::Perspective);
+  m_Production3DCamera->SetMouseSensitivity(m_CameraSensitivity);
+  m_Production3DCamera->SetInvertY(m_CameraInvertY);
   m_Production3DCamera->SetDistance(10.0f);
   m_Production3DCamera->SetFocusPoint(Vec3(0.0f, 0.0f, 0.0f));
   m_Production3DCamera->OnUpdate(0.0f);
@@ -1373,6 +1375,20 @@ void Application::ApplyAudioSettingsToEngine() {
 
 bool Application::ProductionAudioReady() const {
   return m_AudioEngine && m_AudioEngine->IsInitialized();
+}
+
+void Application::SetProductionCameraSensitivity(float sensitivity) {
+  if (!std::isfinite(sensitivity) || sensitivity <= 0.0f) return;
+  m_CameraSensitivity = sensitivity;
+  m_EditorCamera.SetMouseSensitivity(sensitivity);
+  if (m_Production3DCamera)
+    m_Production3DCamera->SetMouseSensitivity(sensitivity);
+}
+
+void Application::SetProductionCameraInvertY(bool invert) {
+  m_CameraInvertY = invert;
+  m_EditorCamera.SetInvertY(invert);
+  if (m_Production3DCamera) m_Production3DCamera->SetInvertY(invert);
 }
 
 void Application::SetProductionTargetFpsCap(int32_t cap) {

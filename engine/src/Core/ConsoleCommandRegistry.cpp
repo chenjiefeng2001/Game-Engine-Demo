@@ -1067,14 +1067,21 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "设置鼠标灵敏度",
         "cl_sensitivity <value>",
         [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; camera unavailable^7";
+                return;
+            }
             if (args.size() < 2) {
-                out = "Mouse sensitivity: 1.0";
+                out = "Mouse sensitivity: " +
+                      std::to_string(app->ProductionCameraSensitivity());
                 return;
             }
             float sens;
-            if (SafeStof(args[1], sens) && sens > 0.0f) {
-                out = "^2Mouse sensitivity set to^7 " + std::to_string(sens)
-                    + " ^3(NYI: apply to camera)^7";
+            if (SafeStof(args[1], sens) && sens > 0.0f && std::isfinite(sens)) {
+                app->SetProductionCameraSensitivity(sens);
+                out = "^2Mouse sensitivity set to^7 " +
+                      std::to_string(app->ProductionCameraSensitivity());
             } else {
                 out = "^1Invalid sensitivity:^7 '" + args[1] + "'";
             }
@@ -1086,9 +1093,25 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "切换鼠标 Y 轴反转",
         "cl_invert [on|off]",
         [](const std::vector<std::string>& args, std::string& out) {
-            bool invert = (args.size() < 2) || (ToLower(args[1]) != "off");
-            out = "^2Mouse Y-axis invert^7: " + std::string(invert ? "ON" : "OFF")
-                + " ^3(NYI)^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; camera unavailable^7";
+                return;
+            }
+            bool invert;
+            if (args.size() < 2) {
+                invert = !app->ProductionCameraInvertY();
+            } else if (ToLower(args[1]) == "off" || args[1] == "0") {
+                invert = false;
+            } else if (ToLower(args[1]) == "on" || args[1] == "1") {
+                invert = true;
+            } else {
+                out = "^1Invalid invert value:^7 '" + args[1] + "'. Use on|off";
+                return;
+            }
+            app->SetProductionCameraInvertY(invert);
+            out = "^2Mouse Y-axis invert^7: " +
+                  std::string(invert ? "ON" : "OFF");
         }
     });
 

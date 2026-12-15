@@ -326,6 +326,15 @@ public:
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
   /// Transient FPS cap (console); settings reload remains authoritative.
   void SetProductionTargetFpsCap(int32_t cap);
+  /// Transient camera mouse sensitivity / Y inversion (console
+  /// cl_sensitivity/cl_invert). Applied live to the editor camera
+  /// and (when created) the production 3D camera; cached across
+  /// production-camera (re)creation.
+  void SetProductionCameraSensitivity(float sensitivity);
+  float ProductionCameraSensitivity() const { return m_CameraSensitivity; }
+  void SetProductionCameraInvertY(bool invert);
+  bool ProductionCameraInvertY() const { return m_CameraInvertY; }
+
   /// Transient MSAA sample count snapped to {0,2,4,8} (console).
   /// EnsureProductionMsaaTarget's cache key includes the sample
   /// count, so the next frame rebuilds the target at the new tier.
@@ -802,6 +811,8 @@ private:
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   bool m_VSyncEnabled = true; // settings vsync / transient console state
+  float m_CameraSensitivity = 1.0f; // transient console camera state
+  bool m_CameraInvertY = false;
   float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]
   // Hi-Z occlusion state (see SetProductionHiZEnabled).
   std::unique_ptr<Rendering::HiZPyramid> m_ProductionHiZ;
