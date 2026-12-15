@@ -22,6 +22,7 @@
 
 #include "Engine/Types.h"
 #include "Engine/Rendering/LightTypes.h"
+#include "Engine/Rendering/DynamicUBOAllocator.h"
 
 namespace Engine {
     namespace RHI {
@@ -77,6 +78,11 @@ namespace Engine {
 
             // 全屏四边形 PSO（占位符，需要链接到 ShaderCompiler 编译的着色器）
             std::shared_ptr<RHI::IRHIPipelineState> m_DeferredLightingPSO = nullptr;
+
+            // 动态 UBO 分配器：Execute 每帧从中分配光源数组（binding
+            // 0）与 CSM 数据（binding 1），帧尾 EndFrame 回绕。
+            DynamicUBOAllocator m_Allocator;
+            uint64 m_FrameIndex = 0;
         };
 
     } // namespace Rendering
