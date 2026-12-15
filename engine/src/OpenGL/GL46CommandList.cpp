@@ -63,6 +63,12 @@ struct GL46CommandList::Impl {
     };
     VertexBufferSlot vertexBuffers[kMaxVertexBuffers];
     std::vector<CachedUniform> pendingGraphicsUniforms;
+
+    // ── Rendering scope (G14, 9.264): FBO owned by the scope ──
+    bool renderingActive = false;
+    uint32_t scopeFbo = 0;
+    int32_t savedFramebuffer = 0;
+
     uint32_t indexBufferHandle = 0;
     uint32_t indexBufferOffset = 0;
     bool     indexSet = false;
@@ -112,6 +118,13 @@ void GL46CommandList::Begin() {
 
 void GL46CommandList::End() {
     if (m_GL) {
+        // An unterminated scope owns its FBO; tear it down here so
+        // the handle never leaks across recording sessions.
+        if (m_Impl->renderingActive) {
+            m_GL->DeleteFramebuffers(1, &m_Impl->scopeFbo);
+            m_Impl->renderingActive = false;
+            m_Impl->scopeFbo = 0;
+        }
         m_GL->MemoryBarrier(GL_ALL_BARRIER_BITS);
         m_GL->BindVertexArray(0);
         m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -120,6 +133,13 @@ void GL46CommandList::End() {
     m_Impl->pendingUniforms.clear();
 }
 void GL46CommandList::Reset() {
+    if (m_Impl->renderingActive) {
+        if (m_GL && m_Impl->scopeFbo) {
+            m_GL->DeleteFramebuffers(1, &m_Impl->scopeFbo);
+        }
+        m_Impl->renderingActive = false;
+        m_Impl->scopeFbo = 0;
+    }
     m_Impl->currentComputePSO = nullptr;
     m_Impl->currentGraphicsPSO = nullptr;
     for (auto& s : m_Impl->ssbo) s = {};
@@ -511,6 +531,114 @@ void GL46CommandList::BindNativeFramebuffer(uintptr_t nativeHandle) {
     if (m_GL) {
         m_GL->BindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(nativeHandle));
     }
+}
+
+void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
+    if (!m_Impl->isRecording || !m_GL) return;
+    if (m_Impl->renderingActive) {
+        s_Log.Warn("BeginRendering called while already in a scope; ignored");
+        return;
+    }
+    if (desc.colorCount == 0 ||
+        desc.colorCount > RenderTargetDesc::kMaxColorAttachments) {
+        s_Log.Warn("BeginRendering: colorCount={} out of range",
+                   static_cast<int>(desc.colorCount));
+        return;
+    }
+
+    struct Attachment {
+        GL46Texture* texture;
+        uint32_t width;
+        uint32_t height;
+    };
+    Attachment colors[RenderTargetDesc::kMaxColorAttachments];
+    uint32_t usable = 0;
+    for (uint32_t i = 0; i < desc.colorCount; ++i) {
+        auto* tex = dynamic_cast<GL46Texture*>(desc.color[i]);
+        if (!tex || tex->GetGLHandle() == 0 ||
+            tex->GetTarget() != GL_TEXTURE_2D) {
+            s_Log.Warn("BeginRendering: color[{}] is not a GL46 2D texture with "
+                       "a handle; skipped",
+                       static_cast<int>(i));
+            continue;
+        }
+        colors[usable++] = {tex, tex->GetWidth(), tex->GetHeight()};
+    }
+    if (usable == 0) return;
+
+    GL46Texture* depthTex =
+        desc.depth ? dynamic_cast<GL46Texture*>(desc.depth) : nullptr;
+    const bool hasDepth = depthTex && depthTex->GetGLHandle() != 0 &&
+                          depthTex->GetTarget() == GL_TEXTURE_2D;
+    if (desc.depth && !hasDepth) {
+        s_Log.Warn("BeginRendering: depth texture is not a GL46 2D texture "
+                   "with a handle; depth attachment skipped");
+    }
+
+    GLint previousFramebuffer = 0;
+    m_GL->GetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+
+    GLuint fbo = 0;
+    m_GL->GenFramebuffers(1, &fbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    GLenum drawBuffers[RenderTargetDesc::kMaxColorAttachments];
+    for (uint32_t i = 0; i < usable; ++i) {
+        const GLenum attachment = GL_COLOR_ATTACHMENT0 + i;
+        drawBuffers[i] = attachment;
+        m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_2D,
+                                   colors[i].texture->GetGLHandle(), 0);
+    }
+    m_GL->DrawBuffers(static_cast<GLsizei>(usable), drawBuffers);
+    if (hasDepth) {
+        m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                   GL_TEXTURE_2D, depthTex->GetGLHandle(), 0);
+    }
+    if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
+        GL_FRAMEBUFFER_COMPLETE) {
+        s_Log.Warn("BeginRendering: framebuffer incomplete; scope not entered");
+        m_GL->DeleteFramebuffers(1, &fbo);
+        m_GL->BindFramebuffer(GL_FRAMEBUFFER,
+                              static_cast<GLuint>(previousFramebuffer));
+        return;
+    }
+
+    // Viewport follows the first usable attachment (Vulkan sets
+    // viewport+scissor from the rendering info extent the same way).
+    m_GL->Viewport(0, 0, static_cast<GLsizei>(colors[0].width),
+                   static_cast<GLsizei>(colors[0].height));
+    m_GL->Scissor(0, 0, static_cast<GLsizei>(colors[0].width),
+                  static_cast<GLsizei>(colors[0].height));
+
+    if (desc.clear) {
+        m_GL->ClearColor(desc.clearColor[0], desc.clearColor[1],
+                         desc.clearColor[2], desc.clearColor[3]);
+        m_GL->ClearDepth(desc.depthClearValue);
+        GLbitfield mask = GL_COLOR_BUFFER_BIT;
+        if (hasDepth) mask |= GL_DEPTH_BUFFER_BIT;
+        m_GL->Clear(mask);
+    }
+
+    m_Impl->renderingActive = true;
+    m_Impl->scopeFbo = fbo;
+    m_Impl->savedFramebuffer = previousFramebuffer;
+}
+
+void GL46CommandList::EndRendering() {
+    if (!m_Impl->renderingActive || !m_GL) return;
+    m_GL->MemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT |
+                        GL_TEXTURE_FETCH_BARRIER_BIT);
+    m_GL->DeleteFramebuffers(1, &m_Impl->scopeFbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER,
+                          static_cast<GLuint>(m_Impl->savedFramebuffer));
+    m_Impl->renderingActive = false;
+    m_Impl->scopeFbo = 0;
+}
+
+void GL46CommandList::Submit() {
+    // Immediate mode: commands already executed at record time;
+    // Submit is the caller's completion point (matches the Vulkan
+    // Submit semantics of making recorded work visible/done).
+    if (m_GL) m_GL->Finish();
 }
 
 void GL46CommandList::ResourceBarrier(uint32 count, const ResourceBarrierDesc* barriers) {

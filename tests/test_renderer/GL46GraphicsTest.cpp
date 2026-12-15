@@ -1460,6 +1460,177 @@ TEST_F(GL46GraphicsTest, PhysicsDebugAdaptersRasterizeIntoFrame) {
     EXPECT_EQ(service.Shutdown(), DebugStatus::Ok);
 }
 
+TEST_F(GL46GraphicsTest, ScopeRendersIntoTextureAndRestoresBinding) {
+    auto target = [&] {
+        TextureDesc td;
+        td.width = 8;
+        td.height = 8;
+        td.format = Format::RGBA8_UNorm;
+        return fixture_.device->CreateTexture(td);
+    }();
+    TextureDesc depthDesc;
+    depthDesc.width = 8;
+    depthDesc.height = 8;
+    depthDesc.format = Format::D32_Float;
+    auto depth = fixture_.device->CreateTexture(depthDesc);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(target.get())->GetGLHandle(), 0u);
+
+    auto pso = fixture_.device->CreateGraphicsPSO(ProbeDesc());
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    GLint beforeBinding = -1;
+    fixture_.gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &beforeBinding);
+    ASSERT_EQ(beforeBinding, static_cast<GLint>(fixture_.fbo));
+
+    RenderTargetDesc desc{};
+    desc.color[0] = target.get();
+    desc.colorCount = 1;
+    desc.depth = depth.get();
+    desc.clearColor[0] = 1.0f;
+    desc.clearColor[3] = 1.0f;
+    cmd->BeginRendering(desc);
+    GLint scopedBinding = -1;
+    fixture_.gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &scopedBinding);
+    EXPECT_NE(scopedBinding, 0);
+    EXPECT_NE(scopedBinding, beforeBinding);
+
+    // Nested BeginRendering is rejected: the scope stays the first.
+    RenderTargetDesc nested{};
+    nested.color[0] = target.get();
+    nested.colorCount = 1;
+    nested.clearColor[1] = 1.0f;
+    nested.clearColor[3] = 1.0f;
+    cmd->BeginRendering(nested);
+    GLint afterNested = -1;
+    fixture_.gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &afterNested);
+    EXPECT_EQ(afterNested, scopedBinding);
+
+    cmd->SetPipelineState(pso.get());
+    cmd->Draw(3, 0);
+    cmd->EndRendering();
+
+    GLint restored = -1;
+    fixture_.gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &restored);
+    EXPECT_EQ(restored, beforeBinding);
+    cmd->End();
+    cmd->Submit(); // completion point: must be safe after End
+    fixture_.gl->Finish();
+
+    // Sample the scope target back through the texture probe.
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    fixture_.ClearBlack();
+    auto sample = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(sample, nullptr);
+    sample->Begin();
+    sample->BindNativeFramebuffer(fixture_.fbo);
+    Viewport vp{};
+    vp.x = 0.0f;
+    vp.y = 0.0f;
+    vp.width = static_cast<float>(kSize);
+    vp.height = static_cast<float>(kSize);
+    sample->SetViewport(vp);
+    sample->SetPipelineState(texPso.get());
+    sample->SetShaderResource(0, 0, target.get());
+    sample->Draw(3, 0);
+    sample->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 240) << "probe triangle R inside scope target, got " << (int)px[0];
+    EXPECT_NEAR(px[1], 64, 10) << "probe triangle G, got " << (int)px[1];
+    EXPECT_LT(px[2], 16) << "probe triangle B, got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, ScopeClearFalsePreservesAndInvalidDescIsNoop) {
+    TextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.format = Format::RGBA8_UNorm;
+    auto target = fixture_.device->CreateTexture(td);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(target.get())->GetGLHandle(), 0u);
+
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+
+    RenderTargetDesc clearRed{};
+    clearRed.color[0] = target.get();
+    clearRed.colorCount = 1;
+    clearRed.clearColor[0] = 1.0f;
+    clearRed.clearColor[3] = 1.0f;
+    cmd->BeginRendering(clearRed);
+    cmd->EndRendering();
+
+    // clear=false: the green clear color must be ignored (LOAD).
+    RenderTargetDesc loadGreen{};
+    loadGreen.color[0] = target.get();
+    loadGreen.colorCount = 1;
+    loadGreen.clear = false;
+    loadGreen.clearColor[1] = 1.0f;
+    loadGreen.clearColor[3] = 1.0f;
+    cmd->BeginRendering(loadGreen);
+    cmd->EndRendering();
+
+    // Invalid desc (colorCount 0): no scope entered, binding unchanged.
+    GLint bindingBefore = -1;
+    fixture_.gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &bindingBefore);
+    RenderTargetDesc invalid{};
+    invalid.colorCount = 0;
+    cmd->BeginRendering(invalid);
+    GLint bindingAfter = -1;
+    fixture_.gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &bindingAfter);
+    EXPECT_EQ(bindingAfter, bindingBefore);
+    cmd->EndRendering(); // no active scope: safe no-op
+    cmd->End();
+    cmd->Submit();
+    fixture_.gl->Finish();
+
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    fixture_.ClearBlack();
+    auto sample = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(sample, nullptr);
+    sample->Begin();
+    sample->BindNativeFramebuffer(fixture_.fbo);
+    Viewport vp{};
+    vp.x = 0.0f;
+    vp.y = 0.0f;
+    vp.width = static_cast<float>(kSize);
+    vp.height = static_cast<float>(kSize);
+    sample->SetViewport(vp);
+    sample->SetPipelineState(texPso.get());
+    sample->SetShaderResource(0, 0, target.get());
+    sample->Draw(3, 0);
+    sample->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 240) << "red clear preserved across LOAD scope, R=" << (int)px[0];
+    EXPECT_LT(px[1], 16) << "green clear color must be ignored, G=" << (int)px[1];
+    EXPECT_LT(px[2], 16) << "B=" << (int)px[2];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;
