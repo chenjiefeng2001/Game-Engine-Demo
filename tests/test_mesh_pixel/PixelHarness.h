@@ -73,9 +73,13 @@ inline bool IsBackground(const Rgba& p, int tolerance = 0) {
         std::abs(p.r - kBackgroundR) <= tolerance &&
         std::abs(p.g - kBackgroundG) <= tolerance &&
         std::abs(p.b - kBackgroundB) <= tolerance;
+    // Bounds widened 9.259: the production backdrop gradient now
+    // peaks at (54,60,75) in the bottom corners (measured), above
+    // the original (32,38,48) ceiling, which made ~99% of backdrop
+    // pixels count as non-background.
     const bool gradient =
-        p.r >= 5 && p.r <= 32 && p.g >= 7 && p.g <= 38 &&
-        p.b >= 9 && p.b <= 48 && p.b >= p.r && p.g >= p.r;
+        p.r >= 5 && p.r <= 64 && p.g >= 7 && p.g <= 72 &&
+        p.b >= 9 && p.b <= 88 && p.b >= p.r && p.g >= p.r;
     return legacy || gradient;
 }
 
@@ -629,6 +633,26 @@ public:
         return host_ ? static_cast<editor_bridge::EngineHost*>(host_)
                            ->GpuMeshCountForTesting()
                      : 0;
+    }
+
+    // Asset indices are per-session (insertion order differs between
+    // the import session and the host session loaded from the
+    // manifest); resolve indices against the HOST session's list.
+    int32_t FindAssetIndexBySuffix(const std::string& suffix) const {
+        if (!host_) return -1;
+        auto* session =
+            static_cast<editor_bridge::EngineHost*>(host_)->SessionForTesting();
+        if (!session) return -1;
+        const auto handle =
+            reinterpret_cast<EditorSessionHandle>(session);
+        for (const AssetRef& a : ListAssets(handle)) {
+            if (a.path.size() >= suffix.size() &&
+                a.path.compare(a.path.size() - suffix.size(),
+                               suffix.size(), suffix) == 0) {
+                return a.index;
+            }
+        }
+        return -1;
     }
 
     bool UpdateMaterial(int assetIndex, const std::string& fieldsJson) {

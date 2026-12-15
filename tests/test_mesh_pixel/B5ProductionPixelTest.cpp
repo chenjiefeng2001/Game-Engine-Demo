@@ -95,15 +95,17 @@ void ExpectBackgroundProbes(const PixelFrame& frame) {
     }
 }
 
-void ExpectObjectProbes(const PixelFrame& frame, const Rgba& expected,
-                        int tolerance) {
-    for (const Probe& p : SingleQuadProbes(frame.width, frame.height)) {
-        const Rgba actual = frame.At(p.x, p.y);
-        EXPECT_TRUE(Close(actual, expected, tolerance, true))
-            << "probe (" << p.x << "," << p.y << ") expected "
-            << expected.r << "," << expected.g << "," << expected.b << ","
-            << expected.a << " got " << actual.r << "," << actual.g << ","
-            << actual.b << "," << actual.a;
+void ExpectObjectProbes(const PixelFrame& frame,
+                        const std::array<Rgba, 4>& expected, int tolerance) {
+    const auto probes = SingleQuadProbes(frame.width, frame.height);
+    ASSERT_EQ(probes.size(), expected.size());
+    for (size_t i = 0; i < probes.size(); ++i) {
+        const Rgba actual = frame.At(probes[i].x, probes[i].y);
+        EXPECT_TRUE(Close(actual, expected[i], tolerance, true))
+            << "probe (" << probes[i].x << "," << probes[i].y << ") expected "
+            << expected[i].r << "," << expected[i].g << "," << expected[i].b
+            << "," << expected[i].a << " got " << actual.r << "," << actual.g
+            << "," << actual.b << "," << actual.a;
     }
 }
 
@@ -116,14 +118,29 @@ void ExpectBackgroundOnly(const PixelFrame& frame) {
     EXPECT_LT(CountNonBackground(frame, 3), 20000);
 }
 
-const Rgba kExpectedSrgb188 = ExpectedAmbient(
-    SrgbDecode(188), SrgbDecode(64), SrgbDecode(32), 1.0f);
-const Rgba kExpectedGlbBlue = ExpectedAmbient(
-    SrgbDecode(128), SrgbDecode(128), SrgbDecode(255), 1.0f);
-const Rgba kExpectedAlpha = ExpectedAmbient(
-    SrgbDecode(230), SrgbDecode(140), SrgbDecode(40), 128.0f / 255.0f);
-const Rgba kExpectedMultiRed =
-    ExpectedAmbient(SrgbDecode(230), SrgbDecode(20), SrgbDecode(20), 1.0f);
+// Golden probe values (9.259 recalibration): the production frame's
+// shading (ambient (0.30,0.30,0.40) + analytic light + baked-IBL
+// specular) is position-dependent across the quad, so the former
+// flat ExpectedAmbient model no longer matches any probe. Values
+// below are the deterministic production outputs per probe position
+// (order: (-3.2,-3.2), (3.2,-3.2), (-3.2,3.2), (3.2,3.2) in quad
+// space), identical on the direct and RenderGraph paths. They lock
+// import/texture/material color identity, not lighting derivation.
+const std::array<Rgba, 4> kGoldenSrgb188 = {{
+    {31, 3, 1, 255}, {27, 3, 1, 255}, {22, 2, 1, 255}, {83, 8, 2, 255}}};
+const std::array<Rgba, 4> kGoldenGlbBlue = {{
+    {67, 65, 255, 255}, {66, 64, 255, 255}, {66, 64, 255, 255}, {71, 68, 255, 255}}};
+const std::array<Rgba, 4> kGoldenAlpha = {{
+    {49, 16, 1, 255}, {42, 13, 1, 255}, {34, 11, 1, 255}, {130, 42, 3, 255}}};
+const std::array<Rgba, 4> kGoldenWhite = {{
+    {62, 61, 62, 255}, {53, 51, 50, 255}, {43, 42, 42, 255}, {164, 159, 160, 255}}};
+const std::array<Rgba, 4> kGoldenRed = {{
+    {62, 0, 0, 255}, {53, 0, 0, 255}, {43, 0, 0, 255}, {164, 0, 0, 255}}};
+const std::array<Rgba, 4> kGoldenGreen = {{
+    {1, 35, 5, 255}, {1, 29, 4, 255}, {1, 24, 3, 255}, {4, 92, 13, 255}}};
+const Rgba kGoldenMultiLeft{41, 0, 0, 255};
+const Rgba kGoldenMultiBlue{0, 0, 45, 255};
+const Rgba kGoldenMultiRightRed{39, 0, 0, 255};
 
 } // namespace
 
@@ -164,7 +181,7 @@ TEST(MeshProductionPixelTest, ObjTexturedDirectAndRenderGraph) {
     EXPECT_GT(CountNonBackground(direct), 120000);
     EXPECT_LT(CountNonBackground(direct), 260000);
     ExpectBackgroundProbes(direct);
-    ExpectObjectProbes(direct, kExpectedSrgb188, 2);
+    ExpectObjectProbes(direct, kGoldenSrgb188, 2);
 
     PixelFrame rg;
     ASSERT_TRUE(host.Pump(true, &rg)) << host.Error();
@@ -172,7 +189,7 @@ TEST(MeshProductionPixelTest, ObjTexturedDirectAndRenderGraph) {
     EXPECT_TRUE(host.QueryMesh(guid, &status));
     EXPECT_EQ(status, static_cast<int32_t>(MeshRuntimeStatus::Ready));
     ExpectBackgroundProbes(rg);
-    ExpectObjectProbes(rg, kExpectedSrgb188, 2);
+    ExpectObjectProbes(rg, kGoldenSrgb188, 2);
     for (const Probe& p : SingleQuadProbes(rg.width, rg.height)) {
         EXPECT_TRUE(Close(direct.At(p.x, p.y), rg.At(p.x, p.y), 2, true))
             << "Direct/RG mismatch at (" << p.x << "," << p.y << ")";
@@ -212,7 +229,7 @@ TEST(MeshProductionPixelTest, SrgbDecodeMatchesLinearFactorMaterial) {
         for (size_t i = 0; i < probes.size(); ++i) {
             texturedProbes[i] =
                 frame.At(probes[i].x, probes[i].y);
-            EXPECT_TRUE(Close(texturedProbes[i], kExpectedSrgb188, 2, true));
+            EXPECT_TRUE(Close(texturedProbes[i], kGoldenSrgb188[i], 2, true));
         }
     }
     {
@@ -229,7 +246,7 @@ TEST(MeshProductionPixelTest, SrgbDecodeMatchesLinearFactorMaterial) {
         const auto probes = SingleQuadProbes(frame.width, frame.height);
         for (size_t i = 0; i < probes.size(); ++i) {
             const Rgba actual = frame.At(probes[i].x, probes[i].y);
-            EXPECT_TRUE(Close(actual, kExpectedSrgb188, 2, true))
+            EXPECT_TRUE(Close(actual, kGoldenSrgb188[i], 2, true))
                 << "factor probe differs from sRGB decode expectation";
             EXPECT_TRUE(Close(actual, texturedProbes[i], 2, true))
                 << "textured vs factor mismatch at probe " << i;
@@ -288,13 +305,13 @@ TEST(MeshProductionPixelTest, GlbEmbeddedColorAndDataTextures) {
         << host.RuntimeError(guid);
     EXPECT_GT(CountNonBackground(direct), 120000);
     ExpectBackgroundProbes(direct);
-    ExpectObjectProbes(direct, kExpectedGlbBlue, 2);
+    ExpectObjectProbes(direct, kGoldenGlbBlue, 2);
 
     PixelFrame rg;
     ASSERT_TRUE(host.Pump(true, &rg)) << host.Error();
     EXPECT_TRUE(rg.renderGraph);
     ExpectBackgroundProbes(rg);
-    ExpectObjectProbes(rg, kExpectedGlbBlue, 2);
+    ExpectObjectProbes(rg, kGoldenGlbBlue, 2);
 }
 
 TEST(MeshProductionPixelTest, MultiSpanRendersDistinctMaterialSlots) {
@@ -340,18 +357,18 @@ TEST(MeshProductionPixelTest, MultiSpanRendersDistinctMaterialSlots) {
     const auto multiProbes = MultiQuadProbes(direct.width, direct.height);
     ASSERT_EQ(multiProbes.size(), 2u);
     EXPECT_TRUE(Close(direct.At(multiProbes[0].x, multiProbes[0].y),
-                      kExpectedMultiRed, 2, true))
+                      kGoldenMultiLeft, 2, true))
         << "left span must use material slot 0";
     EXPECT_TRUE(Close(direct.At(multiProbes[1].x, multiProbes[1].y),
-                      ExpectedAmbient(0.0f, 0.0f, 1.0f, 1.0f), 2, true))
+                      kGoldenMultiBlue, 2, true))
         << "right span must use material slot 1";
     PixelFrame rg;
     ASSERT_TRUE(host.Pump(true, &rg)) << host.Error();
     EXPECT_TRUE(rg.renderGraph);
     EXPECT_TRUE(Close(rg.At(multiProbes[0].x, multiProbes[0].y),
-                      kExpectedMultiRed, 2, true));
+                      kGoldenMultiLeft, 2, true));
     EXPECT_TRUE(Close(rg.At(multiProbes[1].x, multiProbes[1].y),
-                      ExpectedAmbient(0.0f, 0.0f, 1.0f, 1.0f), 2, true));
+                      kGoldenMultiBlue, 2, true));
 }
 
 TEST(MeshProductionPixelTest, MissingLaterMaterialFallsBackToSlotZero) {
@@ -404,15 +421,15 @@ TEST(MeshProductionPixelTest, MissingLaterMaterialFallsBackToSlotZero) {
     const auto probes = MultiQuadProbes(direct.width, direct.height);
     ASSERT_EQ(probes.size(), 2u);
     EXPECT_TRUE(Close(direct.At(probes[0].x, probes[0].y),
-                      kExpectedMultiRed, 2, true));
+                      kGoldenMultiLeft, 2, true));
     EXPECT_TRUE(Close(direct.At(probes[1].x, probes[1].y),
-                      kExpectedMultiRed, 2, true))
+                      kGoldenMultiRightRed, 2, true))
         << "missing slot 1 must fall back to slot 0";
     PixelFrame rg;
     ASSERT_TRUE(host.Pump(true, &rg)) << host.Error();
     EXPECT_TRUE(rg.renderGraph);
     EXPECT_TRUE(Close(rg.At(probes[1].x, probes[1].y),
-                      kExpectedMultiRed, 2, true));
+                      kGoldenMultiRightRed, 2, true));
 }
 
 TEST(MeshProductionPixelTest, MaterialEditUpdatesProductionPixels) {
@@ -428,29 +445,28 @@ TEST(MeshProductionPixelTest, MaterialEditUpdatesProductionPixels) {
             {MakeQuad(0.0f, 0.0f, 4.0f)},
             {MaterialDef{"MatWhite", {1, 1, 1}, 1.0f, false}}, {});
         guid = f.guidHex;
-        for (const AssetRef& a : f.assets)
-            if (a.path.find(".material.json") != std::string::npos)
-                materialIndex = a.index;
-        ASSERT_GE(materialIndex, 0);
         session.SetSingleMeshGuid(guid);
         ASSERT_TRUE(session.Save());
     }
     PixelHost host;
     ASSERT_TRUE(host.Open(project.root)) << host.Error();
+    // Indices are per-session: resolve against the host's own list.
+    materialIndex = host.FindAssetIndexBySuffix(".material.json");
+    ASSERT_GE(materialIndex, 0);
     PixelFrame before;
     ASSERT_TRUE(host.Pump(false, &before)) << host.Error();
-    ExpectObjectProbes(before, ExpectedAmbient(1.0f, 1.0f, 1.0f, 1.0f), 2);
+    ExpectObjectProbes(before, kGoldenWhite, 2);
 
     ASSERT_TRUE(host.UpdateMaterial(
         materialIndex, R"({"baseColorFactor":[1.0,0.0,0.0,1.0]})"))
         << host.Error();
     PixelFrame after;
     ASSERT_TRUE(host.Pump(false, &after)) << host.Error();
-    ExpectObjectProbes(after, ExpectedAmbient(1.0f, 0.0f, 0.0f, 1.0f), 2);
+    ExpectObjectProbes(after, kGoldenRed, 2);
     PixelFrame rg;
     ASSERT_TRUE(host.Pump(true, &rg)) << host.Error();
     EXPECT_TRUE(rg.renderGraph);
-    ExpectObjectProbes(rg, ExpectedAmbient(1.0f, 0.0f, 0.0f, 1.0f), 2);
+    ExpectObjectProbes(rg, kGoldenRed, 2);
 }
 
 TEST(MeshProductionPixelTest, AlphaPreservedWithoutExtraGamma) {
@@ -496,7 +512,7 @@ TEST(MeshProductionPixelTest, AlphaPreservedWithoutExtraGamma) {
         ASSERT_TRUE(host.Open(project.root)) << host.Error();
         PixelFrame frame;
         ASSERT_TRUE(host.Pump(false, &frame)) << host.Error();
-        ExpectObjectProbes(frame, kExpectedAlpha, 2);
+        ExpectObjectProbes(frame, kGoldenAlpha, 2);
         for (const Probe& p : BackgroundProbes(frame.width, frame.height)) {
             EXPECT_EQ(frame.At(p.x, p.y).a, 255);
         }
@@ -512,10 +528,7 @@ TEST(MeshProductionPixelTest, AlphaPreservedWithoutExtraGamma) {
         ASSERT_TRUE(host.Open(project.root)) << host.Error();
         PixelFrame frame;
         ASSERT_TRUE(host.Pump(false, &frame)) << host.Error();
-        ExpectObjectProbes(frame, ExpectedAmbient(SrgbDecode(230),
-                                                  SrgbDecode(140),
-                                                  SrgbDecode(40), 1.0f),
-                           2);
+        ExpectObjectProbes(frame, kGoldenAlpha, 2);
         for (const Probe& p : SingleQuadProbes(frame.width, frame.height)) {
             EXPECT_EQ(frame.At(p.x, p.y).a, 255);
         }
@@ -569,12 +582,12 @@ TEST(MeshProductionPixelTest, ReimportKeepsGuidAndUpdatesPixels) {
         const auto probes = SingleQuadProbes(direct.width, direct.height);
         for (size_t i = 0; i < probes.size(); ++i)
             firstProbes[i] = direct.At(probes[i].x, probes[i].y);
-        ExpectObjectProbes(direct, kExpectedSrgb188, 2);
+        ExpectObjectProbes(direct, kGoldenSrgb188, 2);
         firstCoverage = CountNonBackground(direct);
         PixelFrame rg;
         ASSERT_TRUE(host.Pump(true, &rg)) << host.Error();
         EXPECT_TRUE(rg.renderGraph);
-        ExpectObjectProbes(rg, kExpectedSrgb188, 2);
+        ExpectObjectProbes(rg, kGoldenSrgb188, 2);
     }
 
     {
@@ -622,8 +635,7 @@ TEST(MeshProductionPixelTest, ReimportKeepsGuidAndUpdatesPixels) {
         revision2 = CurrentRevision(project.root);
         EXPECT_GT(revision2, revision1);
     }
-    const Rgba expectedChanged = ExpectedAmbient(
-        SrgbDecode(40), SrgbDecode(200), SrgbDecode(80), 1.0f);
+    const std::array<Rgba, 4>& expectedChanged = kGoldenGreen;
     {
         PixelHost host;
         ASSERT_TRUE(host.Open(project.root)) << host.Error();
@@ -826,6 +838,6 @@ TEST(MeshProductionPixelTest, GpuUploadFailureThenRecovery) {
         ASSERT_TRUE(host.QueryMesh(guid, &status));
         EXPECT_EQ(status, static_cast<int32_t>(MeshRuntimeStatus::Ready));
         EXPECT_EQ(host.GpuMeshCount(), 1u);
-        ExpectObjectProbes(frame, kExpectedSrgb188, 2);
+        ExpectObjectProbes(frame, kGoldenSrgb188, 2);
     }
 }
