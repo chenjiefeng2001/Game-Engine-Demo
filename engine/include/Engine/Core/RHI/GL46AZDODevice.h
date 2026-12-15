@@ -83,6 +83,12 @@ namespace RHI {
         bool m_IsStub = true;
         std::string m_DeviceName;
 
+        // Owned queue (9.266): previously a function-local static
+        // captured the FIRST device's GL context forever, dangling
+        // after that fixture died. Recreated when m_GL changes.
+        std::unique_ptr<IRHICommandQueue> m_Queue;
+        GladGLContext* m_QueueGl = nullptr;
+
         std::unordered_map<uint64_t, GL46ComputeProgram> m_ComputePrograms;
 
         /// Graphics program cache keyed by (vsHash * 31 + psHash).

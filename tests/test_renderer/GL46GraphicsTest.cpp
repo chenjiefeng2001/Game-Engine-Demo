@@ -1833,4 +1833,33 @@ TEST(GL46GraphicsStub, UninitializedDeviceIsSafe) {
     auto* glPso = dynamic_cast<GL46PipelineState*>(pso.get());
     ASSERT_NE(glPso, nullptr);
     EXPECT_EQ(glPso->program, 0u);
+
+    // Queue completion on a stub device must be a safe no-op.
+    auto* queue = stub.GetQueue(QueueType::Graphics);
+    ASSERT_NE(queue, nullptr);
+    EXPECT_EQ(queue->GetType(), QueueType::Graphics);
+    queue->WaitIdle();
+    stub.WaitIdle();
+}
+
+TEST_F(GL46GraphicsTest, QueueWaitIdleCompletesPendingWork) {
+    auto* queue = fixture_.device->GetQueue(QueueType::Graphics);
+    ASSERT_NE(queue, nullptr);
+    EXPECT_EQ(queue->GetType(), QueueType::Graphics);
+
+    auto pso = fixture_.device->CreateGraphicsPSO(ProbeDesc());
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+
+    queue->WaitIdle(); // drains: the draw must be visible without Finish
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 250) << "probe draw visible after queue WaitIdle, R=" << (int)px[0];
+    EXPECT_EQ(fixture_.gl->GetError(), GL_NO_ERROR);
 }

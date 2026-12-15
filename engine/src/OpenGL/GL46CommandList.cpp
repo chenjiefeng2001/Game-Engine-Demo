@@ -691,8 +691,7 @@ void GL46CommandList::SetShaderResource(uint32 set, uint32 binding,
 
 void GL46CommandList::Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) {
     if (!m_Impl->isRecording || !m_GL) {
-        fprintf(stdout, "    [Dispatch SKIP] recording=%d gl=%p\n", m_Impl->isRecording, (void*)m_GL);
-        fflush(stderr);
+        s_Log.Warn("Dispatch skipped: not recording or no GL context");
         return;
     }
 
