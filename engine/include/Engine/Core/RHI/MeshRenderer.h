@@ -183,6 +183,8 @@ namespace AssetImport { struct MeshMaterialBinding; }
             m_HiZTest = std::move(test);
         }
         bool HasHiZOcclusionTest() const { return static_cast<bool>(m_HiZTest); }
+        /// 上一次 Render/ExecuteRenderPackets 调用中被 Hi-Z 剔除的对象数
+        uint32_t HiZCulledCount() const { return m_HiZCulled; }
 
         void RenderWithPVS(const std::vector<GameObject*>& objects,
                            const Vec3& cameraPos);
@@ -318,6 +320,7 @@ namespace AssetImport { struct MeshMaterialBinding; }
     private:
         const PotentiallyVisibleSet* m_PVS = nullptr;
         HiZOcclusionTest m_HiZTest;
+        uint32_t m_HiZCulled = 0;
         std::unique_ptr<IPrimitiveBatch> m_Batch;
 
         void InitFullscreenQuad();

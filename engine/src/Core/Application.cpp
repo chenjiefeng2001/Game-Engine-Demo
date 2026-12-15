@@ -1437,6 +1437,11 @@ bool Application::ProductionHiZReady() const {
   return m_ProductionHiZ && m_ProductionHiZ->IsReady();
 }
 
+uint32_t Application::ProductionHiZCulledCount() const {
+  return m_Production3DMeshRenderer ? m_Production3DMeshRenderer->HiZCulledCount()
+                                    : 0;
+}
+
 bool Application::ProductionHiZOccluded(float nearestForwardDepth,
                                         float ndcMinX, float ndcMinY,
                                         float ndcMaxX, float ndcMaxY) {

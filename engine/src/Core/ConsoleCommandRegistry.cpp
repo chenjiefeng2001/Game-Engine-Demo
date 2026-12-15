@@ -724,7 +724,8 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                 << " sfx=" << app->ProductionAudioSfxVolume()
                 << " channels=" << app->ProductionAudioChannels()
                 << " muted=" << (app->ProductionAudioMuted() ? "true" : "false") << "\n"
-                << " active one-shots: " << Audio::GetActiveOneShotCount();
+                << " active one-shots: " << Audio::GetActiveOneShotCount() << "\n"
+                << " hi-z culled (last frame): " << app->ProductionHiZCulledCount();
             out = oss.str();
         }
     });

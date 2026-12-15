@@ -335,6 +335,9 @@ public:
   void SetProductionHiZEnabled(bool enabled);
   bool ProductionHiZEnabled() const { return m_ProductionHiZEnabled; }
   bool ProductionHiZReady() const;
+  /// Objects culled by Hi-Z in the last production frame (0 when the
+  /// renderer does not exist yet).
+  uint32_t ProductionHiZCulledCount() const;
   bool ProductionHiZOccluded(float nearestForwardDepth, float ndcMinX,
                              float ndcMinY, float ndcMaxX, float ndcMaxY);
 
