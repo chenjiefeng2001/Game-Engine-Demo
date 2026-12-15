@@ -33,6 +33,21 @@ TEST(PauseControllerTest, TimeScaleReasonTracksAZeroScale) {
     EXPECT_FALSE(pause.IsPaused());
 }
 
+TEST(PauseControllerTest, PhysicsReasonIsIndependent) {
+    PauseController pause;
+    pause.SetReason(PauseReason::Physics, true);
+    EXPECT_TRUE(pause.IsPaused());
+    EXPECT_TRUE(pause.HasReason(PauseReason::Physics));
+
+    // Clearing physics does not disturb other reasons and vice versa.
+    pause.SetReason(PauseReason::Menu, true);
+    pause.Clear(PauseReason::Physics);
+    EXPECT_FALSE(pause.HasReason(PauseReason::Physics));
+    EXPECT_TRUE(pause.IsPaused());
+    pause.Clear(PauseReason::Menu);
+    EXPECT_FALSE(pause.IsPaused());
+}
+
 TEST(PauseControllerTest, NoneReasonCannotPauseOrClearOtherReasons) {
     PauseController pause;
     pause.SetReason(PauseReason::Menu, true);
