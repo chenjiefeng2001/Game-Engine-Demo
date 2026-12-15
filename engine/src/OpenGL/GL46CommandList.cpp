@@ -3,7 +3,9 @@
  * @brief GL46 命令列表 - 真实施行后端
  *
  * 实现所有 IRHICommandList 接口，直接在 GladGLContext 上执行 GL 调用。
- * 用于 Compute Shader 调度（Dispatch/SetUnorderedAccess/ResourceBarrier）。
+ * 用于 Compute Shader 调度（Dispatch/SetUnorderedAccess/ResourceBarrier）
+ * 与图形 PSO 绘制（SetPipelineState/Draw，9.242 起；顶点/索引输入
+ * 与纹理绑定仍为后续切片）。
  *
  * Uniform 传递策略（修复记录 v4 - 最终方案）：
  *   使用 glProgramUniform* (DSA) 接口直接设置 uniform。
@@ -44,6 +46,11 @@ struct GL46CommandList::Impl {
     bool isRecording{false};
     GL46ComputePipelineState* currentComputePSO{nullptr};
 
+    // ── Graphics state (9.242) ──
+    GL46PipelineState* currentGraphicsPSO{nullptr};
+    PrimitiveTopology topology{PrimitiveTopology::TriangleList};
+    uint32_t dummyVao{0}; // attribute-less VAO for gl_VertexID draws
+
     // ── SSBO 多绑定（Phase 2 Ping-Pong：binding0=src, binding1=dst；
     //    Phase 4 Spatial Hash：collide_spatial 使用到 binding5）──
     static constexpr uint32_t kMaxSSBOBindings = 8;
@@ -66,11 +73,16 @@ struct GL46CommandList::Impl {
 };
 
 GL46CommandList::GL46CommandList() : m_Impl(std::make_unique<Impl>()) {}
-GL46CommandList::~GL46CommandList() = default;
+GL46CommandList::~GL46CommandList() {
+    if (m_Impl && m_Impl->dummyVao && m_GL)
+        m_GL->DeleteVertexArrays(1, &m_Impl->dummyVao);
+}
 
 void GL46CommandList::Begin() {
     m_Impl->isRecording = true;
     m_Impl->currentComputePSO = nullptr;
+    m_Impl->currentGraphicsPSO = nullptr;
+    m_Impl->topology = PrimitiveTopology::TriangleList;
     for (auto& s : m_Impl->ssbo) s = {};
     m_Impl->pendingUniforms.clear();
 }
@@ -78,6 +90,7 @@ void GL46CommandList::Begin() {
 void GL46CommandList::End() {
     if (m_GL) {
         m_GL->MemoryBarrier(GL_ALL_BARRIER_BITS);
+        m_GL->BindVertexArray(0);
         m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
     }
     m_Impl->isRecording = false;
@@ -85,28 +98,191 @@ void GL46CommandList::End() {
 }
 void GL46CommandList::Reset() {
     m_Impl->currentComputePSO = nullptr;
+    m_Impl->currentGraphicsPSO = nullptr;
     for (auto& s : m_Impl->ssbo) s = {};
     m_Impl->pendingUniforms.clear();
 }
+
+namespace {
+
+GLenum ToGLBlendFactor(BlendFactor f) {
+    switch (f) {
+        case BlendFactor::Zero:         return GL_ZERO;
+        case BlendFactor::One:          return GL_ONE;
+        case BlendFactor::SrcColor:     return GL_SRC_COLOR;
+        case BlendFactor::InvSrcColor:  return GL_ONE_MINUS_SRC_COLOR;
+        case BlendFactor::SrcAlpha:     return GL_SRC_ALPHA;
+        case BlendFactor::InvSrcAlpha:  return GL_ONE_MINUS_SRC_ALPHA;
+        case BlendFactor::DstAlpha:     return GL_DST_ALPHA;
+        case BlendFactor::InvDstAlpha:  return GL_ONE_MINUS_DST_ALPHA;
+        case BlendFactor::DstColor:     return GL_DST_COLOR;
+        case BlendFactor::InvDstColor:  return GL_ONE_MINUS_DST_COLOR;
+    }
+    return GL_ONE;
+}
+
+GLenum ToGLBlendOp(BlendOp op) {
+    switch (op) {
+        case BlendOp::Add:         return GL_FUNC_ADD;
+        case BlendOp::Subtract:    return GL_FUNC_SUBTRACT;
+        case BlendOp::RevSubtract: return GL_FUNC_REVERSE_SUBTRACT;
+        case BlendOp::Min:         return GL_MIN;
+        case BlendOp::Max:         return GL_MAX;
+    }
+    return GL_FUNC_ADD;
+}
+
+GLenum ToGLCompareFunc(CompareFunc f) {
+    switch (f) {
+        case CompareFunc::Never:       return GL_NEVER;
+        case CompareFunc::Less:        return GL_LESS;
+        case CompareFunc::Equal:       return GL_EQUAL;
+        case CompareFunc::LessEqual:   return GL_LEQUAL;
+        case CompareFunc::Greater:     return GL_GREATER;
+        case CompareFunc::NotEqual:    return GL_NOTEQUAL;
+        case CompareFunc::GreaterEqual:return GL_GEQUAL;
+        case CompareFunc::Always:      return GL_ALWAYS;
+    }
+    return GL_LEQUAL;
+}
+
+GLenum ToGLTopology(PrimitiveTopology topology) {
+    switch (topology) {
+        case PrimitiveTopology::TriangleList:  return GL_TRIANGLES;
+        case PrimitiveTopology::TriangleStrip: return GL_TRIANGLE_STRIP;
+        case PrimitiveTopology::LineList:      return GL_LINES;
+        case PrimitiveTopology::LineStrip:     return GL_LINE_STRIP;
+        case PrimitiveTopology::PointList:     return GL_POINTS;
+    }
+    return GL_TRIANGLES;
+}
+
+GLenum ToGLStencilOp(StencilOp op) {
+    switch (op) {
+        case StencilOp::Keep:    return GL_KEEP;
+        case StencilOp::Zero:    return GL_ZERO;
+        case StencilOp::Replace: return GL_REPLACE;
+        case StencilOp::IncrSat: return GL_INCR; // no SAT variant in GL core
+        case StencilOp::Invert:  return GL_INVERT;
+        case StencilOp::Incr:    return GL_INCR;
+        case StencilOp::Decr:    return GL_DECR;
+    }
+    return GL_KEEP;
+}
+
+// Fixed-function state from the PSO desc (applied on every graphics
+// SetPipelineState; later SetViewport/SetScissorRect calls in the
+// stream still take effect in-order). Stencil has no ref-value field
+// in DepthStencilDesc, so the func is ALWAYS(0) with desc ops/masks.
+void ApplyGraphicsFixedState(GladGLContext& gl, const GraphicsPSODesc& desc) {
+    const BlendDesc& blend = desc.blend;
+    if (blend.enable) {
+        gl.Enable(GL_BLEND);
+        gl.BlendFuncSeparate(ToGLBlendFactor(blend.srcColor),
+                             ToGLBlendFactor(blend.dstColor),
+                             ToGLBlendFactor(blend.srcAlpha),
+                             ToGLBlendFactor(blend.dstAlpha));
+        gl.BlendEquationSeparate(ToGLBlendOp(blend.colorOp),
+                                 ToGLBlendOp(blend.alphaOp));
+    } else {
+        gl.Disable(GL_BLEND);
+    }
+    gl.ColorMask((blend.writeMask & 0x1) ? GL_TRUE : GL_FALSE,
+                 (blend.writeMask & 0x2) ? GL_TRUE : GL_FALSE,
+                 (blend.writeMask & 0x4) ? GL_TRUE : GL_FALSE,
+                 (blend.writeMask & 0x8) ? GL_TRUE : GL_FALSE);
+
+    const DepthStencilDesc& depth = desc.depthStencil;
+    if (depth.depthTest) {
+        gl.Enable(GL_DEPTH_TEST);
+        gl.DepthFunc(ToGLCompareFunc(depth.depthFunc));
+    } else {
+        gl.Disable(GL_DEPTH_TEST);
+    }
+    gl.DepthMask(depth.depthWrite ? GL_TRUE : GL_FALSE);
+    if (depth.stencilTest) {
+        gl.Enable(GL_STENCIL_TEST);
+        gl.StencilFunc(GL_ALWAYS, 0, depth.stencilReadMask);
+        gl.StencilOp(ToGLStencilOp(depth.frontOp), ToGLStencilOp(depth.frontOp),
+                     ToGLStencilOp(depth.frontOp));
+        gl.StencilMask(depth.stencilWriteMask);
+    } else {
+        gl.Disable(GL_STENCIL_TEST);
+    }
+
+    const RasterizerDesc& raster = desc.rasterizer;
+    switch (raster.cullMode) {
+        case CullMode::None:
+            gl.Disable(GL_CULL_FACE);
+            break;
+        case CullMode::Front:
+            gl.Enable(GL_CULL_FACE);
+            gl.CullFace(GL_FRONT);
+            break;
+        case CullMode::Back:
+            gl.Enable(GL_CULL_FACE);
+            gl.CullFace(GL_BACK);
+            break;
+    }
+    gl.FrontFace(raster.frontCCW ? GL_CCW : GL_CW);
+    gl.PolygonMode(GL_FRONT_AND_BACK,
+                   raster.fillMode == FillMode::Wireframe ? GL_LINE : GL_FILL);
+    if (raster.scissorTest) {
+        gl.Enable(GL_SCISSOR_TEST);
+    } else {
+        gl.Disable(GL_SCISSOR_TEST);
+    }
+}
+
+} // namespace
 
 void GL46CommandList::SetPipelineState(IRHIPipelineState* pso) {
     if (!m_Impl->isRecording || !m_GL) return;
     if (!pso) return;
 
-    auto* computePSO = dynamic_cast<GL46ComputePipelineState*>(pso);
-    if (computePSO && computePSO->program && computePSO->program->program) {
-        m_Impl->currentComputePSO = computePSO;
-        for (auto& s : m_Impl->ssbo) s.set = false;
-        m_Impl->pendingUniforms.clear();
-        m_GL->UseProgram(computePSO->program->program);
+    if (auto* computePSO = dynamic_cast<GL46ComputePipelineState*>(pso)) {
+        if (computePSO->program && computePSO->program->program) {
+            m_Impl->currentComputePSO = computePSO;
+            m_Impl->currentGraphicsPSO = nullptr;
+            for (auto& s : m_Impl->ssbo) s.set = false;
+            m_Impl->pendingUniforms.clear();
+            m_GL->UseProgram(computePSO->program->program);
+        }
+        return;
+    }
+
+    if (auto* graphicsPSO = dynamic_cast<GL46PipelineState*>(pso)) {
+        m_Impl->currentGraphicsPSO = graphicsPSO;
+        m_Impl->currentComputePSO = nullptr;
+        m_Impl->topology = graphicsPSO->Desc.topology;
+        if (graphicsPSO->program) {
+            m_GL->UseProgram(graphicsPSO->program);
+            ApplyGraphicsFixedState(*m_GL, graphicsPSO->Desc);
+        }
     }
 }
 
 void GL46CommandList::SetVertexBuffer(uint32, IRHIBuffer*, uint32, uint32) {}
 void GL46CommandList::SetIndexBuffer(IRHIBuffer*, uint32) {}
-void GL46CommandList::SetPrimitiveTopology(PrimitiveTopology) {}
-void GL46CommandList::DrawIndexed(uint32, uint32, uint32) {}
-void GL46CommandList::Draw(uint32, uint32) {}
+void GL46CommandList::SetPrimitiveTopology(PrimitiveTopology topology) {
+    m_Impl->topology = topology;
+}
+void GL46CommandList::DrawIndexed(uint32, uint32, uint32) {
+    // Indexed draws arrive with vertex-input work (G2 slice).
+}
+void GL46CommandList::Draw(uint32 vertexCount, uint32 startVertex) {
+    if (!m_Impl->isRecording || !m_GL) return;
+    const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;
+    if (!pso || !pso->program || vertexCount == 0) return;
+    if (m_Impl->dummyVao == 0) {
+        m_GL->GenVertexArrays(1, &m_Impl->dummyVao);
+        if (m_Impl->dummyVao == 0) return;
+    }
+    m_GL->BindVertexArray(m_Impl->dummyVao);
+    m_GL->DrawArrays(ToGLTopology(m_Impl->topology),
+                     static_cast<GLint>(startVertex),
+                     static_cast<GLsizei>(vertexCount));
+}
 void GL46CommandList::DrawIndexedIndirect(IRHIBuffer*, uint32) {}
 void GL46CommandList::SetViewport(const Viewport& vp) {
     if (!m_GL) return;

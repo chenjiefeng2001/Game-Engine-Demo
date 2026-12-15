@@ -88,7 +88,8 @@ add_library(EngineCore STATIC
 # 生成器为纯 CMake 脚本，零外部依赖；fail-fast 不静默回退。
 set(GL46_SHADER_DIR      "${PROJECT_SOURCE_DIR}/assets/shaders")
 set(GL46_SHADER_GEN_HDR  "${CMAKE_CURRENT_SOURCE_DIR}/src/OpenGL/GL46ShaderSources.g.h")
-file(GLOB GL46_SHADER_DEPS "${GL46_SHADER_DIR}/*.comp.glsl")
+file(GLOB GL46_SHADER_DEPS "${GL46_SHADER_DIR}/*.comp.glsl" "${GL46_SHADER_DIR}/*.vert" "${GL46_SHADER_DIR}/*.frag")
+list(APPEND GL46_SHADER_DEPS "${GL46_SHADER_DIR}/graphics_embed.manifest")
 add_custom_command(
     OUTPUT "${GL46_SHADER_GEN_HDR}"
     COMMAND ${CMAKE_COMMAND}

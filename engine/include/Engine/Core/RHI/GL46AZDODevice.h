@@ -85,6 +85,12 @@ namespace RHI {
 
         std::unordered_map<uint64_t, GL46ComputeProgram> m_ComputePrograms;
 
+        /// Graphics program cache keyed by (vsHash * 31 + psHash).
+        std::unordered_map<uint64_t, uint32_t> m_GraphicsPrograms;
+        /// Compile (once) and return the GL program for a graphics
+        /// PSO desc's shader pair, or 0 when unregistered/stub.
+        uint32_t GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc);
+
         // 内部：编译计算着色器
         bool CompileComputeShaders();
 
@@ -198,6 +204,9 @@ namespace RHI {
     class GL46PipelineState final : public IRHIPipelineState {
     public:
         GraphicsPSODesc Desc;
+        /// Compiled/linked GL program for Desc's shader pair, or 0
+        /// when the pair is not in the graphics registry (9.242).
+        uint32_t program = 0;
     };
 
     class GL46SwapChain final : public IRHISwapChain {

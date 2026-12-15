@@ -59,6 +59,24 @@ static uint32 CompileGLShader(GladGLContext& gl, uint32 type, const char* source
     return id;
 }
 
+static uint32 LinkGraphicsProgram(GladGLContext& gl, uint32 vs, uint32 fs) {
+    uint32 prog = gl.CreateProgram();
+    if (!prog) return 0;
+    gl.AttachShader(prog, vs);
+    gl.AttachShader(prog, fs);
+    gl.LinkProgram(prog);
+    int success = 0;
+    gl.GetProgramiv(prog, GL_LINK_STATUS, &success);
+    if (!success) {
+        char log[1024];
+        gl.GetProgramInfoLog(prog, 1024, nullptr, log);
+        s_Log.Error("Graphics program link error: {}", log);
+        gl.DeleteProgram(prog);
+        return 0;
+    }
+    return prog;
+}
+
 static uint32 LinkComputeProgram(GladGLContext& gl, uint32 cs) {
     uint32 prog = gl.CreateProgram();
     gl.AttachShader(prog, cs);
@@ -83,8 +101,12 @@ void GL46Device::Shutdown() {
         for (auto& [hash, prog] : m_ComputePrograms) {
             if (prog.program) { m_GL->DeleteProgram(prog.program); prog.program = 0; }
         }
+        for (auto& [hash, program] : m_GraphicsPrograms) {
+            if (program) { m_GL->DeleteProgram(program); }
+        }
     }
     m_ComputePrograms.clear();
+    m_GraphicsPrograms.clear();
     m_IsStub = true;
     if (m_Impl) m_Impl->initialized = false;
 }
@@ -164,6 +186,67 @@ GL46ComputeProgram* GL46Device::GetComputeProgram(uint64_t nameHash) const {
     return (it != m_ComputePrograms.end()) ? const_cast<GL46ComputeProgram*>(&it->second) : nullptr;
 }
 
+// ── Graphics programs (9.242) ────────────────────────────────────
+// 表驱动注册（与 compute 同一模式）：调用方以 SID("...") 命名 shader，
+// 设备按 (vsHash, psHash) 对在表中找到嵌入源码（ShaderSources
+// kGraphics，键为文件名）并懒编译。未登记者 program=0（绘制跳过）。
+struct GraphicsProgDescInfo {
+    const char* vsName;   // SID 名（调用方 desc.vertexShader）
+    const char* psName;   // SID 名（调用方 desc.pixelShader）
+    const char* vsKey;    // 嵌入源键（文件名，如 "gl46_probe.vert"）
+    const char* psKey;
+    const char* nsightLabel;
+};
+static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
+    { "gl46_probe_vs", "gl46_probe_ps", "gl46_probe.vert", "gl46_probe.frag", "PS_Gl46Probe" },
+};
+
+uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {
+    if (!m_GL || m_IsStub) return 0;
+    const uint64_t pairHash =
+        desc.vertexShader.Value() * 31ull + desc.pixelShader.Value();
+    auto cached = m_GraphicsPrograms.find(pairHash);
+    if (cached != m_GraphicsPrograms.end()) return cached->second;
+
+    const GraphicsProgDescInfo* found = nullptr;
+    for (const auto& entry : kGraphicsProgs) {
+        if (HashString64(entry.vsName) == desc.vertexShader.Value() &&
+            HashString64(entry.psName) == desc.pixelShader.Value()) {
+            found = &entry;
+            break;
+        }
+    }
+    if (!found) {
+        s_Log.Warn("Graphics PSO shader pair not registered "
+                   "(vs={:#x}, ps={:#x}); draws will be skipped",
+                   desc.vertexShader.Value(), desc.pixelShader.Value());
+        m_GraphicsPrograms[pairHash] = 0;
+        return 0;
+    }
+    const auto* vsEntry = ShaderSources::FindGraphics(found->vsKey);
+    const auto* psEntry = ShaderSources::FindGraphics(found->psKey);
+    if (!vsEntry || !psEntry) {
+        s_Log.Error("Graphics shader source missing for '{}'/'{}' "
+                    "(regenerate via tools/embed_shaders.cmake)",
+                    found->vsKey, found->psKey);
+        m_GraphicsPrograms[pairHash] = 0;
+        return 0;
+    }
+    const std::string vsSource(vsEntry->source);
+    const std::string psSource(psEntry->source);
+    const uint32 vs = CompileGLShader(*m_GL, GL_VERTEX_SHADER, vsSource.c_str());
+    const uint32 fs = CompileGLShader(*m_GL, GL_FRAGMENT_SHADER, psSource.c_str());
+    uint32 program = 0;
+    if (vs && fs) program = LinkGraphicsProgram(*m_GL, vs, fs);
+    if (vs) m_GL->DeleteShader(vs);
+    if (fs) m_GL->DeleteShader(fs);
+    if (program && m_GL->ObjectLabel) {
+        m_GL->ObjectLabel(GL_PROGRAM, program, -1, found->nsightLabel);
+    }
+    m_GraphicsPrograms[pairHash] = program;
+    return program;
+}
+
 // ── Buffer 创建 ──
 std::shared_ptr<IRHIBuffer> GL46Device::CreateBuffer(const RHIBufferDesc& desc) {
     auto buffer = std::make_shared<GL46Buffer>();
@@ -234,7 +317,9 @@ std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc&) {
 }
 
 std::shared_ptr<IRHIPipelineState> GL46Device::CreateGraphicsPSO(const GraphicsPSODesc& desc) {
-    auto pso = std::make_shared<GL46PipelineState>(); pso->Desc = desc; return pso;
+    auto pso = std::make_shared<GL46PipelineState>(); pso->Desc = desc;
+    pso->program = GetOrCompileGraphicsProgram(desc);
+    return pso;
 }
 
 std::shared_ptr<IRHIPipelineState> GL46Device::CreateComputePSO(const ComputePSODesc& desc) {
