@@ -22,6 +22,7 @@ namespace Engine {
         FocusLoss = 1u << 3,
         Script    = 1u << 4,
         TimeScale = 1u << 5,
+        Physics   = 1u << 6, // console phys_pause (simulation dispatch gate)
     };
 
     constexpr uint32 PauseReasonBit(PauseReason reason) {

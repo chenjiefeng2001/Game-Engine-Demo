@@ -8,6 +8,7 @@
 #include "Engine/Application.h"
 #include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <ctime>
 #include <map>
@@ -614,13 +615,17 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "phys_speed <multiplier>",
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 2) {
-                out = "Physics speed multiplier: 1.0x";
+                out = "Physics speed multiplier: " +
+                      std::to_string(Time::GetTimeScale()) + "x " +
+                      DescribeSpeed(Time::GetTimeScale());
                 return;
             }
             float mult;
-            if (SafeStof(args[1], mult) && mult > 0.0f) {
-                out = "^2Physics speed set to^7 " + std::to_string(mult) + "x"
-                    + " ^3(NYI: per-system timescale)^7";
+            if (SafeStof(args[1], mult) && mult > 0.0f &&
+                std::isfinite(mult)) {
+                Time::SetTimeScale(mult);
+                out = "^2Physics speed set to^7 " + std::to_string(mult) + "x " +
+                      DescribeSpeed(mult);
             } else {
                 out = "^1Invalid multiplier:^7 '" + args[1] + "'";
             }
@@ -632,7 +637,16 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "暂停物理模拟",
         "phys_pause",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^3Physics pause — pending subsystem pause API^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; physics unavailable^7";
+                return;
+            }
+            PauseController& pause = app->GetPauseController();
+            const bool nowPaused = !pause.HasReason(PauseReason::Physics);
+            pause.SetReason(PauseReason::Physics, nowPaused);
+            out = nowPaused ? "^2Physics simulation paused^7"
+                            : "^2Physics simulation resumed^7";
         }
     });
 

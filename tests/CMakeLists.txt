@@ -385,6 +385,7 @@ add_executable(test_io
     test_io/ConsolePanelPingTest.cpp
     test_io/ConsoleKeyBindingsTest.cpp
     test_io/ConsoleAudioTest.cpp
+    test_io/ConsolePhysTest.cpp
     main.cpp
 )
 target_link_libraries(test_io PRIVATE ${COMMON_LIBS})
