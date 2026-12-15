@@ -9,8 +9,41 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <vector>
+
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_IX86)
+#define ENGINE_ANIMATION_BATCH_SSE 1
+#include <immintrin.h>
+#else
+#define ENGINE_ANIMATION_BATCH_SSE 0
+#endif
 
 namespace Engine {
+
+    // ============================================================
+    // SoAPoseBuffer::BlendComponent — T/S 分量混合内核
+    // ============================================================
+
+    void SoAPoseBuffer::BlendComponent(float32* dst, const float32* src,
+                                       int32 count, float32 w) {
+        if (!dst || !src || count <= 0) return;
+
+        int32 i = 0;
+#if ENGINE_ANIMATION_BATCH_SSE
+        const __m128 vw = _mm_set1_ps(w);
+        for (; i + 4 <= count; i += 4) {
+            // loadu：基址 16B 对齐，但 stride*4B 偏移未必对齐，勿用 load_ps。
+            const __m128 a = _mm_loadu_ps(dst + i);
+            const __m128 b = _mm_loadu_ps(src + i);
+            // 与标量 a + t*(b-a) 相同运算序列，结果逐位一致。
+            const __m128 r = _mm_add_ps(a, _mm_mul_ps(vw, _mm_sub_ps(b, a)));
+            _mm_storeu_ps(dst + i, r);
+        }
+#endif
+        for (; i < count; ++i) {
+            dst[i] = AnimationBlend::LERP(dst[i], src[i], w);
+        }
+    }
 
     // ============================================================
     // 构造 / 析构
@@ -247,7 +280,7 @@ namespace Engine {
         }
 
         // 4. 批量混合（对 SoA 数据做 LERP/SLERP）
-        //    TODO: 后续可用 SIMD 一次性处理 4 个实例的同一根骨骼
+        //    T/S 走 BlendComponent SSE 内核（跨骨骼 4 宽），旋转 SLERP 标量。
         for (int32 i = 0; i < m_InstanceCount; ++i) {
             auto* inst = m_Instances[i];
             if (!inst) continue;
@@ -281,30 +314,48 @@ namespace Engine {
                     }
                     const_cast<AnimationLocalTimeline*>(clip.get())->Seek(savedTime);
 
-                    // 混合到 SoA 缓冲区
+                    // 混合到 SoA 缓冲区：T/S 分量先在 AoS 层姿势与 SoA
+                    // 布局之间转置到临时分量数组，再走 BlendComponent
+                    // 的 SSE 内核（4 浮点/次，逐位等价标量 LERP）；旋转
+                    // 的 SLERP 逐骨骼保留标量路径。
                     float32 w = layerData.weight;
-                    for (size_t b = 0; b < inst->GetLocalPose().GetBoneCount(); ++b) {
-                        int32 idx = m_PoseBuffer.Index(i, static_cast<int32>(b));
-                        // SIMD 预留：此处可用 _mm_add_ps/_mm_mul_ps 等
-                        m_PoseBuffer.transX[idx] = AnimationBlend::LERP(
-                            m_PoseBuffer.transX[idx], layerPose.translations[b].x, w);
-                        m_PoseBuffer.transY[idx] = AnimationBlend::LERP(
-                            m_PoseBuffer.transY[idx], layerPose.translations[b].y, w);
-                        m_PoseBuffer.transZ[idx] = AnimationBlend::LERP(
-                            m_PoseBuffer.transZ[idx], layerPose.translations[b].z, w);
+                    const int32 boneCount = static_cast<int32>(
+                        inst->GetLocalPose().GetBoneCount());
+                    std::vector<float32> src(6 * static_cast<size_t>(boneCount));
+                    for (int32 b = 0; b < boneCount; ++b) {
+                        const size_t ub = static_cast<size_t>(b);
+                        src[ub] = layerPose.translations[b].x;
+                        src[boneCount + ub] = layerPose.translations[b].y;
+                        src[2 * boneCount + ub] = layerPose.translations[b].z;
+                        src[3 * boneCount + ub] = layerPose.scales[b].x;
+                        src[4 * boneCount + ub] = layerPose.scales[b].y;
+                        src[5 * boneCount + ub] = layerPose.scales[b].z;
+                    }
+                    float32* const baseT = m_PoseBuffer.transX.data() +
+                        m_PoseBuffer.Index(i, 0);
+                    float32* const baseTY = m_PoseBuffer.transY.data() +
+                        m_PoseBuffer.Index(i, 0);
+                    float32* const baseTZ = m_PoseBuffer.transZ.data() +
+                        m_PoseBuffer.Index(i, 0);
+                    float32* const baseS = m_PoseBuffer.scaleX.data() +
+                        m_PoseBuffer.Index(i, 0);
+                    float32* const baseSY = m_PoseBuffer.scaleY.data() +
+                        m_PoseBuffer.Index(i, 0);
+                    float32* const baseSZ = m_PoseBuffer.scaleZ.data() +
+                        m_PoseBuffer.Index(i, 0);
+                    SoAPoseBuffer::BlendComponent(baseT, src.data(), boneCount, w);
+                    SoAPoseBuffer::BlendComponent(baseTY, src.data() + boneCount, boneCount, w);
+                    SoAPoseBuffer::BlendComponent(baseTZ, src.data() + 2 * boneCount, boneCount, w);
+                    SoAPoseBuffer::BlendComponent(baseS, src.data() + 3 * boneCount, boneCount, w);
+                    SoAPoseBuffer::BlendComponent(baseSY, src.data() + 4 * boneCount, boneCount, w);
+                    SoAPoseBuffer::BlendComponent(baseSZ, src.data() + 5 * boneCount, boneCount, w);
 
-                        // 旋转：SLERP（SIMD 预留）
+                    // 旋转：SLERP（逐骨骼标量）
+                    for (int32 b = 0; b < boneCount; ++b) {
                         Quat blended = AnimationBlend::SLERP(
-                            m_PoseBuffer.GetRotation(i, static_cast<int32>(b)),
-                            layerPose.rotations[b], w);
-                        m_PoseBuffer.SetRotation(i, static_cast<int32>(b), blended);
-
-                        m_PoseBuffer.scaleX[idx] = AnimationBlend::LERP(
-                            m_PoseBuffer.scaleX[idx], layerPose.scales[b].x, w);
-                        m_PoseBuffer.scaleY[idx] = AnimationBlend::LERP(
-                            m_PoseBuffer.scaleY[idx], layerPose.scales[b].y, w);
-                        m_PoseBuffer.scaleZ[idx] = AnimationBlend::LERP(
-                            m_PoseBuffer.scaleZ[idx], layerPose.scales[b].z, w);
+                            m_PoseBuffer.GetRotation(i, b),
+                            layerPose.rotations[static_cast<size_t>(b)], w);
+                        m_PoseBuffer.SetRotation(i, b, blended);
                     }
                 }
             }

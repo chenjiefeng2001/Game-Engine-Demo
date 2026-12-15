@@ -333,6 +333,7 @@ add_executable(test_animation
     test_animation/BlendTreeTest.cpp
     test_animation/AnimationRetargetTest.cpp
     test_animation/AnimationCompressionTest.cpp
+    test_animation/AnimationBatchTest.cpp
     main.cpp
 )
 target_link_libraries(test_animation PRIVATE ${COMMON_LIBS})
