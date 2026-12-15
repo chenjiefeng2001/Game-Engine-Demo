@@ -210,6 +210,7 @@ static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
     { "post_fullscreen_vs", "post_tonemap_aces", "post_fullscreen.vert", "post_tonemap_aces.frag", "PS_PostTonemap" },
     { "post_fullscreen_vs", "post_fxaa", "post_fullscreen.vert", "post_fxaa.frag", "PS_PostFxaa" },
     { "post_fullscreen_vs", "post_dof_coc", "post_fullscreen.vert", "post_dof_coc.frag", "PS_PostDof" },
+    { "gl46_tex_vs", "gl46_arr_ps", "gl46_tex.vert", "gl46_arr.frag", "PS_Gl46Arr" },
 };
 
 uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {

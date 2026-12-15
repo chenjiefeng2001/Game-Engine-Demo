@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (18 files)
+// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (19 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -609,7 +609,7 @@ void main() {
     v_UV = p;
 }
 )GLSL_EMBED_7F3A" },
-    // assets/shaders/deferred_light.frag  md5:95ff3ae91056af96469fbd51d617c606
+    // assets/shaders/deferred_light.frag  md5:f8527451064b9ad2f8de48c1afb792a7
     { "deferred_light.frag",
       R"GLSL_EMBED_7F3A(#version 460 core
 // ═══════════════════════════════════════════════════════════════
@@ -667,7 +667,12 @@ layout(std140, binding = 0) uniform LightsUBO {
 struct CascadeParams {
     mat4 lightViewProj;       // 64 bytes
     float splitDepth;         // 视图空间 Z 分割深度
-    vec3  _padCascade;
+    // Scalar pads (NOT vec3): std140 aligns vec3 to 16B, which would
+    // make this struct 96B and shift every cascade + cascadeCount,
+    // diverging from the C++ CSMUBOData layout (80B stride, 9.249).
+    float _pad0;
+    float _pad1;
+    float _pad2;
 };
 
 #define MAX_CASCADES 4
@@ -939,6 +944,19 @@ void main() {
 
     FragColor = vec4(finalColor, 1.0);
 })GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_arr.frag  md5:ecb0c84ed1bdc61daa96305b01fb8411
+    { "gl46_arr.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 texture-array probe fragment (9.249, G10): samples layer 0 of
+// the bound sampler2DArray and republishes its red channel.
+layout(binding = 0) uniform sampler2DArray u_tex;
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+void main() {
+    float v = texture(u_tex, vec3(v_uv, 0.0)).r;
+    o_color = vec4(v, v, v, 1.0);
+}
+)GLSL_EMBED_7F3A" },
     // assets/shaders/gl46_probe.frag  md5:25b135d4b23a84ea99c5e8b145cde299
     { "gl46_probe.frag",
       R"GLSL_EMBED_7F3A(#version 460 core

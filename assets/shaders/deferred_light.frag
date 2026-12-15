@@ -54,7 +54,12 @@ layout(std140, binding = 0) uniform LightsUBO {
 struct CascadeParams {
     mat4 lightViewProj;       // 64 bytes
     float splitDepth;         // 视图空间 Z 分割深度
-    vec3  _padCascade;
+    // Scalar pads (NOT vec3): std140 aligns vec3 to 16B, which would
+    // make this struct 96B and shift every cascade + cascadeCount,
+    // diverging from the C++ CSMUBOData layout (80B stride, 9.249).
+    float _pad0;
+    float _pad1;
+    float _pad2;
 };
 
 #define MAX_CASCADES 4

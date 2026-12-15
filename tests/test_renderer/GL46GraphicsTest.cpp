@@ -827,6 +827,112 @@ TEST_F(GL46GraphicsTest, DofCocPixel) {
     EXPECT_NEAR(px[0], 128, 4) << "R got " << (int)px[0];
 }
 
+TEST_F(GL46GraphicsTest, DeferredShadowOccludesDirectional) {
+    Rendering::DeferredLightingPass pass;
+    ASSERT_TRUE(pass.Initialize(*fixture_.device));
+
+    auto makeTex = [&](Format fmt, const void* data, uint32_t layers = 1) {
+        TextureDesc td;
+        td.width = 8;
+        td.height = 8;
+        td.arrayLayers = layers;
+        td.format = fmt;
+        td.initialData = data;
+        return fixture_.device->CreateTexture(td);
+    };
+    std::vector<uint8_t> albedo(8 * 8 * 4, 255);
+    std::vector<uint8_t> emissive(8 * 8 * 4, 0);
+    std::vector<uint8_t> normalRough(8 * 8 * 4);
+    for (int i = 0; i < 64; ++i) {
+        normalRough[i * 4 + 0] = 128;
+        normalRough[i * 4 + 1] = 255;
+        normalRough[i * 4 + 2] = 128;
+        normalRough[i * 4 + 3] = 255;
+    }
+    std::vector<float> depth(64, 0.5f);
+    std::vector<float> shadowDepth(64, 0.1f); // nearer than receiver -> full shadow
+    auto tAlbedo = makeTex(Format::RGBA8_UNorm, albedo.data());
+    auto tNormal = makeTex(Format::RGBA8_UNorm, normalRough.data());
+    auto tEmissive = makeTex(Format::RGBA8_UNorm, emissive.data());
+    auto tDepth = makeTex(Format::D32_Float, depth.data());
+    auto tShadow = makeTex(Format::D32_Float, shadowDepth.data(), 4);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(tShadow.get())->GetGLHandle(), 0u);
+
+    Rendering::GPULight light{};
+    light.direction = Engine::Vec3(0.0f, -1.0f, 0.0f);
+    light.color = Engine::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    light.type = 0;
+
+    Rendering::CSMUBOData csm{};
+    csm.cascades[0].splitDepth = 1000000.0f;
+    csm.cascadeCount = 1;
+    csm.shadowMapSize = 1024.0f;
+    csm.shadowBias = 0.005f;
+
+    const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(1, 0, tAlbedo.get());
+    cmd->SetShaderResource(1, 1, tNormal.get());
+    cmd->SetShaderResource(1, 2, tEmissive.get());
+    cmd->SetShaderResource(1, 3, tDepth.get());
+    cmd->SetShaderResource(1, 4, tShadow.get());
+    cmd->SetGraphicsVec3("u_ViewPos", 0.0f, 0.0f, 5.0f);
+    cmd->SetGraphicsVec3("u_AmbientColor", 0.0f, 0.0f, 0.0f);
+    cmd->SetGraphicsMat4("u_View", identity);
+    cmd->SetGraphicsMat4("u_Proj", identity);
+    cmd->SetGraphicsMat4("u_InvProj", identity);
+    pass.Execute(*cmd, &light, 1, &csm);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // Same scene as DeferredDirectionalLightPixel but every PCF tap
+    // sees depth 0.1 < receiver 0.495 -> shadow=1 -> Lo *= (1-0.8).
+    // Unshadowed center R was ~78 (see mirror math there): expect ~16.
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 16, 6) << "R got " << (int)px[0];
+    EXPECT_LT(px[1], 8) << "G got " << (int)px[1];
+    EXPECT_LT(px[2], 8) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, TextureArraySampleLayer0) {
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("gl46_tex_vs");
+    desc.pixelShader = SID("gl46_arr_ps");
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    auto pso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+
+    std::vector<float> shadowDepth(64, 0.1f);
+    TextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.arrayLayers = 4;
+    td.format = Format::D32_Float;
+    td.initialData = shadowDepth.data();
+    auto tShadow = fixture_.device->CreateTexture(td);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(tShadow.get())->GetGLHandle(), 0u);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetShaderResource(1, 0, tShadow.get());
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_NEAR(px[0], 26, 4) << "R got " << (int)px[0]; // 0.1 * 255
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;
