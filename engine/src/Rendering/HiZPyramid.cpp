@@ -9,6 +9,7 @@
 #include "Engine/OpenGL/OpenGLContext.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 Engine::Logger s_Log("HiZPyramid");
@@ -38,8 +39,14 @@ out float o_Depth;
 float Linearize(ivec2 p) {
     float d = texelFetch(u_Src, p, 0).r;
     vec2 ndcXY = (vec2(p) + vec2(0.5)) / vec2(u_SrcSize) * 2.0 - vec2(1.0);
-    vec4 view = u_InvProj * vec4(ndcXY, d * 2.0 - 1.0, 1.0);
-    return -(view.z / view.w);
+    // GL 视口变换恒有 depth01 = ndcZ*0.5+0.5（ZO/NO 区别在矩阵本身），
+    // 故 nz = 2d-1 普适。超出该投影 NDC 范围的深度（如某些相机清深度
+    // 背景 texel）逆重建为 <=0/NaN，钳为极大前向深度（视为无穷远）。
+    float nz = d * 2.0 - 1.0;
+    vec4 view = u_InvProj * vec4(ndcXY, nz, 1.0);
+    float fwd = -(view.z / view.w);
+    if (!(fwd > 0.0)) return 1e9;
+    return fwd;
 }
 
 float FetchClampedLin(ivec2 p) {
@@ -166,6 +173,58 @@ bool HiZPyramid::QueryRectMaxMinDepth(uint32_t level, uint32_t x, uint32_t y,
     for (float v : texels) mx = std::max(mx, v);
     *outMaxMin = mx;
     return true;
+}
+
+bool HiZPyramid::QueryOccluded(float nearestForwardDepth, float ndcMinX,
+                               float ndcMinY, float ndcMaxX,
+                               float ndcMaxY) const {
+    if (!m_Ready || m_Width == 0 || m_Height == 0) return false;
+
+    // NDC [-1,1] (y up) -> pixels (y up, matching the framebuffer /
+    // texture orientation the pyramid was built from).
+    const int32_t px0 = std::max(
+        0, std::min(static_cast<int32_t>(m_Width),
+                    static_cast<int32_t>(
+                        std::floor((ndcMinX + 1.0f) * 0.5f *
+                                   static_cast<float>(m_Width)))));
+    const int32_t py0 = std::max(
+        0, std::min(static_cast<int32_t>(m_Height),
+                    static_cast<int32_t>(
+                        std::floor((ndcMinY + 1.0f) * 0.5f *
+                                   static_cast<float>(m_Height)))));
+    const int32_t px1 = std::max(
+        0, std::min(static_cast<int32_t>(m_Width),
+                    static_cast<int32_t>(
+                        std::ceil((ndcMaxX + 1.0f) * 0.5f *
+                                  static_cast<float>(m_Width)))));
+    const int32_t py1 = std::max(
+        0, std::min(static_cast<int32_t>(m_Height),
+                    static_cast<int32_t>(
+                        std::ceil((ndcMaxY + 1.0f) * 0.5f *
+                                  static_cast<float>(m_Height)))));
+    if (px1 <= px0 || py1 <= py0) return false;
+
+    const uint32_t level = LevelForRect(static_cast<uint32_t>(px1 - px0),
+                                        static_cast<uint32_t>(py1 - py0),
+                                        LevelCount());
+    const int32_t scale = 1 << level;
+    const uint32_t tx0 = static_cast<uint32_t>(px0 / scale);
+    const uint32_t ty0 = static_cast<uint32_t>(py0 / scale);
+    // NB: lower bound is tx0+1 (texel units) — px0+1 here would blow
+    // the rect up to pixel width and pollute the query with background.
+    const uint32_t tx1 = static_cast<uint32_t>(
+        std::max(static_cast<int32_t>(tx0) + 1, (px1 + scale - 1) / scale));
+    const uint32_t ty1 = static_cast<uint32_t>(
+        std::max(static_cast<int32_t>(ty0) + 1, (py1 + scale - 1) / scale));
+
+    float maxMin = 0.0f;
+    if (!QueryRectMaxMinDepth(level, tx0, ty0, tx1 - tx0, ty1 - ty0,
+                              &maxMin)) {
+        return false;
+    }
+    // Strictly behind every stored nearest surface in the rect ->
+    // occluded. Equality (touching the occluder) stays visible.
+    return nearestForwardDepth > maxMin;
 }
 
 void HiZPyramid::LevelSize(uint32_t level, uint32_t* outWidth,

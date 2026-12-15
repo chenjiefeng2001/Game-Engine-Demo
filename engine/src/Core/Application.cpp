@@ -1403,49 +1403,10 @@ bool Application::ProductionHiZOccluded(float nearestForwardDepth,
                                         float ndcMinX, float ndcMinY,
                                         float ndcMaxX, float ndcMaxY) {
   if (m_ProductionHiZSuppressed || !ProductionHiZReady()) return false;
-  const uint32_t width = m_ProductionHiZ->Width();
-  const uint32_t height = m_ProductionHiZ->Height();
-  if (width == 0 || height == 0) return false;
-
-  // NDC [-1,1] (y up) -> presentation pixels (y up, matching the
-  // framebuffer/texture orientation the pyramid was built from).
-  const int32_t px0 = std::max(
-      0, std::min(static_cast<int32_t>(width),
-                  static_cast<int32_t>(std::floor((ndcMinX + 1.0f) * 0.5f *
-                                                   static_cast<float>(width)))));
-  const int32_t py0 = std::max(
-      0, std::min(static_cast<int32_t>(height),
-                  static_cast<int32_t>(std::floor((ndcMinY + 1.0f) * 0.5f *
-                                                   static_cast<float>(height)))));
-  const int32_t px1 = std::max(
-      0, std::min(static_cast<int32_t>(width),
-                  static_cast<int32_t>(std::ceil((ndcMaxX + 1.0f) * 0.5f *
-                                                  static_cast<float>(width)))));
-  const int32_t py1 = std::max(
-      0, std::min(static_cast<int32_t>(height),
-                  static_cast<int32_t>(std::ceil((ndcMaxY + 1.0f) * 0.5f *
-                                                  static_cast<float>(height)))));
-  if (px1 <= px0 || py1 <= py0) return false;
-
-  const uint32_t level = Rendering::HiZPyramid::LevelForRect(
-      static_cast<uint32_t>(px1 - px0), static_cast<uint32_t>(py1 - py0),
-      m_ProductionHiZ->LevelCount());
-  const int32_t scale = 1 << level;
-  const uint32_t tx0 = static_cast<uint32_t>(px0 / scale);
-  const uint32_t ty0 = static_cast<uint32_t>(py0 / scale);
-  const uint32_t tx1 = static_cast<uint32_t>(
-      std::max(px0 + 1, (px1 + scale - 1) / scale));
-  const uint32_t ty1 = static_cast<uint32_t>(
-      std::max(py0 + 1, (py1 + scale - 1) / scale));
-
-  float maxMin = 0.0f;
-  if (!m_ProductionHiZ->QueryRectMaxMinDepth(level, tx0, ty0, tx1 - tx0,
-                                             ty1 - ty0, &maxMin)) {
-    return false;
-  }
-  // Strictly behind every stored nearest surface in the rect -> occluded.
-  // Equality (touching the occluder) stays visible.
-  return nearestForwardDepth > maxMin;
+  // NDC->pixel->level->compare math lives in HiZPyramid::QueryOccluded
+  // so the exact production logic is component-testable (9.218).
+  return m_ProductionHiZ->QueryOccluded(nearestForwardDepth, ndcMinX,
+                                        ndcMinY, ndcMaxX, ndcMaxY);
 }
 
 void Application::ScaledRenderSize(uint32_t width, uint32_t height,
