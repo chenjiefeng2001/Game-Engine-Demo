@@ -51,6 +51,20 @@ struct GL46CommandList::Impl {
     PrimitiveTopology topology{PrimitiveTopology::TriangleList};
     uint32_t dummyVao{0}; // attribute-less VAO for gl_VertexID draws
 
+    // ── Vertex/index input (G2, 9.243) ──
+    static constexpr uint32_t kMaxVertexBuffers = 8;
+    struct VertexBufferSlot {
+        uint32_t handle = 0;
+        uint32_t stride = 0;
+        uint32_t offset = 0;
+        bool     set = false;
+    };
+    VertexBufferSlot vertexBuffers[kMaxVertexBuffers];
+    uint32_t indexBufferHandle = 0;
+    uint32_t indexBufferOffset = 0;
+    bool     indexSet = false;
+    uint32_t enabledAttribMask = 0; // locations <32 enabled by last configure
+
     // ── SSBO 多绑定（Phase 2 Ping-Pong：binding0=src, binding1=dst；
     //    Phase 4 Spatial Hash：collide_spatial 使用到 binding5）──
     static constexpr uint32_t kMaxSSBOBindings = 8;
@@ -84,6 +98,11 @@ void GL46CommandList::Begin() {
     m_Impl->currentGraphicsPSO = nullptr;
     m_Impl->topology = PrimitiveTopology::TriangleList;
     for (auto& s : m_Impl->ssbo) s = {};
+    for (auto& s : m_Impl->vertexBuffers) s = {};
+    m_Impl->indexBufferHandle = 0;
+    m_Impl->indexBufferOffset = 0;
+    m_Impl->indexSet = false;
+    m_Impl->enabledAttribMask = 0;
     m_Impl->pendingUniforms.clear();
 }
 
@@ -100,6 +119,11 @@ void GL46CommandList::Reset() {
     m_Impl->currentComputePSO = nullptr;
     m_Impl->currentGraphicsPSO = nullptr;
     for (auto& s : m_Impl->ssbo) s = {};
+    for (auto& s : m_Impl->vertexBuffers) s = {};
+    m_Impl->indexBufferHandle = 0;
+    m_Impl->indexBufferOffset = 0;
+    m_Impl->indexSet = false;
+    m_Impl->enabledAttribMask = 0;
     m_Impl->pendingUniforms.clear();
 }
 
@@ -155,6 +179,64 @@ GLenum ToGLTopology(PrimitiveTopology topology) {
         case PrimitiveTopology::PointList:     return GL_POINTS;
     }
     return GL_TRIANGLES;
+}
+
+struct GLAttribFormat {
+    uint32_t components = 0;
+    GLenum type = GL_FLOAT;
+    bool normalized = false;
+    bool integer = false;
+};
+
+// Vertex formats used by production meshes (pos/normal/uv/color/
+// tangents/weights). BGRA8 maps to the RGBA8 read shape (channel
+// swizzle is a texture-format concern, not vertex data here).
+GLAttribFormat ToGLAttribFormat(Format format) {
+    switch (format) {
+        case Format::R8_UNorm:    return {1, GL_UNSIGNED_BYTE, true, false};
+        case Format::R8_SNorm:    return {1, GL_BYTE, true, false};
+        case Format::R8_UInt:     return {1, GL_UNSIGNED_BYTE, false, true};
+        case Format::R8_SInt:     return {1, GL_BYTE, false, true};
+        case Format::R16_UNorm:   return {1, GL_UNSIGNED_SHORT, true, false};
+        case Format::R16_SNorm:   return {1, GL_SHORT, true, false};
+        case Format::R16_UInt:    return {1, GL_UNSIGNED_SHORT, false, true};
+        case Format::R16_SInt:    return {1, GL_SHORT, false, true};
+        case Format::R16_Float:   return {1, GL_HALF_FLOAT, false, false};
+        case Format::RG8_UNorm:   return {2, GL_UNSIGNED_BYTE, true, false};
+        case Format::RG8_SNorm:   return {2, GL_BYTE, true, false};
+        case Format::RG8_UInt:    return {2, GL_UNSIGNED_BYTE, false, true};
+        case Format::RG8_SInt:    return {2, GL_BYTE, false, true};
+        case Format::R32_UInt:    return {1, GL_UNSIGNED_INT, false, true};
+        case Format::R32_SInt:    return {1, GL_INT, false, true};
+        case Format::R32_Float:   return {1, GL_FLOAT, false, false};
+        case Format::RG16_UNorm:  return {2, GL_UNSIGNED_SHORT, true, false};
+        case Format::RG16_SNorm:  return {2, GL_SHORT, true, false};
+        case Format::RG16_UInt:   return {2, GL_UNSIGNED_SHORT, false, true};
+        case Format::RG16_SInt:   return {2, GL_SHORT, false, true};
+        case Format::RG16_Float:  return {2, GL_HALF_FLOAT, false, false};
+        case Format::RGBA8_UNorm:
+        case Format::RGBA8_sRGB:
+        case Format::BGRA8_UNorm:
+        case Format::BGRA8_sRGB:  return {4, GL_UNSIGNED_BYTE, true, false};
+        case Format::RGBA8_SNorm: return {4, GL_BYTE, true, false};
+        case Format::RGBA8_UInt:  return {4, GL_UNSIGNED_BYTE, false, true};
+        case Format::RGBA8_SInt:  return {4, GL_BYTE, false, true};
+        case Format::RG32_UInt:   return {2, GL_UNSIGNED_INT, false, true};
+        case Format::RG32_SInt:   return {2, GL_INT, false, true};
+        case Format::RG32_Float:  return {2, GL_FLOAT, false, false};
+        case Format::RGB32_UInt:  return {3, GL_UNSIGNED_INT, false, true};
+        case Format::RGB32_SInt:  return {3, GL_INT, false, true};
+        case Format::RGB32_Float: return {3, GL_FLOAT, false, false};
+        case Format::RGBA16_UNorm:return {4, GL_UNSIGNED_SHORT, true, false};
+        case Format::RGBA16_SNorm:return {4, GL_SHORT, true, false};
+        case Format::RGBA16_UInt: return {4, GL_UNSIGNED_SHORT, false, true};
+        case Format::RGBA16_SInt: return {4, GL_SHORT, false, true};
+        case Format::RGBA16_Float:return {4, GL_HALF_FLOAT, false, false};
+        case Format::RGBA32_UInt: return {4, GL_UNSIGNED_INT, false, true};
+        case Format::RGBA32_SInt: return {4, GL_INT, false, true};
+        case Format::RGBA32_Float:return {4, GL_FLOAT, false, false};
+        default:                  return {};
+    }
 }
 
 GLenum ToGLStencilOp(StencilOp op) {
@@ -262,23 +344,122 @@ void GL46CommandList::SetPipelineState(IRHIPipelineState* pso) {
     }
 }
 
-void GL46CommandList::SetVertexBuffer(uint32, IRHIBuffer*, uint32, uint32) {}
-void GL46CommandList::SetIndexBuffer(IRHIBuffer*, uint32) {}
+bool GL46CommandList::ConfigureVertexLayout(const GraphicsPSODesc& desc) {
+    GladGLContext& gl = *m_GL;
+    if (m_Impl->dummyVao == 0) {
+        gl.GenVertexArrays(1, &m_Impl->dummyVao);
+        if (m_Impl->dummyVao == 0) return false;
+    }
+    gl.BindVertexArray(m_Impl->dummyVao);
+
+    for (uint32_t loc = 0; loc < 32; ++loc) {
+        if (m_Impl->enabledAttribMask & (1u << loc))
+            gl.DisableVertexAttribArray(loc);
+    }
+    uint32_t mask = 0;
+    for (const auto& attr : desc.vertexInput.attributes) {
+        if (attr.location >= 32 || attr.binding >= Impl::kMaxVertexBuffers) {
+            s_Log.Warn("ConfigureVertexLayout: attribute loc={} binding={} out of range; skipped",
+                       attr.location, attr.binding);
+            continue;
+        }
+        const GLAttribFormat fmt = ToGLAttribFormat(attr.format);
+        if (fmt.components == 0) {
+            s_Log.Warn("ConfigureVertexLayout: unsupported vertex format {}; loc {} skipped",
+                       static_cast<int>(attr.format), attr.location);
+            continue;
+        }
+        const Impl::VertexBufferSlot& slot = m_Impl->vertexBuffers[attr.binding];
+        if (!slot.set || slot.handle == 0) {
+            s_Log.Warn("ConfigureVertexLayout: no vertex buffer bound at slot {}; loc {} uses default attribute",
+                       attr.binding, attr.location);
+            continue;
+        }
+        uint32_t stride = slot.stride;
+        uint32_t divisor = 0;
+        for (const auto& binding : desc.vertexInput.buffers) {
+            if (binding.slot == attr.binding) {
+                if (stride == 0) stride = binding.stride;
+                if (binding.rate == VertexInputRate::Instance) divisor = 1;
+            }
+        }
+        gl.BindBuffer(GL_ARRAY_BUFFER, slot.handle);
+        const GLvoid* ptr = reinterpret_cast<const GLvoid*>(
+            static_cast<uintptr_t>(slot.offset + attr.offset));
+        if (fmt.integer) {
+            gl.VertexAttribIPointer(attr.location, fmt.components, fmt.type,
+                                    stride, ptr);
+        } else {
+            gl.VertexAttribPointer(attr.location, fmt.components, fmt.type,
+                                   fmt.normalized ? GL_TRUE : GL_FALSE, stride, ptr);
+        }
+        gl.EnableVertexAttribArray(attr.location);
+        gl.VertexAttribDivisor(attr.location, divisor);
+        mask |= (1u << attr.location);
+    }
+    gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+    m_Impl->enabledAttribMask = mask;
+    return true;
+}
+
+void GL46CommandList::SetVertexBuffer(uint32 slot, IRHIBuffer* buffer,
+                                      uint32 stride, uint32 offset) {
+    if (!m_Impl->isRecording || !m_GL || !buffer) return;
+    if (slot >= Impl::kMaxVertexBuffers) {
+        s_Log.Warn("SetVertexBuffer: slot {} exceeds kMaxVertexBuffers", slot);
+        return;
+    }
+    auto* glBuf = dynamic_cast<GL46Buffer*>(buffer);
+    if (!glBuf || glBuf->GetGLHandle() == 0) {
+        s_Log.Warn("SetVertexBuffer: buffer is not a GL46 buffer with a handle");
+        return;
+    }
+    auto& s = m_Impl->vertexBuffers[slot];
+    s.handle = glBuf->GetGLHandle();
+    s.stride = stride;
+    s.offset = offset;
+    s.set = true;
+}
+
+void GL46CommandList::SetIndexBuffer(IRHIBuffer* buffer, uint32 offset) {
+    if (!m_Impl->isRecording || !m_GL || !buffer) return;
+    auto* glBuf = dynamic_cast<GL46Buffer*>(buffer);
+    if (!glBuf || glBuf->GetGLHandle() == 0) {
+        s_Log.Warn("SetIndexBuffer: buffer is not a GL46 buffer with a handle");
+        return;
+    }
+    m_Impl->indexBufferHandle = glBuf->GetGLHandle();
+    m_Impl->indexBufferOffset = offset;
+    m_Impl->indexSet = true;
+}
 void GL46CommandList::SetPrimitiveTopology(PrimitiveTopology topology) {
     m_Impl->topology = topology;
 }
-void GL46CommandList::DrawIndexed(uint32, uint32, uint32) {
-    // Indexed draws arrive with vertex-input work (G2 slice).
+void GL46CommandList::DrawIndexed(uint32 indexCount, uint32 startIndex,
+                                  uint32 baseVertex) {
+    if (!m_Impl->isRecording || !m_GL) return;
+    const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;
+    if (!pso || !pso->program || indexCount == 0) return;
+    if (!m_Impl->indexSet || m_Impl->indexBufferHandle == 0) {
+        s_Log.Warn("DrawIndexed: no index buffer bound; skipped");
+        return;
+    }
+    if (!ConfigureVertexLayout(pso->Desc)) return;
+    m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
+    const GLvoid* ptr = reinterpret_cast<const GLvoid*>(
+        static_cast<uintptr_t>(m_Impl->indexBufferOffset +
+                               startIndex * sizeof(uint32_t)));
+    m_GL->DrawElementsBaseVertex(ToGLTopology(m_Impl->topology),
+                                 static_cast<GLsizei>(indexCount),
+                                 GL_UNSIGNED_INT, ptr,
+                                 static_cast<GLint>(baseVertex));
+    m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 void GL46CommandList::Draw(uint32 vertexCount, uint32 startVertex) {
     if (!m_Impl->isRecording || !m_GL) return;
     const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;
     if (!pso || !pso->program || vertexCount == 0) return;
-    if (m_Impl->dummyVao == 0) {
-        m_GL->GenVertexArrays(1, &m_Impl->dummyVao);
-        if (m_Impl->dummyVao == 0) return;
-    }
-    m_GL->BindVertexArray(m_Impl->dummyVao);
+    if (!ConfigureVertexLayout(pso->Desc)) return;
     m_GL->DrawArrays(ToGLTopology(m_Impl->topology),
                      static_cast<GLint>(startVertex),
                      static_cast<GLsizei>(vertexCount));

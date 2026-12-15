@@ -186,6 +186,10 @@ namespace RHI {
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         GladGLContext* m_GL = nullptr;
+
+        /// (Re)configure the command list VAO from the PSO vertex
+        /// layout and currently bound vertex buffers (G2).
+        bool ConfigureVertexLayout(const GraphicsPSODesc& desc);
     };
 
     // ══════════════════════════════════════════════════════

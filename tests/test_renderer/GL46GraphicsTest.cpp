@@ -178,6 +178,128 @@ TEST_F(GL46GraphicsTest, UnregisteredPairDrawsNothingSafely) {
     EXPECT_EQ(px[2], 0);
 }
 
+namespace {
+
+using namespace Engine;
+using namespace Engine::RHI;
+
+GraphicsPSODesc TriDesc() {
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("gl46_tri_vs");
+    desc.pixelShader = SID("gl46_tri_ps");
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    desc.vertexInput.buffers.push_back(
+        RHI::VertexBufferBinding{0, 28u, RHI::VertexInputRate::Vertex});
+    desc.vertexInput.attributes.push_back(
+        RHI::VertexInputAttribute{0, 0, RHI::Format::RGB32_Float, 0});
+    desc.vertexInput.attributes.push_back(
+        RHI::VertexInputAttribute{1, 0, RHI::Format::RGBA32_Float, 12});
+    return desc;
+}
+
+struct TriBuffers {
+    std::shared_ptr<IRHIBuffer> vertices;
+    std::shared_ptr<IRHIBuffer> indices;
+};
+
+TriBuffers MakeTriBuffers(GL46Device& device) {
+    // Interleaved pos(3)+color(4) floats; big triangle covering center.
+    // Center barycentric weights are (.25,.25,.5) -> (64,64,128).
+    const float verts[] = {
+        -0.8f, -0.8f, 0.0f, 1, 0, 0, 1,
+         0.8f, -0.8f, 0.0f, 0, 1, 0, 1,
+         0.0f,  0.8f, 0.0f, 0, 0, 1, 1,
+    };
+    const uint32_t indices[] = {0, 1, 2};
+    RHIBufferDesc vbDesc;
+    vbDesc.size = sizeof(verts);
+    vbDesc.memoryUsage = MemoryUsage::CPU_To_GPU;
+    vbDesc.initialData = verts;
+    RHIBufferDesc ibDesc;
+    ibDesc.size = sizeof(indices);
+    ibDesc.memoryUsage = MemoryUsage::CPU_To_GPU;
+    ibDesc.initialData = indices;
+    return {device.CreateBuffer(vbDesc), device.CreateBuffer(ibDesc)};
+}
+
+void ExpectCenter(const std::vector<uint8_t>& px, int r, int g, int b) {
+    EXPECT_NEAR(px[0], r, 8) << "R got " << (int)px[0];
+    EXPECT_NEAR(px[1], g, 8) << "G got " << (int)px[1];
+    EXPECT_NEAR(px[2], b, 8) << "B got " << (int)px[2];
+}
+
+} // namespace
+
+TEST_F(GL46GraphicsTest, IndexedTriangleInterpolatesVertexColors) {
+    auto pso = fixture_.device->CreateGraphicsPSO(TriDesc());
+    ASSERT_NE(pso, nullptr);
+    auto* glPso = dynamic_cast<GL46PipelineState*>(pso.get());
+    ASSERT_NE(glPso, nullptr);
+    ASSERT_NE(glPso->program, 0u);
+    TriBuffers bufs = MakeTriBuffers(*fixture_.device);
+    ASSERT_NE(bufs.vertices, nullptr);
+    ASSERT_NE(bufs.indices, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetVertexBuffer(0, bufs.vertices.get(), 28, 0);
+    cmd->SetIndexBuffer(bufs.indices.get(), 0);
+    cmd->DrawIndexed(3, 0, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    ExpectCenter(fixture_.ReadCenter(), 64, 64, 128);
+}
+
+TEST_F(GL46GraphicsTest, NonIndexedDrawUsesSameLayout) {
+    auto pso = fixture_.device->CreateGraphicsPSO(TriDesc());
+    ASSERT_NE(pso, nullptr);
+    TriBuffers bufs = MakeTriBuffers(*fixture_.device);
+    ASSERT_NE(bufs.vertices, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetVertexBuffer(0, bufs.vertices.get(), 28, 0);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    ExpectCenter(fixture_.ReadCenter(), 64, 64, 128);
+}
+
+TEST_F(GL46GraphicsTest, MissingIndexBufferSkipsDrawSafely) {
+    auto pso = fixture_.device->CreateGraphicsPSO(TriDesc());
+    ASSERT_NE(pso, nullptr);
+    TriBuffers bufs = MakeTriBuffers(*fixture_.device);
+    ASSERT_NE(bufs.vertices, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetVertexBuffer(0, bufs.vertices.get(), 28, 0);
+    cmd->DrawIndexed(3, 0, 0); // no index buffer bound: must skip, not crash
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_EQ(px[0], 0);
+    EXPECT_EQ(px[1], 0);
+    EXPECT_EQ(px[2], 0);
+}
+
 TEST(GL46GraphicsStub, UninitializedDeviceIsSafe) {
     GL46Device stub;
     auto pso = stub.CreateGraphicsPSO(ProbeDesc());
