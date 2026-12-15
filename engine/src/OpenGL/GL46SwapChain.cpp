@@ -33,7 +33,10 @@ void GL46Queue::ExecuteCommandLists(uint32 count, IRHICommandList** lists) {
 }
 
 void GL46Queue::WaitIdle() {
-    // 等待由调用方通过 GL46Device::WaitIdle() 或 glFinish 处理
+    // Immediate mode: submitted work is already in the GL pipe;
+    // Finish is the queue-level completion point (mirrors
+    // GL46Device::WaitIdle). Null when the device is a stub.
+    if (m_GL) m_GL->Finish();
 }
 
 QueueType GL46Queue::GetType() const noexcept { return QueueType::Graphics; }

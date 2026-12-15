@@ -115,7 +115,7 @@ bool GL46Device::Initialize(void* windowHandle, uint32_t width, uint32_t height)
     (void)windowHandle; (void)width; (void)height;
     if (m_Impl->initialized) return true;
     if (!m_GL) {
-        std::fprintf(stdout, "[GL46] Device stub initialized (no GL context)\n");
+        s_Log.Info("[GL46] Device stub initialized (no GL context)");
         m_Impl->initialized = true; m_IsStub = true;
         m_DeviceName = "OpenGL 4.6 AZDO (stub)";
         return true;
@@ -134,7 +134,7 @@ bool GL46Device::InitializeWithGLContext(GladGLContext* glContext, uint32_t widt
     ss << (renderer ? renderer : "Unknown") << " (" << (vendor ? vendor : "Unknown")
        << ") — OpenGL " << (version ? version : "?");
     m_DeviceName = ss.str();
-    std::fprintf(stdout, "[GL46] Device initialized: %s\n", m_DeviceName.c_str());
+    s_Log.Info("[GL46] Device initialized: {}", m_DeviceName);
 
     if (!CompileComputeShaders()) {
         s_Log.Error("Failed to compile compute shaders — stub fallback");
@@ -433,10 +433,6 @@ std::shared_ptr<IRHIPipelineState> GL46Device::CreateComputePSO(const ComputePSO
     auto pso = std::make_shared<GL46ComputePipelineState>();
     uint64_t hash = desc.computeShader.Value();
     pso->program = GetComputeProgram(hash);
-    std::fprintf(stdout, "[GL46] CreateComputePSO: hash=0x%016llx, program=%p, glprog=%u\n",
-                 (unsigned long long)hash, (void*)pso->program,
-                 pso->program ? pso->program->program : 0);
-    std::fflush(stdout);
     if (!pso->program) s_Log.Warn("Compute program not found for shader hash 0x{:016x}", hash);
     return pso;
 }
@@ -445,7 +441,13 @@ std::unique_ptr<IRHICommandList> GL46Device::CreateCommandList(CommandListType) 
     auto cmd = std::make_unique<GL46CommandList>(); cmd->SetGLContext(m_GL); return cmd;
 }
 
-IRHICommandQueue* GL46Device::GetQueue(QueueType) { static GL46Queue queue(m_GL); return &queue; }
+IRHICommandQueue* GL46Device::GetQueue(QueueType) {
+    if (!m_Queue || m_QueueGl != m_GL) {
+        m_Queue = std::make_unique<GL46Queue>(m_GL);
+        m_QueueGl = m_GL;
+    }
+    return m_Queue.get();
+}
 
 std::unique_ptr<IRHISwapChain> GL46Device::CreateSwapChain(const SwapChainDesc&) {
     return std::make_unique<GL46SwapChain>();
