@@ -1378,6 +1378,20 @@ bool Application::ProductionAudioReady() const {
   return m_AudioEngine && m_AudioEngine->IsInitialized();
 }
 
+bool Application::SaveEngineSettingsFile(const std::string& path) {
+  return m_EngineSettings.Save(path);
+}
+
+void Application::LoadEngineSettingsFile(const std::string& path) {
+  (void)m_EngineSettings.Load(path);
+  ApplyEngineSettings(true);
+}
+
+void Application::ResetEngineSettingsToDefaults() {
+  m_EngineSettings.RestoreDefaults();
+  ApplyEngineSettings(true);
+}
+
 void Application::SetProductionCameraSensitivity(float sensitivity) {
   if (!std::isfinite(sensitivity) || sensitivity <= 0.0f) return;
   m_CameraSensitivity = sensitivity;

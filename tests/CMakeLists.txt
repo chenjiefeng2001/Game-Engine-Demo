@@ -389,6 +389,7 @@ add_executable(test_io
     test_io/ConsoleAudioTest.cpp
     test_io/ConsolePhysTest.cpp
     test_io/ConsoleDisplayTest.cpp
+    test_io/ConsoleConfigExecTest.cpp
     main.cpp
 )
 target_link_libraries(test_io PRIVATE ${COMMON_LIBS})

@@ -9,6 +9,7 @@
 #include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <sstream>
 #include <ctime>
 #include <map>
@@ -69,6 +70,45 @@ namespace {
             out = std::stoi(s);
             return true;
         } catch (...) { return false; }
+    }
+
+    std::string TrimCopy(const std::string& s) {
+        const size_t first = s.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return "";
+        const size_t last = s.find_last_not_of(" \t\r\n");
+        return s.substr(first, last - first + 1);
+    }
+
+    // exec 命令后端：逐行执行脚本文件（空行与 # 注释跳过），深度守卫
+    // 防自递归。返回是否成功打开并执行（计数写入 out）。
+    bool ExecuteScriptFile(const std::string& path, std::string& out) {
+        std::ifstream file(path);
+        if (!file.is_open()) {
+            out = "^1Cannot open script:^7 " + path;
+            return false;
+        }
+        thread_local int execDepth = 0;
+        if (execDepth >= 8) {
+            out = "^1exec: recursion too deep^7";
+            return false;
+        }
+        ++execDepth;
+        int ok = 0, failed = 0;
+        std::string line;
+        while (std::getline(file, line)) {
+            const std::string trimmed = TrimCopy(line);
+            if (trimmed.empty() || trimmed[0] == '#') continue;
+            std::string subOut;
+            if (ConsoleCommandRegistry::Instance().Execute(trimmed, subOut)) {
+                ++ok;
+            } else {
+                ++failed;
+            }
+        }
+        --execDepth;
+        out = "^2exec^7 " + path + ": " + std::to_string(ok) + " ok, " +
+              std::to_string(failed) + " failed";
+        return true;
     }
 
 } // anonymous namespace
@@ -933,28 +973,40 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
                       "  e.g. 'exec autoexec.cfg' — runs on startup";
                 return;
             }
-            out = "^5Executing script:^7 " + args[1] + " ^3(NYI: script parser)^7";
+            (void)ExecuteScriptFile(args[1], out);
         }
     });
 
     Register({
         "config",
         "查看/管理引擎配置",
-        "config [save|load|reset]",
+        "config [save|load|reset] [path]",
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 2) {
-                out = "Usage: config save|load|reset\n"
+                out = "Usage: config save|load|reset [path]\n"
                       "  save  — Save current settings to config file\n"
                       "  load  — Load settings from config file\n"
                       "  reset — Reset to defaults";
                 return;
             }
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; settings unavailable^7";
+                return;
+            }
+            const std::string path =
+                args.size() > 2 ? args[2] : "assets/config/engine_settings.json";
             if (args[1] == "save") {
-                out = "^2Configuration saved^7 (NYI: serialize to file)";
+                out = app->SaveEngineSettingsFile(path)
+                          ? "^2Configuration saved to^7 " + path
+                          : "^1Failed to save configuration to^7 " + path;
             } else if (args[1] == "load") {
-                out = "^2Configuration loaded^7 (NYI: deserialize from file)";
+                app->LoadEngineSettingsFile(path);
+                out = "^2Configuration loaded from^7 " + path +
+                      " ^3(missing file -> defaults created)^7";
             } else if (args[1] == "reset") {
-                out = "^3Configuration reset to defaults^7 (NYI)";
+                app->ResetEngineSettingsToDefaults();
+                out = "^3Configuration reset to defaults^7";
             } else {
                 out = "^1Unknown subcommand:^7 " + args[1];
             }
