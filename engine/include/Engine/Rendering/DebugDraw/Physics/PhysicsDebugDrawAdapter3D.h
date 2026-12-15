@@ -3,6 +3,8 @@
 #include "Engine/Core/Physics/IPhysicsDebugDraw3D.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
 
+#include <vector>
+
 namespace Engine {
 namespace Rendering {
 namespace DebugDraw {
@@ -22,6 +24,16 @@ public:
 
     Status GetLastStatus() const { return m_LastStatus; }
     void ResetLastStatus() { m_LastStatus = Status::Ok; }
+
+    // Buffered mode (9.262): submissions outside the DebugDraw
+    // frame window (e.g. physics Step from a runtime) are buffered
+    // as segments and replayed into the service by the frame owner
+    // via ReplayBuffered. Default is direct submission (sandbox
+    // callers that collect inside their own Begin/EndFrame window).
+    void SetBuffered(bool buffered) { m_Buffered = buffered; }
+    bool IsBuffered() const { return m_Buffered; }
+    size_t BufferedSegmentCount() const noexcept { return m_Buffer.size(); }
+    void ReplayBuffered(DebugDraw& service);
 
     void DrawLine(const Vec3& from, const Vec3& to,
                   const Vec4& color) override;
@@ -48,6 +60,9 @@ private:
 
     DebugDraw& m_Service;
     Status m_LastStatus = Status::Ok;
+    bool m_Buffered = false;
+    struct BufferedSegment { Vec3 from; Vec3 to; Vec4 color; };
+    std::vector<BufferedSegment> m_Buffer;
 };
 
 } // namespace DebugDraw

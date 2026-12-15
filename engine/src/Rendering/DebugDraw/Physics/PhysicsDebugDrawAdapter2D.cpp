@@ -28,8 +28,20 @@ Vec4 PhysicsDebugDrawAdapter2D::ToColor(const DebugColor& color) const {
 
 void PhysicsDebugDrawAdapter2D::AddLine(const Vec3& from, const Vec3& to,
                                         const Vec4& color) {
+    if (m_Buffered) {
+        m_Buffer.push_back(BufferedSegment{from, to, color});
+        return;
+    }
     const Status status = m_Service.Line(from, to, color);
     if (status != Status::Ok) m_LastStatus = status;
+}
+
+void PhysicsDebugDrawAdapter2D::ReplayBuffered(DebugDraw& service) {
+    for (const BufferedSegment& segment : m_Buffer) {
+        const Status status = service.Line(segment.from, segment.to, segment.color);
+        if (status != Status::Ok) m_LastStatus = status;
+    }
+    m_Buffer.clear();
 }
 
 void PhysicsDebugDrawAdapter2D::AddCircle(const Vec3& center, float32 radius,

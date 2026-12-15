@@ -232,6 +232,10 @@ void Application::Shutdown() {
     }
   }
   m_LightProbeBakes.clear();
+  // Adapters hold a reference to the DebugDraw service; destroy
+  // them before the service (9.262).
+  m_PhysicsDebugDraw2DAdapter.reset();
+  m_PhysicsDebugDraw3DAdapter.reset();
   if (m_ProductionDebugDraw) {
     m_ProductionDebugDraw->Shutdown();
     m_ProductionDebugDraw.reset();
@@ -1239,6 +1243,18 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
       m_ProductionDebugDrawReady = false;
     } else {
       m_ProductionDebugDrawReady = true;
+      // Physics debug adapters (9.262 consolidation onto the T-5
+      // DebugDraw adapters): buffered mode, replayed into the frame
+      // window below. Created with the service so the reference the
+      // adapters bind stays valid for the application lifetime.
+      m_PhysicsDebugDraw2DAdapter =
+          std::make_unique<Engine::Rendering::DebugDraw::PhysicsDebugDrawAdapter2D>(
+              *m_ProductionDebugDraw);
+      m_PhysicsDebugDraw2DAdapter->SetBuffered(true);
+      m_PhysicsDebugDraw3DAdapter =
+          std::make_unique<Engine::Rendering::DebugDraw::PhysicsDebugDrawAdapter3D>(
+              *m_ProductionDebugDraw);
+      m_PhysicsDebugDraw3DAdapter->SetBuffered(true);
     }
   }
 
@@ -3154,8 +3170,12 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     }
     // Physics debug segments buffered by the adapters during
     // RuntimeTick replay inside this frame window (9.256).
-    m_PhysicsDebugDraw2DAdapter.ReplayAndClear(*m_ProductionDebugDraw);
-    m_PhysicsDebugDraw3DAdapter.ReplayAndClear(*m_ProductionDebugDraw);
+    if (m_PhysicsDebugDraw2DAdapter) {
+      m_PhysicsDebugDraw2DAdapter->ReplayBuffered(*m_ProductionDebugDraw);
+    }
+    if (m_PhysicsDebugDraw3DAdapter) {
+      m_PhysicsDebugDraw3DAdapter->ReplayBuffered(*m_ProductionDebugDraw);
+    }
   }
 
   if (meshObjects.empty()) {

@@ -22,8 +22,20 @@ PhysicsDebugDrawAdapter3D::PhysicsDebugDrawAdapter3D(DebugDraw& service)
 
 void PhysicsDebugDrawAdapter3D::AddLine(const Vec3& from, const Vec3& to,
                                        const Vec4& color) {
+    if (m_Buffered) {
+        m_Buffer.push_back(BufferedSegment{from, to, color});
+        return;
+    }
     const Status status = m_Service.Line(from, to, color);
     if (status != Status::Ok) m_LastStatus = status;
+}
+
+void PhysicsDebugDrawAdapter3D::ReplayBuffered(DebugDraw& service) {
+    for (const BufferedSegment& segment : m_Buffer) {
+        const Status status = service.Line(segment.from, segment.to, segment.color);
+        if (status != Status::Ok) m_LastStatus = status;
+    }
+    m_Buffer.clear();
 }
 
 void PhysicsDebugDrawAdapter3D::AddRing(const Vec3& center, float32 radius,
@@ -54,7 +66,31 @@ void PhysicsDebugDrawAdapter3D::DrawTriangle(const Vec3& v0, const Vec3& v1,
 }
 
 void PhysicsDebugDrawAdapter3D::DrawSphere(const Vec3& center, float radius,
-                                           const Vec4& color, int32) {
+                                           const Vec4& color, int32 segments) {
+    if (m_Buffered) {
+        // Buffered mode cannot defer a WireSphere command; decompose
+        // into three orthogonal rings through AddLine instead.
+        const int32 clamped = segments < 8 ? 8 : (segments > 32 ? 32 : segments);
+        const auto ring = [&](int plane) {
+            Vec3 previous;
+            for (int32 i = 0; i <= clamped; ++i) {
+                const float32 angle = kPi2 * static_cast<float32>(i) /
+                                      static_cast<float32>(clamped);
+                const float32 c = std::cos(angle) * radius;
+                const float32 s = std::sin(angle) * radius;
+                Vec3 current = center;
+                if (plane == 0) current += Vec3(c, s, 0.0f);
+                else if (plane == 1) current += Vec3(c, 0.0f, s);
+                else current += Vec3(0.0f, c, s);
+                if (i > 0) AddLine(previous, current, color);
+                previous = current;
+            }
+        };
+        ring(0);
+        ring(1);
+        ring(2);
+        return;
+    }
     const Status status = m_Service.WireSphere(center, radius, color);
     if (status != Status::Ok) m_LastStatus = status;
 }
@@ -62,6 +98,27 @@ void PhysicsDebugDrawAdapter3D::DrawSphere(const Vec3& center, float radius,
 void PhysicsDebugDrawAdapter3D::DrawBox(const Vec3& center,
                                         const Vec3& halfExtents,
                                         const Vec4& color, bool) {
+    if (m_Buffered) {
+        // Same deferral constraint as DrawSphere: 12 edges via AddLine.
+        const Vec3 corners[8] = {
+            center + Vec3(-halfExtents.x, -halfExtents.y, -halfExtents.z),
+            center + Vec3(halfExtents.x, -halfExtents.y, -halfExtents.z),
+            center + Vec3(halfExtents.x, halfExtents.y, -halfExtents.z),
+            center + Vec3(-halfExtents.x, halfExtents.y, -halfExtents.z),
+            center + Vec3(-halfExtents.x, -halfExtents.y, halfExtents.z),
+            center + Vec3(halfExtents.x, -halfExtents.y, halfExtents.z),
+            center + Vec3(halfExtents.x, halfExtents.y, halfExtents.z),
+            center + Vec3(-halfExtents.x, halfExtents.y, halfExtents.z),
+        };
+        constexpr int kEdges[12][2] = {
+            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 7},
+            {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+        };
+        for (const auto& edge : kEdges) {
+            AddLine(corners[edge[0]], corners[edge[1]], color);
+        }
+        return;
+    }
     const Status status = m_Service.WireBox(center, halfExtents,
                                             Quat::Identity(), color);
     if (status != Status::Ok) m_LastStatus = status;
@@ -115,6 +172,8 @@ void PhysicsDebugDrawAdapter3D::DrawAxes(const Mat4& transform, float length) {
 
 void PhysicsDebugDrawAdapter3D::Clear() {
     // 通用服务的帧生命周期由调用方控制；这里不得清空当前帧。
+    // Buffered mode owns its segment buffer, so clearing applies there.
+    if (m_Buffered) m_Buffer.clear();
 }
 
 void PhysicsDebugDrawAdapter3D::Flush() {
