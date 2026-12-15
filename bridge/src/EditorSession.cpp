@@ -185,6 +185,48 @@ void EditorSession::RegisterEditorConsoleCommands() {
                             std::to_string(gy) + ")"
                       : "^3Physics not running (gravity applies during Play)^7";
         }));
+    // phys_debug toggles the runtimes' debug-draw seam. The toggle
+    // itself is session state (kept across Play sessions); whether a
+    // renderer backend is actually installed is reported honestly —
+    // production adapters onto Application's DebugDraw are P3b.
+    registry.Register(Engine::ConsoleCommand(
+        "phys_debug", "Toggle physics debug draw (Play only)",
+        "phys_debug [on|off]", "Editor",
+        [this](const std::vector<std::string>& args, std::string& out) {
+            const auto apply = [this](bool enabled) {
+                m_PhysicsDebugDrawEnabled = enabled;
+                if (m_Physics) m_Physics->SetDebugDrawEnabled(enabled);
+                if (m_Physics3D) m_Physics3D->SetDebugDrawEnabled(enabled);
+            };
+            const auto installed = [this] {
+                return (m_Physics && m_Physics->GetDebugDraw() != nullptr) ||
+                       (m_Physics3D && m_Physics3D->GetDebugDraw() != nullptr);
+            };
+            if (args.size() < 2) {
+                out = std::string("^2Physics debug draw^7 ") +
+                      (m_PhysicsDebugDrawEnabled ? "ON" : "OFF") +
+                      "  Usage: phys_debug on|off";
+                if (m_PhysicsDebugDrawEnabled && !installed()) {
+                    out += " ^3(no renderer backend installed yet)^7";
+                }
+                return;
+            }
+            const std::string arg = args[1];
+            bool enable = false;
+            if (arg == "on" || arg == "1") enable = true;
+            else if (arg == "off" || arg == "0") enable = false;
+            else {
+                out = "^1Invalid phys_debug argument:^7 '" + arg +
+                      "'  Usage: phys_debug on|off";
+                return;
+            }
+            apply(enable);
+            out = std::string("^2Physics debug draw^7 ") +
+                  (enable ? "ON" : "OFF");
+            if (enable && !installed()) {
+                out += " ^3(no renderer backend installed yet)^7";
+            }
+        }));
 }
 
 void EditorSession::UnregisterEditorConsoleCommands() {
@@ -194,6 +236,7 @@ void EditorSession::UnregisterEditorConsoleCommands() {
     registry.Unregister("undo");
     registry.Unregister("redo");
     registry.Unregister("phys_gravity");
+    registry.Unregister("phys_debug");
 }
 
 namespace {
@@ -5333,6 +5376,10 @@ bool EditorSession::Play(int32_t assetIndex) {
             PublishRuntimeState();
             return Fail("play: physics3D init failed: " + physicsError);
         }
+
+        // phys_debug 的会话级开关跨 Play 保值，注入新运行时（9.255）。
+        physics->SetDebugDrawEnabled(m_PhysicsDebugDrawEnabled);
+        physics3d->SetDebugDrawEnabled(m_PhysicsDebugDrawEnabled);
 
         // ── 绑定 GameplayAPI 到运行场景并登记句柄 ──
         Engine::Scripting::GameplayAPI::Reset();

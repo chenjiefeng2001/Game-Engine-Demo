@@ -88,3 +88,31 @@ TEST(EditorConsole, PhysGravityShadowLifecycle) {
     ASSERT_TRUE(Execute("phys_gravity", out));
     EXPECT_NE(out.find("Gravity unavailable"), std::string::npos) << out;
 }
+
+TEST(EditorConsole, PhysDebugShadowLifecycle) {
+    std::string out;
+    ASSERT_TRUE(Execute("phys_debug on", out));
+    EXPECT_NE(out.find("core layer: no backend installed"), std::string::npos) << out;
+
+    {
+        editor_bridge::EditorSession session;
+
+        ASSERT_TRUE(Execute("phys_debug", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("phys_debug on", out));
+        EXPECT_NE(out.find("ON"), std::string::npos) << out;
+        EXPECT_NE(out.find("no renderer backend installed yet"),
+                  std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("phys_debug bogus", out));
+        EXPECT_NE(out.find("Invalid phys_debug argument"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("phys_debug off", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+        EXPECT_EQ(out.find("no renderer backend installed yet"),
+                  std::string::npos) << out;
+    }
+    ASSERT_TRUE(Execute("phys_debug on", out));
+    EXPECT_NE(out.find("core layer: no backend installed"), std::string::npos) << out;
+}
