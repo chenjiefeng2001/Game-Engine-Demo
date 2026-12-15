@@ -665,8 +665,11 @@ TEST_F(ImportCommitTest, MeshType3IsFailClosed) {
 }
 
 TEST_F(ImportCommitTest, UnsupportedMeshExtensionFailClosed) {
-    WriteFileAt(m_RootPath / "bad.fbx", "x");
-    EXPECT_EQ(EditorSession_ImportAsset(m_Session, "bad.fbx", 2), -1);
+    // .fbx is a supported import format (FbxParser); use an extension
+    // outside the whitelist (obj/gltf/glb/fbx/ply) to pin the
+    // fail-closed rejection path.
+    WriteFileAt(m_RootPath / "bad.dae", "x");
+    EXPECT_EQ(EditorSession_ImportAsset(m_Session, "bad.dae", 2), -1);
     EXPECT_NE(std::string(SessionError(m_Session))
                   .find("unsupported mesh extension"),
               std::string::npos)
