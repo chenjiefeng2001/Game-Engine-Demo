@@ -704,15 +704,67 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
 
     Register({
         "r_debug",
-        "切换渲染调试可视化（法线/UV/光照等）",
-        "r_debug [none|normals|uv|lighting]",
+        "切换渲染调试可视化（法线/深度/光照等）",
+        "r_debug [none|unlit|normals|depth|albedo|roughness|metallic|specular|lighting|rendered|xray]",
         [](const std::vector<std::string>& args, std::string& out) {
+            // Drives Application's production ViewMode directly (the
+            // phys_pause pattern): 3D production frames feed it to
+            // the shader as u_ViewMode. Only modes the production
+            // shader implements are offered; uv has no channel.
+            const char* usage =
+                "  Usage: r_debug <none|unlit|normals|depth|albedo|"
+                "roughness|metallic|specular|lighting|rendered|xray>";
+            Application* app = Application::GetInstance();
             if (args.size() < 2) {
-                out = "Usage: r_debug none|normals|uv|lighting\n"
-                      "  Current: none";
+                if (!app) {
+                    out = "^3No application instance; render debug "
+                          "unavailable^7\n";
+                } else {
+                    out = std::string("Render debug mode: ") +
+                          ViewModeToString(app->ProductionViewMode()) + "\n";
+                }
+                out += usage;
                 return;
             }
-            out = "^2Render debug mode:^7 " + args[1];
+            const std::string arg = ToLower(args[1]);
+            if (arg == "uv") {
+                out = "^3uv channel not implemented in the production "
+                      "shader^7\n";
+                out += usage;
+                return;
+            }
+            struct ModeEntry {
+                const char* name;
+                ViewMode mode;
+            };
+            static const ModeEntry kModes[] = {
+                {"none", ViewMode::Normal},
+                {"unlit", ViewMode::Unlit},
+                {"normals", ViewMode::GBuffer_Normal},
+                {"depth", ViewMode::GBuffer_Depth},
+                {"albedo", ViewMode::GBuffer_Albedo},
+                {"roughness", ViewMode::GBuffer_Roughness},
+                {"metallic", ViewMode::GBuffer_Metallic},
+                {"specular", ViewMode::GBuffer_Specular},
+                {"lighting", ViewMode::LightingOnly},
+                {"rendered", ViewMode::Rendered},
+                {"xray", ViewMode::XRay},
+            };
+            for (const ModeEntry& entry : kModes) {
+                if (arg == entry.name) {
+                    if (!app) {
+                        out = "^3No application instance; render debug "
+                              "unavailable^7";
+                        return;
+                    }
+                    app->SetProductionViewMode(entry.mode);
+                    out = "^2Render debug mode:^7 " +
+                          std::string(ViewModeToString(entry.mode));
+                    return;
+                }
+            }
+            out = "^1Invalid render debug mode:^7 '" + args[1] + "'\n";
+            out += usage;
         }
     });
 
