@@ -624,12 +624,26 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         [](const std::vector<std::string>& args, std::string& out) {
             if (args.size() < 3) {
                 out = "Usage: r_resolution <width> <height>\n"
-                      "  e.g. 'r_resolution 1920 1080'\n"
-                      "^3(Resolution change pending window backend)^7";
+                      "  e.g. 'r_resolution 1920 1080'";
                 return;
             }
-            out = "Resolution: " + args[1] + "x" + args[2]
-                + " ^3(NYI: window resize)^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; display unavailable^7";
+                return;
+            }
+            int32 w = 0, h = 0;
+            if (!SafeStoi(args[1], w) || !SafeStoi(args[2], h) || w <= 0 ||
+                h <= 0) {
+                out = "^1Invalid resolution:^7 '" + args[1] + "x" + args[2] +
+                      "'. Use positive width and height.";
+                return;
+            }
+            const bool applied = app->SetProductionWindowSize(w, h);
+            out = "^2Resolution set to^7 " + std::to_string(w) + "x" +
+                  std::to_string(h) +
+                  (applied ? ""
+                           : " ^3(no window; stored for next creation)^7");
         }
     });
 
