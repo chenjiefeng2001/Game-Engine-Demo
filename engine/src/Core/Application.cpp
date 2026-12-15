@@ -1379,6 +1379,22 @@ void Application::SetProductionTargetFpsCap(int32_t cap) {
   m_TargetFpsCap = std::max(0, cap);
 }
 
+namespace {
+int32_t SnapMsaaSamples(int32_t requested) {
+  return requested >= 8 ? 8 : requested >= 4 ? 4 : requested >= 2 ? 2 : 0;
+}
+} // namespace
+
+void Application::SetProductionMsaaSamples(int32_t samples) {
+  EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  gfx.msaaSamples = SnapMsaaSamples(samples);
+  m_EngineSettings.SetGraphics(gfx);
+}
+
+int32_t Application::ProductionMsaaSamples() const {
+  return SnapMsaaSamples(m_EngineSettings.GetGraphics().msaaSamples);
+}
+
 bool Application::SetProductionVSync(bool enabled) {
   m_VSyncEnabled = enabled;
   if (m_Window) m_Window->SetVSync(enabled);
@@ -1488,10 +1504,8 @@ uint32_t Application::EnsureProductionMsaaTarget(uint32_t width,
   // Quality tier from engine settings, snapped down to a supported
   // sample count (0 = single-sample direct rendering).
   const int32_t requestedMsaa = m_EngineSettings.GetGraphics().msaaSamples;
-  const GLsizei kSamples = requestedMsaa >= 8 ? 8
-                           : requestedMsaa >= 4 ? 4
-                           : requestedMsaa >= 2 ? 2
-                                                : 0;
+  const GLsizei kSamples =
+      static_cast<GLsizei>(SnapMsaaSamples(requestedMsaa));
   if (m_ProductionMsaaFbo != 0 && kSamples > 0 &&
       m_ProductionMsaaWidth == width && m_ProductionMsaaHeight == height &&
       m_ProductionMsaaSamples == static_cast<uint32_t>(kSamples))

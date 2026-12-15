@@ -326,6 +326,12 @@ public:
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
   /// Transient FPS cap (console); settings reload remains authoritative.
   void SetProductionTargetFpsCap(int32_t cap);
+  /// Transient MSAA sample count snapped to {0,2,4,8} (console).
+  /// EnsureProductionMsaaTarget's cache key includes the sample
+  /// count, so the next frame rebuilds the target at the new tier.
+  /// Settings reload remains authoritative.
+  void SetProductionMsaaSamples(int32_t samples);
+  int32_t ProductionMsaaSamples() const;
   /// Transient VSync state; applied live when a window exists.
   /// Returns true when applied to a window (false headless: stored only).
   bool ProductionVSyncEnabled() const { return m_VSyncEnabled; }
