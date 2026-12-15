@@ -143,6 +143,23 @@ TEST(ConsoleConfig, NoApplicationReportsUnavailable) {
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
 }
 
+TEST(ConsoleLog, LevelGlobalAndPerCategory) {
+    std::string out;
+    ASSERT_TRUE(Execute("log level warn", out));
+    EXPECT_NE(out.find("warn"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("log level Physics error", out));
+    EXPECT_NE(out.find("Physics"), std::string::npos) << out;
+    EXPECT_NE(out.find("error"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("log level bogus", out));
+    EXPECT_NE(out.find("Invalid log level"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("log status", out));
+    EXPECT_NE(out.find("write-only"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("log filter foo", out));
+    EXPECT_NE(out.find("No keyword filter support"), std::string::npos) << out;
+    // Restore a neutral global level for later suites in this process.
+    ASSERT_TRUE(Execute("log level info", out));
+}
+
 TEST(ConsoleConfig, SaveLoadResetRoundTrip) {
     TempDirGuard guard;
     StubFactory factory;

@@ -5,6 +5,7 @@
 #include "Engine/Platform/PlatformUtils.h"
 #include "Engine/UIManager.h"
 #include "Engine/Core/EditorTheme.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Application.h"
 #include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
@@ -1018,20 +1019,52 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "控制日志系统（级别/过滤）",
         "log [level|filter] [param]",
         [](const std::vector<std::string>& args, std::string& out) {
+            const auto parseLevel = [](const std::string& text,
+                                       Log::Level& level) {
+                const std::string lower = ToLower(text);
+                if (lower == "trace") level = Log::Level::Trace;
+                else if (lower == "debug") level = Log::Level::Debug;
+                else if (lower == "info") level = Log::Level::Info;
+                else if (lower == "warn") level = Log::Level::Warn;
+                else if (lower == "error") level = Log::Level::Error;
+                else if (lower == "critical") level = Log::Level::Critical;
+                else if (lower == "off") level = Log::Level::Off;
+                else return false;
+                return true;
+            };
             if (args.size() < 2) {
                 out = "Usage:\n"
-                      "  log level trace|debug|info|warn|error\n"
-                      "  log filter <keyword>\n"
-                      "  log status  — show current log levels";
+                      "  log level <level>             — global level\n"
+                      "  log level <category> <level>  — per-logger level\n"
+                      "  log status                    — capabilities";
                 return;
             }
             if (args[1] == "status") {
                 out = "^5Log System Status^7\n"
-                      "  Levels: trace, debug, info, warn, error, critical\n"
-                      "  Default level: info\n"
-                      "  (Per-module log levels can be set in code via Log::Get())";
-            } else if (args[1] == "level" && args.size() > 2) {
-                out = "^2Log level set to^7 " + args[2];
+                      "  Levels are write-only through this API (no getter);\n"
+                      "  set globally or per logger category via Log::SetLevel.";
+            } else if (args[1] == "level" && args.size() == 3) {
+                Log::Level level;
+                if (parseLevel(args[2], level)) {
+                    Log::SetLevel(level);
+                    out = "^2Log level set to^7 " + ToLower(args[2]);
+                } else {
+                    out = "^1Invalid log level:^7 '" + args[2] + "'";
+                }
+            } else if (args[1] == "level" && args.size() == 4) {
+                Log::Level level;
+                if (parseLevel(args[3], level)) {
+                    Log::SetLevel(args[2], level);
+                    out = "^2Log level requested for^7 '" + args[2] + "': " +
+                          ToLower(args[3]) +
+                          " ^3(applies if the logger exists)^7";
+                } else {
+                    out = "^1Invalid log level:^7 '" + args[3] + "'";
+                }
+            } else if (args[1] == "level") {
+                out = "^1Usage:^7 log level <level> | log level <category> <level>";
+            } else if (args[1] == "filter") {
+                out = "^3No keyword filter support; use per-category levels^7";
             } else {
                 out = "^3Log command^7 — see 'log status'";
             }
