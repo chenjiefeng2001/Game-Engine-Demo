@@ -25,6 +25,8 @@
  */
 
 #include "Engine/Types.h"
+#include <cctype>
+#include <cmath>
 #include <string>
 #include <unordered_map>
 #include <memory>
@@ -122,7 +124,15 @@ namespace Engine {
 
         // ── 基类接口 ──
         std::string ToString() const override { return ToStringImpl(m_Value); }
-        bool FromString(const std::string& str) override { return FromStringImpl(str, m_Value); }
+        bool FromString(const std::string& str) override {
+            // Parse into a temp and assign through operator= so change
+            // callbacks fire (and only on an actual change); a failed
+            // parse leaves the current value untouched.
+            T parsed{};
+            if (!FromStringImpl(str, parsed)) return false;
+            *this = parsed;
+            return true;
+        }
 
     private:
         static CVarType DeduceType();
@@ -145,10 +155,13 @@ namespace Engine {
         return val ? "true" : "false";
     }
     template<> inline bool CVar<bool>::FromStringImpl(const std::string& str, bool& out) {
-        if (str == "true" || str == "1" || str == "yes" || str == "on") {
+        std::string lower = str;
+        for (auto& c : lower)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") {
             out = true; return true;
         }
-        if (str == "false" || str == "0" || str == "no" || str == "off") {
+        if (lower == "false" || lower == "0" || lower == "no" || lower == "off") {
             out = false; return true;
         }
         return false;
@@ -158,8 +171,13 @@ namespace Engine {
         return std::to_string(val);
     }
     template<> inline bool CVar<int32>::FromStringImpl(const std::string& str, int32& out) {
+        // Require full-string consumption: stoi alone accepts prefixes
+        // ("3.5" -> 3, "12abc" -> 12) which silently truncates input.
         try {
-            out = std::stoi(str);
+            size_t pos = 0;
+            const int32 parsed = static_cast<int32>(std::stoi(str, &pos));
+            if (pos != str.size()) return false;
+            out = parsed;
             return true;
         } catch (...) { return false; }
     }
@@ -168,8 +186,13 @@ namespace Engine {
         return std::to_string(val);
     }
     template<> inline bool CVar<float32>::FromStringImpl(const std::string& str, float32& out) {
+        // Full-string consumption + finiteness (stof prefix-parses and
+        // accepts nan/inf literals).
         try {
-            out = std::stof(str);
+            size_t pos = 0;
+            const float32 parsed = std::stof(str, &pos);
+            if (pos != str.size() || !std::isfinite(parsed)) return false;
+            out = parsed;
             return true;
         } catch (...) { return false; }
     }
