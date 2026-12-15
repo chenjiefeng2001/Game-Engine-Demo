@@ -1120,9 +1120,30 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "切换鼠标光标可见性",
         "cl_showmouse [on|off]",
         [](const std::vector<std::string>& args, std::string& out) {
-            bool show = (args.size() < 2) || (ToLower(args[1]) != "off");
-            out = "^2Mouse cursor^7: " + std::string(show ? "visible" : "hidden")
-                + " ^3(NYI: cursor mode toggle)^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; camera unavailable^7";
+                return;
+            }
+            if (args.size() < 2) {
+                out = "^2Mouse cursor^7: " +
+                      std::string(app->ProductionCursorVisible() ? "visible"
+                                                                  : "hidden");
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            bool show;
+            if (arg == "on" || arg == "1") {
+                show = true;
+            } else if (arg == "off" || arg == "0") {
+                show = false;
+            } else {
+                out = "^1Invalid cursor value:^7 '" + args[1] + "'. Use on|off";
+                return;
+            }
+            const bool applied = app->SetProductionCursorVisible(show);
+            out = "^2Mouse cursor^7: " + std::string(show ? "visible" : "hidden") +
+                  (applied ? "" : " ^3(no window; stored only)^7");
         }
     });
 

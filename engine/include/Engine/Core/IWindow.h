@@ -59,6 +59,9 @@ namespace Engine {
 		virtual void SetVSync(bool enable) { (void)enable; }
 		/// @brief 当前 VSync 是否启用。
 		virtual bool IsVSyncEnabled() const { return false; }
+		/// Show/hide the OS mouse cursor (default: no-op, always visible).
+		virtual void SetCursorVisible(bool visible) { (void)visible; }
+		virtual bool IsCursorVisible() const { return true; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) = 0;
 		virtual void* GetNativeHandle() const = 0;
 	};

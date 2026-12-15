@@ -34,6 +34,8 @@ namespace Engine {
 		virtual bool IsFullscreen() const override { return m_Fullscreen; }
 		virtual void SetVSync(bool enable) override;
 		virtual bool IsVSyncEnabled() const override { return m_VSync; }
+		virtual void SetCursorVisible(bool visible) override;
+		virtual bool IsCursorVisible() const override { return m_CursorVisible; }
 		virtual void SetEventCallback(const EventCallbackFn& callback) override
 		{
 			m_EventCallback = callback;
@@ -67,6 +69,7 @@ namespace Engine {
 		// ── 全屏状态与窗口化恢复矩形 ──
 		bool m_Fullscreen = false;
 		bool m_VSync = false;
+		bool m_CursorVisible = true;
 		int  m_WindowedX = 0;
 		int  m_WindowedY = 0;
 		int  m_WindowedWidth = 800;

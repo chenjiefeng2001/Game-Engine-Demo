@@ -323,6 +323,15 @@ namespace Engine {
 		m_VSync = enable;
 	}
 
+	void GlfwWindow::SetCursorVisible(bool visible)
+	{
+		if (m_OwnerThreadId != std::this_thread::get_id()) return;
+		if (!m_Window || visible == m_CursorVisible) return;
+		glfwSetInputMode(m_Window, GLFW_CURSOR,
+		                 visible ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_HIDDEN);
+		m_CursorVisible = visible;
+	}
+
 	//Register the GLFW Recall
 
 	void GlfwWindow::OnMouseMove(double x, double y) {
