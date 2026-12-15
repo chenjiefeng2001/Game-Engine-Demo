@@ -21,6 +21,7 @@
 #include "Engine/Types.h"
 #include "Engine/UIManager.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Audio/AudioSystem.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
 #include "Engine/Rendering/GraphRetirement.h"
 #include <filesystem>
@@ -356,6 +357,13 @@ public:
   /// back to 32 when non-positive and clamp to <= 512.
   static EngineSettings::Audio SanitizeAudioSettings(
       const EngineSettings::Audio& in);
+
+  /// Map (sanitized) settings to AudioSystem bus gains for PlayOneShot.
+  static Audio::AudioBusGains BusGainsFromSettings(
+      const EngineSettings::Audio& in);
+  Audio::AudioBusGains ProductionAudioBusGains() const {
+    return BusGainsFromSettings(m_EngineSettings.GetAudio());
+  }
 
   /// Render-target size under a render scale: round(w*scale) clamped
   /// to >= 1px per axis. Non-finite or non-positive scale means 1.0
