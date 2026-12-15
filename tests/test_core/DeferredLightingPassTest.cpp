@@ -1,10 +1,11 @@
 // DeferredLightingPass UBO wiring: Execute must allocate light/CSM
 // payloads from its DynamicUBOAllocator, memcpy into the mapped
-// region, and bind them at (set 0, binding 0/1) with dynamic offsets;
-// overflow skips the bind but still draws; EndFrame rewinds the ring
-// so the next Execute reuses offset 0. Uses recording fakes (real
-// fallback GPUMemoryAllocator so the allocator's mapped-ptr path is
-// the production one).
+// region, and bind them at (set 0, binding 0/1) with dynamic offsets.
+// The lights payload follows deferred_light.frag's LightsUBO layout
+// (GPULight[256] + trailing lightCount); counts above the shader max
+// clamp. EndFrame rewinds the ring so the next Execute reuses
+// offset 0. Uses recording fakes (real fallback GPUMemoryAllocator
+// so the allocator's mapped-ptr path is the production one).
 
 #include <gtest/gtest.h>
 
@@ -180,24 +181,30 @@ TEST(DeferredLightingPass, ExecuteBindsLightsAndCsmWithContents) {
     EXPECT_EQ(cmd.lastVertexCount, 3u);
 
     ASSERT_EQ(cmd.constantBuffers.size(), 2u);
+    // Payload layout must match deferred_light.frag LightsUBO:
+    // GPULight[256] + int lightCount + vec3 pad = 16400 bytes.
+    constexpr uint64_t kLightsBlock = 256u * sizeof(GPULight) + 16u;
+    constexpr uint64_t kAlignedLights = 16640u; // align256(16400)
     const CBCall& lightBind = cmd.constantBuffers[0];
     EXPECT_EQ(lightBind.set, 0u);
     EXPECT_EQ(lightBind.binding, 0u);
     EXPECT_EQ(lightBind.buffer, device.lastBuffer.get());
     EXPECT_EQ(lightBind.offset, 0u);
-    EXPECT_EQ(lightBind.size, sizeof(GPULight) * 2u);
+    EXPECT_EQ(lightBind.size, kLightsBlock);
 
     const CBCall& csmBind = cmd.constantBuffers[1];
     EXPECT_EQ(csmBind.set, 0u);
     EXPECT_EQ(csmBind.binding, 1u);
     EXPECT_EQ(csmBind.buffer, device.lastBuffer.get());
-    // Allocator aligns each allocation to 256B: lights took [0,256).
-    EXPECT_EQ(csmBind.offset, 256u);
+    EXPECT_EQ(csmBind.offset, kAlignedLights);
     EXPECT_EQ(csmBind.size, sizeof(CSMUBOData));
 
     const std::vector<uint8_t>& storage = device.lastBuffer->Storage();
     EXPECT_EQ(std::memcmp(storage.data(), lights.data(), sizeof(GPULight) * 2), 0);
-    EXPECT_EQ(std::memcmp(storage.data() + 256, &csm, sizeof(CSMUBOData)), 0);
+    int32_t writtenCount = -1;
+    std::memcpy(&writtenCount, storage.data() + 256u * sizeof(GPULight), sizeof(int32_t));
+    EXPECT_EQ(writtenCount, 2);
+    EXPECT_EQ(std::memcmp(storage.data() + kAlignedLights, &csm, sizeof(CSMUBOData)), 0);
 }
 
 TEST(DeferredLightingPass, ExecuteWithoutDataStillDrawsWithoutBinds) {
@@ -223,18 +230,25 @@ TEST(DeferredLightingPass, ExecuteBeforeInitRecordsNothing) {
     EXPECT_EQ(cmd.drawCalls, 0);
 }
 
-TEST(DeferredLightingPass, ExecuteOverflowSkipsBindButDraws) {
+TEST(DeferredLightingPass, ExecuteClampsLightsToShaderMax) {
     FakeDevice device;
     device.InstallFallbackAllocator();
     DeferredLightingPass pass;
     ASSERT_TRUE(pass.Initialize(device));
 
-    // 20000 lights * 64B = 1.28MB exceeds the 1MiB ring.
-    const std::vector<GPULight> lights = MakeLights(20000);
+    // 300 lights exceed the shader's MAX_LIGHTS=256: payload clamps,
+    // lightCount field reports 256, bind still happens.
+    const std::vector<GPULight> lights = MakeLights(300);
     FakeCommandList cmd;
     pass.Execute(cmd, lights.data(), static_cast<uint32>(lights.size()), nullptr);
-    EXPECT_TRUE(cmd.constantBuffers.empty());
+    ASSERT_EQ(cmd.constantBuffers.size(), 1u);
+    EXPECT_EQ(cmd.constantBuffers[0].size, 256u * sizeof(GPULight) + 16u);
     EXPECT_EQ(cmd.drawCalls, 1);
+    const std::vector<uint8_t>& storage = device.lastBuffer->Storage();
+    int32_t writtenCount = -1;
+    std::memcpy(&writtenCount, storage.data() + 256u * sizeof(GPULight), sizeof(int32_t));
+    EXPECT_EQ(writtenCount, 256);
+    EXPECT_EQ(std::memcmp(storage.data(), lights.data(), 256u * sizeof(GPULight)), 0);
 }
 
 TEST(DeferredLightingPass, SecondExecuteReusesRingStart) {

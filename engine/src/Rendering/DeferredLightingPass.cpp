@@ -10,6 +10,7 @@
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/Log.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -72,25 +73,41 @@ namespace Rendering {
         cmd.SetPipelineState(m_DeferredLightingPSO.get());
         cmd.SetPrimitiveTopology(RHI::PrimitiveTopology::TriangleList);
 
-        // 绑定光源数据 UBO（set 0 / binding 0）：从动态分配器取一段，
-        // 有持久映射时直接 memcpy（与 MaterialInstance::Apply 同一路径）；
+        // 绑定光源数据 UBO（set 0 / binding 0）：载荷布局须匹配
+        // assets/shaders/deferred_light.frag 的 LightsUBO：
+        //   GPULight lights[256]; int lightCount; vec3 _pad;  (std140)
+        // 即固定 256*64+16 = 16400 字节，lightCount 在偏移 16384 处，
+        // 超过 256 的光源钳制并计数进 lightCount=256（着色器上限）。
+        // 有持久映射时直接写入（与 MaterialInstance::Apply 同一路径）；
         // 无映射的后端（GL staging 未落地）只绑定不写入——该限制沿用
         // DynamicUBOAllocator 既有语义，在此不另行发明上传路径。
         if (lights && lightCount > 0) {
-            const uint64 size = sizeof(GPULight) * static_cast<uint64>(lightCount);
-            const UBOAllocation alloc = m_Allocator.Allocate(size);
+            constexpr uint64 kMaxLights = 256;
+            constexpr uint64 kLightsBlockSize = kMaxLights * sizeof(GPULight) + 16;
+            const uint64 clamped = std::min<uint64>(lightCount, kMaxLights);
+            if (clamped != lightCount) {
+                s_Log.Warn("DeferredLightingPass: {} lights exceed shader max {}; "
+                           "clamping", lightCount, kMaxLights);
+            }
+            const UBOAllocation alloc = m_Allocator.Allocate(kLightsBlockSize);
             if (alloc.valid) {
                 if (alloc.cpuPtr) {
-                    std::memcpy(alloc.cpuPtr, lights, static_cast<size_t>(size));
+                    std::memset(alloc.cpuPtr, 0, static_cast<size_t>(kLightsBlockSize));
+                    std::memcpy(alloc.cpuPtr, lights,
+                                static_cast<size_t>(clamped * sizeof(GPULight)));
+                    const int32 written = static_cast<int32>(clamped);
+                    std::memcpy(static_cast<uint8_t*>(alloc.cpuPtr) +
+                                    kMaxLights * sizeof(GPULight),
+                                &written, sizeof(written));
                 }
                 if (RHI::IRHIBuffer* buffer = m_Allocator.GetBuffer()) {
-                    cmd.SetConstantBuffer(0, 0, buffer, alloc.gpuOffset, size);
+                    cmd.SetConstantBuffer(0, 0, buffer, alloc.gpuOffset, kLightsBlockSize);
                 } else {
                     s_Log.Error("DeferredLightingPass: UBO buffer unavailable for lights");
                 }
             } else {
                 s_Log.Error("DeferredLightingPass: light UBO allocation failed "
-                            "({} lights, {} bytes)", lightCount, size);
+                            "({} lights)", lightCount);
             }
         }
 
