@@ -285,6 +285,41 @@ TEST_F(GL46GraphicsTest, NonIndexedDrawUsesSameLayout) {
     ExpectCenter(fixture_.ReadCenter(), 64, 64, 128);
 }
 
+TEST_F(GL46GraphicsTest, IndirectIndexedDrawAndOffset) {
+    auto pso = fixture_.device->CreateGraphicsPSO(TriDesc());
+    ASSERT_NE(pso, nullptr);
+    TriBuffers bufs = MakeTriBuffers(*fixture_.device);
+    ASSERT_NE(bufs.vertices, nullptr);
+    ASSERT_NE(bufs.indices, nullptr);
+
+    // Indirect args: [indexCount, instanceCount, firstIndex, baseVertex,
+    // firstInstance]; a garbage prefix struct proves offset semantics.
+    const uint32_t argsData[] = {
+        999, 999, 999, 999, 999, // padding (offset 20 skips this)
+        3, 1, 0, 0, 0,           // the real draw
+    };
+    RHIBufferDesc abDesc;
+    abDesc.size = sizeof(argsData);
+    abDesc.memoryUsage = MemoryUsage::CPU_To_GPU;
+    abDesc.initialData = argsData;
+    auto argsBuffer = fixture_.device->CreateBuffer(abDesc);
+    ASSERT_NE(argsBuffer, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetVertexBuffer(0, bufs.vertices.get(), 28, 0);
+    cmd->SetIndexBuffer(bufs.indices.get(), 0);
+    cmd->DrawIndexedIndirect(argsBuffer.get(), 20);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    ExpectCenter(fixture_.ReadCenter(), 64, 64, 128);
+}
+
 TEST_F(GL46GraphicsTest, MissingIndexBufferSkipsDrawSafely) {
     auto pso = fixture_.device->CreateGraphicsPSO(TriDesc());
     ASSERT_NE(pso, nullptr);
