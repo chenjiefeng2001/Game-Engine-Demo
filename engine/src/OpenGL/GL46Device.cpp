@@ -385,6 +385,7 @@ std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc& desc) 
     GladGLContext& gl = *m_GL;
     uint32_t handle = 0;
     const bool layered = desc.arrayLayers > 1;
+    texture->SetTarget(layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D);
     gl.CreateTextures(layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, 1, &handle);
     if (handle == 0) return texture;
     const uint32_t levels = std::max(1u, desc.mipLevels);

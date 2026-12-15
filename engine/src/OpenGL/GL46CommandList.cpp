@@ -557,7 +557,7 @@ void GL46CommandList::SetShaderResource(uint32 set, uint32 binding,
         return;
     }
     m_GL->ActiveTexture(GL_TEXTURE0 + binding);
-    m_GL->BindTexture(GL_TEXTURE_2D, glTex->GetGLHandle());
+    m_GL->BindTexture(glTex->GetTarget(), glTex->GetGLHandle());
 }
 
 void GL46CommandList::Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) {
