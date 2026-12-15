@@ -21,31 +21,53 @@ void main() {
 }
 )GLSL";
 
-// u_Mode 0 = 拷贝（level 0 取源深度）；1 = 2x2 min（level>=1 取上一级）。
-// texelFetch 精确取格避免过滤/环绕语义；边缘坐标钳到上一级尺寸内。
+// u_Mode: 0 = 线性化单 tap（level 0）；1 = 线性化 4 tap 后 min
+// （level 1，源为深度纹理）；2 = 直接 min（level>=2，源为上一级
+// 线性值）。texelFetch 精确取格避免过滤/环绕语义；边缘坐标钳到
+// 源尺寸内。线性化：深度纹理 texel 中心 NDC 经 u_InvProj 重建
+// view 空间，取前向深度 -viewZ（约定无关，见头文件 9.214 修订）。
 constexpr const char* kFragmentShader = R"GLSL(
 #version 460 core
 uniform sampler2D u_Src;
-uniform int u_SrcLevel;
 uniform int u_Mode;
 uniform ivec2 u_PrevSize;
+uniform ivec2 u_SrcSize;
+uniform mat4 u_InvProj;
 out float o_Depth;
 
-float FetchClamped(ivec2 p) {
+float Linearize(ivec2 p) {
+    float d = texelFetch(u_Src, p, 0).r;
+    vec2 ndcXY = (vec2(p) + vec2(0.5)) / vec2(u_SrcSize) * 2.0 - vec2(1.0);
+    vec4 view = u_InvProj * vec4(ndcXY, d * 2.0 - 1.0, 1.0);
+    return -(view.z / view.w);
+}
+
+float FetchClampedLin(ivec2 p) {
     p = clamp(p, ivec2(0), u_PrevSize - ivec2(1));
-    return texelFetch(u_Src, p, u_SrcLevel).r;
+    return Linearize(p);
+}
+
+float FetchClampedRaw(ivec2 p) {
+    p = clamp(p, ivec2(0), u_PrevSize - ivec2(1));
+    return texelFetch(u_Src, p, 0).r;
 }
 
 void main() {
     ivec2 pos = ivec2(gl_FragCoord.xy);
     if (u_Mode == 0) {
-        o_Depth = FetchClamped(pos);
+        o_Depth = FetchClampedLin(pos);
     } else {
         ivec2 base = pos * 2;
-        float m = FetchClamped(base);
-        m = min(m, FetchClamped(base + ivec2(1, 0)));
-        m = min(m, FetchClamped(base + ivec2(0, 1)));
-        m = min(m, FetchClamped(base + ivec2(1, 1)));
+        float m = (u_Mode == 1) ? FetchClampedLin(base) : FetchClampedRaw(base);
+        float v1 = (u_Mode == 1) ? FetchClampedLin(base + ivec2(1, 0))
+                                 : FetchClampedRaw(base + ivec2(1, 0));
+        float v2 = (u_Mode == 1) ? FetchClampedLin(base + ivec2(0, 1))
+                                 : FetchClampedRaw(base + ivec2(0, 1));
+        float v3 = (u_Mode == 1) ? FetchClampedLin(base + ivec2(1, 1))
+                                 : FetchClampedRaw(base + ivec2(1, 1));
+        m = min(m, v1);
+        m = min(m, v2);
+        m = min(m, v3);
         o_Depth = m;
     }
 }
@@ -210,9 +232,13 @@ void HiZPyramid::ReleaseTexture() {
 }
 
 bool HiZPyramid::BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
-                                       uint32_t height) {
+                                       uint32_t height,
+                                       const float* invProjColumnMajor16) {
     m_Ready = false;
-    if (depthTexture == 0 || width == 0 || height == 0) return false;
+    if (depthTexture == 0 || width == 0 || height == 0 ||
+        invProjColumnMajor16 == nullptr) {
+        return false;
+    }
     if (!EnsureProgram() || !EnsureResources()) return false;
 
     const uint32_t levelCount = LevelCountFor(width, height);
@@ -270,14 +296,17 @@ bool HiZPyramid::BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
     m_GL.DepthMask(GL_FALSE);
 
     const GLint locSrc = m_GL.GetUniformLocation(m_Program, "u_Src");
-    const GLint locLevel = m_GL.GetUniformLocation(m_Program, "u_SrcLevel");
     const GLint locMode = m_GL.GetUniformLocation(m_Program, "u_Mode");
     const GLint locPrev = m_GL.GetUniformLocation(m_Program, "u_PrevSize");
+    const GLint locSrcSize = m_GL.GetUniformLocation(m_Program, "u_SrcSize");
+    const GLint locInvProj = m_GL.GetUniformLocation(m_Program, "u_InvProj");
 
     m_GL.UseProgram(m_Program);
     m_GL.BindVertexArray(m_Vao);
     m_GL.ActiveTexture(GL_TEXTURE0);
-    GLint srcLevel = 0;
+    if (locInvProj >= 0) {
+        m_GL.UniformMatrix4fv(locInvProj, 1, GL_FALSE, invProjColumnMajor16);
+    }
     for (uint32_t l = 0; l < levelCount; ++l) {
         const uint32_t lw = sizes[l].first;
         const uint32_t lh = sizes[l].second;
@@ -302,17 +331,23 @@ bool HiZPyramid::BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
         }
         m_GL.Viewport(0, 0, static_cast<GLint>(lw), static_cast<GLint>(lh));
 
-        const uint32_t srcTex = (l == 0) ? depthTexture : m_LevelTextures[l - 1];
-        srcLevel = 0;
+        const uint32_t srcTex =
+            (l <= 1) ? depthTexture : m_LevelTextures[l - 1];
         m_GL.BindTexture(GL_TEXTURE_2D, srcTex);
         if (locSrc >= 0) m_GL.Uniform1i(locSrc, 0);
-        if (locLevel >= 0) m_GL.Uniform1i(locLevel, srcLevel);
-        if (locMode >= 0) m_GL.Uniform1i(locMode, l == 0 ? 0 : 1);
+        // l==0 线性化单 tap；l==1 对源深度 4 tap 线性化后 min；
+        // l>=2 对上一级线性值直接 min（不再线性化）。
+        const GLint mode = (l == 0) ? 0 : (l == 1 ? 1 : 2);
+        if (locMode >= 0) m_GL.Uniform1i(locMode, mode);
+        const uint32_t sw = (l <= 1) ? width : sizes[l - 1].first;
+        const uint32_t sh = (l <= 1) ? height : sizes[l - 1].second;
         if (locPrev >= 0) {
-            const uint32_t pw = (l == 0) ? lw : sizes[l - 1].first;
-            const uint32_t ph = (l == 0) ? lh : sizes[l - 1].second;
-            m_GL.Uniform2i(locPrev, static_cast<GLint>(pw),
-                           static_cast<GLint>(ph));
+            m_GL.Uniform2i(locPrev, static_cast<GLint>(sw),
+                           static_cast<GLint>(sh));
+        }
+        if (locSrcSize >= 0) {
+            m_GL.Uniform2i(locSrcSize, static_cast<GLint>(sw),
+                           static_cast<GLint>(sh));
         }
         m_GL.DrawArrays(GL_TRIANGLES, 0, 3);
     }

@@ -14,7 +14,12 @@
 
 #include <gtest/gtest.h>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -104,18 +109,42 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+    // Reference linearization matches the component contract (9.214):
+    // depth01 texel centers -> NDC -> invProj -> forward depth -viewZ.
+    const glm::mat4 proj =
+        glm::perspective(glm::radians(60.0f),
+                         static_cast<float>(kW) / static_cast<float>(kH),
+                         0.1f, 100.0f);
+    const glm::mat4 invProj = glm::inverse(proj);
+    std::vector<float> linDepth(kW * kH);
+    for (uint32_t y = 0; y < kH; ++y) {
+        for (uint32_t x = 0; x < kW; ++x) {
+            const float d = depth[y * kW + x];
+            const glm::vec2 ndcXY =
+                (glm::vec2(static_cast<float>(x) + 0.5f,
+                           static_cast<float>(y) + 0.5f) /
+                 glm::vec2(static_cast<float>(kW), static_cast<float>(kH))) *
+                    2.0f -
+                glm::vec2(1.0f);
+            const glm::vec4 view =
+                invProj * glm::vec4(ndcXY, d * 2.0f - 1.0f, 1.0f);
+            linDepth[y * kW + x] = -(view.z / view.w);
+        }
+    }
+
     HiZPyramid pyramid(gl);
-    ASSERT_TRUE(pyramid.BuildFromDepthTexture(depthTex, kW, kH))
+    ASSERT_TRUE(pyramid.BuildFromDepthTexture(depthTex, kW, kH,
+                                              glm::value_ptr(invProj)))
         << "HiZPyramid build failed";
     ASSERT_TRUE(pyramid.IsReady());
     ASSERT_NE(pyramid.Texture(), 0u);
     const uint32_t levels = pyramid.LevelCount();
     ASSERT_EQ(levels, HiZPyramid::LevelCountFor(kW, kH));
 
-    // CPU reference: level 0 copy, then ceil-sized 2x2 min with the
-    // same edge-clamp semantics as the shader.
+    // CPU reference: level 0 = linearized depths, then ceil-sized 2x2
+    // min with the same edge-clamp semantics as the shader.
     std::vector<std::vector<float>> refLevels;
-    refLevels.push_back(depth);
+    refLevels.push_back(linDepth);
     for (uint32_t l = 1; l < levels; ++l) {
         const uint32_t pw = HiZPyramid::LevelDim(kW, l - 1);
         const uint32_t ph = HiZPyramid::LevelDim(kH, l - 1);
@@ -152,7 +181,10 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
         const std::vector<float>& want = refLevels[l];
         ASSERT_EQ(got.size(), want.size());
         for (size_t i = 0; i < want.size(); ++i) {
-            EXPECT_FLOAT_EQ(got[i], want[i]) << "level " << l << " texel " << i;
+            // GPU mat4 multiply may contract FMAs differently than CPU
+            // glm; use a relative tolerance instead of bit equality.
+            const float tol = 1e-4f * (1.0f + std::fabs(want[i]));
+            EXPECT_NEAR(got[i], want[i], tol) << "level " << l << " texel " << i;
         }
     }
     uint32_t ew = 99, eh = 99;
@@ -187,7 +219,8 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
         float got = -1.0f;
         ASSERT_TRUE(pyramid.QueryRectMaxMinDepth(q.level, q.x, q.y, q.w, q.h, &got))
             << "level " << q.level;
-        EXPECT_FLOAT_EQ(got, refMaxMin(q.level, q.x, q.y, q.w, q.h))
+        const float want = refMaxMin(q.level, q.x, q.y, q.w, q.h);
+        EXPECT_NEAR(got, want, 1e-4f * (1.0f + std::fabs(want)))
             << "level " << q.level;
     }
     // Invalid queries fail cleanly.
@@ -196,8 +229,14 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
     EXPECT_FALSE(pyramid.QueryRectMaxMinDepth(0, 0, 0, 0, 4, &dummy));
     EXPECT_FALSE(pyramid.QueryRectMaxMinDepth(0, 0, 0, 4, 4, nullptr));
 
-    // Rebuild at a different size must reallocate and still succeed.
-    ASSERT_TRUE(pyramid.BuildFromDepthTexture(depthTex, kW, kH));
+    // Null invProj must fail cleanly (no raw-depth fallback). This also
+    // clears readiness, so it runs after all readback/query checks.
+    EXPECT_FALSE(pyramid.BuildFromDepthTexture(depthTex, kW, kH, nullptr));
+    EXPECT_FALSE(pyramid.IsReady());
+
+    // Rebuild at the same size must succeed again (idempotent).
+    ASSERT_TRUE(pyramid.BuildFromDepthTexture(depthTex, kW, kH,
+                                              glm::value_ptr(invProj)));
     ASSERT_TRUE(pyramid.IsReady());
 
     gl.DeleteTextures(1, &depthTex);
