@@ -1,4 +1,5 @@
 #include "Engine/ConsoleCommandRegistry.h"
+#include "Engine/ConsolePanel.h"
 #include "Engine/ConsoleVariable.h"
 #include "Engine/MemoryTracker.h"
 #include "Engine/Profiler.h"
@@ -285,11 +286,25 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "设置控制台面板高度（0.0 ~ 1.0 比例）",
         "con_height <ratio>",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 2) {
-                out = "Current console height ratio: 0.5";
+            ConsolePanel* panel = Application::GetConsolePanel();
+            if (!panel) {
+                out = "^3No console panel registered^7";
                 return;
             }
-            out = "Console height set (NYI). Use slider in Console panel.";
+            if (args.size() < 2) {
+                out = "Current console height ratio: " +
+                      std::to_string(panel->GetHeightRatio());
+                return;
+            }
+            float ratio;
+            if (SafeStof(args[1], ratio) && ratio > 0.0f && std::isfinite(ratio)) {
+                panel->SetHeightRatio(ratio);
+                out = "^2Console height ratio set to^7 " +
+                      std::to_string(panel->GetHeightRatio()) +
+                      " ^3(applies next frame)^7";
+            } else {
+                out = "^1Invalid height ratio:^7 '" + args[1] + "'";
+            }
         }
     });
 

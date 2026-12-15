@@ -13,6 +13,7 @@
 
 #include "Engine/Application.h"
 #include "Engine/ConsoleCommandRegistry.h"
+#include "Engine/ConsolePanel.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
 #include "Engine/Debug/ScreenshotCapture.h"
@@ -216,6 +217,36 @@ TEST(ConsoleScreenshot, SavesCapturedFrameAsTga) {
                   (static_cast<uint8_t>(bytes[13]) << 8),
               2); // width
     ScreenshotCapture::Clear();
+}
+
+TEST(ConsoleHeight, NoPanelReportsUnavailable) {
+    ASSERT_EQ(Application::GetConsolePanel(), nullptr);
+    std::string out;
+    ASSERT_TRUE(Execute("con_height 0.75", out));
+    EXPECT_NE(out.find("No console panel registered"), std::string::npos) << out;
+}
+
+TEST(ConsoleHeight, WithRegisteredPanel) {
+    ConsolePanel panel;
+    struct PanelGuard {
+        ~PanelGuard() { Application::SetConsolePanel(nullptr); }
+    } guard;
+    Application::SetConsolePanel(&panel);
+
+    std::string out;
+    ASSERT_TRUE(Execute("con_height", out));
+    EXPECT_NE(out.find("0.500000"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("con_height 0.75", out));
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 0.75f);
+    EXPECT_NE(out.find("0.750000"), std::string::npos) << out;
+
+    ASSERT_TRUE(Execute("con_height 2", out));
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 1.0f);
+
+    ASSERT_TRUE(Execute("con_height -1", out));
+    EXPECT_NE(out.find("Invalid height ratio"), std::string::npos) << out;
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 1.0f);
 }
 
 TEST(ConsoleConfig, SaveLoadResetRoundTrip) {

@@ -159,13 +159,29 @@ namespace Engine {
             }
         }
 
-        ImGui::SetNextWindowSize(ImVec2(640, 300), ImGuiCond_FirstUseEver);
+        if (m_PendingHeightRatio >= 0.0f) {
+            // con_height: apply requested height ratio once.
+            const float viewportH = ImGui::GetMainViewport()->Size.y;
+            const float curW = ImGui::GetWindowSize().x;
+            ImGui::SetNextWindowSize(
+                ImVec2(curW > 0.0f ? curW : 640.0f, viewportH * m_PendingHeightRatio),
+                ImGuiCond_Always);
+            m_PendingHeightRatio = -1.0f;
+        } else {
+            ImGui::SetNextWindowSize(ImVec2(640, 300), ImGuiCond_FirstUseEver);
+        }
         ImGui::SetNextWindowSizeConstraints(ImVec2(320, 150), ImVec2(FLT_MAX, FLT_MAX));
         // p_open 指向面板自己的 m_Visible。菜单项写的是 PanelVisibility::console，
         // 两者是两个 bool —— 因此 EngineEditor 每帧做**双向**同步
         // （菜单 → 面板，绘制后回读面板 → 菜单），关闭按钮与菜单项才恒等。
         // 单向同步会让关闭按钮按了又弹回，单留 p_open 则菜单项失效。
         ImGui::Begin("Console", &m_Visible);
+        {
+            // Reflect manual resizes in the reported ratio.
+            const float viewportH = ImGui::GetMainViewport()->Size.y;
+            if (viewportH > 0.0f)
+                m_HeightRatio = ImGui::GetWindowSize().y / viewportH;
+        }
 
         // ── 工具栏 ──
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 2));

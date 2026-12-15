@@ -66,3 +66,16 @@ TEST(ConsolePanelPing, ReplacementCallbackSupersedesPrevious) {
     EXPECT_EQ(first, 0);
     EXPECT_EQ(second, 1);
 }
+
+TEST(ConsolePanelHeight, SetterClampsAndStores) {
+    ConsolePanel panel;
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 0.5f);
+    panel.SetHeightRatio(0.75f);
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 0.75f);
+    panel.SetHeightRatio(2.0f);
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 1.0f);
+    panel.SetHeightRatio(0.0f);
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 0.05f);
+    panel.SetHeightRatio(-1.0f);
+    EXPECT_FLOAT_EQ(panel.GetHeightRatio(), 0.05f);
+}

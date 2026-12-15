@@ -12,6 +12,8 @@
  */
 
 #include "Engine/Types.h"
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>
@@ -31,6 +33,16 @@ namespace Engine {
         void OnImGui();
 
         // ── 显示控制 ──
+        /// Target window height as a fraction of the main viewport
+        /// height (clamped [0.05, 1.0]); applied at the next OnImGui.
+        /// GetHeightRatio returns the last applied/measured ratio.
+        void SetHeightRatio(float ratio) {
+            if (!std::isfinite(ratio)) return;
+            m_PendingHeightRatio = std::clamp(ratio, 0.05f, 1.0f);
+            m_HeightRatio = m_PendingHeightRatio;
+        }
+        float GetHeightRatio() const { return m_HeightRatio; }
+
         void SetVisible(bool visible);
         bool IsVisible() const { return m_Visible; }
         void ToggleVisibility();
@@ -104,6 +116,8 @@ namespace Engine {
         // 初始化为 true。此前默认 false 使 OnImGui 在开头早退，于是
         // View > Console 这个菜单项永远没有可见效果 —— 一个死控件。
         bool m_Visible = true;
+        float m_HeightRatio = 0.5f;
+        float m_PendingHeightRatio = -1.0f; // <0 = nothing pending
         bool m_AutoScroll = true;
         bool m_ScrollToBottom = false;
 
