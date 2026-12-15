@@ -321,6 +321,14 @@ public:
   // Frame-rate cap from settings (0 = uncapped); applied by sleeping
   // the remainder of the frame budget at the end of Run()'s loop.
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
+  float ProductionRenderScale() const { return m_RenderScale; }
+
+  /// Render-target size under a render scale: round(w*scale) clamped
+  /// to >= 1px per axis. Non-finite or non-positive scale means 1.0
+  /// (identity), matching ApplyEngineSettings' sanitation.
+  static void ScaledRenderSize(uint32_t width, uint32_t height,
+                               float scale, uint32_t* outWidth,
+                               uint32_t* outHeight);
 
   // E2.3 image-based lighting. The baker loads a real Radiance .hdr, converts
   // it to a cubemap, and bakes irradiance/prefilter/BRDF LUT on the production
@@ -713,6 +721,11 @@ private:
   std::filesystem::file_time_type m_SettingsLastWrite{};
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
+  float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]
+  // Per-frame scaled MSAA dimensions (0 = scaling inactive this frame,
+  // e.g. pane/viewport-rect mode or scale == 1).
+  uint32_t m_ActiveRenderWidth = 0;
+  uint32_t m_ActiveRenderHeight = 0;
   // Engine settings (config/engine_settings.json): shadow + MSAA tiers.
   // Loaded in InitWindow; member defaults apply headless/unloaded.
   EngineSettings m_EngineSettings;
