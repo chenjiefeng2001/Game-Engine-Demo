@@ -23,6 +23,7 @@ AudioClip::AudioClip(AudioClip&& other) noexcept
     : Resource(std::move(other))
     , m_BufferID(other.m_BufferID)
     , m_Info(other.m_Info)
+    , m_PcmData(std::move(other.m_PcmData))
 {
     other.m_BufferID = 0;
     other.m_Info = {};
@@ -34,6 +35,7 @@ AudioClip& AudioClip::operator=(AudioClip&& other) noexcept {
         Resource::operator=(std::move(other));
         m_BufferID = other.m_BufferID;
         m_Info = other.m_Info;
+        m_PcmData = std::move(other.m_PcmData);
         other.m_BufferID = 0;
         other.m_Info = {};
     }
@@ -138,6 +140,9 @@ bool AudioClip::LoadPCM(const AudioData& audioData) {
         return false;
     }
     m_Info = audioData.info;
+    // Retain decoded PCM so canonical IAudioEngine playback
+    // (CreateBuffer -> IAudioSource::Play) is available (9.221).
+    m_PcmData = audioData.pcmData;
     return true;
 }
 
@@ -152,6 +157,8 @@ void AudioClip::Release() {
         m_BufferID = 0;
     }
     m_Info = {};
+    m_PcmData.clear();
+    m_PcmData.shrink_to_fit();
     SetState(ResourceState::Unloaded);
 }
 

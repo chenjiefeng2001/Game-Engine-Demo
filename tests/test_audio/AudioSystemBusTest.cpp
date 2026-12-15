@@ -1,10 +1,11 @@
-// AudioSystem bus gains (9.220): EffectiveBusGain pure semantics +
-// PlayOneShot volume/bus overloads land the effective gain on the
-// created source (recorded by a fake engine). Clip loading needs a
-// real OpenAL context, so a real OpenALAudioEngine provides it; the
-// playback engine under test is a recording fake whose source has
-// native handle 0 (raw bind fails AFTER properties are set — the
-// production order — which is exactly what these assertions observe).
+// AudioSystem bus gains (9.220) + canonical one-shot path (9.221):
+// EffectiveBusGain pure semantics; PlayOneShot volume/bus overloads
+// land the effective gain on the created source (recorded by a fake
+// engine); clips retaining decoded PCM play through
+// CreateBuffer -> IAudioSource::Play with the buffer owned by the
+// tracking entry and destroyed on reclaim. Clip loading needs a real
+// OpenAL context, so a real OpenALAudioEngine provides it; the
+// playback engine under test is a recording fake.
 
 #include <gtest/gtest.h>
 
@@ -63,13 +64,35 @@ std::vector<uint8_t> MakeWav16(uint16_t channels, uint32_t sampleRate,
     return w;
 }
 
+class FakeBuffer final : public IAudioBuffer {
+public:
+    explicit FakeBuffer(const AudioClipInfo& info) : m_Info(info) {}
+    AudioStatus Load(const void*, int32, const AudioClipInfo&) override {
+        return AudioStatus::Ok;
+    }
+    AudioClipInfo GetInfo() const override { return m_Info; }
+    int32 GetDataSize() const override { return m_Info.dataSize; }
+    AudioStatus GetLastStatus() const override { return AudioStatus::Ok; }
+    void Invalidate() override {}
+    bool IsOwnedBy(const void*) const override { return true; }
+    uint32 GetNativeHandle() const override { return 0; }
+
+private:
+    AudioClipInfo m_Info;
+};
+
 class FakeSource final : public IAudioSource {
 public:
-    AudioStatus Play(std::shared_ptr<IAudioBuffer>) override { return AudioStatus::Ok; }
+    AudioStatus Play(std::shared_ptr<IAudioBuffer> buffer) override {
+        playedBuffer = std::move(buffer);
+        ++playCalls;
+        playState = PlayState::Playing;
+        return AudioStatus::Ok;
+    }
     AudioStatus Stop() override { return AudioStatus::Ok; }
     AudioStatus Pause() override { return AudioStatus::Ok; }
     AudioStatus Resume() override { return AudioStatus::Ok; }
-    PlayState GetState() const override { return PlayState::Stopped; }
+    PlayState GetState() const override { return playState; }
     bool IsPlaying() const override { return false; }
     AudioStatus GetLastStatus() const override { return AudioStatus::Ok; }
     AudioStatus SetPosition(const Vec3& p) override {
@@ -109,6 +132,9 @@ public:
     float32 volume = -1.0f;
     float32 pitch = -1.0f;
     bool looping = true;
+    PlayState playState = PlayState::Initial;
+    std::shared_ptr<IAudioBuffer> playedBuffer;
+    int playCalls = 0;
     int setPositionCalls = 0;
     int setVolumeCalls = 0;
 };
@@ -120,11 +146,17 @@ public:
     bool IsInitialized() const override { return true; }
     AudioEngineState GetState() const override { return AudioEngineState::Ready; }
     AudioStatus GetLastStatus() const override { return AudioStatus::Ok; }
-    std::shared_ptr<IAudioBuffer> CreateBuffer(const void*, int32,
-                                               const AudioClipInfo&) override {
-        return nullptr;
+    std::shared_ptr<IAudioBuffer> CreateBuffer(const void*, int32 size,
+                                               const AudioClipInfo& info) override {
+        ++createBufferCalls;
+        lastBufferSize = size;
+        lastBufferInfo = info;
+        return std::make_shared<FakeBuffer>(info);
     }
-    AudioStatus DestroyBuffer(IAudioBuffer*) override { return AudioStatus::Ok; }
+    AudioStatus DestroyBuffer(IAudioBuffer*) override {
+        ++destroyBufferCalls;
+        return AudioStatus::Ok;
+    }
     std::shared_ptr<IAudioSource> CreateSource() override {
         ++createSourceCalls;
         lastSource = std::make_shared<FakeSource>();
@@ -149,6 +181,10 @@ public:
 
     int createSourceCalls = 0;
     int destroySourceCalls = 0;
+    int createBufferCalls = 0;
+    int destroyBufferCalls = 0;
+    int32 lastBufferSize = -1;
+    AudioClipInfo lastBufferInfo{};
     std::shared_ptr<FakeSource> lastSource;
 };
 
@@ -216,6 +252,58 @@ TEST(AudioSystemBus, PlayOneShotLandsVolumeAndBusGainOnSource) {
     PlayOneShot(fake, emptyClip, AudioBus::Sfx, gains, Vec3(), 1.0f);
     EXPECT_EQ(fake.createSourceCalls, before);
 
+    // Canonical plays above tracked entries; stop them all so the
+    // process-global list is clean for later suites.
+    StopAllOneShots(fake);
+    EXPECT_EQ(GetActiveOneShotCount(), 0);
+
     clip.Release(); // while the engine context is still current
+    realEngine.Shutdown();
+}
+
+TEST(AudioSystemBus, CanonicalPlayOneShotUsesEngineBufferAndReclaims) {
+    OpenALAudioEngine realEngine;
+    if (!realEngine.Init()) {
+        GTEST_SKIP() << "OpenAL device unavailable; clip load skipped";
+    }
+    AudioClip clip;
+    const std::vector<uint8_t> wav = MakeWav16(1, 44100, 2205);
+    ASSERT_TRUE(clip.LoadFromMemory(wav.data(), wav.size(), "wav"));
+    ASSERT_TRUE(clip.IsValid());
+    ASSERT_TRUE(clip.HasPcmData());
+    ASSERT_EQ(clip.GetPcmSize(), 4410); // 2205 frames x mono16
+
+    FakeEngine fake;
+    const int32 baseline = GetActiveOneShotCount();
+
+    PlayOneShot(fake, clip, Vec3(), 0.5f);
+    ASSERT_EQ(fake.createBufferCalls, 1);
+    EXPECT_EQ(fake.lastBufferSize, 4410);
+    EXPECT_EQ(fake.lastBufferInfo.sampleRate, 44100);
+    ASSERT_NE(fake.lastSource, nullptr);
+    EXPECT_EQ(fake.lastSource->playCalls, 1);
+    EXPECT_NE(fake.lastSource->playedBuffer, nullptr);
+    EXPECT_FLOAT_EQ(fake.lastSource->volume, 0.5f);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline + 1);
+
+    // Still playing: UpdateOneShots keeps it.
+    UpdateOneShots(fake);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline + 1);
+    EXPECT_EQ(fake.destroyBufferCalls, 0);
+
+    // Finished: reclaimed with buffer destroyed after the source.
+    fake.lastSource->playState = PlayState::Stopped;
+    UpdateOneShots(fake);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline);
+    EXPECT_EQ(fake.destroyBufferCalls, 1);
+
+    // StopAll path also destroys the buffer.
+    PlayOneShot(fake, clip, Vec3(), 1.0f);
+    ASSERT_EQ(GetActiveOneShotCount(), baseline + 1);
+    StopAllOneShots(fake);
+    EXPECT_EQ(GetActiveOneShotCount(), baseline);
+    EXPECT_EQ(fake.destroyBufferCalls, 2);
+
+    clip.Release();
     realEngine.Shutdown();
 }
