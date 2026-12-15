@@ -100,6 +100,14 @@ public:
   Application(IGraphicsFactory &factory, bool headless = false);
   virtual ~Application();
 
+  // ── Settings file operations (console config command) ──
+  // Save overwrites the file at path with the live settings object.
+  // Load applies the file (missing file -> defaults created, per
+  // EngineSettings::Load) and re-applies to live state immediately.
+  bool SaveEngineSettingsFile(const std::string& path);
+  void LoadEngineSettingsFile(const std::string& path);
+  void ResetEngineSettingsToDefaults();
+
   // ── 全局实例（Phase 7 bridge 访问用） ──
   static Application* s_Instance;
   static Application* GetInstance() { return s_Instance; }
