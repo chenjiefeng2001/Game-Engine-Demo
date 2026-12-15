@@ -499,8 +499,38 @@ void GL46CommandList::ResourceBarrier(uint32 count, const ResourceBarrierDesc* b
     }
 }
 
-void GL46CommandList::SetConstantBuffer(uint32, uint32, IRHIBuffer*, uint64_t, uint64_t) {}
-void GL46CommandList::SetShaderResource(uint32, uint32, IRHITexture*) {}
+void GL46CommandList::SetConstantBuffer(uint32 set, uint32 binding,
+                                        IRHIBuffer* buffer, uint64_t offset,
+                                        uint64_t size) {
+    (void)set; // GL46: uniform block binding point = binding (sets are
+               // a Vulkan/D3D12 concept; GL has separate binding spaces)
+    if (!m_Impl->isRecording || !m_GL || !buffer) return;
+    auto* glBuf = dynamic_cast<GL46Buffer*>(buffer);
+    if (!glBuf || glBuf->GetGLHandle() == 0) {
+        s_Log.Warn("SetConstantBuffer: buffer is not a GL46 buffer with a handle");
+        return;
+    }
+    m_GL->BindBufferRange(GL_UNIFORM_BUFFER, binding, glBuf->GetGLHandle(),
+                          static_cast<GLintptr>(offset),
+                          static_cast<GLsizeiptr>(size));
+}
+
+void GL46CommandList::SetShaderResource(uint32 set, uint32 binding,
+                                        IRHITexture* texture) {
+    (void)set; // GL46: texture unit = binding (see SetConstantBuffer)
+    if (!m_Impl->isRecording || !m_GL || !texture) return;
+    if (binding >= 32) {
+        s_Log.Warn("SetShaderResource: binding {} exceeds 32 texture units", binding);
+        return;
+    }
+    auto* glTex = dynamic_cast<GL46Texture*>(texture);
+    if (!glTex || glTex->GetGLHandle() == 0) {
+        s_Log.Warn("SetShaderResource: texture is not an allocated GL46 texture");
+        return;
+    }
+    m_GL->ActiveTexture(GL_TEXTURE0 + binding);
+    m_GL->BindTexture(GL_TEXTURE_2D, glTex->GetGLHandle());
+}
 
 void GL46CommandList::Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) {
     if (!m_Impl->isRecording || !m_GL) {

@@ -200,6 +200,8 @@ struct GraphicsProgDescInfo {
 static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
     { "gl46_probe_vs", "gl46_probe_ps", "gl46_probe.vert", "gl46_probe.frag", "PS_Gl46Probe" },
     { "gl46_tri_vs", "gl46_tri_ps", "gl46_tri.vert", "gl46_tri.frag", "PS_Gl46Tri" },
+    { "gl46_tex_vs", "gl46_tex_ps", "gl46_tex.vert", "gl46_tex.frag", "PS_Gl46Tex" },
+    { "gl46_ubo_vs", "gl46_ubo_ps", "gl46_ubo.vert", "gl46_ubo.frag", "PS_Gl46Ubo" },
 };
 
 uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {
@@ -313,8 +315,102 @@ std::shared_ptr<IRHIBuffer> GL46Device::CreateBuffer(const RHIBufferDesc& desc) 
     return buffer;
 }
 
-std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc&) {
-    return std::make_shared<GL46Texture>();
+namespace {
+
+struct GLTextureFormatInfo {
+    GLint internalFormat = 0;
+    GLenum format = 0;
+    GLenum type = GL_UNSIGNED_BYTE;
+};
+
+// Subset needed by current RHI graphics consumers; unmapped formats
+// return {} and the caller leaves the texture unallocated (handle 0,
+// dims still recorded) rather than guessing a layout.
+GLTextureFormatInfo ToGLTextureFormat(Format format) {
+    switch (format) {
+        case Format::RGBA8_UNorm:  return {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
+        case Format::RGBA8_sRGB:   return {GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE};
+        // BGRA8: vendor glad exposes no GL_BGRA8 internal format; left
+        // unmapped (handle 0) rather than guessing a swizzle layout.
+        case Format::RGBA8_SNorm:  return {GL_RGBA8_SNORM, GL_RGBA, GL_BYTE};
+        case Format::RGBA8_UInt:   return {GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE};
+        case Format::RGBA8_SInt:   return {GL_RGBA8I, GL_RGBA_INTEGER, GL_BYTE};
+        case Format::R8_UNorm:     return {GL_R8, GL_RED, GL_UNSIGNED_BYTE};
+        case Format::R8_SNorm:    return {GL_R8_SNORM, GL_RED, GL_BYTE};
+        case Format::R8_UInt:     return {GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE};
+        case Format::R8_SInt:     return {GL_R8I, GL_RED_INTEGER, GL_BYTE};
+        case Format::RG8_UNorm:   return {GL_RG8, GL_RG, GL_UNSIGNED_BYTE};
+        case Format::RG8_SNorm:   return {GL_RG8_SNORM, GL_RG, GL_BYTE};
+        case Format::RG16_UNorm:  return {GL_RG16, GL_RG, GL_UNSIGNED_SHORT};
+        case Format::RGBA16_Float:return {GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT};
+        case Format::R16_Float:   return {GL_R16F, GL_RED, GL_HALF_FLOAT};
+        case Format::R32_Float:   return {GL_R32F, GL_RED, GL_FLOAT};
+        case Format::RGBA32_Float:return {GL_RGBA32F, GL_RGBA, GL_FLOAT};
+        case Format::D32_Float:         return {GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT};
+        case Format::D24_UNorm_S8_UInt: return {GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8};
+        default:                    return {};
+    }
+}
+
+} // namespace
+
+std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc& desc) {
+    auto texture = std::make_shared<GL46Texture>();
+    texture->SetSize(desc.width, desc.height, desc.format);
+    if (!m_GL || m_IsStub || desc.width == 0 || desc.height == 0) {
+        return texture; // recorded dims, no GL allocation
+    }
+    if (desc.depth > 1 || desc.sampleCount > 1) {
+        s_Log.Warn("CreateTexture: 3D/multisample textures not yet supported "
+                   "({}x{}x{} x{}, {} samples); returning unallocated",
+                   desc.width, desc.height, desc.depth, desc.arrayLayers,
+                   desc.sampleCount);
+        return texture;
+    }
+    const GLTextureFormatInfo info = ToGLTextureFormat(desc.format);
+    if (info.internalFormat == 0) {
+        s_Log.Warn("CreateTexture: format {} not mapped to GL; returning unallocated",
+                   static_cast<int>(desc.format));
+        return texture;
+    }
+
+    GladGLContext& gl = *m_GL;
+    uint32_t handle = 0;
+    const bool layered = desc.arrayLayers > 1;
+    gl.CreateTextures(layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, 1, &handle);
+    if (handle == 0) return texture;
+    const uint32_t levels = std::max(1u, desc.mipLevels);
+    if (layered) {
+        gl.TextureStorage3D(handle, static_cast<GLint>(levels), info.internalFormat,
+                            static_cast<GLsizei>(desc.width),
+                            static_cast<GLsizei>(desc.height),
+                            static_cast<GLsizei>(desc.arrayLayers));
+    } else {
+        gl.TextureStorage2D(handle, static_cast<GLint>(levels), info.internalFormat,
+                            static_cast<GLsizei>(desc.width),
+                            static_cast<GLsizei>(desc.height));
+    }
+    gl.TextureParameteri(handle, GL_TEXTURE_MIN_FILTER,
+                         levels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    gl.TextureParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl.TextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl.TextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (desc.initialData) {
+        if (layered) {
+            // Single-layer upload to layer 0 via 2D subimage.
+            gl.TextureSubImage3D(handle, 0, 0, 0, 0,
+                                 static_cast<GLsizei>(desc.width),
+                                 static_cast<GLsizei>(desc.height), 1,
+                                 info.format, info.type, desc.initialData);
+        } else {
+            gl.TextureSubImage2D(handle, 0, 0, 0,
+                                 static_cast<GLsizei>(desc.width),
+                                 static_cast<GLsizei>(desc.height),
+                                 info.format, info.type, desc.initialData);
+        }
+    }
+    texture->SetGLHandle(handle);
+    return texture;
 }
 
 std::shared_ptr<IRHIPipelineState> GL46Device::CreateGraphicsPSO(const GraphicsPSODesc& desc) {

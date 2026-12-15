@@ -13,9 +13,9 @@ namespace RHI {
 // GL46Buffer 的析构在 GL46Device.cpp 中实现
 // 此文件仅包含无冲突的函数
 
-uint32_t GL46Texture::GetWidth() const noexcept { return 0; }
-uint32_t GL46Texture::GetHeight() const noexcept { return 0; }
-Format GL46Texture::GetFormat() const noexcept { return Format::RGBA8_UNorm; }
+uint32_t GL46Texture::GetWidth() const noexcept { return m_Width; }
+uint32_t GL46Texture::GetHeight() const noexcept { return m_Height; }
+Format GL46Texture::GetFormat() const noexcept { return m_Format; }
 
 void GL46SwapChain::Present() {}
 void GL46SwapChain::Resize(uint32_t, uint32_t) {}

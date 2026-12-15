@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (4 files)
+// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (8 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -620,6 +620,30 @@ void main() {
     v_uv = p;
 }
 )GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_tex.frag  md5:b5afbd406e9787460bd0985b4179aa41
+    { "gl46_tex.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 texture probe fragment (9.244, G3): samples the bound texture
+// at the center quadrant; with NEAREST filtering the screen center
+// resolves to texel (1,1).
+layout(binding = 0) uniform sampler2D u_tex;
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+void main() {
+    o_color = texture(u_tex, v_uv * 0.5 + vec2(0.25));
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_tex.vert  md5:8cdf021980f155ffe280f909bb28e273
+    { "gl46_tex.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 texture probe vertex shader (9.244, G3).
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    v_uv = p;
+}
+)GLSL_EMBED_7F3A" },
     // assets/shaders/gl46_tri.frag  md5:7b78e8ca0ebd0eefbf6e05a1659f742d
     { "gl46_tri.frag",
       R"GLSL_EMBED_7F3A(#version 460 core
@@ -641,6 +665,28 @@ out vec4 v_color;
 void main() {
     gl_Position = vec4(a_pos, 1.0);
     v_color = a_color;
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_ubo.frag  md5:78750d801a3d8787b333110cc38ca5e0
+    { "gl46_ubo.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 UBO probe fragment (9.244, G3): color comes from the binding-0
+// uniform block, proving SetConstantBuffer range binding end to end.
+layout(std140, binding = 0) uniform ProbeBlock {
+    vec4 color;
+} u_block;
+layout(location = 0) out vec4 o_color;
+void main() {
+    o_color = u_block.color;
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_ubo.vert  md5:9e573f68d55466293dc68b89dec9194a
+    { "gl46_ubo.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 UBO probe vertex shader (9.244, G3).
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 )GLSL_EMBED_7F3A" },
 };

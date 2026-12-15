@@ -5,3 +5,7 @@ gl46_probe.vert
 gl46_probe.frag
 gl46_tri.vert
 gl46_tri.frag
+gl46_tex.vert
+gl46_tex.frag
+gl46_ubo.vert
+gl46_ubo.frag
