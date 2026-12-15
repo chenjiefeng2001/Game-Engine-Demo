@@ -30,11 +30,36 @@
 
 namespace Engine { namespace Audio {
 
+    // ── Bus gains ──────────────────────────────────────────────────
+    // 与 EngineSettings::Audio 的 musicVolume/sfxVolume 对应的总线增益
+    // 载体（默认值与设置模板一致；由调用方——如 Application 的已消毒
+    // 设置缓存——注入，AudioSystem 本身不读全局设置）。9.220 起
+    // PlayOneShot 可按 bus 乘增益后落到源音量。
+    enum class AudioBus : uint8 {
+        Music = 0,
+        Sfx   = 1,
+    };
+
+    struct AudioBusGains {
+        float music = 0.8f;
+        float sfx   = 1.0f;
+        [[nodiscard]] float Gain(AudioBus bus) const {
+            return bus == AudioBus::Music ? music : sfx;
+        }
+    };
+
+    /**
+     * @brief 有效增益 = clamp(volume) × clamp(busGain)。
+     * 非有限输入回退 1.0（与设置消毒的回退哲学一致）；结果恒在 [0,1]。
+     */
+    float EffectiveBusGain(float volume, float busGain);
+
     /**
      * @brief 播放一次性音效（One-Shot）
      * @param engine  音频引擎（必须已 Init）
      * @param clip    音频资源（必须已 LoadFromFile/LoadFromMemory）
      * @param position 世界坐标位置（可选，默认原点）
+     * @param volume  播放音量 [0,1]（钳制；默认 1.0）
      *
      * 内部创建临时 IAudioSource，播放后自动加入跟踪列表。
      * 需要调用 UpdateOneShots() 来回收已完成播放的音源。
@@ -42,7 +67,16 @@ namespace Engine { namespace Audio {
      * @note 如果 clip 或 engine 无效，静默忽略。
      */
     void PlayOneShot(class IAudioEngine& engine, class AudioClip& clip,
-                     const Vec3& position = Vec3(0.0f, 0.0f, 0.0f));
+                     const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
+                     float volume = 1.0f);
+
+    /**
+     * @brief 按总线增益播放一次性音效：源音量 = EffectiveBusGain(volume, gains.Gain(bus))
+     */
+    void PlayOneShot(class IAudioEngine& engine, class AudioClip& clip,
+                     AudioBus bus, const AudioBusGains& gains,
+                     const Vec3& position = Vec3(0.0f, 0.0f, 0.0f),
+                     float volume = 1.0f);
 
     /**
      * @brief 更新并回收已播放完的一次性音效
