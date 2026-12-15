@@ -359,6 +359,12 @@ public:
     int32_t BindEditSceneSpriteTextures();
 
 private:
+    /// Register session-backed console commands (save/load/undo/redo)
+    /// in the EngineCore registry, shadowing the built-in NYI stubs
+    /// for the session's lifetime; unregistered in the destructor.
+    void RegisterEditorConsoleCommands();
+    void UnregisterEditorConsoleCommands();
+
     void Emit(int32_t type, const std::string& payload);
     void PublishRuntimeState() noexcept;
     void RealignBindings();

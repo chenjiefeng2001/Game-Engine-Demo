@@ -1,0 +1,61 @@
+// EditorSession console commands (save/load/undo/redo): the
+// EngineCore builtins are NYI stubs; a live EditorSession shadows
+// them with handlers bound to its real project APIs for exactly its
+// lifetime (register in ctor, unregister in dtor).
+
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include "EditorSession.h"
+#include "Engine/ConsoleCommandRegistry.h"
+
+using namespace Engine;
+
+namespace {
+
+bool Execute(const char* input, std::string& out) {
+    return ConsoleCommandRegistry::Instance().Execute(input, out);
+}
+
+} // namespace
+
+TEST(EditorConsole, BuiltinStubsShownWithoutSession) {
+    // No live session in this process at this point (previous suites
+    // balance their register/unregister pairs).
+    std::string out;
+    ASSERT_TRUE(Execute("undo", out));
+    EXPECT_NE(out.find("NYI: editor action history"), std::string::npos) << out;
+}
+
+TEST(EditorConsole, SessionShadowsStubsAndUnregistersAfter) {
+    {
+        editor_bridge::EditorSession session;
+
+        std::string out;
+        ASSERT_TRUE(Execute("undo", out));
+        EXPECT_NE(out.find("Nothing to undo"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("redo", out));
+        EXPECT_NE(out.find("Nothing to redo"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("save", out));
+        EXPECT_NE(out.find("Save failed"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("save some/path.scene", out));
+        EXPECT_NE(out.find("Save failed"), std::string::npos) << out;
+        EXPECT_NE(out.find("path ignored"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("load", out));
+        EXPECT_NE(out.find("Usage:"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("load no/manifest.json no/scene.scene", out));
+        EXPECT_NE(out.find("Load failed"), std::string::npos) << out;
+    }
+    // Session destroyed: builtin stubs restored by Unregister.
+    std::string out;
+    ASSERT_TRUE(Execute("undo", out));
+    EXPECT_NE(out.find("NYI: editor action history"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("save", out));
+    EXPECT_NE(out.find("NYI: serialization"), std::string::npos) << out;
+}

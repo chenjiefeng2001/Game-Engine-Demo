@@ -131,6 +131,7 @@ namespace {
 void ConsoleCommandRegistry::RegisterBuiltins() {
     if (m_BuiltinsRegistered) return;
     m_BuiltinsRegistered = true;
+    m_RegisteringBuiltins = true;
 
     // ================================================================
     // 1. 帮助 / 信息类
@@ -1346,6 +1347,7 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
             }
         }
     });
+    m_RegisteringBuiltins = false;
 }
 
 // ============================================================
@@ -1383,10 +1385,40 @@ void ConsoleCommandRegistry::Register(const ConsoleCommand& cmd) {
         else                                    enriched.category = "General";
     }
 
+    if (!m_RegisteringBuiltins) {
+        // First external registration: snapshot the pristine builtin
+        // set, then preserve any builtin this registration displaces
+        // so Unregister can restore it (shadow semantics, refcounted
+        // for overlapping sessions: only the last unregister restores).
+        if (m_BuiltinSnapshot.empty()) m_BuiltinSnapshot = m_Commands;
+        auto snapshotIt = m_BuiltinSnapshot.find(enriched.name);
+        if (snapshotIt != m_BuiltinSnapshot.end()) {
+            auto& shadow = m_ShadowedBuiltins[enriched.name];
+            if (shadow.refCount == 0) {
+                auto current = m_Commands.find(enriched.name);
+                shadow.builtin = (current != m_Commands.end())
+                                     ? current->second
+                                     : snapshotIt->second;
+            }
+            ++shadow.refCount;
+        }
+    }
+
     m_Commands[enriched.name] = std::move(enriched);
 }
 
 void ConsoleCommandRegistry::Unregister(const std::string& name) {
+    auto shadowed = m_ShadowedBuiltins.find(name);
+    if (shadowed != m_ShadowedBuiltins.end()) {
+        if (--shadowed->second.refCount <= 0) {
+            m_Commands[name] = std::move(shadowed->second.builtin);
+            m_ShadowedBuiltins.erase(shadowed);
+        }
+        return;
+    }
+    // No shadow pending: erasing a present builtin here would break
+    // balanced double-unregister (nested sessions); keep builtins.
+    if (m_BuiltinSnapshot.count(name)) return;
     m_Commands.erase(name);
 }
 
@@ -1612,6 +1644,9 @@ void ConsoleCommandRegistry::PollKeyBindings() {
 void ConsoleCommandRegistry::Clear() {
     m_Commands.clear();
     m_KeyBindings.clear();
+    m_BuiltinSnapshot.clear();
+    m_ShadowedBuiltins.clear();
+    m_RegisteringBuiltins = false;
     m_BuiltinsRegistered = false;
 }
 
