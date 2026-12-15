@@ -477,14 +477,25 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "启用/关闭垂直同步",
         "r_vsync [on|off]",
         [](const std::vector<std::string>& args, std::string& out) {
-            if (args.size() < 2) {
-                out = "Usage: r_vsync on|off\n"
-                      "^3(VSync toggle pending window backend integration)^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; display unavailable^7";
                 return;
             }
-            bool enable = (ToLower(args[1]) == "on" || args[1] == "1");
-            out = "^2VSync^7 " + std::string(enable ? "ON" : "OFF")
-                + " ^3(implementation pending)^7";
+            if (args.size() < 2) {
+                out = std::string("VSync: ") +
+                      (app->ProductionVSyncEnabled() ? "ON" : "OFF");
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            if (arg != "on" && arg != "off" && arg != "1" && arg != "0") {
+                out = "^1Invalid VSync value:^7 '" + args[1] + "'. Use on|off";
+                return;
+            }
+            const bool enable = (arg == "on" || arg == "1");
+            const bool applied = app->SetProductionVSync(enable);
+            out = "^2VSync^7 " + std::string(enable ? "ON" : "OFF") +
+                  (applied ? "" : " ^3(no window; stored only)^7");
         }
     });
 
@@ -493,15 +504,26 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "显示/限制最大帧率",
         "r_fps [max_fps]",
         [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; display unavailable^7";
+                return;
+            }
             if (args.size() < 2) {
-                out = "Current FPS limit: unlimited (check Performance window for actual FPS)";
+                const int32 cap = app->ProductionTargetFpsCap();
+                out = cap > 0 ? "Current FPS limit: " + std::to_string(cap)
+                              : "Current FPS limit: unlimited";
                 return;
             }
             int32 fps;
-            if (SafeStoi(args[1], fps) && fps > 0) {
-                out = "^2FPS limit set to^7 " + std::to_string(fps) + " ^3(NYI: frame pacing)^7";
+            if (SafeStoi(args[1], fps) && fps >= 0) {
+                app->SetProductionTargetFpsCap(fps);
+                out = fps > 0
+                          ? "^2FPS limit set to^7 " + std::to_string(fps)
+                          : "^2FPS limit removed (unlimited)^7";
             } else {
-                out = "^1Invalid FPS:^7 '" + args[1] + "'. Use a positive number.";
+                out = "^1Invalid FPS:^7 '" + args[1] +
+                      "'. Use 0 (unlimited) or a positive number.";
             }
         }
     });
@@ -511,7 +533,18 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "切换全屏/窗口模式",
         "r_fullscreen",
         [](const std::vector<std::string>&, std::string& out) {
-            out = "^3Fullscreen toggle — pending window backend integration^7";
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; display unavailable^7";
+                return;
+            }
+            if (!app->ToggleProductionFullscreen()) {
+                out = "^3No window (headless); fullscreen unavailable^7";
+                return;
+            }
+            out = app->ProductionFullscreen()
+                      ? "^2Fullscreen ON^7"
+                      : "^2Fullscreen OFF (windowed)^7";
         }
     });
 
