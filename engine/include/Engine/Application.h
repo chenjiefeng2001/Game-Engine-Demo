@@ -324,6 +324,17 @@ public:
   // Frame-rate cap from settings (0 = uncapped); applied by sleeping
   // the remainder of the frame budget at the end of Run()'s loop.
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
+  /// Transient FPS cap (console); settings reload remains authoritative.
+  void SetProductionTargetFpsCap(int32_t cap);
+  /// Transient VSync state; applied live when a window exists.
+  /// Returns true when applied to a window (false headless: stored only).
+  bool ProductionVSyncEnabled() const { return m_VSyncEnabled; }
+  bool SetProductionVSync(bool enabled);
+  /// Toggle fullscreen on the live window; false when headless/no window.
+  bool ToggleProductionFullscreen();
+  bool ProductionFullscreen() const {
+    return m_Window && m_Window->IsFullscreen();
+  }
   float ProductionRenderScale() const { return m_RenderScale; }
 
   // ── Hi-Z occlusion (gated; default off = zero behavior change) ──
@@ -784,6 +795,7 @@ private:
   std::filesystem::file_time_type m_SettingsLastWrite{};
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
+  bool m_VSyncEnabled = true; // settings vsync / transient console state
   float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]
   // Hi-Z occlusion state (see SetProductionHiZEnabled).
   std::unique_ptr<Rendering::HiZPyramid> m_ProductionHiZ;

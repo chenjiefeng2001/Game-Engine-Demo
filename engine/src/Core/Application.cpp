@@ -1278,6 +1278,7 @@ Application::BuildProductionShadowConfig() const {
 
 void Application::ApplyEngineSettings(bool reinitializeShadow) {
   const EngineSettings::Graphics gfx = m_EngineSettings.GetGraphics();
+  m_VSyncEnabled = gfx.vsync;
   if (m_Window) m_Window->SetVSync(gfx.vsync);
   m_TargetFpsCap = std::max(0, gfx.targetFPS);
   m_PostFxEnabled = gfx.enablePostFX;
@@ -1372,6 +1373,22 @@ void Application::ApplyAudioSettingsToEngine() {
 
 bool Application::ProductionAudioReady() const {
   return m_AudioEngine && m_AudioEngine->IsInitialized();
+}
+
+void Application::SetProductionTargetFpsCap(int32_t cap) {
+  m_TargetFpsCap = std::max(0, cap);
+}
+
+bool Application::SetProductionVSync(bool enabled) {
+  m_VSyncEnabled = enabled;
+  if (m_Window) m_Window->SetVSync(enabled);
+  return m_Window != nullptr;
+}
+
+bool Application::ToggleProductionFullscreen() {
+  if (!m_Window) return false;
+  m_Window->SetFullscreen(!m_Window->IsFullscreen());
+  return true;
 }
 
 void Application::SetProductionAudioMasterVolume(float volume) {
