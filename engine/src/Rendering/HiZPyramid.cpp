@@ -104,6 +104,48 @@ uint32_t HiZPyramid::LevelCountFor(uint32_t width, uint32_t height) noexcept {
     return levels;
 }
 
+uint32_t HiZPyramid::LevelForRect(uint32_t rectW, uint32_t rectH,
+                                  uint32_t levelCount) noexcept {
+    if (levelCount == 0) return 0;
+    uint32_t v = std::max(rectW, rectH);
+    uint32_t level = 0;
+    while (v > 1) {
+        v >>= 1;
+        ++level;
+    }
+    return std::min(level, levelCount - 1);
+}
+
+bool HiZPyramid::QueryRectMaxMinDepth(uint32_t level, uint32_t x, uint32_t y,
+                                      uint32_t w, uint32_t h,
+                                      float* outMaxMin) const {
+    if (!m_Ready || !outMaxMin) return false;
+    uint32_t lw = 0, lh = 0;
+    LevelSize(level, &lw, &lh);
+    if (lw == 0 || lh == 0) return false;
+
+    const uint32_t x0 = std::min(x, lw);
+    const uint32_t y0 = std::min(y, lh);
+    const uint32_t x1 = std::min(x + w, lw);
+    const uint32_t y1 = std::min(y + h, lh);
+    if (x1 <= x0 || y1 <= y0) return false;
+
+    const uint32_t cw = x1 - x0;
+    const uint32_t ch = y1 - y0;
+    std::vector<float> texels(static_cast<size_t>(cw) * ch);
+    m_GL.GetTextureSubImage(
+        m_LevelTextures[level], 0, static_cast<GLint>(x0),
+        static_cast<GLint>(y0), 0, static_cast<GLsizei>(cw),
+        static_cast<GLsizei>(ch), 1, GL_RED, GL_FLOAT,
+        static_cast<GLsizei>(texels.size() * sizeof(float)), texels.data());
+    if (m_GL.GetError() != GL_NO_ERROR) return false;
+
+    float mx = texels[0];
+    for (float v : texels) mx = std::max(mx, v);
+    *outMaxMin = mx;
+    return true;
+}
+
 void HiZPyramid::LevelSize(uint32_t level, uint32_t* outWidth,
                            uint32_t* outHeight) const noexcept {
     uint32_t w = 0, h = 0;

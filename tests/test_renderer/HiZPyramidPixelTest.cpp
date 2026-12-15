@@ -34,6 +34,17 @@ TEST(HiZPyramidSize, LevelDimCeilHalves) {
     EXPECT_EQ(HiZPyramid::LevelDim(0, 0), 0u);
 }
 
+TEST(HiZPyramidSize, LevelForRectPicksFloorLog2Clamped) {
+    EXPECT_EQ(HiZPyramid::LevelForRect(1, 1, 5), 0u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(2, 1, 5), 1u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(3, 3, 5), 1u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(4, 1, 5), 2u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(13, 11, 5), 3u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(1920, 1080, 12), 10u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(1920, 1080, 3), 2u);
+    EXPECT_EQ(HiZPyramid::LevelForRect(64, 64, 0), 0u);
+}
+
 TEST(HiZPyramidSize, LevelCountForEndsAtOneByOne) {
     EXPECT_EQ(HiZPyramid::LevelCountFor(1, 1), 1u);
     EXPECT_EQ(HiZPyramid::LevelCountFor(16, 16), 5u);
@@ -148,6 +159,42 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
     pyramid.LevelSize(levels + 3, &ew, &eh);
     EXPECT_EQ(ew, 0u);
     EXPECT_EQ(eh, 0u);
+
+    // QueryRectMaxMinDepth vs CPU reference over refLevels.
+    const auto refMaxMin = [&](uint32_t level, uint32_t x, uint32_t y,
+                               uint32_t w, uint32_t h) {
+        const uint32_t lw = HiZPyramid::LevelDim(kW, level);
+        const uint32_t lh = HiZPyramid::LevelDim(kH, level);
+        const uint32_t x0 = std::min(x, lw), y0 = std::min(y, lh);
+        const uint32_t x1 = std::min(x + w, lw), y1 = std::min(y + h, lh);
+        float mx = 0.0f;
+        bool first = true;
+        for (uint32_t yy = y0; yy < y1; ++yy) {
+            for (uint32_t xx = x0; xx < x1; ++xx) {
+                const float v = refLevels[level][yy * lw + xx];
+                if (first || v > mx) { mx = v; first = false; }
+            }
+        }
+        return mx;
+    };
+    struct QueryCase { uint32_t level, x, y, w, h; };
+    for (const QueryCase& q : {QueryCase{0, 0, 0, kW, kH},
+                               QueryCase{0, 3, 2, 5, 4},
+                               QueryCase{1, 1, 1, 3, 2},
+                               QueryCase{2, 0, 0, 2, 3},
+                               QueryCase{4, 0, 0, 1, 1},
+                               QueryCase{1, 5, 4, 99, 99}}) {
+        float got = -1.0f;
+        ASSERT_TRUE(pyramid.QueryRectMaxMinDepth(q.level, q.x, q.y, q.w, q.h, &got))
+            << "level " << q.level;
+        EXPECT_FLOAT_EQ(got, refMaxMin(q.level, q.x, q.y, q.w, q.h))
+            << "level " << q.level;
+    }
+    // Invalid queries fail cleanly.
+    float dummy = 0.0f;
+    EXPECT_FALSE(pyramid.QueryRectMaxMinDepth(levels, 0, 0, 1, 1, &dummy));
+    EXPECT_FALSE(pyramid.QueryRectMaxMinDepth(0, 0, 0, 0, 4, &dummy));
+    EXPECT_FALSE(pyramid.QueryRectMaxMinDepth(0, 0, 0, 4, 4, nullptr));
 
     // Rebuild at a different size must reallocate and still succeed.
     ASSERT_TRUE(pyramid.BuildFromDepthTexture(depthTex, kW, kH));
