@@ -161,6 +161,13 @@ public:
     bool Render3DFrame() {
         m_Fbo->Clear(0.05f, 0.05f, 0.07f, 1.0f);
         m_Fbo->Bind();
+        // Mirror EngineHost: the 3D production path renders into the
+        // presentation FBO registered on the Application, not into
+        // whatever happens to be bound. Without this the frame went
+        // to the default framebuffer and this fixture read back its
+        // own (cleared) FBO.
+        m_App->SetProductionRenderTargetFbo(m_Fbo->GetFramebufferID());
+        m_App->SetProductionRenderTargetDepthTexture(m_Fbo->GetDepthTextureID());
         m_Factory->GetGLContext().Viewport(0, 0, kWidth, kHeight);
         const bool ok = m_App->RenderProduction3DFrame(
             *m_RenderContext, *m_Scene, kWidth, kHeight);
