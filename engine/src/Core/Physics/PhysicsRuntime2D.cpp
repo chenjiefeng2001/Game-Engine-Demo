@@ -60,11 +60,28 @@ PhysicsRuntime2D::~PhysicsRuntime2D() {
     Stop();
 }
 
-bool PhysicsRuntime2D::Start(Scene& scene, std::string* error) {
+bool PhysicsRuntime2D::Start(Scene& scene, std::string* error,
+                             const Config& config) {
     Stop();
     m_LastError.clear();
 
-    auto world = std::make_shared<Box2DPhysicsWorld>(scene.GetGravity());
+    // Sanitize owner-supplied settings (EngineSettings values come
+    // from a user-editable file): iterations clamp to [1,128], the
+    // gravity scale falls back to 1 when non-finite and clamps to
+    // [0,10].
+    const auto clampIterations = [](int32 value) {
+        return (std::max)(1, (std::min)(128, value));
+    };
+    m_VelocityIterations = clampIterations(config.velocityIterations);
+    m_PositionIterations = clampIterations(config.positionIterations);
+    float32 gravityScale = config.gravityScale;
+    if (!std::isfinite(gravityScale)) gravityScale = 1.0f;
+    gravityScale = (std::max)(0.0f, (std::min)(10.0f, gravityScale));
+
+    const Vec2 sceneGravity = scene.GetGravity();
+    const Vec2 effectiveGravity(sceneGravity.x * gravityScale,
+                                sceneGravity.y * gravityScale);
+    auto world = std::make_shared<Box2DPhysicsWorld>(effectiveGravity);
     if (!world) {
         m_LastError = "cannot create 2D physics world";
         if (error) *error = m_LastError;
@@ -123,7 +140,7 @@ bool PhysicsRuntime2D::Step(float32 realDt, std::string* error) {
 
     SyncKinematicBodies();
     for (int32 i = 0; i < steps; ++i) {
-        m_World->Step(kFixedDt);
+        m_World->Step(kFixedDt, m_VelocityIterations, m_PositionIterations);
     }
     m_Accumulator -= static_cast<float32>(steps) * kFixedDt;
     if (m_Accumulator < 0.0f) m_Accumulator = 0.0f;

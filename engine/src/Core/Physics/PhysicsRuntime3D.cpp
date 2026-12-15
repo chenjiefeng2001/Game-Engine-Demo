@@ -43,14 +43,25 @@ PhysicsRuntime3D::~PhysicsRuntime3D() {
     Stop();
 }
 
-bool PhysicsRuntime3D::Start(Scene& scene, std::string* error) {
+bool PhysicsRuntime3D::Start(Scene& scene, std::string* error,
+                             const Config& runtimeConfig) {
     Stop();
     m_LastError.clear();
 
+    // Same sanitization contract as the 2D runtime.
+    const auto clampIterations = [](int32 value) {
+        return (std::max)(1, (std::min)(128, value));
+    };
+    float32 gravityScale = runtimeConfig.gravityScale;
+    if (!std::isfinite(gravityScale)) gravityScale = 1.0f;
+    gravityScale = (std::max)(0.0f, (std::min)(10.0f, gravityScale));
 
     PhysicsWorldConfig3D config;
     const Vec2 gravity2d = scene.GetGravity();
-    config.gravity = {gravity2d.x, gravity2d.y, 0.0f};
+    config.gravity = {gravity2d.x * gravityScale,
+                      gravity2d.y * gravityScale, 0.0f};
+    config.velocitySteps = clampIterations(runtimeConfig.velocityIterations);
+    config.positionSteps = clampIterations(runtimeConfig.positionIterations);
 
     auto world = std::make_shared<JoltPhysicsWorld>();
     if (!world || !world->Init(config)) {

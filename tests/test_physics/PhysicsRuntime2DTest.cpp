@@ -270,3 +270,32 @@ TEST(T1C_PhysicsRuntime, GravityAccessorsRoundTripAndGateMotion) {
     EXPECT_LT(body->GetTransform().GetPosition().y, startY);
     runtime.Stop();
 }
+
+TEST(T1C_PhysicsRuntime, StartAppliesGravityScaleFromConfig) {
+    Scene scene;
+    auto body = AddObject(scene, "Body", 0.0f, 3.0f);
+    AddBoxCollider(*body, 0.5f, 0.5f);
+    AddRigidBody(*body, RigidBodyMotionType::Dynamic);
+
+    PhysicsRuntime2D::Config config;
+    config.gravityScale = 2.0f;
+    config.velocityIterations = 4;
+    config.positionIterations = 2;
+
+    PhysicsRuntime2D runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    Vec2 gravity;
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, -19.62f, 1e-4f);
+    EXPECT_NEAR(scene.GetGravity().y, -9.81f, 1e-6f)
+        << "scale applies to the world; the scene value is untouched";
+    runtime.Stop();
+
+    // Non-finite scale sanitizes back to 1.
+    config.gravityScale = std::numeric_limits<float>::quiet_NaN();
+    ASSERT_TRUE(runtime.Start(scene, &error, config)) << error;
+    ASSERT_TRUE(runtime.GetGravity(gravity));
+    EXPECT_NEAR(gravity.y, -9.81f, 1e-4f);
+    runtime.Stop();
+}

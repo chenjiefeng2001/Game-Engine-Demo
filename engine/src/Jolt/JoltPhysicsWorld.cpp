@@ -53,6 +53,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
 #include <cstring>
 
 namespace Engine {
@@ -214,6 +215,18 @@ bool JoltPhysicsWorld::Init(const PhysicsWorldConfig3D& config) {
         *m_ObjectVsBPFilter,
         *m_ObjectLayerFilter
     );
+
+    // Solver step counts from the world config (declared since v4.0
+    // but never applied until 9.254). Velocity steps need >= 2 for
+    // friction to work (Jolt PhysicsSettings note).
+    {
+        JPH::PhysicsSettings physicsSettings = m_PhysicsSystem.GetPhysicsSettings();
+        physicsSettings.mNumVelocitySteps =
+            static_cast<uint32>((std::max)(2, config.velocitySteps));
+        physicsSettings.mNumPositionSteps =
+            static_cast<uint32>((std::max)(1, config.positionSteps));
+        m_PhysicsSystem.SetPhysicsSettings(physicsSettings);
+    }
 
     // ── 设置重力 ──
     SetGravity(config.gravity);

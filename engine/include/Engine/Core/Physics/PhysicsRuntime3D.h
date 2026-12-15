@@ -39,7 +39,17 @@ namespace Engine {
         PhysicsRuntime3D(const PhysicsRuntime3D&) = delete;
         PhysicsRuntime3D& operator=(const PhysicsRuntime3D&) = delete;
 
-        bool Start(Scene& scene, std::string* error = nullptr);
+        /// 启动配置（由所有者如 EditorSession 从 EngineSettings 填入）。
+        /// 默认值保留接入前的 Jolt 求解步数（10/2），不改变既有行为；
+        /// gravityScale 乘在映射后的场景重力上。
+        struct Config {
+            int32   velocityIterations = 10;
+            int32   positionIterations = 2;
+            float32 gravityScale       = 1.0f;
+        };
+
+        bool Start(Scene& scene, std::string* error = nullptr,
+                   const Config& config = Config{});
         void Stop();
         bool Step(float32 realDt, std::string* error = nullptr);
 
