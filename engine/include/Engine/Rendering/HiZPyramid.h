@@ -4,10 +4,16 @@
  * @file HiZPyramid.h
  * @brief GPU 最小深度金字塔（Hi-Z）生成组件 — 逐级 2x2 min 下采样
  *
- * 用途：从生产帧的深度纹理生成 mip 链（level 0 为深度拷贝，后续每级
- * 为上一级 2x2 邻域的最小深度），供下一阶段的遮挡剔除查询消费
- * （CPU 侧按屏幕矩形选级读数比较，或 GPU 侧采样）。本组件只负责
- * 生成与尺寸记账；查询/消费路径属后续切片。
+ * 用途：从生产帧的深度纹理生成逐级金字塔，供遮挡剔除查询消费。
+ *
+ * 存储语义（9.214 修订，取代 9.211 的裸深度语义）：各级 texel 存
+ * 的是**线性化前向深度**（-viewZ，世界单位），不是原始深度纹理值。
+ * 理由：生产帧存在 normal-Z（EditorCamera 的 glm::perspective）与
+ * reverse-Z（PerspectiveCamera）两种投影约定，原始深度无法统一
+ * 比较；线性化后一律 min 下采样，消费者拿「最近前向深度」直接比，
+ * 与约定无关。level 0 由深度纹理经 invProj 重建线性化；level 1
+ * 对源纹理 4 tap 各线性化后取 min；level>=2 对上一级线性值直接
+ * min。invProj 为空直接构建失败（不做裸深度回填）。
  *
  * 约定：
  *  - 各级尺寸为 ceil(w / 2^level)，保证整幅覆盖；边缘 tap 坐标钳到
@@ -38,12 +44,15 @@ public:
 
     /**
      * @brief 从深度纹理重建金字塔（尺寸变化时自动重分配纹理）
-     * @param depthTexture 深度纹理 id（DEPTH_COMPONENT 家族，texelFetch.r 为深度）
+     * @param depthTexture 深度纹理 id（DEPTH_COMPONENT 家族，texelFetch.r 为深度值）
      * @param width/height 源深度纹理尺寸（像素）
+     * @param invProjColumnMajor16 逆投影矩阵（列主序 16 floats），把深度
+     *        重建为 view 空间前向深度；为空则失败
      * @return true 表示各级全部生成完毕
      */
     bool BuildFromDepthTexture(uint32_t depthTexture, uint32_t width,
-                               uint32_t height);
+                               uint32_t height,
+                               const float* invProjColumnMajor16);
 
     bool IsReady() const noexcept { return m_Ready; }
 
@@ -83,10 +92,10 @@ public:
                                  uint32_t levelCount) noexcept;
 
     /**
-     * @brief 查询某级矩形内「各 texel 最小深度」的最大值（子矩形回读）
+     * @brief 查询某级矩形内「各 texel 最小前向深度」的最大值（子矩形回读）
      *
-     * 遮挡判定（消费者侧）：被测_bounds 最近点深度 > 本返回值时，
-     * 矩形内每个 texel 的现存表面都比该界更近 → 可判遮挡。
+     * 遮挡判定（消费者侧）：被测 bounds 的最近前向深度 > 本返回值时，
+     * 矩形内每个 texel 的现存最近表面都比该界更近 → 可判遮挡。
      * 矩形越界部分钳到级边界；空矩形/未就绪/级别越界返回 false。
      * @param level 级别；x/y/w/h 为该级 texel 坐标
      */
