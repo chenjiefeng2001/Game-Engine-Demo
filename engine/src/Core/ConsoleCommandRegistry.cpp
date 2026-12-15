@@ -537,8 +537,32 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "切换线框模式（预览功能）",
         "r_wireframe [on|off]",
         [](const std::vector<std::string>& args, std::string& out) {
-            out = "^3Wireframe mode toggle — pending renderer integration^7\n"
-                  "  (Use Viewport toolbar's ViewMode dropdown for now)";
+            // ViewMode::Wireframe is applied by the render context
+            // (glPolygonMode LINE + cull save/restore), so toggling
+            // the production view mode is the whole integration.
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; wireframe unavailable^7";
+                return;
+            }
+            if (args.size() < 2) {
+                out = std::string("Wireframe: ") +
+                      (app->ProductionViewMode() == ViewMode::Wireframe
+                           ? "ON"
+                           : "OFF");
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            if (arg == "on" || arg == "1") {
+                app->SetProductionViewMode(ViewMode::Wireframe);
+                out = "^2Wireframe ON^7";
+            } else if (arg == "off" || arg == "0") {
+                app->SetProductionViewMode(ViewMode::Normal);
+                out = "^2Wireframe OFF^7";
+            } else {
+                out = "^1Invalid wireframe argument:^7 '" + args[1] +
+                      "'  Usage: r_wireframe on|off";
+            }
         }
     });
 

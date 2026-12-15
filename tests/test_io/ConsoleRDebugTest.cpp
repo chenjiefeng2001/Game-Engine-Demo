@@ -116,3 +116,33 @@ TEST(ConsoleRDebug, DrivesProductionViewMode) {
     }
     EXPECT_EQ(Application::GetInstance(), nullptr);
 }
+
+TEST(ConsoleRDebug, WireframeToggleDrivesProductionViewMode) {
+    std::string out;
+    ASSERT_TRUE(Execute("r_wireframe on", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+
+        ASSERT_TRUE(Execute("r_wireframe", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("r_wireframe on", out));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Wireframe) << out;
+        EXPECT_NE(out.find("ON"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("r_wireframe", out));
+        EXPECT_NE(out.find("ON"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("r_wireframe bogus", out));
+        EXPECT_NE(out.find("Invalid wireframe argument"), std::string::npos) << out;
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Wireframe);
+
+        ASSERT_TRUE(Execute("r_wireframe off", out));
+        EXPECT_EQ(app.ProductionViewMode(), ViewMode::Normal) << out;
+    }
+    EXPECT_EQ(Application::GetInstance(), nullptr);
+}
