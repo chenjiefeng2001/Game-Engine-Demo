@@ -46,6 +46,7 @@ class VertexArray;
 class Texture;
 class TextureManager;
 class IGraphicsFactory;
+class IAudioEngine;
 class OrthographicCamera;
 class SceneRenderer;
 class MeshRenderer;
@@ -322,6 +323,26 @@ public:
   // the remainder of the frame budget at the end of Run()'s loop.
   int32_t ProductionTargetFpsCap() const { return m_TargetFpsCap; }
   float ProductionRenderScale() const { return m_RenderScale; }
+
+  // ── Production audio (canonical IAudioEngine, Stack 2) ──
+  // Owned by the "Audio" subsystem (Resources phase; skipped when
+  // headless, fail-soft when no device). Null until InitAudio runs;
+  // non-null but uninitialized when device open failed.
+  IAudioEngine* GetAudioEngine() { return m_AudioEngine.get(); }
+  bool ProductionAudioReady() const;
+  // Sanitized settings gains (applied to the engine where the backend
+  // exposes a control: master only today; music/sfx are cached for the
+  // future source-bus routing slice).
+  float ProductionAudioMasterVolume() const { return m_AudioMasterVolume; }
+  float ProductionAudioMusicVolume() const { return m_AudioMusicVolume; }
+  float ProductionAudioSfxVolume() const { return m_AudioSfxVolume; }
+  int32_t ProductionAudioChannels() const { return m_AudioChannels; }
+
+  /// Sanitize raw audio settings: non-finite volumes fall back to the
+  /// per-field defaults, finite volumes clamp to [0,1]; channels fall
+  /// back to 32 when non-positive and clamp to <= 512.
+  static EngineSettings::Audio SanitizeAudioSettings(
+      const EngineSettings::Audio& in);
 
   /// Render-target size under a render scale: round(w*scale) clamped
   /// to >= 1px per axis. Non-finite or non-positive scale means 1.0
@@ -667,11 +688,18 @@ private:
   bool InitUI();
   bool InitShader();
   bool InitVertexData();
+  bool InitAudio();
+  void ShutdownAudio();
+  void ApplyAudioSettingsToEngine();
 
   // ── 视口 FBO ──
   void InitViewportFBO();           // 第一次初始化
   void ResizeViewportFBO(int w, int h);  // resize 回调
   std::unique_ptr<OpenGLFramebuffer> m_ViewportFBO;
+  // Declared BEFORE m_SubsystemManager on purpose: members destruct in
+  // reverse declaration order, so the manager's shutdown lambdas (which
+  // reset this engine via ShutdownAudio) must run while it still lives.
+  std::unique_ptr<IAudioEngine> m_AudioEngine;
   SubsystemManager m_SubsystemManager;
   GladGLContext* m_GL = nullptr;   // 用于创建 FBO
 
@@ -722,6 +750,12 @@ private:
   std::unique_ptr<Rendering::GLShadowMapper> m_ProductionShadowMapper;
   int32_t m_TargetFpsCap = 0; // settings targetFPS (0=uncapped)
   float m_RenderScale = 1.0f; // settings renderScale, clamped [0.25, 2]
+  // Sanitized audio settings (see SanitizeAudioSettings); master is
+  // applied to the engine, the rest are cached pending bus routing.
+  float m_AudioMasterVolume = 1.0f;
+  float m_AudioMusicVolume = 0.8f;
+  float m_AudioSfxVolume = 1.0f;
+  int32_t m_AudioChannels = 32;
   // Per-frame scaled MSAA dimensions (0 = scaling inactive this frame,
   // e.g. pane/viewport-rect mode or scale == 1).
   uint32_t m_ActiveRenderWidth = 0;
