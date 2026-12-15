@@ -22,6 +22,7 @@
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/Log.h"
 #include <cmath>
+#include <cstring>
 
 namespace {
     Engine::Logger s_Log("PostProcess");
@@ -268,12 +269,16 @@ namespace Rendering {
     static std::shared_ptr<RHI::IRHIPipelineState> CreateFullscreenPSO(
         RHI::IRHIDevice& device,
         const char* vsSource,
-        const char* fsSource)
+        const char* fsSource,
+        StringID effectPixelShader)
     {
-        // 构建全屏四边形 PSO 描述
+        // 构建全屏四边形 PSO 描述。每个效果用独立 pixelShader SID，
+        // 使 PSOCache 按效果区分条目（此前全部共用 "post_effect"
+        // 导致七槽拿到同一 PSO）。SID 与资产文件的解析注册层仍待
+        // GL46 图形路径补齐（同 DeferredLightingPass 9.219 记录）。
         RHI::GraphicsPSODesc desc = RHI::GraphicsPSODesc::DefaultUI();
         desc.vertexShader = SID("post_fullscreen_vs");
-        desc.pixelShader  = SID("post_effect");
+        desc.pixelShader  = effectPixelShader;
         desc.blend.enable = false;
         desc.depthStencil.depthTest  = false;
         desc.depthStencil.depthWrite = false;
@@ -310,22 +315,28 @@ namespace Rendering {
         // 供未来着色器系统自动连接
 
         // Bloom Extract
-        m_PSOs[0] = CreateFullscreenPSO(device, k_FullscreenVS, k_BloomExtractFS);
+        m_PSOs[0] = CreateFullscreenPSO(device, k_FullscreenVS, k_BloomExtractFS, SID("post_bloom_extract"));
         // Bloom Downsample
-        m_PSOs[1] = CreateFullscreenPSO(device, k_FullscreenVS, k_KawaseDownFS);
+        m_PSOs[1] = CreateFullscreenPSO(device, k_FullscreenVS, k_KawaseDownFS, SID("post_bloom_down"));
         // Bloom Upsample
-        m_PSOs[2] = CreateFullscreenPSO(device, k_FullscreenVS, k_KawaseUpFS);
+        m_PSOs[2] = CreateFullscreenPSO(device, k_FullscreenVS, k_KawaseUpFS, SID("post_bloom_up"));
         // Bloom Composite
-        m_PSOs[3] = CreateFullscreenPSO(device, k_FullscreenVS, k_BloomCompositeFS);
+        m_PSOs[3] = CreateFullscreenPSO(device, k_FullscreenVS, k_BloomCompositeFS, SID("post_bloom_composite"));
         // ToneMapping — ACES
-        m_PSOs[4] = CreateFullscreenPSO(device, k_FullscreenVS, k_ACESToneMapFS);
+        m_PSOs[4] = CreateFullscreenPSO(device, k_FullscreenVS, k_ACESToneMapFS, SID("post_tonemap_aces"));
         // FXAA
-        m_PSOs[5] = CreateFullscreenPSO(device, k_FullscreenVS, k_FXAAFS);
+        m_PSOs[5] = CreateFullscreenPSO(device, k_FullscreenVS, k_FXAAFS, SID("post_fxaa"));
         // Depth of Field (CoC pass)
-        m_PSOs[6] = CreateFullscreenPSO(device, k_FullscreenVS, k_DOFCoCFS);
+        m_PSOs[6] = CreateFullscreenPSO(device, k_FullscreenVS, k_DOFCoCFS, SID("post_dof_coc"));
         // TAA Resolve
         // 注意：TAA 需要单独的 PSO，使用 PostProcessEffect::COUNT 扩展
         // 暂用 ToneMapping PSO 占位
+
+        // 参数 UBO 动态环（64KiB 足够每帧数百次 48B 参数上传）
+        if (!m_Allocator.Initialize(device, 64u * 1024u)) {
+            s_Log.Error("Failed to initialize post-process UBO allocator");
+            return false;
+        }
 
         m_Initialized = true;
         s_Log.Info("PostProcessPipeline initialized with {} PSOs",
@@ -350,8 +361,24 @@ namespace Rendering {
 
     void PostProcessPipeline::UploadParams(RHI::IRHICommandList& cmd,
                                             const PostProcessUBO& params) {
-        cmd.SetConstantBuffer(0, 0, nullptr, 0, sizeof(params));
-        (void)params;
+        if (!m_Initialized) {
+            s_Log.Warn("PostProcessPipeline::UploadParams before Initialize; skipped");
+            return;
+        }
+        const UBOAllocation alloc = m_Allocator.Allocate(sizeof(params));
+        if (!alloc.valid) {
+            s_Log.Error("PostProcessPipeline: params UBO allocation failed");
+            return;
+        }
+        if (alloc.cpuPtr) {
+            std::memcpy(alloc.cpuPtr, &params, sizeof(params));
+        }
+        if (RHI::IRHIBuffer* buffer = m_Allocator.GetBuffer()) {
+            cmd.SetConstantBuffer(0, 0, buffer, alloc.gpuOffset, sizeof(params));
+        } else {
+            s_Log.Error("PostProcessPipeline: UBO buffer unavailable");
+        }
+        m_Allocator.EndFrame(m_FrameIndex++);
     }
 
     // ════════════════════════════════════════════════════════
@@ -370,27 +397,18 @@ namespace Rendering {
                       RHI::IRHIPipelineState* compositePSO,
                       uint32 mipCount,
                       float intensity) {
-        // Bloom Extract
-        cmd.SetPipelineState(extractPSO);
-        cmd.Draw(3, 0);
-
-        // Kawase Downsample Chain (mipCount 层)
-        for (uint32 i = 0; i < mipCount; ++i) {
-            cmd.SetPipelineState(downPSO);
-            cmd.Draw(3, 0);
-        }
-
-        // Kawase Upsample Chain (从最底层向上混合)
-        for (uint32 i = 0; i < mipCount; ++i) {
-            cmd.SetPipelineState(upPSO);
-            cmd.Draw(3, 0);
-        }
-
-        // Bloom Composite
-        cmd.SetPipelineState(compositePSO);
-        cmd.Draw(3, 0);
-
+        // intensity 经 PostProcessPipeline::UploadParams 的 UBO
+        // (bloomIntensity 字段) 抵达着色器；本自由函数仅负责阶段序列。
         (void)intensity;
+        const auto stage = [&cmd](RHI::IRHIPipelineState* pso) {
+            if (!pso) return;
+            cmd.SetPipelineState(pso);
+            cmd.Draw(3, 0);
+        };
+        stage(extractPSO);
+        for (uint32 i = 0; i < mipCount; ++i) stage(downPSO);
+        for (uint32 i = 0; i < mipCount; ++i) stage(upPSO);
+        stage(compositePSO);
     }
 
     // ── ToneMapping: ACES ──
@@ -398,10 +416,12 @@ namespace Rendering {
     void ExecuteToneMapping(RHI::IRHICommandList& cmd,
                              RHI::IRHIPipelineState* tonemapPSO,
                              float exposure, float gamma) {
-        cmd.SetPipelineState(tonemapPSO);
-        cmd.Draw(3, 0);
+        // exposure/gamma 同样经 UploadParams 的 UBO 抵达着色器。
         (void)exposure;
         (void)gamma;
+        if (!tonemapPSO) return;
+        cmd.SetPipelineState(tonemapPSO);
+        cmd.Draw(3, 0);
     }
 
     // ── TAA Resolve ──
@@ -409,9 +429,10 @@ namespace Rendering {
     void ExecuteTAAResolve(RHI::IRHICommandList& cmd,
                             RHI::IRHIPipelineState* taaPSO,
                             float blendFactor) {
+        (void)blendFactor;
+        if (!taaPSO) return;
         cmd.SetPipelineState(taaPSO);
         cmd.Draw(3, 0);
-        (void)blendFactor;
     }
 
     // ── Halton 序列（CPU 端抖动生成） ──
