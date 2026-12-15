@@ -175,6 +175,7 @@ add_executable(test_e2e
     test_e2e/EngineBootTest.cpp
     test_e2e/WindowVSyncTest.cpp
     test_e2e/RenderScaleTest.cpp
+    test_e2e/AudioSettingsTest.cpp
     main.cpp
 )
 target_link_libraries(test_e2e PRIVATE ${COMMON_LIBS})

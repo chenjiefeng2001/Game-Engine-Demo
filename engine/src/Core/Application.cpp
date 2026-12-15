@@ -29,6 +29,7 @@
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
 #include "Engine/OpenGL/OpenGLContext.h"
+#include "Engine/OpenAL/OpenALAudioEngine.h"
 #include "Engine/Rendering/IBLBaker.h"
 // HRC-3 P1：production scene render（sprite batch 路径）。刻意**不**引入
 // ViewportPanel / EngineEditor 的任何渲染依赖（P1-H1 / P1-H2）。
@@ -116,6 +117,12 @@ Application::Application(IGraphicsFactory &factory, bool headless)
       [this]() {
         if (!m_Headless) FileWatcher::Shutdown();
       });
+
+  // ── 音频（canonical IAudioEngine；无设备时 fail-soft 继续启动）──
+  m_SubsystemManager.Add(
+      "Audio", SubsystemPhase::Resources,
+      [this]() { return InitAudio(); },
+      [this]() { ShutdownAudio(); });
 
   m_SubsystemManager.Add("Shader", SubsystemPhase::Resources,
                          [this]() { return InitShader(); });
@@ -569,6 +576,11 @@ void Application::DispatchSubsystemUpdates(float32 dt) {
 
 void Application::InternalUpdate(float32 dt) {
   PROFILE_ZONE();
+  // Audio upkeep (device health + deferred-release drain) runs even
+  // while the simulation is paused, hence before the pause early-out
+  // below. InternalUpdate only runs on the subsystem-init thread, which
+  // is the audio engine's owner thread.
+  if (ProductionAudioReady()) (void)m_AudioEngine->Update();
   IInput* rawInput = Input::Get();
 
   bool consoleCaptures = false;
@@ -1265,6 +1277,13 @@ void Application::ApplyEngineSettings(bool reinitializeShadow) {
   m_RenderScale = (std::isfinite(gfx.renderScale) && gfx.renderScale > 0.0f)
                       ? std::max(0.25f, std::min(gfx.renderScale, 2.0f))
                       : 1.0f;
+  const EngineSettings::Audio audioSettings =
+      SanitizeAudioSettings(m_EngineSettings.GetAudio());
+  m_AudioMasterVolume = audioSettings.masterVolume;
+  m_AudioMusicVolume = audioSettings.musicVolume;
+  m_AudioSfxVolume = audioSettings.sfxVolume;
+  m_AudioChannels = audioSettings.audioChannels;
+  ApplyAudioSettingsToEngine();
   if (reinitializeShadow && m_GL && m_ProductionShadowMapper) {
     const Rendering::ShadowMapperConfig shadowConfig =
         BuildProductionShadowConfig();
@@ -1278,6 +1297,62 @@ void Application::ApplyEngineSettings(bool reinitializeShadow) {
                 shadowConfig.shadowMapSize, shadowConfig.numCascades);
     }
   }
+}
+
+EngineSettings::Audio Application::SanitizeAudioSettings(
+    const EngineSettings::Audio& in) {
+  const EngineSettings::Audio defaults;
+  const auto volume = [](float32 v, float32 fallback) {
+    return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback;
+  };
+  EngineSettings::Audio out;
+  out.masterVolume = volume(in.masterVolume, defaults.masterVolume);
+  out.musicVolume = volume(in.musicVolume, defaults.musicVolume);
+  out.sfxVolume = volume(in.sfxVolume, defaults.sfxVolume);
+  out.audioChannels =
+      in.audioChannels > 0 ? std::min(in.audioChannels, 512)
+                           : defaults.audioChannels;
+  return out;
+}
+
+bool Application::InitAudio() {
+  // Headless/editor hosts stay device-free (same precedent as
+  // ResourceManager/FileWatcher above).
+  if (m_Headless) return true;
+  if (!m_AudioEngine) m_AudioEngine = std::make_unique<OpenALAudioEngine>();
+  if (!m_AudioEngine->Init()) {
+    // Audio is non-critical: a missing device must never abort startup.
+    // The engine object stays alive in its Failed state so callers can
+    // observe ProductionAudioReady() == false honestly.
+    Log::Warn("[Audio] device init failed; continuing without audio");
+    return true;
+  }
+  // InitWindow already cached sanitized settings (ApplyEngineSettings
+  // ran before this subsystem); push the master gain now that the
+  // backend exists (pre-init SetMasterVolume is rejected by design).
+  ApplyAudioSettingsToEngine();
+  Log::Info("[Audio] initialized (master volume {})", m_AudioMasterVolume);
+  return true;
+}
+
+void Application::ShutdownAudio() {
+  if (!m_AudioEngine) return;
+  if (m_AudioEngine->IsInitialized()) (void)m_AudioEngine->Shutdown();
+  m_AudioEngine.reset();
+}
+
+void Application::ApplyAudioSettingsToEngine() {
+  if (!m_AudioEngine || !m_AudioEngine->IsInitialized()) return;
+  const AudioStatus status =
+      m_AudioEngine->SetMasterVolume(m_AudioMasterVolume);
+  if (status != AudioStatus::Ok) {
+    Log::Warn("[Audio] master volume apply failed (status {})",
+              static_cast<int>(status));
+  }
+}
+
+bool Application::ProductionAudioReady() const {
+  return m_AudioEngine && m_AudioEngine->IsInitialized();
 }
 
 void Application::SetProductionShadowEnabled(bool enabled) {
