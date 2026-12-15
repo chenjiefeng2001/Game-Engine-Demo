@@ -83,6 +83,15 @@ namespace Engine {
         float32 GetFlySpeed() const { return m_FlySpeed; }
         void SetFlySpeed(float32 speed) { m_FlySpeed = speed; }
 
+        /// Mouse sensitivity multiplier on orbit/pan deltas (1.0 =
+        /// legacy feel). Non-finite or non-positive values are
+        /// rejected and the previous value is kept.
+        void SetMouseSensitivity(float32 sensitivity);
+        float32 GetMouseSensitivity() const { return m_MouseSensitivity; }
+        /// Flip the sign of vertical mouse delta (pitch direction).
+        void SetInvertY(bool invert) { m_InvertY = invert; }
+        bool IsInvertY() const { return m_InvertY; }
+
         /// Default navigation speed, shared by the constructor and the ABI
         /// readback so the two can never disagree.
         static constexpr float32 kDefaultFlySpeed = 5.0f;
@@ -131,6 +140,8 @@ namespace Engine {
         float32 m_Pitch      = 0.0f;
         float32 m_Roll       = 0.0f;
         float32 m_FlySpeed   = kDefaultFlySpeed;
+        float32 m_MouseSensitivity = 1.0f;
+        bool m_InvertY = false;
 
         Vec3   m_FocusPoint  = { 0.0f, 0.0f, 0.0f };
         float32 m_Distance   = 10.0f;

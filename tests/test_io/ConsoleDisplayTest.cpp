@@ -87,6 +87,10 @@ TEST(ConsoleDisplay, NoApplicationReportsUnavailable) {
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
     ASSERT_TRUE(Execute("r_aa 4", out));
     EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("cl_sensitivity 2", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+    ASSERT_TRUE(Execute("cl_invert", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
 }
 
 TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
@@ -136,6 +140,22 @@ TEST(ConsoleDisplay, VSyncFpsFullscreenWithHeadlessApplication) {
         EXPECT_EQ(app.ProductionMsaaSamples(), 2);
         ASSERT_TRUE(Execute("r_aa off", out));
         EXPECT_EQ(app.ProductionMsaaSamples(), 0);
+
+        // Camera sensitivity / invert (transient cache on Application).
+        ASSERT_TRUE(Execute("cl_sensitivity", out));
+        EXPECT_NE(out.find("1.000000"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("cl_sensitivity 2.5", out));
+        EXPECT_FLOAT_EQ(app.ProductionCameraSensitivity(), 2.5f);
+        ASSERT_TRUE(Execute("cl_sensitivity 0", out));
+        EXPECT_NE(out.find("Invalid sensitivity"), std::string::npos) << out;
+        EXPECT_FLOAT_EQ(app.ProductionCameraSensitivity(), 2.5f);
+        ASSERT_TRUE(Execute("cl_invert on", out));
+        EXPECT_TRUE(app.ProductionCameraInvertY());
+        ASSERT_TRUE(Execute("cl_invert", out)); // toggle off
+        EXPECT_FALSE(app.ProductionCameraInvertY());
+        ASSERT_TRUE(Execute("cl_invert bogus", out));
+        EXPECT_NE(out.find("Invalid invert"), std::string::npos) << out;
+        EXPECT_FALSE(app.ProductionCameraInvertY());
 
         // Fullscreen needs a window.
         ASSERT_TRUE(Execute("r_fullscreen", out));

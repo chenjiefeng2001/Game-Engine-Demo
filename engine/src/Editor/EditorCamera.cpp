@@ -5,6 +5,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace Engine {
@@ -27,9 +28,17 @@ namespace Engine {
         m_Pitch       = -30.0f;
         m_Roll        = 0.0f;
         m_FlySpeed    = kDefaultFlySpeed;
+        m_MouseSensitivity = 1.0f;
+        m_InvertY     = false;
         m_Dirty       = true;
         m_SnapMode    = SnapMode::None;
         m_GridSnapSize = 0.5f;
+    }
+
+    void EditorCamera::SetMouseSensitivity(float32 sensitivity) {
+        if (std::isfinite(sensitivity) && sensitivity > 0.0f) {
+            m_MouseSensitivity = sensitivity;
+        }
     }
 
     void EditorCamera::SetViewportSize(float32 width, float32 height) {
@@ -120,6 +129,11 @@ namespace Engine {
             keyLeft = ImGui::IsKeyDown(ImGuiKey_LeftArrow);
             keyRight = ImGui::IsKeyDown(ImGuiKey_RightArrow);
         }
+
+        // User mouse sensitivity / Y inversion (1.0/false = legacy feel;
+        // applied to both external and ImGui delta sources, not to scroll).
+        deltaX *= m_MouseSensitivity;
+        deltaY *= m_MouseSensitivity * (m_InvertY ? -1.0f : 1.0f);
 
         // ── 计算当前相机的局部方向系（基于欧拉角） ──
         float yawRad = glm::radians(m_Yaw);

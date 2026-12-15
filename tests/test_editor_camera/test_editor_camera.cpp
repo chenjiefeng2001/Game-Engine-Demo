@@ -353,4 +353,64 @@ TEST(EditorCameraExternal, ExternalInputMode_TogglesIndependently) {
     EXPECT_TRUE(cam.IsExternalInputMode());
 }
 
+// ────────────────────────────────────────────────────────────────────
+// Mouse sensitivity / Y inversion (cl_sensitivity / cl_invert)
+// ────────────────────────────────────────────────────────────────────
+
+TEST(EditorCameraMouse, SensitivityScalesOrbitDeltas) {
+    EditorCameraInput in = Input();
+    in.altHeld = true;
+    in.leftDown = true;
+    in.mouseDeltaX = 10.0f;
+    in.mouseDeltaY = 5.0f;
+
+    EditorCamera baseline;
+    MakeExternalCamera(baseline);
+    baseline.SetExternalInput(in);
+    baseline.ProcessInput(kDt);
+    EXPECT_NEAR(baseline.GetYaw(), kInitYaw + 3.0f, kTol);
+    EXPECT_NEAR(baseline.GetPitch(), kInitPitch - 1.5f, kTol);
+
+    EditorCamera scaled;
+    MakeExternalCamera(scaled);
+    scaled.SetMouseSensitivity(2.0f);
+    EXPECT_FLOAT_EQ(scaled.GetMouseSensitivity(), 2.0f);
+    scaled.SetExternalInput(in);
+    scaled.ProcessInput(kDt);
+    EXPECT_NEAR(scaled.GetYaw(), kInitYaw + 6.0f, kTol);
+    EXPECT_NEAR(scaled.GetPitch(), kInitPitch - 3.0f, kTol);
+}
+
+TEST(EditorCameraMouse, InvertYFlipsPitchDirectionOnly) {
+    EditorCameraInput in = Input();
+    in.altHeld = true;
+    in.leftDown = true;
+    in.mouseDeltaX = 10.0f;
+    in.mouseDeltaY = 5.0f;
+
+    EditorCamera cam;
+    MakeExternalCamera(cam);
+    EXPECT_FALSE(cam.IsInvertY());
+    cam.SetInvertY(true);
+    cam.SetExternalInput(in);
+    cam.ProcessInput(kDt);
+    // Yaw unaffected; pitch moves the opposite way vs baseline.
+    EXPECT_NEAR(cam.GetYaw(), kInitYaw + 3.0f, kTol);
+    EXPECT_NEAR(cam.GetPitch(), kInitPitch + 1.5f, kTol);
+}
+
+TEST(EditorCameraMouse, InvalidSensitivityRejected) {
+    EditorCamera cam;
+    EXPECT_FLOAT_EQ(cam.GetMouseSensitivity(), 1.0f);
+    cam.SetMouseSensitivity(0.0f);
+    EXPECT_FLOAT_EQ(cam.GetMouseSensitivity(), 1.0f);
+    cam.SetMouseSensitivity(-2.0f);
+    EXPECT_FLOAT_EQ(cam.GetMouseSensitivity(), 1.0f);
+    cam.SetMouseSensitivity(2.5f);
+    EXPECT_FLOAT_EQ(cam.GetMouseSensitivity(), 2.5f);
+    cam.Reset();
+    EXPECT_FLOAT_EQ(cam.GetMouseSensitivity(), 1.0f);
+    EXPECT_FALSE(cam.IsInvertY());
+}
+
 }  // namespace
