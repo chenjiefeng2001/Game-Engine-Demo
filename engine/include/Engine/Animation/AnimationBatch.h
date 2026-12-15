@@ -135,6 +135,10 @@ namespace Engine {
 
         /** 为 batchSize 个实例、boneCount 根骨骼分配内存 */
         void Resize(int32 batchSize, int32 boneCount) {
+            // Stride 必须等于每实例骨骼槽数：Index(inst,bone) =
+            // inst*stride+bone。此前 m_StrideBones 恒为初值 1，多实例时
+            // 不同实例的姿势槽互相碰撞（inst>0 时全部错位）。
+            m_StrideBones = boneCount > 0 ? boneCount : 1;
             int32 total = batchSize * boneCount;
             transX.resize(total, 0.0f);
             transY.resize(total, 0.0f);
@@ -190,6 +194,19 @@ namespace Engine {
             int32 idx = Index(inst, bone);
             return Vec3(scaleX[idx], scaleY[idx], scaleZ[idx]);
         }
+
+        /** 每实例骨骼槽数（Resize 设定），即 Index 的行步长 */
+        int32 StrideBones() const { return m_StrideBones; }
+
+        /**
+         * @brief 分量混合内核：dst[i] = LERP(dst[i], src[i], w)，i∈[0,count)
+         *
+         * SSE 路径一次处理 4 个浮点，尾巴标量收尾；与标量
+         * AnimationBlend::LERP(a,b,t) = a + t*(b-a) 逐位一致（相同
+         * IEEE 单精度运算序列）。count<=0 或空指针为 no-op。
+         */
+        static void BlendComponent(float32* dst, const float32* src,
+                                   int32 count, float32 w);
 
     private:
         /** 骨骼 stride = 对齐到 SIMD 宽度的骨骼数，方便未来向量化 */
