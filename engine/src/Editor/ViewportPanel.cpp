@@ -444,6 +444,9 @@ void ViewportPanel::OnImGui() {
         m_CurrentTool = ViewportTool::Rotate;
       if (ImGui::IsKeyPressed(ImGuiKey_R))
         m_CurrentTool = ViewportTool::Scale;
+      // H: Hand/pan tool (the toolbar tooltip already advertises it).
+      if (ImGui::IsKeyPressed(ImGuiKey_H))
+        m_CurrentTool = ViewportTool::Hand;
       // X: World/Local gizmo space (Unity convention).
       if (ImGui::IsKeyPressed(ImGuiKey_X))
         ToggleGizmoSpace();
