@@ -82,6 +82,9 @@ namespace Engine {
 
         // ── 统一选择回调（Hierarchy ↔ Inspector ↔ Viewport Gizmo 联动） ──
         void OnSelectionChanged(GameObject* obj);
+        /// Multi-select follow-up: the viewport selection set is
+        /// authoritative; its primary drives Inspector/gizmo/focus.
+        void SyncSelectionFromViewport();
 
         // ── 场景渲染注入器（由 Application 子类设置，将场景绘制到视口 FBO） ──
         // MRT 单次 Pass：Fragment Shader 同时输出颜色(location=0)和ID(location=1)

@@ -42,6 +42,15 @@ namespace Engine {
         return nullptr;
     }
 
+    // 场景中按裸指针反查 shared_ptr（选择集持有 weak_ptr，需要它）。
+    static std::shared_ptr<GameObject> ResolveSharedObject(Scene* scene, GameObject* target) {
+        if (!scene || !target) return nullptr;
+        for (const auto& root : scene->GetObjects()) {
+            if (auto found = FindInChildren(root, target)) return found;
+        }
+        return nullptr;
+    }
+
     EngineEditor::EngineEditor() = default;
     EngineEditor::~EngineEditor() = default;
 
@@ -98,40 +107,31 @@ namespace Engine {
 
     // ── 统一选择回调（Hierarchy ↔ Inspector ↔ Viewport Gizmo 联动） ──
     void EngineEditor::OnSelectionChanged(GameObject* obj) {
+        // 单选入口：替换视口选择集（多选见 SyncSelectionFromViewport）。
+        m_SelectedObject = ResolveSharedObject(m_SceneManager.GetScene(), obj);
+        m_Viewport.SetSelectedObject(m_SelectedObject.lock());
+
         // 更新 Inspector 目标
         if (m_Inspector) {
             m_Inspector->SetTarget(obj);
         }
 
-        // 更新 Gizmo 选中对象
-        // 通过 Scene::GetObjects() 找到对应的 shared_ptr（因为 GameObject 生命周期由 Scene 管理）
-        if (obj) {
-            Scene* scene = m_SceneManager.GetScene();
-            if (scene) {
-                for (const auto& sharedObj : scene->GetObjects()) {
-                    if (sharedObj.get() == obj) {
-                        m_SelectedObject = sharedObj;
-                        m_Viewport.SetSelectedObject(sharedObj);
-                        break;
-                    }
-                    // 也在子对象中查找
-                    auto found = FindInChildren(sharedObj, obj);
-                    if (found) {
-                        m_SelectedObject = found;
-                        m_Viewport.SetSelectedObject(found);
-                        break;
-                    }
-                }
-            }
-        } else {
-            m_SelectedObject.reset();
-            std::shared_ptr<GameObject> nullObj;
-            m_Viewport.SetSelectedObject(nullObj);
-        }
-
         // 同步摄像机焦点（用于聚焦等操作）
         if (obj) {
             m_Viewport.GetCamera().SetFocusPoint(obj->GetTransform().GetPosition());
+        }
+    }
+
+    // 多选后同步：视口选择集是权威，主选中驱动 Inspector/Gizmo/焦点。
+    void EngineEditor::SyncSelectionFromViewport() {
+        auto primary = m_Viewport.GetSelectedObject();
+        m_SelectedObject = primary;
+        if (m_Inspector) {
+            m_Inspector->SetTarget(primary.get());
+        }
+        if (primary) {
+            m_Viewport.GetCamera().SetFocusPoint(
+                primary->GetTransform().GetPosition());
         }
     }
 
@@ -190,31 +190,59 @@ namespace Engine {
         });
 
         m_Viewport.SetSceneDeleteCallback([this]() {
-            auto selected = m_SelectedObject.lock();
-            if (selected) {
-                Scene* scene = m_SceneManager.GetScene();
-                if (scene) {
-                    scene->RemoveObject(selected.get());
-                    OnSelectionChanged(nullptr); // 清空选中状态
-                }
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            // Multi-select: delete every selected object (copy first;
+            // removal mutates the scene's object list).
+            std::vector<std::shared_ptr<GameObject>> toDelete;
+            for (const auto& weak : m_Viewport.GetSelection()) {
+                if (auto obj = weak.lock()) toDelete.push_back(obj);
             }
+            if (toDelete.empty()) {
+                if (auto selected = m_SelectedObject.lock()) toDelete.push_back(selected);
+            }
+            for (const auto& obj : toDelete) {
+                scene->RemoveObject(obj.get());
+            }
+            OnSelectionChanged(nullptr); // 清空选中状态
         });
 
-        // Ctrl+D: duplicate the selected entity (with subtree) and
-        // select the copy, matching mainstream editor behavior.
+        // Ctrl+D: duplicate every selected entity (with subtree) and
+        // select the copies, matching mainstream editor behavior.
         m_Viewport.SetSceneDuplicateCallback([this]() {
-            auto selected = m_SelectedObject.lock();
             Scene* scene = m_SceneManager.GetScene();
-            if (!selected || !scene) return;
-            uint64 newRootId = 0;
-            const uint64 sourceId = static_cast<uint64>(selected->GetID());
-            if (!scene->DuplicateEntity(sourceId, true, &newRootId)) {
-                ENGINE_LOG_WARN("Viewport", "Duplicate failed for entity {}", sourceId);
-                return;
+            if (!scene) return;
+            std::vector<uint64> sourceIds;
+            for (const auto& weak : m_Viewport.GetSelection()) {
+                if (auto obj = weak.lock()) {
+                    sourceIds.push_back(static_cast<uint64>(obj->GetID()));
+                }
             }
-            if (GameObject* copy = scene->FindByID(static_cast<uint32>(newRootId))) {
-                OnSelectionChanged(copy);
+            if (sourceIds.empty()) {
+                if (auto selected = m_SelectedObject.lock()) {
+                    sourceIds.push_back(static_cast<uint64>(selected->GetID()));
+                }
             }
+            if (sourceIds.empty()) return;
+            std::vector<std::shared_ptr<GameObject>> copies;
+            for (uint64 sourceId : sourceIds) {
+                uint64 newRootId = 0;
+                if (!scene->DuplicateEntity(sourceId, true, &newRootId)) {
+                    ENGINE_LOG_WARN("Viewport", "Duplicate failed for entity {}", sourceId);
+                    continue;
+                }
+                if (auto copy = ResolveSharedObject(
+                        scene, scene->FindByID(static_cast<uint32>(newRootId)))) {
+                    copies.push_back(copy);
+                }
+            }
+            if (copies.empty()) return;
+            // Select all copies: clear, add each, then sync the primary.
+            m_Viewport.SetSelectedObject(copies.front());
+            for (size_t i = 1; i < copies.size(); ++i) {
+                m_Viewport.AddToSelection(copies[i]);
+            }
+            SyncSelectionFromViewport();
         });
 
         // ── 3D 场景可视化叠加层（SceneViewerPanel → ViewportPanel 包围盒/标签） ──
@@ -223,7 +251,10 @@ namespace Engine {
         });
 
         // ── 连接 Viewport 拾取回调（鼠标点击 → 查找 Entity ID → 发布选中事件） ──
-        m_Viewport.SetPickCallback([this](float ndcX, float ndcY, int32 entityId) {
+        // Ctrl/Shift 点击走多选：在视口选择集上增删（主选中=最后点击），
+        // 不替换现有选择；普通点击仍发布单选事件。
+        m_Viewport.SetPickCallback([this](float ndcX, float ndcY, int32 entityId,
+                                          bool additive) {
             (void)ndcX;
             (void)ndcY;
             Scene* scene = m_SceneManager.GetScene();
@@ -232,14 +263,24 @@ namespace Engine {
             if (entityId > 0) {
                 // 在场景中通过 ID 查找对应对象
                 GameObject* obj = scene->FindByID(static_cast<uint32>(entityId));
-                if (obj) {
-                    ENGINE_LOG_INFO("Viewport", "Selected Entity ID: {} - {}", entityId, obj->GetName());
-                    EventBus::Publish(EntitySelectedEvent(obj));
-                } else {
+                if (!obj) {
                     ENGINE_LOG_WARN("Viewport", "Entity ID {} not found in scene", entityId);
+                    return;
                 }
-            } else {
-                // 点击背景（entityId = -1），清除选择
+                ENGINE_LOG_INFO("Viewport", "Selected Entity ID: {} - {}", entityId, obj->GetName());
+                if (additive) {
+                    if (m_Viewport.IsSelected(obj)) {
+                        m_Viewport.RemoveFromSelection(obj);
+                    } else if (auto shared = ResolveSharedObject(scene, obj)) {
+                        m_Viewport.AddToSelection(shared);
+                    }
+                    SyncSelectionFromViewport();
+                    EventBus::Publish(EntitySelectedEvent(m_Viewport.GetSelectedObject().get()));
+                } else {
+                    EventBus::Publish(EntitySelectedEvent(obj));
+                }
+            } else if (!additive) {
+                // 点击背景（entityId = -1），清除选择；附加点击保留现选。
                 EventBus::Publish(EntitySelectedEvent(nullptr));
             }
         });

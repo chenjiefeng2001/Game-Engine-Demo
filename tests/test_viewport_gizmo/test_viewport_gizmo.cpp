@@ -265,6 +265,51 @@ TEST(ViewportPanelSubElement, DegenerateAndGuardedInputs) {
         Engine::SelectionMode::Vertex, 8.0f, hit));
 }
 
+// 多选（9.273）：选择集为 weak_ptr 列表，主选中=最后点击。
+TEST(ViewportPanelMultiSelect, SetReplacesAddDedupesRemoveFallsBack) {
+    ViewportPanel vp("gizmo-test");
+    auto a = std::make_shared<Engine::GameObject>("A");
+    auto b = std::make_shared<Engine::GameObject>("B");
+    auto c = std::make_shared<Engine::GameObject>("C");
+
+    vp.SetSelectedObject(a);
+    EXPECT_EQ(vp.GetSelection().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedObject(), a);
+    EXPECT_TRUE(vp.IsSelected(a.get()));
+
+    vp.AddToSelection(b);
+    EXPECT_EQ(vp.GetSelection().size(), 2u);
+    EXPECT_EQ(vp.GetSelectedObject(), b) << "last added is primary";
+    vp.AddToSelection(b);
+    EXPECT_EQ(vp.GetSelection().size(), 2u) << "duplicates are not added twice";
+    EXPECT_FALSE(vp.IsSelected(c.get()));
+    EXPECT_FALSE(vp.IsSelected(nullptr));
+
+    vp.RemoveFromSelection(b.get());
+    EXPECT_EQ(vp.GetSelection().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedObject(), a) << "primary falls back to the last remaining";
+
+    vp.SetSelectedObject(c);
+    EXPECT_EQ(vp.GetSelection().size(), 1u) << "Set replaces the whole set";
+    EXPECT_TRUE(vp.IsSelected(c.get()));
+    EXPECT_FALSE(vp.IsSelected(a.get()));
+
+    vp.ClearSelection();
+    EXPECT_TRUE(vp.GetSelection().empty());
+    EXPECT_EQ(vp.GetSelectedObject(), nullptr);
+
+    // Expired weak entries are never reported selected and are pruned
+    // the next time the set is modified.
+    {
+        auto temp = std::make_shared<Engine::GameObject>("Temp");
+        vp.AddToSelection(temp);
+    }
+    EXPECT_EQ(vp.GetSelection().size(), 1u);
+    vp.AddToSelection(a);
+    EXPECT_EQ(vp.GetSelection().size(), 1u) << "expired entry pruned on add";
+    EXPECT_TRUE(vp.IsSelected(a.get()));
+}
+
 TEST(ViewportPanelSubElement, SelectionChangeClearsSubElementHit) {
     ViewportPanel vp("gizmo-test");
     ViewportPanel::SubElementHit hit;
