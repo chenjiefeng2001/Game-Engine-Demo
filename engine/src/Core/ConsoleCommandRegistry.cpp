@@ -9,6 +9,7 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Debug/ScreenshotCapture.h"
 #include "Engine/Application.h"
+#include "Engine/Core/IRenderContext.h"
 #include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
 #include <cmath>
@@ -522,13 +523,18 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
         "显示当前帧渲染统计信息",
         "r_stats",
         [](const std::vector<std::string>&, std::string& out) {
-            // 通过 Application 获取 — 这里只做占位
+            // 真实计数（非破坏性读取：重置归 StatusBar 所有）。
+            // 无渲染上下文时如实回报，不编造数字。
+            Application* app = Application::GetInstance();
+            IRenderContext* ctx = app ? app->GetRenderContext() : nullptr;
+            if (!ctx) {
+                out = "^3No render context; render stats unavailable^7";
+                return;
+            }
             out = "^5=== Render Stats ===^7\n"
-                  "  FPS:         (check Performance window)\n"
-                  "  Draw calls:  (check Performance window)\n"
-                  "  Triangles:   (check Performance window)\n"
-                  "  VRAM:        (check Performance window)\n"
-                  "^3Detailed stats available in Performance window^7";
+                  "  Draw calls: " + std::to_string(ctx->GetDrawCallCount()) +
+                  "\n  Vertices:   " + std::to_string(ctx->GetVertexCount()) +
+                  "\n  Triangles:  " + std::to_string(ctx->GetTriangleCount());
         }
     });
 
