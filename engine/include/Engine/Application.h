@@ -237,6 +237,14 @@ public:
     m_ProductionDebugDrawCallback = std::move(cb);
   }
 
+  // TAA (9.282): opt-in temporal resolve for production frames
+  // (default off keeps pixel goldens stable). When enabled and running
+  // on the Normal/Rendered channels, the mesh pass gets a jittered
+  // projection and the resolve replaces FXAA for that frame.
+  bool ProductionTaaEnabled() const { return m_ProductionTaaEnabled; }
+  void SetProductionTaaEnabled(bool enabled) { m_ProductionTaaEnabled = enabled; }
+  bool RenderProductionTaaPost(uint32_t targetWidth, uint32_t targetHeight);
+
   // Physics debug-draw adapters (9.256): owned here because the
   // production DebugDraw collector lifetime is owned here. The Play
   // owner (EditorSession) installs these pointers into the physics
@@ -830,6 +838,18 @@ private:
       m_PhysicsDebugDraw2DAdapter;
   std::unique_ptr<Engine::Rendering::DebugDraw::PhysicsDebugDrawAdapter3D>
       m_PhysicsDebugDraw3DAdapter;
+
+  // TAA resolve state (9.282): ping-pong history at presentation size.
+  std::shared_ptr<class Shader> m_ProductionTaaShader;
+  bool m_ProductionTaaReady = false;
+  bool m_ProductionTaaEnabled = false;
+  uint32_t m_ProductionTaaFbo[2] = {0, 0};
+  uint32_t m_ProductionTaaTex[2] = {0, 0};
+  uint32_t m_ProductionTaaWidth = 0;
+  uint32_t m_ProductionTaaHeight = 0;
+  uint32_t m_ProductionTaaHistoryIndex = 0;
+  bool m_ProductionTaaHistoryValid = false;
+
   bool m_ProductionGridVisible = false;
   float m_ProductionGridBaseCellSize = 1.0f;
   float m_ProductionGridOpacity = 1.0f;

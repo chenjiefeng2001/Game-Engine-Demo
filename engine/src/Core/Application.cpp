@@ -32,6 +32,7 @@
 #include "Engine/OpenAL/OpenALAudioEngine.h"
 #include "Engine/Rendering/HiZPyramid.h"
 #include "Engine/Rendering/IBLBaker.h"
+#include "Engine/Rendering/PostProcessPipeline.h" // GetJitterOffset (TAA)
 // HRC-3 P1：production scene render（sprite batch 路径）。刻意**不**引入
 // ViewportPanel / EngineEditor 的任何渲染依赖（P1-H1 / P1-H2）。
 #include "Engine/Core/Scene/Scene.h"
@@ -1150,6 +1151,20 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   } else {
     Log::Warn("[FXAA] shader failed to build; FXAA disabled");
     m_ProductionFxaaShader.reset();
+  }
+  // TAA resolve (9.282): the RHI twin post_taa.frag adapted to the
+  // production fullscreen vertex layout (vUv).
+  m_ProductionTaaShader = m_Factory.CreateShader(
+      "assets/shaders/object_id_highlight.vert",
+      "assets/shaders/taa_resolve.frag");
+  m_ProductionTaaReady = m_ProductionTaaShader &&
+                         !m_ProductionTaaShader->IsFailed() &&
+                         m_ProductionTaaShader->IsLoaded();
+  if (m_ProductionTaaReady) {
+    Log::Info("[TAA] temporal resolve ready (r_taa on to enable)");
+  } else {
+    Log::Warn("[TAA] shader failed to build; TAA disabled");
+    m_ProductionTaaShader.reset();
   }
   if (m_ProductionAOPostReady) {
     if (m_GL && m_ProductionAOVao == 0)
@@ -3153,6 +3168,19 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   const Mat4 projMat =
       *reinterpret_cast<const Mat4 *>(activeCamera->GetProjectionMatrixPtr());
 
+  // TAA jitter (9.282): sub-pixel projection offset applied ONLY to the
+  // visible mesh pass; picking, Hi-Z and gizmos keep the pristine
+  // projection. Skipped on the first frame (no history to compensate).
+  Mat4 meshProjMat = projMat;
+  if (m_ProductionTaaEnabled && m_ProductionTaaHistoryValid) {
+    float jitterX = 0.0f;
+    float jitterY = 0.0f;
+    Rendering::GetJitterOffset(static_cast<uint32>(m_FrameCount), targetWidth,
+                               targetHeight, jitterX, jitterY);
+    meshProjMat.data[12] += jitterX;
+    meshProjMat.data[13] += jitterY;
+  }
+
   // C5-1: DebugDraw BeginFrame before scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
     Engine::Rendering::DebugDraw::View dbgView{};
@@ -3273,13 +3301,16 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
             if (msaaFbo != 0)
               BeginProductionMsaaTarget();
           }
-          m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
+          m_Production3DMeshRenderer->SetCameraMatrices(viewMat, meshProjMat,
               activeCamera->GetPosition());
           // UI-EC EC-05: the debug view mode is scoped to the visible mesh
           // pass; the Object-ID pick pass below must stay solid.
           context.SetViewMode(m_ProductionViewMode);
           m_Production3DMeshRenderer->Render(meshObjects);
           context.SetViewMode(ViewMode::Normal);
+          // Restore the pristine projection for the rest of the frame.
+          m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
+              activeCamera->GetPosition());
         });
 
     // Shadow depth pass (ABI v1.53): rendered on the CPU before the graph
@@ -3341,11 +3372,13 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       if (msaaFbo != 0)
         BeginProductionMsaaTarget();
     }
-    m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
+    m_Production3DMeshRenderer->SetCameraMatrices(viewMat, meshProjMat,
         activeCamera->GetPosition());
     context.SetViewMode(m_ProductionViewMode);
     m_Production3DMeshRenderer->Render(meshObjects);
     context.SetViewMode(ViewMode::Normal);
+    m_Production3DMeshRenderer->SetCameraMatrices(viewMat, projMat,
+        activeCamera->GetPosition());
     if (msaaFbo != 0)
       ResolveProductionMsaa(targetWidth, targetHeight);
   }
@@ -3373,11 +3406,17 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         vpW, vpH, replaceColor, strength);
   }
 
-  // FXAA: full-frame only, Shaded/Rendered channels only; runs
-  // after AO compositing and before editor overlays so gizmo edges stay crisp.
-  if (m_PostFxEnabled && viewportWidth <= 0 &&
-      (m_ProductionViewMode == ViewMode::Normal ||
-       m_ProductionViewMode == ViewMode::Rendered)) {
+  // AA: full-frame only, Shaded/Rendered channels only; runs after AO
+  // compositing and before editor overlays so gizmo edges stay crisp.
+  // TAA (opt-in, 9.282) replaces FXAA for the frame when it resolves.
+  const bool aaChannel = m_ProductionViewMode == ViewMode::Normal ||
+                         m_ProductionViewMode == ViewMode::Rendered;
+  bool taaRan = false;
+  if (m_ProductionTaaEnabled && m_PostFxEnabled && viewportWidth <= 0 &&
+      aaChannel) {
+    taaRan = RenderProductionTaaPost(targetWidth, targetHeight);
+  }
+  if (!taaRan && m_PostFxEnabled && viewportWidth <= 0 && aaChannel) {
     RenderProductionFxaaPost(targetWidth, targetHeight);
   }
 
@@ -3839,6 +3878,144 @@ bool Application::RenderProductionFxaaPost(uint32_t targetWidth,
   else m_GL->Disable(GL_BLEND);
   if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
   else m_GL->Disable(GL_SCISSOR_TEST);
+  return true;
+}
+
+bool Application::RenderProductionTaaPost(uint32_t targetWidth,
+                                          uint32_t targetHeight) {
+  if (!m_GL || !m_ProductionTaaReady || !m_ProductionTaaShader ||
+      m_ProductionAOVao == 0 || m_ProductionRenderTargetFbo == 0 ||
+      targetWidth == 0 || targetHeight == 0) {
+    return false;
+  }
+
+  // Source = presentation FBO color attachment (bound by the caller).
+  GLint sourceTex = 0;
+  m_GL->GetFramebufferAttachmentParameteriv(
+      GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+      GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &sourceTex);
+  if (sourceTex <= 0) return false;
+
+  // Lazy (re)allocate the history ping-pong at presentation size. A
+  // resize resets history validity (first resolve then uses weight 0).
+  if (m_ProductionTaaFbo[0] == 0 || m_ProductionTaaWidth != targetWidth ||
+      m_ProductionTaaHeight != targetHeight) {
+    for (int i = 0; i < 2; ++i) {
+      if (m_ProductionTaaFbo[i] != 0) {
+        m_GL->DeleteFramebuffers(1, &m_ProductionTaaFbo[i]);
+        m_ProductionTaaFbo[i] = 0;
+      }
+      if (m_ProductionTaaTex[i] != 0) {
+        m_GL->DeleteTextures(1, &m_ProductionTaaTex[i]);
+        m_ProductionTaaTex[i] = 0;
+      }
+      m_GL->GenTextures(1, &m_ProductionTaaTex[i]);
+      m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionTaaTex[i]);
+      m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
+                       static_cast<GLint>(targetWidth),
+                       static_cast<GLint>(targetHeight), 0, GL_RGBA,
+                       GL_UNSIGNED_BYTE, nullptr);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      m_GL->GenFramebuffers(1, &m_ProductionTaaFbo[i]);
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionTaaFbo[i]);
+      m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                 GL_TEXTURE_2D, m_ProductionTaaTex[i], 0);
+      const GLenum taaDrawBuffer[1] = {GL_COLOR_ATTACHMENT0};
+      m_GL->DrawBuffers(1, taaDrawBuffer);
+      if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
+          GL_FRAMEBUFFER_COMPLETE) {
+        Log::Warn("[TAA] framebuffer incomplete; TAA disabled");
+        m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+        for (int k = 0; k < 2; ++k) {
+          if (m_ProductionTaaFbo[k] != 0) {
+            m_GL->DeleteFramebuffers(1, &m_ProductionTaaFbo[k]);
+            m_ProductionTaaFbo[k] = 0;
+          }
+          if (m_ProductionTaaTex[k] != 0) {
+            m_GL->DeleteTextures(1, &m_ProductionTaaTex[k]);
+            m_ProductionTaaTex[k] = 0;
+          }
+        }
+        m_ProductionTaaWidth = 0;
+        m_ProductionTaaHeight = 0;
+        m_ProductionTaaReady = false;
+        return false;
+      }
+    }
+    m_ProductionTaaWidth = targetWidth;
+    m_ProductionTaaHeight = targetHeight;
+    m_ProductionTaaHistoryIndex = 0;
+    m_ProductionTaaHistoryValid = false;
+  }
+
+  const uint32_t readIndex = m_ProductionTaaHistoryIndex;
+  const uint32_t writeIndex = 1 - readIndex;
+
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
+  GLint depthMask = GL_TRUE;
+  m_GL->GetIntegerv(GL_DEPTH_WRITEMASK, &depthMask);
+
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionTaaFbo[writeIndex]);
+  m_GL->Viewport(0, 0, static_cast<GLint>(targetWidth),
+                 static_cast<GLint>(targetHeight));
+  m_GL->Disable(GL_SCISSOR_TEST);
+  m_GL->Disable(GL_BLEND);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->DepthMask(GL_FALSE);
+  m_GL->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+  auto *taa = m_ProductionTaaShader.get();
+  taa->Bind();
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(sourceTex));
+  taa->SetInt("u_Current", 0);
+  m_GL->ActiveTexture(GL_TEXTURE1);
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionTaaTex[readIndex]);
+  taa->SetInt("u_History", 1);
+  const float texelSize[2] = {1.0f / static_cast<float>(targetWidth),
+                             1.0f / static_cast<float>(targetHeight)};
+  taa->SetVec2("u_TexelSize", texelSize);
+  // 0 on the first frame after (re)allocation: history is undefined.
+  taa->SetFloat("u_BlendFactor", m_ProductionTaaHistoryValid ? 0.9f : 0.0f);
+  m_GL->BindVertexArray(m_ProductionAOVao);
+  m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+  if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+  m_GL->BindVertexArray(0);
+  taa->Unbind();
+  m_GL->ActiveTexture(GL_TEXTURE1);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+
+  // Resolve back into the presentation target so FXAA/overlays keep
+  // reading the same attachment as before.
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionTaaFbo[writeIndex]);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(targetWidth),
+                        static_cast<GLint>(targetHeight), 0, 0,
+                        static_cast<GLint>(targetWidth),
+                        static_cast<GLint>(targetHeight),
+                        GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+
+  m_GL->DepthMask(depthMask != 0 ? GL_TRUE : GL_FALSE);
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+  else m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+  else m_GL->Disable(GL_BLEND);
+  if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+  else m_GL->Disable(GL_SCISSOR_TEST);
+
+  // The just-written texture becomes next frame's history.
+  m_ProductionTaaHistoryIndex = writeIndex;
+  m_ProductionTaaHistoryValid = true;
   return true;
 }
 

@@ -573,6 +573,35 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
     });
 
     Register({
+        "r_taa",
+        "开关生产帧时间抗锯齿（TAA；开启后替代 FXAA）",
+        "r_taa [on|off]",
+        [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; TAA unavailable^7";
+                return;
+            }
+            if (args.size() < 2) {
+                out = std::string("TAA: ") +
+                      (app->ProductionTaaEnabled() ? "ON" : "OFF");
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            if (arg == "on" || arg == "1") {
+                app->SetProductionTaaEnabled(true);
+                out = "^2TAA ON^7 (replaces FXAA on Normal/Rendered)";
+            } else if (arg == "off" || arg == "0") {
+                app->SetProductionTaaEnabled(false);
+                out = "^2TAA OFF^7";
+            } else {
+                out = "^1Invalid r_taa argument:^7 '" + args[1] +
+                      "'  Usage: r_taa on|off";
+            }
+        }
+    });
+
+    Register({
         "r_vsync",
         "启用/关闭垂直同步",
         "r_vsync [on|off]",

@@ -10,6 +10,7 @@
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RHI/GL46AZDODevice.h"
+#include "Engine/Core/RenderResources/Shader.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/RHI/PSODesc.h"
@@ -899,6 +900,77 @@ TEST_F(GL46GraphicsTest, TaaResolveClampsHistoryToNeighborhood) {
     EXPECT_NEAR(draw(255, 0.5f)[0], 192, 2);
     // Zero history weight: current frame only.
     EXPECT_NEAR(draw(255, 0.0f)[0], 129, 2);
+}
+
+TEST_F(GL46GraphicsTest, ProductionTaaShaderResolvesWithClamp) {
+    // The production TAA twin (taa_resolve.frag paired with
+    // object_id_highlight.vert) run through the raw-GL factory shader,
+    // exactly like Application's post pass does (9.282).
+    auto shader = fixture_.factory->CreateShader(
+        "assets/shaders/object_id_highlight.vert",
+        "assets/shaders/taa_resolve.frag");
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed());
+    ASSERT_TRUE(shader->IsLoaded());
+
+    // 2x2 current (left 0, right 255): with the fullscreen vUv the centre
+    // is exactly 0.5 in uv, so current = 127.5 and the +-1 texel ring
+    // (u_TexelSize = 0.5) clamps to the exact [0,255] range.
+    uint8_t current[2 * 2 * 4] = {
+        0, 0, 0, 255,     255, 255, 255, 255,
+        0, 0, 0, 255,     255, 255, 255, 255,
+    };
+    auto currentTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, current, 2, 2);
+    ASSERT_NE(currentTex, nullptr);
+
+    const auto draw = [&](uint8_t historyValue, float blend) {
+        uint8_t history[2 * 2 * 4];
+        for (int i = 0; i < 4; ++i) {
+            history[i * 4 + 0] = historyValue;
+            history[i * 4 + 1] = historyValue;
+            history[i * 4 + 2] = historyValue;
+            history[i * 4 + 3] = 255;
+        }
+        auto historyTex = MakeConstantTexture(*fixture_.device,
+                                              Format::RGBA8_UNorm, history, 2, 2);
+        EXPECT_NE(historyTex, nullptr);
+
+        GLuint vao = 0;
+        fixture_.gl->GenVertexArrays(1, &vao);
+        fixture_.ClearBlack();
+        fixture_.gl->Viewport(0, 0, kSize, kSize);
+        shader->Bind();
+        fixture_.gl->ActiveTexture(GL_TEXTURE0);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D,
+                                 dynamic_cast<GL46Texture*>(currentTex.get())->GetGLHandle());
+        shader->SetInt("u_Current", 0);
+        fixture_.gl->ActiveTexture(GL_TEXTURE1);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D,
+                                 dynamic_cast<GL46Texture*>(historyTex.get())->GetGLHandle());
+        shader->SetInt("u_History", 1);
+        const float texel[2] = {0.5f, 0.5f};
+        shader->SetVec2("u_TexelSize", texel);
+        shader->SetFloat("u_BlendFactor", blend);
+        fixture_.gl->BindVertexArray(vao);
+        fixture_.gl->DrawArrays(GL_TRIANGLES, 0, 3);
+        fixture_.gl->BindVertexArray(0);
+        shader->Unbind();
+        fixture_.gl->ActiveTexture(GL_TEXTURE1);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D, 0);
+        fixture_.gl->ActiveTexture(GL_TEXTURE0);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D, 0);
+        fixture_.gl->DeleteVertexArrays(1, &vao);
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    // History inside the range: (127.5 + 100) / 2 ~ 114.
+    EXPECT_NEAR(draw(100, 0.5f)[0], 114, 2);
+    // History above the range: clamped to 255 -> (127.5 + 255) / 2 ~ 191.
+    EXPECT_NEAR(draw(255, 0.5f)[0], 191, 2);
+    // Zero history weight: current frame only.
+    EXPECT_NEAR(draw(255, 0.0f)[0], 128, 2);
 }
 
 TEST_F(GL46GraphicsTest, DofCocPixel) {
