@@ -2068,6 +2068,78 @@ TEST_F(GL46GraphicsTest, TextureFormatsAllocateAndBgraSwizzles) {
     EXPECT_NEAR(px[2], 10, 2) << "swizzled B=" << (int)px[2];
 }
 
+TEST_F(GL46GraphicsTest, MultisampleTextureRendersAndResolves) {
+    TextureDesc msaaDesc;
+    msaaDesc.width = 8;
+    msaaDesc.height = 8;
+    msaaDesc.format = Format::RGBA8_UNorm;
+    msaaDesc.sampleCount = 4;
+    auto msaa = fixture_.device->CreateTexture(msaaDesc);
+    auto* glMsaa = dynamic_cast<GL46Texture*>(msaa.get());
+    ASSERT_NE(glMsaa, nullptr);
+    ASSERT_NE(glMsaa->GetGLHandle(), 0u) << "multisample texture must allocate";
+    EXPECT_EQ(glMsaa->GetTarget(), GL_TEXTURE_2D_MULTISAMPLE);
+
+    TextureDesc resolvedDesc;
+    resolvedDesc.width = 8;
+    resolvedDesc.height = 8;
+    resolvedDesc.format = Format::RGBA8_UNorm;
+    auto resolved = fixture_.device->CreateTexture(resolvedDesc);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(resolved.get())->GetGLHandle(), 0u);
+
+    auto pso = fixture_.device->CreateGraphicsPSO(ProbeDesc());
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    RenderTargetDesc scope{};
+    scope.color[0] = msaa.get();
+    scope.colorCount = 1;
+    scope.clearColor[3] = 1.0f;
+    cmd->BeginRendering(scope);
+    cmd->SetPipelineState(pso.get());
+    cmd->Draw(3, 0);
+    cmd->EndRendering();
+    cmd->ResolveTexture(msaa.get(), resolved.get());
+    cmd->End();
+    cmd->Submit();
+    fixture_.gl->Finish();
+    EXPECT_EQ(fixture_.gl->GetError(), GL_NO_ERROR);
+
+    // Sample the resolved texture through the texture probe.
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    fixture_.ClearBlack();
+    auto sample = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(sample, nullptr);
+    sample->Begin();
+    sample->BindNativeFramebuffer(fixture_.fbo);
+    Viewport vp{};
+    vp.x = 0.0f;
+    vp.y = 0.0f;
+    vp.width = static_cast<float>(kSize);
+    vp.height = static_cast<float>(kSize);
+    sample->SetViewport(vp);
+    sample->SetPipelineState(texPso.get());
+    sample->SetShaderResource(0, 0, resolved.get());
+    sample->Draw(3, 0);
+    sample->End();
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_GT(px[0], 250) << "resolved probe R=" << (int)px[0];
+    EXPECT_NEAR(px[1], 64, 6) << "resolved probe G=" << (int)px[1];
+    EXPECT_LT(px[2], 12) << "resolved probe B=" << (int)px[2];
+}
+
 TEST(GL46GraphicsStub, TextureRecordsDimsWithoutAllocation) {
     GL46Device stub;
     TextureDesc td;

@@ -139,6 +139,15 @@ namespace RHI {
          */
         virtual void BindNativeFramebuffer(uintptr_t /*nativeHandle*/) {}
 
+        /**
+         * @brief 将多重采样纹理解析到单采样纹理（9.281）
+         *
+         * 默认空实现：无多重采样概念或未提供解析路径的后端不改即可。
+         * 两纹理须同尺寸；GL46 以 BlitFramebuffer 实现。
+         */
+        virtual void ResolveTexture(IRHITexture* /*source*/,
+                                    IRHITexture* /*destination*/) {}
+
         // ── 管线状态 ──
 
         /**

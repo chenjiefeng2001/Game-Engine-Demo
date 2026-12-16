@@ -400,9 +400,11 @@ std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc& desc) 
     if (!m_GL || m_IsStub || desc.width == 0 || desc.height == 0) {
         return texture; // recorded dims, no GL allocation
     }
-    if (desc.depth > 1 || desc.sampleCount > 1) {
-        s_Log.Warn("CreateTexture: 3D/multisample textures not yet supported "
-                   "({}x{}x{} x{}, {} samples); returning unallocated",
+    const bool multisample = desc.sampleCount > 1;
+    if (desc.depth > 1 || (multisample && desc.arrayLayers > 1)) {
+        s_Log.Warn("CreateTexture: 3D textures and layered multisample "
+                   "textures are not supported ({}x{}x{} x{}, {} samples); "
+                   "returning unallocated",
                    desc.width, desc.height, desc.depth, desc.arrayLayers,
                    desc.sampleCount);
         return texture;
@@ -417,10 +419,28 @@ std::shared_ptr<IRHITexture> GL46Device::CreateTexture(const TextureDesc& desc) 
     GladGLContext& gl = *m_GL;
     uint32_t handle = 0;
     const bool layered = desc.arrayLayers > 1;
-    texture->SetTarget(layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D);
-    gl.CreateTextures(layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, 1, &handle);
+    const uint32_t target = multisample ? GL_TEXTURE_2D_MULTISAMPLE
+                                        : (layered ? GL_TEXTURE_2D_ARRAY
+                                                   : GL_TEXTURE_2D);
+    texture->SetTarget(target);
+    gl.CreateTextures(target, 1, &handle);
     if (handle == 0) return texture;
     const uint32_t levels = std::max(1u, desc.mipLevels);
+    if (multisample) {
+        // Multisample storage has no mip chain, no filtering/wrap
+        // parameters and no upload path; contents come from rendering
+        // and reach consumers via ResolveTexture (9.281).
+        gl.TextureStorage2DMultisample(
+            handle, static_cast<GLsizei>(desc.sampleCount), info.internalFormat,
+            static_cast<GLsizei>(desc.width), static_cast<GLsizei>(desc.height),
+            GL_TRUE);
+        if (desc.initialData) {
+            s_Log.Warn("CreateTexture: initialData ignored for multisample "
+                       "storage; resolve after rendering instead");
+        }
+        texture->SetGLHandle(handle);
+        return texture;
+    }
     if (layered) {
         gl.TextureStorage3D(handle, static_cast<GLint>(levels), info.internalFormat,
                             static_cast<GLsizei>(desc.width),
