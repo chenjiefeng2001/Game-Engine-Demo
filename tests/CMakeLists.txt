@@ -33,6 +33,7 @@ add_executable(test_core
     test_core/PhysicsDebugDrawAdapterTest.cpp
     test_core/UndoTransformCommandTest.cpp
     test_core/UndoDeleteCommandTest.cpp
+    test_core/UndoCreateCommandTest.cpp
     test_core/AutoPipelineLayoutTest.cpp
     main.cpp
 )
