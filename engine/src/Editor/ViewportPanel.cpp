@@ -10,6 +10,7 @@
 #include "Engine/Core/Input.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Editor/EditorTools.h"
+#include "Engine/Editor/UndoSystem.h"
 #include "Engine/Editor/IconsFontAwesome6.h"
 
 #include <ImGuizmo.h>
@@ -981,6 +982,17 @@ void ViewportPanel::DrawGizmos() {
   default:
     return;
   }
+  // Capture pre-drag transforms while idle; on release the whole
+  // multi-object edit becomes one undo entry (9.276).
+  if (!ImGuizmo::IsUsing()) {
+    m_GizmoDragStart.clear();
+    for (const auto& obj : selectedObjects) {
+      auto& t = obj->GetTransform();
+      m_GizmoDragStart.push_back(
+          {static_cast<uint64>(obj->GetID()), t.GetPosition(),
+           t.GetRotationEuler(), t.GetScale()});
+    }
+  }
   ImGuizmo::SetOrthographic(m_Camera->GetProjectionType() ==
                             CameraProjectionType::Orthographic);
   ImGuizmo::SetDrawlist();
@@ -1038,6 +1050,32 @@ void ViewportPanel::DrawGizmos() {
       xf.SetScale(Vec3(s.x, s.y, s.z));
     }
   }
+
+  // Release edge: push one undo command covering every changed object.
+  const bool usingNow = ImGuizmo::IsUsing();
+  if (!usingNow && m_GizmoWasUsing) {
+    std::vector<TransformChangeCommand::Entry> entries;
+    for (const auto& obj : selectedObjects) {
+      TransformChangeCommand::Entry entry =
+          TransformChangeCommand::Capture(*obj);
+      for (const auto& old : m_GizmoDragStart) {
+        if (old.objectID == entry.objectID) {
+          entry.oldValue = {
+              {"name", entry.objectName},
+              {"position", {old.position.x, old.position.y, old.position.z}},
+              {"rotation", {old.rotation.x, old.rotation.y, old.rotation.z}},
+              {"scale", {old.scale.x, old.scale.y, old.scale.z}}};
+          break;
+        }
+      }
+      if (entry.oldValue != entry.newValue) entries.push_back(std::move(entry));
+    }
+    if (!entries.empty()) {
+      UndoManager::Get().GetGlobalStack().PushCommand(
+          std::make_unique<TransformChangeCommand>(std::move(entries)));
+    }
+  }
+  m_GizmoWasUsing = usingNow;
 }
 
 void ViewportPanel::DrawOverlay() {

@@ -230,6 +230,17 @@ namespace Engine {
 
         SelectionMode m_SelectionMode = SelectionMode::Object;
         SubElementHit m_SubSelection;
+
+        // Gizmo drag undo capture (9.276): pre-drag transforms of the
+        // selection, pushed as one TransformChangeCommand on release.
+        struct GizmoDragSnapshot {
+            uint64 objectID = 0;
+            Vec3 position;
+            Vec3 rotation;
+            Vec3 scale;
+        };
+        bool m_GizmoWasUsing = false;
+        std::vector<GizmoDragSnapshot> m_GizmoDragStart;
         bool m_GizmoLocal = false, m_SnapEnabled = false;
         float m_SnapValue = 0.5f;
 

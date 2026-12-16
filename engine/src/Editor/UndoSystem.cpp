@@ -159,6 +159,59 @@ namespace Engine {
     }
 
     // ============================================================
+    // TransformChangeCommand（多对象变换；gizmo 拖拽一次入栈）
+    // ============================================================
+    TransformChangeCommand::TransformChangeCommand(std::vector<Entry> entries)
+        : m_Entries(std::move(entries)) {}
+
+    TransformChangeCommand::Entry TransformChangeCommand::Capture(GameObject& object) {
+        Entry entry;
+        entry.objectID = object.GetID();
+        entry.objectName = object.GetName();
+        auto& xf = object.GetTransform();
+        const Vec3 pos = xf.GetPosition();
+        const Vec3 rot = xf.GetRotationEuler();
+        const Vec3 scale = xf.GetScale();
+        entry.oldValue = {
+            {"name", entry.objectName},
+            {"position", {pos.x, pos.y, pos.z}},
+            {"rotation", {rot.x, rot.y, rot.z}},
+            {"scale", {scale.x, scale.y, scale.z}}};
+        entry.newValue = entry.oldValue;
+        return entry;
+    }
+
+    const char* TransformChangeCommand::GetDescription() const {
+        static std::string desc;
+        desc = "Transform " + std::to_string(m_Entries.size()) +
+               (m_Entries.size() == 1 ? " object" : " objects");
+        return desc.c_str();
+    }
+
+    void TransformChangeCommand::Apply(bool toNew) {
+        auto& manager = UndoManager::Get();
+        for (const Entry& entry : m_Entries) {
+            GameObject* obj = manager.ResolveObject(entry.objectID);
+            if (!obj) {
+                Log::Info("[Undo] Cannot apply transform change: object {} not found",
+                          entry.objectID);
+                continue;
+            }
+            ApplyObjectSnapshot(obj, toNew ? entry.newValue : entry.oldValue);
+        }
+    }
+
+    void TransformChangeCommand::Execute() { Apply(true); }
+    void TransformChangeCommand::Undo() { Apply(false); }
+
+    std::vector<uint64> TransformChangeCommand::GetAffectedObjectIDs() const {
+        std::vector<uint64> ids;
+        ids.reserve(m_Entries.size());
+        for (const Entry& entry : m_Entries) ids.push_back(entry.objectID);
+        return ids;
+    }
+
+    // ============================================================
     // CreateGameObjectCommand
     // ============================================================
     CreateGameObjectCommand::CreateGameObjectCommand(Scene* scene,
