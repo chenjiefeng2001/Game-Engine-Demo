@@ -24,6 +24,8 @@ extern "C" {
 }
 
 #include "Engine/Editor/ViewportPanel.h"
+#include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 
 namespace {
 
@@ -105,6 +107,35 @@ TEST(ViewportPanelGizmoState, RoundTripsSpaceAndSnap) {
     EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 0.25f);
     vp.SetGizmoSnapValue(45.0f);
     EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 45.0f);
+}
+
+// F 聚焦取景：主流编辑器按对象包围盒取景。此函数是 FocusOnSelected 的
+// 唯一几何来源（距离 = 半径 * 2.5 与 FocusCameraOnObject 同规则）。
+TEST(ViewportPanelFocus, FocusSphereUsesWorldSpaceMeshBounds) {
+    Engine::GameObject object("FocusTarget");
+    object.GetTransform().SetPosition(10.0f, 0.0f, 0.0f);
+
+    Engine::Vec3 center;
+    float radius = -1.0f;
+    EXPECT_FALSE(Engine::ViewportPanel::TryComputeFocusSphere(object, center, radius))
+        << "object without a mesh has no focus sphere";
+
+    auto* meshComp = object.AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(meshComp, nullptr);
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(2);
+    vertices[0].position = Engine::Vec3(-1.0f, -1.0f, -1.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 3.0f, 1.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 0});
+    meshComp->SetMesh(mesh);
+
+    ASSERT_TRUE(Engine::ViewportPanel::TryComputeFocusSphere(object, center, radius));
+    EXPECT_NEAR(center.x, 10.0f, 1e-4f) << "center follows the world transform";
+    EXPECT_NEAR(center.y, 1.0f, 1e-4f) << "center is the AABB midpoint";
+    EXPECT_NEAR(center.z, 0.0f, 1e-4f);
+    // Half diagonal of the 2x4x2 extent.
+    EXPECT_NEAR(radius, 0.5f * std::sqrt(4.0f + 16.0f + 4.0f), 1e-4f);
 }
 
 // X 键切换 World/Local（主流编辑器约定）：ToggleGizmoSpace 是按键处理

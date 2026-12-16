@@ -3,6 +3,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/TransformComponent.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -481,13 +482,48 @@ void ViewportPanel::OnImGui() {
   ImGui::PopStyleVar();
 }
 
+bool ViewportPanel::TryComputeFocusSphere(GameObject& object,
+                                          Vec3& outCenter, float32& outRadius) {
+  auto* meshComp = object.GetComponent<MeshComponent>();
+  if (!meshComp || !meshComp->HasMesh())
+    return false;
+  const auto& vertices = meshComp->GetMesh()->GetVertices();
+  if (vertices.empty())
+    return false;
+  const Mat4& world = object.GetTransform().GetWorldMatrix();
+  const auto toWorld = [&world](const Vec3& p) {
+    return Vec3(world.data[0] * p.x + world.data[4] * p.y + world.data[8] * p.z + world.data[12],
+                world.data[1] * p.x + world.data[5] * p.y + world.data[9] * p.z + world.data[13],
+                world.data[2] * p.x + world.data[6] * p.y + world.data[10] * p.z + world.data[14]);
+  };
+  Vec3 min = toWorld(vertices[0].position);
+  Vec3 max = min;
+  for (const auto& vertex : vertices) {
+    const Vec3 p = toWorld(vertex.position);
+    min = Vec3((std::min)(min.x, p.x), (std::min)(min.y, p.y), (std::min)(min.z, p.z));
+    max = Vec3((std::max)(max.x, p.x), (std::max)(max.y, p.y), (std::max)(max.z, p.z));
+  }
+  outCenter = Vec3((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f,
+                   (min.z + max.z) * 0.5f);
+  const Vec3 extent(max.x - min.x, max.y - min.y, max.z - min.z);
+  // Half the box diagonal keeps the whole object inside the frustum.
+  outRadius = 0.5f * std::sqrt(extent.x * extent.x + extent.y * extent.y +
+                              extent.z * extent.z);
+  return true;
+}
+
 void ViewportPanel::FocusOnSelected() {
   auto sel = m_SelectedObject.lock();
   if (!sel || !m_Camera)
     return;
-  Vec3 pos = sel->GetTransform().GetPosition();
-  m_Camera->SetFocusPoint(pos);
-  m_Camera->SetDistance(5.0f);
+  Vec3 center = sel->GetTransform().GetPosition();
+  float32 radius = 1.0f;
+  if (TryComputeFocusSphere(*sel, center, radius))
+    radius = (std::max)(radius, 0.5f);
+  // Same framing rule as FocusCameraOnObject (radius * 2.5), so a
+  // selected object fills the view instead of a fixed 5-unit guess.
+  m_Camera->SetFocusPoint(center);
+  m_Camera->SetDistance(radius * 2.5f);
 }
 
 // ═══════════════════════════════════════════════════════════════

@@ -53,6 +53,12 @@ namespace Engine {
         bool GetGizmoSpace() const { return m_GizmoLocal; }
         /// X key: flip World/Local (Unity convention).
         void ToggleGizmoSpace() { m_GizmoLocal = !m_GizmoLocal; }
+
+        /// Bounding sphere of an object's CPU mesh in world space
+        /// (solid editors frame the bounds, not a fixed distance).
+        /// False when the object has no usable mesh geometry.
+        static bool TryComputeFocusSphere(GameObject& object,
+                                          Vec3& outCenter, float32& outRadius);
         void SetGizmoSnapEnabled(bool enabled) { m_SnapEnabled = enabled; }
         bool GetGizmoSnapEnabled() const { return m_SnapEnabled; }
         void SetGizmoSnapValue(float value) { m_SnapValue = value; }
