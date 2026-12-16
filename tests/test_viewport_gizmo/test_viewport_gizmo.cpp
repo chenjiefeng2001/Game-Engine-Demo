@@ -265,6 +265,26 @@ TEST(ViewportPanelSubElement, DegenerateAndGuardedInputs) {
         Engine::SelectionMode::Vertex, 8.0f, hit));
 }
 
+TEST(ViewportPanelSubElement, SelectionChangeClearsSubElementHit) {
+    ViewportPanel vp("gizmo-test");
+    ViewportPanel::SubElementHit hit;
+    hit.mode = Engine::SelectionMode::Vertex;
+    hit.index = 3;
+    vp.SetSelectedSubElement(hit);
+    EXPECT_EQ(vp.GetSelectedSubElement().index, 3u);
+    EXPECT_EQ(vp.GetSelectedSubElement().mode, Engine::SelectionMode::Vertex);
+
+    // A hit belongs to the object it was picked on: switching the
+    // selection (including to none) resets it.
+    vp.SetSelectedObject(nullptr);
+    EXPECT_EQ(vp.GetSelectedSubElement().mode, Engine::SelectionMode::Object);
+    EXPECT_EQ(vp.GetSelectedSubElement().index, 0u);
+
+    vp.SetSelectedSubElement(hit);
+    vp.ClearSelectedSubElement();
+    EXPECT_EQ(vp.GetSelectedSubElement().mode, Engine::SelectionMode::Object);
+}
+
 TEST(ViewportPanelSubElement, WorldAnchorForEachMode) {
     auto object = MakeQuadObject();
     object->GetTransform().SetPosition(5.0f, 0.0f, 0.0f);
