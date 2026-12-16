@@ -7,6 +7,7 @@
 #include "Engine/UIManager.h"
 #include "Engine/Core/EditorTheme.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/PostProcessingDebug.h"
 #include "Engine/Debug/ScreenshotCapture.h"
 #include "Engine/Application.h"
 #include "Engine/Core/IRenderContext.h"
@@ -589,11 +590,11 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
             }
             const std::string arg = ToLower(args[1]);
             if (arg == "on" || arg == "1") {
-                app->SetProductionTaaEnabled(true);
+                app->SetProductionAAType(AAType::TAA);
                 out = "^2TAA ON^7 (replaces FXAA on Normal/Rendered)";
             } else if (arg == "off" || arg == "0") {
-                app->SetProductionTaaEnabled(false);
-                out = "^2TAA OFF^7";
+                app->SetProductionAAType(AAType::FXAA);
+                out = "^2TAA OFF^7 (FXAA)";
             } else {
                 out = "^1Invalid r_taa argument:^7 '" + args[1] +
                       "'  Usage: r_taa on|off";
