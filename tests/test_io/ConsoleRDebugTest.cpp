@@ -117,6 +117,34 @@ TEST(ConsoleRDebug, DrivesProductionViewMode) {
     EXPECT_EQ(Application::GetInstance(), nullptr);
 }
 
+TEST(ConsoleRDebug, TaaToggleDefaultsOffAndDrivesApplication) {
+    std::string out;
+    ASSERT_TRUE(Execute("r_taa on", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_FALSE(app.ProductionTaaEnabled()) << "TAA is opt-in";
+
+        ASSERT_TRUE(Execute("r_taa", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("r_taa on", out));
+        EXPECT_TRUE(app.ProductionTaaEnabled()) << out;
+        ASSERT_TRUE(Execute("r_taa", out));
+        EXPECT_NE(out.find("ON"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("r_taa bogus", out));
+        EXPECT_NE(out.find("Invalid r_taa argument"), std::string::npos) << out;
+        EXPECT_TRUE(app.ProductionTaaEnabled()) << "invalid arg keeps the mode";
+
+        ASSERT_TRUE(Execute("r_taa off", out));
+        EXPECT_FALSE(app.ProductionTaaEnabled()) << out;
+    }
+}
+
 TEST(ConsoleRDebug, StatsReportRealCountersOrUnavailability) {
     std::string out;
     ASSERT_TRUE(Execute("r_stats", out));
