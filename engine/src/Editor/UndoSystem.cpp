@@ -1,6 +1,7 @@
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/Component.h"
+#include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 #include "Engine/Core/GameObject/TransformComponent.h"
 #include "Engine/Core/Scene/Scene.h"
 #include "Engine/Core/Log.h"
@@ -22,6 +23,54 @@ namespace Engine {
             xf.SetRotation(j["rotation"][0].get<float>(), j["rotation"][1].get<float>(), j["rotation"][2].get<float>());
         if (j.contains("scale") && j["scale"].is_array() && j["scale"].size() >= 3)
             xf.SetScale(Vec3(j["scale"][0].get<float>(), j["scale"][1].get<float>(), j["scale"][2].get<float>()));
+    }
+
+    // ── 已序列化对象重建（9.277）：删除撤销与创建重做共用 ──
+    // 契约组件按稳定类型名经 ComponentRegistryGo 重建并反序列化；
+    // 父级与兄弟索引恢复。返回新实体的场景 ID（失败 0）。
+    static uint64 RestoreSerializedObject(Scene* scene, const nlohmann::json& data,
+                                          uint64 parentId, int siblingIndex) {
+        if (!scene || !data.is_object()) return 0;
+        auto obj = std::make_shared<GameObject>(
+            data.value("name", std::string("Restored")));
+        if (data.contains("active")) obj->SetActive(data["active"]);
+        if (data.contains("layer")) obj->SetLayer(data["layer"]);
+        if (data.contains("components") && data["components"].is_array()) {
+            for (const auto& c : data["components"]) {
+                if (!c.is_object()) continue;
+                const std::string contractType =
+                    c.value("contractType", std::string());
+                if (contractType.empty() ||
+                    !ComponentRegistryGo::IsRegistered(contractType))
+                    continue;
+                auto comp = ComponentRegistryGo::Create(contractType);
+                if (!comp) continue;
+                // Two serialization conventions exist: components that
+                // write into {"type","data"} (scene serializer shape)
+                // and components that write fields at the top level
+                // (Collider). Accept both.
+                if (c.contains("data") && c["data"].is_object()) {
+                    comp->Deserialize(c["data"]);
+                } else {
+                    comp->Deserialize(c);
+                }
+                if (c.contains("enabled")) comp->SetEnabled(c["enabled"]);
+                obj->Attach(std::move(comp));
+            }
+        }
+        scene->AddObject(obj);
+        const uint64 newId = obj->GetSceneEntityId();
+        if (newId != 0 && parentId != 0) {
+            std::string error;
+            if (!scene->SetEntityParent(newId, parentId,
+                                        ReparentMode::KeepLocal, &error)) {
+                Log::Warn("[Undo] Reparent restore failed: {}", error);
+            }
+            if (siblingIndex >= 0) {
+                (void)scene->SetEntitySiblingIndex(newId, siblingIndex, &error);
+            }
+        }
+        return newId;
     }
 
     // ============================================================
@@ -220,18 +269,21 @@ namespace Engine {
         : m_Scene(scene)
         , m_ObjectID(object ? object->GetID() : 0)
         , m_ObjectName(object ? object->GetName() : "Unknown")
-        , m_ParentID(parent ? parent->GetID() : 0) {
+        , m_ParentID(parent ? parent->GetSceneEntityId() : 0)
+        , m_EntityId(object ? object->GetSceneEntityId() : 0) {
         if (object) {
             // 序列化对象基本信息用于撤销重建
             nlohmann::json j;
             j["name"] = object->GetName();
             j["active"] = object->IsActive();
             j["layer"] = object->GetLayer();
-            // 序列化组件列表
+            // 序列化组件列表（附带契约类型名：重建只认注册表里的稳定名）
             nlohmann::json components = nlohmann::json::array();
             object->ForEachComponent([&](Component& comp) {
                 nlohmann::json compJson;
                 compJson["type"] = comp.GetTypeDisplayName();
+                const char* contractType = comp.GetComponentTypeName();
+                compJson["contractType"] = contractType ? contractType : "";
                 compJson["typeId"] = typeid(comp).hash_code();
                 compJson["enabled"] = comp.IsEnabled();
                 comp.Serialize(compJson);
@@ -251,24 +303,20 @@ namespace Engine {
     void CreateGameObjectCommand::Execute() {
         if (!m_Scene) return;
         Log::Info("[Undo] Execute: Create {}", m_ObjectName);
-        // 从序列化数据重建对象
-        if (!m_SerializedData.is_null()) {
-            auto obj = std::make_shared<GameObject>(
-                m_SerializedData.value("name", m_ObjectName));
-            if (m_SerializedData.contains("active"))
-                obj->SetActive(m_SerializedData["active"]);
-            if (m_SerializedData.contains("layer"))
-                obj->SetLayer(m_SerializedData["layer"]);
-            m_Scene->AddObject(obj);
-        }
+        // 从序列化数据重建对象（含契约组件；重做产生的新 ID 被记录，
+        // 以便再次撤销时删对的实体）
+        m_RestoredID = RestoreSerializedObject(m_Scene, m_SerializedData,
+                                              m_ParentID, -1);
     }
 
     void CreateGameObjectCommand::Undo() {
         if (!m_Scene) return;
         Log::Info("[Undo] Undo: Create {}", m_ObjectName);
-        // 通过 ID 查找并删除创建的对象
-        auto* obj = m_Scene->FindByID(static_cast<uint32>(m_ObjectID));
+        // 重做后撤销：删重做新建的实体；否则删最初的实体。
+        const uint64 target = m_RestoredID != 0 ? m_RestoredID : m_EntityId;
+        auto* obj = m_Scene->FindByEntityId(target);
         if (obj) m_Scene->RemoveObject(obj);
+        m_RestoredID = 0;
     }
 
     std::vector<uint64> CreateGameObjectCommand::GetAffectedObjectIDs() const {
@@ -281,7 +329,8 @@ namespace Engine {
     DeleteGameObjectCommand::DeleteGameObjectCommand(Scene* scene, GameObject* object)
         : m_Scene(scene)
         , m_ObjectID(object ? object->GetID() : 0)
-        , m_ObjectName(object ? object->GetName() : "Unknown") {
+        , m_ObjectName(object ? object->GetName() : "Unknown")
+        , m_EntityId(object ? object->GetSceneEntityId() : 0) {
         if (object) {
             nlohmann::json j;
             j["name"] = object->GetName();
@@ -291,6 +340,8 @@ namespace Engine {
             object->ForEachComponent([&](Component& comp) {
                 nlohmann::json compJson;
                 compJson["type"] = comp.GetTypeDisplayName();
+                const char* contractType = comp.GetComponentTypeName();
+                compJson["contractType"] = contractType ? contractType : "";
                 compJson["typeId"] = typeid(comp).hash_code();
                 compJson["enabled"] = comp.IsEnabled();
                 comp.Serialize(compJson);
@@ -298,7 +349,11 @@ namespace Engine {
             });
             j["components"] = components;
             m_SerializedData = std::move(j);
-            m_ParentID = object->GetParent() ? object->GetParent()->GetID() : 0;
+            // Scene entity ID (not the component-level GameObject ID):
+            // restoration reparents through Scene::SetEntityParent.
+            m_ParentID = object->GetParent()
+                             ? object->GetParent()->GetSceneEntityId()
+                             : 0;
 
             // 记录在父级子对象列表中的索引
             if (object->GetParent()) {
@@ -322,23 +377,20 @@ namespace Engine {
     void DeleteGameObjectCommand::Execute() {
         if (!m_Scene) return;
         Log::Info("[Undo] Execute: Delete {}", m_ObjectName);
-        auto* obj = m_Scene->FindByID(static_cast<uint32>(m_ObjectID));
+        // 撤销后重做的对象是新 ID：优先删它，否则删最初的实体。
+        // 场景实体 ID 用 FindByEntityId（FindByID 是组件级 ID）。
+        const uint64 target = m_RestoredID != 0 ? m_RestoredID : m_EntityId;
+        auto* obj = m_Scene->FindByEntityId(target);
         if (obj) m_Scene->RemoveObject(obj);
+        m_RestoredID = 0;
     }
 
     void DeleteGameObjectCommand::Undo() {
         if (!m_Scene) return;
         Log::Info("[Undo] Undo: Delete {}", m_ObjectName);
-        // 从序列化数据重建
-        if (!m_SerializedData.is_null()) {
-            auto obj = std::make_shared<GameObject>(
-                m_SerializedData.value("name", m_ObjectName));
-            if (m_SerializedData.contains("active"))
-                obj->SetActive(m_SerializedData["active"]);
-            if (m_SerializedData.contains("layer"))
-                obj->SetLayer(m_SerializedData["layer"]);
-            m_Scene->AddObject(obj);
-        }
+        // 无损重建：契约组件、父级与兄弟索引（9.277）。此前只恢复裸对象。
+        m_RestoredID = RestoreSerializedObject(m_Scene, m_SerializedData,
+                                              m_ParentID, m_SiblingIndex);
     }
 
     std::vector<uint64> DeleteGameObjectCommand::GetAffectedObjectIDs() const {

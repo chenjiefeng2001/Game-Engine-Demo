@@ -138,6 +138,8 @@ namespace Engine {
         std::string m_ObjectName;
         nlohmann::json m_SerializedData;
         uint64 m_ParentID = 0;
+        uint64 m_EntityId = 0;   ///< scene entity ID (FindByEntityId domain)
+        uint64 m_RestoredID = 0; ///< ID created by redo; cleared on undo
     };
 
     class DeleteGameObjectCommand : public UndoCommand {
@@ -156,6 +158,8 @@ namespace Engine {
         nlohmann::json m_SerializedData;
         uint64 m_ParentID = 0;
         int m_SiblingIndex = -1;
+        uint64 m_EntityId = 0;   ///< scene entity ID (FindByEntityId domain)
+        uint64 m_RestoredID = 0; ///< ID created by undo; cleared on redo
     };
 
     // ============================================================

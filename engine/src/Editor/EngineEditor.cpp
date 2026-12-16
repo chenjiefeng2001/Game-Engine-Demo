@@ -201,8 +201,15 @@ namespace Engine {
             if (toDelete.empty()) {
                 if (auto selected = m_SelectedObject.lock()) toDelete.push_back(selected);
             }
+            // Undoable deletes (9.277): each removal is a
+            // DeleteGameObjectCommand on the global stack; undo
+            // restores components, parent and sibling index.
+            auto& stack = UndoManager::Get().GetGlobalStack();
             for (const auto& obj : toDelete) {
-                scene->RemoveObject(obj.get());
+                auto command =
+                    std::make_unique<DeleteGameObjectCommand>(scene, obj.get());
+                command->Execute(); // performs the removal
+                stack.PushCommand(std::move(command));
             }
             OnSelectionChanged(nullptr); // 清空选中状态
         });
