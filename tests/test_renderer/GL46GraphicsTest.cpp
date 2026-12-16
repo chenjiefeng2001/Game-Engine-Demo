@@ -849,6 +849,58 @@ TEST_F(GL46GraphicsTest, FxaaSmoothsLumaEdgeOnlyAtTheEdge) {
     EXPECT_GT(bright[0], 246) << "far bright pixel untouched, R=" << (int)bright[0];
 }
 
+TEST_F(GL46GraphicsTest, TaaResolveClampsHistoryToNeighborhood) {
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::TAA);
+    ASSERT_NE(pso, nullptr) << "TAA slot must hold the real resolve PSO";
+
+    // 2x2 current: left texels 0, right texels 255. With the 128-wide
+    // viewport the centre fragment sits at uv 0.5039 -> bilinear
+    // current value ~129.5; the +-1 texel neighbours clamp to exactly
+    // 0 and 255, so the neighbourhood range is the full [0,255].
+    const uint8_t current[2 * 2 * 4] = {
+        0, 0, 0, 255,     255, 255, 255, 255,
+        0, 0, 0, 255,     255, 255, 255, 255,
+    };
+    auto currentTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, current, 2, 2);
+    ASSERT_NE(currentTex, nullptr);
+
+    const auto draw = [&](uint8_t historyValue, float blend) {
+        uint8_t history[2 * 2 * 4];
+        for (int i = 0; i < 4; ++i) {
+            history[i * 4 + 0] = historyValue;
+            history[i * 4 + 1] = historyValue;
+            history[i * 4 + 2] = historyValue;
+            history[i * 4 + 3] = 255;
+        }
+        auto historyTex = MakeConstantTexture(*fixture_.device,
+                                              Format::RGBA8_UNorm, history, 2, 2);
+        fixture_.ClearBlack();
+        auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+        EXPECT_NE(cmd, nullptr);
+        cmd->Begin();
+        cmd->BindNativeFramebuffer(fixture_.fbo);
+        cmd->SetShaderResource(0, 0, currentTex.get());
+        cmd->SetShaderResource(0, 1, historyTex.get());
+        // One texel of the 2x2 source in uv units: the +-1 neighbours
+        // then clamp to exactly 0 and 255 (the full range).
+        cmd->SetGraphicsVec2("u_TexelSize", 0.5f, 0.5f);
+        Rendering::ExecuteTAAResolve(*cmd, pso, blend);
+        cmd->End();
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    // History inside the range: plain blend (129.5 + 100) / 2 ~ 115.
+    EXPECT_NEAR(draw(100, 0.5f)[0], 115, 2);
+    // History above the range: clamped to 255 -> (129.5 + 255) / 2 ~ 192.
+    EXPECT_NEAR(draw(255, 0.5f)[0], 192, 2);
+    // Zero history weight: current frame only.
+    EXPECT_NEAR(draw(255, 0.0f)[0], 129, 2);
+}
+
 TEST_F(GL46GraphicsTest, DofCocPixel) {
     Rendering::PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(*fixture_.device));

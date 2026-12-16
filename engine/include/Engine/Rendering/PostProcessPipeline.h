@@ -27,7 +27,9 @@ namespace Engine { namespace Rendering {
 
     enum class PostProcessEffect : uint8 {
         Bloom_Downsample, Bloom_Upsample, Bloom_Composite,
-        ToneMapping, FXAA, DepthOfField, ColorGrading, COUNT
+        ToneMapping, FXAA, DepthOfField, ColorGrading,
+        TAA, // neighbourhood-clamped history resolve (9.278)
+        COUNT
     };
 
     class PostProcessPipeline {

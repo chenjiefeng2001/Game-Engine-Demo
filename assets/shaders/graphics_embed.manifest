@@ -20,3 +20,4 @@ post_tonemap_aces.frag
 post_fxaa.frag
 post_dof_coc.frag
 gl46_arr.frag
+post_taa.frag

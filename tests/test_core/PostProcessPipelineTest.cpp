@@ -114,11 +114,15 @@ public:
         constantBuffers.push_back({set, binding, buffer, offset, size});
     }
     void SetShaderResource(uint32, uint32, IRHITexture*) override {}
+    void SetGraphicsFloat(const char* name, float value) override {
+        graphicsFloats.emplace_back(name ? name : "", value);
+    }
     CommandListType GetType() const noexcept override { return CommandListType::Direct; }
 
     std::vector<IRHIPipelineState*> pipelineSequence;
     int drawCalls = 0;
     std::vector<CBCall> constantBuffers;
+    std::vector<std::pair<std::string, float>> graphicsFloats;
 };
 
 } // namespace
@@ -131,8 +135,8 @@ TEST(PostProcessPipeline, InitializeCreatesDistinctPsoPerEffect) {
     PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(device));
     EXPECT_TRUE(pipeline.IsInitialized());
-    // Six shader-backed effects (ColorGrading has no shader -> null).
-    EXPECT_EQ(device.createGraphicsPsoCalls, 6);
+    // Seven shader-backed effects (ColorGrading has no shader -> null).
+    EXPECT_EQ(device.createGraphicsPsoCalls, 7);
     EXPECT_EQ(pipeline.GetPSO(PostProcessEffect::ColorGrading), nullptr);
 
     for (uint8_t a = 0; a < static_cast<uint8_t>(PostProcessEffect::COUNT); ++a) {
@@ -149,7 +153,7 @@ TEST(PostProcessPipeline, InitializeCreatesDistinctPsoPerEffect) {
 
     // Second Initialize is a no-op.
     EXPECT_TRUE(pipeline.Initialize(device));
-    EXPECT_EQ(device.createGraphicsPsoCalls, 6);
+    EXPECT_EQ(device.createGraphicsPsoCalls, 7);
 }
 
 TEST(PostProcessPipeline, UploadParamsBindsCopiesAndRewinds) {
@@ -227,12 +231,22 @@ TEST(PostProcessPipelineExec, ToneMappingAndTaaSingleDraw) {
     EXPECT_EQ(cmd.drawCalls, 1);
     ExecuteTAAResolve(cmd, pso.get(), 0.95f);
     EXPECT_EQ(cmd.drawCalls, 2);
+    // History weight is pushed as a graphics uniform and clamped.
+    ASSERT_EQ(cmd.graphicsFloats.size(), 1u);
+    EXPECT_EQ(cmd.graphicsFloats[0].first, "u_BlendFactor");
+    EXPECT_FLOAT_EQ(cmd.graphicsFloats[0].second, 0.95f);
+    ExecuteTAAResolve(cmd, pso.get(), 2.5f);
+    EXPECT_FLOAT_EQ(cmd.graphicsFloats.back().second, 1.0f);
+    ExecuteTAAResolve(cmd, pso.get(), -1.0f);
+    EXPECT_FLOAT_EQ(cmd.graphicsFloats.back().second, 0.0f);
 
     FakeCommandList nullCmd;
     ExecuteToneMapping(nullCmd, nullptr);
     ExecuteTAAResolve(nullCmd, nullptr);
     EXPECT_TRUE(nullCmd.pipelineSequence.empty());
     EXPECT_EQ(nullCmd.drawCalls, 0);
+    EXPECT_TRUE(nullCmd.graphicsFloats.empty())
+        << "null PSO must not push uniforms";
 }
 
 TEST(PostProcessPipelineExec, HaltonAndJitter) {
