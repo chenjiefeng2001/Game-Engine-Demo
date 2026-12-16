@@ -167,6 +167,7 @@ namespace RHI {
         void SetScissorRect(const Rect& rect) override;
         void ResourceBarrier(uint32 count, const ResourceBarrierDesc* barriers) override;
         void BindNativeFramebuffer(uintptr_t nativeHandle) override;
+        void ResolveTexture(IRHITexture* source, IRHITexture* destination) override;
         void BeginRendering(const RenderTargetDesc& desc) override;
         void EndRendering() override;
         void Submit() override;

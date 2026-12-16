@@ -533,6 +533,63 @@ void GL46CommandList::BindNativeFramebuffer(uintptr_t nativeHandle) {
     }
 }
 
+void GL46CommandList::ResolveTexture(IRHITexture* source,
+                                     IRHITexture* destination) {
+    if (!m_GL || !source || !destination) return;
+    auto* src = dynamic_cast<GL46Texture*>(source);
+    auto* dst = dynamic_cast<GL46Texture*>(destination);
+    if (!src || !dst || src->GetGLHandle() == 0 || dst->GetGLHandle() == 0) {
+        s_Log.Warn("ResolveTexture: textures are not allocated GL46 textures");
+        return;
+    }
+    if (src->GetTarget() != GL_TEXTURE_2D_MULTISAMPLE) {
+        s_Log.Warn("ResolveTexture: source is not a multisample texture");
+        return;
+    }
+    if (dst->GetTarget() != GL_TEXTURE_2D) {
+        s_Log.Warn("ResolveTexture: destination is not a single-sample 2D texture");
+        return;
+    }
+    const uint32_t w = src->GetWidth();
+    const uint32_t h = src->GetHeight();
+    if (dst->GetWidth() != w || dst->GetHeight() != h) {
+        s_Log.Warn("ResolveTexture: size mismatch {}x{} vs {}x{}", w, h,
+                   dst->GetWidth(), dst->GetHeight());
+        return;
+    }
+
+    GLint previousRead = 0;
+    GLint previousDraw = 0;
+    m_GL->GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
+    m_GL->GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw);
+    GLuint readFbo = 0;
+    GLuint drawFbo = 0;
+    m_GL->GenFramebuffers(1, &readFbo);
+    m_GL->GenFramebuffers(1, &drawFbo);
+    m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+    m_GL->FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D_MULTISAMPLE, src->GetGLHandle(), 0);
+    m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+    m_GL->FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, dst->GetGLHandle(), 0);
+    if (m_GL->CheckFramebufferStatus(GL_READ_FRAMEBUFFER) ==
+            GL_FRAMEBUFFER_COMPLETE &&
+        m_GL->CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) ==
+            GL_FRAMEBUFFER_COMPLETE) {
+        m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(w), static_cast<GLint>(h),
+                             0, 0, static_cast<GLint>(w), static_cast<GLint>(h),
+                             GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    } else {
+        s_Log.Warn("ResolveTexture: blit framebuffers incomplete");
+    }
+    m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER,
+                          static_cast<GLuint>(previousRead));
+    m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER,
+                          static_cast<GLuint>(previousDraw));
+    m_GL->DeleteFramebuffers(1, &readFbo);
+    m_GL->DeleteFramebuffers(1, &drawFbo);
+}
+
 void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
     if (!m_Impl->isRecording || !m_GL) return;
     if (m_Impl->renderingActive) {
@@ -553,12 +610,16 @@ void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
     };
     Attachment colors[RenderTargetDesc::kMaxColorAttachments];
     uint32_t usable = 0;
+    const auto isAttachable = [](const GL46Texture* tex) {
+        return tex && tex->GetGLHandle() != 0 &&
+               (tex->GetTarget() == GL_TEXTURE_2D ||
+                tex->GetTarget() == GL_TEXTURE_2D_MULTISAMPLE);
+    };
     for (uint32_t i = 0; i < desc.colorCount; ++i) {
         auto* tex = dynamic_cast<GL46Texture*>(desc.color[i]);
-        if (!tex || tex->GetGLHandle() == 0 ||
-            tex->GetTarget() != GL_TEXTURE_2D) {
-            s_Log.Warn("BeginRendering: color[{}] is not a GL46 2D texture with "
-                       "a handle; skipped",
+        if (!isAttachable(tex)) {
+            s_Log.Warn("BeginRendering: color[{}] is not a GL46 2D/multisample "
+                       "texture with a handle; skipped",
                        static_cast<int>(i));
             continue;
         }
@@ -568,11 +629,10 @@ void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
 
     GL46Texture* depthTex =
         desc.depth ? dynamic_cast<GL46Texture*>(desc.depth) : nullptr;
-    const bool hasDepth = depthTex && depthTex->GetGLHandle() != 0 &&
-                          depthTex->GetTarget() == GL_TEXTURE_2D;
+    const bool hasDepth = isAttachable(depthTex);
     if (desc.depth && !hasDepth) {
-        s_Log.Warn("BeginRendering: depth texture is not a GL46 2D texture "
-                   "with a handle; depth attachment skipped");
+        s_Log.Warn("BeginRendering: depth texture is not a GL46 2D/multisample "
+                   "texture with a handle; depth attachment skipped");
     }
 
     GLint previousFramebuffer = 0;
@@ -585,13 +645,17 @@ void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
     for (uint32_t i = 0; i < usable; ++i) {
         const GLenum attachment = GL_COLOR_ATTACHMENT0 + i;
         drawBuffers[i] = attachment;
-        m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_2D,
+        // Attachment target must match the texture's target (multisample
+        // render targets attach as GL_TEXTURE_2D_MULTISAMPLE).
+        m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, attachment,
+                                   colors[i].texture->GetTarget(),
                                    colors[i].texture->GetGLHandle(), 0);
     }
     m_GL->DrawBuffers(static_cast<GLsizei>(usable), drawBuffers);
     if (hasDepth) {
         m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                                   GL_TEXTURE_2D, depthTex->GetGLHandle(), 0);
+                                   depthTex->GetTarget(),
+                                   depthTex->GetGLHandle(), 0);
     }
     if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
         GL_FRAMEBUFFER_COMPLETE) {
