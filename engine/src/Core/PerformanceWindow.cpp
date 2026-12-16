@@ -1,5 +1,7 @@
 #include "Engine/PerformanceWindow.h"
+#include "Engine/Application.h"
 #include "Engine/Core/IRenderContext.h"
+#include "Engine/Core/PostProcessingDebug.h"
 
 #include <imgui.h>
 #include <cmath>
@@ -1662,15 +1664,43 @@ namespace Engine {
             ImGui::Checkbox("Enable AA", &pp->aaEnable);
             ImGui::SameLine();
 
-            // AA 类型 Combo
+            // AA 类型 Combo — drives the real production selection
+            // (9.283). SMAA 未实现、MSAA 由 r_aa 单独配置，选择它们
+            // 只会得到未支持的提示并把镜像值恢复为引擎实际模式。
+            Application* app = Application::GetInstance();
+            if (app) pp->aaType = app->ProductionAAType();
             const char* aaItems[] = { "None", "FXAA", "TAA", "SMAA", "MSAA" };
             int aaIdx = static_cast<int>(pp->aaType);
             if (ImGui::Combo("AA Type", &aaIdx, aaItems, IM_ARRAYSIZE(aaItems))) {
-                pp->aaType = static_cast<AAType>(aaIdx);
+                const AAType picked = static_cast<AAType>(aaIdx);
+                if (app) {
+                    app->SetProductionAAType(picked);
+                    pp->aaType = app->ProductionAAType();
+                    if (picked != pp->aaType) {
+                        ImGui::TextColored(
+                            ImVec4(1.0f, 0.5f, 0.3f, 1),
+                            "%s is not an implemented production mode%s",
+                            AATypeToString(picked),
+                            picked == AAType::MSAA
+                                ? " (set MSAA samples with r_aa)"
+                                : "");
+                    }
+                } else {
+                    pp->aaType = picked;
+                }
             }
 
-            ImGui::TextColored(ImVec4(0.5f,0.5f,0.5f,1),
-                               "Current AA mode: %s", AATypeToString(pp->aaType));
+            if (app) {
+                ImGui::TextColored(
+                    ImVec4(0.5f,0.5f,0.5f,1),
+                    "Current AA mode: %s (engine: %s)",
+                    AATypeToString(pp->aaType),
+                    AATypeToString(app->ProductionAAType()));
+            } else {
+                ImGui::TextColored(ImVec4(0.5f,0.5f,0.5f,1),
+                                   "Current AA mode: %s",
+                                   AATypeToString(pp->aaType));
+            }
 
             ImGui::Spacing();
         }

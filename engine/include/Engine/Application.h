@@ -74,6 +74,10 @@ class IRHICommandQueue;
 class Scene;
 class ConsolePanel;
 
+// Defined in Engine/Core/PostProcessingDebug.h; opaque declaration
+// keeps this header light (fixed underlying type is required).
+enum class AAType : uint8_t;
+
 enum class LoopMode {
   Variable, // 可变步长：每帧 dt 取决于实际时间
   Fixed,    // 固定步长：物理/逻辑固定 60Hz，渲染按实际帧率
@@ -244,6 +248,14 @@ public:
   bool ProductionTaaEnabled() const { return m_ProductionTaaEnabled; }
   void SetProductionTaaEnabled(bool enabled) { m_ProductionTaaEnabled = enabled; }
   bool RenderProductionTaaPost(uint32_t targetWidth, uint32_t targetHeight);
+
+  // AA selection (9.283): the PerformanceWindow AA-type combo drives
+  // these. The mode is DERIVED from the two flags (TAA wins over FXAA)
+  // so the console (r_taa) and the UI can never disagree.
+  AAType ProductionAAType() const;
+  void SetProductionAAType(AAType type);
+  bool ProductionFxaaEnabled() const { return m_ProductionFxaaEnabled; }
+  void SetProductionFxaaEnabled(bool enabled) { m_ProductionFxaaEnabled = enabled; }
 
   // Physics debug-draw adapters (9.256): owned here because the
   // production DebugDraw collector lifetime is owned here. The Play
@@ -843,6 +855,7 @@ private:
   std::shared_ptr<class Shader> m_ProductionTaaShader;
   bool m_ProductionTaaReady = false;
   bool m_ProductionTaaEnabled = false;
+  bool m_ProductionFxaaEnabled = true;
   uint32_t m_ProductionTaaFbo[2] = {0, 0};
   uint32_t m_ProductionTaaTex[2] = {0, 0};
   uint32_t m_ProductionTaaWidth = 0;

@@ -13,6 +13,7 @@
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
 #include "Engine/Core/ViewMode.h"
+#include "Engine/Core/PostProcessingDebug.h"
 
 using namespace Engine;
 
@@ -142,6 +143,38 @@ TEST(ConsoleRDebug, TaaToggleDefaultsOffAndDrivesApplication) {
 
         ASSERT_TRUE(Execute("r_taa off", out));
         EXPECT_FALSE(app.ProductionTaaEnabled()) << out;
+    }
+}
+
+TEST(ConsoleRDebug, AaSelectionDerivesBothProductionFlags) {
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_EQ(app.ProductionAAType(), AAType::FXAA) << "default is FXAA";
+
+        app.SetProductionAAType(AAType::TAA);
+        EXPECT_TRUE(app.ProductionTaaEnabled());
+        EXPECT_FALSE(app.ProductionFxaaEnabled());
+        EXPECT_EQ(app.ProductionAAType(), AAType::TAA);
+
+        app.SetProductionAAType(AAType::None);
+        EXPECT_FALSE(app.ProductionTaaEnabled());
+        EXPECT_FALSE(app.ProductionFxaaEnabled());
+        EXPECT_EQ(app.ProductionAAType(), AAType::None);
+
+        // SMAA is unimplemented and MSAA is configured via r_aa: rejected.
+        app.SetProductionAAType(AAType::SMAA);
+        EXPECT_EQ(app.ProductionAAType(), AAType::None);
+        app.SetProductionAAType(AAType::MSAA);
+        EXPECT_EQ(app.ProductionAAType(), AAType::None);
+
+        // r_taa shares the same derivation (console and UI cannot disagree).
+        std::string out;
+        ASSERT_TRUE(Execute("r_taa on", out));
+        EXPECT_EQ(app.ProductionAAType(), AAType::TAA);
+        ASSERT_TRUE(Execute("r_taa off", out));
+        EXPECT_EQ(app.ProductionAAType(), AAType::FXAA);
     }
 }
 

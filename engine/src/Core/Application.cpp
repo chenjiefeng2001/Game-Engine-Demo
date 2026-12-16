@@ -33,6 +33,7 @@
 #include "Engine/Rendering/HiZPyramid.h"
 #include "Engine/Rendering/IBLBaker.h"
 #include "Engine/Rendering/PostProcessPipeline.h" // GetJitterOffset (TAA)
+#include "Engine/Core/PostProcessingDebug.h"       // AAType
 // HRC-3 P1：production scene render（sprite batch 路径）。刻意**不**引入
 // ViewportPanel / EngineEditor 的任何渲染依赖（P1-H1 / P1-H2）。
 #include "Engine/Core/Scene/Scene.h"
@@ -3416,7 +3417,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       aaChannel) {
     taaRan = RenderProductionTaaPost(targetWidth, targetHeight);
   }
-  if (!taaRan && m_PostFxEnabled && viewportWidth <= 0 && aaChannel) {
+  if (!taaRan && m_ProductionFxaaEnabled && m_PostFxEnabled &&
+      viewportWidth <= 0 && aaChannel) {
     RenderProductionFxaaPost(targetWidth, targetHeight);
   }
 
@@ -3879,6 +3881,35 @@ bool Application::RenderProductionFxaaPost(uint32_t targetWidth,
   if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
   else m_GL->Disable(GL_SCISSOR_TEST);
   return true;
+}
+
+AAType Application::ProductionAAType() const {
+  if (m_ProductionTaaEnabled) return AAType::TAA;
+  if (m_ProductionFxaaEnabled) return AAType::FXAA;
+  return AAType::None;
+}
+
+void Application::SetProductionAAType(AAType type) {
+  switch (type) {
+    case AAType::None:
+      m_ProductionTaaEnabled = false;
+      m_ProductionFxaaEnabled = false;
+      break;
+    case AAType::FXAA:
+      m_ProductionTaaEnabled = false;
+      m_ProductionFxaaEnabled = true;
+      break;
+    case AAType::TAA:
+      m_ProductionTaaEnabled = true;
+      m_ProductionFxaaEnabled = false;
+      break;
+    default:
+      // SMAA has no implementation and MSAA is configured separately
+      // (r_aa sample count): neither is a selectable production mode.
+      return;
+  }
+  // A mode change restarts temporal history (it belongs to the mode).
+  m_ProductionTaaHistoryValid = false;
 }
 
 bool Application::RenderProductionTaaPost(uint32_t targetWidth,
