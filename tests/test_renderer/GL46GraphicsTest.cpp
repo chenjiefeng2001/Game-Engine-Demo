@@ -97,12 +97,13 @@ struct Gl46Fixture {
         glfwTerminate();
     }
 
-    std::vector<uint8_t> ReadCenter() {
+    std::vector<uint8_t> ReadCenter() { return ReadPixel(kSize / 2, kSize / 2); }
+
+    std::vector<uint8_t> ReadPixel(int x, int y) {
         std::vector<uint8_t> px(4, 0);
         gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
         gl->ReadBuffer(GL_COLOR_ATTACHMENT0);
-        gl->ReadPixels(kSize / 2, kSize / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
-                       px.data());
+        gl->ReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         return px;
     }
 
@@ -794,11 +795,58 @@ TEST_F(GL46GraphicsTest, FxaaUniformTexturePassesThrough) {
     cmd->End();
     fixture_.gl->Finish();
 
-    // Uniform input has zero luma edge -> blend 0 -> passthrough.
+    // Uniform input has zero luma edge -> early out -> passthrough.
     const std::vector<uint8_t> px = fixture_.ReadCenter();
     EXPECT_NEAR(px[0], 90, 2) << "R got " << (int)px[0];
     EXPECT_NEAR(px[1], 140, 2) << "G got " << (int)px[1];
     EXPECT_NEAR(px[2], 200, 2) << "B got " << (int)px[2];
+}
+
+TEST_F(GL46GraphicsTest, FxaaSmoothsLumaEdgeOnlyAtTheEdge) {
+    // Real FXAA behaviour (9.275): a high-contrast vertical edge is
+    // blended at the boundary while flat regions stay untouched.
+    Rendering::PostProcessPipeline pipeline;
+    ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
+    auto* pso = pipeline.GetPSO(Rendering::PostProcessEffect::FXAA);
+    ASSERT_NE(pso, nullptr);
+
+    uint8_t color[8 * 8 * 4];
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            const int i = y * 8 + x;
+            const uint8_t value = x < 4 ? 0 : 255; // step edge at x=4
+            color[i * 4 + 0] = value;
+            color[i * 4 + 1] = value;
+            color[i * 4 + 2] = value;
+            color[i * 4 + 3] = 255;
+        }
+    }
+    auto tex = MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, color, 8, 8);
+    ASSERT_NE(tex, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetShaderResource(0, 0, tex.get());
+    cmd->SetGraphicsVec2("u_TexelSize", 1.0f / 128.0f, 1.0f / 128.0f);
+    cmd->SetPipelineState(pso);
+    cmd->Draw(3, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    // Screen centre (64, 64) maps to uv ~0.504, just right of the
+    // edge at uv 0.5 -> must be a blend, neither pure black nor white.
+    const std::vector<uint8_t> edge = fixture_.ReadCenter();
+    EXPECT_GT(edge[0], 10) << "edge pixel should be blended, R=" << (int)edge[0];
+    EXPECT_LT(edge[0], 245) << "edge pixel should be blended, R=" << (int)edge[0];
+
+    // Far from the edge the early-out must keep the exact source value.
+    const std::vector<uint8_t> dark = fixture_.ReadPixel(8, 64);
+    EXPECT_LT(dark[0], 9) << "far dark pixel untouched, R=" << (int)dark[0];
+    const std::vector<uint8_t> bright = fixture_.ReadPixel(120, 64);
+    EXPECT_GT(bright[0], 246) << "far bright pixel untouched, R=" << (int)bright[0];
 }
 
 TEST_F(GL46GraphicsTest, DofCocPixel) {
