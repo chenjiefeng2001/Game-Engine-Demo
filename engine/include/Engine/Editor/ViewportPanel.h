@@ -99,6 +99,13 @@ namespace Engine {
         static bool TryGetSubElementWorldPosition(GameObject& object,
                                                   const SubElementHit& hit,
                                                   Vec3& out);
+
+        /// Applies a world-space delta (the gizmo's pivot transform
+        /// change) to one object: newWorld = delta * oldWorld, then
+        /// decomposed back into local position/rotation/scale through
+        /// the parent inverse (9.274 multi-object gizmo).
+        static void ApplyWorldDeltaToTransform(class TransformComponent& transform,
+                                               const Mat4& worldDelta);
         void SetSelectedSubElement(const SubElementHit& hit) { m_SubSelection = hit; }
         const SubElementHit& GetSelectedSubElement() const { return m_SubSelection; }
         void ClearSelectedSubElement() { m_SubSelection = SubElementHit{}; }

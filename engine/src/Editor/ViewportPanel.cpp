@@ -734,6 +734,24 @@ bool ViewportPanel::TryGetSubElementWorldPosition(GameObject& object,
   }
 }
 
+void ViewportPanel::ApplyWorldDeltaToTransform(TransformComponent& transform,
+                                                const Mat4& worldDelta) {
+  glm::mat4 newWorld = glm::make_mat4(worldDelta.Data()) *
+                       glm::make_mat4(transform.GetWorldMatrix().Data());
+  if (TransformComponent* parent = transform.GetParent()) {
+    // World -> local through the parent's inverse world transform.
+    const glm::mat4 parentWorld = glm::make_mat4(parent->GetWorldMatrix().Data());
+    newWorld = glm::inverse(parentWorld) * newWorld;
+  }
+  glm::vec3 translation, scale, skew;
+  glm::quat rotation;
+  glm::vec4 perspective;
+  glm::decompose(newWorld, scale, rotation, translation, skew, perspective);
+  transform.SetPosition(translation.x, translation.y, translation.z);
+  transform.SetRotationQuat(Quat(rotation.x, rotation.y, rotation.z, rotation.w));
+  transform.SetScale(Vec3(scale.x, scale.y, scale.z));
+}
+
 void ViewportPanel::SetSelectedObject(std::shared_ptr<GameObject> obj) {
   m_SelectedObject = obj;
   m_Selection.clear();
@@ -942,6 +960,13 @@ void ViewportPanel::DrawGizmos() {
       m_CurrentTool != ViewportTool::Scale)
     return;
 
+  // Multi-selection: the gizmo sits at the median pivot and its
+  // transform delta is applied to every selected object (9.274).
+  std::vector<std::shared_ptr<GameObject>> selectedObjects;
+  for (const auto& weak : m_Selection) {
+    if (auto obj = weak.lock()) selectedObjects.push_back(obj);
+  }
+
   ImGuizmo::OPERATION op;
   switch (m_CurrentTool) {
   case ViewportTool::Translate:
@@ -963,7 +988,25 @@ void ViewportPanel::DrawGizmos() {
   float vpH = m_ViewportBounds[1].y - m_ViewportBounds[0].y;
   ImGuizmo::SetRect(m_ViewportBounds[0].x, m_ViewportBounds[0].y, vpW, vpH);
   auto &xf = sel->GetTransform();
-  glm::mat4 model = glm::make_mat4(xf.GetWorldMatrix().Data());
+  const bool multi = selectedObjects.size() > 1;
+  glm::mat4 model;
+  if (multi) {
+    // Pivot at the median of the selection, oriented like the primary.
+    glm::vec3 median(0.0f);
+    for (const auto& obj : selectedObjects) {
+      const Mat4& world = obj->GetTransform().GetWorldMatrix();
+      median += glm::vec3(world.data[12], world.data[13], world.data[14]);
+    }
+    median /= static_cast<float>(selectedObjects.size());
+    glm::vec3 t, s, sk;
+    glm::quat r;
+    glm::vec4 p;
+    glm::decompose(glm::make_mat4(xf.GetWorldMatrix().Data()), s, r, t, sk, p);
+    model = glm::translate(glm::mat4(1.0f), median) * glm::mat4_cast(r);
+  } else {
+    model = glm::make_mat4(xf.GetWorldMatrix().Data());
+  }
+  const glm::mat4 pivotBefore = model;
   glm::mat4 view = glm::make_mat4(m_Camera->GetViewMatrixPtr());
   glm::mat4 proj = glm::make_mat4(m_Camera->GetProjectionMatrixPtr());
   float sv[3] = {m_SnapValue, m_SnapValue, m_SnapValue};
@@ -975,14 +1018,25 @@ void ViewportPanel::DrawGizmos() {
                        m_GizmoLocal ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
                        glm::value_ptr(model), nullptr, snap ? sv : nullptr);
   if (ImGuizmo::IsUsing()) {
-    glm::vec3 t, s, sk;
-    glm::quat r;
-    glm::vec4 p;
-    glm::decompose(model, s, r, t, sk, p);
-    xf.SetPosition(Vec3(t.x, t.y, t.z));
-    glm::vec3 euler = glm::degrees(glm::eulerAngles(r));
-    xf.SetRotation(Vec3(euler.x, euler.y, euler.z));
-    xf.SetScale(Vec3(s.x, s.y, s.z));
+    if (multi) {
+      // One world delta for the pivot, applied to every selected
+      // object (each through its own parent inverse).
+      const glm::mat4 delta = model * glm::inverse(pivotBefore);
+      Mat4 deltaMat;
+      Mat4Copy(glm::value_ptr(delta), deltaMat);
+      for (const auto& obj : selectedObjects) {
+        ApplyWorldDeltaToTransform(obj->GetTransform(), deltaMat);
+      }
+    } else {
+      glm::vec3 t, s, sk;
+      glm::quat r;
+      glm::vec4 p;
+      glm::decompose(model, s, r, t, sk, p);
+      xf.SetPosition(Vec3(t.x, t.y, t.z));
+      glm::vec3 euler = glm::degrees(glm::eulerAngles(r));
+      xf.SetRotation(Vec3(euler.x, euler.y, euler.z));
+      xf.SetScale(Vec3(s.x, s.y, s.z));
+    }
   }
 }
 

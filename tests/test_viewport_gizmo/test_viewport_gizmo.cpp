@@ -365,6 +365,56 @@ TEST(ViewportPanelSubElement, WorldAnchorForEachMode) {
         *object, vertexHit, anchor));
 }
 
+// 多选 gizmo（9.274）：世界增量应用到单个对象（经父逆变换回到局部）。
+TEST(ViewportPanelMultiGizmo, WorldDeltaAppliesThroughParentInverse) {
+    Engine::GameObject object("Delta");
+    object.GetTransform().SetPosition(1.0f, 0.0f, 0.0f);
+
+    Engine::Mat4 translation;
+    translation.data[12] = 2.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(object.GetTransform(),
+                                                      translation);
+    EXPECT_NEAR(object.GetTransform().GetPosition().x, 3.0f, 1e-4f);
+    EXPECT_NEAR(object.GetTransform().GetPosition().y, 0.0f, 1e-4f);
+
+    // Uniform scale x2 around the world origin: position doubles.
+    Engine::Mat4 scale;
+    scale.data[0] = scale.data[5] = scale.data[10] = 2.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(object.GetTransform(),
+                                                      scale);
+    EXPECT_NEAR(object.GetTransform().GetPosition().x, 6.0f, 1e-4f);
+    EXPECT_NEAR(object.GetTransform().GetScale().x, 2.0f, 1e-4f);
+
+    // Parented: the delta is world-space, the stored transform is local.
+    Engine::GameObject parent("Parent");
+    parent.GetTransform().SetPosition(10.0f, 0.0f, 0.0f);
+    Engine::GameObject child("Child");
+    child.GetTransform().SetParent(&parent.GetTransform());
+    child.GetTransform().SetPosition(1.0f, 0.0f, 0.0f); // world = 11
+
+    Engine::Mat4 shift;
+    shift.data[12] = 2.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(child.GetTransform(),
+                                                      shift);
+    EXPECT_NEAR(child.GetTransform().GetPosition().x, 3.0f, 1e-4f)
+        << "world moved by 2 -> local moved by 2 under a pure translation parent";
+    child.GetTransform().SetParent(nullptr);
+
+    // 90 deg about Y (right-handed): (1,0,0) -> (0,0,-1).
+    Engine::GameObject spun("Spun");
+    spun.GetTransform().SetPosition(1.0f, 0.0f, 0.0f);
+    constexpr float kHalfPi = 1.5707963267948966f;
+    Engine::Mat4 rotY;
+    rotY.data[0] = std::cos(kHalfPi);
+    rotY.data[2] = -std::sin(kHalfPi);
+    rotY.data[8] = std::sin(kHalfPi);
+    rotY.data[10] = std::cos(kHalfPi);
+    rotY.data[5] = rotY.data[15] = 1.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(spun.GetTransform(), rotY);
+    EXPECT_NEAR(spun.GetTransform().GetPosition().x, 0.0f, 1e-4f);
+    EXPECT_NEAR(spun.GetTransform().GetPosition().z, -1.0f, 1e-4f);
+}
+
 // X 键切换 World/Local（主流编辑器约定）：ToggleGizmoSpace 是按键处理
 // 唯一触及的状态入口，因此在此锁定其语义（ImGui 按键本身不可无头测试）。
 TEST(ViewportPanelGizmoState, ToggleGizmoSpaceFlipsWorldLocal) {
