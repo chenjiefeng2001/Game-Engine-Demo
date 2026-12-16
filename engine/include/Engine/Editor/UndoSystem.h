@@ -90,6 +90,35 @@ namespace Engine {
     };
 
     // ============================================================
+    // 2b. 变换修改命令（多对象；gizmo 拖拽一次入栈，9.276）
+    // ============================================================
+    class TransformChangeCommand : public UndoCommand {
+    public:
+        struct Entry {
+            uint64 objectID = 0;
+            std::string objectName;
+            nlohmann::json oldValue;
+            nlohmann::json newValue;
+        };
+
+        explicit TransformChangeCommand(std::vector<Entry> entries);
+
+        const char* GetDescription() const override;
+        void Execute() override;
+        void Undo() override;
+        std::vector<uint64> GetAffectedObjectIDs() const override;
+
+        /// Snapshot of name + position/rotation/scale for one object.
+        /// oldValue and newValue start equal; the caller overwrites
+        /// newValue with a second capture after the edit.
+        static Entry Capture(GameObject& object);
+
+    private:
+        void Apply(bool toNew);
+        std::vector<Entry> m_Entries;
+    };
+
+    // ============================================================
     // 3. 创建/删除对象命令
     // ============================================================
     class CreateGameObjectCommand : public UndoCommand {
