@@ -117,6 +117,26 @@ TEST(ConsoleRDebug, DrivesProductionViewMode) {
     EXPECT_EQ(Application::GetInstance(), nullptr);
 }
 
+TEST(ConsoleRDebug, StatsReportRealCountersOrUnavailability) {
+    std::string out;
+    ASSERT_TRUE(Execute("r_stats", out));
+    EXPECT_NE(out.find("No render context"), std::string::npos) << out;
+
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        ASSERT_TRUE(Execute("r_stats", out));
+        if (app.GetRenderContext()) {
+            EXPECT_NE(out.find("Draw calls"), std::string::npos) << out;
+        } else {
+            EXPECT_NE(out.find("No render context"), std::string::npos) << out;
+        }
+        // Never the old placeholder text.
+        EXPECT_EQ(out.find("check Performance window"), std::string::npos) << out;
+    }
+}
+
 TEST(ConsoleRDebug, WireframeToggleDrivesProductionViewMode) {
     std::string out;
     ASSERT_TRUE(Execute("r_wireframe on", out));
