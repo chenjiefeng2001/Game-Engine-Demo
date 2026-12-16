@@ -21,6 +21,7 @@
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/Log.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -101,9 +102,10 @@ namespace Rendering {
         // PSO from the caller, who can create it via the device
         // registry (SID pair post_fullscreen_vs/post_bloom_extract)
         // — the pipeline keeps no copy.
-        // TAA Resolve
-        // 注意：TAA 需要单独的 PSO，使用 PostProcessEffect::COUNT 扩展
-        // 暂用 ToneMapping PSO 占位
+        // TAA resolve has its own shader since 9.278 (previously the
+        // caller was told to pass the ToneMapping PSO as a placeholder).
+        m_PSOs[slot(PostProcessEffect::TAA)] =
+            CreateFullscreenPSO(device, SID("post_taa"));
 
         // 参数 UBO 动态环（64KiB 足够每帧数百次 48B 参数上传）
         if (!m_Allocator.Initialize(device, 64u * 1024u)) {
@@ -202,8 +204,11 @@ namespace Rendering {
     void ExecuteTAAResolve(RHI::IRHICommandList& cmd,
                             RHI::IRHIPipelineState* taaPSO,
                             float blendFactor) {
-        (void)blendFactor;
         if (!taaPSO) return;
+        // History weight; the shader clamps it and the history itself
+        // to the current frame's neighbourhood.
+        cmd.SetGraphicsFloat("u_BlendFactor",
+                             std::min(1.0f, std::max(0.0f, blendFactor)));
         cmd.SetPipelineState(taaPSO);
         cmd.Draw(3, 0);
     }
