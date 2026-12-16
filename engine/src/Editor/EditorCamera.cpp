@@ -52,23 +52,55 @@ namespace Engine {
     // ═══════════════════════════════════════════════════════════════
     // 空间查询（由 RecalculateMatrices 同步 m_Position，可直接读取）
     // ═══════════════════════════════════════════════════════════════
+    namespace {
+        // Up hint for the camera basis. The world up (0,1,0) degenerates
+        // when looking straight down/up (top/bottom views): cross(fwd, up)
+        // is zero and normalize yields NaN, which poisoned the whole view
+        // matrix. Pick a horizontal hint instead (looking down -> -Z,
+        // looking up -> +Z) so that right stays +X and up is -Z/+Z.
+        glm::vec3 BasisUpHint(const glm::vec3& fwd) {
+            const glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
+            if (std::abs(glm::dot(fwd, worldUp)) > 0.999f) {
+                return glm::vec3(0.0f, 0.0f, fwd.y > 0.0f ? 1.0f : -1.0f);
+            }
+            return worldUp;
+        }
+    }
+
     Vec3 EditorCamera::GetForwardVector() const {
         float32 yr = glm::radians(m_Yaw), pr = glm::radians(m_Pitch);
         return ToEngine(glm::normalize(glm::vec3(std::cos(pr)*std::cos(yr), std::sin(pr), std::cos(pr)*std::sin(yr))));
     }
     Vec3 EditorCamera::GetRightVector() const {
         glm::vec3 fwd = ToGlm(GetForwardVector());
-        glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0,1,0)));
+        glm::vec3 right = glm::normalize(glm::cross(fwd, BasisUpHint(fwd)));
         glm::vec3 up = glm::normalize(glm::cross(right, fwd));
         float32 r = glm::radians(m_Roll);
         return ToEngine(glm::normalize(right * std::cos(r) + up * std::sin(r)));
     }
     Vec3 EditorCamera::GetUpVector() const {
         glm::vec3 fwd = ToGlm(GetForwardVector());
-        glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0,1,0)));
+        glm::vec3 right = glm::normalize(glm::cross(fwd, BasisUpHint(fwd)));
         glm::vec3 up = glm::normalize(glm::cross(right, fwd));
         float32 r = glm::radians(m_Roll);
         return ToEngine(glm::normalize(up * std::cos(r) - right * std::sin(r)));
+    }
+
+    void EditorCamera::SetStandardView(StandardView view) {
+        // Y-up world; forward is the direction the camera looks.
+        // Front sees the XY plane from +Z, Right sees YZ from +X, Top
+        // looks straight down. Focus point and distance are preserved
+        // so presets re-orient around what the user is looking at.
+        switch (view) {
+            case StandardView::Front:  m_Yaw = -90.0f; m_Pitch = 0.0f;   break;
+            case StandardView::Back:   m_Yaw =  90.0f; m_Pitch = 0.0f;   break;
+            case StandardView::Left:   m_Yaw =   0.0f; m_Pitch = 0.0f;   break;
+            case StandardView::Right:  m_Yaw = 180.0f; m_Pitch = 0.0f;   break;
+            case StandardView::Top:    m_Pitch = -90.0f;                 break;
+            case StandardView::Bottom: m_Pitch =  90.0f;                 break;
+        }
+        m_Dirty = true;
+        RecalculateMatrices();
     }
 
     void EditorCamera::SetRoll(float32 roll) {

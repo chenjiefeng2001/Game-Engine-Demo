@@ -107,6 +107,17 @@ TEST(ViewportPanelGizmoState, RoundTripsSpaceAndSnap) {
     EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 45.0f);
 }
 
+// X 键切换 World/Local（主流编辑器约定）：ToggleGizmoSpace 是按键处理
+// 唯一触及的状态入口，因此在此锁定其语义（ImGui 按键本身不可无头测试）。
+TEST(ViewportPanelGizmoState, ToggleGizmoSpaceFlipsWorldLocal) {
+    ViewportPanel vp("gizmo-test");
+    EXPECT_FALSE(vp.GetGizmoSpace());
+    vp.ToggleGizmoSpace();
+    EXPECT_TRUE(vp.GetGizmoSpace());
+    vp.ToggleGizmoSpace();
+    EXPECT_FALSE(vp.GetGizmoSpace());
+}
+
 TEST(ViewportPanelGizmoState, ToolRoundTripsThroughTheAbiMapping) {
     ViewportPanel vp("gizmo-test");
     vp.SetTool(ViewportTool::Rotate);

@@ -51,6 +51,8 @@ namespace Engine {
         // 因此 bridge 的 9 个 Gizmo ABI 即使被调用也落不到这里。
         void SetGizmoSpace(bool local) { m_GizmoLocal = local; }
         bool GetGizmoSpace() const { return m_GizmoLocal; }
+        /// X key: flip World/Local (Unity convention).
+        void ToggleGizmoSpace() { m_GizmoLocal = !m_GizmoLocal; }
         void SetGizmoSnapEnabled(bool enabled) { m_SnapEnabled = enabled; }
         bool GetGizmoSnapEnabled() const { return m_SnapEnabled; }
         void SetGizmoSnapValue(float value) { m_SnapValue = value; }
@@ -92,9 +94,11 @@ namespace Engine {
         void SetPickCallback(PickCallback cb) { m_PickCallback = std::move(cb); }
         using SceneCreateCallback = std::function<void(const std::string&)>;
         using SceneDeleteCallback = std::function<void()>;
+        using SceneDuplicateCallback = std::function<void()>;
         using DropAssetCallback = std::function<void(const std::string&, const float*)>;
         void SetSceneCreateCallback(SceneCreateCallback cb) { m_SceneCreateCallback = std::move(cb); }
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
+        void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
         void SetDropAssetCallback(DropAssetCallback cb) { m_DropAssetCallback = std::move(cb); }
         using ResizeCallback = std::function<void(int32, int32)>;
         void SetResizeCallback(ResizeCallback cb) { m_ResizeCallback = std::move(cb); }
@@ -161,6 +165,7 @@ namespace Engine {
         PickCallback        m_PickCallback;
         SceneCreateCallback m_SceneCreateCallback;
         SceneDeleteCallback m_SceneDeleteCallback;
+        SceneDuplicateCallback m_SceneDuplicateCallback;
         DropAssetCallback   m_DropAssetCallback;
         LayerDrawCallback   m_LayerDrawCallback;
         SceneRefreshCallback m_SceneRefreshCallback;

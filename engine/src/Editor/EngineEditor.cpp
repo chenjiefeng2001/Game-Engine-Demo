@@ -200,6 +200,23 @@ namespace Engine {
             }
         });
 
+        // Ctrl+D: duplicate the selected entity (with subtree) and
+        // select the copy, matching mainstream editor behavior.
+        m_Viewport.SetSceneDuplicateCallback([this]() {
+            auto selected = m_SelectedObject.lock();
+            Scene* scene = m_SceneManager.GetScene();
+            if (!selected || !scene) return;
+            uint64 newRootId = 0;
+            const uint64 sourceId = static_cast<uint64>(selected->GetID());
+            if (!scene->DuplicateEntity(sourceId, true, &newRootId)) {
+                ENGINE_LOG_WARN("Viewport", "Duplicate failed for entity {}", sourceId);
+                return;
+            }
+            if (GameObject* copy = scene->FindByID(static_cast<uint32>(newRootId))) {
+                OnSelectionChanged(copy);
+            }
+        });
+
         // ── 3D 场景可视化叠加层（SceneViewerPanel → ViewportPanel 包围盒/标签） ──
         m_Viewport.SetLayerDrawCallback([this](EditorCamera* camera, float32 dt) {
             m_SceneViewerPanel.OnOverlay(dt, camera);
