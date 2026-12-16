@@ -138,6 +138,168 @@ TEST(ViewportPanelFocus, FocusSphereUsesWorldSpaceMeshBounds) {
     EXPECT_NEAR(radius, 0.5f * std::sqrt(4.0f + 16.0f + 4.0f), 1e-4f);
 }
 
+// 网格子元素拾取（9.272）：CPU 投影 + 屏幕空间距离/包含判定。
+// 四边面 (-1,-1)-(1,1) 于 XY 平面，单位视图投影，100x100 视口：
+//   v0(0,100) v1(100,100) v2(100,0) v3(0,0)（左上原点像素坐标）。
+namespace {
+
+std::shared_ptr<Engine::GameObject> MakeQuadObject() {
+    auto object = std::make_shared<Engine::GameObject>("Quad");
+    auto* meshComp = object->AddComponent<Engine::MeshComponent>();
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(-1.0f, -1.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, -1.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(-1.0f, 1.0f, 0.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 2, 0, 2, 3});
+    meshComp->SetMesh(mesh);
+    return object;
+}
+
+Engine::Mat4 IdentityVP() { return Engine::Mat4(); }
+
+} // namespace
+
+TEST(ViewportPanelSubElement, VertexPicksNearestWithinRadius) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+    const Engine::Mat4 vp = IdentityVP();
+
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 0.0f, 100.0f, 100.0f, 100.0f, Engine::SelectionMode::Vertex,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Vertex);
+    EXPECT_EQ(hit.index, 0u);
+    EXPECT_NEAR(hit.distancePx, 0.0f, 1e-3f);
+
+    // Click 3px from v2 (100,0) -> vertex 2.
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 97.0f, 3.0f, 100.0f, 100.0f, Engine::SelectionMode::Vertex,
+        8.0f, hit));
+    EXPECT_EQ(hit.index, 2u);
+
+    // Centre of the quad is 50px from every vertex -> radius gate.
+    hit = Engine::ViewportPanel::SubElementHit{};
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 50.0f, 100.0f, 100.0f, Engine::SelectionMode::Vertex,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Object) << "no hit leaves out untouched";
+}
+
+TEST(ViewportPanelSubElement, EdgePicksNearestSegment) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+    const Engine::Mat4 vp = IdentityVP();
+
+    // Midpoint of v0-v1 (bottom edge of triangle 0, edge 0).
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 100.0f, 100.0f, 100.0f, Engine::SelectionMode::Edge,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Edge);
+    EXPECT_EQ(hit.index, 0u) << "triangle 0 edge 0";
+    EXPECT_EQ(hit.triangle, 0u);
+
+    // Midpoint of v2-v3 (top edge, triangle 1 edge 1: (2,3) of {0,2,3}).
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 0.0f, 100.0f, 100.0f, Engine::SelectionMode::Edge,
+        8.0f, hit));
+    EXPECT_EQ(hit.index, 4u) << "triangle 1 edge 1";
+    EXPECT_EQ(hit.triangle, 1u);
+}
+
+TEST(ViewportPanelSubElement, FacePicksContainingTriangle) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+    const Engine::Mat4 vp = IdentityVP();
+
+    // World (-0.5, 0) lies in triangle 1 {v0,v2,v3} (x < y side).
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 25.0f, 50.0f, 100.0f, 100.0f, Engine::SelectionMode::Face,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Face);
+    EXPECT_EQ(hit.index, 1u);
+
+    // World (0.5, 0) lies in triangle 0 {v0,v1,v2}.
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 75.0f, 50.0f, 100.0f, 100.0f, Engine::SelectionMode::Face,
+        8.0f, hit));
+    EXPECT_EQ(hit.index, 0u);
+
+    // Outside the quad (below the bottom edge): no face contains it.
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 110.0f, 100.0f, 100.0f, Engine::SelectionMode::Face,
+        8.0f, hit));
+}
+
+TEST(ViewportPanelSubElement, DegenerateAndGuardedInputs) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+
+    // w <= 0 (behind the camera): every vertex is rejected.
+    Engine::Mat4 behind;
+    behind.data[11] = 1.0f; // clip.w = world.z ...
+    behind.data[15] = 0.0f; // ... exactly (quad z = 0) -> w = 0
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, behind, 0.0f, 100.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 8.0f, hit));
+
+    // Object mode is not a sub-element mode.
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, IdentityVP(), 0.0f, 100.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Object, 8.0f, hit));
+
+    // Zero-size viewport / non-positive radius.
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, IdentityVP(), 0.0f, 100.0f, 0.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 8.0f, hit));
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, IdentityVP(), 0.0f, 100.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 0.0f, hit));
+
+    // No mesh at all.
+    Engine::GameObject bare("Bare");
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        bare, IdentityVP(), 0.0f, 0.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 8.0f, hit));
+}
+
+TEST(ViewportPanelSubElement, WorldAnchorForEachMode) {
+    auto object = MakeQuadObject();
+    object->GetTransform().SetPosition(5.0f, 0.0f, 0.0f);
+    Engine::Vec3 anchor;
+
+    Engine::ViewportPanel::SubElementHit vertexHit;
+    vertexHit.mode = Engine::SelectionMode::Vertex;
+    vertexHit.index = 2;
+    ASSERT_TRUE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, vertexHit, anchor));
+    EXPECT_NEAR(anchor.x, 6.0f, 1e-4f);
+    EXPECT_NEAR(anchor.y, 1.0f, 1e-4f);
+
+    Engine::ViewportPanel::SubElementHit edgeHit;
+    edgeHit.mode = Engine::SelectionMode::Edge;
+    edgeHit.index = 0; // triangle 0, edge 0 = v0-v1 midpoint (0,-1)
+    ASSERT_TRUE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, edgeHit, anchor));
+    EXPECT_NEAR(anchor.x, 5.0f, 1e-4f);
+    EXPECT_NEAR(anchor.y, -1.0f, 1e-4f);
+
+    Engine::ViewportPanel::SubElementHit faceHit;
+    faceHit.mode = Engine::SelectionMode::Face;
+    faceHit.index = 1; // triangle {v0,v2,v3} centroid (-1/3, 1/3)
+    ASSERT_TRUE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, faceHit, anchor));
+    EXPECT_NEAR(anchor.x, 5.0f - 1.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(anchor.y, 1.0f / 3.0f, 1e-4f);
+
+    // Out-of-range index is rejected, not read out of bounds.
+    vertexHit.index = 99;
+    EXPECT_FALSE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, vertexHit, anchor));
+}
+
 // X 键切换 World/Local（主流编辑器约定）：ToggleGizmoSpace 是按键处理
 // 唯一触及的状态入口，因此在此锁定其语义（ImGui 按键本身不可无头测试）。
 TEST(ViewportPanelGizmoState, ToggleGizmoSpaceFlipsWorldLocal) {
