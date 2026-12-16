@@ -32,7 +32,8 @@ namespace Engine {
         void InitResources(IGraphicsFactory* factory, const std::string& vertPath, const std::string& fragPath);
         void SetRenderContext(IRenderContext* ctx) { m_RenderContext = ctx; }
         void SetGLContext(GladGLContext* gl) { m_GL = gl; }
-        void SetSelectedObject(std::shared_ptr<GameObject> obj) { m_SelectedObject = obj; }
+        /// Also clears the sub-element hit (it belongs to the old object).
+        void SetSelectedObject(std::shared_ptr<GameObject> obj);
 
         ViewportConfig&       GetConfig()       { return m_Config; }
         const ViewportConfig& GetConfig() const { return m_Config; }
@@ -59,6 +60,33 @@ namespace Engine {
         /// False when the object has no usable mesh geometry.
         static bool TryComputeFocusSphere(GameObject& object,
                                           Vec3& outCenter, float32& outRadius);
+
+        // ── Mesh sub-element selection (9.272) ──
+        // Picking is CPU-side against the selected object's mesh,
+        // projected with the camera view-projection. Screen coordinates
+        // are top-left pixels inside the viewport image.
+        struct SubElementHit {
+            SelectionMode mode = SelectionMode::Object;
+            /// Vertex index / edge id (triangle*3 + edge) / triangle index.
+            uint32 index = 0;
+            /// Owning triangle for vertex/edge hits (faces use index).
+            uint32 triangle = 0;
+            float32 distancePx = 0.0f;
+        };
+        static bool TryPickSubElement(GameObject& object,
+                                      const Mat4& viewProjection,
+                                      float32 screenX, float32 screenY,
+                                      float32 viewportWidth, float32 viewportHeight,
+                                      SelectionMode mode, float32 maxRadiusPx,
+                                      SubElementHit& out);
+        /// World-space anchor of a hit (vertex position, edge midpoint,
+        /// face centroid) for overlay markers.
+        static bool TryGetSubElementWorldPosition(GameObject& object,
+                                                  const SubElementHit& hit,
+                                                  Vec3& out);
+        void SetSelectedSubElement(const SubElementHit& hit) { m_SubSelection = hit; }
+        const SubElementHit& GetSelectedSubElement() const { return m_SubSelection; }
+        void ClearSelectedSubElement() { m_SubSelection = SubElementHit{}; }
         void SetGizmoSnapEnabled(bool enabled) { m_SnapEnabled = enabled; }
         bool GetGizmoSnapEnabled() const { return m_SnapEnabled; }
         void SetGizmoSnapValue(float value) { m_SnapValue = value; }
@@ -177,6 +205,7 @@ namespace Engine {
         SceneRefreshCallback m_SceneRefreshCallback;
 
         SelectionMode m_SelectionMode = SelectionMode::Object;
+        SubElementHit m_SubSelection;
         bool m_GizmoLocal = false, m_SnapEnabled = false;
         float m_SnapValue = 0.5f;
 

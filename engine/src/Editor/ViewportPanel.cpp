@@ -515,6 +515,230 @@ bool ViewportPanel::TryComputeFocusSphere(GameObject& object,
   return true;
 }
 
+namespace {
+
+struct ProjectedPoint {
+  float x = 0.0f;      // top-left pixel coordinates
+  float y = 0.0f;
+  float w = 0.0f;      // clip w (depth ordering; <=0 is behind the camera)
+  bool valid = false;
+};
+
+ProjectedPoint ProjectToScreen(const Mat4& vp, const Vec3& world,
+                               float32 width, float32 height) {
+  const float* m = vp.data;
+  const float cx = m[0] * world.x + m[4] * world.y + m[8] * world.z + m[12];
+  const float cy = m[1] * world.x + m[5] * world.y + m[9] * world.z + m[13];
+  const float cz = m[2] * world.x + m[6] * world.y + m[10] * world.z + m[14];
+  const float cw = m[3] * world.x + m[7] * world.y + m[11] * world.z + m[15];
+  ProjectedPoint p;
+  if (!(cw > 1e-6f)) return p; // behind the camera or on the eye plane
+  p.x = (cx / cw * 0.5f + 0.5f) * width;
+  p.y = (1.0f - (cy / cw * 0.5f + 0.5f)) * height;
+  p.w = cw;
+  p.valid = true;
+  (void)cz;
+  return p;
+}
+
+float PointSegmentDistanceSq(float px, float py, float ax, float ay,
+                             float bx, float by) {
+  const float dx = bx - ax, dy = by - ay;
+  const float lenSq = dx * dx + dy * dy;
+  float t = 0.0f;
+  if (lenSq > 1e-9f) {
+    t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    t = std::clamp(t, 0.0f, 1.0f);
+  }
+  const float qx = ax + dx * t - px;
+  const float qy = ay + dy * t - py;
+  return qx * qx + qy * qy;
+}
+
+/// Barycentric containment (with a tiny edge tolerance so clicks on
+/// shared edges still hit a face deterministically).
+bool PointInTriangle(float px, float py, float ax, float ay,
+                     float bx, float by, float cx, float cy) {
+  float d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+  if (std::abs(d) < 1e-9f) return false;
+  // Dividing by the signed determinant already normalizes the sign,
+  // so inside is u,v,w >= 0 for either winding.
+  const float u = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / d;
+  const float v = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / d;
+  const float w = 1.0f - u - v;
+  constexpr float kEps = -1e-4f;
+  return u >= kEps && v >= kEps && w >= kEps;
+}
+
+} // namespace
+
+bool ViewportPanel::TryPickSubElement(GameObject& object,
+                                      const Mat4& viewProjection,
+                                      float32 screenX, float32 screenY,
+                                      float32 viewportWidth, float32 viewportHeight,
+                                      SelectionMode mode, float32 maxRadiusPx,
+                                      SubElementHit& out) {
+  if (mode == SelectionMode::Object || viewportWidth <= 0.0f ||
+      viewportHeight <= 0.0f || maxRadiusPx <= 0.0f)
+    return false;
+  auto* meshComp = object.GetComponent<MeshComponent>();
+  if (!meshComp || !meshComp->HasMesh())
+    return false;
+  const auto& mesh = *meshComp->GetMesh();
+  const auto& vertices = mesh.GetVertices();
+  const auto& indices = mesh.GetIndices();
+  if (vertices.empty())
+    return false;
+
+  const Mat4& world = object.GetTransform().GetWorldMatrix();
+  const auto toWorld = [&world](const Vec3& p) {
+    return Vec3(world.data[0] * p.x + world.data[4] * p.y + world.data[8] * p.z + world.data[12],
+                world.data[1] * p.x + world.data[5] * p.y + world.data[9] * p.z + world.data[13],
+                world.data[2] * p.x + world.data[6] * p.y + world.data[10] * p.z + world.data[14]);
+  };
+
+  std::vector<ProjectedPoint> projected(vertices.size());
+  for (size_t i = 0; i < vertices.size(); ++i) {
+    projected[i] = ProjectToScreen(viewProjection, toWorld(vertices[i].position),
+                                  viewportWidth, viewportHeight);
+  }
+
+  const float maxRadiusSq = maxRadiusPx * maxRadiusPx;
+  bool found = false;
+  float best = maxRadiusSq;
+  // out is only written on success (standard out-param contract).
+  SubElementHit foundHit;
+  foundHit.mode = mode;
+
+  // Triangle list: explicit indices, or a triangle soup over vertices.
+  const size_t triCount = indices.empty() ? vertices.size() / 3
+                                         : indices.size() / 3;
+  const auto triVertex = [&](size_t tri, size_t corner) -> uint32 {
+    if (indices.empty()) return static_cast<uint32>(tri * 3 + corner);
+    return indices[tri * 3 + corner];
+  };
+
+  if (mode == SelectionMode::Vertex) {
+    for (size_t i = 0; i < projected.size(); ++i) {
+      const ProjectedPoint& p = projected[i];
+      if (!p.valid) continue;
+      const float dx = p.x - screenX, dy = p.y - screenY;
+      const float distSq = dx * dx + dy * dy;
+      if (distSq <= best) {
+        best = distSq;
+        foundHit.index = static_cast<uint32>(i);
+        foundHit.triangle = 0;
+        found = true;
+      }
+    }
+  } else if (mode == SelectionMode::Edge) {
+    for (size_t tri = 0; tri < triCount; ++tri) {
+      for (size_t e = 0; e < 3; ++e) {
+        const uint32 ia = triVertex(tri, e);
+        const uint32 ib = triVertex(tri, (e + 1) % 3);
+        if (ia >= projected.size() || ib >= projected.size()) continue;
+        const ProjectedPoint& a = projected[ia];
+        const ProjectedPoint& b = projected[ib];
+        if (!a.valid || !b.valid) continue;
+        const float distSq = PointSegmentDistanceSq(screenX, screenY, a.x, a.y,
+                                                   b.x, b.y);
+        if (distSq <= best) {
+          best = distSq;
+          foundHit.index = static_cast<uint32>(tri * 3 + e);
+          foundHit.triangle = static_cast<uint32>(tri);
+          found = true;
+        }
+      }
+    }
+  } else if (mode == SelectionMode::Face) {
+    float bestDepth = 0.0f;
+    for (size_t tri = 0; tri < triCount; ++tri) {
+      const uint32 i0 = triVertex(tri, 0), i1 = triVertex(tri, 1), i2 = triVertex(tri, 2);
+      if (i0 >= projected.size() || i1 >= projected.size() || i2 >= projected.size())
+        continue;
+      const ProjectedPoint& a = projected[i0];
+      const ProjectedPoint& b = projected[i1];
+      const ProjectedPoint& c = projected[i2];
+      if (!a.valid || !b.valid || !c.valid) continue;
+      if (!PointInTriangle(screenX, screenY, a.x, a.y, b.x, b.y, c.x, c.y))
+        continue;
+      const float depth = (a.w + b.w + c.w) / 3.0f;
+      if (!found || depth < bestDepth) {
+        bestDepth = depth;
+        foundHit.index = static_cast<uint32>(tri);
+        foundHit.triangle = static_cast<uint32>(tri);
+        found = true;
+      }
+    }
+  }
+
+  if (found) {
+    foundHit.distancePx = std::sqrt(best);
+    out = foundHit;
+  }
+  return found;
+}
+
+bool ViewportPanel::TryGetSubElementWorldPosition(GameObject& object,
+                                                  const SubElementHit& hit,
+                                                  Vec3& out) {
+  auto* meshComp = object.GetComponent<MeshComponent>();
+  if (!meshComp || !meshComp->HasMesh()) return false;
+  const auto& mesh = *meshComp->GetMesh();
+  const auto& vertices = mesh.GetVertices();
+  const auto& indices = mesh.GetIndices();
+  if (vertices.empty()) return false;
+
+  const Mat4& world = object.GetTransform().GetWorldMatrix();
+  const auto toWorld = [&world](const Vec3& p) {
+    return Vec3(world.data[0] * p.x + world.data[4] * p.y + world.data[8] * p.z + world.data[12],
+                world.data[1] * p.x + world.data[5] * p.y + world.data[9] * p.z + world.data[13],
+                world.data[2] * p.x + world.data[6] * p.y + world.data[10] * p.z + world.data[14]);
+  };
+  const auto triVertex = [&](size_t tri, size_t corner) -> uint32 {
+    if (indices.empty()) return static_cast<uint32>(tri * 3 + corner);
+    return indices[tri * 3 + corner];
+  };
+
+  switch (hit.mode) {
+    case SelectionMode::Vertex:
+      if (hit.index >= vertices.size()) return false;
+      out = toWorld(vertices[hit.index].position);
+      return true;
+    case SelectionMode::Edge: {
+      const size_t tri = hit.index / 3;
+      const size_t edge = hit.index % 3;
+      if (indices.empty() ? (tri * 3 + 2 >= vertices.size())
+                          : (tri * 3 + 2 >= indices.size())) return false;
+      const uint32 ia = triVertex(tri, edge);
+      const uint32 ib = triVertex(tri, (edge + 1) % 3);
+      if (ia >= vertices.size() || ib >= vertices.size()) return false;
+      const Vec3 a = toWorld(vertices[ia].position);
+      const Vec3 b = toWorld(vertices[ib].position);
+      out = Vec3((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f);
+      return true;
+    }
+    case SelectionMode::Face: {
+      const size_t tri = hit.index;
+      if (indices.empty() ? (tri * 3 + 2 >= vertices.size())
+                          : (tri * 3 + 2 >= indices.size())) return false;
+      const Vec3 a = toWorld(vertices[triVertex(tri, 0)].position);
+      const Vec3 b = toWorld(vertices[triVertex(tri, 1)].position);
+      const Vec3 c = toWorld(vertices[triVertex(tri, 2)].position);
+      out = Vec3((a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f,
+                 (a.z + b.z + c.z) / 3.0f);
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+void ViewportPanel::SetSelectedObject(std::shared_ptr<GameObject> obj) {
+  m_SelectedObject = obj;
+  m_SubSelection = SubElementHit{}; // sub-element hits belong to the old object
+}
+
 void ViewportPanel::FocusOnSelected() {
   auto sel = m_SelectedObject.lock();
   if (!sel || !m_Camera)
@@ -545,6 +769,29 @@ void ViewportPanel::HandleMousePicking(int localX, int localY) {
       pixelY < 0 || pixelY >= (int)m_Height ||
       !m_FBO_ID || !m_GL)
     return;
+
+  // Mesh sub-element modes pick on the CPU against the selected
+  // object's mesh instead of the entity ID attachment (9.272).
+  if (m_SelectionMode != SelectionMode::Object) {
+    auto selected = m_SelectedObject.lock();
+    if (!selected || !m_Camera) return;
+    const Mat4 viewProjection = *reinterpret_cast<const Mat4*>(
+        m_Camera->GetViewProjectionMatrixPtr());
+    SubElementHit hit;
+    // 12 px is the axis hit radius the gizmo uses; element handles
+    // are thinner, so allow a tighter 8 px.
+    if (TryPickSubElement(*selected, viewProjection,
+                          static_cast<float32>(localX),
+                          static_cast<float32>(localY),
+                          static_cast<float32>(m_Width),
+                          static_cast<float32>(m_Height),
+                          m_SelectionMode, 8.0f, hit)) {
+      m_SubSelection = hit;
+    } else {
+      m_SubSelection = SubElementHit{};
+    }
+    return;
+  }
 
   m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_FBO_ID);
   m_GL->ReadBuffer(GL_COLOR_ATTACHMENT1);
@@ -693,13 +940,13 @@ void ViewportPanel::DrawOverlay() {
     const float sepW = 8.0f;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     float content = 8.0f * 2.0f;                          // WindowPadding
-    const int btnCount = 5 + 1 + 1 + 1;                   // 工具×5 + 空间切换 + 磁铁 + 网格
+    const int btnCount = 5 + 1 + 1 + 1 + 3;               // 工具×5 + 空间切换 + 磁铁 + 网格 + 选择模式×3
     // Snap 数值框**恒定计入**，不按 m_SnapEnabled 条件化：宽度在 BeginChild 之前
     // 计算，而磁铁点击发生在其之后，按当前值预留会让宽度在开启 snap 的那一帧
     // 少算约 48px 并随后跳变。恒定预留换来宽度与帧无关。
     content += static_cast<float>(btnCount) * btnW
              + 48.0f + spacing                             // Snap 数值框
-             + sepW * 3.0f + spacing * 9.0f;
+             + sepW * 4.0f + spacing * 13.0f;
     const float maxW = (m_ViewportBounds[1].x - m_ViewportBounds[0].x) - 20.0f;
     // 上限取 max(maxW, 1) 而非 200：视口窄于约 220px 时，200px 的下限会让子窗口
     // 宽于视口边框本身。宁可子窗口内部裁切内容，也不要让它溢出边框。
@@ -762,12 +1009,63 @@ void ViewportPanel::DrawOverlay() {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Grid (G)");
 
+    // Mesh sub-element selection modes (9.272): toggles, one active
+    // at a time; clicking the active one returns to Object mode.
+    ImGui::SameLine();
+    VSep();
+    auto SubModeBtn = [&](const char* label, SelectionMode mode, const char* tip) {
+      const bool active = m_SelectionMode == mode;
+      if (active)
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.5f, 0.2f, 1.0f));
+      if (ImGui::Button(label)) {
+        m_SelectionMode = active ? SelectionMode::Object : mode;
+        if (m_SelectionMode == SelectionMode::Object)
+          m_SubSelection = SubElementHit{};
+      }
+      if (active)
+        ImGui::PopStyleColor();
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tip);
+      ImGui::SameLine();
+    };
+    SubModeBtn("V", SelectionMode::Vertex, "Vertex select");
+    SubModeBtn("E", SelectionMode::Edge, "Edge select");
+    SubModeBtn("F", SelectionMode::Face, "Face select");
+
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
   }
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor();
+
+  // Sub-element marker: projected anchor of the last picked vertex /
+  // edge midpoint / face centroid.
+  if (m_SelectionMode != SelectionMode::Object && m_Camera) {
+    auto selected = m_SelectedObject.lock();
+    Vec3 anchor;
+    if (selected &&
+        TryGetSubElementWorldPosition(*selected, m_SubSelection, anchor)) {
+      const Mat4 vp = *reinterpret_cast<const Mat4*>(
+          m_Camera->GetViewProjectionMatrixPtr());
+      const ProjectedPoint p = ProjectToScreen(
+          vp, anchor, static_cast<float32>(m_Width),
+          static_cast<float32>(m_Height));
+      if (p.valid) {
+        const ImVec2 b0 = m_ViewportBounds[0];
+        const ImVec2 b1 = m_ViewportBounds[1];
+        const float sx = b0.x + p.x / (float)m_Width * (b1.x - b0.x);
+        const float sy = b0.y + p.y / (float)m_Height * (b1.y - b0.y);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddCircleFilled(ImVec2(sx, sy), 5.0f, IM_COL32(255, 180, 40, 230));
+        const char* label = m_SelectionMode == SelectionMode::Vertex ? "V"
+                            : m_SelectionMode == SelectionMode::Edge ? "E"
+                                                                     : "F";
+        dl->AddText(ImVec2(sx + 8.0f, sy - 6.0f),
+                    IM_COL32(255, 210, 120, 255), label);
+      }
+    }
+  }
 }
 }
 } // namespace Engine
