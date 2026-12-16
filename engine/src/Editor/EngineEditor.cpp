@@ -26,6 +26,8 @@
 #include <imgui_internal.h>
 #include "Engine/Editor/IconsFontAwesome6.h"
 #include <glm/gtx/matrix_decompose.hpp>
+#include <algorithm>
+#include <unordered_map>
 
 #include "Engine/Platform/FileDialog.h"
 
@@ -234,16 +236,40 @@ namespace Engine {
             std::vector<std::shared_ptr<GameObject>> copies;
             for (uint64 sourceId : sourceIds) {
                 uint64 newRootId = 0;
-                if (!scene->DuplicateEntity(sourceId, true, &newRootId)) {
+                std::unordered_map<uint64, uint64> idMap;
+                if (!scene->DuplicateEntity(sourceId, true, &newRootId, &idMap)) {
                     ENGINE_LOG_WARN("Viewport", "Duplicate failed for entity {}", sourceId);
                     continue;
                 }
-                if (auto copy = ResolveSharedObject(
-                        scene, scene->FindByID(static_cast<uint32>(newRootId)))) {
-                    copies.push_back(copy);
+                for (const auto& [source, clone] : idMap) {
+                    (void)source;
+                    if (auto copy = ResolveSharedObject(
+                            scene, scene->FindByEntityId(clone))) {
+                        copies.push_back(copy);
+                    }
                 }
             }
             if (copies.empty()) return;
+            // Undoable duplicates (9.280): parents before children so
+            // redo restores valid parent IDs (the restore keeps IDs).
+            std::sort(copies.begin(), copies.end(),
+                      [](const std::shared_ptr<GameObject>& a,
+                         const std::shared_ptr<GameObject>& b) {
+                          const auto depth = [](GameObject* o) {
+                              int d = 0;
+                              for (GameObject* p = o ? o->GetParent() : nullptr;
+                                   p; p = p->GetParent())
+                                  ++d;
+                              return d;
+                          };
+                          return depth(a.get()) < depth(b.get());
+                      });
+            auto& stack = UndoManager::Get().GetGlobalStack();
+            for (const auto& copy : copies) {
+                // The objects already exist: capture only, no Execute.
+                stack.PushCommand(
+                    std::make_unique<CreateGameObjectCommand>(scene, copy));
+            }
             // Select all copies: clear, add each, then sync the primary.
             m_Viewport.SetSelectedObject(copies.front());
             for (size_t i = 1; i < copies.size(); ++i) {

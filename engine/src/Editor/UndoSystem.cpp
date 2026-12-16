@@ -28,8 +28,11 @@ namespace Engine {
     // ── 已序列化对象重建（9.277）：删除撤销与创建重做共用 ──
     // 契约组件按稳定类型名经 ComponentRegistryGo 重建并反序列化；
     // 父级与兄弟索引恢复。返回新实体的场景 ID（失败 0）。
+    // preferredId（9.280）：优先恢复原实体 ID，使撤销/重做链中的父级引用
+    // （以及后续命令记录的 ID）保持稳定；ID 被占用时退回新 ID。
     static uint64 RestoreSerializedObject(Scene* scene, const nlohmann::json& data,
-                                          uint64 parentId, int siblingIndex) {
+                                          uint64 parentId, int siblingIndex,
+                                          uint64 preferredId = 0) {
         if (!scene || !data.is_object()) return 0;
         auto obj = std::make_shared<GameObject>(
             data.value("name", std::string("Restored")));
@@ -58,17 +61,26 @@ namespace Engine {
                 obj->Attach(std::move(comp));
             }
         }
-        scene->AddObject(obj);
+        std::string error;
+        bool added = false;
+        if (preferredId != 0) {
+            // Restored entities are single nodes (components only), so a
+            // failed AddEntity leaves no partial registration behind.
+            obj->SetSceneEntityId(preferredId);
+            added = scene->AddEntity(obj, parentId, &error);
+            if (!added) {
+                Log::Warn("[Undo] Preferred entity id {} unavailable ({}); "
+                          "assigning a new one", preferredId, error);
+                obj->SetSceneEntityId(0);
+            }
+        }
+        if (!added && !scene->AddEntity(obj, parentId, &error)) {
+            Log::Error("[Undo] Restore failed: {}", error);
+            return 0;
+        }
         const uint64 newId = obj->GetSceneEntityId();
-        if (newId != 0 && parentId != 0) {
-            std::string error;
-            if (!scene->SetEntityParent(newId, parentId,
-                                        ReparentMode::KeepLocal, &error)) {
-                Log::Warn("[Undo] Reparent restore failed: {}", error);
-            }
-            if (siblingIndex >= 0) {
-                (void)scene->SetEntitySiblingIndex(newId, siblingIndex, &error);
-            }
+        if (siblingIndex >= 0) {
+            (void)scene->SetEntitySiblingIndex(newId, siblingIndex, &error);
         }
         return newId;
     }
@@ -269,7 +281,11 @@ namespace Engine {
         : m_Scene(scene)
         , m_ObjectID(object ? object->GetID() : 0)
         , m_ObjectName(object ? object->GetName() : "Unknown")
-        , m_ParentID(parent ? parent->GetSceneEntityId() : 0)
+        // Prefer the object's own parent: callers commonly pass none
+        // even when the object is already parented in the scene.
+        , m_ParentID(object && object->GetParent()
+                         ? object->GetParent()->GetSceneEntityId()
+                         : (parent ? parent->GetSceneEntityId() : 0))
         , m_EntityId(object ? object->GetSceneEntityId() : 0) {
         if (object) {
             // 序列化对象基本信息用于撤销重建
@@ -306,7 +322,7 @@ namespace Engine {
         // 从序列化数据重建对象（含契约组件；重做产生的新 ID 被记录，
         // 以便再次撤销时删对的实体）
         m_RestoredID = RestoreSerializedObject(m_Scene, m_SerializedData,
-                                              m_ParentID, -1);
+                                              m_ParentID, -1, m_EntityId);
     }
 
     void CreateGameObjectCommand::Undo() {
@@ -390,7 +406,8 @@ namespace Engine {
         Log::Info("[Undo] Undo: Delete {}", m_ObjectName);
         // 无损重建：契约组件、父级与兄弟索引（9.277）。此前只恢复裸对象。
         m_RestoredID = RestoreSerializedObject(m_Scene, m_SerializedData,
-                                              m_ParentID, m_SiblingIndex);
+                                              m_ParentID, m_SiblingIndex,
+                                              m_EntityId);
     }
 
     std::vector<uint64> DeleteGameObjectCommand::GetAffectedObjectIDs() const {
