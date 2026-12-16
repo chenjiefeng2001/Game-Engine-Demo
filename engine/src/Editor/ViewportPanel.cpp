@@ -443,7 +443,32 @@ void ViewportPanel::OnImGui() {
         m_CurrentTool = ViewportTool::Rotate;
       if (ImGui::IsKeyPressed(ImGuiKey_R))
         m_CurrentTool = ViewportTool::Scale;
+      // X: World/Local gizmo space (Unity convention).
+      if (ImGui::IsKeyPressed(ImGuiKey_X))
+        ToggleGizmoSpace();
     }
+    // Numpad view presets (Blender/Unity/Maya convention):
+    // 1 front, 3 right, 7 top; Ctrl inverts to back/left/bottom;
+    // 5 toggles orthographic/perspective.
+    if (m_Camera) {
+      const bool ctrl = ImGui::GetIO().KeyCtrl;
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad1))
+        m_Camera->SetStandardView(ctrl ? StandardView::Back : StandardView::Front);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad3))
+        m_Camera->SetStandardView(ctrl ? StandardView::Left : StandardView::Right);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad7))
+        m_Camera->SetStandardView(ctrl ? StandardView::Bottom : StandardView::Top);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad5)) {
+        m_Camera->SetProjectionType(
+            m_Camera->GetProjectionType() == CameraProjectionType::Perspective
+                ? CameraProjectionType::Orthographic
+                : CameraProjectionType::Perspective);
+      }
+    }
+    // Ctrl+D: duplicate the selection (mainstream editor convention).
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) &&
+        m_SceneDuplicateCallback && !m_SelectedObject.expired())
+      m_SceneDuplicateCallback();
     if (ImGui::IsKeyPressed(ImGuiKey_G))
       m_Config.ShowGrid = !m_Config.ShowGrid;
     if (ImGui::IsKeyPressed(ImGuiKey_Tab))

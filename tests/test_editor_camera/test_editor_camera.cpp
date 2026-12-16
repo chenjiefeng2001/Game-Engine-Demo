@@ -399,6 +399,65 @@ TEST(EditorCameraMouse, InvertYFlipsPitchDirectionOnly) {
     EXPECT_NEAR(cam.GetPitch(), kInitPitch + 1.5f, kTol);
 }
 
+// ────────────────────────────────────────────────────────────────────
+// Standard views (numpad presets): axis-aligned forward, orthonormal
+// finite basis. Top/bottom used to produce NaN (cross with world up).
+// ────────────────────────────────────────────────────────────────────
+
+TEST(EditorCameraViews, StandardViewsProduceExactAxesAndFiniteBasis) {
+    struct Expect {
+        Engine::StandardView view;
+        Vec3 forward;
+    };
+    const Expect expects[] = {
+        {Engine::StandardView::Front,  {0.0f, 0.0f, -1.0f}},
+        {Engine::StandardView::Back,   {0.0f, 0.0f, 1.0f}},
+        {Engine::StandardView::Left,   {1.0f, 0.0f, 0.0f}},
+        {Engine::StandardView::Right,  {-1.0f, 0.0f, 0.0f}},
+        {Engine::StandardView::Top,    {0.0f, -1.0f, 0.0f}},
+        {Engine::StandardView::Bottom, {0.0f, 1.0f, 0.0f}},
+    };
+    for (const Expect& e : expects) {
+        EditorCamera cam;
+        cam.SetStandardView(e.view);
+        const Vec3 fwd = cam.GetForwardVector();
+        EXPECT_NEAR(fwd.x, e.forward.x, 1e-4f);
+        EXPECT_NEAR(fwd.y, e.forward.y, 1e-4f);
+        EXPECT_NEAR(fwd.z, e.forward.z, 1e-4f);
+
+        const Vec3 right = cam.GetRightVector();
+        const Vec3 up = cam.GetUpVector();
+        for (float v : {right.x, right.y, right.z, up.x, up.y, up.z}) {
+            EXPECT_TRUE(std::isfinite(v)) << "NaN basis at view "
+                                          << static_cast<int>(e.view);
+        }
+        EXPECT_NEAR(Length(right), 1.0f, 1e-4f);
+        EXPECT_NEAR(Length(up), 1.0f, 1e-4f);
+        // Orthonormal basis: right ⟂ forward, up ⟂ forward, right ⟂ up.
+        EXPECT_NEAR(right.x * fwd.x + right.y * fwd.y + right.z * fwd.z, 0.0f, 1e-4f);
+        EXPECT_NEAR(up.x * fwd.x + up.y * fwd.y + up.z * fwd.z, 0.0f, 1e-4f);
+        EXPECT_NEAR(right.x * up.x + right.y * up.y + right.z * up.z, 0.0f, 1e-4f);
+    }
+}
+
+TEST(EditorCameraViews, TopViewKeepsViewMatrixFiniteAndPreservesFocus) {
+    EditorCamera cam;
+    cam.SetFocusPoint(Vec3{1.0f, 2.0f, 3.0f});
+    cam.SetDistance(7.0f);
+    cam.SetStandardView(Engine::StandardView::Top);
+
+    const float* view = cam.GetViewMatrixPtr();
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_TRUE(std::isfinite(view[i]))
+            << "view matrix element " << i << " is not finite";
+    }
+    // Focus/distance preserved: eye sits directly above the focus.
+    const Vec3 pos = cam.GetPosition();
+    EXPECT_NEAR(pos.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(pos.y, 9.0f, 1e-4f); // focus.y + distance
+    EXPECT_NEAR(pos.z, 3.0f, 1e-4f);
+}
+
 TEST(EditorCameraMouse, InvalidSensitivityRejected) {
     EditorCamera cam;
     EXPECT_FLOAT_EQ(cam.GetMouseSensitivity(), 1.0f);

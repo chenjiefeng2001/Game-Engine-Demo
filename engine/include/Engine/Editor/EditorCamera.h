@@ -11,6 +11,11 @@ namespace Engine {
         Orthographic
     };
 
+    /// Canonical axis views (numpad-style presets in mainstream editors).
+    enum class StandardView : uint8 {
+        Front, Back, Left, Right, Top, Bottom
+    };
+
 
     class EditorCamera {
     public:
@@ -76,6 +81,11 @@ namespace Engine {
         float32 GetPitch() const { return m_Pitch; }
         float32 GetYaw() const { return m_Yaw; }
         float32 GetRoll() const { return m_Roll; }
+
+        /// Re-orient to a canonical axis view (keeps focus point and
+        /// distance). Top/bottom are safe: the basis falls back away
+        /// from the degenerate world-up when looking straight down/up.
+        void SetStandardView(StandardView view);
 
         void LockRotation(bool lock) { m_RotationLocked = lock; }
         bool IsRotationLocked() const { return m_RotationLocked; }
