@@ -32,8 +32,23 @@ namespace Engine {
         void InitResources(IGraphicsFactory* factory, const std::string& vertPath, const std::string& fragPath);
         void SetRenderContext(IRenderContext* ctx) { m_RenderContext = ctx; }
         void SetGLContext(GladGLContext* gl) { m_GL = gl; }
-        /// Also clears the sub-element hit (it belongs to the old object).
+        /// Replaces the selection (single-select entry point; also
+        /// clears the sub-element hit, which belongs to the old object).
         void SetSelectedObject(std::shared_ptr<GameObject> obj);
+
+        // ── Multi-selection (9.273) ──
+        // The selection is a list of weak references; the PRIMARY
+        // selection (last clicked) is what the gizmo and Inspector
+        // follow. Ctrl/Shift+click in the viewport toggles membership.
+        using SelectionList = std::vector<std::weak_ptr<GameObject>>;
+        const SelectionList& GetSelection() const { return m_Selection; }
+        std::shared_ptr<GameObject> GetSelectedObject() const { return m_SelectedObject.lock(); }
+        /// Adds (deduplicated) and makes obj the primary selection.
+        void AddToSelection(std::shared_ptr<GameObject> obj);
+        /// Removes obj; the primary falls back to the last remaining.
+        void RemoveFromSelection(const GameObject* obj);
+        void ClearSelection();
+        bool IsSelected(const GameObject* obj) const;
 
         ViewportConfig&       GetConfig()       { return m_Config; }
         const ViewportConfig& GetConfig() const { return m_Config; }
@@ -124,7 +139,8 @@ namespace Engine {
         // before FBO unbind. The callback owns the DebugDraw Begin/collect/End sequence.
         using DebugRenderCallback = std::function<void(const float* viewProj, const float* cameraPos)>;
         void SetDebugRenderCallback(DebugRenderCallback cb) { m_DebugRenderCallback = std::move(cb); }
-        using PickCallback = std::function<void(float, float, int32)>;
+        /// additive = Ctrl/Shift held at pick time (multi-select).
+        using PickCallback = std::function<void(float, float, int32, bool)>;
         void SetPickCallback(PickCallback cb) { m_PickCallback = std::move(cb); }
         using SceneCreateCallback = std::function<void(const std::string&)>;
         using SceneDeleteCallback = std::function<void()>;
@@ -191,7 +207,8 @@ namespace Engine {
 
         std::unique_ptr<EditorCamera> m_Camera;
         EditorOverlay                m_Overlay;
-        std::weak_ptr<GameObject>    m_SelectedObject;
+        std::weak_ptr<GameObject>    m_SelectedObject; // primary (gizmo/inspector)
+        SelectionList               m_Selection;
 
         ResizeCallback      m_ResizeCallback;
         SceneRenderCallback m_SceneRenderCallback;

@@ -736,7 +736,66 @@ bool ViewportPanel::TryGetSubElementWorldPosition(GameObject& object,
 
 void ViewportPanel::SetSelectedObject(std::shared_ptr<GameObject> obj) {
   m_SelectedObject = obj;
+  m_Selection.clear();
+  if (obj) m_Selection.push_back(obj);
   m_SubSelection = SubElementHit{}; // sub-element hits belong to the old object
+}
+
+void ViewportPanel::AddToSelection(std::shared_ptr<GameObject> obj) {
+  if (!obj) return;
+  for (auto& weak : m_Selection) {
+    if (auto existing = weak.lock()) {
+      if (existing.get() == obj.get()) {
+        m_SelectedObject = obj; // re-click promotes to primary
+        m_SubSelection = SubElementHit{};
+        return;
+      }
+    }
+  }
+  m_Selection.erase(
+      std::remove_if(m_Selection.begin(), m_Selection.end(),
+                     [](const std::weak_ptr<GameObject>& w) { return w.expired(); }),
+      m_Selection.end());
+  m_Selection.push_back(obj);
+  m_SelectedObject = obj;
+  m_SubSelection = SubElementHit{};
+}
+
+void ViewportPanel::RemoveFromSelection(const GameObject* obj) {
+  if (!obj) return;
+  m_Selection.erase(
+      std::remove_if(m_Selection.begin(), m_Selection.end(),
+                     [obj](const std::weak_ptr<GameObject>& w) {
+                       auto locked = w.lock();
+                       return !locked || locked.get() == obj;
+                     }),
+      m_Selection.end());
+  if (m_SelectedObject.lock().get() == obj) {
+    m_SelectedObject.reset();
+    for (auto it = m_Selection.rbegin(); it != m_Selection.rend(); ++it) {
+      if (auto last = it->lock()) {
+        m_SelectedObject = last;
+        break;
+      }
+    }
+    m_SubSelection = SubElementHit{};
+  }
+}
+
+void ViewportPanel::ClearSelection() {
+  m_Selection.clear();
+  m_SelectedObject.reset();
+  m_SubSelection = SubElementHit{};
+}
+
+bool ViewportPanel::IsSelected(const GameObject* obj) const {
+  if (!obj) return false;
+  for (const auto& weak : m_Selection) {
+    if (auto locked = weak.lock()) {
+      if (locked.get() == obj) return true;
+    }
+  }
+  return false;
 }
 
 void ViewportPanel::FocusOnSelected() {
@@ -804,7 +863,8 @@ void ViewportPanel::HandleMousePicking(int localX, int localY) {
   if (m_PickCallback) {
     float ndcX = (localX / (float)m_Width) * 2 - 1;
     float ndcY = 1 - (localY / (float)m_Height) * 2;
-    m_PickCallback(ndcX, ndcY, eid);
+    const ImGuiIO& io = ImGui::GetIO();
+    m_PickCallback(ndcX, ndcY, eid, io.KeyCtrl || io.KeyShift);
   }
 }
 
