@@ -178,6 +178,28 @@ TEST(ConsoleRDebug, AaSelectionDerivesBothProductionFlags) {
     }
 }
 
+TEST(ConsoleRDebug, BloomToggleDefaultsOffAndDrivesApplication) {
+    std::string out;
+    ASSERT_TRUE(Execute("r_bloom on", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_FALSE(app.ProductionBloomEnabled()) << "bloom is opt-in";
+        ASSERT_TRUE(Execute("r_bloom", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+        ASSERT_TRUE(Execute("r_bloom on", out));
+        EXPECT_TRUE(app.ProductionBloomEnabled()) << out;
+        ASSERT_TRUE(Execute("r_bloom bogus", out));
+        EXPECT_NE(out.find("Invalid r_bloom argument"), std::string::npos) << out;
+        EXPECT_TRUE(app.ProductionBloomEnabled()) << "invalid arg keeps the mode";
+        ASSERT_TRUE(Execute("r_bloom off", out));
+        EXPECT_FALSE(app.ProductionBloomEnabled()) << out;
+    }
+}
+
 TEST(ConsoleRDebug, StatsReportRealCountersOrUnavailability) {
     std::string out;
     ASSERT_TRUE(Execute("r_stats", out));

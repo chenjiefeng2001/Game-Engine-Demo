@@ -1167,6 +1167,30 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
     Log::Warn("[TAA] shader failed to build; TAA disabled");
     m_ProductionTaaShader.reset();
   }
+  // Bloom chain (9.298): extract/down/up/composite share the fullscreen VS.
+  {
+    static const char* const kBloomFragments[4] = {
+        "assets/shaders/post_bloom_extract.frag",
+        "assets/shaders/post_bloom_down.frag",
+        "assets/shaders/post_bloom_up.frag",
+        "assets/shaders/post_bloom_composite.frag"};
+    m_ProductionBloomReady = true;
+    for (int i = 0; i < 4; ++i) {
+      m_ProductionBloomShaders[i] = m_Factory.CreateShader(
+          "assets/shaders/post_fullscreen.vert", kBloomFragments[i]);
+      if (!m_ProductionBloomShaders[i] ||
+          m_ProductionBloomShaders[i]->IsFailed() ||
+          !m_ProductionBloomShaders[i]->IsLoaded()) {
+        m_ProductionBloomReady = false;
+        m_ProductionBloomShaders[i].reset();
+      }
+    }
+    if (m_ProductionBloomReady) {
+      Log::Info("[Bloom] production bloom ready (r_bloom on to enable)");
+    } else {
+      Log::Warn("[Bloom] shader build failed; bloom disabled");
+    }
+  }
   if (m_ProductionAOPostReady) {
     if (m_GL && m_ProductionAOVao == 0)
       m_GL->GenVertexArrays(1, &m_ProductionAOVao);
@@ -3418,11 +3442,18 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         vpW, vpH, replaceColor, strength);
   }
 
+  const bool aaChannel = m_ProductionViewMode == ViewMode::Normal ||
+                         m_ProductionViewMode == ViewMode::Rendered;
+
+  // Bloom (opt-in, 9.298) runs before AA so the resolve smooths it too.
+  if (m_ProductionBloomEnabled && m_PostFxEnabled && viewportWidth <= 0 &&
+      aaChannel) {
+    RenderProductionBloomPost(targetWidth, targetHeight);
+  }
+
   // AA: full-frame only, Shaded/Rendered channels only; runs after AO
   // compositing and before editor overlays so gizmo edges stay crisp.
   // TAA (opt-in, 9.282) replaces FXAA for the frame when it resolves.
-  const bool aaChannel = m_ProductionViewMode == ViewMode::Normal ||
-                         m_ProductionViewMode == ViewMode::Rendered;
   bool taaRan = false;
   if (m_ProductionTaaEnabled && m_PostFxEnabled && viewportWidth <= 0 &&
       aaChannel) {
@@ -4100,6 +4131,158 @@ bool Application::RenderProductionTaaPost(uint32_t targetWidth,
   // The just-written texture becomes next frame's history.
   m_ProductionTaaHistoryIndex = writeIndex;
   m_ProductionTaaHistoryValid = true;
+  return true;
+}
+
+bool Application::RenderProductionBloomPost(uint32_t targetWidth,
+                                            uint32_t targetHeight) {
+  if (!m_GL || !m_ProductionBloomReady || m_ProductionAOVao == 0 ||
+      m_ProductionRenderTargetFbo == 0 || targetWidth == 0 ||
+      targetHeight == 0) {
+    return false;
+  }
+
+  // Source = presentation FBO color attachment (bound by the caller).
+  GLint sourceTex = 0;
+  m_GL->GetFramebufferAttachmentParameteriv(
+      GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+      GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &sourceTex);
+  if (sourceTex <= 0) return false;
+
+  const uint32_t halfW = (std::max)(1u, targetWidth / 2);
+  const uint32_t halfH = (std::max)(1u, targetHeight / 2);
+
+  // Lazy (re)allocate the half-res ping-pong targets + shared FBO.
+  if (m_ProductionBloomTex[0] == 0 || m_ProductionBloomWidth != halfW ||
+      m_ProductionBloomHeight != halfH) {
+    if (m_ProductionBloomFbo == 0) m_GL->GenFramebuffers(1, &m_ProductionBloomFbo);
+    for (int i = 0; i < 2; ++i) {
+      if (m_ProductionBloomTex[i] != 0) {
+        m_GL->DeleteTextures(1, &m_ProductionBloomTex[i]);
+        m_ProductionBloomTex[i] = 0;
+      }
+      m_GL->GenTextures(1, &m_ProductionBloomTex[i]);
+      m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionBloomTex[i]);
+      m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLint>(halfW),
+                      static_cast<GLint>(halfH), 0, GL_RGBA,
+                      GL_UNSIGNED_BYTE, nullptr);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    m_GL->BindTexture(GL_TEXTURE_2D, 0);
+    m_ProductionBloomWidth = halfW;
+    m_ProductionBloomHeight = halfH;
+  }
+
+  // std140 params UBO at binding point 0 (the shaders declare it).
+  if (m_ProductionBloomParamsUbo == 0) {
+    m_GL->GenBuffers(1, &m_ProductionBloomParamsUbo);
+    m_GL->BindBuffer(GL_UNIFORM_BUFFER, m_ProductionBloomParamsUbo);
+    m_GL->BufferData(GL_UNIFORM_BUFFER,
+                     static_cast<GLsizeiptr>(sizeof(Rendering::PostProcessUBO)),
+                     nullptr, GL_STREAM_DRAW);
+    m_GL->BindBuffer(GL_UNIFORM_BUFFER, 0);
+  }
+  Rendering::PostProcessUBO params;
+  params.bloomThreshold = 0.8f;
+  params.bloomIntensity = 1.2f;
+  params.bloomRadius = 0.05f;
+  m_GL->BindBuffer(GL_UNIFORM_BUFFER, m_ProductionBloomParamsUbo);
+  m_GL->BufferSubData(GL_UNIFORM_BUFFER, 0,
+                      static_cast<GLsizeiptr>(sizeof(params)), &params);
+  m_GL->BindBufferBase(GL_UNIFORM_BUFFER, 0, m_ProductionBloomParamsUbo);
+  m_GL->BindBuffer(GL_UNIFORM_BUFFER, 0);
+
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  const bool scissorWasEnabled = m_GL->IsEnabled(GL_SCISSOR_TEST) != 0;
+  GLint depthMask = GL_TRUE;
+  m_GL->GetIntegerv(GL_DEPTH_WRITEMASK, &depthMask);
+
+  m_GL->Disable(GL_BLEND);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->Disable(GL_SCISSOR_TEST);
+  m_GL->DepthMask(GL_FALSE);
+  m_GL->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+  const auto drawStage = [&](int shaderIndex, uint32_t destination) {
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionBloomFbo);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, destination, 0);
+    const GLenum drawBuffer[1] = {GL_COLOR_ATTACHMENT0};
+    m_GL->DrawBuffers(1, drawBuffer);
+    m_GL->Viewport(0, 0, static_cast<GLint>(halfW), static_cast<GLint>(halfH));
+    m_ProductionBloomShaders[shaderIndex]->Bind();
+    m_GL->BindVertexArray(m_ProductionAOVao);
+    m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
+    if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
+    m_GL->BindVertexArray(0);
+    m_ProductionBloomShaders[shaderIndex]->Unbind();
+    // Detach so the next stage can attach a different texture.
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, 0, 0);
+  };
+  const float halfTexel[2] = {1.0f / static_cast<float>(halfW),
+                             1.0f / static_cast<float>(halfH)};
+
+  // 1. Bright extract: presentation -> A.
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(sourceTex));
+  m_ProductionBloomShaders[0]->SetInt("u_SceneColor", 0);
+  drawStage(0, m_ProductionBloomTex[0]);
+
+  // 2. Kawase downsample: A -> B.
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionBloomTex[0]);
+  m_ProductionBloomShaders[1]->SetInt("u_Source", 0);
+  m_ProductionBloomShaders[1]->SetVec2("u_TexelSize", halfTexel);
+  drawStage(1, m_ProductionBloomTex[1]);
+
+  // 3. Kawase upsample + add: low B + high A -> A.
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionBloomTex[1]);
+  m_GL->ActiveTexture(GL_TEXTURE1);
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionBloomTex[0]);
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_ProductionBloomShaders[2]->SetInt("u_LowRes", 0);
+  m_ProductionBloomShaders[2]->SetInt("u_HighRes", 1);
+  m_ProductionBloomShaders[2]->SetFloat("u_Intensity", 1.0f);
+  drawStage(2, m_ProductionBloomTex[0]);
+
+  // 4. Composite: scene + bloom(A) -> B (same-texture feedback avoided).
+  m_GL->BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(sourceTex));
+  m_GL->ActiveTexture(GL_TEXTURE1);
+  m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionBloomTex[0]);
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_ProductionBloomShaders[3]->SetInt("u_SceneColor", 0);
+  m_ProductionBloomShaders[3]->SetInt("u_Bloom", 1);
+  drawStage(3, m_ProductionBloomTex[1]);
+
+  // 5. Upscale the composited result back into the presentation target.
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionBloomFbo);
+  m_GL->FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                             GL_TEXTURE_2D, m_ProductionBloomTex[1], 0);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BlitFramebuffer(0, 0, static_cast<GLint>(halfW),
+                        static_cast<GLint>(halfH), 0, 0,
+                        static_cast<GLint>(targetWidth),
+                        static_cast<GLint>(targetHeight),
+                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  m_GL->BindFramebuffer(GL_READ_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+
+  m_GL->ActiveTexture(GL_TEXTURE1);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+  m_GL->ActiveTexture(GL_TEXTURE0);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
+
+  m_GL->DepthMask(depthMask != 0 ? GL_TRUE : GL_FALSE);
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+  else m_GL->Disable(GL_DEPTH_TEST);
+  if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+  else m_GL->Disable(GL_BLEND);
+  if (scissorWasEnabled) m_GL->Enable(GL_SCISSOR_TEST);
+  else m_GL->Disable(GL_SCISSOR_TEST);
   return true;
 }
 

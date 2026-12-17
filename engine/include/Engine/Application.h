@@ -252,6 +252,12 @@ public:
                                const Mat4* prevViewProj,
                                uint32_t depthTexture);
 
+  // Bloom (9.298): opt-in via r_bloom (default off keeps pixel goldens
+  // stable). Half-res dual-Kawase chain with the post_bloom_* shaders.
+  bool ProductionBloomEnabled() const { return m_ProductionBloomEnabled; }
+  void SetProductionBloomEnabled(bool enabled) { m_ProductionBloomEnabled = enabled; }
+  bool RenderProductionBloomPost(uint32_t targetWidth, uint32_t targetHeight);
+
   // AA selection (9.283): the PerformanceWindow AA-type combo drives
   // these. The mode is DERIVED from the two flags (TAA wins over FXAA)
   // so the console (r_taa) and the UI can never disagree.
@@ -869,6 +875,18 @@ private:
   Mat4 m_PrevViewMat;
   Mat4 m_PrevProjMat;
   bool m_PrevMatricesValid = false;
+
+  // Production bloom state (9.298): shaders in stage order
+  // (extract, down, up, composite), two half-res ping-pong targets and a
+  // shared FBO, plus the std140 params UBO the shaders read.
+  std::shared_ptr<class Shader> m_ProductionBloomShaders[4];
+  bool m_ProductionBloomReady = false;
+  bool m_ProductionBloomEnabled = false;
+  uint32_t m_ProductionBloomFbo = 0;
+  uint32_t m_ProductionBloomTex[2] = {0, 0};
+  uint32_t m_ProductionBloomWidth = 0;
+  uint32_t m_ProductionBloomHeight = 0;
+  uint32_t m_ProductionBloomParamsUbo = 0;
 
   bool m_ProductionGridVisible = false;
   float m_ProductionGridBaseCellSize = 1.0f;
