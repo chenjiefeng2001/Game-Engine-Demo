@@ -151,6 +151,9 @@ const GPUAllocation& GetAllocation() const noexcept override;
          * 在 CreateBuffer 里用 VMA 显式映射，此处必须透出，否则 RHI 侧拿到的
          * 顶点缓冲虽已正确上传，读写接口却恒为 nullptr。GPU_ONLY 返回 nullptr。 */
         void* GetMappedPtr() const noexcept override;
+        /// Makes GPU writes visible to the CPU after WaitIdle
+        /// (vmaInvalidateAllocation; no-op on coherent memory).
+        void InvalidateForCpuRead() override;
         VkBuffer GetVkBuffer() const noexcept;
         void SetAllocation(const GPUAllocation& alloc);
         void SetVkBuffer(VkBuffer buffer);
@@ -215,6 +218,9 @@ VkImage GetVkImage() const noexcept;
         VkPipeline GetVkPipeline() const noexcept;
         VkPipelineLayout GetVkPipelineLayout() const noexcept;
         bool IsCompute() const noexcept;
+        /// Marks the pipeline as compute so the command list binds it
+        /// with VK_PIPELINE_BIND_POINT_COMPUTE (9.289).
+        void SetCompute(bool compute) noexcept;
         void SetNativeHandles(VkPipeline pipeline, VkPipelineLayout layout, VkDevice device) noexcept;
         /** 本 PSO 的描述符 set 布局（无描述符时为 VK_NULL_HANDLE）。 */
         void SetDescriptorSetLayout(VkDescriptorSetLayout layout) noexcept;

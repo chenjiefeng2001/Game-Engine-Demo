@@ -37,7 +37,7 @@ struct VulkanCommandList::Impl {
     // 当前状态缓存
     VkPipelineLayout    currentPipelineLayout{VK_NULL_HANDLE};
     VkPipeline          currentPipeline{VK_NULL_HANDLE};
-    VkDescriptorSet     currentDescriptorSet{VK_NULL_HANDLE};
+
     uint32_t            currentDynamicOffset{0};
 
     // 屏障批处理
@@ -100,13 +100,18 @@ uint32_t              barrierCount{0};
           VkDescriptorSetLayout lay = currentPso->GetDescriptorSetLayout();
           VkDescriptorSet s = device->AllocateDescriptorSet(lay);
           if (s == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-          VkPipelineBindPoint bp = currentPso->IsCompute() ? VK_PIPELINE_BIND_POINT_COMPUTE
-                                                            : VK_PIPELINE_BIND_POINT_GRAPHICS;
-          vkCmdBindDescriptorSets(cmdBuffer, bp, currentPso->GetVkPipelineLayout(),
-                                  index, 1, &s, 0, nullptr);
           descriptorSets[index] = s;
           boundSetLayouts[index] = lay;
           return s;
+      }
+      // Must be called AFTER vkUpdateDescriptorSets for the set (9.289).
+      void BindDescriptorSet(VkDescriptorSet set, uint32 index) {
+          if (set == VK_NULL_HANDLE || !currentPso) return;
+          VkPipelineBindPoint bp = currentPso->IsCompute()
+                                       ? VK_PIPELINE_BIND_POINT_COMPUTE
+                                       : VK_PIPELINE_BIND_POINT_GRAPHICS;
+          vkCmdBindDescriptorSets(cmdBuffer, bp, currentPso->GetVkPipelineLayout(),
+                                  index, 1, &set, 0, nullptr);
       }
       bool IsReady() const noexcept { return isRecording && cmdBuffer != VK_NULL_HANDLE; }
 
@@ -224,22 +229,35 @@ if (!m_Impl->device) return;
       si.commandBufferCount = 1;
       si.pCommandBuffers = &m_Impl->cmdBuffer;
       // 有交换链时必须先等 acquire，否则任何触碰 backbuffer 的命令都是竞态。
-      //
-      // 刻意**不**在这里 vkWaitForFences：那属于「复用帧槽位」的等待，已由
-      // AcquireNextImage() 完成（它等完并重置了 fence）。重复等待会挂死 ——
-      // 此时 fence 尚未被本次提交 signal，等待一个永不signal 的 fence 是死锁。
-      if (fr.imageAvailable != VK_NULL_HANDLE) {
+      // 9.289: 只在真正 acquire 过图像时等待 imageAvailable —— 无交换链的
+      // 离屏路径（测试/无头）没有 acquire，等待一个永不 signal 的信号量是
+      // 非法提交（validation VUID-vkQueueSubmit-pWaitSemaphores-00068 实测）。
+      if (fr.imageAcquired && fr.imageAvailable != VK_NULL_HANDLE) {
           si.waitSemaphoreCount = 1;
           si.pWaitSemaphores = &fr.imageAvailable;
           si.pWaitDstStageMask = &waitStages;
+          fr.imageAcquired = false;
+      }
+      // 9.289: fence 提交前必须 unsignaled（VUID-vkQueueSubmit-fence-00063，
+      // validation 实测）。若上一提交仍在飞（无交换链路径不会替我们等待），
+      // 先等它完成再复位；否则直接复位（初始 fence 为 signaled）。
+      if (fr.fence != VK_NULL_HANDLE) {
+          if (fr.fencePending) {
+              vkWaitForFences(dev, 1, &fr.fence, VK_TRUE, UINT64_MAX);
+          }
+          vkResetFences(dev, 1, &fr.fence);
       }
       // signal renderFinished：Present() 要靠它等待渲染完成。
       if (fr.renderFinished != VK_NULL_HANDLE) {
           si.signalSemaphoreCount = 1;
           si.pSignalSemaphores = &fr.renderFinished;
       }
-      if (vkQueueSubmit(m_Impl->device->GetGraphicsQueue(), 1, &si,
-                        fr.fence != VK_NULL_HANDLE ? fr.fence : VK_NULL_HANDLE) != VK_SUCCESS) {
+      const VkResult submitResult = vkQueueSubmit(m_Impl->device->GetGraphicsQueue(), 1, &si,
+                        fr.fence != VK_NULL_HANDLE ? fr.fence : VK_NULL_HANDLE);
+      if (submitResult == VK_SUCCESS && fr.fence != VK_NULL_HANDLE) {
+          fr.fencePending = true;
+      }
+      if (submitResult != VK_SUCCESS) {
           std::fprintf(stderr, "[VulkanCommandList] vkQueueSubmit failed\n");
       }
   }
@@ -625,6 +643,7 @@ void VulkanCommandList::SetConstantBuffer(uint32 set, uint32 binding,
       write.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
       write.pBufferInfo     = &info;
       vkUpdateDescriptorSets(m_Impl->device->GetVkDevice(), 1, &write, 0, nullptr);
+      m_Impl->BindDescriptorSet(dset, set);
   }
 
   void VulkanCommandList::SetShaderResource(uint32 set, uint32 binding,
@@ -695,16 +714,42 @@ void VulkanCommandList::Dispatch(uint32_t groupX, uint32_t groupY, uint32_t grou
 
 void VulkanCommandList::SetUnorderedAccess(uint32 slot, IRHIBuffer* buffer) {
     if (!m_Impl->IsReady()) return;
-    auto* vkBuffer = static_cast<VulkanBuffer*>(buffer);
-    VkBuffer vkbuf = vkBuffer->GetVkBuffer();
-    
-    // 通过 descriptor set 绑定 SSBO
-    // 当前使用 Bindless 模式的底层描述符
-    if (m_Impl->currentPipelineLayout != VK_NULL_HANDLE && 
-        m_Impl->currentDescriptorSet != VK_NULL_HANDLE) {
-        vkCmdBindDescriptorSets(m_Impl->cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-            m_Impl->currentPipelineLayout, 0, 1, &m_Impl->currentDescriptorSet, 0, nullptr);
+    auto* vkBuffer = dynamic_cast<VulkanBuffer*>(buffer);
+    if (!vkBuffer || vkBuffer->GetVkBuffer() == VK_NULL_HANDLE) {
+        std::fprintf(stderr, "[Vulkan] SetUnorderedAccess: not a Vulkan buffer\n");
+        return;
     }
+    // 9.289: previously bound m_Impl->currentDescriptorSet, which no code
+    // path ever set -- the function was a dead no-op. Write a real storage
+    // buffer descriptor into the PSO's set 0 (acquiring+binding it), the
+    // same pattern SetConstantBuffer uses for UBOs.
+    VulkanPipelineState* pso = m_Impl->currentPso;
+    if (!pso || !m_Impl->device) return;
+    if (pso->GetDescriptorSetLayout() == VK_NULL_HANDLE) {
+        std::fprintf(stderr,
+                     "[Vulkan] SetUnorderedAccess: the bound PSO declares no "
+                     "descriptors (add a DescriptorBindingDesc)\n");
+        return;
+    }
+    VkDescriptorSet dset = m_Impl->AcquireDescriptorSet(0);
+    if (dset == VK_NULL_HANDLE) return;
+
+    VkDescriptorBufferInfo info{};
+    info.buffer = vkBuffer->GetVkBuffer();
+    info.offset = 0;
+    info.range  = vkBuffer->GetSize() != 0 ? vkBuffer->GetSize() : VK_WHOLE_SIZE;
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet          = dset;
+    write.dstBinding      = slot;
+    write.dstArrayElement = 0;
+    write.descriptorCount = 1;
+    write.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo     = &info;
+    vkUpdateDescriptorSets(m_Impl->device->GetVkDevice(), 1, &write, 0, nullptr);
+    // Bind AFTER the write: the driver was observed to snapshot the set
+    // at bind time (bind-then-update left the shader reading the old
+    // descriptor; update-then-bind is what the 9.289 compute test proves).
+    m_Impl->BindDescriptorSet(dset, 0);
 }
 
 // ════════════════════════════════════════════════════════════

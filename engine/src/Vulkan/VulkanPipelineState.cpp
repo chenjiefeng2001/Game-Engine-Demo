@@ -36,6 +36,9 @@ VkPipelineLayout layout{VK_NULL_HANDLE};
 VulkanPipelineState::VulkanPipelineState() : m_Impl(std::make_unique<Impl>()) {}
 VulkanPipelineState::~VulkanPipelineState() = default;
 bool VulkanPipelineState::IsCompute() const noexcept { return m_Impl->isCompute; }
+void VulkanPipelineState::SetCompute(bool compute) noexcept {
+    m_Impl->isCompute = compute;
+}
 
 VkPipeline VulkanPipelineState::GetVkPipeline() const noexcept {
     return m_Impl->pipeline;
@@ -262,6 +265,7 @@ if (result != VK_SUCCESS) {
       }
 
     std::static_pointer_cast<VulkanPipelineState>(pso)->SetNativeHandles(vkPipeline, pipelineLayout, device);
+    std::static_pointer_cast<VulkanPipelineState>(pso)->SetCompute(true);
     return pso;
 }
 

@@ -20,6 +20,13 @@ struct VulkanFrameResource {
     VkFence         fence{VK_NULL_HANDLE};
     VkSemaphore     imageAvailable{VK_NULL_HANDLE};
     VkSemaphore     renderFinished{VK_NULL_HANDLE};
+    /// A submission is in flight on fence (submit sets it, the wait
+    /// before reuse clears it). Validation VUID-vkQueueSubmit-fence-00063.
+    bool            fencePending{false};
+    /// imageAvailable has a pending signal from vkAcquireNextImageKHR
+    /// (set on acquire, consumed by submit). Waiting on it without an
+    /// acquire is invalid (VUID-vkQueueSubmit-pWaitSemaphores-00068).
+    bool            imageAcquired{false};
 
     // ── 命令 ──
     VkCommandPool   commandPool{VK_NULL_HANDLE};

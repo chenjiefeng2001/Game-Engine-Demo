@@ -326,13 +326,35 @@ h = h * 31 + vertexInput.Hash();
     // ============================================================
     struct ComputePSODesc {
         StringID computeShader;
+        /// SPIR-V module (Vulkan and other bytecode backends; GL46
+        /// resolves the hash against its embedded source table).
+        std::vector<uint32_t> spirvCode;
+        /// Descriptor bindings the compute shader uses (set/binding/
+        /// kind). Participates in the hash and equality: layouts must
+        /// never be shared by PSOs that declare different bindings.
+        std::vector<DescriptorBindingDesc> bindings;
 
         uint64_t GetHash() const noexcept {
-            return computeShader.Value();
+            uint64_t h = computeShader.Value();
+            const auto mix = [&h](uint64_t v) {
+                h ^= v;
+                h *= 1099511628211ull;
+            };
+            mix(spirvCode.size());
+            for (uint32_t word : spirvCode) mix(word);
+            mix(bindings.size());
+            for (const auto& binding : bindings) {
+                mix(binding.set);
+                mix(binding.binding);
+                mix(static_cast<uint64_t>(binding.kind));
+                mix(binding.count);
+            }
+            return h;
         }
 
         bool operator==(const ComputePSODesc& o) const {
-            return computeShader == o.computeShader;
+            return computeShader == o.computeShader &&
+                   spirvCode == o.spirvCode && bindings == o.bindings;
         }
     };
 

@@ -46,6 +46,13 @@ void* VulkanBuffer::GetMappedPtr() const noexcept {
     return m_Impl->gpuAlloc.mappedPtr;
 }
 
+void VulkanBuffer::InvalidateForCpuRead() {
+    if (m_Impl->vmaAllocator != nullptr && m_Impl->allocation != VK_NULL_HANDLE) {
+        vmaInvalidateAllocation(m_Impl->vmaAllocator, m_Impl->allocation, 0,
+                                VK_WHOLE_SIZE);
+    }
+}
+
 VkBuffer VulkanBuffer::GetVkBuffer() const noexcept {
     return m_Impl->vkBuffer;
 }

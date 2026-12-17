@@ -1,0 +1,10 @@
+#version 450
+// Vulkan compute probe (9.289): writes 42 into a storage buffer.
+//   glslangValidator -V -o compute_write.comp.spv compute_write.comp
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) buffer OutBlock {
+    uint value;
+} outBlock;
+void main() {
+    outBlock.value = 42u;
+}
