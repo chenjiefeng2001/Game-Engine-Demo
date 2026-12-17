@@ -61,6 +61,33 @@ namespace Engine {
         ViewportTool GetTool() const { return m_CurrentTool; }
         void CycleGizmoTool();
 
+        // ── Pivot mode (9.291): gizmo pivot for transform tools ──
+        // Median = average of the selection (default), Active = the
+        // primary (last clicked) object's origin. Mainstream editors
+        // expose exactly this toggle (Unity Center/Pivot).
+        enum class PivotMode : uint8 { Median = 0, Active = 1 };
+        void SetPivotMode(PivotMode mode) { m_PivotMode = mode; }
+        PivotMode GetPivotMode() const { return m_PivotMode; }
+        void CyclePivotMode() {
+            m_PivotMode = m_PivotMode == PivotMode::Median ? PivotMode::Active
+                                                           : PivotMode::Median;
+        }
+        /// Median = average; Active = last entry (the primary selection
+        /// is appended last); empty input = zero.
+        static Vec3 ComputeGizmoPivot(const std::vector<Vec3>& worldPositions,
+                                      PivotMode mode);
+
+        // ── Frame all (Home) ──
+        // Bounds come from the owner: the viewport has no scene. Without
+        // a callback FrameAll leaves the camera untouched (no invented
+        // bounds).
+        using SceneBoundsCallback =
+            std::function<bool(Vec3& center, float32& radius)>;
+        void SetSceneBoundsCallback(SceneBoundsCallback cb) {
+            m_SceneBoundsCallback = std::move(cb);
+        }
+        void FrameAll();
+
         // ── Phase 7-C: gizmo 状态对外入口 ──
         // 此前 m_GizmoLocal / m_SnapEnabled / m_SnapValue 只能由本类的 ImGui
         // 浮层按钮写入（ViewportPanel.cpp 的 TB lambda），外部没有任何 setter，
@@ -230,6 +257,8 @@ namespace Engine {
 
         SelectionMode m_SelectionMode = SelectionMode::Object;
         SubElementHit m_SubSelection;
+        PivotMode m_PivotMode = PivotMode::Median;
+        SceneBoundsCallback m_SceneBoundsCallback;
 
         // Gizmo drag undo capture (9.276): pre-drag transforms of the
         // selection, pushed as one TransformChangeCommand on release.
