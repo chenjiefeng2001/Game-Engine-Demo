@@ -96,7 +96,6 @@ add_executable(test_renderer
     test_renderer/SkinnedShadowPixelTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/VulkanComputeTest.cpp
-    test_renderer/D3D12DeviceTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
     test_renderer/GPUSkinningPixelTest.cpp
     test_renderer/SkinningPixelCases.cpp
@@ -193,6 +192,17 @@ target_compile_definitions(test_plugin_host PRIVATE
     TEST_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
 add_dependencies(test_plugin_host test_plugin)
 add_test(NAME test_plugin_host COMMAND test_plugin_host)
+
+# ── D3D12 后端测试：独立进程 ──
+# 同进程内先跑 Vulkan 再建 D3D12 设备会在 NVIDIA 驱动内部崩溃
+# （nvwgf2umx.dll，PageHeap 下确定性复现的跨 API 驱动干扰）；拆分可执行文件
+# 让 ctest 以独立进程运行两套件。见 D3D12DeviceTest.cpp 头注释。
+add_executable(test_d3d12
+    test_renderer/D3D12DeviceTest.cpp
+    main.cpp
+)
+target_link_libraries(test_d3d12 PRIVATE ${COMMON_LIBS})
+add_test(NAME test_d3d12 COMMAND test_d3d12)
 
 # ── L4: Game Production 契约测试（GP-P1，见 docs/GP-P1-Charter.md §11）──
 add_executable(test_gp01
