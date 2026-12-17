@@ -47,7 +47,6 @@
 #include "Engine/Types.h"
 #include "Engine/Rendering/MasterMaterial.h"
 #include "Engine/Rendering/ShaderReflection.h"
-#include "Engine/Rendering/AutoPipelineLayout.h"
 #include "Engine/Rendering/DynamicUBOAllocator.h"
 #include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
