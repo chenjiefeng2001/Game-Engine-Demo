@@ -2,16 +2,17 @@
 
 /**
  * @file EditorTools.h
- * @brief 编辑器增强工具集 — 变换操作、吸附、书签、选择过滤、统计悬浮窗
+ * @brief 编辑器增强工具集 — 书签快捷键、选择过滤、孤立模式、聚焦
  *
- * 整合了工业级编辑器所需的进阶功能模块:
- *   1. 万向操作杆 (World/Local/Parent, Center/Pivot, 平面约束)
- *   2. 极速吸附 (Grid/Vertex/Surface)
- *   3. 相机书签系统 (Ctrl+1-9 保存, 1-9 加载)
- *   4. 选择过滤掩码 (Geometry/Lights/Audio/Triggers...)
- *   5. 层级可见性管理 + 孤立模式 (Isolation)
- *   6. 性能统计悬浮窗 (FPS/DrawCalls/VRAM)
- *   7. 摄像机聚焦
+ * 9.302 清理后仅保留有真实效果或仍有活跃调用方的工具：
+ *   1. 相机书签快捷键 (Ctrl+1-9 保存, 1-9 加载)
+ *   2. 选择过滤掩码 (视口拾取门控)
+ *   3. 孤立模式 / 局部视图 (Local View)
+ *   4. 摄像机聚焦辅助
+ *
+ * 已删除：高级变换工具面板、选择过滤面板、层级可见性面板、
+ * 性能统计悬浮窗、书签 UI 面板与"高级设置"组合窗口（全部零调用方，
+ * 功能已在工具栏/右键菜单/快捷键/性能窗口中可达）。
  */
 
 #include "Engine/Types.h"
@@ -25,18 +26,15 @@ namespace Engine {
     class GameObject; // ClassifySceneObject / PassesSelectionFilter
 
     // ═══════════════════════════════════════════════════════════════
-    // 1. 高级变换工具
+    // 1. 相机书签快捷键
     // ═══════════════════════════════════════════════════════════════
-    void DrawAdvancedTransformTools(GizmoOperation& currentOp,
-                                     GizmoSpace& currentSpace,
-                                     PivotMode& currentPivot,
-                                     bool& snapEnabled,
-                                     SnapConfig& snapCfg);
+
+    /** 处理书签快捷键 (Ctrl+1-9 保存, 1-9 加载)，返回 true 如果消费了按键 */
+    bool HandleCameraBookmarkShortcuts(EditorCamera& camera);
 
     // ═══════════════════════════════════════════════════════════════
-    // 2. 选择过滤面板
+    // 2. 选择过滤（视口拾取门控）
     // ═══════════════════════════════════════════════════════════════
-    void DrawSelectionFilterPanel(SelectionMask& mask);
 
     /// Object category for the viewport selection filter (9.301).
     enum class SceneObjectCategory : uint8 {
@@ -63,9 +61,8 @@ namespace Engine {
                                const SelectionMask& mask);
 
     // ═══════════════════════════════════════════════════════════════
-    // 3. 层级可见性管理 + 孤立模式
+    // 3. 孤立模式（局部视图）
     // ═══════════════════════════════════════════════════════════════
-    void DrawLayerVisibilityPanel(uint32& visibilityMask, IsolationState& isolation);
 
     /**
      * @brief 进入孤立模式：仅保留孤立子树可见（9.300）
@@ -84,37 +81,8 @@ namespace Engine {
     void RestoreIsolationFromScene(Scene& scene, IsolationState& isolation);
 
     // ═══════════════════════════════════════════════════════════════
-    // 4. 性能统计悬浮窗
-    // ═══════════════════════════════════════════════════════════════
-    void DrawStatsOverlay(const StatsOverlayConfig& cfg,
-                           float fps, float frameTimeMs,
-                           uint32 drawCalls, uint32 verts, uint32 tris,
-                           uint64 vramBytes);
-
-    // ═══════════════════════════════════════════════════════════════
-    // 5. 相机书签 UI
-    // ═══════════════════════════════════════════════════════════════
-    void DrawCameraBookmarksUI(EditorCamera& camera);
-
-    /** 处理书签快捷键 (Ctrl+1-9 保存, 1-9 加载)，返回 true 如果消费了按键 */
-    bool HandleCameraBookmarkShortcuts(EditorCamera& camera);
-
-    // ═══════════════════════════════════════════════════════════════
-    // 6. 摄像机聚焦
+    // 4. 摄像机聚焦
     // ═══════════════════════════════════════════════════════════════
     void FocusCameraOnObject(EditorCamera& camera, const Vec3& targetPos, float radius);
-
-    // ═══════════════════════════════════════════════════════════════
-    // 7. 高级编辑器设置面板（完整组合）
-    // ═══════════════════════════════════════════════════════════════
-    void DrawAdvancedEditorSettings(GizmoOperation& currentOp,
-                                     GizmoSpace& currentSpace,
-                                     PivotMode& currentPivot,
-                                     SnapConfig& snapCfg,
-                                     SelectionMask& selMask,
-                                     uint32& visibilityMask,
-                                     IsolationState& isolation,
-                                     EditorCamera& camera,
-                                     bool showPanel);
 
 } // namespace Engine
