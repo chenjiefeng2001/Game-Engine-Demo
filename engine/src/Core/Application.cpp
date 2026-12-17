@@ -4134,6 +4134,16 @@ bool Application::RenderProductionTaaPost(uint32_t targetWidth,
   return true;
 }
 
+void Application::SetProductionBloomThreshold(float threshold) {
+  if (!std::isfinite(threshold)) return;
+  m_ProductionBloomThreshold = std::clamp(threshold, 0.0f, 1.0f);
+}
+
+void Application::SetProductionBloomIntensity(float intensity) {
+  if (!std::isfinite(intensity)) return;
+  m_ProductionBloomIntensity = std::clamp(intensity, 0.0f, 5.0f);
+}
+
 bool Application::RenderProductionBloomPost(uint32_t targetWidth,
                                             uint32_t targetHeight) {
   if (!m_GL || !m_ProductionBloomReady || m_ProductionAOVao == 0 ||
@@ -4186,8 +4196,8 @@ bool Application::RenderProductionBloomPost(uint32_t targetWidth,
     m_GL->BindBuffer(GL_UNIFORM_BUFFER, 0);
   }
   Rendering::PostProcessUBO params;
-  params.bloomThreshold = 0.8f;
-  params.bloomIntensity = 1.2f;
+  params.bloomThreshold = m_ProductionBloomThreshold;
+  params.bloomIntensity = m_ProductionBloomIntensity;
   params.bloomRadius = 0.05f;
   m_GL->BindBuffer(GL_UNIFORM_BUFFER, m_ProductionBloomParamsUbo);
   m_GL->BufferSubData(GL_UNIFORM_BUFFER, 0,

@@ -197,6 +197,16 @@ TEST(ConsoleRDebug, BloomToggleDefaultsOffAndDrivesApplication) {
         EXPECT_TRUE(app.ProductionBloomEnabled()) << "invalid arg keeps the mode";
         ASSERT_TRUE(Execute("r_bloom off", out));
         EXPECT_FALSE(app.ProductionBloomEnabled()) << out;
+
+        // Parameters are sanitized (UI sliders write the same setters).
+        app.SetProductionBloomThreshold(2.0f);
+        EXPECT_FLOAT_EQ(app.ProductionBloomThreshold(), 1.0f);
+        app.SetProductionBloomThreshold(-1.0f);
+        EXPECT_FLOAT_EQ(app.ProductionBloomThreshold(), 0.0f);
+        app.SetProductionBloomIntensity(9.0f);
+        EXPECT_FLOAT_EQ(app.ProductionBloomIntensity(), 5.0f);
+        app.SetProductionBloomIntensity(-2.0f);
+        EXPECT_FLOAT_EQ(app.ProductionBloomIntensity(), 0.0f);
     }
 }
 
