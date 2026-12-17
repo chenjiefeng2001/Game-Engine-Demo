@@ -4,6 +4,11 @@
 // Before this slice, VulkanDevice::CreateComputePSO created a pipeline
 // with a null shader module and SetUnorderedAccess bound a descriptor
 // set that was never assigned.
+//
+// Vulkan graphics end to end (9.290): a graphics PSO (SPIR-V vert/frag
+// via ShaderRegistry, one UBO binding) renders a fullscreen triangle
+// into a device texture through a rendering scope; the texture is read
+// back and the centre pixel must equal the UBO color.
 
 #include <gtest/gtest.h>
 
@@ -14,6 +19,9 @@
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Core/RHI/RHIBackend.h"
 #include "Engine/Core/RHI/RHIDeviceFactory.h"
+#include "Engine/Core/RHI/VulkanIRHIDevice.h"
+#include "Engine/Core/StringID.h"
+#include "Engine/Vulkan/ShaderRegistry.h"
 
 using namespace Engine;
 using namespace Engine::RHI;
@@ -78,4 +86,81 @@ TEST(VulkanCompute, MissingBytecodeIsRejected) {
     ComputePSODesc desc; // no SPIR-V, no bindings
     EXPECT_EQ(device->CreateComputePSO(desc), nullptr)
         << "a compute PSO without bytecode cannot be real";
+}
+
+TEST(VulkanGraphics, UboDrivesFullscreenDrawAndReadback) {
+    auto device = CreateRHIDevice(Backend::Vulkan, nullptr, 16, 16);
+    if (!device) GTEST_SKIP() << "Vulkan device unavailable on this runner";
+    auto* vk = dynamic_cast<VulkanDevice*>(device.get());
+    ASSERT_NE(vk, nullptr);
+
+    const auto vs = LoadSpirvWords("tests/test_renderer/data/vk_test.vert.spv");
+    const auto fs = LoadSpirvWords("tests/test_renderer/data/vk_test.frag.spv");
+    ASSERT_FALSE(vs.empty()) << "vertex SPIR-V fixture missing";
+    ASSERT_FALSE(fs.empty()) << "fragment SPIR-V fixture missing";
+    auto& registry = ShaderRegistry::Get();
+    ASSERT_TRUE(registry.RegisterSpirv("vk_test_vs", ShaderStageType::Vertex, vs.data(), vs.size()));
+    ASSERT_TRUE(registry.RegisterSpirv("vk_test_ps", ShaderStageType::Fragment, fs.data(), fs.size()));
+
+    TextureDesc colorDesc;
+    colorDesc.width = 8;
+    colorDesc.height = 8;
+    colorDesc.format = Format::RGBA8_UNorm;
+    auto color = device->CreateTexture(colorDesc);
+    ASSERT_NE(color, nullptr);
+    TextureDesc depthDesc = colorDesc;
+    depthDesc.format = Format::D32_Float;
+    auto depth = device->CreateTexture(depthDesc);
+    ASSERT_NE(depth, nullptr);
+
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("vk_test_vs");
+    desc.pixelShader = SID("vk_test_ps");
+    desc.blend.enable = false;
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    desc.rtvFormats[0] = Format::RGBA8_UNorm;
+    desc.rtvCount = 1;
+    desc.dsvFormat = Format::D32_Float;
+    desc.bindings.push_back({0, 0, DescriptorKind::UniformBuffer, 1});
+    auto pso = device->CreateGraphicsPSO(desc);
+    ASSERT_NE(pso, nullptr) << "graphics PSO from registered SPIR-V";
+    ASSERT_NE(static_cast<VulkanPipelineState*>(pso.get())->GetVkPipeline(),
+              VK_NULL_HANDLE);
+
+    const float green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    RHIBufferDesc bd;
+    bd.size = sizeof(green);
+    bd.memoryUsage = MemoryUsage::CPU_To_GPU;
+    bd.initialData = green;
+    auto ubo = device->CreateBuffer(bd);
+    ASSERT_NE(ubo, nullptr);
+
+    auto cmd = device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    RenderTargetDesc scope{};
+    scope.color[0] = color.get();
+    scope.colorCount = 1;
+    scope.depth = depth.get();
+    scope.clear = true;
+    scope.clearColor[0] = 1.0f; // red clear: draws must overwrite it
+    scope.clearColor[3] = 1.0f;
+    cmd->BeginRendering(scope);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetConstantBuffer(0, 0, ubo.get(), 0, sizeof(green));
+    cmd->Draw(3, 0);
+    cmd->EndRendering();
+    cmd->End();
+    cmd->Submit();
+    device->WaitIdle();
+
+    std::vector<uint8_t> pixels;
+    ASSERT_TRUE(vk->ReadbackTexture(color.get(), pixels));
+    ASSERT_EQ(pixels.size(), 8u * 8u * 4u);
+    const size_t center = (4u * 8u + 4u) * 4u;
+    EXPECT_LT(pixels[center + 0], 16) << "R (red clear must be overwritten)";
+    EXPECT_GT(pixels[center + 1], 240) << "G from the UBO";
+    EXPECT_LT(pixels[center + 2], 16) << "B";
 }

@@ -328,7 +328,11 @@ depthAttachment.loadOp     = desc.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTAC
               // 必须给深度清除值：零初始化的 0.0 意味着「只有 z<0 的片元能通过
               // Less 系列的深度测试」，等于把整帧丢掉。
               depthAttachment.clearValue.depthStencil = { desc.depthClearValue, 0 };
-              dtex->SetLayout(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+              // 9.290: do NOT mark the layout here. Setting it before the
+              // transition below made that transition believe the image
+              // was already DEPTH_ATTACHMENT_OPTIMAL and skip the
+              // barrier -- the real layout stayed UNDEFINED (validation
+              // VUID-vkCmdBeginRendering-pRenderingInfo-09588).
             hasDepth = true;
         }
     }
@@ -359,7 +363,7 @@ depthAttachment.loadOp     = desc.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTAC
             b.newLayout        = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+            b.subresourceRange = { FormatToAspect(dtex->GetFormat()), 0, 1, 0, 1 };
             b.srcAccessMask    = b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED
                                      ? 0 : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             b.dstAccessMask    = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
