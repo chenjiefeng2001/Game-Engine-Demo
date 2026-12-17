@@ -27,15 +27,6 @@ public sealed class LayoutSaveScheduler : IDisposable
 
     public TimeSpan Debounce => _debounce;
 
-    public bool IsPending
-    {
-        get
-        {
-            lock (_gate)
-                return _pending is not null;
-        }
-    }
-
     public event EventHandler? Elapsed;
 
     public void Schedule()

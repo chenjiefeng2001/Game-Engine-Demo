@@ -121,17 +121,6 @@ namespace Engine {
         }
     }
 
-    struct SnapConfig {
-        SnapMode mode        = SnapMode::Grid;
-        bool     enabled     = false;
-        float    translateSnap = 0.5f;
-        float    rotateSnap    = 15.0f;  ///< 度
-        float    scaleSnap     = 0.1f;
-
-        // 顶点吸附 — 临时覆盖
-        bool     vertexSnapHeld = false;
-    };
-
     // ═══════════════════════════════════════════════════════════════
     // 3. 选择过滤掩码
     // ═══════════════════════════════════════════════════════════════
