@@ -350,21 +350,6 @@ public sealed class PrefabCatalog
         return true;
     }
 
-    public void MarkMissing(Guid id)
-    {
-        if (Find(id) is { } asset)
-        {
-            asset.MissingSource = true;
-            asset.Error = "prefab source is missing";
-        }
-    }
-
-    public static string? LocalIdOf(SceneNode node) => node.PrefabLocalId;
-
-    public static SceneNode? FindTemplateNode(SceneNode templateRoot, string localId)
-        => Traverse(templateRoot).FirstOrDefault(node =>
-            string.Equals(node.PrefabLocalId, localId, StringComparison.Ordinal));
-
     private static PrefabAsset Load(string fullPath, string rootPath)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(fullPath));

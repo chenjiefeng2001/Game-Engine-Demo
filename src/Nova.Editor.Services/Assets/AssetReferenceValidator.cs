@@ -19,9 +19,6 @@ public static class AssetReferenceValidator
     private const string AssetsPrefix = "assets/";
     private const int MaxPathLength = 512;
 
-    /// <summary>True for every key tracked by <see cref="AssetReferenceRewriter"/>.</summary>
-    public static bool IsKnownKey(string key) => TryGetSpec(key, out _, out _);
-
     /// <summary>Returns the expected asset kind and whether an empty (clear) value is legal.</summary>
     public static bool TryGetSpec(string key, out AssetKind expectedKind, out bool allowEmpty)
     {

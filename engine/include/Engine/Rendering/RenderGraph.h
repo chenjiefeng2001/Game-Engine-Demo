@@ -107,14 +107,6 @@ namespace Engine { namespace Rendering {
     };
 
     // ============================================================
-    // Pass 访问模式
-    // ============================================================
-    struct PassResourceAccess {
-        StringID name;
-        enum AccessType { Read, Write, ReadWrite } access = Read;
-    };
-
-    // ============================================================
     // RenderPassBuilder
     // ============================================================
     class RenderPassBuilder {

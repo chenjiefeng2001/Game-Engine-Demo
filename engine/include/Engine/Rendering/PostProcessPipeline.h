@@ -49,7 +49,6 @@ namespace Engine { namespace Rendering {
         uint64 m_FrameIndex = 0;
     };
 
-    struct BloomConfig { uint32_t downsampleLevels = 4; float filterRadius = 0.005f; bool useKawase = true; };
     enum class ToneMapMethod : uint8 { None, Reinhard, ACES, Unreal, Filmic };
 
     // ════════════════════════════════════════════════════════
