@@ -175,7 +175,16 @@ namespace Engine {
         void SetDebugRenderCallback(DebugRenderCallback cb) { m_DebugRenderCallback = std::move(cb); }
         /// additive = Ctrl/Shift held at pick time (multi-select).
         using PickCallback = std::function<void(float, float, int32, bool)>;
+        /// Rect pick (marquee): unique entity IDs inside the dragged
+        /// rectangle; additive = Ctrl/Shift held at release.
+        using MultiPickCallback =
+            std::function<void(const std::vector<int32>&, bool)>;
         void SetPickCallback(PickCallback cb) { m_PickCallback = std::move(cb); }
+        void SetMultiPickCallback(MultiPickCallback cb) { m_MultiPickCallback = std::move(cb); }
+
+        /// Unique, valid entity IDs from an ID-attachment pixel block
+        /// (drops <=0 and >65535, keeps first-seen order).
+        static std::vector<int32> UniqueEntityIds(const int32* pixels, size_t count);
         using SceneCreateCallback = std::function<void(const std::string&)>;
         using SceneDeleteCallback = std::function<void()>;
         using SceneDuplicateCallback = std::function<void()>;
@@ -206,6 +215,7 @@ namespace Engine {
         void InitMRTFramebuffer();
         void Render3DScene();
         void HandleMousePicking(int localX, int localY);
+        void HandleRectPicking(const ImVec2& a, const ImVec2& b);
         void HandleViewportContextMenu();
         void DrawGizmos();
         void DrawOverlay();
@@ -248,6 +258,9 @@ namespace Engine {
         SceneRenderCallback m_SceneRenderCallback;
         DebugRenderCallback m_DebugRenderCallback;
         PickCallback        m_PickCallback;
+        MultiPickCallback   m_MultiPickCallback;
+        ImVec2              m_LeftPressPos{0.0f, 0.0f};
+        bool                m_LeftPressInViewport = false;
         SceneCreateCallback m_SceneCreateCallback;
         SceneDeleteCallback m_SceneDeleteCallback;
         SceneDuplicateCallback m_SceneDuplicateCallback;

@@ -342,8 +342,10 @@ namespace Engine {
                     } else if (auto shared = ResolveSharedObject(scene, obj)) {
                         m_Viewport.AddToSelection(shared);
                     }
+                    // No EntitySelectedEvent here: its subscriber runs
+                    // OnSelectionChanged, which REPLACES the selection
+                    // with a single object and would collapse the set.
                     SyncSelectionFromViewport();
-                    EventBus::Publish(EntitySelectedEvent(m_Viewport.GetSelectedObject().get()));
                 } else {
                     EventBus::Publish(EntitySelectedEvent(obj));
                 }
@@ -352,6 +354,25 @@ namespace Engine {
                 EventBus::Publish(EntitySelectedEvent(nullptr));
             }
         });
+
+        // ── 框选（9.292）：矩形内全部实体 → 选择集 ──
+        m_Viewport.SetMultiPickCallback(
+            [this](const std::vector<int32>& entityIds, bool additive) {
+                Scene* scene = m_SceneManager.GetScene();
+                if (!scene) return;
+                if (!additive) m_Viewport.ClearSelection();
+                for (int32 id : entityIds) {
+                    if (auto* obj = scene->FindByID(static_cast<uint32>(id))) {
+                        if (auto shared = ResolveSharedObject(scene, obj))
+                            m_Viewport.AddToSelection(shared);
+                    }
+                }
+                if (entityIds.empty() && !additive) {
+                    OnSelectionChanged(nullptr);
+                    return;
+                }
+                SyncSelectionFromViewport();
+            });
 
         // ── 通过 EventBus 订阅拾取结果（解耦：Viewport → EngineEditor） ──
         m_PickSubscription = EventBus::Subscribe<EntitySelectedEvent>(

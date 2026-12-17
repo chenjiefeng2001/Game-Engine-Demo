@@ -393,13 +393,27 @@ void ViewportPanel::OnImGui() {
     ImGui::EndPopup();
   }
 
-  // ── 左键拾取 ──
-  if (m_Hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+  // ── 左键拾取 / 框选 ──
+  // A press starts a potential marquee; on release a drag (>4 px) in the
+  // Select tool performs a rectangle pick, otherwise it is a click pick.
+  if (m_Hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
       !ImGuizmo::IsOver()) {
-    ImVec2 mp = ImGui::GetMousePos();
-    HandleMousePicking(
-        (int)(mp.x - m_ViewportBounds[0].x),
-        (int)(mp.y - m_ViewportBounds[0].y));
+    m_LeftPressInViewport = true;
+    m_LeftPressPos = ImGui::GetIO().MousePos;
+  }
+  if (m_LeftPressInViewport && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    const ImVec2 release = ImGui::GetIO().MousePos;
+    const float dx = release.x - m_LeftPressPos.x;
+    const float dy = release.y - m_LeftPressPos.y;
+    const bool isDrag = (dx * dx + dy * dy) > 16.0f; // 4 px threshold
+    if (m_Hovered && m_CurrentTool == ViewportTool::Select && isDrag &&
+        m_MultiPickCallback) {
+      HandleRectPicking(m_LeftPressPos, release);
+    } else if (m_Hovered && !ImGuizmo::IsOver()) {
+      HandleMousePicking((int)(release.x - m_ViewportBounds[0].x),
+                         (int)(release.y - m_ViewportBounds[0].y));
+    }
+    m_LeftPressInViewport = false;
   }
 
   // 6. 选择工具：抗锯齿框选矩形 + 实时尺寸气泡
@@ -914,6 +928,53 @@ void ViewportPanel::HandleMousePicking(int localX, int localY) {
     const ImGuiIO& io = ImGui::GetIO();
     m_PickCallback(ndcX, ndcY, eid, io.KeyCtrl || io.KeyShift);
   }
+}
+
+std::vector<int32> ViewportPanel::UniqueEntityIds(const int32* pixels,
+                                                  size_t count) {
+  std::vector<int32> ids;
+  if (!pixels) return ids;
+  for (size_t i = 0; i < count; ++i) {
+    const int32 id = pixels[i];
+    if (id <= 0 || id > 65535) continue; // background / invalid (single-pick rule)
+    if (std::find(ids.begin(), ids.end(), id) == ids.end())
+      ids.push_back(id);
+  }
+  return ids;
+}
+
+void ViewportPanel::HandleRectPicking(const ImVec2& a, const ImVec2& b) {
+  const float loX = (std::max)(m_ViewportBounds[0].x, (std::min)(a.x, b.x));
+  const float loY = (std::max)(m_ViewportBounds[0].y, (std::min)(a.y, b.y));
+  const float hiX = (std::min)(m_ViewportBounds[1].x, (std::max)(a.x, b.x));
+  const float hiY = (std::min)(m_ViewportBounds[1].y, (std::max)(a.y, b.y));
+  int x0 = static_cast<int>(loX - m_ViewportBounds[0].x);
+  int y0 = static_cast<int>(loY - m_ViewportBounds[0].y);
+  int x1 = static_cast<int>(hiX - m_ViewportBounds[0].x);
+  int y1 = static_cast<int>(hiY - m_ViewportBounds[0].y);
+  // Same display -> render space conversion as the single-pixel pick.
+  if (m_ResolutionScale < 1.0f && m_DisplayWidth > 0) {
+    const float scaleX = (float)m_RenderWidth / (float)m_DisplayWidth;
+    const float scaleY = (float)m_RenderHeight / (float)m_DisplayHeight;
+    x0 = (int)(x0 * scaleX);
+    x1 = (int)(x1 * scaleX);
+    y0 = (int)(y0 * scaleY);
+    y1 = (int)(y1 * scaleY);
+  }
+  if (x1 <= x0 || y1 <= y0 || !m_FBO_ID || !m_GL) return;
+  const int w = x1 - x0;
+  const int h = y1 - y0;
+  const int glY = (int)m_Height - y1; // GL bottom-left origin
+  std::vector<int32> pixels(static_cast<size_t>(w) * h, -1);
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_FBO_ID);
+  m_GL->ReadBuffer(GL_COLOR_ATTACHMENT1);
+  m_GL->ReadPixels(x0, glY, w, h, GL_RED_INTEGER, GL_INT, pixels.data());
+  m_GL->ReadBuffer(GL_COLOR_ATTACHMENT0);
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+  const std::vector<int32> ids = UniqueEntityIds(pixels.data(), pixels.size());
+  const ImGuiIO& io = ImGui::GetIO();
+  m_MultiPickCallback(ids, io.KeyCtrl || io.KeyShift);
 }
 
 // ═══════════════════════════════════════════════════════════════
