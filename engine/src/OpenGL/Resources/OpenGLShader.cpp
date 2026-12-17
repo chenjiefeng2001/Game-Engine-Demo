@@ -386,10 +386,41 @@ void OpenGLShader::SetMat4Array(const std::string& name, const float* data, int 
                 return CompileShader(glType, source);
             }
             case ShaderSourceType::SPIRV: {
-                // SPIR-V 支持（需要 GL 4.6 + ARB_gl_spirv）
-                // 目前跳过，待集成 shaderc 后实现
-                s_Log.Warn("SPIR-V shader loading not yet implemented, falling back");
-                return 0;
+                // ARB_gl_spirv (core in GL 4.6): upload the binary module
+                // and specialize the entry point. No GLSL text involved.
+                const void* data = stage.spirvData;
+                size_t size = stage.spirvSize;
+                std::string bytes;
+                if ((!data || size == 0) && !stage.source.empty()) {
+                    // Same path/source convention as the GLSL branch:
+                    // a string without newlines is a file path.
+                    bytes = stage.source.find('\n') == std::string::npos
+                                ? ReadFile(stage.source)
+                                : stage.source;
+                    data = bytes.data();
+                    size = bytes.size();
+                }
+                if (!data || size == 0 || (size % 4) != 0) {
+                    s_Log.Error("SPIR-V stage has no 4-byte-aligned module data");
+                    return 0;
+                }
+                GLuint shader = m_GL.CreateShader(glType);
+                m_GL.ShaderBinary(1, &shader, GL_SHADER_BINARY_FORMAT_SPIR_V,
+                                  data, static_cast<GLsizei>(size));
+                const char* entry =
+                    stage.entryPoint.empty() ? "main" : stage.entryPoint.c_str();
+                m_GL.SpecializeShader(shader, entry, 0, nullptr, nullptr);
+                GLint ok = 0;
+                m_GL.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+                if (!ok) {
+                    char infoLog[1024] = {0};
+                    m_GL.GetShaderInfoLog(shader, sizeof(infoLog), nullptr, infoLog);
+                    s_Log.Error("SPIR-V specialization failed (entry '{}'):\n{}",
+                                entry, infoLog);
+                    m_GL.DeleteShader(shader);
+                    return 0;
+                }
+                return shader;
             }
             case ShaderSourceType::HLSL:
             case ShaderSourceType::MSL:
