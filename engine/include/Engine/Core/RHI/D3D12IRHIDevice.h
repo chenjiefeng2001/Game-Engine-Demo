@@ -75,6 +75,15 @@ namespace RHI {
          */
         bool ReadbackTexture(IRHITexture* texture, std::vector<uint8_t>& out);
 
+        /**
+         * @brief 回读缓冲区间到 CPU（9.295）
+         *
+         * READBACK 堆暂存 + CopyBufferRegion + 栅栏等待 + 映射拷贝。
+         * 计算着色器的 UAV 写结果即经此验证。
+         */
+        bool ReadbackBuffer(IRHIBuffer* buffer, uint64_t offset, void* out,
+                            size_t size);
+
     private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
@@ -147,6 +156,7 @@ namespace RHI {
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
         friend class D3D12Device;
+        friend class D3D12CommandList; // tracked resource state on barriers
     };
 
     class D3D12Texture final : public IRHITexture {

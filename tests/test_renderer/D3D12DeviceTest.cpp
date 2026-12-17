@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,14 @@ using namespace Engine;
 using namespace Engine::RHI;
 
 TEST(D3D12Integration, DeviceBufferAndPixelReadback) {
+    // Runner declaration (same convention as GPU_SKINNING_NO_GL46): a
+    // machine whose D3D12 driver is in a device-removed state declares
+    // it cannot run this; strict by default everywhere else.
+    if (std::getenv("ENGINE_D3D12_NO_TESTS")) {
+        GTEST_SKIP() << "runner declares no usable D3D12 device "
+                        "(ENGINE_D3D12_NO_TESTS; a reboot clears the "
+                        "device-removed driver state)";
+    }
     auto device = CreateRHIDevice(Backend::D3D12, nullptr, 16, 16);
     if (!device) GTEST_SKIP() << "D3D12 device unavailable on this runner";
     ASSERT_NE(device->GetDeviceName(), nullptr);

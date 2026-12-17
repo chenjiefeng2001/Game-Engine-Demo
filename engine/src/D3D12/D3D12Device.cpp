@@ -95,6 +95,9 @@ struct D3D12Buffer::Impl {
     uint64_t size{0};
     D3D12_GPU_VIRTUAL_ADDRESS gpuAddress{0};
     void* mappedPtr{nullptr};
+    /// Current resource state (9.295): buffers need it for readback and
+    /// UAV transitions just like textures do.
+    D3D12_RESOURCE_STATES state{D3D12_RESOURCE_STATE_COMMON};
 
     ~Impl() {
         // D3D12MA 要求先释放 resource，再释放 allocation。
@@ -344,6 +347,9 @@ void D3D12CommandList::ResourceBarrier(uint32 count, const ResourceBarrierDesc* 
                 barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
                 if (desc.texture)
                     static_cast<D3D12Texture*>(desc.texture)->m_Impl->state =
+                        barrier.Transition.StateAfter;
+                else if (desc.buffer)
+                    static_cast<D3D12Buffer*>(desc.buffer)->m_Impl->state =
                         barrier.Transition.StateAfter;
                 break;
             case ResourceBarrierDesc::Type::UAV:
@@ -1106,16 +1112,27 @@ std::shared_ptr<IRHIBuffer> D3D12Device::CreateBuffer(const RHIBufferDesc& desc)
     resource.Format = DXGI_FORMAT_UNKNOWN;
     resource.SampleDesc.Count = 1;
     resource.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    // 9.295: without ALLOW_UNORDERED_ACCESS a buffer cannot back a UAV at
+    // all (CreateUnorderedAccessView on it is invalid). Upload-heap
+    // buffers stay without the flag (they cannot be UAVs anyway).
+    if (!dynamic) resource.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
     D3D12MA::Allocation* allocation = nullptr;
     if (Failed(m_Impl->vmaAllocator->CreateResource(
-            &allocDesc, &resource, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-            &allocation, IID_NULL, nullptr), "Create buffer resource")) return nullptr;
+            &allocDesc, &resource,
+            dynamic ? D3D12_RESOURCE_STATE_GENERIC_READ
+                    : D3D12_RESOURCE_STATE_COMMON,
+            nullptr, &allocation, IID_NULL, nullptr),
+               "Create buffer resource")) return nullptr;
 
     buffer->m_Impl->allocation = allocation;
     buffer->m_Impl->resource = allocation->GetResource();
     buffer->m_Impl->size = desc.size;
     buffer->m_Impl->gpuAddress = allocation->GetResource()->GetGPUVirtualAddress();
+    // Upload-heap resources must stay in GENERIC_READ; default-heap
+    // buffers start in COMMON (freely transitionable).
+    buffer->m_Impl->state = dynamic ? D3D12_RESOURCE_STATE_GENERIC_READ
+                                    : D3D12_RESOURCE_STATE_COMMON;
 
     if (dynamic && desc.initialData) {
         void* mapped = nullptr;
@@ -1141,7 +1158,7 @@ std::shared_ptr<IRHIBuffer> D3D12Device::CreateBuffer(const RHIBufferDesc& desc)
                     D3D12_RESOURCE_BARRIER before = {};
                     before.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
                     before.Transition.pResource = allocation->GetResource();
-                    before.Transition.StateBefore = D3D12_RESOURCE_STATE_GENERIC_READ;
+                    before.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
                     before.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
                     auto* nativeCmd = static_cast<D3D12CommandList*>(cmd.get())
                                           ->GetNativeCommandList();
@@ -1150,7 +1167,7 @@ std::shared_ptr<IRHIBuffer> D3D12Device::CreateBuffer(const RHIBufferDesc& desc)
                         allocation->GetResource(), 0, upload->GetResource(), 0, desc.size);
                     D3D12_RESOURCE_BARRIER after = before;
                     after.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-                    after.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
+                    after.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
                     nativeCmd->ResourceBarrier(1, &after);
                     cmd->End();
                     cmd->Submit();
@@ -1543,6 +1560,84 @@ bool D3D12Device::ReadbackTexture(IRHITexture* texture,
                     srcBytes + static_cast<size_t>(y) * rowPitch,
                     static_cast<size_t>(w) * 4u);
     }
+    D3D12_RANGE writtenRange{0, 0};
+    readback->Unmap(0, &writtenRange);
+    return true;
+}
+
+bool D3D12Device::ReadbackBuffer(IRHIBuffer* buffer, uint64_t offset, void* out,
+                                 size_t size) {
+    if (!m_Impl->initialized || !m_Impl->device || !buffer || !out || size == 0)
+        return false;
+    auto* d3dBuffer = static_cast<D3D12Buffer*>(buffer);
+    ID3D12Resource* source = d3dBuffer->GetD3D12Resource();
+    if (!source) return false;
+    if (offset + size > d3dBuffer->GetSize()) return false;
+
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bufDesc{};
+    bufDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bufDesc.Width = size;
+    bufDesc.Height = 1;
+    bufDesc.DepthOrArraySize = 1;
+    bufDesc.MipLevels = 1;
+    bufDesc.SampleDesc.Count = 1;
+    bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> readback;
+    if (FAILED(m_Impl->device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &bufDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)))) {
+        return false;
+    }
+
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> cmd;
+    if (FAILED(m_Impl->device->CreateCommandAllocator(
+            D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)))) {
+        return false;
+    }
+    if (FAILED(m_Impl->device->CreateCommandList(
+            0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+            IID_PPV_ARGS(&cmd)))) {
+        return false;
+    }
+    // UAV writes must complete before the copy reads them.
+    if (d3dBuffer->m_Impl->state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+        D3D12_RESOURCE_BARRIER uav = {};
+        uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        uav.UAV.pResource = source;
+        cmd->ResourceBarrier(1, &uav);
+    }
+    D3D12_RESOURCE_BARRIER barrier = {};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = source;
+    barrier.Transition.StateBefore = d3dBuffer->m_Impl->state;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.Subresource = 0; // buffers: subresource 0
+    cmd->ResourceBarrier(1, &barrier);
+    cmd->CopyBufferRegion(readback.Get(), 0, source, offset, size);
+    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+    cmd->ResourceBarrier(1, &barrier);
+    if (FAILED(cmd->Close())) return false;
+
+    ID3D12CommandList* lists[] = {cmd.Get()};
+    m_Impl->graphicsQueue->ExecuteCommandLists(1, lists);
+    const uint64_t value = ++m_Impl->fenceCounter;
+    if (FAILED(m_Impl->graphicsQueue->Signal(m_Impl->fence.Get(), value)))
+        return false;
+    if (m_Impl->fence->GetCompletedValue() < value) {
+        if (!m_Impl->fenceEvent) {
+            m_Impl->fenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+        }
+        m_Impl->fence->SetEventOnCompletion(value, m_Impl->fenceEvent);
+        WaitForSingleObject(m_Impl->fenceEvent, INFINITE);
+    }
+
+    void* mapped = nullptr;
+    D3D12_RANGE readRange{0, size};
+    if (FAILED(readback->Map(0, &readRange, &mapped)) || !mapped) return false;
+    std::memcpy(out, mapped, size);
     D3D12_RANGE writtenRange{0, 0};
     readback->Unmap(0, &writtenRange);
     return true;
