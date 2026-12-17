@@ -1133,14 +1133,12 @@ void ViewportPanel::DrawGizmos() {
         ApplyWorldDeltaToTransform(obj->GetTransform(), deltaMat);
       }
     } else {
-      glm::vec3 t, s, sk;
-      glm::quat r;
-      glm::vec4 p;
-      glm::decompose(model, s, r, t, sk, p);
-      xf.SetPosition(Vec3(t.x, t.y, t.z));
-      glm::vec3 euler = glm::degrees(glm::eulerAngles(r));
-      xf.SetRotation(Vec3(euler.x, euler.y, euler.z));
-      xf.SetScale(Vec3(s.x, s.y, s.z));
+      // Same world-delta + quaternion decomposition as the multi path
+      // (9.297): the old euler round-trip could flip at gimbal angles.
+      const glm::mat4 delta = model * glm::inverse(pivotBefore);
+      Mat4 deltaMat;
+      Mat4Copy(glm::value_ptr(delta), deltaMat);
+      ApplyWorldDeltaToTransform(xf, deltaMat);
     }
   }
 

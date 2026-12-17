@@ -3169,16 +3169,6 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   const Mat4 projMat =
       *reinterpret_cast<const Mat4 *>(activeCamera->GetProjectionMatrixPtr());
 
-  // TAA reprojection inputs (9.296): previous frame's camera matrices,
-  // captured before this frame overwrites them. Only used when history
-  // exists (see the AA block below).
-  const Mat4 prevViewMat = m_PrevViewMat;
-  const Mat4 prevProjMat = m_PrevProjMat;
-  const bool prevMatricesValid = m_PrevMatricesValid;
-  m_PrevViewMat = viewMat;
-  m_PrevProjMat = projMat;
-  m_PrevMatricesValid = true;
-
   // TAA jitter (9.282): sub-pixel projection offset applied ONLY to the
   // visible mesh pass; picking, Hi-Z and gizmos keep the pristine
   // projection. Skipped on the first frame (no history to compensate).
@@ -3191,6 +3181,17 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     meshProjMat.data[12] += jitterX;
     meshProjMat.data[13] += jitterY;
   }
+
+  // TAA reprojection inputs (9.296/9.297): previous frame's ACTUAL
+  // rendered projection (jittered when TAA was on), captured before this
+  // frame overwrites it. Depth reconstruction must match the projection
+  // that produced the depth buffer.
+  const Mat4 prevViewMat = m_PrevViewMat;
+  const Mat4 prevProjMat = m_PrevProjMat;
+  const bool prevMatricesValid = m_PrevMatricesValid;
+  m_PrevViewMat = viewMat;
+  m_PrevProjMat = meshProjMat;
+  m_PrevMatricesValid = true;
 
   // C5-1: DebugDraw BeginFrame before scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
@@ -3428,8 +3429,10 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     // Reprojection reuses the current depth buffer: reprojected history
     // uv = prevVP * world(vUv, depth), falling back to vUv when the
     // previous position is off-screen (the shader does that check).
+    // The depth buffer was produced with meshProjMat (jitter included),
+    // so reconstruct with exactly that projection (9.297).
     Mat4 viewProjMat;
-    Mat4Multiply(projMat, viewMat, viewProjMat);
+    Mat4Multiply(meshProjMat, viewMat, viewProjMat);
     const glm::mat4 vp = glm::make_mat4(viewProjMat.Data());
     const glm::mat4 invVp = glm::inverse(vp);
     Mat4 invVpMat;
