@@ -145,3 +145,6 @@ crashes/
 # 时代的残留（内含 WindowOverViewport_11111111 与 Pos=372,395 的错误
 # dockspace 几何），从仓库根启动即被读到。
 imgui.ini
+
+# D3D12 pipeline cache (regenerated at runtime, machine/driver specific)
+engine.psocache
