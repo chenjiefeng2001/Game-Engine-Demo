@@ -15,6 +15,8 @@
 
 #include "Engine/Core/RHI/GPUProfiler.h"
 
+#include <cmath>
+
 namespace Engine { namespace RHI {
 
 GPUProfiler::~GPUProfiler() {
@@ -22,11 +24,17 @@ GPUProfiler::~GPUProfiler() {
 }
 
 bool GPUProfiler::Initialize() {
-    m_Supported = true; // 标记支持（真正后端需要创建 QueryPool）
+    // 9.285: no backend query pool is wired here, so support is NOT
+    // claimed. A backend that creates one (Vulkan VkQueryPool /
+    // D3D12 query heap) must set m_Supported itself and feed results
+    // via RecordPassTime. Returning true previously let EndFrame
+    // fabricate 0.5ms per pass, which the performance UI would show
+    // as real GPU time.
+    m_Supported = false;
     m_Timestamps.clear();
     m_TimestampMap.clear();
     m_QueryIndex = 0;
-    return true;
+    return m_Supported;
 }
 
 void GPUProfiler::BeginPass(const std::string& name) {
@@ -62,15 +70,25 @@ void GPUProfiler::EndFrame() {
     // Vulkan: vkGetQueryPoolResults(device, queryPool, 0, queryCount, ...)
     // D3D12: commandList->ResolveQueryData(...) → Readback buffer → CPU 映射
     //
-    // 占位：对所有有效的 timestamp，填充模拟数据
-    for (auto& ts : m_Timestamps) {
-        if (!ts.valid) {
-            ts.timeMS = 0.5f; // 占位值
-            ts.valid = true;
-        }
-    }
+    // No readback path without a backend query pool: timestamps stay
+    // invalid rather than carrying simulated values (9.285).
 
     m_QueryIndex = 0;
+}
+
+void GPUProfiler::RecordPassTime(const std::string& name, float timeMS) {
+    if (!std::isfinite(timeMS) || timeMS < 0.0f) return;
+    GPUTimestamp ts;
+    ts.name = name;
+    ts.timeMS = timeMS;
+    ts.valid = true;
+    auto it = m_TimestampMap.find(name);
+    if (it != m_TimestampMap.end()) {
+        m_Timestamps[it->second] = ts;
+    } else {
+        m_TimestampMap[name] = m_Timestamps.size();
+        m_Timestamps.push_back(ts);
+    }
 }
 
 float GPUProfiler::GetPassTime(const std::string& name) const {

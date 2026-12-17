@@ -76,6 +76,14 @@ namespace RHI {
         /** @brief 是否支持 GPU 时间戳 */
         bool IsSupported() const noexcept { return m_Supported; }
 
+        /**
+         * @brief 注入一次真实的后端读回结果（由持有 QueryPool 的后端调用）
+         *
+         * 9.285: EndFrame 不再伪造数据。没有真实后端时所有时间戳保持
+         * invalid；接上真实查询的后端在 WaitIdle 之后经此写入。
+         */
+        void RecordPassTime(const std::string& name, float timeMS);
+
     private:
         bool m_Supported = false;
         std::vector<GPUTimestamp> m_Timestamps;
