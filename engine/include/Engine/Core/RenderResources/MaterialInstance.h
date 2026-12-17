@@ -135,41 +135,8 @@ namespace Engine {
         bool m_IsDirty = true;
     };
 
-    // ═══════════════════════════════════════════════════════════════
-    // 材质预览场景 — 在 Viewport 中预览材质效果
-    // ═══════════════════════════════════════════════════════════════
-    class MaterialPreview {
-    public:
-        MaterialPreview();
-        ~MaterialPreview() = default;
-
-        /// 初始化预览资源（球体 mesh + light 环境）
-        void Init(IGraphicsFactory& factory);
-
-        /// 设置要预览的材质
-        void SetMaterial(std::shared_ptr<MaterialInstance> material) { m_Material = material; }
-
-        /// 获取当前预览材质
-        std::shared_ptr<MaterialInstance> GetMaterial() const { return m_Material; }
-
-        /// 渲染预览（在指定 FBO 中绘制）
-        void Render(IRenderContext& ctx);
-
-        /// 设置环境光颜色
-        void SetEnvironmentColor(const glm::vec3& color) { m_EnvColor = color; }
-
-        /// 设置旋转角度
-        void SetRotation(float angle) { m_Rotation = angle; }
-
-    private:
-        std::shared_ptr<MaterialInstance> m_Material;
-        std::shared_ptr<Shader> m_LightShader;  // 环境光 shading
-        std::shared_ptr<VertexArray> m_SphereVAO;
-        std::shared_ptr<VertexArray> m_CubeVAO;
-        glm::vec3 m_EnvColor = glm::vec3(0.2f, 0.2f, 0.3f);
-        float m_Rotation = 0.0f;
-        float m_Zoom = 3.5f;
-        bool m_Initialized = false;
-    };
+    // Material preview is provided by Application::RenderMaterialPreview
+    // (own offscreen target + preview sphere); the former MaterialPreview
+    // class here was uninstantiated dead code and was removed (9.302).
 
 } // namespace Engine

@@ -162,22 +162,7 @@ namespace Engine {
     };
 
     // ═══════════════════════════════════════════════════════════════
-    // 5. 性能统计悬浮窗
-    // ═══════════════════════════════════════════════════════════════
-
-    struct StatsOverlayConfig {
-        bool visible     = true;
-        bool showFPS     = true;
-        bool showDrawCalls = true;
-        bool showVerts   = true;
-        bool showVRAM    = true;
-        bool showBatches = true;
-        float posX       = 10.0f;
-        float posY       = 30.0f;
-    };
-
-    // ═══════════════════════════════════════════════════════════════
-    // 6. 孤立模式状态
+    // 5. 孤立模式状态
     // ═══════════════════════════════════════════════════════════════
 
     struct IsolationState {
