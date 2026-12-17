@@ -1097,6 +1097,98 @@ TEST_F(GL46GraphicsTest, ProductionTaaReprojectsHistoryWithDepth) {
     EXPECT_NEAR(draw(1, 10.0f)[0], 128, 2);
 }
 
+TEST_F(GL46GraphicsTest, ProductionBloomExtractAndComposite) {
+    // 9.298: the production bloom shaders (paired with
+    // post_fullscreen.vert) driven like Application does: std140 params
+    // in a UBO bound at point 0.
+    auto extract = fixture_.factory->CreateShader(
+        "assets/shaders/post_fullscreen.vert",
+        "assets/shaders/post_bloom_extract.frag");
+    auto composite = fixture_.factory->CreateShader(
+        "assets/shaders/post_fullscreen.vert",
+        "assets/shaders/post_bloom_composite.frag");
+    ASSERT_TRUE(extract != nullptr);
+    ASSERT_FALSE(extract->IsFailed());
+    ASSERT_TRUE(composite != nullptr);
+    ASSERT_FALSE(composite->IsFailed());
+
+    RHIBufferDesc uboDesc;
+    uboDesc.size = sizeof(Rendering::PostProcessUBO);
+    uboDesc.memoryUsage = MemoryUsage::CPU_To_GPU;
+    auto ubo = fixture_.device->CreateBuffer(uboDesc);
+    ASSERT_NE(ubo, nullptr);
+    auto* uboMapped = static_cast<Rendering::PostProcessUBO*>(ubo->GetMappedPtr());
+    ASSERT_NE(uboMapped, nullptr);
+    *uboMapped = Rendering::PostProcessUBO{};
+    uboMapped->bloomThreshold = 0.5f;
+    uboMapped->bloomIntensity = 1.0f;
+    const GLuint uboHandle = dynamic_cast<GL46Buffer*>(ubo.get())->GetGLHandle();
+    ASSERT_NE(uboHandle, 0u);
+
+    uint8_t scene[2 * 2 * 4];
+    uint8_t bloom[2 * 2 * 4];
+    for (int i = 0; i < 4; ++i) {
+        scene[i * 4 + 0] = scene[i * 4 + 1] = scene[i * 4 + 2] = 200;
+        scene[i * 4 + 3] = 255;
+        bloom[i * 4 + 0] = bloom[i * 4 + 1] = bloom[i * 4 + 2] = 20;
+        bloom[i * 4 + 3] = 255;
+    }
+    auto sceneTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, scene, 2, 2);
+    auto bloomTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, bloom, 2, 2);
+
+    GLuint vao = 0;
+    fixture_.gl->GenVertexArrays(1, &vao);
+    const auto run = [&](Shader* shader, GLuint tex0, const char* name0,
+                         GLuint tex1, const char* name1) {
+        fixture_.ClearBlack();
+        fixture_.gl->Viewport(0, 0, kSize, kSize);
+        fixture_.gl->BindBufferBase(GL_UNIFORM_BUFFER, 0, uboHandle);
+        shader->Bind();
+        fixture_.gl->ActiveTexture(GL_TEXTURE0);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D, tex0);
+        shader->SetInt(name0, 0);
+        if (tex1) {
+            fixture_.gl->ActiveTexture(GL_TEXTURE1);
+            fixture_.gl->BindTexture(GL_TEXTURE_2D, tex1);
+            shader->SetInt(name1, 1);
+        }
+        fixture_.gl->BindVertexArray(vao);
+        fixture_.gl->DrawArrays(GL_TRIANGLES, 0, 3);
+        fixture_.gl->BindVertexArray(0);
+        shader->Unbind();
+        fixture_.gl->ActiveTexture(GL_TEXTURE1);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D, 0);
+        fixture_.gl->ActiveTexture(GL_TEXTURE0);
+        fixture_.gl->BindTexture(GL_TEXTURE_2D, 0);
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    // Extract: lum(200/255)=0.784 -> amount=0.284 -> 200*0.284 ~ 57.
+    const auto extracted = run(
+        extract.get(),
+        dynamic_cast<GL46Texture*>(sceneTex.get())->GetGLHandle(),
+        "u_SceneColor", 0, nullptr);
+    const double lum = 200.0 / 255.0;
+    const int wantExtract =
+        static_cast<int>((200.0 / 255.0) * std::min(1.0, lum - 0.5) * 255.0 + 0.5);
+    EXPECT_NEAR(extracted[0], wantExtract, 3) << "extract R=" << (int)extracted[0];
+
+    // Composite: scene + bloom * intensity = 200 + 20 = 220 (no clamp).
+    const auto composited = run(
+        composite.get(),
+        dynamic_cast<GL46Texture*>(sceneTex.get())->GetGLHandle(),
+        "u_SceneColor",
+        dynamic_cast<GL46Texture*>(bloomTex.get())->GetGLHandle(), "u_Bloom");
+    EXPECT_NEAR(composited[0], 220, 3) << "composite R=" << (int)composited[0];
+    EXPECT_NEAR(composited[1], 220, 3);
+    EXPECT_NEAR(composited[2], 220, 3);
+
+    fixture_.gl->DeleteVertexArrays(1, &vao);
+}
+
 TEST_F(GL46GraphicsTest, DofCocPixel) {
     Rendering::PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(*fixture_.device));

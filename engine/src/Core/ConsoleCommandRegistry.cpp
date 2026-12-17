@@ -603,6 +603,35 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
     });
 
     Register({
+        "r_bloom",
+        "开关生产帧泛光（Bloom；默认关）",
+        "r_bloom [on|off]",
+        [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; bloom unavailable^7";
+                return;
+            }
+            if (args.size() < 2) {
+                out = std::string("Bloom: ") +
+                      (app->ProductionBloomEnabled() ? "ON" : "OFF");
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            if (arg == "on" || arg == "1") {
+                app->SetProductionBloomEnabled(true);
+                out = "^2Bloom ON^7";
+            } else if (arg == "off" || arg == "0") {
+                app->SetProductionBloomEnabled(false);
+                out = "^2Bloom OFF^7";
+            } else {
+                out = "^1Invalid r_bloom argument:^7 '" + args[1] +
+                      "'  Usage: r_bloom on|off";
+            }
+        }
+    });
+
+    Register({
         "r_vsync",
         "启用/关闭垂直同步",
         "r_vsync [on|off]",
