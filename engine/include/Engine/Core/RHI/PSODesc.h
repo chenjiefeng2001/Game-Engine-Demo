@@ -61,6 +61,10 @@ namespace RHI {
         bool        depthWrite  = true;
         CompareFunc depthFunc   = CompareFunc::LessEqual;
         bool        stencilTest = false;
+        // 9.284: previously absent, so GL backends could only ever test
+        // ALWAYS(0). Ref is the compare value written by the mask pass.
+        CompareFunc stencilFunc = CompareFunc::Always;
+        uint8       stencilRef  = 0;
         uint8       stencilReadMask  = 0xFF;
         uint8       stencilWriteMask = 0xFF;
         StencilOp   frontOp     = StencilOp::Keep;
@@ -69,16 +73,28 @@ namespace RHI {
         bool operator==(const DepthStencilDesc& o) const {
             return depthTest == o.depthTest && depthWrite == o.depthWrite
                 && depthFunc == o.depthFunc && stencilTest == o.stencilTest
+                && stencilFunc == o.stencilFunc && stencilRef == o.stencilRef
                 && stencilReadMask == o.stencilReadMask
                 && stencilWriteMask == o.stencilWriteMask
                 && frontOp == o.frontOp && backOp == o.backOp;
         }
 
         uint64_t Hash() const noexcept {
-            if (!depthTest && !depthWrite) return 0;
             uint64_t h = depthTest ? 1 : 0;
             h = h * 31 + (depthWrite ? 1 : 0);
             h = h * 31 + static_cast<uint64_t>(depthFunc);
+            // 9.284: stencil state participates in the hash. Before this,
+            // any desc with depth test/write off hashed to 0, so PSOs that
+            // differed only in stencil state collided in PSOCache.
+            h = h * 31 + (stencilTest ? 1 : 0);
+            if (stencilTest) {
+                h = h * 31 + static_cast<uint64_t>(stencilFunc);
+                h = h * 31 + stencilRef;
+                h = h * 31 + stencilReadMask;
+                h = h * 31 + stencilWriteMask;
+                h = h * 31 + static_cast<uint64_t>(frontOp);
+                h = h * 31 + static_cast<uint64_t>(backOp);
+            }
             return h;
         }
     };
