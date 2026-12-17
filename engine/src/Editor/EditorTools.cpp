@@ -1,3 +1,4 @@
+#include "Engine/Editor/EditorTools.h"
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Core/Input.h"
@@ -6,6 +7,11 @@
 #include "Engine/Core/Scene/Scene.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Core/GameObject/SpriteComponent.h"
+#include "Engine/Core/GameObject/LightComponent.h"
+#include "Engine/Core/GameObject/CameraComponent.h"
+#include "Engine/Core/GameObject/ColliderComponent.h"
+#include "Engine/Core/Audio/AudioSourceComponent.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -297,6 +303,35 @@ namespace Engine {
                 isolation.active = true;
             }
         }
+    }
+
+    SceneObjectCategory ClassifySceneObject(const GameObject& object) {
+        // Most specific component wins: a light with a collider is a
+        // light, a camera with a mesh is a camera, etc.
+        if (object.HasComponent<LightComponent>()) return SceneObjectCategory::Lights;
+        if (object.HasComponent<AudioSourceComponent>()) return SceneObjectCategory::Audio;
+        if (object.HasComponent<CameraComponent>()) return SceneObjectCategory::Cameras;
+        if (object.HasComponent<ColliderComponent>()) {
+            return object.GetComponent<ColliderComponent>()->IsSensor()
+                       ? SceneObjectCategory::Triggers
+                       : SceneObjectCategory::Colliders;
+        }
+        // No particle component exists yet; the category stays reserved.
+        return SceneObjectCategory::Geometry;
+    }
+
+    bool PassesSelectionFilter(const GameObject& object,
+                               const SelectionMask& mask) {
+        switch (ClassifySceneObject(object)) {
+            case SceneObjectCategory::Geometry:  return mask.allowGeometry;
+            case SceneObjectCategory::Lights:    return mask.allowLights;
+            case SceneObjectCategory::Audio:     return mask.allowAudio;
+            case SceneObjectCategory::Triggers:  return mask.allowTriggers;
+            case SceneObjectCategory::Particles: return mask.allowParticles;
+            case SceneObjectCategory::Cameras:   return mask.allowCameras;
+            case SceneObjectCategory::Colliders: return mask.allowColliders;
+        }
+        return true;
     }
 
     uint32 ApplyIsolationToScene(Scene& scene, IsolationState& isolation) {

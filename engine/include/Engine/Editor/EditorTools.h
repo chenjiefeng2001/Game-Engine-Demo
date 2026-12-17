@@ -21,7 +21,8 @@
 
 namespace Engine {
 
-    class Scene; // ApplyIsolationToScene / RestoreIsolationFromScene
+    class Scene;      // ApplyIsolationToScene / RestoreIsolationFromScene
+    class GameObject; // ClassifySceneObject / PassesSelectionFilter
 
     // ═══════════════════════════════════════════════════════════════
     // 1. 高级变换工具
@@ -36,6 +37,30 @@ namespace Engine {
     // 2. 选择过滤面板
     // ═══════════════════════════════════════════════════════════════
     void DrawSelectionFilterPanel(SelectionMask& mask);
+
+    /// Object category for the viewport selection filter (9.301).
+    enum class SceneObjectCategory : uint8 {
+        Geometry = 0,
+        Lights,
+        Audio,
+        Triggers,
+        Particles,
+        Cameras,
+        Colliders,
+    };
+
+    /**
+     * @brief 按最具体的组件给对象分类
+     *
+     * 优先级：Light > Audio > Camera > Trigger(传感器碰撞体) >
+     * Collider > Particles > Geometry。只有 Transform 的对象归为
+     * Geometry（默认允许，不因未知而不可选）。
+     */
+    SceneObjectCategory ClassifySceneObject(const GameObject& object);
+
+    /// True when the object's category is allowed by the mask.
+    bool PassesSelectionFilter(const GameObject& object,
+                               const SelectionMask& mask);
 
     // ═══════════════════════════════════════════════════════════════
     // 3. 层级可见性管理 + 孤立模式

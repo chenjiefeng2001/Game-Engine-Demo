@@ -1014,6 +1014,18 @@ void ViewportPanel::HandleViewportContextMenu() {
   if (ImGui::MenuItem(m_Config.ShowGrid ? "Hide Grid" : "Show Grid", "G")) {
     m_Config.ShowGrid = !m_Config.ShowGrid;
   }
+  // Selection filter (9.301): the pick owner reads this mask, so the
+  // categories are editable where the picking happens.
+  if (ImGui::BeginMenu("Selection Filter")) {
+    ImGui::Checkbox("Geometry", &m_SelMask.allowGeometry);
+    ImGui::Checkbox("Lights", &m_SelMask.allowLights);
+    ImGui::Checkbox("Audio", &m_SelMask.allowAudio);
+    ImGui::Checkbox("Triggers", &m_SelMask.allowTriggers);
+    ImGui::Checkbox("Particles", &m_SelMask.allowParticles);
+    ImGui::Checkbox("Cameras", &m_SelMask.allowCameras);
+    ImGui::Checkbox("Colliders", &m_SelMask.allowColliders);
+    ImGui::EndMenu();
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
