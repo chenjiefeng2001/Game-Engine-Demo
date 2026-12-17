@@ -94,7 +94,10 @@ uint32_t VulkanSwapChain::AcquireNextImage() {
 
     // 复用帧槽位前必须等上一轮 GPU 工作完成，否则会覆写仍在使用的命令缓冲与信号量。
     VulkanFrameResource& fr = frameCtx.frames[frameCtx.currentFrame];
-    vkWaitForFences(dev, 1, &fr.fence, VK_TRUE, UINT64_MAX);
+    if (fr.fencePending) {
+        vkWaitForFences(dev, 1, &fr.fence, VK_TRUE, UINT64_MAX);
+        fr.fencePending = false;
+    }
     vkResetFences(dev, 1, &fr.fence);
 
     uint32_t imageIndex = 0;
@@ -106,6 +109,7 @@ uint32_t VulkanSwapChain::AcquireNextImage() {
     }
     m_ImageIndex = imageIndex;
     m_ImageAcquired = true;
+    fr.imageAcquired = true; // submit consumes the wait semaphore
     return imageIndex;
 }
 

@@ -651,7 +651,11 @@ std::shared_ptr<IRHIBuffer> VulkanDevice::CreateBuffer(const RHIBufferDesc& desc
     }
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = desc.size; bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-               VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+               VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+               // 9.289: transfer usage is required by vkCmdFillBuffer /
+               // vkCmdCopyBuffer (validation VUID-vkCmdFillBuffer-dstBuffer-00029
+               // caught the fill probe being a silent no-op without it).
+               VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     // VMA 默认**不**映射内存：ari.pMappedData 只会是 nullptr。于是此前
     //   - initialData 被静默丢弃（顶点/索引上传全部失效）
     //   - GetMappedPtr() 恒返回 null
@@ -933,9 +937,71 @@ std::shared_ptr<IRHIPipelineState> pso =
 }
 
 std::shared_ptr<IRHIPipelineState> VulkanDevice::CreateComputePSO(const ComputePSODesc& desc) {
-    VkPipelineLayout layout; VkPipelineLayoutCreateInfo plCI{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    vkCreatePipelineLayout(m_Impl->device, &plCI, nullptr, &layout);
-    return CreateComputePipeline(m_Impl->device, layout, VK_NULL_HANDLE);
+    // 9.289: previously created a pipeline with VK_NULL_HANDLE as the
+    // shader module and no descriptor layout -- a PSO that could never
+    // dispatch anything. Now built from the desc's SPIR-V module and
+    // declared bindings.
+    if (desc.spirvCode.empty()) {
+        std::fprintf(stderr, "[Vulkan] CreateComputePSO: no SPIR-V bytecode in "
+                             "the desc; returning null\n");
+        return nullptr;
+    }
+
+    // Descriptor set layout from the declared bindings (compute set 0).
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    for (const auto& b : desc.bindings) {
+        if (b.set != 0) continue;
+        VkDescriptorSetLayoutBinding lb{};
+        lb.binding = b.binding;
+        lb.descriptorType = DescriptorKindToVk(b.kind);
+        lb.descriptorCount = b.count;
+        lb.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        bindings.push_back(lb);
+    }
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    if (!bindings.empty()) {
+        VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        sl.bindingCount = static_cast<uint32_t>(bindings.size());
+        sl.pBindings = bindings.data();
+        if (vkCreateDescriptorSetLayout(m_Impl->device, &sl, nullptr, &setLayout) != VK_SUCCESS) {
+            std::fprintf(stderr, "[Vulkan] CreateComputePSO: descriptor set layout failed\n");
+            return nullptr;
+        }
+    }
+
+    VkPipelineLayoutCreateInfo plCI{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plCI.setLayoutCount = setLayout != VK_NULL_HANDLE ? 1u : 0u;
+    plCI.pSetLayouts = setLayout != VK_NULL_HANDLE ? &setLayout : nullptr;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    if (vkCreatePipelineLayout(m_Impl->device, &plCI, nullptr, &layout) != VK_SUCCESS) {
+        if (setLayout != VK_NULL_HANDLE)
+            vkDestroyDescriptorSetLayout(m_Impl->device, setLayout, nullptr);
+        std::fprintf(stderr, "[Vulkan] CreateComputePSO: pipeline layout failed\n");
+        return nullptr;
+    }
+
+    VkShaderModuleCreateInfo smCI{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smCI.codeSize = desc.spirvCode.size() * sizeof(uint32_t);
+    smCI.pCode = desc.spirvCode.data();
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(m_Impl->device, &smCI, nullptr, &module) != VK_SUCCESS) {
+        vkDestroyPipelineLayout(m_Impl->device, layout, nullptr);
+        if (setLayout != VK_NULL_HANDLE)
+            vkDestroyDescriptorSetLayout(m_Impl->device, setLayout, nullptr);
+        std::fprintf(stderr, "[Vulkan] CreateComputePSO: shader module failed\n");
+        return nullptr;
+    }
+
+    auto pso = CreateComputePipeline(m_Impl->device, layout, module);
+    vkDestroyShaderModule(m_Impl->device, module, nullptr);
+    if (!pso) {
+        vkDestroyPipelineLayout(m_Impl->device, layout, nullptr);
+        if (setLayout != VK_NULL_HANDLE)
+            vkDestroyDescriptorSetLayout(m_Impl->device, setLayout, nullptr);
+        return nullptr;
+    }
+    static_cast<VulkanPipelineState*>(pso.get())->SetDescriptorSetLayout(setLayout);
+    return pso;
 }
 
 std::unique_ptr<IRHICommandList> VulkanDevice::CreateCommandList(CommandListType) {

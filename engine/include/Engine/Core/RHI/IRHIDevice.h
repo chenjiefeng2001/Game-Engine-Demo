@@ -83,6 +83,13 @@ namespace RHI {
         virtual const GPUAllocation& GetAllocation() const noexcept = 0;
         /** 获取持久映射指针（如无映射返回 nullptr） */
         virtual void* GetMappedPtr() const noexcept { return nullptr; }
+        /**
+         * @brief 使 GPU 写入对 CPU 可见（WaitIdle 之后、读取映射内存之前）
+         *
+         * 默认空实现：一致（coherent）内存无需操作。Vulkan 在非一致
+         * 内存上执行 vmaInvalidateAllocation（9.289）。
+         */
+        virtual void InvalidateForCpuRead() {}
     };
 
     class IRHITexture {
