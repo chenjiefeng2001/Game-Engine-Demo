@@ -9,6 +9,7 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Core/RHI/MathTypes.h"
 #include "Engine/Editor/ViewportConfig.h"
 #include <memory>
 
@@ -51,12 +52,20 @@ namespace Engine {
         /**
          * @brief 绘制世界坐标轴指示器（Viewport 左下角小图标）
          * @param gl        GL 上下文
-         * @param view      当前帧 View 矩阵（仅旋转部分）
+         * @param view      当前帧 View 矩阵（仅旋转部分被使用）
          * @param config    视口配置
          */
         void DrawAxisIndicator(GladGLContext* gl,
                                const float* view,
                                const ViewportConfig& config);
+
+        /**
+         * @brief 指示器 MVP：正交投影 × 视图旋转（丢弃平移）
+         *
+         * 纯数学、可无 GL 测试：世界单位轴经此映射到指示器 NDC。
+         * 平移必须被丢弃，否则图标随相机位置漂移。
+         */
+        static Mat4 ComputeAxisIndicatorMvp(const float* view4x4);
 
         /** 是否已初始化 */
         bool IsInitialized() const { return m_Initialized; }

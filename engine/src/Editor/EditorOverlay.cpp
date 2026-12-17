@@ -13,6 +13,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace Engine {
 
@@ -222,19 +223,65 @@ namespace Engine {
     // 绘制：坐标轴指示器（Viewport 左下角小图标）
     // ============================================================
 
-    void EditorOverlay::DrawAxisIndicator(GladGLContext* /*gl*/,
-                                           const float* /*view*/,
-                                           const ViewportConfig& /*config*/) {
-        // ── 坐标轴指示器 ──
-        // 在视口左下角绘制一个小的 3D 坐标轴指示器，
-        // 显示当前世界坐标系的 X(红) Y(绿) Z(蓝) 方向。
-        //
-        // 实现思路（未来迭代）：
-        //   1. 创建一个正交投影的小视口覆盖在 Viewport 左下角（约 80×80 像素）
-        //   2. 禁用深度测试，绘制三条彩色箭头线
-        //   3. 箭头方向由世界坐标轴的旋转决定（仅使用 View 矩阵的旋转部分）
-        //
-        // 当前暂不实现——需要额外的视口矩阵运算，保持在 1.0 版本之后再添加。
+    Mat4 EditorOverlay::ComputeAxisIndicatorMvp(const float* view4x4) {
+        glm::mat4 rotation(1.0f);
+        if (view4x4) {
+            rotation = glm::make_mat4(view4x4);
+            // Rotation only: the indicator must not drift with the
+            // camera position.
+            rotation[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+        const glm::mat4 ortho =
+            glm::ortho(-1.2f, 1.2f, -1.2f, 1.2f, -2.0f, 2.0f);
+        const glm::mat4 mvp = ortho * rotation;
+        Mat4 out;
+        std::memcpy(out.Data(), glm::value_ptr(mvp), sizeof(float) * 16);
+        return out;
+    }
+
+    void EditorOverlay::DrawAxisIndicator(GladGLContext* gl, const float* view,
+                                           const ViewportConfig& config) {
+        (void)config;
+        if (!m_Initialized || !gl || !m_AxisShader || !m_AxisVAO) return;
+
+        GLint vp[4] = {0, 0, 1, 1};
+        gl->GetIntegerv(GL_VIEWPORT, vp);
+        if (vp[2] <= 0 || vp[3] <= 0) return;
+        // 80px corner widget, clamped so it never outgrows tiny viewports.
+        const GLint size = (std::min)(80, (std::min)(vp[2], vp[3]) / 3);
+        if (size < 16) return;
+        const GLint originX = vp[0] + 8;
+        const GLint originY = vp[1] + 8;
+
+        const bool depthWasEnabled = gl->IsEnabled(GL_DEPTH_TEST) != 0;
+        gl->Disable(GL_DEPTH_TEST);
+        gl->Viewport(originX, originY, size, size);
+
+        const Mat4 mvp = ComputeAxisIndicatorMvp(view);
+        const glm::mat4 identity(1.0f);
+
+        m_AxisShader->Bind();
+        m_AxisShader->SetMat4("u_MVP", mvp.Data());
+        m_AxisShader->SetMat4("u_Model", glm::value_ptr(identity));
+        m_AxisVAO->Bind();
+
+        // X red, Y green, Z blue; each axis is two vertices.
+        static const float kAxisColors[3][4] = {
+            {1.0f, 0.25f, 0.25f, 1.0f},
+            {0.35f, 1.0f, 0.35f, 1.0f},
+            {0.35f, 0.5f, 1.0f, 1.0f},
+        };
+        gl->LineWidth(2.0f);
+        for (int axis = 0; axis < 3; ++axis) {
+            float color[4] = {kAxisColors[axis][0], kAxisColors[axis][1],
+                              kAxisColors[axis][2], kAxisColors[axis][3]};
+            m_AxisShader->SetVec4("u_Color", color);
+            gl->DrawArrays(GL_LINES, axis * 2, 2);
+        }
+        gl->LineWidth(1.0f);
+
+        gl->Viewport(vp[0], vp[1], vp[2], vp[3]);
+        if (depthWasEnabled) gl->Enable(GL_DEPTH_TEST);
     }
 
 } // namespace Engine
