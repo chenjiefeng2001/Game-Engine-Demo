@@ -21,6 +21,8 @@
 
 namespace Engine {
 
+    class Scene; // ApplyIsolationToScene / RestoreIsolationFromScene
+
     // ═══════════════════════════════════════════════════════════════
     // 1. 高级变换工具
     // ═══════════════════════════════════════════════════════════════
@@ -39,6 +41,22 @@ namespace Engine {
     // 3. 层级可见性管理 + 孤立模式
     // ═══════════════════════════════════════════════════════════════
     void DrawLayerVisibilityPanel(uint32& visibilityMask, IsolationState& isolation);
+
+    /**
+     * @brief 进入孤立模式：仅保留孤立子树可见（9.300）
+     *
+     * 对所有对象（含子对象）的 MeshComponent 可见性做快照，
+     * 子树之外的网格隐藏。isolation.active 且 isolatedObjectId
+     * 指向存在的实体；返回被隐藏的网格数（0 表示状态被拒绝）。
+     */
+    uint32 ApplyIsolationToScene(Scene& scene, IsolationState& isolation);
+
+    /**
+     * @brief 退出孤立模式：按快照恢复网格可见性
+     *
+     * 对象在孤立期间被删除时跳过（快照按实体 ID 查找）。
+     */
+    void RestoreIsolationFromScene(Scene& scene, IsolationState& isolation);
 
     // ═══════════════════════════════════════════════════════════════
     // 4. 性能统计悬浮窗

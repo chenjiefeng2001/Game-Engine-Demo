@@ -188,10 +188,12 @@ namespace Engine {
         using SceneCreateCallback = std::function<void(const std::string&)>;
         using SceneDeleteCallback = std::function<void()>;
         using SceneDuplicateCallback = std::function<void()>;
+        using SceneIsolateCallback = std::function<void()>; // Ctrl+I local view
         using DropAssetCallback = std::function<void(const std::string&, const float*)>;
         void SetSceneCreateCallback(SceneCreateCallback cb) { m_SceneCreateCallback = std::move(cb); }
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
+        void SetSceneIsolateCallback(SceneIsolateCallback cb) { m_SceneIsolateCallback = std::move(cb); }
         void SetDropAssetCallback(DropAssetCallback cb) { m_DropAssetCallback = std::move(cb); }
         using ResizeCallback = std::function<void(int32, int32)>;
         void SetResizeCallback(ResizeCallback cb) { m_ResizeCallback = std::move(cb); }
@@ -264,6 +266,7 @@ namespace Engine {
         SceneCreateCallback m_SceneCreateCallback;
         SceneDeleteCallback m_SceneDeleteCallback;
         SceneDuplicateCallback m_SceneDuplicateCallback;
+        SceneIsolateCallback m_SceneIsolateCallback;
         DropAssetCallback   m_DropAssetCallback;
         LayerDrawCallback   m_LayerDrawCallback;
         SceneRefreshCallback m_SceneRefreshCallback;
