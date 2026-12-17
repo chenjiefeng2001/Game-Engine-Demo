@@ -500,6 +500,10 @@ void D3D12CommandList::SetUnorderedAccess(uint32, IRHIBuffer* buffer) {
     uav.Buffer.NumElements = static_cast<UINT>(d->GetSize() / 4);
     uav.Buffer.StructureByteStride = 0;
     uav.Buffer.CounterOffsetInBytes = 0;
+    // R32_TYPELESS buffer views are "raw" (RWByteAddressBuffer);
+    // without this flag the descriptor is malformed and the driver can
+    // drop the device on dispatch (9.295).
+    uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
 
     if (!impl.visibleHeapDevice)
         impl.cmdList->GetDevice(IID_PPV_ARGS(&impl.visibleHeapDevice));
