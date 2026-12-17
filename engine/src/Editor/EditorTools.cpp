@@ -3,6 +3,9 @@
 #include "Engine/Core/Input.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/IRenderContext.h"
+#include "Engine/Core/Scene/Scene.h"
+#include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -18,6 +21,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <functional>
 
 namespace Engine {
 
@@ -293,6 +297,54 @@ namespace Engine {
                 isolation.active = true;
             }
         }
+    }
+
+    uint32 ApplyIsolationToScene(Scene& scene, IsolationState& isolation) {
+        if (!isolation.active) return 0;
+        GameObject* isolated = scene.FindByEntityId(isolation.isolatedObjectId);
+        if (!isolated) {
+            // Stale target: refuse instead of hiding the whole scene.
+            isolation.active = false;
+            isolation.savedMeshVisibility.clear();
+            return 0;
+        }
+
+        // The isolated subtree stays visible, everything else is hidden.
+        std::unordered_map<uint64, bool> keep;
+        std::function<void(GameObject*)> collect = [&](GameObject* node) {
+            if (!node) return;
+            keep[node->GetSceneEntityId()] = true;
+            for (const auto& child : node->GetChildren()) collect(child.get());
+        };
+        collect(isolated);
+
+        isolation.savedMeshVisibility.clear();
+        uint32 hidden = 0;
+        std::function<void(GameObject*)> visit = [&](GameObject* node) {
+            if (!node) return;
+            const uint64 id = node->GetSceneEntityId();
+            if (auto* meshComp = node->GetComponent<MeshComponent>()) {
+                isolation.savedMeshVisibility.push_back({id, meshComp->m_Visible});
+                if (keep.find(id) == keep.end() && meshComp->m_Visible) {
+                    meshComp->m_Visible = false;
+                    ++hidden;
+                }
+            }
+            for (const auto& child : node->GetChildren()) visit(child.get());
+        };
+        for (const auto& root : scene.GetObjects()) visit(root.get());
+        return hidden;
+    }
+
+    void RestoreIsolationFromScene(Scene& scene, IsolationState& isolation) {
+        for (const auto& [id, visible] : isolation.savedMeshVisibility) {
+            GameObject* obj = scene.FindByEntityId(id);
+            if (!obj) continue; // deleted while isolated
+            if (auto* meshComp = obj->GetComponent<MeshComponent>())
+                meshComp->m_Visible = visible;
+        }
+        isolation.savedMeshVisibility.clear();
+        isolation.active = false;
     }
 
     // ═══════════════════════════════════════════════════════════════

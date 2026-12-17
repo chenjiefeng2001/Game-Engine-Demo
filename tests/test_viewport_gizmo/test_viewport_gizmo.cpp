@@ -24,8 +24,10 @@ extern "C" {
 }
 
 #include "Engine/Editor/ViewportPanel.h"
+#include "Engine/Editor/EditorTools.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Core/Scene/Scene.h"
 
 namespace {
 
@@ -310,6 +312,65 @@ TEST(EditorOverlayAxisIndicator, MvpMapsWorldAxesAndDropsTranslation) {
     EXPECT_NEAR(xAfter, 0.0f, 1e-5f) << "X points into the screen";
     const float zAfter = m3[8]; // projected x of world +Z
     EXPECT_NEAR(zAfter, 1.0f / 1.2f, 1e-5f) << "+Z becomes screen-right";
+}
+
+// 孤立模式（9.300）：只保留孤立子树可见，退出时按快照恢复。
+TEST(EditorIsolation, HidesNonIsolatedMeshesAndRestores) {
+    Engine::Scene scene;
+    auto a = std::make_shared<Engine::GameObject>("A");
+    auto b = std::make_shared<Engine::GameObject>("B");
+    scene.AddObject(a);
+    scene.AddObject(b);
+    auto child = std::make_shared<Engine::GameObject>("Child");
+    scene.AddObject(child);
+    ASSERT_TRUE(scene.SetEntityParent(child->GetSceneEntityId(),
+                                      a->GetSceneEntityId(),
+                                      Engine::ReparentMode::KeepLocal));
+
+    auto* aMesh = a->AddComponent<Engine::MeshComponent>();
+    auto* bMesh = b->AddComponent<Engine::MeshComponent>();
+    auto* childMesh = child->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(aMesh, nullptr);
+    ASSERT_NE(bMesh, nullptr);
+    ASSERT_NE(childMesh, nullptr);
+
+    Engine::IsolationState isolation;
+    isolation.active = true;
+    isolation.isolatedObjectId = a->GetSceneEntityId();
+    const auto hidden = Engine::ApplyIsolationToScene(scene, isolation);
+    EXPECT_EQ(hidden, 1u) << "only B is outside the isolated subtree";
+    EXPECT_TRUE(aMesh->m_Visible);
+    EXPECT_TRUE(childMesh->m_Visible) << "descendants stay visible";
+    EXPECT_FALSE(bMesh->m_Visible);
+
+    Engine::RestoreIsolationFromScene(scene, isolation);
+    EXPECT_TRUE(bMesh->m_Visible);
+    EXPECT_FALSE(isolation.active);
+    EXPECT_TRUE(isolation.savedMeshVisibility.empty());
+}
+
+TEST(EditorIsolation, StaleTargetIsRefusedAndDeletedObjectsAreSkipped) {
+    Engine::Scene scene;
+    auto object = std::make_shared<Engine::GameObject>("Obj");
+    scene.AddObject(object);
+    object->AddComponent<Engine::MeshComponent>();
+
+    Engine::IsolationState isolation;
+    isolation.active = true;
+    isolation.isolatedObjectId = 999999; // no such entity
+    EXPECT_EQ(Engine::ApplyIsolationToScene(scene, isolation), 0u);
+    EXPECT_FALSE(isolation.active) << "stale target must not hide the scene";
+
+    // Object deleted while isolated: restore skips it without crashing.
+    isolation.active = true;
+    isolation.isolatedObjectId = object->GetSceneEntityId();
+    auto other = std::make_shared<Engine::GameObject>("Other");
+    scene.AddObject(other);
+    other->AddComponent<Engine::MeshComponent>();
+    (void)Engine::ApplyIsolationToScene(scene, isolation);
+    scene.RemoveObject(other.get());
+    Engine::RestoreIsolationFromScene(scene, isolation);
+    EXPECT_FALSE(isolation.active);
 }
 
 // 框选（9.292）：ID 附件的像素块 → 唯一有效实体 ID（首见序）。

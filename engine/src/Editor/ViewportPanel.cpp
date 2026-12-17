@@ -495,6 +495,10 @@ void ViewportPanel::OnImGui() {
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) &&
         m_SceneDuplicateCallback && !m_SelectedObject.expired())
       m_SceneDuplicateCallback();
+    // Ctrl+I: local view (isolate selection) toggle.
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_I) &&
+        m_SceneIsolateCallback)
+      m_SceneIsolateCallback();
     if (ImGui::IsKeyPressed(ImGuiKey_G))
       m_Config.ShowGrid = !m_Config.ShowGrid;
     if (ImGui::IsKeyPressed(ImGuiKey_Tab))
@@ -988,6 +992,9 @@ void ViewportPanel::HandleViewportContextMenu() {
     ImGui::Separator();
     if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Focus", "F"))
       FocusOnSelected();
+    if (ImGui::MenuItem("Isolate Selection (Local View)", "Ctrl+I")) {
+      if (m_SceneIsolateCallback) m_SceneIsolateCallback();
+    }
     if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
       if (m_SceneDeleteCallback) m_SceneDeleteCallback();
     }

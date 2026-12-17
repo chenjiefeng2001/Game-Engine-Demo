@@ -278,6 +278,24 @@ namespace Engine {
             SyncSelectionFromViewport();
         });
 
+        // Ctrl+I / context menu: local view. Isolates the selected subtree
+        // by hiding every other mesh; toggling again restores the snapshot.
+        m_Viewport.SetSceneIsolateCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            if (m_Isolation.active) {
+                RestoreIsolationFromScene(*scene, m_Isolation);
+                ENGINE_LOG_INFO("Editor", "Isolation off: mesh visibility restored");
+                return;
+            }
+            auto selected = m_SelectedObject.lock();
+            if (!selected) return;
+            m_Isolation.active = true;
+            m_Isolation.isolatedObjectId = selected->GetSceneEntityId();
+            const uint32 hidden = ApplyIsolationToScene(*scene, m_Isolation);
+            ENGINE_LOG_INFO("Editor", "Isolation on: {} meshes hidden", hidden);
+        });
+
         // Home = frame everything: the viewport has no scene, so the
         // bounds come from here (entity positions padded by one unit).
         m_Viewport.SetSceneBoundsCallback(
@@ -391,6 +409,9 @@ namespace Engine {
                 if (m_SceneHierarchy) {
                     m_SceneHierarchy->SetScene(e.ActiveScene);
                 }
+                // Isolation references entities of the old scene; nothing
+                // to restore there (9.300).
+                if (m_Isolation.active) m_Isolation = IsolationState{};
             }
         );
 

@@ -182,8 +182,12 @@ namespace Engine {
 
     struct IsolationState {
         bool  active = false;
-        uint32 isolatedObjectId = 0;
+        /// Scene entity ID of the isolated subtree root.
+        uint64 isolatedObjectId = 0;
         std::string sceneName;
+        /// Mesh visibility snapshot taken on enter (entity ID ->
+        /// previous m_Visible); restored on exit (9.300).
+        std::vector<std::pair<uint64, bool>> savedMeshVisibility;
     };
 
 } // namespace Engine
