@@ -253,7 +253,26 @@ public sealed class DockHiddenPanelShellTests
             Assert.IsNull(dock.FindPanel(DockPanelIds.Assets));
 
             dock.ResetToDefault();
-            viewModel.ResetLayoutCommand.Execute(null);
+            // The reset handler saves asynchronously by design; wait for the
+            // real save completion instead of polling the file (raced it).
+            var saveCompletion = new TaskCompletionSource<LayoutSaveResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnSaveCompleted(object? sender, LayoutSaveCompletedEventArgs args)
+            {
+                if (args.UserInitiated) saveCompletion.TrySetResult(args.Result);
+            }
+            workspace.LayoutSaveCompleted += OnSaveCompleted;
+            try
+            {
+                viewModel.ResetLayoutCommand.Execute(null);
+                var saved = await saveCompletion.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.IsTrue(saved.Success,
+                    $"the reset command's save did not succeed: {saved.Status} {saved.Error}");
+            }
+            finally
+            {
+                workspace.LayoutSaveCompleted -= OnSaveCompleted;
+            }
             await WaitForCleanLayoutAsync();
 
             Assert.IsFalse(workspace.IsPersistenceSuppressed);
@@ -284,7 +303,8 @@ public sealed class DockHiddenPanelShellTests
             Assert.IsFalse(diagnostic.IsVisible);
 
             var raw = await File.ReadAllTextAsync(_layoutPath);
-            StringAssert.Contains(raw, "\"schemaVersion\": 3");
+            StringAssert.Contains(raw,
+                $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}");
             Assert.IsFalse(raw.Contains("third.party", StringComparison.Ordinal));
             var parsed = WorkspaceLayoutSerializer.Deserialize(raw);
             Assert.IsFalse(parsed.UsedFallback, parsed.Reason);
@@ -404,7 +424,9 @@ public sealed class DockHiddenPanelShellTests
             {
                 var raw = await File.ReadAllTextAsync(_layoutPath);
                 if (!raw.Contains("third.party", StringComparison.Ordinal)
-                    && raw.Contains("\"schemaVersion\": 3", StringComparison.Ordinal))
+                    && raw.Contains(
+                        $"\"schemaVersion\": {WorkspaceLayout.CurrentSchemaVersion}",
+                        StringComparison.Ordinal))
                 {
                     return;
                 }
