@@ -256,6 +256,13 @@ public:
   // stable). Half-res dual-Kawase chain with the post_bloom_* shaders.
   bool ProductionBloomEnabled() const { return m_ProductionBloomEnabled; }
   void SetProductionBloomEnabled(bool enabled) { m_ProductionBloomEnabled = enabled; }
+  /// LDR-space bright threshold, clamped to [0,1] (values are the
+  /// presentation buffer's, which is 0..1 per channel).
+  float ProductionBloomThreshold() const { return m_ProductionBloomThreshold; }
+  void SetProductionBloomThreshold(float threshold);
+  /// Additive strength, clamped to [0,5].
+  float ProductionBloomIntensity() const { return m_ProductionBloomIntensity; }
+  void SetProductionBloomIntensity(float intensity);
   bool RenderProductionBloomPost(uint32_t targetWidth, uint32_t targetHeight);
 
   // AA selection (9.283): the PerformanceWindow AA-type combo drives
@@ -887,6 +894,8 @@ private:
   uint32_t m_ProductionBloomWidth = 0;
   uint32_t m_ProductionBloomHeight = 0;
   uint32_t m_ProductionBloomParamsUbo = 0;
+  float m_ProductionBloomThreshold = 0.8f;
+  float m_ProductionBloomIntensity = 1.2f;
 
   bool m_ProductionGridVisible = false;
   float m_ProductionGridBaseCellSize = 1.0f;

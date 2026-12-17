@@ -1600,7 +1600,12 @@ namespace Engine {
             ImGui::Separator();
 
             // 第一行: Bloom, DOF, Color Grading
-            ImGui::Checkbox("Bloom", &pp->bloomEnabled);
+            // Bloom 复选框驱动真实生产开关（9.299）。
+            Application* aaApp = Application::GetInstance();
+            if (aaApp) pp->bloomEnabled = aaApp->ProductionBloomEnabled();
+            if (ImGui::Checkbox("Bloom", &pp->bloomEnabled) && aaApp) {
+                aaApp->SetProductionBloomEnabled(pp->bloomEnabled);
+            }
             ImGui::SameLine();
             ImGui::Checkbox("Depth of Field", &pp->depthOfFieldEnabled);
             ImGui::SameLine();
@@ -1621,9 +1626,24 @@ namespace Engine {
             ImGui::TextColored(ImVec4(1.0f,0.8f,0.3f,1), "Bloom Settings");
             ImGui::Separator();
 
-            ImGui::SliderFloat("Intensity", &pp->bloomIntensity, 0.0f, 5.0f, "%.2f");
-            ImGui::SliderFloat("Threshold", &pp->bloomThreshold, 0.0f, 5.0f, "%.2f");
+            // 参数同样直读/直写生产值：UI 与引擎状态不可能分歧。
+            Application* bloomApp = Application::GetInstance();
+            if (bloomApp) {
+                pp->bloomIntensity = bloomApp->ProductionBloomIntensity();
+                pp->bloomThreshold = bloomApp->ProductionBloomThreshold();
+            }
+            if (ImGui::SliderFloat("Intensity", &pp->bloomIntensity, 0.0f, 5.0f,
+                                   "%.2f") && bloomApp) {
+                bloomApp->SetProductionBloomIntensity(pp->bloomIntensity);
+            }
+            if (ImGui::SliderFloat("Threshold", &pp->bloomThreshold, 0.0f, 1.0f,
+                                   "%.2f") && bloomApp) {
+                bloomApp->SetProductionBloomThreshold(pp->bloomThreshold);
+            }
             ImGui::SliderFloat("Radius", &pp->bloomRadius, 0.0f, 0.5f, "%.3f");
+            ImGui::TextColored(ImVec4(0.5f,0.5f,0.5f,1),
+                               "Radius is reserved: the production chain "
+                               "consumes intensity/threshold.");
 
             ImGui::Spacing();
         }
