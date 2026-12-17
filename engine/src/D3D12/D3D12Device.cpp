@@ -24,6 +24,7 @@
 #include <wrl.h>
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <functional>
 #include <filesystem>
 #include <fstream>
@@ -956,7 +957,12 @@ bool D3D12Device::Initialize(void* windowHandle, uint32_t width, uint32_t height
     m_Impl->hwnd = static_cast<HWND>(windowHandle);
 
 #if defined(_DEBUG)
-    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&m_Impl->debugController))))
+    // Debug layer is opt-in (ENGINE_D3D12_DEBUG_LAYER=1), mirroring the
+    // Vulkan validation switch: it adds heavy overhead, and NVIDIA's UMD
+    // was observed to crash intermittently at device teardown with it on.
+    const char* debugLayerEnv = std::getenv("ENGINE_D3D12_DEBUG_LAYER");
+    if (debugLayerEnv && debugLayerEnv[0] == '1' &&
+        SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&m_Impl->debugController))))
         m_Impl->debugController->EnableDebugLayer();
 #endif
 
@@ -1449,6 +1455,99 @@ void D3D12Device::TransitionTexture(IRHITexture* texture, D3D12_RESOURCE_STATES 
     impl.state = state;
 }
 
+bool D3D12Device::ReadbackTexture(IRHITexture* texture,
+                                  std::vector<uint8_t>& out) {
+    if (!m_Impl->initialized || !m_Impl->device || !texture) return false;
+    auto* tex = static_cast<D3D12Texture*>(texture);
+    ID3D12Resource* resource = tex->m_Impl->resource.Get();
+    if (!resource) return false;
+    const UINT w = tex->m_Impl->width;
+    const UINT h = tex->m_Impl->height;
+    if (w == 0 || h == 0) return false;
+    // Row pitch for buffer copies must be 256-byte aligned.
+    const UINT64 rowPitch =
+        ((static_cast<UINT64>(w) * 4u + 255u) / 256u) * 256u;
+    const UINT64 bytes = rowPitch * h;
+
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bufDesc{};
+    bufDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bufDesc.Width = bytes;
+    bufDesc.Height = 1;
+    bufDesc.DepthOrArraySize = 1;
+    bufDesc.MipLevels = 1;
+    bufDesc.SampleDesc.Count = 1;
+    bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> readback;
+    if (FAILED(m_Impl->device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &bufDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)))) {
+        return false;
+    }
+
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> cmd;
+    if (FAILED(m_Impl->device->CreateCommandAllocator(
+            D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)))) {
+        return false;
+    }
+    if (FAILED(m_Impl->device->CreateCommandList(
+            0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+            IID_PPV_ARGS(&cmd)))) {
+        return false;
+    }
+
+    const D3D12_RESOURCE_STATES previousState = tex->m_Impl->state;
+    TransitionTexture(texture, D3D12_RESOURCE_STATE_COPY_SOURCE, cmd.Get());
+
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = resource;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = readback.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Offset = 0;
+    dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    dst.PlacedFootprint.Footprint.Width = w;
+    dst.PlacedFootprint.Footprint.Height = h;
+    dst.PlacedFootprint.Footprint.Depth = 1;
+    dst.PlacedFootprint.Footprint.RowPitch = static_cast<UINT>(rowPitch);
+    cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+
+    // Hand the texture back in the state the caller left it in.
+    TransitionTexture(texture, previousState, cmd.Get());
+
+    if (FAILED(cmd->Close())) return false;
+    ID3D12CommandList* lists[] = {cmd.Get()};
+    m_Impl->graphicsQueue->ExecuteCommandLists(1, lists);
+    const uint64_t value = ++m_Impl->fenceCounter;
+    if (FAILED(m_Impl->graphicsQueue->Signal(m_Impl->fence.Get(), value)))
+        return false;
+    if (m_Impl->fence->GetCompletedValue() < value) {
+        if (!m_Impl->fenceEvent) {
+            m_Impl->fenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+        }
+        m_Impl->fence->SetEventOnCompletion(value, m_Impl->fenceEvent);
+        WaitForSingleObject(m_Impl->fenceEvent, INFINITE);
+    }
+
+    void* mapped = nullptr;
+    D3D12_RANGE readRange{0, static_cast<SIZE_T>(bytes)};
+    if (FAILED(readback->Map(0, &readRange, &mapped)) || !mapped) return false;
+    out.resize(static_cast<size_t>(w) * h * 4u);
+    const auto* srcBytes = static_cast<const uint8_t*>(mapped);
+    for (UINT y = 0; y < h; ++y) {
+        std::memcpy(out.data() + static_cast<size_t>(y) * w * 4u,
+                    srcBytes + static_cast<size_t>(y) * rowPitch,
+                    static_cast<size_t>(w) * 4u);
+    }
+    D3D12_RANGE writtenRange{0, 0};
+    readback->Unmap(0, &writtenRange);
+    return true;
+}
+
 void D3D12Device::WaitIdle() {
     if (!m_Impl->initialized || !m_Impl->graphicsQueue || !m_Impl->fence) return;
     if (m_Impl->CheckDeviceLost()) return;
@@ -1712,7 +1811,15 @@ bool D3D12Device::SupportsGpuTimestamps() const {
         && m_Impl->timestampHeap && m_Impl->timestampReadback;
 }
 
-bool D3D12Device::IsDeviceLost() const noexcept { return m_Impl->deviceLost; }
+bool D3D12Device::IsDeviceLost() const noexcept {
+    // Query the live state: a cached flag would miss a removal that
+    // happened after the last check (the caller's failure may be the
+    // first symptom -- e.g. DXGI_ERROR_DEVICE_REMOVED from a PSO create).
+    if (!m_Impl->deviceLost && m_Impl->device) {
+        m_Impl->CheckDeviceLost();
+    }
+    return m_Impl->deviceLost;
+}
 const char* D3D12Device::GetDeviceLostReason() const noexcept {
     return m_Impl->deviceLostReason.c_str();
 }

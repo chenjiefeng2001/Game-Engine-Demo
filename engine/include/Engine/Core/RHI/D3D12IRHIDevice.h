@@ -66,6 +66,15 @@ namespace RHI {
         /** D3D12 在支持时间戳查询时返回 true。 */
         bool SupportsGpuTimestamps() const override;
 
+        /**
+         * @brief 回读纹理到 CPU（RGBA8 布局，行紧凑）
+         *
+         * 9.294：像素级验证的前提（此前 D3D12 无任何回读路径）。
+         * 以 READBACK 堆缓冲 + 一次性命令列表拷贝实现，等待栅栏后映射。
+         * 目前按每像素 4 字节解释（RGBA8/BGRA8 类格式）。
+         */
+        bool ReadbackTexture(IRHITexture* texture, std::vector<uint8_t>& out);
+
     private:
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
