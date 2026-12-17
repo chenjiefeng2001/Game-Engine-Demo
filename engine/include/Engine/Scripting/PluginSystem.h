@@ -99,6 +99,10 @@ namespace Engine { namespace Plugin {
     // ============================================================
     class Plugin {
     public:
+        // The deleted copy operations below would otherwise suppress
+        // the implicit default constructor, making every subclass
+        // uninstantiable (found by the first real plugin, 9.286).
+        Plugin() = default;
         virtual ~Plugin() = default;
         Plugin(const Plugin&) = delete;
         Plugin& operator=(const Plugin&) = delete;
@@ -132,6 +136,19 @@ namespace Engine { namespace Plugin {
         std::vector<MenuItem> m_MenuItems;
         std::vector<PropertyDrawerInfo> m_PropertyDrawers;
     };
+
+    // ============================================================
+    // 动态插件 ABI（9.286）
+    // ============================================================
+    // 共享库必须用 C ABI 导出以下两个入口（避免名称修饰）：
+    //   Plugin* EnginePlugin_Create();
+    //   void    EnginePlugin_Destroy(Plugin*);
+    // 插件对象在库内创建、由库内函数销毁。插件库一旦使用即常驻到
+    // 进程结束（卸载会在库的静态析构阶段崩溃，实测 9.286；主流引擎
+    // 同样从不卸载插件 DLL）。插件须与宿主同工具链/同 CRT 构建
+    // （跨 DLL 传递 STL 对象的标准前提）。
+    inline constexpr const char* kPluginCreateSymbol = "EnginePlugin_Create";
+    inline constexpr const char* kPluginDestroySymbol = "EnginePlugin_Destroy";
 
     // ============================================================
     // 插件管理器（单例）
@@ -199,6 +216,9 @@ namespace Engine { namespace Plugin {
         ~PluginManager() = default;
 
         std::vector<std::unique_ptr<Plugin>> m_Plugins;
+        /// Shared-library handles opened by LoadPluginsFromDirectory.
+        /// Kept loaded for the process lifetime (see the ABI comment).
+        std::vector<void*> m_LoadedLibraries;
         std::vector<MenuItem> m_MenuItems;
         std::unordered_map<std::string, PropertyDrawerInfo> m_PropertyDrawers;
         std::unordered_map<int, EditorHookCallbacks> m_Hooks;
