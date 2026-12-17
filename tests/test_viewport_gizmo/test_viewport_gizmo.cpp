@@ -312,6 +312,18 @@ TEST(EditorOverlayAxisIndicator, MvpMapsWorldAxesAndDropsTranslation) {
     EXPECT_NEAR(zAfter, 1.0f / 1.2f, 1e-5f) << "+Z becomes screen-right";
 }
 
+// 框选（9.292）：ID 附件的像素块 → 唯一有效实体 ID（首见序）。
+TEST(ViewportPanelRectPick, UniqueEntityIdsFiltersAndDedupes) {
+    const int32 pixels[] = {-1, 3, 3, 70000, 0, 5, -1, 5, 3};
+    const auto ids = Engine::ViewportPanel::UniqueEntityIds(pixels, 9);
+    ASSERT_EQ(ids.size(), 2u);
+    EXPECT_EQ(ids[0], 3) << "first-seen order";
+    EXPECT_EQ(ids[1], 5) << "duplicates and invalid ids dropped";
+
+    EXPECT_TRUE(Engine::ViewportPanel::UniqueEntityIds(nullptr, 5).empty());
+    EXPECT_TRUE(Engine::ViewportPanel::UniqueEntityIds(pixels, 0).empty());
+}
+
 // 多选（9.273）：选择集为 weak_ptr 列表，主选中=最后点击。
 TEST(ViewportPanelMultiSelect, SetReplacesAddDedupesRemoveFallsBack) {
     ViewportPanel vp("gizmo-test");
