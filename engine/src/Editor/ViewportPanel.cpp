@@ -438,6 +438,8 @@ void ViewportPanel::OnImGui() {
     bool isFlying = ImGui::IsMouseDown(ImGuiMouseButton_Right);
     if (ImGui::IsKeyPressed(ImGuiKey_F))
       FocusOnSelected();
+    if (ImGui::IsKeyPressed(ImGuiKey_Home))
+      FrameAll();
     if (ImGui::IsKeyPressed(ImGuiKey_Delete) && m_SceneDeleteCallback &&
         !m_SelectedObject.expired())
       m_SceneDeleteCallback();
@@ -758,6 +760,28 @@ void ViewportPanel::ApplyWorldDeltaToTransform(TransformComponent& transform,
   transform.SetScale(Vec3(scale.x, scale.y, scale.z));
 }
 
+Vec3 ViewportPanel::ComputeGizmoPivot(const std::vector<Vec3>& worldPositions,
+                                      PivotMode mode) {
+  if (worldPositions.empty()) return Vec3(0.0f, 0.0f, 0.0f);
+  if (mode == PivotMode::Active) return worldPositions.back();
+  Vec3 sum(0.0f, 0.0f, 0.0f);
+  for (const Vec3& p : worldPositions) {
+    sum = Vec3(sum.x + p.x, sum.y + p.y, sum.z + p.z);
+  }
+  const float32 count = static_cast<float32>(worldPositions.size());
+  return Vec3(sum.x / count, sum.y / count, sum.z / count);
+}
+
+void ViewportPanel::FrameAll() {
+  if (!m_Camera || !m_SceneBoundsCallback) return;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  float32 radius = 1.0f;
+  if (!m_SceneBoundsCallback(center, radius)) return;
+  radius = (std::max)(radius, 0.5f);
+  m_Camera->SetFocusPoint(center);
+  m_Camera->SetDistance(radius * 2.5f); // same framing rule as F
+}
+
 void ViewportPanel::SetSelectedObject(std::shared_ptr<GameObject> obj) {
   m_SelectedObject = obj;
   m_Selection.clear();
@@ -1008,18 +1032,21 @@ void ViewportPanel::DrawGizmos() {
   const bool multi = selectedObjects.size() > 1;
   glm::mat4 model;
   if (multi) {
-    // Pivot at the median of the selection, oriented like the primary.
-    glm::vec3 median(0.0f);
+    // Pivot from the selection per the pivot mode (median/active),
+    // oriented like the primary.
+    std::vector<Vec3> positions;
+    positions.reserve(selectedObjects.size());
     for (const auto& obj : selectedObjects) {
       const Mat4& world = obj->GetTransform().GetWorldMatrix();
-      median += glm::vec3(world.data[12], world.data[13], world.data[14]);
+      positions.push_back(Vec3(world.data[12], world.data[13], world.data[14]));
     }
-    median /= static_cast<float>(selectedObjects.size());
+    const Vec3 pivot = ComputeGizmoPivot(positions, m_PivotMode);
     glm::vec3 t, s, sk;
     glm::quat r;
     glm::vec4 p;
     glm::decompose(glm::make_mat4(xf.GetWorldMatrix().Data()), s, r, t, sk, p);
-    model = glm::translate(glm::mat4(1.0f), median) * glm::mat4_cast(r);
+    model = glm::translate(glm::mat4(1.0f), glm::vec3(pivot.x, pivot.y, pivot.z)) *
+            glm::mat4_cast(r);
   } else {
     model = glm::make_mat4(xf.GetWorldMatrix().Data());
   }
@@ -1097,13 +1124,13 @@ void ViewportPanel::DrawOverlay() {
     const float sepW = 8.0f;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     float content = 8.0f * 2.0f;                          // WindowPadding
-    const int btnCount = 5 + 1 + 1 + 1 + 3;               // 工具×5 + 空间切换 + 磁铁 + 网格 + 选择模式×3
+    const int btnCount = 5 + 1 + 1 + 1 + 3 + 1;           // 工具×5 + 空间切换 + 枢轴 + 磁铁 + 网格 + 选择模式×3
     // Snap 数值框**恒定计入**，不按 m_SnapEnabled 条件化：宽度在 BeginChild 之前
     // 计算，而磁铁点击发生在其之后，按当前值预留会让宽度在开启 snap 的那一帧
     // 少算约 48px 并随后跳变。恒定预留换来宽度与帧无关。
     content += static_cast<float>(btnCount) * btnW
              + 48.0f + spacing                             // Snap 数值框
-             + sepW * 4.0f + spacing * 13.0f;
+             + sepW * 5.0f + spacing * 14.0f;
     const float maxW = (m_ViewportBounds[1].x - m_ViewportBounds[0].x) - 20.0f;
     // 上限取 max(maxW, 1) 而非 200：视口窄于约 220px 时，200px 的下限会让子窗口
     // 宽于视口边框本身。宁可子窗口内部裁切内容，也不要让它溢出边框。
@@ -1147,6 +1174,14 @@ void ViewportPanel::DrawOverlay() {
       m_GizmoLocal = !m_GizmoLocal;
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(m_GizmoLocal ? "Local" : "World");
+    ImGui::SameLine();
+    // Pivot mode: Median (center of selection) / Active (primary origin).
+    if (ImGui::Button(m_PivotMode == PivotMode::Median ? "C" : "P"))
+      CyclePivotMode();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Pivot: %s",
+                        m_PivotMode == PivotMode::Median ? "Median (Center)"
+                                                         : "Active");
     ImGui::SameLine();
     VSep();
     if (ImGui::Button(ICON_FA_MAGNET))

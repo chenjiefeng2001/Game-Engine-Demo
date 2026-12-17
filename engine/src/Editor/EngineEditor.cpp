@@ -278,6 +278,41 @@ namespace Engine {
             SyncSelectionFromViewport();
         });
 
+        // Home = frame everything: the viewport has no scene, so the
+        // bounds come from here (entity positions padded by one unit).
+        m_Viewport.SetSceneBoundsCallback(
+            [this](Vec3& center, float32& radius) -> bool {
+                Scene* scene = m_SceneManager.GetScene();
+                if (!scene || scene->GetObjects().empty()) return false;
+                bool any = false;
+                Vec3 min(0.0f, 0.0f, 0.0f);
+                Vec3 max(0.0f, 0.0f, 0.0f);
+                std::function<void(GameObject*)> visit = [&](GameObject* obj) {
+                    if (!obj) return;
+                    const Vec3 p = obj->GetTransform().GetPosition();
+                    if (!any) {
+                        min = max = p;
+                        any = true;
+                    } else {
+                        min = Vec3((std::min)(min.x, p.x), (std::min)(min.y, p.y),
+                                   (std::min)(min.z, p.z));
+                        max = Vec3((std::max)(max.x, p.x), (std::max)(max.y, p.y),
+                                   (std::max)(max.z, p.z));
+                    }
+                    for (const auto& child : obj->GetChildren()) visit(child.get());
+                };
+                for (const auto& obj : scene->GetObjects()) visit(obj.get());
+                if (!any) return false;
+                center = Vec3((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f,
+                              (min.z + max.z) * 0.5f);
+                const Vec3 extent(max.x - min.x, max.y - min.y, max.z - min.z);
+                radius = (std::max)(
+                    1.0f, 0.5f * std::sqrt(extent.x * extent.x +
+                                          extent.y * extent.y +
+                                          extent.z * extent.z));
+                return true;
+            });
+
         // ── 3D 场景可视化叠加层（SceneViewerPanel → ViewportPanel 包围盒/标签） ──
         m_Viewport.SetLayerDrawCallback([this](EditorCamera* camera, float32 dt) {
             m_SceneViewerPanel.OnOverlay(dt, camera);

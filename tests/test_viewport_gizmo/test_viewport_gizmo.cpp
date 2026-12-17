@@ -462,6 +462,65 @@ TEST(ViewportPanelMultiGizmo, WorldDeltaAppliesThroughParentInverse) {
     EXPECT_NEAR(spun.GetTransform().GetPosition().z, -1.0f, 1e-4f);
 }
 
+// 枢轴模式（9.291）：Median=平均、Active=主选中（列表末尾）。
+TEST(ViewportPanelPivot, MedianAndActivePivotModes) {
+    const std::vector<Engine::Vec3> positions = {
+        Engine::Vec3(0.0f, 0.0f, 0.0f),
+        Engine::Vec3(2.0f, 4.0f, 6.0f),
+        Engine::Vec3(4.0f, 2.0f, 0.0f),
+    };
+    const Engine::Vec3 median = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Median);
+    EXPECT_NEAR(median.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(median.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(median.z, 2.0f, 1e-5f);
+
+    const Engine::Vec3 active = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Active);
+    EXPECT_NEAR(active.x, 4.0f, 1e-5f) << "active = primary (last)";
+    EXPECT_NEAR(active.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(active.z, 0.0f, 1e-5f);
+
+    const Engine::Vec3 empty = Engine::ViewportPanel::ComputeGizmoPivot(
+        {}, Engine::ViewportPanel::PivotMode::Median);
+    EXPECT_NEAR(empty.x, 0.0f, 1e-6f);
+
+    Engine::ViewportPanel vp("pivot-test");
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Median);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Active);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Median);
+}
+
+// Home 全部取景（9.291）：包围盒由所有者注入；无回调时相机不动。
+TEST(ViewportPanelFrameAll, FramesInjectedBoundsAndIsInertWithoutThem) {
+    Engine::ViewportPanel vp("frame-all-test");
+    Engine::EditorCamera& camera = vp.GetCamera();
+    camera.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    camera.SetDistance(10.0f);
+
+    vp.FrameAll(); // no callback: no invented bounds
+    EXPECT_NEAR(camera.GetDistance(), 10.0f, 1e-5f);
+
+    vp.SetSceneBoundsCallback([](Engine::Vec3& center, float32& radius) {
+        center = Engine::Vec3(2.0f, 3.0f, 4.0f);
+        radius = 2.0f;
+        return true;
+    });
+    vp.FrameAll();
+    EXPECT_NEAR(camera.GetFocusPoint().x, 2.0f, 1e-5f);
+    EXPECT_NEAR(camera.GetFocusPoint().y, 3.0f, 1e-5f);
+    EXPECT_NEAR(camera.GetFocusPoint().z, 4.0f, 1e-5f);
+    EXPECT_NEAR(camera.GetDistance(), 5.0f, 1e-5f) << "radius * 2.5";
+
+    // A rejecting callback keeps the camera as-is.
+    camera.SetDistance(9.0f);
+    vp.SetSceneBoundsCallback([](Engine::Vec3&, float32&) { return false; });
+    vp.FrameAll();
+    EXPECT_NEAR(camera.GetDistance(), 9.0f, 1e-5f);
+}
+
 // X 键切换 World/Local（主流编辑器约定）：ToggleGizmoSpace 是按键处理
 // 唯一触及的状态入口，因此在此锁定其语义（ImGui 按键本身不可无头测试）。
 TEST(ViewportPanelGizmoState, ToggleGizmoSpaceFlipsWorldLocal) {
