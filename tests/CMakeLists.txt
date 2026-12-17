@@ -96,6 +96,7 @@ add_executable(test_renderer
     test_renderer/SkinnedShadowPixelTest.cpp
     test_renderer/GpuTimestampProfilerTest.cpp
     test_renderer/VulkanComputeTest.cpp
+    test_renderer/D3D12DeviceTest.cpp
     test_renderer/RenderGraphSG6Test.cpp
     test_renderer/GPUSkinningPixelTest.cpp
     test_renderer/SkinningPixelCases.cpp
