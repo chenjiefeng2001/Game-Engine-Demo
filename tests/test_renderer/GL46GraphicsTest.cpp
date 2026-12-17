@@ -1014,6 +1014,89 @@ TEST_F(GL46GraphicsTest, SpirvShaderBinaryLoadsAndDraws) {
         << "garbage SPIR-V must not report a usable shader";
 }
 
+TEST_F(GL46GraphicsTest, ProductionTaaReprojectsHistoryWithDepth) {
+    // 9.296: history is sampled at the reprojected uv (depth -> world ->
+    // previous view-projection), with an on-screen check falling back to
+    // the current uv.
+    auto shader = fixture_.factory->CreateShader(
+        "assets/shaders/object_id_highlight.vert",
+        "assets/shaders/taa_resolve.frag");
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed());
+    ASSERT_TRUE(shader->IsLoaded());
+
+    // current 2x2: left 0 / right 255; history 2x2: left 50 / right 200.
+    uint8_t current[2 * 2 * 4] = {
+        0, 0, 0, 255,     255, 255, 255, 255,
+        0, 0, 0, 255,     255, 255, 255, 255,
+    };
+    uint8_t history[2 * 2 * 4];
+    for (int i = 0; i < 4; ++i) {
+        history[i * 4 + 0] = history[i * 4 + 1] = history[i * 4 + 2] =
+            (i % 2 == 0) ? 50 : 200;
+        history[i * 4 + 3] = 255;
+    }
+    std::vector<float> depth(4, 0.5f);
+    auto currentTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, current, 2, 2);
+    auto historyTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, history, 2, 2);
+    auto depthTex = MakeConstantTexture(
+        *fixture_.device, Format::D32_Float,
+        reinterpret_cast<const uint8_t*>(depth.data()), 2, 2);
+    ASSERT_NE(depthTex, nullptr);
+
+    const auto draw = [&](int useReprojection, float shiftNdcX) {
+        Engine::Mat4 prevVp;
+        prevVp.data[12] = shiftNdcX; // clip.x += shift * w
+        GLuint vao = 0;
+        fixture_.gl->GenVertexArrays(1, &vao);
+        fixture_.ClearBlack();
+        fixture_.gl->Viewport(0, 0, kSize, kSize);
+        shader->Bind();
+        fixture_.gl->ActiveTexture(GL_TEXTURE0);
+        fixture_.gl->BindTexture(
+            GL_TEXTURE_2D,
+            dynamic_cast<GL46Texture*>(currentTex.get())->GetGLHandle());
+        shader->SetInt("u_Current", 0);
+        fixture_.gl->ActiveTexture(GL_TEXTURE1);
+        fixture_.gl->BindTexture(
+            GL_TEXTURE_2D,
+            dynamic_cast<GL46Texture*>(historyTex.get())->GetGLHandle());
+        shader->SetInt("u_History", 1);
+        fixture_.gl->ActiveTexture(GL_TEXTURE2);
+        fixture_.gl->BindTexture(
+            GL_TEXTURE_2D,
+            dynamic_cast<GL46Texture*>(depthTex.get())->GetGLHandle());
+        shader->SetInt("u_Depth", 2);
+        shader->SetInt("u_UseReprojection", useReprojection);
+        Engine::Mat4 identity;
+        shader->SetMat4("u_InvViewProj", identity.Data());
+        shader->SetMat4("u_PrevViewProj", prevVp.Data());
+        const float texel[2] = {0.5f, 0.5f};
+        shader->SetVec2("u_TexelSize", texel);
+        shader->SetFloat("u_BlendFactor", 0.5f);
+        fixture_.gl->BindVertexArray(vao);
+        fixture_.gl->DrawArrays(GL_TRIANGLES, 0, 3);
+        fixture_.gl->BindVertexArray(0);
+        shader->Unbind();
+        for (int unit = 2; unit >= 0; --unit) {
+            fixture_.gl->ActiveTexture(GL_TEXTURE0 + unit);
+            fixture_.gl->BindTexture(GL_TEXTURE_2D, 0);
+        }
+        fixture_.gl->DeleteVertexArrays(1, &vao);
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    // No reprojection: history at vUv ~0.504 -> ~126 -> (129.5 + 126)/2 ~ 128.
+    EXPECT_NEAR(draw(0, 0.0f)[0], 128, 2);
+    // +0.25 NDC shifts the history uv by +0.125 -> ~164 -> ~147.
+    EXPECT_NEAR(draw(1, 0.25f)[0], 147, 3);
+    // Off-screen reprojection falls back to the current uv.
+    EXPECT_NEAR(draw(1, 10.0f)[0], 128, 2);
+}
+
 TEST_F(GL46GraphicsTest, DofCocPixel) {
     Rendering::PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(*fixture_.device));

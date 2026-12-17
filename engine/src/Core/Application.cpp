@@ -3169,6 +3169,16 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   const Mat4 projMat =
       *reinterpret_cast<const Mat4 *>(activeCamera->GetProjectionMatrixPtr());
 
+  // TAA reprojection inputs (9.296): previous frame's camera matrices,
+  // captured before this frame overwrites them. Only used when history
+  // exists (see the AA block below).
+  const Mat4 prevViewMat = m_PrevViewMat;
+  const Mat4 prevProjMat = m_PrevProjMat;
+  const bool prevMatricesValid = m_PrevMatricesValid;
+  m_PrevViewMat = viewMat;
+  m_PrevProjMat = projMat;
+  m_PrevMatricesValid = true;
+
   // TAA jitter (9.282): sub-pixel projection offset applied ONLY to the
   // visible mesh pass; picking, Hi-Z and gizmos keep the pristine
   // projection. Skipped on the first frame (no history to compensate).
@@ -3415,7 +3425,31 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   bool taaRan = false;
   if (m_ProductionTaaEnabled && m_PostFxEnabled && viewportWidth <= 0 &&
       aaChannel) {
-    taaRan = RenderProductionTaaPost(targetWidth, targetHeight);
+    // Reprojection reuses the current depth buffer: reprojected history
+    // uv = prevVP * world(vUv, depth), falling back to vUv when the
+    // previous position is off-screen (the shader does that check).
+    Mat4 viewProjMat;
+    Mat4Multiply(projMat, viewMat, viewProjMat);
+    const glm::mat4 vp = glm::make_mat4(viewProjMat.Data());
+    const glm::mat4 invVp = glm::inverse(vp);
+    Mat4 invVpMat;
+    Mat4Copy(glm::value_ptr(invVp), invVpMat);
+
+    Mat4 prevVpMat;
+    bool prevVpValid = prevMatricesValid;
+    if (prevVpValid) {
+      Mat4Multiply(prevProjMat, prevViewMat, prevVpMat);
+      for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(prevVpMat.data[i])) {
+          prevVpValid = false;
+          break;
+        }
+      }
+    }
+    taaRan = RenderProductionTaaPost(
+        targetWidth, targetHeight, invVpMat,
+        prevVpValid ? &prevVpMat : nullptr,
+        m_ProductionRenderTargetDepthTexture);
   }
   if (!taaRan && m_ProductionFxaaEnabled && m_PostFxEnabled &&
       viewportWidth <= 0 && aaChannel) {
@@ -3913,7 +3947,10 @@ void Application::SetProductionAAType(AAType type) {
 }
 
 bool Application::RenderProductionTaaPost(uint32_t targetWidth,
-                                          uint32_t targetHeight) {
+                                          uint32_t targetHeight,
+                                          const Mat4& inverseViewProj,
+                                          const Mat4* prevViewProj,
+                                          uint32_t depthTexture) {
   if (!m_GL || !m_ProductionTaaReady || !m_ProductionTaaShader ||
       m_ProductionAOVao == 0 || m_ProductionRenderTargetFbo == 0 ||
       targetWidth == 0 || targetHeight == 0) {
@@ -4013,11 +4050,24 @@ bool Application::RenderProductionTaaPost(uint32_t targetWidth,
   taa->SetVec2("u_TexelSize", texelSize);
   // 0 on the first frame after (re)allocation: history is undefined.
   taa->SetFloat("u_BlendFactor", m_ProductionTaaHistoryValid ? 0.9f : 0.0f);
+  // Depth-based history reprojection (9.296) needs both the previous
+  // view-projection and this frame's depth texture.
+  const bool reproject = prevViewProj != nullptr && depthTexture != 0;
+  taa->SetInt("u_UseReprojection", reproject ? 1 : 0);
+  taa->SetMat4("u_InvViewProj", inverseViewProj.Data());
+  if (prevViewProj) taa->SetMat4("u_PrevViewProj", prevViewProj->Data());
+  if (reproject) {
+    m_GL->ActiveTexture(GL_TEXTURE2);
+    m_GL->BindTexture(GL_TEXTURE_2D, depthTexture);
+    taa->SetInt("u_Depth", 2);
+  }
   m_GL->BindVertexArray(m_ProductionAOVao);
   m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
   if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
   m_GL->BindVertexArray(0);
   taa->Unbind();
+  m_GL->ActiveTexture(GL_TEXTURE2);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
   m_GL->ActiveTexture(GL_TEXTURE1);
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
   m_GL->ActiveTexture(GL_TEXTURE0);

@@ -247,7 +247,10 @@ public:
   // projection and the resolve replaces FXAA for that frame.
   bool ProductionTaaEnabled() const { return m_ProductionTaaEnabled; }
   void SetProductionTaaEnabled(bool enabled) { m_ProductionTaaEnabled = enabled; }
-  bool RenderProductionTaaPost(uint32_t targetWidth, uint32_t targetHeight);
+  bool RenderProductionTaaPost(uint32_t targetWidth, uint32_t targetHeight,
+                               const Mat4& inverseViewProj,
+                               const Mat4* prevViewProj,
+                               uint32_t depthTexture);
 
   // AA selection (9.283): the PerformanceWindow AA-type combo drives
   // these. The mode is DERIVED from the two flags (TAA wins over FXAA)
@@ -862,6 +865,10 @@ private:
   uint32_t m_ProductionTaaHeight = 0;
   uint32_t m_ProductionTaaHistoryIndex = 0;
   bool m_ProductionTaaHistoryValid = false;
+  // Previous frame's camera matrices for TAA reprojection (9.296).
+  Mat4 m_PrevViewMat;
+  Mat4 m_PrevProjMat;
+  bool m_PrevMatricesValid = false;
 
   bool m_ProductionGridVisible = false;
   float m_ProductionGridBaseCellSize = 1.0f;
