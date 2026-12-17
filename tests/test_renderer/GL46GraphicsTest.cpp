@@ -973,6 +973,47 @@ TEST_F(GL46GraphicsTest, ProductionTaaShaderResolvesWithClamp) {
     EXPECT_NEAR(draw(255, 0.0f)[0], 128, 2);
 }
 
+TEST_F(GL46GraphicsTest, SpirvShaderBinaryLoadsAndDraws) {
+    // 9.288: SPIR-V stages load through ARB_gl_spirv (glShaderBinary +
+    // glSpecializeShader) instead of the former not-implemented stub.
+    // Fixtures: tests/test_renderer/data/spirv_probe.* (compiled with
+    // glslangValidator -G, OpenGL semantics).
+    auto shader = fixture_.factory->CreateShaderFromStages({
+        {ShaderStageType::Vertex, ShaderSourceType::SPIRV,
+         "tests/test_renderer/data/spirv_probe.vert.spv"},
+        {ShaderStageType::Fragment, ShaderSourceType::SPIRV,
+         "tests/test_renderer/data/spirv_probe.frag.spv"},
+    });
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed()) << "SPIR-V stages must compile";
+    ASSERT_TRUE(shader->IsLoaded());
+
+    GLuint vao = 0;
+    fixture_.gl->GenVertexArrays(1, &vao);
+    fixture_.ClearBlack();
+    fixture_.gl->Viewport(0, 0, kSize, kSize);
+    shader->Bind();
+    fixture_.gl->BindVertexArray(vao);
+    fixture_.gl->DrawArrays(GL_TRIANGLES, 0, 3);
+    fixture_.gl->BindVertexArray(0);
+    shader->Unbind();
+    fixture_.gl->DeleteVertexArrays(1, &vao);
+    fixture_.gl->Finish();
+
+    const std::vector<uint8_t> px = fixture_.ReadCenter();
+    EXPECT_LT(px[0], 8) << "R=" << (int)px[0];
+    EXPECT_GT(px[1], 250) << "G=" << (int)px[1];
+    EXPECT_LT(px[2], 8) << "B=" << (int)px[2];
+
+    // Garbage modules must fail cleanly (no crash, shader not usable).
+    auto bad = fixture_.factory->CreateShaderFromStages({
+        {ShaderStageType::Vertex, ShaderSourceType::SPIRV, std::string(64, '\x01')},
+        {ShaderStageType::Fragment, ShaderSourceType::SPIRV, std::string(64, '\x01')},
+    });
+    EXPECT_TRUE(bad == nullptr || bad->IsFailed() || !bad->IsLoaded())
+        << "garbage SPIR-V must not report a usable shader";
+}
+
 TEST_F(GL46GraphicsTest, DofCocPixel) {
     Rendering::PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
