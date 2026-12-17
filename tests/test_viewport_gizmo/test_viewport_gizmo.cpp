@@ -27,6 +27,9 @@ extern "C" {
 #include "Engine/Editor/EditorTools.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Core/GameObject/CameraComponent.h"
+#include "Engine/Core/GameObject/ColliderComponent.h"
+#include "Engine/Core/GameObject/LightComponent.h"
 #include "Engine/Core/Scene/Scene.h"
 
 namespace {
@@ -312,6 +315,50 @@ TEST(EditorOverlayAxisIndicator, MvpMapsWorldAxesAndDropsTranslation) {
     EXPECT_NEAR(xAfter, 0.0f, 1e-5f) << "X points into the screen";
     const float zAfter = m3[8]; // projected x of world +Z
     EXPECT_NEAR(zAfter, 1.0f / 1.2f, 1e-5f) << "+Z becomes screen-right";
+}
+
+// 选择过滤（9.301）：按最具体组件分类，掩码真正门控。
+TEST(EditorSelectionFilter, ClassifiesByMostSpecificComponentAndGates) {
+    Engine::GameObject plain("Plain");
+    EXPECT_EQ(Engine::ClassifySceneObject(plain),
+              Engine::SceneObjectCategory::Geometry);
+
+    Engine::GameObject mesh("Mesh");
+    mesh.AddComponent<Engine::MeshComponent>();
+    EXPECT_EQ(Engine::ClassifySceneObject(mesh),
+              Engine::SceneObjectCategory::Geometry);
+
+    Engine::GameObject light("Light");
+    light.AddComponent<Engine::LightComponent>();
+    light.AddComponent<Engine::MeshComponent>(); // icon mesh must not win
+    EXPECT_EQ(Engine::ClassifySceneObject(light),
+              Engine::SceneObjectCategory::Lights);
+
+    Engine::GameObject camera("Camera");
+    camera.AddComponent<Engine::CameraComponent>();
+    EXPECT_EQ(Engine::ClassifySceneObject(camera),
+              Engine::SceneObjectCategory::Cameras);
+
+    Engine::GameObject sensor("Trigger");
+    auto* sensorCollider = sensor.AddComponent<Engine::ColliderComponent>();
+    ASSERT_NE(sensorCollider, nullptr);
+    sensorCollider->SetIsSensor(true);
+    EXPECT_EQ(Engine::ClassifySceneObject(sensor),
+              Engine::SceneObjectCategory::Triggers);
+
+    Engine::GameObject solid("SolidCollider");
+    solid.AddComponent<Engine::ColliderComponent>();
+    EXPECT_EQ(Engine::ClassifySceneObject(solid),
+              Engine::SceneObjectCategory::Colliders);
+
+    // Default mask: colliders are blocked, geometry allowed.
+    Engine::SelectionMask mask;
+    EXPECT_FALSE(Engine::PassesSelectionFilter(solid, mask));
+    EXPECT_TRUE(Engine::PassesSelectionFilter(mesh, mask));
+    mask.allowColliders = true;
+    EXPECT_TRUE(Engine::PassesSelectionFilter(solid, mask));
+    mask.allowGeometry = false;
+    EXPECT_FALSE(Engine::PassesSelectionFilter(mesh, mask));
 }
 
 // 孤立模式（9.300）：只保留孤立子树可见，退出时按快照恢复。

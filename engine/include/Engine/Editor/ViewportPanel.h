@@ -2,6 +2,7 @@
 
 #include "Engine/Types.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorOverlay.h"
 #include "Engine/Editor/ViewportConfig.h"
 #include "Engine/Core/ViewMode.h"
@@ -151,6 +152,10 @@ namespace Engine {
 
         void SetSelectionMode(SelectionMode mode) { m_SelectionMode = mode; }
         SelectionMode GetSelectionMode() const { return m_SelectionMode; }
+        /// Category filter applied to viewport picks (context-menu
+        /// editable; the pick owner queries it, 9.301).
+        SelectionMask& GetSelectionMask() { return m_SelMask; }
+        const SelectionMask& GetSelectionMask() const { return m_SelMask; }
         void SetSnapMode(SnapMode mode);
         SnapMode GetSnapMode() const;
 
@@ -272,6 +277,7 @@ namespace Engine {
         SceneRefreshCallback m_SceneRefreshCallback;
 
         SelectionMode m_SelectionMode = SelectionMode::Object;
+        SelectionMask m_SelMask;
         SubElementHit m_SubSelection;
         PivotMode m_PivotMode = PivotMode::Median;
         SceneBoundsCallback m_SceneBoundsCallback;

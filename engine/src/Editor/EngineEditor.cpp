@@ -354,6 +354,9 @@ namespace Engine {
                     return;
                 }
                 ENGINE_LOG_INFO("Viewport", "Selected Entity ID: {} - {}", entityId, obj->GetName());
+                // Selection filter (9.301): the mask panel's categories now
+                // really gate viewport picks.
+                if (!PassesSelectionFilter(*obj, m_Viewport.GetSelectionMask())) return;
                 if (additive) {
                     if (m_Viewport.IsSelected(obj)) {
                         m_Viewport.RemoveFromSelection(obj);
@@ -381,6 +384,7 @@ namespace Engine {
                 if (!additive) m_Viewport.ClearSelection();
                 for (int32 id : entityIds) {
                     if (auto* obj = scene->FindByID(static_cast<uint32>(id))) {
+                        if (!PassesSelectionFilter(*obj, m_Viewport.GetSelectionMask())) continue;
                         if (auto shared = ResolveSharedObject(scene, obj))
                             m_Viewport.AddToSelection(shared);
                     }
