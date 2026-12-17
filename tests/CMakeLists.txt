@@ -172,6 +172,26 @@ set_tests_properties(test_content PROPERTIES
 
 add_test(NAME test_scripting COMMAND test_scripting)
 
+# ── L2: 插件系统动态加载（9.286）──
+# 插件是 MODULE 共享库，输出到独立子目录，避免宿主测试把同目录的
+# 其它 DLL（OpenAL32 等）当作候选插件加载。
+add_library(test_plugin MODULE test_plugin/TestPlugin.cpp)
+target_link_libraries(test_plugin PRIVATE EngineCore)
+set_target_properties(test_plugin PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "TestPlugin"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
+add_executable(test_plugin_host
+    test_plugin/TestPluginHost.cpp
+    main.cpp
+)
+target_link_libraries(test_plugin_host PRIVATE ${COMMON_LIBS})
+target_compile_definitions(test_plugin_host PRIVATE
+    TEST_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
+add_dependencies(test_plugin_host test_plugin)
+add_test(NAME test_plugin_host COMMAND test_plugin_host)
+
 # ── L4: Game Production 契约测试（GP-P1，见 docs/GP-P1-Charter.md §11）──
 add_executable(test_gp01
     test_gp01/GP01Test.cpp

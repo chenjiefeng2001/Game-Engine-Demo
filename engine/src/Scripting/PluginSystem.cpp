@@ -1,11 +1,48 @@
 #include "Engine/Scripting/PluginSystem.h"
 #include "Engine/Core/Log.h"
 #include <algorithm>
+#include <filesystem>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace Engine { namespace Plugin {
 
     namespace {
         Logger s_Log("PluginSystem");
+
+        void* OpenLibrary(const std::string& path) {
+#if defined(_WIN32)
+            return reinterpret_cast<void*>(LoadLibraryA(path.c_str()));
+#else
+            return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+#endif
+        }
+
+        void* FindSymbol(void* library, const char* name) {
+            if (!library) return nullptr;
+#if defined(_WIN32)
+            return reinterpret_cast<void*>(
+                GetProcAddress(static_cast<HMODULE>(library), name));
+#else
+            return dlsym(library, name);
+#endif
+        }
+
+        void CloseLibrary(void* library) {
+            if (!library) return;
+#if defined(_WIN32)
+            FreeLibrary(static_cast<HMODULE>(library));
+#else
+            dlclose(library);
+#endif
+        }
     }
 
     PluginManager& PluginManager::Get() {
@@ -32,14 +69,75 @@ namespace Engine { namespace Plugin {
         m_PropertyDrawers.clear();
         m_Hooks.clear();
 
+        // Plugin libraries stay loaded for the process lifetime:
+        // unloading a DLL that ran plugin code crashes/hangs during its
+        // static teardown (measured 9.286: access violation on exit).
+        // Plugin objects, menu items and hooks are already gone above;
+        // the OS reclaims the image at process exit. This mirrors the
+        // mainstream engines, which also never unload plugin DLLs.
+        m_LoadedLibraries.clear();
+
         s_Log.Info("Plugin system shut down");
     }
 
     void PluginManager::LoadPluginsFromDirectory(const std::string& dir) {
-        // 插件从目录加载（通常是共享库 .dll/.so）
-        // 当前实现：静态注册的插件通过 LoadPlugin() 手动添加
-        (void)dir;
-        s_Log.Info("Dynamic plugin loading from directory: {} (not yet implemented)", dir);
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        std::vector<fs::path> candidates;
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec) || ec) continue;
+            const std::string ext = entry.path().extension().string();
+            if (ext == ".dll" || ext == ".so" || ext == ".dylib")
+                candidates.push_back(entry.path());
+        }
+        if (ec || candidates.empty()) {
+            s_Log.Warn("No plugin libraries found in '{}'", dir);
+            return;
+        }
+        // Deterministic order: dependency checks (and logs) must not
+        // depend on filesystem enumeration order.
+        std::sort(candidates.begin(), candidates.end());
+
+        for (const fs::path& path : candidates) {
+            void* library = OpenLibrary(path.string());
+            if (!library) {
+                s_Log.Warn("Plugin library not loadable: {}", path.string());
+                continue;
+            }
+            auto* createSym = FindSymbol(library, kPluginCreateSymbol);
+            auto* destroySym = FindSymbol(library, kPluginDestroySymbol);
+            if (!createSym || !destroySym) {
+                // Ordinary shared library in the same folder: skip.
+                s_Log.Info("Skipping non-plugin library: {}", path.string());
+                CloseLibrary(library);
+                continue;
+            }
+            using CreateFn = Plugin* (*)();
+            using DestroyFn = void (*)(Plugin*);
+            auto create = reinterpret_cast<CreateFn>(createSym);
+            auto destroy = reinterpret_cast<DestroyFn>(destroySym);
+            Plugin* raw = create ? create() : nullptr;
+            if (!raw) {
+                s_Log.Error("Plugin factory returned null: {}", path.string());
+                CloseLibrary(library);
+                continue;
+            }
+            std::unique_ptr<Plugin> plugin(raw);
+            const std::string pluginName = plugin->GetMeta().name;
+            if (!LoadPlugin(std::move(plugin))) {
+                // LoadPlugin destroys the object on failure via the
+                // default deleter (same CRT, /MDd) before returning.
+                // The library is NOT unloaded: plugin code already ran,
+                // and unloading such a DLL crashes in its static
+                // teardown (same reason as Shutdown's policy).
+                s_Log.Error("Plugin rejected: {} ({})", pluginName, path.string());
+                m_LoadedLibraries.push_back(library);
+                continue;
+            }
+            m_LoadedLibraries.push_back(library);
+            s_Log.Info("Dynamic plugin loaded: {} ({})", pluginName, path.string());
+        }
     }
 
     bool PluginManager::LoadPlugin(std::unique_ptr<Plugin> plugin) {
