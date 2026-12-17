@@ -2140,6 +2140,123 @@ TEST_F(GL46GraphicsTest, TextureFormatsAllocateAndBgraSwizzles) {
     EXPECT_NEAR(px[2], 10, 2) << "swizzled B=" << (int)px[2];
 }
 
+TEST_F(GL46GraphicsTest, StencilMaskRestrictsDraw) {
+    // 9.284: stencil func/ref now reach GL. Pass 1 writes stencil=1
+    // inside a scissor rect (Always/Replace); pass 2 draws everywhere
+    // with Equal(1) and must only land where the mask wrote.
+    TextureDesc colorDesc;
+    colorDesc.width = 8;
+    colorDesc.height = 8;
+    colorDesc.format = Format::RGBA8_UNorm;
+    auto color = fixture_.device->CreateTexture(colorDesc);
+    TextureDesc depthDesc = colorDesc;
+    depthDesc.format = Format::D24_UNorm_S8_UInt; // packed depth-stencil
+    auto depth = fixture_.device->CreateTexture(depthDesc);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(color.get())->GetGLHandle(), 0u);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(depth.get())->GetGLHandle(), 0u);
+
+    const auto makeColorBuffer = [&](float r, float g, float b) {
+        RHIBufferDesc bd;
+        bd.size = 16;
+        bd.memoryUsage = MemoryUsage::CPU_To_GPU;
+        auto buffer = fixture_.device->CreateBuffer(bd);
+        EXPECT_NE(buffer, nullptr);
+        void* mapped = buffer ? buffer->GetMappedPtr() : nullptr;
+        EXPECT_NE(mapped, nullptr);
+        const float rgba[4] = {r, g, b, 1.0f};
+        if (mapped) std::memcpy(mapped, rgba, sizeof(rgba));
+        return buffer;
+    };
+    auto blueBuf = makeColorBuffer(0.0f, 0.0f, 1.0f);
+    auto greenBuf = makeColorBuffer(0.0f, 1.0f, 0.0f);
+
+    const auto makePso = [&](CompareFunc func, uint8_t ref, StencilOp op) {
+        GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+        desc.vertexShader = SID("gl46_ubo_vs");
+        desc.pixelShader = SID("gl46_ubo_ps");
+        desc.blend.enable = false;
+        desc.depthStencil.depthTest = false;
+        desc.depthStencil.depthWrite = false;
+        desc.depthStencil.stencilTest = true;
+        desc.depthStencil.stencilFunc = func;
+        desc.depthStencil.stencilRef = ref;
+        desc.depthStencil.frontOp = op;
+        desc.depthStencil.backOp = op;
+        desc.rasterizer.cullMode = CullMode::None;
+        auto pso = fixture_.device->CreateGraphicsPSO(desc);
+        EXPECT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+        return pso;
+    };
+    auto maskPso = makePso(CompareFunc::Always, 1, StencilOp::Replace);
+    auto testPso = makePso(CompareFunc::Equal, 1, StencilOp::Keep);
+
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    RenderTargetDesc scope{};
+    scope.color[0] = color.get();
+    scope.colorCount = 1;
+    scope.depth = depth.get();
+    scope.clear = true;
+    scope.clearColor[3] = 1.0f;
+    cmd->BeginRendering(scope);
+    // Pass 1: stencil=1 only in the left half (scissor after PSO state,
+    // since SetPipelineState re-applies the PSO's scissor setting).
+    cmd->SetPipelineState(maskPso.get());
+    cmd->SetConstantBuffer(0, 0, blueBuf.get(), 0, 16);
+    cmd->SetScissorRect(Rect{0, 0, 4, 8}); // half of the 8x8 scope target
+    cmd->Draw(3, 0);
+    // Pass 2: Equal(1) everywhere; scissor off via the PSO's own state.
+    cmd->SetPipelineState(testPso.get());
+    cmd->SetConstantBuffer(0, 0, greenBuf.get(), 0, 16);
+    cmd->Draw(3, 0);
+    cmd->EndRendering();
+    cmd->End();
+    cmd->Submit();
+    fixture_.gl->Finish();
+    EXPECT_EQ(fixture_.gl->GetError(), GL_NO_ERROR);
+
+    // Sample both halves of the scope target through the texture probe.
+    GraphicsPSODesc texDesc = GraphicsPSODesc::DefaultUI();
+    texDesc.vertexShader = SID("gl46_tex_vs");
+    texDesc.pixelShader = SID("gl46_tex_ps");
+    texDesc.depthStencil.depthTest = false;
+    texDesc.depthStencil.depthWrite = false;
+    texDesc.rasterizer.cullMode = CullMode::None;
+    auto texPso = fixture_.device->CreateGraphicsPSO(texDesc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(texPso.get())->program, 0u);
+
+    const auto sampleAt = [&](int x, int y) {
+        fixture_.ClearBlack();
+        auto sample = fixture_.device->CreateCommandList(CommandListType::Direct);
+        EXPECT_NE(sample, nullptr);
+        sample->Begin();
+        sample->BindNativeFramebuffer(fixture_.fbo);
+        Viewport vp{};
+        vp.x = 0.0f;
+        vp.y = 0.0f;
+        vp.width = static_cast<float>(kSize);
+        vp.height = static_cast<float>(kSize);
+        sample->SetViewport(vp);
+        sample->SetPipelineState(texPso.get());
+        sample->SetShaderResource(0, 0, color.get());
+        sample->Draw(3, 0);
+        sample->End();
+        fixture_.gl->Finish();
+        return fixture_.ReadPixel(x, y);
+    };
+
+    const std::vector<uint8_t> left = sampleAt(kSize / 4, kSize / 2);
+    EXPECT_LT(left[0], 16) << "left R=" << (int)left[0];
+    EXPECT_GT(left[1], 240) << "left half passes the stencil test, G=" << (int)left[1];
+    EXPECT_LT(left[2], 16) << "left B=" << (int)left[2];
+
+    const std::vector<uint8_t> right = sampleAt(kSize * 3 / 4, kSize / 2);
+    EXPECT_LT(right[0], 16) << "right R=" << (int)right[0];
+    EXPECT_LT(right[1], 16) << "right half fails Equal(1), G=" << (int)right[1];
+    EXPECT_LT(right[2], 16) << "right B=" << (int)right[2];
+}
+
 TEST_F(GL46GraphicsTest, MultisampleTextureRendersAndResolves) {
     TextureDesc msaaDesc;
     msaaDesc.width = 8;

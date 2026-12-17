@@ -279,8 +279,8 @@ GLenum ToGLStencilOp(StencilOp op) {
 
 // Fixed-function state from the PSO desc (applied on every graphics
 // SetPipelineState; later SetViewport/SetScissorRect calls in the
-// stream still take effect in-order). Stencil has no ref-value field
-// in DepthStencilDesc, so the func is ALWAYS(0) with desc ops/masks.
+// stream still take effect in-order). Stencil uses the desc's
+// func/ref/masks and a per-face op (9.284; previously ALWAYS(0) only).
 void ApplyGraphicsFixedState(GladGLContext& gl, const GraphicsPSODesc& desc) {
     const BlendDesc& blend = desc.blend;
     if (blend.enable) {
@@ -309,9 +309,16 @@ void ApplyGraphicsFixedState(GladGLContext& gl, const GraphicsPSODesc& desc) {
     gl.DepthMask(depth.depthWrite ? GL_TRUE : GL_FALSE);
     if (depth.stencilTest) {
         gl.Enable(GL_STENCIL_TEST);
-        gl.StencilFunc(GL_ALWAYS, 0, depth.stencilReadMask);
-        gl.StencilOp(ToGLStencilOp(depth.frontOp), ToGLStencilOp(depth.frontOp),
-                     ToGLStencilOp(depth.frontOp));
+        gl.StencilFunc(ToGLCompareFunc(depth.stencilFunc), depth.stencilRef,
+                       depth.stencilReadMask);
+        // One op per face (this engine's StencilOp semantics): the same
+        // op applies to fail/zfail/zpass, front and back independently.
+        gl.StencilOpSeparate(GL_FRONT, ToGLStencilOp(depth.frontOp),
+                             ToGLStencilOp(depth.frontOp),
+                             ToGLStencilOp(depth.frontOp));
+        gl.StencilOpSeparate(GL_BACK, ToGLStencilOp(depth.backOp),
+                             ToGLStencilOp(depth.backOp),
+                             ToGLStencilOp(depth.backOp));
         gl.StencilMask(depth.stencilWriteMask);
     } else {
         gl.Disable(GL_STENCIL_TEST);
@@ -652,10 +659,16 @@ void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
                                    colors[i].texture->GetGLHandle(), 0);
     }
     m_GL->DrawBuffers(static_cast<GLsizei>(usable), drawBuffers);
+    const bool depthHasStencil =
+        hasDepth && (depthTex->GetFormat() == Format::D24_UNorm_S8_UInt ||
+                     depthTex->GetFormat() == Format::D32_Float_S8_UInt);
     if (hasDepth) {
-        m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                                   depthTex->GetTarget(),
-                                   depthTex->GetGLHandle(), 0);
+        // Packed depth-stencil formats must attach as one combined
+        // attachment, not as depth alone (9.284).
+        m_GL->FramebufferTexture2D(
+            GL_FRAMEBUFFER,
+            depthHasStencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT,
+            depthTex->GetTarget(), depthTex->GetGLHandle(), 0);
     }
     if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) !=
         GL_FRAMEBUFFER_COMPLETE) {
@@ -679,6 +692,11 @@ void GL46CommandList::BeginRendering(const RenderTargetDesc& desc) {
         m_GL->ClearDepth(desc.depthClearValue);
         GLbitfield mask = GL_COLOR_BUFFER_BIT;
         if (hasDepth) mask |= GL_DEPTH_BUFFER_BIT;
+        if (depthHasStencil) {
+            // Masked draws assume stencil starts at 0.
+            m_GL->ClearStencil(0);
+            mask |= GL_STENCIL_BUFFER_BIT;
+        }
         m_GL->Clear(mask);
     }
 
