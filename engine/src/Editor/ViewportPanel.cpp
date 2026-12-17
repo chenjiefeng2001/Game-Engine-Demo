@@ -254,6 +254,11 @@ void ViewportPanel::Render3DScene() {
       m_Overlay.DrawGrid(m_GL, glm::value_ptr(vp), &cp.x, m_Config);
       m_GL->Disable(GL_BLEND);
     }
+    // Corner world-axis indicator (mainstream viewport convention);
+    // independent of the grid toggle, same overlay lifecycle.
+    if (m_Overlay.IsInitialized()) {
+      m_Overlay.DrawAxisIndicator(m_GL, glm::value_ptr(view), m_Config);
+    }
 
     if (m_DebugRenderCallback) {
       m_DebugRenderCallback(glm::value_ptr(vp), &cp.x);

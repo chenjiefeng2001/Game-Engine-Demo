@@ -265,6 +265,53 @@ TEST(ViewportPanelSubElement, DegenerateAndGuardedInputs) {
         Engine::SelectionMode::Vertex, 8.0f, hit));
 }
 
+// 角落坐标轴指示器（9.287）：MVP = 正交 × 视图旋转（平移必须丢弃）。
+TEST(EditorOverlayAxisIndicator, MvpMapsWorldAxesAndDropsTranslation) {
+    Engine::Mat4 identity;
+    const Engine::Mat4 mvp = Engine::EditorOverlay::ComputeAxisIndicatorMvp(identity.Data());
+
+    // Identity view: +X maps to the right at 1/1.2 of the ortho half-width.
+    const auto project = [&mvp](float x, float y, float z) {
+        const float* m = mvp.data;
+        const float cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+        const float cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+        return Engine::Vec2(cx, cy);
+    };
+    const Engine::Vec2 px = project(1.0f, 0.0f, 0.0f);
+    EXPECT_NEAR(px.x, 1.0f / 1.2f, 1e-5f);
+    EXPECT_NEAR(px.y, 0.0f, 1e-5f);
+    const Engine::Vec2 py = project(0.0f, 1.0f, 0.0f);
+    EXPECT_NEAR(py.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(py.y, 1.0f / 1.2f, 1e-5f);
+
+    // A view translated far away must produce the identical mapping:
+    // only the rotation part participates.
+    Engine::Mat4 translated = identity;
+    translated.data[12] = 1000.0f;
+    translated.data[13] = -250.0f;
+    translated.data[14] = 33.0f;
+    const Engine::Mat4 mvp2 =
+        Engine::EditorOverlay::ComputeAxisIndicatorMvp(translated.Data());
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_NEAR(mvp2.data[i], mvp.data[i], 1e-6f) << "element " << i;
+    }
+
+    // 90 degrees about Y: world +X now points into the screen (x maps ~0)
+    // and world -Z becomes screen-right.
+    Engine::Mat4 yaw90;
+    yaw90.data[0] = 0.0f;
+    yaw90.data[2] = -1.0f;
+    yaw90.data[8] = 1.0f;
+    yaw90.data[10] = 0.0f;
+    const Engine::Mat4 mvp3 =
+        Engine::EditorOverlay::ComputeAxisIndicatorMvp(yaw90.Data());
+    const float* m3 = mvp3.data;
+    const float xAfter = m3[0]; // projected x of world +X
+    EXPECT_NEAR(xAfter, 0.0f, 1e-5f) << "X points into the screen";
+    const float zAfter = m3[8]; // projected x of world +Z
+    EXPECT_NEAR(zAfter, 1.0f / 1.2f, 1e-5f) << "+Z becomes screen-right";
+}
+
 // 多选（9.273）：选择集为 weak_ptr 列表，主选中=最后点击。
 TEST(ViewportPanelMultiSelect, SetReplacesAddDedupesRemoveFallsBack) {
     ViewportPanel vp("gizmo-test");
