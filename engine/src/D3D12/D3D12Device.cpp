@@ -151,8 +151,12 @@ void* D3D12Texture::GetNativeResource() const { return m_Impl->resource.Get(); }
 // ── CommandList ───────────────────────────────────────────────────────
 
 struct D3D12CommandList::Impl {
-    ComPtr<ID3D12GraphicsCommandList> cmdList;
+    // Allocator FIRST: members are destroyed in reverse order, so the
+    // command list below is released BEFORE its allocator. D3D12
+    // requires that order; violating it crashes in the driver during
+    // teardown (9.311).
     ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> cmdList;
     ComPtr<ID3D12DescriptorHeap> visibleHeap;
     uint32_t* frameHeapOffset{nullptr};
     uint32_t descriptorsPerFrame{0};
