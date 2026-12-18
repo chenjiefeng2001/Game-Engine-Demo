@@ -35,6 +35,7 @@ add_executable(test_core
     test_core/UndoDeleteCommandTest.cpp
     test_core/UndoCreateCommandTest.cpp
     test_core/GPUProfilerHonestyTest.cpp
+    test_core/VelocityHistoryTest.cpp
     main.cpp
 )
 target_link_libraries(test_core PRIVATE ${COMMON_LIBS})

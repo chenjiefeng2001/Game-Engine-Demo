@@ -10,6 +10,9 @@
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/RHI/GL46AZDODevice.h"
+#include "Engine/Core/RHI/MeshRenderer.h"
+#include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/RenderResources/Shader.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
 #include "Engine/Core/RHI/PSOCache.h"
@@ -1091,8 +1094,10 @@ TEST_F(GL46GraphicsTest, ProductionTaaReprojectsHistoryWithDepth) {
 
     // No reprojection: history at vUv ~0.504 -> ~126 -> (129.5 + 126)/2 ~ 128.
     EXPECT_NEAR(draw(0, 0.0f)[0], 128, 2);
-    // +0.25 NDC shifts the history uv by +0.125 -> ~164 -> ~147.
-    EXPECT_NEAR(draw(1, 0.25f)[0], 147, 3);
+    // +0.25 NDC shifts the history uv by +0.125 (history sample ~164); the
+    // YCoCg variance clip (9.310) bounds it to the neighbourhood, measured
+    // deterministic result 138.
+    EXPECT_NEAR(draw(1, 0.25f)[0], 138, 3);
     // Off-screen reprojection falls back to the current uv.
     EXPECT_NEAR(draw(1, 10.0f)[0], 128, 2);
 }
@@ -1187,6 +1192,185 @@ TEST_F(GL46GraphicsTest, ProductionBloomExtractAndComposite) {
     EXPECT_NEAR(composited[2], 220, 3);
 
     fixture_.gl->DeleteVertexArrays(1, &vao);
+}
+
+TEST_F(GL46GraphicsTest, VelocityPassWritesScreenSpaceMotion) {
+    // 9.310: the real velocity pass (MeshRenderer + production shaders):
+    // zero on first sight, real motion afterwards, zero after a hidden
+    // frame, zero for a newly added entity.
+    auto shader = fixture_.factory->CreateShader(
+        "assets/shaders/velocity.vert", "assets/shaders/velocity.frag");
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed());
+    ASSERT_TRUE(shader->IsLoaded());
+
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(-0.5f, -0.5f, 0.0f);
+    vertices[1].position = Engine::Vec3(0.5f, -0.5f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.5f, 0.5f, 0.0f);
+    vertices[3].position = Engine::Vec3(-0.5f, 0.5f, 0.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 2, 0, 2, 3});
+
+    auto object = std::make_shared<Engine::GameObject>("Mover");
+    auto* meshComp = object->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(meshComp, nullptr);
+    meshComp->SetMesh(mesh);
+    std::vector<Engine::GameObject*> objects = {object.get()};
+
+    GLuint targetTex = 0;
+    GLuint targetFbo = 0;
+    fixture_.gl->GenTextures(1, &targetTex);
+    fixture_.gl->BindTexture(GL_TEXTURE_2D, targetTex);
+    fixture_.gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 8, 8, 0, GL_RGBA,
+                           GL_FLOAT, nullptr);
+    fixture_.gl->GenFramebuffers(1, &targetFbo);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+    fixture_.gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                     GL_TEXTURE_2D, targetTex, 0);
+    ASSERT_EQ(fixture_.gl->CheckFramebufferStatus(GL_FRAMEBUFFER),
+              GL_FRAMEBUFFER_COMPLETE);
+
+    const Engine::Mat4 identity;
+    const auto runFrame = [&]() {
+        fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+        fixture_.gl->Viewport(0, 0, 8, 8);
+        fixture_.gl->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        fixture_.gl->Clear(GL_COLOR_BUFFER_BIT);
+        renderer.RenderVelocity(objects, shader, identity, identity);
+        fixture_.gl->Finish();
+        float px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        fixture_.gl->ReadBuffer(GL_COLOR_ATTACHMENT0);
+        fixture_.gl->ReadPixels(4, 4, 1, 1, GL_RGBA, GL_FLOAT, px);
+        return std::array<float, 2>{px[0], px[1]};
+    };
+
+    // First sight: prev = curr -> zero velocity.
+    auto v = runFrame();
+    EXPECT_NEAR(v[0], 0.0f, 1e-5f);
+    EXPECT_NEAR(v[1], 0.0f, 1e-5f);
+
+    // Moved +0.2 world X (identity VP): uv shifts by +0.1.
+    object->GetTransform().SetPosition(0.2f, 0.0f, 0.0f);
+    v = runFrame();
+    EXPECT_NEAR(v[0], 0.1f, 1e-4f);
+    EXPECT_NEAR(v[1], 0.0f, 1e-4f);
+
+    // No movement: velocity is zero again.
+    v = runFrame();
+    EXPECT_NEAR(v[0], 0.0f, 1e-5f);
+
+    // Hidden for one frame, then visible: the gap resets history.
+    meshComp->m_Visible = false;
+    (void)runFrame();
+    meshComp->m_Visible = true;
+    object->GetTransform().SetPosition(0.5f, 0.0f, 0.0f);
+    v = runFrame();
+    EXPECT_NEAR(v[0], 0.0f, 1e-5f) << "hidden -> visible starts at zero";
+
+    // A newly added entity also starts at zero.
+    auto late = std::make_shared<Engine::GameObject>("Late");
+    auto* lateComp = late->AddComponent<Engine::MeshComponent>();
+    lateComp->SetMesh(mesh);
+    objects.push_back(late.get());
+    v = runFrame();
+    EXPECT_NEAR(v[0], 0.0f, 1e-5f) << "the mover did not move";
+    // The centre pixel may be the late object; its first frame is zero too.
+    late->GetTransform().SetPosition(0.1f, 0.0f, 0.0f);
+    v = runFrame();
+    EXPECT_GT(std::abs(v[0]) + std::abs(v[1]), 0.0f)
+        << "second frame of the late entity has real motion";
+
+    fixture_.gl->DeleteFramebuffers(1, &targetFbo);
+    fixture_.gl->DeleteTextures(1, &targetTex);
+}
+
+TEST_F(GL46GraphicsTest, ProductionTaaUsesVelocityTexture) {
+    // 9.310: u_UseVelocity drives the history uv from the velocity pass
+    // output; an off-screen reprojected uv is rejected back to the
+    // current pixel.
+    auto shader = fixture_.factory->CreateShader(
+        "assets/shaders/object_id_highlight.vert",
+        "assets/shaders/taa_resolve.frag");
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed());
+
+    uint8_t current[2 * 2 * 4] = {
+        0, 0, 0, 255,     255, 255, 255, 255,
+        0, 0, 0, 255,     255, 255, 255, 255,
+    };
+    uint8_t history[2 * 2 * 4];
+    for (int i = 0; i < 4; ++i) {
+        history[i * 4 + 0] = history[i * 4 + 1] = history[i * 4 + 2] =
+            (i % 2 == 0) ? 50 : 200;
+        history[i * 4 + 3] = 255;
+    }
+    std::vector<float> depth(4, 0.5f);
+    auto currentTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, current, 2, 2);
+    auto historyTex =
+        MakeConstantTexture(*fixture_.device, Format::RGBA8_UNorm, history, 2, 2);
+    auto depthTex = MakeConstantTexture(
+        *fixture_.device, Format::D32_Float,
+        reinterpret_cast<const uint8_t*>(depth.data()), 2, 2);
+
+    const auto draw = [&](float velX) {
+        float velocityData[2 * 2 * 2];
+        for (int i = 0; i < 4; ++i) {
+            velocityData[i * 2 + 0] = velX;
+            velocityData[i * 2 + 1] = 0.0f;
+        }
+        auto velocityTex = MakeConstantTexture(
+            *fixture_.device, Format::RG32_Float,
+            reinterpret_cast<const uint8_t*>(velocityData), 2, 2);
+        GLuint vao = 0;
+        fixture_.gl->GenVertexArrays(1, &vao);
+        fixture_.ClearBlack();
+        fixture_.gl->Viewport(0, 0, kSize, kSize);
+        shader->Bind();
+        const GLuint textures[4] = {
+            dynamic_cast<GL46Texture*>(currentTex.get())->GetGLHandle(),
+            dynamic_cast<GL46Texture*>(historyTex.get())->GetGLHandle(),
+            dynamic_cast<GL46Texture*>(depthTex.get())->GetGLHandle(),
+            dynamic_cast<GL46Texture*>(velocityTex.get())->GetGLHandle()};
+        const char* names[4] = {"u_Current", "u_History", "u_Depth", "u_Velocity"};
+        for (int unit = 0; unit < 4; ++unit) {
+            fixture_.gl->ActiveTexture(GL_TEXTURE0 + unit);
+            fixture_.gl->BindTexture(GL_TEXTURE_2D, textures[unit]);
+            shader->SetInt(names[unit], unit);
+        }
+        shader->SetInt("u_UseVelocity", 1);
+        shader->SetInt("u_UseReprojection", 0);
+        const float texel[2] = {0.5f, 0.5f};
+        shader->SetVec2("u_TexelSize", texel);
+        shader->SetFloat("u_BlendFactor", 0.5f);
+        fixture_.gl->BindVertexArray(vao);
+        fixture_.gl->DrawArrays(GL_TRIANGLES, 0, 3);
+        fixture_.gl->BindVertexArray(0);
+        shader->Unbind();
+        for (int unit = 3; unit >= 0; --unit) {
+            fixture_.gl->ActiveTexture(GL_TEXTURE0 + unit);
+            fixture_.gl->BindTexture(GL_TEXTURE_2D, 0);
+        }
+        fixture_.gl->DeleteVertexArrays(1, &vao);
+        fixture_.gl->Finish();
+        return fixture_.ReadCenter();
+    };
+
+    const auto noVelocity = draw(0.0f);
+    const auto shifted = draw(0.125f);
+    EXPECT_NE(shifted[0], noVelocity[0])
+        << "velocity must move the history sample";
+
+    // Huge velocity -> history uv is off-screen -> rejected to the current
+    // uv. The weight boost also halves the history weight, so allow a
+    // small tolerance rather than byte equality.
+    const auto rejected = draw(5.0f);
+    EXPECT_NEAR(rejected[0], noVelocity[0], 3)
+        << "off-screen history is rejected";
 }
 
 TEST_F(GL46GraphicsTest, DofCocPixel) {

@@ -5,6 +5,7 @@
 #include "Engine/Core/RHI/Handle.h"
 #include "Engine/Core/Renderer/PerspectiveCamera.h"
 #include "Engine/Core/RHI/RenderPacket.h"
+#include "Engine/Core/RHI/VelocityHistory.h"
 #include "Engine/Core/RHI/IRHIVertexArray.h"
 #include "Engine/Core/RHI/IRHIVertexBuffer.h"
 #include "Engine/Core/RHI/IRHIIndexBuffer.h"
@@ -255,6 +256,20 @@ namespace AssetImport { struct MeshMaterialBinding; }
         uint32_t RenderObjectIds(const std::vector<GameObject*>& objects,
                                  std::shared_ptr<Shader> shader);
 
+        /// TAA velocity pass (9.310): draws screen-space velocity
+        /// (currUV - prevUV) for every visible static mesh with the given
+        /// shader (u_Model/u_PrevModel/u_CurrViewProj/u_PrevViewProj are
+        /// set here). Maintains the per-entity previous-model history:
+        /// first frame, scene reset or hidden->visible yields zero
+        /// velocity. Both matrices must be UNJITTERED.
+        uint32_t RenderVelocity(const std::vector<GameObject*>& objects,
+                                std::shared_ptr<Shader> shader,
+                                const Mat4& currUnjitteredViewProj,
+                                const Mat4& prevUnjitteredViewProj);
+
+        /// Clears the velocity history (scene switch / load).
+        void ResetVelocityHistory() { m_VelocityHistory.Reset(); }
+
         // ═══════════════════════════════════════════════
         // 【RHI v2 新路径】
         // ═══════════════════════════════════════════════
@@ -322,6 +337,9 @@ namespace AssetImport { struct MeshMaterialBinding; }
         HiZOcclusionTest m_HiZTest;
         uint32_t m_HiZCulled = 0;
         std::unique_ptr<IPrimitiveBatch> m_Batch;
+        /// Per-entity previous model matrices for the velocity pass.
+        /// (MeshRenderer lives in Engine, the helper in Engine::RHI.)
+        RHI::VelocityHistory m_VelocityHistory;
 
         void InitFullscreenQuad();
         void RenderFullscreenQuad();

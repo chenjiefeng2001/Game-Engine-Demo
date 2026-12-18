@@ -1191,6 +1191,18 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
       Log::Warn("[Bloom] shader build failed; bloom disabled");
     }
   }
+  // Velocity pass for TAA (9.310).
+  m_ProductionVelocityShader = m_Factory.CreateShader(
+      "assets/shaders/velocity.vert", "assets/shaders/velocity.frag");
+  m_ProductionVelocityReady = m_ProductionVelocityShader &&
+                              !m_ProductionVelocityShader->IsFailed() &&
+                              m_ProductionVelocityShader->IsLoaded();
+  if (m_ProductionVelocityReady) {
+    Log::Info("[TAA] velocity pass ready");
+  } else {
+    Log::Warn("[TAA] velocity shader failed to build; per-object velocity disabled");
+    m_ProductionVelocityShader.reset();
+  }
   if (m_ProductionAOPostReady) {
     if (m_GL && m_ProductionAOVao == 0)
       m_GL->GenVertexArrays(1, &m_ProductionAOVao);
@@ -3217,6 +3229,15 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   m_PrevProjMat = meshProjMat;
   m_PrevMatricesValid = true;
 
+  // UNJITTERED pair for the velocity pass (9.310): jitter must never
+  // leak into velocity or static objects would appear to move.
+  const Mat4 prevUnjitteredViewMat = m_PrevUnjitteredViewMat;
+  const Mat4 prevUnjitteredProjMat = m_PrevUnjitteredProjMat;
+  const bool prevUnjitteredValid = m_PrevUnjitteredValid;
+  m_PrevUnjitteredViewMat = viewMat;
+  m_PrevUnjitteredProjMat = projMat;
+  m_PrevUnjitteredValid = true;
+
   // C5-1: DebugDraw BeginFrame before scene geometry
   if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
     Engine::Rendering::DebugDraw::View dbgView{};
@@ -3480,10 +3501,28 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
         }
       }
     }
+
+    // Velocity pass (9.310): only meaningful once history exists (the
+    // first frame has nothing to reproject) and with a valid unjittered
+    // previous pair. A scene switch resets the entity history.
+    uint32_t velocityTexture = 0;
+    if (m_ProductionVelocityReady && prevUnjitteredValid &&
+        m_ProductionTaaHistoryValid && m_Production3DMeshRenderer) {
+      if (m_LastVelocityScene != static_cast<const void*>(&scene)) {
+        m_Production3DMeshRenderer->ResetVelocityHistory();
+        m_LastVelocityScene = static_cast<const void*>(&scene);
+      }
+      if (RenderProductionVelocityPass(
+              targetWidth, targetHeight, meshObjects, projMat, viewMat,
+              prevUnjitteredProjMat, prevUnjitteredViewMat)) {
+        velocityTexture = m_ProductionVelocityTex;
+      }
+    }
+
     taaRan = RenderProductionTaaPost(
         targetWidth, targetHeight, invVpMat,
         prevVpValid ? &prevVpMat : nullptr,
-        m_ProductionRenderTargetDepthTexture);
+        m_ProductionRenderTargetDepthTexture, velocityTexture);
   }
   if (!taaRan && m_ProductionFxaaEnabled && m_PostFxEnabled &&
       viewportWidth <= 0 && aaChannel) {
@@ -3980,11 +4019,92 @@ void Application::SetProductionAAType(AAType type) {
   m_ProductionTaaHistoryValid = false;
 }
 
+bool Application::RenderProductionVelocityPass(
+    uint32_t targetWidth, uint32_t targetHeight,
+    const std::vector<GameObject*>& objects,
+    const Mat4& currProj, const Mat4& currView,
+    const Mat4& prevProj, const Mat4& prevView) {
+  if (!m_GL || !m_ProductionVelocityReady || !m_ProductionVelocityShader ||
+      !m_Production3DMeshRenderer || targetWidth == 0 || targetHeight == 0) {
+    return false;
+  }
+
+  if (m_ProductionVelocityTex == 0 || m_ProductionVelocityWidth != targetWidth ||
+      m_ProductionVelocityHeight != targetHeight) {
+    if (m_ProductionVelocityFbo != 0) {
+      m_GL->DeleteFramebuffers(1, &m_ProductionVelocityFbo);
+      m_ProductionVelocityFbo = 0;
+    }
+    if (m_ProductionVelocityTex != 0) {
+      m_GL->DeleteTextures(1, &m_ProductionVelocityTex);
+      m_ProductionVelocityTex = 0;
+    }
+    m_GL->GenTextures(1, &m_ProductionVelocityTex);
+    m_GL->BindTexture(GL_TEXTURE_2D, m_ProductionVelocityTex);
+    // RG16F: signed screen-space velocity, no filtering needed.
+    m_GL->TexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, static_cast<GLint>(targetWidth),
+                     static_cast<GLint>(targetHeight), 0, GL_RG, GL_FLOAT,
+                     nullptr);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    m_GL->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_GL->GenFramebuffers(1, &m_ProductionVelocityFbo);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionVelocityFbo);
+    m_GL->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, m_ProductionVelocityTex, 0);
+    const GLenum drawBuffer[1] = {GL_COLOR_ATTACHMENT0};
+    m_GL->DrawBuffers(1, drawBuffer);
+    if (m_GL->CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      Log::Warn("[TAA] velocity framebuffer incomplete; per-object velocity disabled");
+      m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+      m_GL->DeleteFramebuffers(1, &m_ProductionVelocityFbo);
+      m_ProductionVelocityFbo = 0;
+      m_GL->DeleteTextures(1, &m_ProductionVelocityTex);
+      m_ProductionVelocityTex = 0;
+      m_ProductionVelocityWidth = 0;
+      m_ProductionVelocityHeight = 0;
+      return false;
+    }
+    m_ProductionVelocityWidth = targetWidth;
+    m_ProductionVelocityHeight = targetHeight;
+  }
+
+  Mat4 currViewProj;
+  Mat4 prevViewProj;
+  Mat4Multiply(currProj, currView, currViewProj);
+  Mat4Multiply(prevProj, prevView, prevViewProj);
+
+  const bool depthWasEnabled = m_GL->IsEnabled(GL_DEPTH_TEST) != 0;
+  const bool blendWasEnabled = m_GL->IsEnabled(GL_BLEND) != 0;
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionVelocityFbo);
+  m_GL->Viewport(0, 0, static_cast<GLint>(targetWidth),
+                 static_cast<GLint>(targetHeight));
+  m_GL->Disable(GL_SCISSOR_TEST);
+  m_GL->Disable(GL_DEPTH_TEST);
+  m_GL->Disable(GL_BLEND);
+  // Sentinel: nothing drawn here -> pure camera reprojection in the resolve.
+  const float sentinel = -1000.0f;
+  m_GL->ClearColor(sentinel, sentinel, 0.0f, 1.0f);
+  m_GL->Clear(GL_COLOR_BUFFER_BIT);
+
+  const uint32_t draws = m_Production3DMeshRenderer->RenderVelocity(
+      objects, m_ProductionVelocityShader, currViewProj, prevViewProj);
+
+  if (depthWasEnabled) m_GL->Enable(GL_DEPTH_TEST);
+  else m_GL->Disable(GL_DEPTH_TEST);
+  if (blendWasEnabled) m_GL->Enable(GL_BLEND);
+  else m_GL->Disable(GL_BLEND);
+  m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  return draws > 0;
+}
+
 bool Application::RenderProductionTaaPost(uint32_t targetWidth,
                                           uint32_t targetHeight,
                                           const Mat4& inverseViewProj,
                                           const Mat4* prevViewProj,
-                                          uint32_t depthTexture) {
+                                          uint32_t depthTexture,
+                                          uint32_t velocityTexture) {
   if (!m_GL || !m_ProductionTaaReady || !m_ProductionTaaShader ||
       m_ProductionAOVao == 0 || m_ProductionRenderTargetFbo == 0 ||
       targetWidth == 0 || targetHeight == 0) {
@@ -4095,11 +4215,23 @@ bool Application::RenderProductionTaaPost(uint32_t targetWidth,
     m_GL->BindTexture(GL_TEXTURE_2D, depthTexture);
     taa->SetInt("u_Depth", 2);
   }
+  // Per-object velocity (9.310): the resolve dilates it to the closest
+  // depth and falls back to camera reprojection on sentinel pixels.
+  if (velocityTexture != 0) {
+    m_GL->ActiveTexture(GL_TEXTURE3);
+    m_GL->BindTexture(GL_TEXTURE_2D, velocityTexture);
+    taa->SetInt("u_Velocity", 3);
+    taa->SetInt("u_UseVelocity", 1);
+  } else {
+    taa->SetInt("u_UseVelocity", 0);
+  }
   m_GL->BindVertexArray(m_ProductionAOVao);
   m_GL->DrawArrays(GL_TRIANGLES, 0, 3);
   if (auto *context = GetRenderContext()) context->AddDrawCalls(1);
   m_GL->BindVertexArray(0);
   taa->Unbind();
+  m_GL->ActiveTexture(GL_TEXTURE3);
+  m_GL->BindTexture(GL_TEXTURE_2D, 0);
   m_GL->ActiveTexture(GL_TEXTURE2);
   m_GL->BindTexture(GL_TEXTURE_2D, 0);
   m_GL->ActiveTexture(GL_TEXTURE1);
