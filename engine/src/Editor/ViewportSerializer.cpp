@@ -47,6 +47,8 @@ namespace {
             s_Log.Error("Viewport config missing object field 'Camera'");
             return false;
         }
+        // Legacy field "VisibilityMask" (removed in 9.309) is
+        // deliberately ignored on load: old files stay readable.
         if (!TypeOk(json, "Name", nlohmann::json::value_t::string) ||
             !TypeOk(json, "ShowGrid", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "ShowGizmos", nlohmann::json::value_t::boolean) ||
@@ -58,7 +60,6 @@ namespace {
             !IntOk(json, "CurrentMode") ||
             !IntOk(json, "GizmoMode") ||
             !IntOk(json, "GridSubdivision") ||
-            !IntOk(json, "VisibilityMask") ||
             !NumOk(json, "SnapValue") ||
             !NumOk(json, "CameraFlySpeed") ||
             !NumOk(json, "GridSize") ||
@@ -135,7 +136,6 @@ namespace Engine {
             {"ShowGridAxis",      config.ShowGridAxis},
             {"ShowSelectionOutline", config.ShowSelectionOutline},
             {"CurrentMode",       static_cast<int>(config.CurrentMode)},
-            {"VisibilityMask",    config.VisibilityMask},
             {"GizmoLocal",        config.GizmoLocal},
             {"GizmoMode",         config.GizmoMode},
             {"SnapEnabled",       config.SnapEnabled},
@@ -163,7 +163,6 @@ namespace Engine {
         config.ShowGridAxis       = json.value("ShowGridAxis",        true);
         config.ShowSelectionOutline = json.value("ShowSelectionOutline", true);
         config.CurrentMode        = static_cast<ViewMode>(json.value("CurrentMode", 0));
-        config.VisibilityMask     = json.value("VisibilityMask",      0xFFFFFFFFu);
         config.GizmoLocal         = json.value("GizmoLocal",          false);
         config.GizmoMode          = json.value("GizmoMode",           0);
         config.SnapEnabled        = json.value("SnapEnabled",         false);
@@ -329,10 +328,6 @@ namespace Engine {
             cfg.ShowPostProcessing = false;
             cfg.CurrentMode = ViewMode::Wireframe;
             // 显示碰撞体层级
-            cfg.SetLayerVisible(ViewportLayer::CollisionDebug, true);
-            cfg.SetLayerVisible(ViewportLayer::StaticGeometry, true);
-            cfg.SetLayerVisible(ViewportLayer::SkeletonDebug, false);
-            cfg.SetLayerVisible(ViewportLayer::Particles, false);
             presets["Physics Debug"] = std::move(cfg);
         }
 
@@ -371,9 +366,6 @@ namespace Engine {
             cfg.ShowPostProcessing = true;
             cfg.ShowGridAxis = true;
             cfg.ShowSelectionOutline = true;
-            cfg.VisibilityMask = 0xFFFFFFFF;
-            cfg.SetLayerVisible(ViewportLayer::CollisionDebug, true);
-            cfg.SetLayerVisible(ViewportLayer::SkeletonDebug, true);
             presets["Full Debug"] = std::move(cfg);
         }
 
@@ -392,7 +384,6 @@ namespace Engine {
             cfg.Camera.Yaw = 0.0f;
             cfg.Camera.Distance = 100.0f;
             cfg.Camera.FarClip = 5000.0f;
-            cfg.VisibilityMask = 0x00000001; // 只显示静态几何体
             presets["Minimap"] = std::move(cfg);
         }
 
