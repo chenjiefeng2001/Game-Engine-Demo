@@ -2595,6 +2595,54 @@ namespace Engine {
         shader->Unbind();
         return draws;
     }
+    uint32_t MeshRenderer::RenderVelocity(
+        const std::vector<GameObject*>& objects,
+        std::shared_ptr<Shader> shader,
+        const Mat4& currUnjitteredViewProj,
+        const Mat4& prevUnjitteredViewProj) {
+        if (!shader) return 0;
+        uint32_t draws = 0;
+
+        shader->Bind();
+        shader->SetMat4("u_CurrViewProj", currUnjitteredViewProj.Data());
+        shader->SetMat4("u_PrevViewProj", prevUnjitteredViewProj.Data());
+
+        m_VelocityHistory.BeginFrame();
+        for (auto* obj : objects) {
+            if (!obj || !obj->IsActive()) continue;
+            auto* meshComp = obj->GetComponent<MeshComponent>();
+            if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+                continue;
+            const auto gpu = GetOrCreateGpuMesh(
+                meshComp->GetMesh(), meshComp->GetAssetIdentity());
+            if (!gpu) continue;
+
+            const Mat4& model = obj->GetTransform().GetWorldMatrix();
+            // Scene entity ID is stable across frames; the component-level
+            // GameObject ID is the fallback for detached objects.
+            const uint64 entityId = obj->GetSceneEntityId() != 0
+                                        ? obj->GetSceneEntityId()
+                                        : static_cast<uint64>(obj->GetID());
+            const Mat4 prevModel = m_VelocityHistory.PrevModelFor(entityId, model);
+            shader->SetMat4("u_Model", model.Data());
+            shader->SetMat4("u_PrevModel", prevModel.Data());
+
+            gpu->GetVertexArray()->Bind();
+            if (gpu->Spans().empty()) {
+                m_Context.DrawIndexed(gpu->GetVertexArray());
+                ++draws;
+            } else {
+                for (const MeshGpuSpan& span : gpu->Spans()) {
+                    m_Context.DrawIndexedRange(gpu->GetVertexArray(),
+                                               span.firstIndex, span.indexCount);
+                    ++draws;
+                }
+            }
+        }
+        m_VelocityHistory.EndFrame();
+        shader->Unbind();
+        return draws;
+    }
     uint64 MeshRenderer::UploadMesh_RHI(const std::shared_ptr<Mesh>& mesh) {
         if (!mesh || !mesh->IsValid()) return 0;
 

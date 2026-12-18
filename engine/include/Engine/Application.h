@@ -250,7 +250,8 @@ public:
   bool RenderProductionTaaPost(uint32_t targetWidth, uint32_t targetHeight,
                                const Mat4& inverseViewProj,
                                const Mat4* prevViewProj,
-                               uint32_t depthTexture);
+                               uint32_t depthTexture,
+                               uint32_t velocityTexture);
 
   // Bloom (9.298): opt-in via r_bloom (default off keeps pixel goldens
   // stable). Half-res dual-Kawase chain with the post_bloom_* shaders.
@@ -882,6 +883,26 @@ private:
   Mat4 m_PrevViewMat;
   Mat4 m_PrevProjMat;
   bool m_PrevMatricesValid = false;
+
+  // TAA velocity (9.310): UNJITTERED previous matrices (separate from
+  // m_PrevProjMat, whose jittered semantics are unchanged) plus the
+  // RG16F velocity target the pass writes.
+  Mat4 m_PrevUnjitteredViewMat;
+  Mat4 m_PrevUnjitteredProjMat;
+  bool m_PrevUnjitteredValid = false;
+  std::shared_ptr<class Shader> m_ProductionVelocityShader;
+  bool m_ProductionVelocityReady = false;
+  uint32_t m_ProductionVelocityFbo = 0;
+  uint32_t m_ProductionVelocityTex = 0;
+  uint32_t m_ProductionVelocityWidth = 0;
+  uint32_t m_ProductionVelocityHeight = 0;
+  const void* m_LastVelocityScene = nullptr;
+
+  bool RenderProductionVelocityPass(
+      uint32_t targetWidth, uint32_t targetHeight,
+      const std::vector<class GameObject*>& objects,
+      const Mat4& currProj, const Mat4& currView,
+      const Mat4& prevProj, const Mat4& prevView);
 
   // Production bloom state (9.298): shaders in stage order
   // (extract, down, up, composite), two half-res ping-pong targets and a
