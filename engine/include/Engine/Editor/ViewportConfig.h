@@ -60,29 +60,6 @@ namespace Engine {
         // ── 渲染模式 ──
         ViewMode CurrentMode = ViewMode::Normal;
 
-        // ── 可见性遮罩 (Visibility Mask) ──
-        // 每一位代表一个渲染层级：
-        //   bit 0: 静态几何体 (Static Geometry)
-        //   bit 1: 动态物体    (Dynamic Objects)
-        //   bit 2: 灯光图标    (Light Icons)
-        //   bit 3: 粒子系统    (Particles)
-        //   bit 4: 触发器/区域 (Trigger Volumes)
-        //   bit 5: 碰撞体可视化 (Collision Visualization)
-        //   bit 6: 骨骼/蒙皮  (Skeleton / Skinning Debug)
-        uint32 VisibilityMask = 0xFFFFFFFF;
-
-        // ── 辅助方法 ──
-        bool IsLayerVisible(uint32 layerIndex) const {
-            return (VisibilityMask & (1u << layerIndex)) != 0;
-        }
-
-        void SetLayerVisible(uint32 layerIndex, bool visible) {
-            if (visible)
-                VisibilityMask |= (1u << layerIndex);
-            else
-                VisibilityMask &= ~(1u << layerIndex);
-        }
-
         // ── Gizmo 空间控制 ──
         bool GizmoLocal = false;     ///< true=Local, false=World
         int  GizmoMode  = 0;         ///< 0=Translate, 1=Rotate, 2=Scale

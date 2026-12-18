@@ -87,12 +87,13 @@ ViewportConfig MakeConfig(const std::string& name) {
 TEST(ViewportSerializerTest, Serialize_EmitsSeventeenTopLevelKeys)
 {
     const auto j = ViewportSerializer::Serialize(ViewportConfig{});
-    EXPECT_EQ(j.size(), 17u);
+    EXPECT_EQ(j.size(), 16u); // one fewer after the layer mask removal
     EXPECT_TRUE(j.contains("Name"));
     EXPECT_TRUE(j.contains("Camera"));
     EXPECT_TRUE(j.contains("ShowGrid"));
     EXPECT_TRUE(j.contains("CurrentMode"));
-    EXPECT_TRUE(j.contains("VisibilityMask"));
+    EXPECT_FALSE(j.contains("VisibilityMask"))
+        << "the removed layer mask must not be serialized";
     EXPECT_TRUE(j.contains("GridSubdivision"));
 }
 
@@ -114,14 +115,6 @@ TEST(ViewportSerializerTest, Serialize_StoresProjectionTypeAsInteger)
     const auto j = ViewportSerializer::Serialize(c);
     EXPECT_TRUE(j["Camera"]["Type"].is_number_integer());
     EXPECT_EQ(j["Camera"]["Type"].get<int>(), static_cast<int>(ProjectionType::Orthographic));
-}
-
-TEST(ViewportSerializerTest, Serialize_StoresVisibilityMaskAsUnsigned)
-{
-    ViewportConfig c;
-    c.VisibilityMask = 0x00000005u;
-    const auto j = ViewportSerializer::Serialize(c);
-    EXPECT_EQ(j["VisibilityMask"].get<uint32>(), 0x00000005u);
 }
 
 TEST(ViewportSerializerTest, Serialize_DefaultCameraMatchesStructDefaults)
@@ -148,7 +141,6 @@ TEST(ViewportSerializerTest, Deserialize_EmptyCameraObject_UsesDocumentedDefault
     EXPECT_TRUE(c.ShowGridAxis);
     EXPECT_TRUE(c.ShowSelectionOutline);
     EXPECT_EQ(c.CurrentMode, ViewMode::Normal);
-    EXPECT_EQ(c.VisibilityMask, 0xFFFFFFFFu);
     EXPECT_FALSE(c.GizmoLocal);
     EXPECT_EQ(c.GizmoMode, 0);
     EXPECT_FALSE(c.SnapEnabled);
@@ -202,7 +194,6 @@ TEST(ViewportSerializerTest, RoundTrip_AllFieldsPreserved)
     src.ShowGridAxis = false;
     src.ShowSelectionOutline = false;
     src.CurrentMode = ViewMode::Wireframe;
-    src.VisibilityMask = 0x000000FFu;
     src.GizmoLocal = true;
     src.GizmoMode = 2;
     src.SnapEnabled = true;
@@ -230,7 +221,6 @@ TEST(ViewportSerializerTest, RoundTrip_AllFieldsPreserved)
     EXPECT_FALSE(c.ShowGridAxis);
     EXPECT_FALSE(c.ShowSelectionOutline);
     EXPECT_EQ(c.CurrentMode, ViewMode::Wireframe);
-    EXPECT_EQ(c.VisibilityMask, 0x000000FFu);
     EXPECT_TRUE(c.GizmoLocal);
     EXPECT_EQ(c.GizmoMode, 2);
     EXPECT_TRUE(c.SnapEnabled);
@@ -251,16 +241,16 @@ TEST(ViewportSerializerTest, RoundTrip_AllFieldsPreserved)
     EXPECT_FLOAT_EQ(c.Camera.Distance, 33.0f);
 }
 
-TEST(ViewportSerializerTest, RoundTrip_VisibilityMaskBitPattern)
+TEST(ViewportSerializerTest, Deserialize_LegacyVisibilityMaskIsIgnored)
 {
+    // The layer mask was stored-not-applied and removed (9.309); files
+    // written by older builds still contain it and must stay readable.
     ViewportConfig src;
-    src.VisibilityMask = 0;
-    src.SetLayerVisible(ViewportLayer::StaticGeometry, true);
-    src.SetLayerVisible(ViewportLayer::CollisionDebug, true);
-    const auto c = ViewportSerializer::Deserialize(ViewportSerializer::Serialize(src));
-    EXPECT_TRUE(c.IsLayerVisible(ViewportLayer::StaticGeometry));
-    EXPECT_TRUE(c.IsLayerVisible(ViewportLayer::CollisionDebug));
-    EXPECT_FALSE(c.IsLayerVisible(ViewportLayer::Particles));
+    auto json = ViewportSerializer::Serialize(src); // already a json object
+    json["VisibilityMask"] = 0x00000001u;
+    const auto c = ViewportSerializer::Deserialize(json);
+    EXPECT_EQ(c.Name, src.Name);
+    EXPECT_EQ(c.CurrentMode, src.CurrentMode);
 }
 
 TEST(ViewportSerializerTest, RoundTrip_HighViewModeValue)
@@ -276,7 +266,6 @@ TEST(ViewportSerializerTest, RoundTrip_DefaultConfig)
     ViewportConfig src;
     const auto c = ViewportSerializer::Deserialize(ViewportSerializer::Serialize(src));
     EXPECT_FLOAT_EQ(c.Camera.FOV, 60.0f);
-    EXPECT_EQ(c.VisibilityMask, 0xFFFFFFFFu);
 }
 
 // ── 多视口布局 ─────────────────────────────────────────────────────────
@@ -378,7 +367,6 @@ TEST(ViewportSerializerTest, LoadPresetsFromFile_RoundTripsAllEntries)
     a.CurrentMode = ViewMode::Unlit;
     src["level"] = a;
     ViewportConfig b = MakeConfig("physics");
-    b.VisibilityMask = 0x10u;
     src["physics"] = b;
     ASSERT_TRUE(ViewportSerializer::SavePresetsToFile(src, f.path()));
 
@@ -388,7 +376,6 @@ TEST(ViewportSerializerTest, LoadPresetsFromFile_RoundTripsAllEntries)
     EXPECT_EQ(out.at("level").Name, "level");
     EXPECT_FLOAT_EQ(out.at("level").GridSize, 33.0f);
     EXPECT_EQ(out.at("level").CurrentMode, ViewMode::Unlit);
-    EXPECT_EQ(out.at("physics").VisibilityMask, 0x10u);
 }
 
 TEST(ViewportSerializerTest, GetDefaultPresets_ReturnsSixNamedPresets)
@@ -425,7 +412,7 @@ TEST(ViewportSerializerTest, GetDefaultPresets_LevelDesign_ExpectedCameraAndTogg
     EXPECT_FLOAT_EQ(c.Camera.Yaw, -45.0f);
 }
 
-TEST(ViewportSerializerTest, GetDefaultPresets_PhysicsDebug_TogglesAndLayerMask)
+TEST(ViewportSerializerTest, GetDefaultPresets_PhysicsDebug_Toggles)
 {
     const auto p = ViewportSerializer::GetDefaultPresets();
     const auto& c = p.at("Physics Debug");
@@ -433,10 +420,6 @@ TEST(ViewportSerializerTest, GetDefaultPresets_PhysicsDebug_TogglesAndLayerMask)
     EXPECT_TRUE(c.ShowGrid);
     EXPECT_FALSE(c.ShowGizmos);
     EXPECT_FALSE(c.ShowPostProcessing);
-    EXPECT_TRUE(c.IsLayerVisible(ViewportLayer::CollisionDebug));
-    EXPECT_TRUE(c.IsLayerVisible(ViewportLayer::StaticGeometry));
-    EXPECT_FALSE(c.IsLayerVisible(ViewportLayer::SkeletonDebug));
-    EXPECT_FALSE(c.IsLayerVisible(ViewportLayer::Particles));
 }
 
 TEST(ViewportSerializerTest, GetDefaultPresets_TopDown_HasVerticalCamera)
@@ -454,7 +437,6 @@ TEST(ViewportSerializerTest, GetDefaultPresets_Minimap_SingleLayerAndFarClip)
 {
     const auto p = ViewportSerializer::GetDefaultPresets();
     const auto& c = p.at("Minimap");
-    EXPECT_EQ(c.VisibilityMask, 0x00000001u);
     EXPECT_FLOAT_EQ(c.Camera.FarClip, 5000.0f);
     EXPECT_FLOAT_EQ(c.Camera.Pitch, -90.0f);
     EXPECT_FALSE(c.ShowGrid);

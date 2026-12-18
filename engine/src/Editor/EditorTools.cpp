@@ -69,18 +69,6 @@ namespace Engine {
             ENGINE_LOG_INFO("CameraBookmark", "Loaded bookmark {}: '{}'", index + 1, bm.name);
         }
 
-        /** 重命名书签 */
-        void RenameBookmark(int index, const std::string& name) {
-            if (index < 0 || index >= kMaxBookmarks) return;
-            m_Bookmarks[index].name = name;
-        }
-
-        const CameraBookmark& GetBookmark(int index) const {
-            return m_Bookmarks[index];
-        }
-
-        int GetCount() const { return kMaxBookmarks; }
-
         /** 处理快捷键（外部调用） */
         bool HandleShortcuts(EditorCamera& camera) {
             IInput* input = Input::Get();
@@ -192,15 +180,8 @@ namespace Engine {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // 7. 摄像机聚焦实现
+    // 书签快捷键对外入口
     // ═══════════════════════════════════════════════════════════════
-
-    void FocusCameraOnObject(EditorCamera& camera, const Vec3& targetPos, float radius) {
-        camera.SetFocusPoint(targetPos);
-        camera.SetDistance(radius * 2.5f);
-        ENGINE_LOG_INFO("Editor", "Camera focused on position (%.1f, %.1f, %.1f), dist=%.1f",
-                        targetPos.x, targetPos.y, targetPos.z, radius * 2.5f);
-    }
 
     bool HandleCameraBookmarkShortcuts(EditorCamera& camera) {
         return s_BookmarkManager.HandleShortcuts(camera);

@@ -41,58 +41,6 @@ namespace Engine {
     };
 
     // ═══════════════════════════════════════════════════════════════
-    // 1. 变换工具模式
-    // ═══════════════════════════════════════════════════════════════
-
-    enum class GizmoOperation : uint8 {
-        Translate   = 0,
-        Rotate      = 1,
-        Scale       = 2,
-        Rect        = 3,   ///< 矩形选择
-        COUNT
-    };
-
-    enum class GizmoSpace : uint8 {
-        World   = 0,
-        Local   = 1,
-        Parent  = 2,   ///< 以父级坐标系为参考
-        COUNT
-    };
-
-    enum class PivotMode : uint8 {
-        Center  = 0,   ///< 围绕选中物体的平均中心
-        Pivot   = 1,   ///< 围绕各自轴心
-        COUNT
-    };
-
-    inline const char* GizmoOperationName(GizmoOperation op) {
-        switch (op) {
-            case GizmoOperation::Translate: return "Translate";
-            case GizmoOperation::Rotate:    return "Rotate";
-            case GizmoOperation::Scale:     return "Scale";
-            case GizmoOperation::Rect:      return "Rect Select";
-            default: return "Unknown";
-        }
-    }
-
-    inline const char* GizmoSpaceName(GizmoSpace s) {
-        switch (s) {
-            case GizmoSpace::World:  return "World";
-            case GizmoSpace::Local:  return "Local";
-            case GizmoSpace::Parent: return "Parent";
-            default: return "Unknown";
-        }
-    }
-
-    inline const char* PivotModeName(PivotMode p) {
-        switch (p) {
-            case PivotMode::Center: return "Center";
-            case PivotMode::Pivot:  return "Pivot";
-            default: return "Unknown";
-        }
-    }
-
-    // ═══════════════════════════════════════════════════════════════
     // 2. 选择模式 & 吸附模式
     // ═══════════════════════════════════════════════════════════════
 

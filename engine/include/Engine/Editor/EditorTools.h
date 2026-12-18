@@ -80,9 +80,5 @@ namespace Engine {
      */
     void RestoreIsolationFromScene(Scene& scene, IsolationState& isolation);
 
-    // ═══════════════════════════════════════════════════════════════
-    // 4. 摄像机聚焦
-    // ═══════════════════════════════════════════════════════════════
-    void FocusCameraOnObject(EditorCamera& camera, const Vec3& targetPos, float radius);
 
 } // namespace Engine
