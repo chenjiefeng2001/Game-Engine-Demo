@@ -147,9 +147,6 @@ public static class PlayerLogProtocol
             name = name,
         });
 
-    public static string CreateByeLine()
-        => "{\"type\":\"bye\"}";
-
     public static string CreateLogLine(EngineLogRecordView record)
         => JsonSerializer.Serialize(new
         {

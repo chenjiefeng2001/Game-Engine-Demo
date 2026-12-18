@@ -167,65 +167,14 @@ namespace Engine {
         explicit EntitySelectedEvent(class GameObject* entity) : Entity(entity) {}
     };
 
-    /** 物体取消选中 / 清空选择 */
-    struct SelectionClearedEvent {};
-
-    /** 场景播放状态变更 */
-    struct ScenePlayStateEvent {
-        enum State { Edit, Play, Pause } NewState = Edit;
-    };
-
     /** 场景被切换（Play/Stop 时触发） */
     struct SceneSwitchedEvent {
         class Scene* ActiveScene = nullptr;
     };
 
-    /** 物体变换被修改（Inspector / Gizmo 修改时触发） */
-    struct TransformModifiedEvent {
-        class GameObject* Entity = nullptr;
-    };
-
-    /** 组件被添加/移除 */
-    struct ComponentChangedEvent {
-        class GameObject* Entity = nullptr;
-        const char* ComponentType = nullptr;
-        bool Added = true;
-    };
-
-    /** 请求聚焦到某个物体 */
-    struct FocusEntityRequest {
-        class GameObject* Entity = nullptr;
-    };
-
-    // ═══════════════════════════════════════════════════════════════
-    // ECS 集成事件
-    // ═══════════════════════════════════════════════════════════════
-
-    /** ECS 实体创建 */
-    struct ECS_EntityCreatedEvent {
-        class EntityHandle Entity;
-    };
-
-    /** ECS 实体销毁 */
-    struct ECS_EntityDestroyedEvent {
-        class EntityHandle Entity;
-    };
-
-    /** ECS 组件添加 */
-    struct ECS_ComponentAddedEvent {
-        class EntityHandle Entity;
-        uint32 ComponentTypeID = 0;
-    };
-
-    /** ECS 组件移除 */
-    struct ECS_ComponentRemovedEvent {
-        class EntityHandle Entity;
-        uint32 ComponentTypeID = 0;
-    };
-
-    /** ECS 系统更新（每帧触发） */
-    struct ECS_SystemUpdateEvent {
-        float32 DeltaTime = 0.0f;
-    };
+    // 9.307 清理：SelectionClearedEvent / ScenePlayStateEvent /
+    // TransformModifiedEvent / ComponentChangedEvent / FocusEntityRequest
+    // 与 ECS_* 五个事件全仓从未被发布或订阅，已删除；需要时随消费者
+    // 一起引入（ECS_* 的词汇归 ECS 分支，合并时留意）。
 
 } // namespace Engine
