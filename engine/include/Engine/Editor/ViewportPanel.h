@@ -8,6 +8,8 @@
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -141,6 +143,13 @@ namespace Engine {
         bool GetGizmoSnapEnabled() const { return m_SnapEnabled; }
         void SetGizmoSnapValue(float value) { m_SnapValue = value; }
         float GetGizmoSnapValue() const { return m_SnapValue; }
+        /// Rotation snap in degrees for the rotate gizmo (9.308). Was
+        /// hardcoded to 45; clamped to [1,180], non-finite rejected.
+        void SetRotationSnapDegrees(float degrees) {
+            if (!std::isfinite(degrees)) return;
+            m_RotationSnapDegrees = (std::max)(1.0f, (std::min)(180.0f, degrees));
+        }
+        float GetRotationSnapDegrees() const { return m_RotationSnapDegrees; }
 
         /// 把 ABI 的 4 值 Gizmo 模式（Select/Translate/Rotate/Scale）映射到
         /// ViewportTool。**不能直接强转**：ViewportTool 多一个 Hand
@@ -294,6 +303,7 @@ namespace Engine {
         std::vector<GizmoDragSnapshot> m_GizmoDragStart;
         bool m_GizmoLocal = false, m_SnapEnabled = false;
         float m_SnapValue = 0.5f;
+        float m_RotationSnapDegrees = 45.0f;
 
         // ── Phase 7: FBO readback ──
         bool m_ReadbackEnabled = false;

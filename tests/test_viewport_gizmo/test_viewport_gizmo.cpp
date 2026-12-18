@@ -582,6 +582,22 @@ TEST(ViewportPanelMultiGizmo, WorldDeltaAppliesThroughParentInverse) {
     EXPECT_NEAR(spun.GetTransform().GetPosition().z, -1.0f, 1e-4f);
 }
 
+// 旋转捕捉角（9.308）：可配置，钳制 [1,180]，非有限值拒绝。
+TEST(ViewportPanelGizmoState, RotationSnapIsConfigurableAndClamped) {
+    ViewportPanel vp("gizmo-test");
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 45.0f);
+
+    vp.SetRotationSnapDegrees(15.0f);
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 15.0f);
+    vp.SetRotationSnapDegrees(0.0f);
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 1.0f);
+    vp.SetRotationSnapDegrees(1000.0f);
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 180.0f);
+    vp.SetRotationSnapDegrees(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 180.0f)
+        << "non-finite is rejected, previous value kept";
+}
+
 // 枢轴模式（9.291）：Median=平均、Active=主选中（列表末尾）。
 TEST(ViewportPanelPivot, MedianAndActivePivotModes) {
     const std::vector<Engine::Vec3> positions = {
