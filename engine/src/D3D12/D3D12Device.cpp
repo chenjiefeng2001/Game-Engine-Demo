@@ -20,6 +20,7 @@
 #include <d3d12sdklayers.h>
 #include <D3D12MemAlloc.h>
 #include <dxgi1_5.h>
+#include <dxgidebug.h>
 #include <dxgiformat.h>
 #include <wrl.h>
 #include <algorithm>
@@ -796,6 +797,43 @@ bool D3D12Device::Impl::CheckDeviceLost() {
         deviceLostReason = "device removed: HRESULT=0x"
             + std::to_string(static_cast<uint32_t>(reason));
         Log::Error("[D3D12] {}", deviceLostReason);
+        // DRED: last completed GPU op per command list + page fault VA.
+        ComPtr<ID3D12DeviceRemovedExtendedData> dred;
+        if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dred)))) {
+            D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs{};
+            if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs))) {
+                for (auto* node = crumbs.pHeadAutoBreadcrumbNode; node;
+                     node = node->pNext) {
+                    const UINT last = node->pLastBreadcrumbValue
+                                          ? *node->pLastBreadcrumbValue : 0;
+                    Log::Error("[D3D12 DRED] cmdlist '{}' via queue '{}': "
+                               "completed {}/{} ops, last op {}",
+                               node->pCommandListDebugNameA
+                                   ? node->pCommandListDebugNameA : "?",
+                               node->pCommandQueueDebugNameA
+                                   ? node->pCommandQueueDebugNameA : "?",
+                               last, node->BreadcrumbCount,
+                               node->pCommandHistory && node->BreadcrumbCount
+                                   ? static_cast<int>(node->pCommandHistory[
+                                         last > 0 ? last - 1 : 0])
+                                   : -1);
+                }
+            }
+            D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
+            if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault))) {
+                Log::Error("[D3D12 DRED] page fault VA 0x{:X}",
+                           static_cast<uint64>(fault.PageFaultVA));
+            }
+        }
+        // A poisoned pipeline cache is a plausible cause of the removal:
+        // drop it so the next run regenerates a clean one.
+        if (pipelineLibrary && !pipelineCachePath.empty()) {
+            std::error_code ec;
+            fs::remove(pipelineCachePath, ec);
+            if (!ec)
+                Log::Warn("[D3D12] device removed; pipeline cache deleted "
+                          "(regenerated on the next run)");
+        }
         return true;
     }
     return false;
@@ -927,6 +965,13 @@ bool D3D12Device::Impl::CreateDescriptorHeaps(uint32_t backBufferCount) {
 
 void D3D12Device::Impl::LoadPipelineCache() {
     if (!device) return;
+    // Diagnosis/escape hatch (9.309): the pipeline library is a binary
+    // cache; a corrupt one has poisoned the device (DRIVER_INTERNAL_ERROR).
+    const char* disableEnv = std::getenv("ENGINE_D3D12_NO_PSO_CACHE");
+    if (disableEnv && disableEnv[0] == '1') {
+        device->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&pipelineLibrary));
+        return;
+    }
     std::ifstream file(pipelineCachePath, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         device->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&pipelineLibrary));
@@ -939,6 +984,12 @@ void D3D12Device::Impl::LoadPipelineCache() {
         if (Failed(device->CreatePipelineLibrary(blob.data(), blob.size(),
                                                   IID_PPV_ARGS(&pipelineLibrary)),
                    "Load pipeline library")) {
+            // Unusable cache: drop it so the next run starts clean.
+            file.close();
+            std::error_code ec;
+            fs::remove(pipelineCachePath, ec);
+            Log::Warn("[D3D12] pipeline cache rejected and deleted: {}",
+                      pipelineCachePath);
             device->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&pipelineLibrary));
         }
     } else {
@@ -948,13 +999,39 @@ void D3D12Device::Impl::LoadPipelineCache() {
 
 void D3D12Device::Impl::SavePipelineCache() {
     if (!pipelineLibrary) return;
+    const char* disableEnv = std::getenv("ENGINE_D3D12_NO_PSO_CACHE");
+    if (disableEnv && disableEnv[0] == '1') return;
     constexpr SIZE_T kInitialSize = 1024 * 1024;
     std::vector<uint8_t> buffer(kInitialSize);
     if (FAILED(pipelineLibrary->Serialize(buffer.data(), buffer.size()))) return;
-    std::ofstream file(pipelineCachePath, std::ios::binary | std::ios::trunc);
-    if (file.is_open())
+    // Atomic write (9.309): a crash mid-write used to leave a truncated
+    // library that poisoned every later run (device removal at PSO
+    // creation). Write the temp file fully, then rename over the target.
+    const std::string tempPath = pipelineCachePath + ".tmp";
+    {
+        std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) return;
         file.write(reinterpret_cast<const char*>(buffer.data()),
                    static_cast<std::streamsize>(buffer.size()));
+        file.flush();
+        if (!file.good()) {
+            file.close();
+            std::error_code ec;
+            fs::remove(tempPath, ec);
+            return;
+        }
+    }
+    std::error_code ec;
+    fs::rename(tempPath, pipelineCachePath, ec);
+    if (ec) {
+        fs::remove(pipelineCachePath, ec);
+        ec.clear();
+        fs::rename(tempPath, pipelineCachePath, ec);
+        if (ec) {
+            Log::Warn("[D3D12] pipeline cache not saved: {}", ec.message());
+            fs::remove(tempPath, ec);
+        }
+    }
 }
 
 // ── Device lifecycle ──────────────────────────────────────────────────
@@ -972,8 +1049,27 @@ bool D3D12Device::Initialize(void* windowHandle, uint32_t width, uint32_t height
     // was observed to crash intermittently at device teardown with it on.
     const char* debugLayerEnv = std::getenv("ENGINE_D3D12_DEBUG_LAYER");
     if (debugLayerEnv && debugLayerEnv[0] == '1' &&
-        SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&m_Impl->debugController))))
+        SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&m_Impl->debugController)))) {
         m_Impl->debugController->EnableDebugLayer();
+        // GPU-based validation is expensive; separate opt-in for
+        // device-removal diagnosis (9.309).
+        const char* gbvEnv = std::getenv("ENGINE_D3D12_GBV");
+        if (gbvEnv && gbvEnv[0] == '1') {
+            ComPtr<ID3D12Debug1> debug1;
+            if (SUCCEEDED(m_Impl->debugController.As(&debug1))) {
+                debug1->SetEnableGPUBasedValidation(TRUE);
+                std::fprintf(stderr, "[D3D12] GPU-based validation enabled\n");
+            }
+        }
+        // DRED must be configured before device creation; breadcrumbs are
+        // dumped when the device is found removed (CheckDeviceLost).
+        ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dredSettings;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings)))) {
+            dredSettings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            dredSettings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            std::fprintf(stderr, "[D3D12] DRED auto-breadcrumbs + page fault enabled\n");
+        }
+    }
 #endif
 
     if (Failed(CreateDXGIFactory1(IID_PPV_ARGS(&m_Impl->factory)), "CreateDXGIFactory1"))
@@ -985,7 +1081,11 @@ bool D3D12Device::Initialize(void* windowHandle, uint32_t width, uint32_t height
         if (m_Impl->factory->EnumAdapters1(i, &candidate) == DXGI_ERROR_NOT_FOUND) break;
         DXGI_ADAPTER_DESC1 desc{};
         candidate->GetDesc1(&desc);
-        if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
+        // WARP is the software adapter: usable for diagnosis (a green
+        // WARP run isolates physical-driver issues), never the default.
+        const char* warpEnv = std::getenv("ENGINE_D3D12_WARP");
+        const bool warpRequested = warpEnv && warpEnv[0] == '1';
+        if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && !warpRequested) continue;
         if (SUCCEEDED(D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0,
                                         IID_PPV_ARGS(&m_Impl->device)))
             || SUCCEEDED(D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_11_0,
@@ -1705,6 +1805,19 @@ void D3D12Device::Shutdown() {
     m_Impl->device.Reset();
     m_Impl->factory.Reset();
     m_Impl->debugController.Reset();
+
+    // Leak diagnosis (9.309): report live DXGI/D3D12 objects after the
+    // device is gone. Opt-in because the report is verbose.
+    const char* reportEnv = std::getenv("ENGINE_DXGI_REPORT_LIVE");
+    if (reportEnv && reportEnv[0] == '1') {
+        ComPtr<IDXGIDebug1> dxgiDebug;
+        if (SUCCEEDED(DXGIGetDebugInterface1(0, IID_PPV_ARGS(&dxgiDebug)))) {
+            dxgiDebug->ReportLiveObjects(DXGI_DEBUG_ALL, DXGI_DEBUG_RLO_DETAIL);
+        } else {
+            std::fprintf(stderr, "[D3D12] DXGI debug interface unavailable "
+                                 "for the live-object report\n");
+        }
+    }
     m_Impl->initialized = false;
 }
 

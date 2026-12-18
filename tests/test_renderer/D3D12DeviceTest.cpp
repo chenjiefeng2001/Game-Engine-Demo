@@ -120,6 +120,36 @@ float4 main() : SV_Target { return float4(0.0, 1.0, 0.0, 1.0); }
     EXPECT_GT(pixels[center + 1], 240) << "G from the pixel shader";
     EXPECT_LT(pixels[center + 2], 16) << "B";
 
+    // ── Second pixel pass in the same process ──
+    // Re-exercises command buffer reuse, the RTV path and the descriptor
+    // ring; this is the repro case for the intermittent device removal
+    // (DXGI_ERROR_INVALID_CALL / SEH) that the diagnostics investigate.
+    TextureDesc colorDesc2 = colorDesc;
+    auto color2 = device->CreateTexture(colorDesc2);
+    ASSERT_NE(color2, nullptr);
+    auto cmd2 = device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd2, nullptr);
+    cmd2->Begin();
+    RenderTargetDesc scope2{};
+    scope2.color[0] = color2.get();
+    scope2.colorCount = 1;
+    scope2.clear = true;
+    scope2.clearColor[0] = 1.0f;
+    scope2.clearColor[3] = 1.0f;
+    cmd2->BeginRendering(scope2);
+    cmd2->SetPipelineState(pso.get());
+    cmd2->SetViewport(vp);
+    cmd2->SetScissorRect(Rect{0, 0, 8, 8});
+    cmd2->SetPrimitiveTopology(PrimitiveTopology::TriangleList);
+    cmd2->Draw(3, 0);
+    cmd2->EndRendering();
+    cmd2->End();
+    cmd2->Submit();
+    device->WaitIdle();
+    std::vector<uint8_t> pixels2;
+    ASSERT_TRUE(d3d->ReadbackTexture(color2.get(), pixels2));
+    EXPECT_GT(pixels2[(4u * 8u + 4u) * 4u + 1], 240) << "second pass G";
+
     // ── Buffer + command list smoke ──
     RHIBufferDesc bd;
     bd.size = 256;
