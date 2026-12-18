@@ -1135,7 +1135,7 @@ void ViewportPanel::DrawGizmos() {
   glm::mat4 proj = glm::make_mat4(m_Camera->GetProjectionMatrixPtr());
   float sv[3] = {m_SnapValue, m_SnapValue, m_SnapValue};
   if (m_CurrentTool == ViewportTool::Rotate)
-    sv[0] = sv[1] = sv[2] = 45.0f;
+    sv[0] = sv[1] = sv[2] = m_RotationSnapDegrees;
   bool snap =
       m_SnapEnabled || (Input::Get() && Input::IsKeyDown(KeyCode::LeftCtrl));
   ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj), op,
@@ -1267,10 +1267,22 @@ void ViewportPanel::DrawOverlay() {
     if (m_SnapEnabled) {
       ImGui::SameLine();
       ImGui::SetNextItemWidth(44);
-      ImGui::DragFloat("##snap", &m_SnapValue, 0.01f, 0.01f, 100.0f, "%.2f");
+      // Rotation has its own increment; the field is shared so the
+      // toolbar width does not depend on the active tool (9.308).
+      if (m_CurrentTool == ViewportTool::Rotate) {
+        float rotationSnap = m_RotationSnapDegrees;
+        if (ImGui::DragFloat("##snapRot", &rotationSnap, 1.0f, 1.0f, 180.0f,
+                             "%.0f")) {
+          SetRotationSnapDegrees(rotationSnap);
+        }
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Rotation snap (degrees)");
+      } else {
+        ImGui::DragFloat("##snap", &m_SnapValue, 0.01f, 0.01f, 100.0f, "%.2f");
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Snap");
+      }
     }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Snap");
 
     ImGui::SameLine();
     VSep();
