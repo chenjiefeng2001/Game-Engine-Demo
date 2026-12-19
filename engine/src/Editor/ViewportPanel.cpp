@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unordered_set>
+#include <unordered_map>
 
 namespace {
 inline glm::vec3 ToGlm(const Engine::Vec3 &v) {
@@ -482,6 +484,9 @@ void ViewportPanel::OnImGui() {
       // X: World/Local gizmo space (Unity convention).
       if (ImGui::IsKeyPressed(ImGuiKey_X))
         ToggleGizmoSpace();
+      // O: object-mode proportional editing toggle (Blender convention).
+      if (ImGui::IsKeyPressed(ImGuiKey_O))
+        ToggleProportionalEditing();
     }
     // Numpad view presets (Blender/Unity/Maya convention):
     // 1 front, 3 right, 7 top; Ctrl inverts to back/left/bottom;
@@ -1346,6 +1351,32 @@ void ViewportPanel::HandleViewportContextMenu() {
     ImGui::Checkbox("Colliders", &m_SelMask.allowColliders);
     ImGui::EndMenu();
   }
+  if (ImGui::MenuItem("Proportional Editing", "O", m_ProportionalEditingEnabled))
+    m_ProportionalEditingEnabled = !m_ProportionalEditingEnabled;
+  if (m_ProportionalEditingEnabled) {
+    if (ImGui::BeginMenu("Proportional Falloff")) {
+      struct FalloffEntry { ProportionalFalloff value; const char* label; };
+      static const FalloffEntry kFalloffs[] = {
+          {ProportionalFalloff::Constant, "Constant"},
+          {ProportionalFalloff::Linear, "Linear"},
+          {ProportionalFalloff::Smooth, "Smooth"},
+          {ProportionalFalloff::Sharp, "Sharp"},
+          {ProportionalFalloff::Sphere, "Sphere"},
+          {ProportionalFalloff::Root, "Root"},
+      };
+      for (const FalloffEntry& entry : kFalloffs) {
+        if (ImGui::MenuItem(entry.label, nullptr,
+                            m_ProportionalFalloff == entry.value))
+          SetProportionalFalloff(entry.value);
+      }
+      ImGui::EndMenu();
+    }
+    float radius = m_ProportionalRadius;
+    if (ImGui::SliderFloat("Proportional Radius", &radius,
+                           kMinProportionalRadius, kMaxProportionalRadius,
+                           "%.2f"))
+      SetProportionalRadius(radius);
+  }
   if (ImGui::BeginMenu("Pivot Mode")) {
     struct Entry { PivotMode mode; const char* label; };
     static const Entry kEntries[] = {
@@ -1435,17 +1466,6 @@ void ViewportPanel::DrawGizmos() {
   default:
     return;
   }
-  // Capture pre-drag transforms while idle; on release the whole
-  // multi-object edit becomes one undo entry (9.276).
-  if (!ImGuizmo::IsUsing()) {
-    m_GizmoDragStart.clear();
-    for (const auto& obj : selectedObjects) {
-      auto& t = obj->GetTransform();
-      m_GizmoDragStart.push_back(
-          {static_cast<uint64>(obj->GetID()), t.GetPosition(),
-           t.GetRotationEuler(), t.GetScale()});
-    }
-  }
   ImGuizmo::SetOrthographic(m_Camera->GetProjectionType() ==
                             CameraProjectionType::Orthographic);
   ImGuizmo::SetDrawlist();
@@ -1466,6 +1486,41 @@ void ViewportPanel::DrawGizmos() {
   const Vec3 pivot = ComputeGizmoPivot(
       positions, m_PivotMode, m_CursorPosition,
       hasBounds ? &selectionBounds : nullptr);
+  // Capture pre-drag transforms (selection + proportional neighbors) while
+  // idle; the whole edit becomes one undo entry on release (9.276/9.334).
+  if (!ImGuizmo::IsUsing()) {
+    m_GizmoDragStart.clear();
+    m_GizmoProportionalTargets.clear();
+    for (const auto& obj : selectedObjects) {
+      auto& t = obj->GetTransform();
+      m_GizmoDragStart.push_back(
+          {static_cast<uint64>(obj->GetID()), t.GetPosition(),
+           t.GetRotationEuler(), t.GetScale()});
+    }
+    if (m_ProportionalEditingEnabled && m_SceneObjectsProvider) {
+      const auto sharedObjects = m_SceneObjectsProvider();
+      std::vector<GameObject*> allObjects;
+      allObjects.reserve(sharedObjects.size());
+      std::unordered_map<GameObject*, std::shared_ptr<GameObject>> byRaw;
+      for (const auto& shared : sharedObjects) {
+        if (!shared) continue;
+        allObjects.push_back(shared.get());
+        byRaw.emplace(shared.get(), shared);
+      }
+      const auto neighbors = CollectProportionalNeighbors(
+          allObjects, roots, pivot, m_ProportionalRadius, m_ProportionalFalloff);
+      m_GizmoProportionalPivot = pivot;
+      for (const ProportionalNeighbor& neighbor : neighbors) {
+        auto it = byRaw.find(neighbor.object);
+        if (it == byRaw.end() || !(neighbor.weight > 0.0f)) continue;
+        auto& t = it->second->GetTransform();
+        m_GizmoDragStart.push_back(
+            {static_cast<uint64>(it->second->GetID()), t.GetPosition(),
+             t.GetRotationEuler(), t.GetScale()});
+        m_GizmoProportionalTargets.push_back({it->second, neighbor.weight});
+      }
+    }
+  }
   glm::vec3 primaryT, primaryS, primarySkew;
   glm::quat primaryR;
   glm::vec4 primaryP;
@@ -1496,6 +1551,8 @@ void ViewportPanel::DrawGizmos() {
                        glm::value_ptr(model), nullptr, snap ? sv : nullptr);
   if (ImGuizmo::IsUsing()) {
     const glm::mat4 delta = model * glm::inverse(pivotBefore);
+    Mat4 deltaMat;
+    Mat4Copy(glm::value_ptr(delta), deltaMat);
     if (multi && m_PivotMode == PivotMode::Individual &&
         m_CurrentTool != ViewportTool::Translate) {
       // Individual Origins: every object rotates/scales around its own
@@ -1513,21 +1570,37 @@ void ViewportPanel::DrawGizmos() {
             glm::mat4_cast(dR) *
             glm::scale(glm::mat4(1.0f), dS) *
             glm::translate(glm::mat4(1.0f), -origin);
-        Mat4 deltaMat;
-        Mat4Copy(glm::value_ptr(localDelta), deltaMat);
+        Mat4 localDeltaMat;
+        Mat4Copy(glm::value_ptr(localDelta), localDeltaMat);
+        ApplyWorldDeltaToTransform(obj->GetTransform(), localDeltaMat);
+      }
+    } else if (multi) {
+      for (const auto& obj : selectedObjects) {
         ApplyWorldDeltaToTransform(obj->GetTransform(), deltaMat);
       }
     } else {
-      Mat4 deltaMat;
-      Mat4Copy(glm::value_ptr(delta), deltaMat);
-      if (multi) {
-        for (const auto& obj : selectedObjects) {
-          ApplyWorldDeltaToTransform(obj->GetTransform(), deltaMat);
-        }
-      } else {
-        // Same world-delta + quaternion decomposition as the multi path
-        // (9.297): the old euler round-trip could flip at gimbal angles.
-        ApplyWorldDeltaToTransform(xf, deltaMat);
+      // Same world-delta + quaternion decomposition as the multi path
+      // (9.297): the old euler round-trip could flip at gimbal angles.
+      ApplyWorldDeltaToTransform(xf, deltaMat);
+    }
+    // 9.334: proportional neighbors follow the same drag with a weighted
+    // world delta around the drag-start pivot (one undo entry on release).
+    if (!m_GizmoProportionalTargets.empty()) {
+      const ProportionalTool proportionalTool =
+          m_CurrentTool == ViewportTool::Translate
+              ? ProportionalTool::Translate
+              : (m_CurrentTool == ViewportTool::Rotate
+                     ? ProportionalTool::Rotate
+                     : ProportionalTool::Scale);
+      for (const ProportionalDragTarget& target : m_GizmoProportionalTargets) {
+        auto neighbor = target.object.lock();
+        if (!neighbor || !(target.weight > 0.0f)) continue;
+        Mat4 weightedDelta;
+        if (!BuildProportionalNeighborDelta(deltaMat, proportionalTool,
+                                            m_GizmoProportionalPivot,
+                                            target.weight, weightedDelta))
+          continue;
+        ApplyWorldDeltaToTransform(neighbor->GetTransform(), weightedDelta);
       }
     }
   }
@@ -1536,7 +1609,11 @@ void ViewportPanel::DrawGizmos() {
   const bool usingNow = ImGuizmo::IsUsing();
   if (!usingNow && m_GizmoWasUsing) {
     std::vector<TransformChangeCommand::Entry> entries;
-    for (const auto& obj : selectedObjects) {
+    std::unordered_set<uint64> appended;
+    const auto appendEntry = [&](GameObject* obj) {
+      if (!obj) return;
+      const uint64 objectId = static_cast<uint64>(obj->GetID());
+      if (!appended.insert(objectId).second) return;
       TransformChangeCommand::Entry entry =
           TransformChangeCommand::Capture(*obj);
       for (const auto& old : m_GizmoDragStart) {
@@ -1550,11 +1627,15 @@ void ViewportPanel::DrawGizmos() {
         }
       }
       if (entry.oldValue != entry.newValue) entries.push_back(std::move(entry));
-    }
+    };
+    for (const auto& obj : selectedObjects) appendEntry(obj.get());
+    for (const ProportionalDragTarget& target : m_GizmoProportionalTargets)
+      if (auto neighbor = target.object.lock()) appendEntry(neighbor.get());
     if (!entries.empty()) {
       UndoManager::Get().GetGlobalStack().PushCommand(
           std::make_unique<TransformChangeCommand>(std::move(entries)));
     }
+    m_GizmoProportionalTargets.clear();
   }
   m_GizmoWasUsing = usingNow;
 }
@@ -1770,6 +1851,46 @@ void ViewportPanel::DrawOverlay() {
       }
       dl->AddCircle(center, 5.0f, IM_COL32(245, 245, 250, 230), 16, 1.5f);
       dl->AddCircleFilled(center, 1.8f, IM_COL32(255, 255, 255, 240));
+    }
+  }
+
+  // Proportional falloff ring during an active transform drag (9.334).
+  if (m_Camera && m_Config.ShowGizmos && m_ProportionalEditingEnabled &&
+      m_GizmoWasUsing && !m_GizmoDragStart.empty()) {
+    const Mat4 vp = *reinterpret_cast<const Mat4*>(
+        m_Camera->GetViewProjectionMatrixPtr());
+    const auto projectToScreen = [&](const Vec3& world, ImVec2& out) {
+      const ProjectedPoint p = ProjectToScreen(
+          vp, world, static_cast<float32>(m_Width),
+          static_cast<float32>(m_Height));
+      if (!p.valid) return false;
+      const ImVec2 b0 = m_ViewportBounds[0];
+      const ImVec2 b1 = m_ViewportBounds[1];
+      out.x = b0.x + p.x / static_cast<float>(m_Width) * (b1.x - b0.x);
+      out.y = b0.y + p.y / static_cast<float>(m_Height) * (b1.y - b0.y);
+      return true;
+    };
+    const Vec3 right = m_Camera->GetRightVector();
+    const Vec3 up = m_Camera->GetUpVector();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    constexpr int kSegments = 48;
+    ImVec2 previous;
+    bool hasPrevious = false;
+    for (int i = 0; i <= kSegments; ++i) {
+      const float angle = 6.28318530718f * static_cast<float>(i) /
+                          static_cast<float>(kSegments);
+      const Vec3 point = m_GizmoProportionalPivot +
+          right * (std::cos(angle) * m_ProportionalRadius) +
+          up * (std::sin(angle) * m_ProportionalRadius);
+      ImVec2 screen;
+      if (!projectToScreen(point, screen)) {
+        hasPrevious = false;
+        continue;
+      }
+      if (hasPrevious)
+        dl->AddLine(previous, screen, IM_COL32(255, 200, 80, 190), 1.5f);
+      previous = screen;
+      hasPrevious = true;
     }
   }
 }
