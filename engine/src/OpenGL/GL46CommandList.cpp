@@ -488,6 +488,29 @@ void GL46CommandList::DrawIndexed(uint32 indexCount, uint32 startIndex,
                                  static_cast<GLint>(baseVertex));
     m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
+void GL46CommandList::DrawIndexedInstanced(uint32 indexCount,
+                                           uint32 instanceCount,
+                                           uint32 startIndex, uint32 baseVertex,
+                                           uint32 startInstance) {
+    if (!m_Impl->isRecording || !m_GL) return;
+    const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;
+    if (!pso || !pso->program || indexCount == 0 || instanceCount == 0) return;
+    if (!m_Impl->indexSet || m_Impl->indexBufferHandle == 0) {
+        s_Log.Warn("DrawIndexedInstanced: no index buffer bound; skipped");
+        return;
+    }
+    if (!ConfigureVertexLayout(pso->Desc)) return;
+    ApplyPendingGraphicsUniforms(pso->program);
+    m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Impl->indexBufferHandle);
+    const GLvoid* ptr = reinterpret_cast<const GLvoid*>(
+        static_cast<uintptr_t>(m_Impl->indexBufferOffset +
+                               startIndex * sizeof(uint32_t)));
+    m_GL->DrawElementsInstancedBaseVertexBaseInstance(
+        ToGLTopology(m_Impl->topology), static_cast<GLsizei>(indexCount),
+        GL_UNSIGNED_INT, ptr, static_cast<GLsizei>(instanceCount),
+        static_cast<GLint>(baseVertex), static_cast<GLuint>(startInstance));
+    m_GL->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+}
 void GL46CommandList::Draw(uint32 vertexCount, uint32 startVertex) {
     if (!m_Impl->isRecording || !m_GL) return;
     const GL46PipelineState* pso = m_Impl->currentGraphicsPSO;

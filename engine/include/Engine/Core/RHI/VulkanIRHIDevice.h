@@ -106,6 +106,9 @@ void Begin() override;
         void SetIndexBuffer(IRHIBuffer* buf, uint32 off) override;
         void SetPrimitiveTopology(PrimitiveTopology topo) override;
         void DrawIndexed(uint32 idxCount, uint32 startIdx, uint32 baseVtx) override;
+        void DrawIndexedInstanced(uint32 indexCount, uint32 instanceCount,
+                                  uint32 startIndex, uint32 baseVertex,
+                                  uint32 startInstance) override;
         void Draw(uint32 vtxCount, uint32 startVtx) override;
         void DrawIndexedIndirect(IRHIBuffer* argsBuf, uint32 off) override;
         void SetViewport(const Viewport& vp) override;

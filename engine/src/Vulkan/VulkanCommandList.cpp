@@ -510,6 +510,17 @@ void VulkanCommandList::DrawIndexed(uint32 indexCount, uint32 startIndex,
     vkCmdDrawIndexed(m_Impl->cmdBuffer, indexCount, 1, startIndex, baseVertex, 0);
 }
 
+void VulkanCommandList::DrawIndexedInstanced(uint32 indexCount,
+                                             uint32 instanceCount,
+                                             uint32 startIndex,
+                                             uint32 baseVertex,
+                                             uint32 startInstance) {
+    if (!m_Impl->IsReady() || instanceCount == 0) return;
+    m_Impl->FlushBarriers();
+    vkCmdDrawIndexed(m_Impl->cmdBuffer, indexCount, instanceCount, startIndex,
+                     static_cast<int32_t>(baseVertex), startInstance);
+}
+
 void VulkanCommandList::Draw(uint32 vertexCount, uint32 startVertex) {
     if (!m_Impl->IsReady()) return;
     m_Impl->FlushBarriers();
