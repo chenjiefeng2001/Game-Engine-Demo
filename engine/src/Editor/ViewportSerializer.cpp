@@ -47,14 +47,14 @@ namespace {
             s_Log.Error("Viewport config missing object field 'Camera'");
             return false;
         }
-        // Legacy field "VisibilityMask" (removed in 9.309) is
-        // deliberately ignored on load: old files stay readable.
+        // Legacy fields "VisibilityMask" (removed in 9.309) and
+        // "ShowPostProcessing"/"ShowSelectionOutline" (removed in 9.323,
+        // stored-not-applied) are deliberately ignored on load: old files
+        // stay readable without their types being enforced.
         if (!TypeOk(json, "Name", nlohmann::json::value_t::string) ||
             !TypeOk(json, "ShowGrid", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "ShowGizmos", nlohmann::json::value_t::boolean) ||
-            !TypeOk(json, "ShowPostProcessing", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "ShowGridAxis", nlohmann::json::value_t::boolean) ||
-            !TypeOk(json, "ShowSelectionOutline", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "GizmoLocal", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "SnapEnabled", nlohmann::json::value_t::boolean) ||
             !IntOk(json, "CurrentMode") ||
@@ -132,9 +132,7 @@ namespace Engine {
             {"Camera",            SerializeCameraConfig(config.Camera)},
             {"ShowGrid",          config.ShowGrid},
             {"ShowGizmos",        config.ShowGizmos},
-            {"ShowPostProcessing", config.ShowPostProcessing},
             {"ShowGridAxis",      config.ShowGridAxis},
-            {"ShowSelectionOutline", config.ShowSelectionOutline},
             {"CurrentMode",       static_cast<int>(config.CurrentMode)},
             {"GizmoLocal",        config.GizmoLocal},
             {"GizmoMode",         config.GizmoMode},
@@ -159,9 +157,7 @@ namespace Engine {
                 ? json.at("Camera") : nlohmann::json::object());
         config.ShowGrid           = json.value("ShowGrid",            true);
         config.ShowGizmos         = json.value("ShowGizmos",          true);
-        config.ShowPostProcessing = json.value("ShowPostProcessing",  true);
         config.ShowGridAxis       = json.value("ShowGridAxis",        true);
-        config.ShowSelectionOutline = json.value("ShowSelectionOutline", true);
         config.CurrentMode        = static_cast<ViewMode>(json.value("CurrentMode", 0));
         config.GizmoLocal         = json.value("GizmoLocal",          false);
         config.GizmoMode          = json.value("GizmoMode",           0);
@@ -309,7 +305,6 @@ namespace Engine {
             cfg.Name = "Level Design";
             cfg.ShowGrid = true;
             cfg.ShowGizmos = true;
-            cfg.ShowPostProcessing = true;
             cfg.CurrentMode = ViewMode::Normal;
             cfg.Camera.PositionX = 0.0f;
             cfg.Camera.PositionY = 10.0f;
@@ -325,7 +320,6 @@ namespace Engine {
             cfg.Name = "Physics Debug";
             cfg.ShowGrid = true;
             cfg.ShowGizmos = false;
-            cfg.ShowPostProcessing = false;
             cfg.CurrentMode = ViewMode::Wireframe;
             // 显示碰撞体层级
             presets["Physics Debug"] = std::move(cfg);
@@ -336,7 +330,6 @@ namespace Engine {
             ViewportConfig cfg;
             cfg.Name = "Lighting Only";
             cfg.ShowGrid = false;
-            cfg.ShowPostProcessing = false;
             cfg.CurrentMode = ViewMode::LightingOnly;
             cfg.Camera.PositionY = 5.0f;
             cfg.Camera.Pitch = -15.0f;
@@ -363,9 +356,7 @@ namespace Engine {
             cfg.Name = "Full Debug";
             cfg.ShowGrid = true;
             cfg.ShowGizmos = true;
-            cfg.ShowPostProcessing = true;
             cfg.ShowGridAxis = true;
-            cfg.ShowSelectionOutline = true;
             presets["Full Debug"] = std::move(cfg);
         }
 
@@ -375,8 +366,6 @@ namespace Engine {
             cfg.Name = "Minimap";
             cfg.ShowGrid = false;
             cfg.ShowGizmos = false;
-            cfg.ShowPostProcessing = false;
-            cfg.ShowSelectionOutline = false;
             cfg.Camera.PositionX = 0.0f;
             cfg.Camera.PositionY = 100.0f;
             cfg.Camera.PositionZ = 0.0f;
