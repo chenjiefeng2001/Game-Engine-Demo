@@ -208,6 +208,11 @@ void ViewportPanel::OnUpdate(float32 dt, bool) {
 void ViewportPanel::Render3DScene() {
   if (!m_GL || !m_GL->GenFramebuffers) return;
 
+  // The context is authoritative for the view mode (other UI such as
+  // ViewModePanel sets it directly): mirror it into the persisted config
+  // so the stored value never lies about what was rendered (9.315).
+  if (m_RenderContext) m_Config.CurrentMode = m_RenderContext->GetViewMode();
+
   // ── 处理 FBO 重建（立即执行，无延迟） ──
   if (m_NeedsFBOUpdate || !m_FBO_ID) {
     InitMRTFramebuffer();
