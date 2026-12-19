@@ -40,6 +40,7 @@ namespace Engine {
 ViewportPanel::ViewportPanel(const std::string &name) {
   m_Config.Name = name;
   m_Camera = std::make_unique<EditorCamera>();
+  m_Camera->SetFlySpeed(m_Config.CameraFlySpeed);
   // 设置非零初始尺寸，确保 Render3DScene 在 OnImGui 初始化 FBO 前不会崩溃
   m_RenderWidth = 1;
   m_RenderHeight = 1;
@@ -193,6 +194,10 @@ void ViewportPanel::InitMRTFramebuffer() {
 void ViewportPanel::OnUpdate(float32 dt, bool) {
   if (!m_Camera)
     return;
+
+  // Persisted fly speed mirrors the live camera (ABI/panel edits).
+  if (std::isfinite(m_Camera->GetFlySpeed()) && m_Camera->GetFlySpeed() > 0.0f)
+    m_Config.CameraFlySpeed = m_Camera->GetFlySpeed();
 
   // 仅执行平滑运动的更新（惯性等）
   m_Camera->OnUpdate(dt);
@@ -1146,13 +1151,13 @@ void ViewportPanel::DrawGizmos() {
   const glm::mat4 pivotBefore = model;
   glm::mat4 view = glm::make_mat4(m_Camera->GetViewMatrixPtr());
   glm::mat4 proj = glm::make_mat4(m_Camera->GetProjectionMatrixPtr());
-  float sv[3] = {m_SnapValue, m_SnapValue, m_SnapValue};
+  float sv[3] = {m_Config.SnapValue, m_Config.SnapValue, m_Config.SnapValue};
   if (m_CurrentTool == ViewportTool::Rotate)
     sv[0] = sv[1] = sv[2] = m_RotationSnapDegrees;
   bool snap =
-      m_SnapEnabled || (Input::Get() && Input::IsKeyDown(KeyCode::LeftCtrl));
+      m_Config.SnapEnabled || (Input::Get() && Input::IsKeyDown(KeyCode::LeftCtrl));
   ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj), op,
-                       m_GizmoLocal ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
+                       m_Config.GizmoLocal ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
                        glm::value_ptr(model), nullptr, snap ? sv : nullptr);
   if (ImGuizmo::IsUsing()) {
     if (multi) {
@@ -1216,7 +1221,7 @@ void ViewportPanel::DrawOverlay() {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     float content = 8.0f * 2.0f;                          // WindowPadding
     const int btnCount = 5 + 1 + 1 + 1 + 3 + 1;           // 工具×5 + 空间切换 + 枢轴 + 磁铁 + 网格 + 选择模式×3
-    // Snap 数值框**恒定计入**，不按 m_SnapEnabled 条件化：宽度在 BeginChild 之前
+    // Snap 数值框**恒定计入**，不按 m_Config.SnapEnabled 条件化：宽度在 BeginChild 之前
     // 计算，而磁铁点击发生在其之后，按当前值预留会让宽度在开启 snap 的那一帧
     // 少算约 48px 并随后跳变。恒定预留换来宽度与帧无关。
     content += static_cast<float>(btnCount) * btnW
@@ -1261,10 +1266,10 @@ void ViewportPanel::DrawOverlay() {
       ImGui::SameLine();
     };
     VSep();
-    if (ImGui::Button(m_GizmoLocal ? ICON_FA_CUBE : ICON_FA_DOT_CIRCLE))
-      m_GizmoLocal = !m_GizmoLocal;
+    if (ImGui::Button(m_Config.GizmoLocal ? ICON_FA_CUBE : ICON_FA_DOT_CIRCLE))
+      m_Config.GizmoLocal = !m_Config.GizmoLocal;
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(m_GizmoLocal ? "Local" : "World");
+      ImGui::SetTooltip(m_Config.GizmoLocal ? "Local" : "World");
     ImGui::SameLine();
     // Pivot mode: Median (center of selection) / Active (primary origin).
     if (ImGui::Button(m_PivotMode == PivotMode::Median ? "C" : "P"))
@@ -1276,8 +1281,8 @@ void ViewportPanel::DrawOverlay() {
     ImGui::SameLine();
     VSep();
     if (ImGui::Button(ICON_FA_MAGNET))
-      m_SnapEnabled = !m_SnapEnabled;
-    if (m_SnapEnabled) {
+      m_Config.SnapEnabled = !m_Config.SnapEnabled;
+    if (m_Config.SnapEnabled) {
       ImGui::SameLine();
       ImGui::SetNextItemWidth(44);
       // Rotation has its own increment; the field is shared so the
@@ -1291,7 +1296,7 @@ void ViewportPanel::DrawOverlay() {
         if (ImGui::IsItemHovered())
           ImGui::SetTooltip("Rotation snap (degrees)");
       } else {
-        ImGui::DragFloat("##snap", &m_SnapValue, 0.01f, 0.01f, 100.0f, "%.2f");
+        ImGui::DragFloat("##snap", &m_Config.SnapValue, 0.01f, 0.01f, 100.0f, "%.2f");
         if (ImGui::IsItemHovered())
           ImGui::SetTooltip("Snap");
       }

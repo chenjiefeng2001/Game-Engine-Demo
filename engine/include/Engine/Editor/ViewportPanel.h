@@ -101,10 +101,10 @@ namespace Engine {
         // 此前 m_GizmoLocal / m_SnapEnabled / m_SnapValue 只能由本类的 ImGui
         // 浮层按钮写入（ViewportPanel.cpp 的 TB lambda），外部没有任何 setter，
         // 因此 bridge 的 9 个 Gizmo ABI 即使被调用也落不到这里。
-        void SetGizmoSpace(bool local) { m_GizmoLocal = local; }
-        bool GetGizmoSpace() const { return m_GizmoLocal; }
+        void SetGizmoSpace(bool local) { m_Config.GizmoLocal = local; }
+        bool GetGizmoSpace() const { return m_Config.GizmoLocal; }
         /// X key: flip World/Local (Unity convention).
-        void ToggleGizmoSpace() { m_GizmoLocal = !m_GizmoLocal; }
+        void ToggleGizmoSpace() { m_Config.GizmoLocal = !m_Config.GizmoLocal; }
 
         /// Bounding sphere of an object's CPU mesh in world space
         /// (solid editors frame the bounds, not a fixed distance).
@@ -145,10 +145,24 @@ namespace Engine {
         void SetSelectedSubElement(const SubElementHit& hit) { m_SubSelection = hit; }
         const SubElementHit& GetSelectedSubElement() const { return m_SubSelection; }
         void ClearSelectedSubElement() { m_SubSelection = SubElementHit{}; }
-        void SetGizmoSnapEnabled(bool enabled) { m_SnapEnabled = enabled; }
-        bool GetGizmoSnapEnabled() const { return m_SnapEnabled; }
-        void SetGizmoSnapValue(float value) { m_SnapValue = value; }
-        float GetGizmoSnapValue() const { return m_SnapValue; }
+        // Single source of truth: the persisted ViewportConfig
+        // (9.323). The toolbar and ABI both read/write these fields, so
+        // a saved layout round-trips the real editor state.
+        void SetGizmoSnapEnabled(bool enabled) { m_Config.SnapEnabled = enabled; }
+        bool GetGizmoSnapEnabled() const { return m_Config.SnapEnabled; }
+        void SetGizmoSnapValue(float value) {
+            if (!std::isfinite(value) || value <= 0.0f) return;
+            m_Config.SnapValue = value;
+        }
+        float GetGizmoSnapValue() const { return m_Config.SnapValue; }
+
+        /// Camera fly speed mirrors into the persisted config (and back).
+        void SetCameraFlySpeed(float speed) {
+            if (!std::isfinite(speed) || speed <= 0.0f) return;
+            m_Config.CameraFlySpeed = speed;
+            if (m_Camera) m_Camera->SetFlySpeed(speed);
+        }
+        float GetCameraFlySpeed() const { return m_Config.CameraFlySpeed; }
         /// Rotation snap in degrees for the rotate gizmo (9.308). Was
         /// hardcoded to 45; clamped to [1,180], non-finite rejected.
         void SetRotationSnapDegrees(float degrees) {
@@ -307,8 +321,6 @@ namespace Engine {
         };
         bool m_GizmoWasUsing = false;
         std::vector<GizmoDragSnapshot> m_GizmoDragStart;
-        bool m_GizmoLocal = false, m_SnapEnabled = false;
-        float m_SnapValue = 0.5f;
         float m_RotationSnapDegrees = 45.0f;
 
         // ── Phase 7: FBO readback ──

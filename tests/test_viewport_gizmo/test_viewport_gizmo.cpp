@@ -114,6 +114,34 @@ TEST(ViewportPanelGizmoState, RoundTripsSpaceAndSnap) {
     EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 45.0f);
 }
 
+// 9.323: gizmo/snap/space live state is the persisted ViewportConfig itself,
+// so a layout save can never disagree with what the viewport is doing.
+TEST(ViewportPanelGizmoState, StateMirrorsIntoPersistedConfig) {
+    ViewportPanel vp("config-truth");
+    EXPECT_FALSE(vp.GetConfig().GizmoLocal);
+    EXPECT_FALSE(vp.GetConfig().SnapEnabled);
+    EXPECT_FLOAT_EQ(vp.GetConfig().SnapValue, 0.5f);
+
+    vp.SetGizmoSpace(true);
+    EXPECT_TRUE(vp.GetConfig().GizmoLocal);
+    vp.SetGizmoSnapEnabled(true);
+    EXPECT_TRUE(vp.GetConfig().SnapEnabled);
+    vp.SetGizmoSnapValue(0.25f);
+    EXPECT_FLOAT_EQ(vp.GetConfig().SnapValue, 0.25f);
+    vp.SetGizmoSnapValue(-2.0f); // invalid: rejected, previous kept
+    EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 0.25f);
+
+    vp.SetCameraFlySpeed(12.5f);
+    EXPECT_FLOAT_EQ(vp.GetConfig().CameraFlySpeed, 12.5f);
+    EXPECT_FLOAT_EQ(vp.GetCamera().GetFlySpeed(), 12.5f);
+    // External camera edits mirror back into the persisted snapshot.
+    vp.GetCamera().SetFlySpeed(3.25f);
+    vp.OnUpdate(0.016f, false);
+    EXPECT_FLOAT_EQ(vp.GetConfig().CameraFlySpeed, 3.25f);
+    vp.SetCameraFlySpeed(-1.0f); // rejected
+    EXPECT_FLOAT_EQ(vp.GetCameraFlySpeed(), 3.25f);
+}
+
 // F 聚焦取景：主流编辑器按对象包围盒取景。此函数是 FocusOnSelected 的
 // 唯一几何来源（距离 = 半径 * 2.5 与 FocusCameraOnObject 同规则）。
 TEST(ViewportPanelFocus, FocusSphereUsesWorldSpaceMeshBounds) {

@@ -84,10 +84,10 @@ ViewportConfig MakeConfig(const std::string& name) {
 } // namespace
 
 // ── Serialize 结构 ─────────────────────────────────────────────────────
-TEST(ViewportSerializerTest, Serialize_EmitsSeventeenTopLevelKeys)
+TEST(ViewportSerializerTest, Serialize_EmitsFourteenTopLevelKeys)
 {
     const auto j = ViewportSerializer::Serialize(ViewportConfig{});
-    EXPECT_EQ(j.size(), 16u); // one fewer after the layer mask removal
+    EXPECT_EQ(j.size(), 14u); // 16 minus the 2 dead stored-only flags removed in 9.323
     EXPECT_TRUE(j.contains("Name"));
     EXPECT_TRUE(j.contains("Camera"));
     EXPECT_TRUE(j.contains("ShowGrid"));
@@ -137,9 +137,7 @@ TEST(ViewportSerializerTest, Deserialize_EmptyCameraObject_UsesDocumentedDefault
     EXPECT_EQ(c.Name, "Viewport");
     EXPECT_TRUE(c.ShowGrid);
     EXPECT_TRUE(c.ShowGizmos);
-    EXPECT_TRUE(c.ShowPostProcessing);
     EXPECT_TRUE(c.ShowGridAxis);
-    EXPECT_TRUE(c.ShowSelectionOutline);
     EXPECT_EQ(c.CurrentMode, ViewMode::Normal);
     EXPECT_FALSE(c.GizmoLocal);
     EXPECT_EQ(c.GizmoMode, 0);
@@ -190,9 +188,7 @@ TEST(ViewportSerializerTest, RoundTrip_AllFieldsPreserved)
     src.Name = "full";
     src.ShowGrid = false;
     src.ShowGizmos = false;
-    src.ShowPostProcessing = false;
     src.ShowGridAxis = false;
-    src.ShowSelectionOutline = false;
     src.CurrentMode = ViewMode::Wireframe;
     src.GizmoLocal = true;
     src.GizmoMode = 2;
@@ -217,9 +213,7 @@ TEST(ViewportSerializerTest, RoundTrip_AllFieldsPreserved)
     EXPECT_EQ(c.Name, "full");
     EXPECT_FALSE(c.ShowGrid);
     EXPECT_FALSE(c.ShowGizmos);
-    EXPECT_FALSE(c.ShowPostProcessing);
     EXPECT_FALSE(c.ShowGridAxis);
-    EXPECT_FALSE(c.ShowSelectionOutline);
     EXPECT_EQ(c.CurrentMode, ViewMode::Wireframe);
     EXPECT_TRUE(c.GizmoLocal);
     EXPECT_EQ(c.GizmoMode, 2);
@@ -248,9 +242,15 @@ TEST(ViewportSerializerTest, Deserialize_LegacyVisibilityMaskIsIgnored)
     ViewportConfig src;
     auto json = ViewportSerializer::Serialize(src); // already a json object
     json["VisibilityMask"] = 0x00000001u;
+    // Removed in 9.323: stored-only flags stay readable but ignored.
+    json["ShowPostProcessing"] = false;
+    json["ShowSelectionOutline"] = false;
     const auto c = ViewportSerializer::Deserialize(json);
     EXPECT_EQ(c.Name, src.Name);
     EXPECT_EQ(c.CurrentMode, src.CurrentMode);
+    auto saved = ViewportSerializer::Serialize(c);
+    EXPECT_FALSE(saved.contains("ShowPostProcessing"));
+    EXPECT_FALSE(saved.contains("ShowSelectionOutline"));
 }
 
 TEST(ViewportSerializerTest, RoundTrip_HighViewModeValue)
@@ -405,7 +405,6 @@ TEST(ViewportSerializerTest, GetDefaultPresets_LevelDesign_ExpectedCameraAndTogg
     EXPECT_EQ(c.Name, "Level Design");
     EXPECT_TRUE(c.ShowGrid);
     EXPECT_TRUE(c.ShowGizmos);
-    EXPECT_TRUE(c.ShowPostProcessing);
     EXPECT_FLOAT_EQ(c.Camera.PositionY, 10.0f);
     EXPECT_FLOAT_EQ(c.Camera.PositionZ, 15.0f);
     EXPECT_FLOAT_EQ(c.Camera.Pitch, -30.0f);
@@ -419,7 +418,6 @@ TEST(ViewportSerializerTest, GetDefaultPresets_PhysicsDebug_Toggles)
     EXPECT_EQ(c.CurrentMode, ViewMode::Wireframe);
     EXPECT_TRUE(c.ShowGrid);
     EXPECT_FALSE(c.ShowGizmos);
-    EXPECT_FALSE(c.ShowPostProcessing);
 }
 
 TEST(ViewportSerializerTest, GetDefaultPresets_TopDown_HasVerticalCamera)
@@ -440,7 +438,6 @@ TEST(ViewportSerializerTest, GetDefaultPresets_Minimap_SingleLayerAndFarClip)
     EXPECT_FLOAT_EQ(c.Camera.FarClip, 5000.0f);
     EXPECT_FLOAT_EQ(c.Camera.Pitch, -90.0f);
     EXPECT_FALSE(c.ShowGrid);
-    EXPECT_FALSE(c.ShowSelectionOutline);
 }
 
 TEST(ViewportSerializerTest, GetDefaultPresets_LightingOnly_HasNoGrid)
@@ -448,7 +445,6 @@ TEST(ViewportSerializerTest, GetDefaultPresets_LightingOnly_HasNoGrid)
     const auto p = ViewportSerializer::GetDefaultPresets();
     const auto& c = p.at("Lighting Only");
     EXPECT_FALSE(c.ShowGrid);
-    EXPECT_FALSE(c.ShowPostProcessing);
     EXPECT_EQ(c.CurrentMode, ViewMode::LightingOnly);
     EXPECT_FLOAT_EQ(c.Camera.Pitch, -15.0f);
 }

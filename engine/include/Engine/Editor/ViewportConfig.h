@@ -53,9 +53,7 @@ namespace Engine {
         // ── 显示开关 ──
         bool ShowGrid           = true;    ///< 显示参考网格
         bool ShowGizmos         = true;    ///< 显示 ImGuizmo 操作手柄
-        bool ShowPostProcessing = true;    ///< 启用后期处理
         bool ShowGridAxis       = true;    ///< 显示坐标轴指示
-        bool ShowSelectionOutline = true;  ///< 选中物体高亮边框
 
         // ── 渲染模式 ──
         ViewMode CurrentMode = ViewMode::Normal;
