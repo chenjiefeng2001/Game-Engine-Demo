@@ -229,9 +229,21 @@ namespace Engine {
         /// the parent inverse (9.274 multi-object gizmo).
         static void ApplyWorldDeltaToTransform(class TransformComponent& transform,
                                                const Mat4& worldDelta);
-        void SetSelectedSubElement(const SubElementHit& hit) { m_SubSelection = hit; }
+        void SetSelectedSubElement(const SubElementHit& hit) {
+            m_SubSelection = hit;
+            m_SubElementSelection.clear();
+            if (hit.mode != SelectionMode::Object)
+                m_SubElementSelection.push_back(hit);
+        }
+        void AddSelectedSubElement(const SubElementHit& hit);
         const SubElementHit& GetSelectedSubElement() const { return m_SubSelection; }
-        void ClearSelectedSubElement() { m_SubSelection = SubElementHit{}; }
+        const std::vector<SubElementHit>& GetSelectedSubElements() const {
+            return m_SubElementSelection;
+        }
+        void ClearSelectedSubElement() {
+            m_SubSelection = SubElementHit{};
+            m_SubElementSelection.clear();
+        }
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
@@ -413,6 +425,7 @@ namespace Engine {
         SelectionMode m_SelectionMode = SelectionMode::Object;
         SelectionMask m_SelMask;
         SubElementHit m_SubSelection;
+        std::vector<SubElementHit> m_SubElementSelection;
         PivotMode m_PivotMode = PivotMode::Median;
         Vec3 m_CursorPosition = {0.0f, 0.0f, 0.0f};
         SceneBoundsCallback m_SceneBoundsCallback;
@@ -451,6 +464,10 @@ namespace Engine {
         uint64 m_SubElementDragBeforeHash = 0;
         bool ApplyMeshEdit(const std::function<bool(class Mesh&)>& op,
                            bool clearSubSelection);
+        std::vector<SubElementHit> ActiveSubElements() const;
+        std::vector<uint32> SelectedVertexIndices(const class Mesh& mesh) const;
+        bool TryGetSubElementSelectionCenter(GameObject& object,
+                                             Vec3& outCenter) const;
 
         // ── Phase 7: FBO readback ──
         bool m_ReadbackEnabled = false;
