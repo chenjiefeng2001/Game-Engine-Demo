@@ -839,6 +839,9 @@ void GL46CommandList::Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ
             case UniformType::Int:
                 gl.Uniform1ui(loc, static_cast<GLuint>(u.data.intVal));
                 break;
+            case UniformType::Mat4:
+                gl.UniformMatrix4fv(loc, 1, GL_FALSE, u.data.floatVal);
+                break;
         }
     }
 
@@ -963,6 +966,33 @@ void GL46CommandList::SetComputeInt(const char* name, int32_t value) {
     cu.name = name;
     cu.type = UniformType::Int;
     cu.data.intVal = value;
+    m_Impl->pendingUniforms.push_back(std::move(cu));
+}
+
+void GL46CommandList::SetComputeMat4(const char* name,
+                                     const float* columnMajor16) {
+    if (!name || !columnMajor16) return;
+    if (!m_GL || !m_Impl->currentComputePSO) return;
+    if (!m_Impl->currentComputePSO->program) return;
+    uint32 prog = m_Impl->currentComputePSO->program->program;
+    if (!prog) return;
+
+    // Immediately apply via glUniformMatrix4fv (program already active).
+    GLint loc = m_GL->GetUniformLocation(prog, name);
+    if (loc >= 0)
+        m_GL->UniformMatrix4fv(loc, 1, GL_FALSE, columnMajor16);
+
+    for (auto& existing : m_Impl->pendingUniforms) {
+        if (existing.name == name && existing.type == UniformType::Mat4) {
+            std::memcpy(existing.data.floatVal, columnMajor16,
+                        sizeof(float) * 16);
+            return;
+        }
+    }
+    CachedUniform cu;
+    cu.name = name;
+    cu.type = UniformType::Mat4;
+    std::memcpy(cu.data.floatVal, columnMajor16, sizeof(float) * 16);
     m_Impl->pendingUniforms.push_back(std::move(cu));
 }
 

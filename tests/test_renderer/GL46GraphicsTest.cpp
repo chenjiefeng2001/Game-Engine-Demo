@@ -2050,6 +2050,103 @@ TEST_F(GL46GraphicsTest, GpuParticlesComputeUpdateWritesThroughRhi) {
     particles.Shutdown();
 }
 
+TEST_F(GL46GraphicsTest, GpuParticlesDepthCollisionThroughRhiCompute) {
+    // 9.331: compute update samples a scene depth texture (binding 1) via
+    // RHI SetShaderResource + SetComputeMat4. A particle behind the sampled
+    // surface moves half-way to the surface point and bounces vertically;
+    // out-of-frustum / far-surface / disabled paths stay analytic.
+    std::vector<float> nearDepth(4, 0.25f);
+    std::vector<float> farDepth(4, 0.9f);
+    auto nearTex = MakeConstantTexture(
+        *fixture_.device, Format::D32_Float,
+        reinterpret_cast<const uint8_t*>(nearDepth.data()), 2, 2);
+    auto farTex = MakeConstantTexture(
+        *fixture_.device, Format::D32_Float,
+        reinterpret_cast<const uint8_t*>(farDepth.data()), 2, 2);
+    ASSERT_NE(nearTex, nullptr);
+    ASSERT_NE(farTex, nullptr);
+    ASSERT_NE(dynamic_cast<GL46Texture*>(nearTex.get())->GetGLHandle(), 0u);
+
+    Engine::GPUParticleConfig cfg;
+    cfg.maxParticles = 4;
+    cfg.spawnRate = 0.0f;
+    cfg.lifetime = 5.0f;
+    cfg.gravity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.bounce = 0.25f;
+    cfg.spawnArea = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.initialVelocity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.particleSize = 1.0f;
+
+    Engine::GPUParticleSystem particles;
+    ASSERT_TRUE(particles.Initialize(*fixture_.device, cfg));
+    ASSERT_NE(particles.GetParticleBuffer(), nullptr);
+    particles.Spawn(2);
+    auto* data = particles.GetParticleData();
+    ASSERT_NE(data, nullptr);
+    const auto resetParticle = [&](int index, float x, float vy) {
+        data[index].position[0] = x;
+        data[index].position[1] = 0.8f;
+        data[index].position[2] = 0.0f;
+        data[index].position[3] = 0.0f;
+        data[index].velocity[0] = 0.0f;
+        data[index].velocity[1] = vy;
+        data[index].velocity[2] = 0.0f;
+        data[index].velocity[3] = 0.0f;
+        data[index].color[0] = 1.0f;
+        data[index].color[1] = 0.0f;
+        data[index].color[2] = 0.0f;
+        data[index].color[3] = 1.0f;
+        data[index].size = 1.0f;
+        data[index].lifetime = 5.0f;
+        data[index].age = 0.0f;
+        data[index].alive = 1u;
+    };
+    const auto step = [&](float dt) {
+        particles.Update(dt);
+        fixture_.device->WaitIdle();
+        particles.GetParticleBuffer()->InvalidateForCpuRead();
+        data = particles.GetParticleData();
+        return data;
+    };
+    const Engine::Mat4 identity;
+
+    // Particle 0 (uv inside, behind surface): z 0 -> mix(0, -0.5, 0.5).
+    // Particle 1 (ndc x = 3 -> uv.x = 2, off-screen): no collision.
+    resetParticle(0, 0.0f, 0.0f);
+    resetParticle(1, 3.0f, 0.0f);
+    particles.SetDepthCollision(nearTex.get(), identity, true);
+    data = step(0.5f);
+    EXPECT_NEAR(data[0].position[1], 0.8f, 1e-4f);
+    EXPECT_NEAR(data[0].position[2], -0.25f, 1e-4f)
+        << "particle should move half-way to the depth surface";
+    EXPECT_NEAR(data[1].position[2], 0.0f, 1e-5f)
+        << "off-screen particle keeps analytic position";
+
+    // Vertical bounce on collision: |vy| * bounce. Keep the post-step
+    // position inside the NDC frustum so the depth sample applies.
+    resetParticle(0, 0.0f, 2.0f);
+    data[0].position[1] = 0.0f;
+    step(0.25f);
+    EXPECT_NEAR(data[0].position[1], 0.5f, 1e-4f);
+    EXPECT_NEAR(data[0].position[2], -0.25f, 1e-4f);
+    EXPECT_NEAR(data[0].velocity[1], 0.5f, 1e-4f)
+        << "collision bounce should use abs(vy) * u_Bounce";
+
+    // Surface farther than the particle: no collision.
+    resetParticle(0, 0.0f, 0.0f);
+    particles.SetDepthCollision(farTex.get(), identity, true);
+    step(0.1f);
+    EXPECT_NEAR(data[0].position[2], 0.0f, 1e-5f);
+
+    // Explicitly disabled: near depth must not act.
+    resetParticle(0, 0.0f, 0.0f);
+    particles.SetDepthCollision(nearTex.get(), identity, false);
+    step(0.1f);
+    EXPECT_NEAR(data[0].position[2], 0.0f, 1e-5f);
+    EXPECT_FALSE(particles.IsDepthCollisionEnabled());
+    particles.Shutdown();
+}
+
 TEST_F(GL46GraphicsTest, GpuParticlesRenderThroughRhi) {
     // 9.319: instanced billboard render through an RHI graphics PSO and
     // DrawIndexedInstanced reading the particle buffer from binding 0.

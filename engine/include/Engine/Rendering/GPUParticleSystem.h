@@ -25,6 +25,7 @@ class IRHIDevice;
 class IRHIBuffer;
 class IRHIPipelineState;
 class IRHICommandList;
+class IRHITexture;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -89,6 +90,16 @@ public:
     /** 渲染所有活跃粒子（RHI 图形管线 + 实例化） */
     void Render(const Mat4& viewProj);
 
+    /** 9.331: 可选场景深度碰撞。depthTexture 为非拥有指针（调用方保证
+     *  存活），按 viewProj 投影采样深度纹理（R 通道为归一化设备深度
+     *  ndc.z*0.5+0.5）；粒子位于表面之后时向表面移动一半并垂直反弹。
+     *  enabled=false 或 texture=nullptr 时保持纯解析更新。 */
+    void SetDepthCollision(RHI::IRHITexture* depthTexture,
+                           const Mat4& viewProj, bool enabled = true,
+                           float bias = 0.001f);
+    void ClearDepthCollision();
+    bool IsDepthCollisionEnabled() const { return m_DepthCollisionEnabled; }
+
     /** 是否已初始化 */
     bool IsValid() const { return m_Initialized; }
 
@@ -115,6 +126,10 @@ private:
     std::shared_ptr<RHI::IRHIBuffer> m_QuadVertexBuffer;
     std::shared_ptr<RHI::IRHIBuffer> m_QuadIndexBuffer;
     std::unique_ptr<RHI::IRHICommandList> m_CommandList;
+    RHI::IRHITexture* m_DepthTexture = nullptr;
+    Mat4 m_DepthViewProj{};
+    bool m_DepthCollisionEnabled = false;
+    float m_DepthBias = 0.001f;
 
     // CPU 端管理
     uint32_t m_ActiveCount = 0;

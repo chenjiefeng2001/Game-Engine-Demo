@@ -259,6 +259,14 @@ namespace RHI {
          */
         virtual void SetComputeInt(const char* name, int32_t value) { (void)name; (void)value; }
 
+        /** 设置计算着色器 mat4 uniform（列主序 16 floats，9.331）。
+         *  默认空实现；GL46 立即写 glUniformMatrix4fv（程序已由
+         *  SetPipelineState 绑定），并缓存供 Dispatch 重放。 */
+        virtual void SetComputeMat4(const char* name,
+                                    const float* columnMajor16) {
+            (void)name; (void)columnMajor16;
+        }
+
         /**
          * @brief 设置图形着色器 float uniform（9.246 起；默认空实现）
          *
