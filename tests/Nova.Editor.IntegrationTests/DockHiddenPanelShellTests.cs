@@ -488,7 +488,10 @@ public sealed class DockHiddenPanelShellTests
             => workspace.LayoutSaveCompleted += OnCompleted;
 
         public Task<LayoutSaveResult> Next()
-            => _next.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            // Generous cap: the save is asynchronous by design, and 30 s was
+            // hit under parallel test load (the event-driven wait itself is
+            // deterministic; only the deadline flaked).
+            => _next.Task.WaitAsync(TimeSpan.FromSeconds(90));
 
         private void OnCompleted(object? sender, LayoutSaveCompletedEventArgs e)
         {
