@@ -14,6 +14,7 @@
 #include "Engine/Core/RHI/IPrimitiveBatch.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/PostProcessingDebug.h"
+#include "Engine/Rendering/GPUParticleSystem.h"
 
 using namespace Engine;
 
@@ -259,3 +260,38 @@ TEST(ConsoleRDebug, WireframeToggleDrivesProductionViewMode) {
     }
     EXPECT_EQ(Application::GetInstance(), nullptr);
 }
+
+TEST(ConsoleRDebug, ParticlesToggleDefaultsOffAndReportsUnavailableWithoutDevice) {
+    std::string out;
+    ASSERT_TRUE(Execute("r_particles on", out));
+    EXPECT_NE(out.find("No application instance"), std::string::npos) << out;
+
+    StubFactory factory;
+    {
+        Application app(factory, /*headless=*/true);
+        ASSERT_TRUE(app.InitializeHeadless());
+        EXPECT_FALSE(app.ProductionParticlesEnabled())
+            << "production particles are opt-in";
+        EXPECT_FALSE(app.ProductionParticlesReady());
+        EXPECT_EQ(app.ProductionParticleActiveCount(), 0u);
+
+        ASSERT_TRUE(Execute("r_particles", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+        EXPECT_NE(out.find("not configured"), std::string::npos) << out;
+
+        ASSERT_TRUE(Execute("r_particles on", out));
+        EXPECT_NE(out.find("unavailable"), std::string::npos) << out;
+        EXPECT_FALSE(app.ProductionParticlesEnabled())
+            << "failed configure must not flip the flag";
+        EXPECT_FALSE(app.ConfigureProductionParticles(GPUParticleConfig{}));
+
+        ASSERT_TRUE(Execute("r_particles bogus", out));
+        EXPECT_NE(out.find("Invalid r_particles argument"), std::string::npos)
+            << out;
+        EXPECT_FALSE(app.ProductionParticlesEnabled());
+
+        ASSERT_TRUE(Execute("r_particles off", out));
+        EXPECT_NE(out.find("OFF"), std::string::npos) << out;
+    }
+}
+
