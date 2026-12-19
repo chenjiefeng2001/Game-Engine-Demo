@@ -28,6 +28,8 @@
 #include <glm/gtx/matrix_decompose.hpp>
 #include <algorithm>
 #include <unordered_map>
+#include <cmath>
+#include <limits>
 #include <unordered_set>
 
 #include "Engine/Platform/FileDialog.h"
@@ -515,6 +517,43 @@ namespace Engine {
             for (const auto& root : scene->GetObjects()) visit(root);
             return all;
         });
+
+        // 9.335: ruler click -> CPU surface raycast (mesh triangles, AABB
+        // fallback) from the native editor camera through the picked pixel.
+        m_Viewport.SetMeasurePointCallback(
+            [this](float ndcX, float ndcY, int32 /*entityId*/,
+                   Vec3& outWorld) -> bool {
+                Scene* scene = m_SceneManager.GetScene();
+                if (!scene) return false;
+                EditorCamera& camera = m_Viewport.GetCamera();
+                Vec3 rayOrigin, rayDirection;
+                camera.ScreenToRay(ndcX, ndcY, rayOrigin, rayDirection);
+                if (!std::isfinite(rayOrigin.x) || !std::isfinite(rayOrigin.y) ||
+                    !std::isfinite(rayOrigin.z) ||
+                    !std::isfinite(rayDirection.x) ||
+                    !std::isfinite(rayDirection.y) ||
+                    !std::isfinite(rayDirection.z))
+                    return false;
+                bool found = false;
+                float best = std::numeric_limits<float>::max();
+                Vec3 bestHit{};
+                for (GameObject* object : scene->GetAllEntities()) {
+                    if (!object || !object->IsActiveInHierarchy()) continue;
+                    Vec3 hit;
+                    float distance = 0.0f;
+                    if (!TryRaycastObject(*object, rayOrigin, rayDirection, hit,
+                                          &distance))
+                        continue;
+                    if (distance >= 0.0f && distance < best) {
+                        best = distance;
+                        bestHit = hit;
+                        found = true;
+                    }
+                }
+                if (!found) return false;
+                outWorld = bestHit;
+                return true;
+            });
 
         // ── 连接 Viewport 拾取回调（鼠标点击 → 查找 Entity ID → 发布选中事件） ──
         // Ctrl/Shift 点击走多选：在视口选择集上增删（主选中=最后点击），

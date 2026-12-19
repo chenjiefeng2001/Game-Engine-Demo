@@ -86,6 +86,39 @@ namespace Engine {
         return ToEngine(glm::normalize(up * std::cos(r) - right * std::sin(r)));
     }
 
+    void EditorCamera::ScreenToRay(float ndcX, float ndcY, Vec3& outOrigin,
+                                   Vec3& outDirection) const {
+        const glm::vec3 forward = ToGlm(GetForwardVector());
+        const glm::vec3 right = ToGlm(GetRightVector());
+        const glm::vec3 up = ToGlm(GetUpVector());
+        const glm::vec3 eye = ToGlm(m_Position);
+        if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) {
+            outOrigin = m_Position;
+            const glm::vec3 safe = glm::normalize(forward);
+            outDirection = ToEngine(safe);
+            return;
+        }
+        const float aspect = m_ViewportHeight > 1e-5f
+                                 ? m_ViewportWidth / m_ViewportHeight
+                                 : 1.0f;
+        if (m_ProjectionType == CameraProjectionType::Orthographic) {
+            const float halfHeight = m_OrthographicSize;
+            const float halfWidth = halfHeight * aspect;
+            const glm::vec3 origin =
+                eye + right * (ndcX * halfWidth) + up * (ndcY * halfHeight);
+            outOrigin = ToEngine(origin);
+            outDirection = ToEngine(glm::normalize(forward));
+            return;
+        }
+        const float tanHalf =
+            std::tan(glm::radians(m_FieldOfView) * 0.5f);
+        const glm::vec3 direction = glm::normalize(
+            forward + right * (ndcX * aspect * tanHalf) +
+            up * (ndcY * tanHalf));
+        outOrigin = ToEngine(eye);
+        outDirection = ToEngine(direction);
+    }
+
     void EditorCamera::SetStandardView(StandardView view) {
         // Y-up world; forward is the direction the camera looks.
         // Front sees the XY plane from +Z, Right sees YZ from +X, Top

@@ -418,8 +418,12 @@ void ViewportPanel::OnImGui() {
     const float dx = release.x - m_LeftPressPos.x;
     const float dy = release.y - m_LeftPressPos.y;
     const bool isDrag = (dx * dx + dy * dy) > 16.0f; // 4 px threshold
-    if (m_Hovered && m_CurrentTool == ViewportTool::Select && isDrag &&
-        m_MultiPickCallback) {
+    if (m_Measurement.IsEnabled()) {
+      if (m_Hovered)
+        HandleMeasurePicking((int)(release.x - m_ViewportBounds[0].x),
+                             (int)(release.y - m_ViewportBounds[0].y));
+    } else if (m_Hovered && m_CurrentTool == ViewportTool::Select &&
+               isDrag && m_MultiPickCallback) {
       HandleRectPicking(m_LeftPressPos, release);
     } else if (m_Hovered && !ImGuizmo::IsOver()) {
       HandleMousePicking((int)(release.x - m_ViewportBounds[0].x),
@@ -430,6 +434,7 @@ void ViewportPanel::OnImGui() {
 
   // 6. 选择工具：抗锯齿框选矩形 + 实时尺寸气泡
   if (m_CurrentTool == ViewportTool::Select && m_Hovered &&
+      !m_Measurement.IsEnabled() &&
       ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f) && !ImGuizmo::IsOver()) {
     const ImVec2 a = ImGui::GetIO().MouseClickedPos[0];
     const ImVec2 b = ImGui::GetIO().MousePos;
@@ -487,6 +492,12 @@ void ViewportPanel::OnImGui() {
       // O: object-mode proportional editing toggle (Blender convention).
       if (ImGui::IsKeyPressed(ImGuiKey_O))
         ToggleProportionalEditing();
+      // M: measure/ruler toggle (managed editor parity, 9.335).
+      if (ImGui::IsKeyPressed(ImGuiKey_M))
+        m_Measurement.ToggleEnabled();
+      if (ImGui::IsKeyPressed(ImGuiKey_Backspace) &&
+          m_Measurement.IsEnabled() && m_Measurement.HasAnnotations())
+        m_Measurement.RemoveLast();
     }
     // Numpad view presets (Blender/Unity/Maya convention):
     // 1 front, 3 right, 7 top; Ctrl inverts to back/left/bottom;
@@ -1103,6 +1114,39 @@ void ViewportPanel::FocusOnSelected() {
 // ═══════════════════════════════════════════════════════════════
 // 5. 鼠标拾取: 从 ID 附件读取像素 (GL_COLOR_ATTACHMENT1)
 // ═══════════════════════════════════════════════════════════════
+void ViewportPanel::HandleMeasurePicking(int localX, int localY) {
+  if (!m_MeasurePointCallback || m_Width == 0 || m_Height == 0) return;
+  if (m_ResolutionScale < 1.0f && m_DisplayWidth > 0) {
+    const float scaleX = (float)m_RenderWidth / (float)m_DisplayWidth;
+    const float scaleY = (float)m_RenderHeight / (float)m_DisplayHeight;
+    localX = (int)(localX * scaleX);
+    localY = (int)(localY * scaleY);
+  }
+  const int pixelY = (int)m_Height - localY;
+  if (localX < 0 || localX >= (int)m_Width || pixelY < 0 ||
+      pixelY >= (int)m_Height)
+    return;
+  int32 entityId = -1;
+  if (m_FBO_ID && m_GL) {
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, m_FBO_ID);
+    m_GL->ReadBuffer(GL_COLOR_ATTACHMENT1);
+    int32 eid = -1;
+    m_GL->ReadPixels(localX, pixelY, 1, 1, GL_RED_INTEGER, GL_INT, &eid);
+    m_GL->ReadBuffer(GL_COLOR_ATTACHMENT0);
+    m_GL->BindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (eid > 0 && eid <= 65535) entityId = eid;
+  }
+  const float ndcX = (localX / (float)m_Width) * 2.0f - 1.0f;
+  const float ndcY = 1.0f - (localY / (float)m_Height) * 2.0f;
+  Vec3 world;
+  if (!m_MeasurePointCallback(ndcX, ndcY, entityId, world)) {
+    Log::Warn("[Viewport] Measurement needs a surface hit");
+    return;
+  }
+  if (!m_Measurement.AddPoint(world))
+    Log::Warn("[Viewport] Measurement point rejected");
+}
+
 void ViewportPanel::HandleMousePicking(int localX, int localY) {
   // ── 分辨率缩放适配：将显示坐标转为渲染坐标（拾取在 FBO 的渲染空间中进行） ──
   if (m_ResolutionScale < 1.0f && m_DisplayWidth > 0) {
@@ -1351,6 +1395,24 @@ void ViewportPanel::HandleViewportContextMenu() {
     ImGui::Checkbox("Colliders", &m_SelMask.allowColliders);
     ImGui::EndMenu();
   }
+  if (ImGui::MenuItem("Measure (Ruler)", "M", m_Measurement.IsEnabled()))
+    m_Measurement.ToggleEnabled();
+  if (m_Measurement.IsEnabled() &&
+      ImGui::BeginMenu("Measure Mode")) {
+    if (ImGui::MenuItem("Distance", nullptr,
+                        m_Measurement.GetMode() == MeasurementMode::Distance))
+      m_Measurement.SetMode(MeasurementMode::Distance);
+    if (ImGui::MenuItem("Angle", nullptr,
+                        m_Measurement.GetMode() == MeasurementMode::Angle))
+      m_Measurement.SetMode(MeasurementMode::Angle);
+    ImGui::EndMenu();
+  }
+  if (ImGui::MenuItem("Remove Last Measurement", "Backspace", false,
+                      m_Measurement.HasAnnotations()))
+    m_Measurement.RemoveLast();
+  if (ImGui::MenuItem("Clear Measurements", nullptr, false,
+                      m_Measurement.HasAnnotations()))
+    m_Measurement.Clear();
   if (ImGui::MenuItem("Proportional Editing", "O", m_ProportionalEditingEnabled))
     m_ProportionalEditingEnabled = !m_ProportionalEditingEnabled;
   if (m_ProportionalEditingEnabled) {
@@ -1435,6 +1497,8 @@ void ViewportPanel::DrawGizmos() {
   // Persisted visibility toggles now really gate the overlay (9.316):
   // previously ShowGizmos/ShowGridAxis were serialized but never read.
   if (!m_Config.ShowGizmos)
+    return;
+  if (m_Measurement.IsEnabled())
     return;
   // GizmoMode is a mirror of the active tool (the tool is authoritative).
   m_Config.GizmoMode = m_CurrentTool == ViewportTool::Rotate    ? 1
@@ -1851,6 +1915,110 @@ void ViewportPanel::DrawOverlay() {
       }
       dl->AddCircle(center, 5.0f, IM_COL32(245, 245, 250, 230), 16, 1.5f);
       dl->AddCircleFilled(center, 1.8f, IM_COL32(255, 255, 255, 240));
+    }
+  }
+
+  // Ruler annotations + pending picks (9.335): projected world points,
+  // distance/angle readouts; completed segments stay visible when inactive.
+  if (m_Camera && m_Config.ShowGizmos && m_Measurement.HasAnnotations()) {
+    const Mat4 vp = *reinterpret_cast<const Mat4*>(
+        m_Camera->GetViewProjectionMatrixPtr());
+    const auto projectWorld = [&](const Vec3& world, ImVec2& out) -> bool {
+      const ProjectedPoint p = ProjectToScreen(
+          vp, world, static_cast<float32>(m_Width),
+          static_cast<float32>(m_Height));
+      if (!p.valid) return false;
+      const ImVec2 b0 = m_ViewportBounds[0];
+      const ImVec2 b1 = m_ViewportBounds[1];
+      out.x = b0.x + p.x / static_cast<float>(m_Width) * (b1.x - b0.x);
+      out.y = b0.y + p.y / static_cast<float>(m_Height) * (b1.y - b0.y);
+      return true;
+    };
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 lineColor = IM_COL32(120, 220, 255, 230);
+    const ImU32 pointColor = IM_COL32(255, 220, 120, 240);
+    const auto drawPoint = [&](const Vec3& world) {
+      ImVec2 screen;
+      if (!projectWorld(world, screen)) return;
+      dl->AddCircleFilled(screen, 4.0f, pointColor);
+      dl->AddCircle(screen, 6.0f, lineColor, 12, 1.2f);
+    };
+    const auto drawLine = [&](const Vec3& aWorld, const Vec3& bWorld) {
+      ImVec2 a, b;
+      if (projectWorld(aWorld, a) && projectWorld(bWorld, b))
+        dl->AddLine(a, b, lineColor, 1.5f);
+    };
+    const auto drawLabel = [&](const ImVec2& at, const char* text) {
+      const ImVec2 size = ImGui::CalcTextSize(text);
+      const ImVec2 pos(at.x + 6.0f, at.y - size.y - 4.0f);
+      dl->AddRectFilled(ImVec2(pos.x - 3.0f, pos.y - 2.0f),
+                        ImVec2(pos.x + size.x + 3.0f,
+                               pos.y + size.y + 2.0f),
+                        IM_COL32(18, 20, 26, 220), 3.0f);
+      dl->AddText(pos, IM_COL32(232, 237, 247, 255), text);
+    };
+    const auto labelAt = [&](const Vec3& a, const Vec3& b) {
+      ImVec2 pa, pb;
+      if (projectWorld(a, pa) && projectWorld(b, pb))
+        return ImVec2((pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f);
+      return ImVec2(m_ViewportBounds[0].x, m_ViewportBounds[0].y);
+    };
+
+    for (const MeasurementSegment& segment : m_Measurement.GetCompleted()) {
+      char text[48];
+      if (segment.angle) {
+        drawLine(segment.vertex, segment.start);
+        drawLine(segment.vertex, segment.end);
+        drawPoint(segment.start);
+        drawPoint(segment.vertex);
+        drawPoint(segment.end);
+        float degrees = 0.0f;
+        if (segment.TryGetAngleDegrees(degrees)) {
+          std::snprintf(text, sizeof(text), "%.2f deg", degrees);
+          ImVec2 vertexScreen;
+          if (projectWorld(segment.vertex, vertexScreen))
+            drawLabel(vertexScreen, text);
+        }
+      } else {
+        drawLine(segment.start, segment.end);
+        drawPoint(segment.start);
+        drawPoint(segment.end);
+        std::snprintf(text, sizeof(text), "%.3f", segment.Length());
+        drawLabel(labelAt(segment.start, segment.end), text);
+      }
+    }
+
+    const Vec3* pendingStart = m_Measurement.GetPendingStart();
+    const Vec3* pendingVertex = m_Measurement.GetPendingVertex();
+    const Vec3* pendingEnd = m_Measurement.GetPendingEnd();
+    if (pendingStart) drawPoint(*pendingStart);
+    if (pendingVertex) {
+      drawPoint(*pendingVertex);
+      if (pendingStart) drawLine(*pendingVertex, *pendingStart);
+    }
+    if (pendingEnd) {
+      drawPoint(*pendingEnd);
+      if (pendingVertex)
+        drawLine(*pendingVertex, *pendingEnd);
+      else if (pendingStart) {
+        drawLine(*pendingStart, *pendingEnd);
+        char text[48];
+        std::snprintf(text, sizeof(text), "%.3f",
+                      Vec3::Length(Vec3(pendingEnd->x - pendingStart->x,
+                                        pendingEnd->y - pendingStart->y,
+                                        pendingEnd->z - pendingStart->z)));
+        drawLabel(labelAt(*pendingStart, *pendingEnd), text);
+      }
+    }
+    if (pendingStart && pendingVertex && pendingEnd) {
+      float degrees = 0.0f;
+      if (m_Measurement.TryGetPendingAngle(degrees)) {
+        char text[48];
+        std::snprintf(text, sizeof(text), "%.2f deg", degrees);
+        ImVec2 vertexScreen;
+        if (projectWorld(*pendingVertex, vertexScreen))
+          drawLabel(vertexScreen, text);
+      }
     }
   }
 

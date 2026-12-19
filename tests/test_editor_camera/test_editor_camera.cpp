@@ -473,6 +473,48 @@ TEST(EditorCameraMouse, InvalidSensitivityRejected) {
     EXPECT_FALSE(cam.IsInvertY());
 }
 
+
+TEST(EditorCameraRay, ScreenToRayCenterMatchesForwardAndOrthoOffset) {
+    EditorCamera cam;
+    cam.OnUpdate(kDt);
+    Vec3 origin, direction;
+    cam.ScreenToRay(0.0f, 0.0f, origin, direction);
+    const Vec3 fwd = cam.GetForwardVector();
+    EXPECT_NEAR(direction.x, fwd.x, kTol);
+    EXPECT_NEAR(direction.y, fwd.y, kTol);
+    EXPECT_NEAR(direction.z, fwd.z, kTol);
+    EXPECT_NEAR(origin.x, cam.GetPosition().x, 1e-3f);
+    EXPECT_NEAR(origin.y, cam.GetPosition().y, 1e-3f);
+    EXPECT_NEAR(origin.z, cam.GetPosition().z, 1e-3f);
+
+    // Perspective corner rays tilt toward right/up; normalized length 1.
+    cam.ScreenToRay(1.0f, 1.0f, origin, direction);
+    EXPECT_NEAR(direction.x * direction.x + direction.y * direction.y +
+                    direction.z * direction.z, 1.0f, 1e-4f);
+    EXPECT_GT(Vec3::Dot(direction, cam.GetRightVector()), 0.0f);
+    EXPECT_GT(Vec3::Dot(direction, cam.GetUpVector()), 0.0f);
+
+    // Orthographic rays are parallel to forward and origin offsets by NDC.
+    cam.SetProjectionType(Engine::CameraProjectionType::Orthographic);
+    cam.OnUpdate(kDt);
+    Vec3 orthoOrigin, orthoDir;
+    cam.ScreenToRay(1.0f, 1.0f, orthoOrigin, orthoDir);
+    const Vec3 orthoFwd = cam.GetForwardVector();
+    EXPECT_NEAR(orthoDir.x, orthoFwd.x, kTol);
+    EXPECT_NEAR(orthoDir.y, orthoFwd.y, kTol);
+    EXPECT_NEAR(orthoDir.z, orthoFwd.z, kTol);
+    EXPECT_NE(orthoOrigin.x, origin.x);
+    EXPECT_GT(Vec3::Dot(Vec3(orthoOrigin.x - origin.x, orthoOrigin.y - origin.y,
+                             orthoOrigin.z - origin.z),
+                        cam.GetRightVector()), 0.0f);
+
+    // Non-finite NDC falls back to a finite forward ray.
+    cam.ScreenToRay(std::numeric_limits<float>::quiet_NaN(), 0.0f, origin,
+                    direction);
+    EXPECT_TRUE(std::isfinite(direction.x) && std::isfinite(direction.y) &&
+                std::isfinite(direction.z));
+}
+
 }  // namespace
 
 TEST(EditorCameraOrbit, OrbitByStepsWrapYawClampPitchAndPreserveFocus) {
