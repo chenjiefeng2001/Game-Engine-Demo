@@ -183,6 +183,14 @@ set_target_properties(test_plugin PROPERTIES
     OUTPUT_NAME "TestPlugin"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
+# Stale-ABI control (9.312): same directory, incompatible version -> rejected.
+add_library(test_plugin_stale_abi MODULE test_plugin/StaleAbiPlugin.cpp)
+target_link_libraries(test_plugin_stale_abi PRIVATE EngineCore)
+set_target_properties(test_plugin_stale_abi PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "StaleAbiPlugin"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
 add_executable(test_plugin_host
     test_plugin/TestPluginHost.cpp
     main.cpp
@@ -190,7 +198,7 @@ add_executable(test_plugin_host
 target_link_libraries(test_plugin_host PRIVATE ${COMMON_LIBS})
 target_compile_definitions(test_plugin_host PRIVATE
     TEST_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/plugins/$<CONFIG>")
-add_dependencies(test_plugin_host test_plugin)
+add_dependencies(test_plugin_host test_plugin test_plugin_stale_abi)
 add_test(NAME test_plugin_host COMMAND test_plugin_host)
 
 # ── D3D12 后端测试：独立进程 ──

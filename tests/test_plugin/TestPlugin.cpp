@@ -3,6 +3,7 @@
 // tests/plugins/<config>/ so the host test can load it by directory.
 
 #include "Engine/Scripting/PluginSystem.h"
+#include <cstdint>
 
 #if defined(_WIN32)
 #define TEST_PLUGIN_EXPORT __declspec(dllexport)
@@ -29,6 +30,10 @@ public:
 };
 
 } // namespace
+
+extern "C" TEST_PLUGIN_EXPORT uint32_t EnginePlugin_AbiVersion() {
+    return Engine::Plugin::kPluginAbiVersion;
+}
 
 extern "C" TEST_PLUGIN_EXPORT Engine::Plugin::Plugin* EnginePlugin_Create() {
     return new TestPlugin();

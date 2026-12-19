@@ -150,6 +150,13 @@ namespace Engine { namespace Plugin {
     inline constexpr const char* kPluginCreateSymbol = "EnginePlugin_Create";
     inline constexpr const char* kPluginDestroySymbol = "EnginePlugin_Destroy";
 
+    // ABI 版本协商（9.312）：插件必须导出
+    //   uint32_t EnginePlugin_AbiVersion();
+    // 返回其编译所依据的 ABI 版本。加载器拒绝版本不匹配的插件，
+    // 避免旧 DLL 对着新 Plugin 基类布局运行（未定义行为）。
+    inline constexpr uint32 kPluginAbiVersion = 1;
+    inline constexpr const char* kPluginAbiVersionSymbol = "EnginePlugin_AbiVersion";
+
     // ============================================================
     // 插件管理器（单例）
     // ============================================================

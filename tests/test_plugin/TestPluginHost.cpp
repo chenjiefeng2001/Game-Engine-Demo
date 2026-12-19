@@ -31,6 +31,11 @@ TEST(PluginSystemDynamic, LoadsExportedPluginFromDirectory) {
     const auto loaded = manager.GetLoadedPlugins();
     EXPECT_TRUE(HasLoadedPlugin(loaded, "TestPlugin"))
         << "TestPlugin not loaded from " << TEST_PLUGIN_DIR;
+    // ABI negotiation (9.312): the stale-ABI DLL sits in the same folder
+    // but must be rejected, so exactly one plugin is loaded.
+    EXPECT_FALSE(HasLoadedPlugin(loaded, "StaleAbiPlugin"))
+        << "an incompatible ABI version must never load";
+    EXPECT_EQ(loaded.size(), 1u);
 
     bool menuFound = false;
     for (const MenuItem& item : manager.GetAllMenuItems()) {
