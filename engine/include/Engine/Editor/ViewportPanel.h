@@ -253,11 +253,15 @@ namespace Engine {
         using SceneDeleteCallback = std::function<void()>;
         using SceneDuplicateCallback = std::function<void()>;
         using SceneIsolateCallback = std::function<void()>; // Ctrl+I local view
+        using SceneSelectionCallback = std::function<void()>; // select all/none/invert
         using DropAssetCallback = std::function<void(const std::string&, const float*)>;
         void SetSceneCreateCallback(SceneCreateCallback cb) { m_SceneCreateCallback = std::move(cb); }
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
         void SetSceneIsolateCallback(SceneIsolateCallback cb) { m_SceneIsolateCallback = std::move(cb); }
+        void SetSceneSelectAllCallback(SceneSelectionCallback cb) { m_SceneSelectAllCallback = std::move(cb); }
+        void SetSceneSelectNoneCallback(SceneSelectionCallback cb) { m_SceneSelectNoneCallback = std::move(cb); }
+        void SetSceneSelectInvertCallback(SceneSelectionCallback cb) { m_SceneSelectInvertCallback = std::move(cb); }
         void SetDropAssetCallback(DropAssetCallback cb) { m_DropAssetCallback = std::move(cb); }
         using ResizeCallback = std::function<void(int32, int32)>;
         void SetResizeCallback(ResizeCallback cb) { m_ResizeCallback = std::move(cb); }
@@ -333,6 +337,9 @@ namespace Engine {
         SceneDeleteCallback m_SceneDeleteCallback;
         SceneDuplicateCallback m_SceneDuplicateCallback;
         SceneIsolateCallback m_SceneIsolateCallback;
+        SceneSelectionCallback m_SceneSelectAllCallback;
+        SceneSelectionCallback m_SceneSelectNoneCallback;
+        SceneSelectionCallback m_SceneSelectInvertCallback;
         DropAssetCallback   m_DropAssetCallback;
         LayerDrawCallback   m_LayerDrawCallback;
         SceneRefreshCallback m_SceneRefreshCallback;

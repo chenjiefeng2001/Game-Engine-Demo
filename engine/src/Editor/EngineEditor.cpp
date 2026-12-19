@@ -296,6 +296,45 @@ namespace Engine {
             ENGINE_LOG_INFO("Editor", "Isolation on: {} meshes hidden", hidden);
         });
 
+        // Ctrl+A / Alt+A / context menu: select all, deselect all, invert.
+        // The viewport selection list is authoritative; sync drives the rest.
+        m_Viewport.SetSceneSelectAllCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            std::vector<std::shared_ptr<GameObject>> all;
+            std::function<void(GameObject*)> collect = [&](GameObject* obj) {
+                if (!obj) return;
+                if (auto shared = ResolveSharedObject(scene, obj)) all.push_back(shared);
+                for (const auto& child : obj->GetChildren()) collect(child.get());
+            };
+            for (const auto& root : scene->GetObjects()) collect(root.get());
+            m_Viewport.ClearSelection();
+            for (const auto& obj : all) m_Viewport.AddToSelection(obj);
+            SyncSelectionFromViewport();
+        });
+        m_Viewport.SetSceneSelectNoneCallback([this]() {
+            m_Viewport.ClearSelection();
+            SyncSelectionFromViewport();
+        });
+        m_Viewport.SetSceneSelectInvertCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            std::vector<std::shared_ptr<GameObject>> all;
+            std::function<void(GameObject*)> collect = [&](GameObject* obj) {
+                if (!obj) return;
+                if (auto shared = ResolveSharedObject(scene, obj)) all.push_back(shared);
+                for (const auto& child : obj->GetChildren()) collect(child.get());
+            };
+            for (const auto& root : scene->GetObjects()) collect(root.get());
+            std::vector<std::shared_ptr<GameObject>> next;
+            for (const auto& obj : all) {
+                if (!m_Viewport.IsSelected(obj.get())) next.push_back(obj);
+            }
+            m_Viewport.ClearSelection();
+            for (const auto& obj : next) m_Viewport.AddToSelection(obj);
+            SyncSelectionFromViewport();
+        });
+
         // Home = frame everything: the viewport has no scene, so the
         // bounds come from here (entity positions padded by one unit).
         m_Viewport.SetSceneBoundsCallback(

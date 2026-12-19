@@ -501,6 +501,13 @@ void ViewportPanel::OnImGui() {
                 : CameraProjectionType::Perspective);
       }
     }
+    // Ctrl+A select all / Alt+A deselect all (mainstream selection keys).
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A) &&
+        m_SceneSelectAllCallback)
+      m_SceneSelectAllCallback();
+    if (ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_A) &&
+        m_SceneSelectNoneCallback)
+      m_SceneSelectNoneCallback();
     // Ctrl+D: duplicate the selection (mainstream editor convention).
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) &&
         m_SceneDuplicateCallback && !m_SelectedObject.expired())
@@ -1265,6 +1272,15 @@ void ViewportPanel::HandleViewportContextMenu() {
   ImGui::Separator();
   if (ImGui::MenuItem(m_Config.ShowGrid ? "Hide Grid" : "Show Grid", "G")) {
     m_Config.ShowGrid = !m_Config.ShowGrid;
+  }
+  if (ImGui::MenuItem("Select All", "Ctrl+A", false, m_SceneSelectAllCallback != nullptr)) {
+    if (m_SceneSelectAllCallback) m_SceneSelectAllCallback();
+  }
+  if (ImGui::MenuItem("Deselect All", "Alt+A", false, m_SceneSelectNoneCallback != nullptr)) {
+    if (m_SceneSelectNoneCallback) m_SceneSelectNoneCallback();
+  }
+  if (ImGui::MenuItem("Invert Selection", nullptr, false, m_SceneSelectInvertCallback != nullptr)) {
+    if (m_SceneSelectInvertCallback) m_SceneSelectInvertCallback();
   }
   // Selection filter (9.301): the pick owner reads this mask, so the
   // categories are editable where the picking happens.
