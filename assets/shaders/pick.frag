@@ -3,8 +3,9 @@
 // 将 Entity ID 写入 layout(location=1) 的拾取纹理
 layout(location = 1) out int EntityID;
 
-uniform int u_EntityID;
+// 9.330: per-instance pick ID (flat varying from pick/mesh_pick vertex shaders)
+flat in int v_EntityID;
 
 void main() {
-    EntityID = u_EntityID;
+    EntityID = v_EntityID;
 }

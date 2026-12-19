@@ -29,6 +29,8 @@ namespace Engine {
 		                      uint32 firstIndex, uint32 indexCount) override;
 		bool SupportsInstancedDrawing() const override { return true; }
 		void SetInstanceTransforms(const Mat4* matrices, uint32 count) override;
+		void SetInstanceEntityIds(const int32* ids, uint32 count) override;
+		void SetPrevInstanceTransforms(const Mat4* matrices, uint32 count) override;
 		void DrawIndexedInstanced(const std::shared_ptr<VertexArray>& va,
 		                          uint32 instanceCount) override;
 		void DrawIndexedInstancedRange(const std::shared_ptr<VertexArray>& va,
@@ -165,7 +167,11 @@ namespace Engine {
 
 		// ── 实例化绘制（9.317）：binding 6 的 mat4 数组 ──
 		uint32 m_InstanceSsbo = 0;
+		uint32 m_InstanceEntitySsbo = 0;
+		uint32 m_InstancePrevSsbo = 0;
 		std::vector<float> m_InstanceTransforms;
+		std::vector<int32> m_InstanceEntityIds;
+		std::vector<float> m_PrevInstanceTransforms;
 
 		// ── 显存占用估算 ──
 		uint64 m_TextureVRAMBytes = 0;

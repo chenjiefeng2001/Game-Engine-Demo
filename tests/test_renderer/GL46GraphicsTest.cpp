@@ -29,6 +29,9 @@
 
 #include <gtest/gtest.h>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
 #include <array>
 #include <cstdint>
 #include <cmath>
@@ -1777,6 +1780,208 @@ TEST_F(GL46GraphicsTest, DepthPrePassInstancesStaticMeshes) {
     fixture_.gl->DeleteRenderbuffers(1, &depthRb);
     fixture_.gl->DeleteFramebuffers(1, &fbo);
     fixture_.gl->DeleteTextures(1, &colorTex);
+}
+
+TEST_F(GL46GraphicsTest, ObjectIdPassInstancesStaticMeshesWithPerEntityIds) {
+    // 9.330: RenderObjectIds collapses consecutive static meshes that share
+    // a GPU resource into one instanced pick draw while still writing each
+    // entity's own ID (binding 7 stream).
+    auto pickShader = fixture_.factory->CreateShader(
+        "assets/shaders/mesh_pick.vert", "assets/shaders/pick.frag");
+    ASSERT_TRUE(pickShader && pickShader->GetNativeHandle() != 0)
+        << "mesh_pick/pick program failed to compile/link";
+
+    GLuint fbo = 0, color0 = 0, ids = 0, depth = 0;
+    fixture_.gl->GenFramebuffers(1, &fbo);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    fixture_.gl->GenTextures(1, &color0);
+    fixture_.gl->BindTexture(GL_TEXTURE_2D, color0);
+    fixture_.gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0,
+                            GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    fixture_.gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                      GL_TEXTURE_2D, color0, 0);
+    fixture_.gl->GenTextures(1, &ids);
+    fixture_.gl->BindTexture(GL_TEXTURE_2D, ids);
+    fixture_.gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32I, kSize, kSize, 0,
+                            GL_RGBA_INTEGER, GL_INT, nullptr);
+    fixture_.gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+                                      GL_TEXTURE_2D, ids, 0);
+    fixture_.gl->GenRenderbuffers(1, &depth);
+    fixture_.gl->BindRenderbuffer(GL_RENDERBUFFER, depth);
+    fixture_.gl->RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24,
+                                     kSize, kSize);
+    fixture_.gl->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                         GL_RENDERBUFFER, depth);
+    ASSERT_EQ(fixture_.gl->CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
+
+    auto mesh = std::make_shared<Engine::Mesh>(Engine::Mesh::CreateCube(1.0f));
+    auto makeBox = [&](const char* name, float x) {
+        auto obj = std::make_shared<Engine::GameObject>(name);
+        auto* mc = obj->AddComponent<Engine::MeshComponent>();
+        mc->SetMesh(mesh);
+        obj->GetTransform().SetPosition(x, 0.0f, 0.0f);
+        obj->GetTransform().SetScale(Engine::Vec3(0.5f, 0.5f, 0.5f));
+        return obj;
+    };
+    auto left = makeBox("Left", -0.8f);
+    auto right = makeBox("Right", 0.8f);
+    std::vector<Engine::GameObject*> objects = {left.get(), right.get()};
+    const int leftId = static_cast<int>(left->GetID());
+    const int rightId = static_cast<int>(right->GetID());
+    ASSERT_GT(leftId, 0);
+    ASSERT_GT(rightId, 0);
+
+    Engine::PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0.0f, 0.0f, 6.0f});
+    camera.LookAt({0.0f, 0.0f, 0.0f});
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+    renderer.SetCamera(&camera);
+
+    const glm::mat4 view = glm::make_mat4(camera.GetViewMatrix().Data());
+    const glm::mat4 proj = glm::make_mat4(camera.GetProjectionMatrix().Data());
+    const auto pixelOf = [&](float worldX) {
+        const glm::vec4 clip = proj * view * glm::vec4(worldX, 0.0f, 0.0f, 1.0f);
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        return std::pair<int, int>(
+            static_cast<int>((ndc.x * 0.5f + 0.5f) * (kSize - 1)),
+            static_cast<int>((ndc.y * 0.5f + 0.5f) * (kSize - 1)));
+    };
+    const auto [leftPx, leftPy] = pixelOf(-0.8f);
+    const auto [rightPx, rightPy] = pixelOf(0.8f);
+
+    const auto readIdAt = [&](int x, int y) {
+        fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        fixture_.gl->ReadBuffer(GL_COLOR_ATTACHMENT1);
+        GLint out = 0;
+        fixture_.gl->ReadPixels(x, y, 1, 1, GL_RED_INTEGER, GL_INT, &out);
+        return static_cast<int>(out);
+    };
+    const auto draw = [&]() {
+        fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        const GLenum buffers[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+        fixture_.gl->DrawBuffers(2, buffers);
+        fixture_.gl->Viewport(0, 0, kSize, kSize);
+        const GLint sentinel[4] = {-7, -7, -7, -7};
+        fixture_.gl->ClearBufferiv(GL_COLOR, 1, sentinel);
+        fixture_.gl->ClearDepth(0.0);
+        fixture_.gl->Clear(GL_DEPTH_BUFFER_BIT);
+        fixture_.gl->Enable(GL_DEPTH_TEST);
+        fixture_.gl->DepthFunc(GL_GREATER);
+        (void)fixture_.context->GetAndResetDrawCallCount();
+        const uint32_t draws = renderer.RenderObjectIds(objects, pickShader);
+        fixture_.gl->Finish();
+        return draws;
+    };
+
+    EXPECT_EQ(draw(), 1u) << "two static entities share one instanced pick";
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedInstanceCount(), 2u);
+    EXPECT_EQ(readIdAt(leftPx, leftPy), leftId);
+    EXPECT_EQ(readIdAt(rightPx, rightPy), rightId);
+
+    renderer.SetInstancingEnabled(false);
+    EXPECT_EQ(draw(), 2u);
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 2u);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 0u);
+    EXPECT_EQ(readIdAt(leftPx, leftPy), leftId);
+    EXPECT_EQ(readIdAt(rightPx, rightPy), rightId);
+
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fixture_.fbo);
+    fixture_.gl->DeleteRenderbuffers(1, &depth);
+    fixture_.gl->DeleteTextures(1, &color0);
+    fixture_.gl->DeleteTextures(1, &ids);
+    fixture_.gl->DeleteFramebuffers(1, &fbo);
+}
+
+TEST_F(GL46GraphicsTest, VelocityPassInstancesStaticMeshes) {
+    // 9.330: RenderVelocity collapses same-mesh static movers into one
+    // instanced draw and reads per-instance current/previous models
+    // (bindings 6/8) so motion vectors match the unbatched path.
+    auto shader = fixture_.factory->CreateShader(
+        "assets/shaders/velocity.vert", "assets/shaders/velocity.frag");
+    ASSERT_TRUE(shader && shader->GetNativeHandle() != 0);
+
+    constexpr int kTarget = 16;
+    GLuint targetTex = 0, targetFbo = 0;
+    fixture_.gl->GenTextures(1, &targetTex);
+    fixture_.gl->BindTexture(GL_TEXTURE_2D, targetTex);
+    fixture_.gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kTarget, kTarget, 0,
+                            GL_RGBA, GL_FLOAT, nullptr);
+    fixture_.gl->GenFramebuffers(1, &targetFbo);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+    fixture_.gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                      GL_TEXTURE_2D, targetTex, 0);
+    ASSERT_EQ(fixture_.gl->CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
+
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(-0.5f, -0.5f, 0.0f);
+    vertices[1].position = Engine::Vec3(0.5f, -0.5f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.5f, 0.5f, 0.0f);
+    vertices[3].position = Engine::Vec3(-0.5f, 0.5f, 0.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 2, 0, 2, 3});
+    auto makeMover = [&](const char* name, float x) {
+        auto obj = std::make_shared<Engine::GameObject>(name);
+        auto* mc = obj->AddComponent<Engine::MeshComponent>();
+        mc->SetMesh(mesh);
+        obj->GetTransform().SetPosition(x, 0.0f, 0.0f);
+        return obj;
+    };
+    auto left = makeMover("Left", -0.5f);
+    auto right = makeMover("Right", 0.5f);
+    std::vector<Engine::GameObject*> objects = {left.get(), right.get()};
+    const Engine::Mat4 identity;
+
+    struct Sample { uint32_t draws; float leftVx; float rightVx; };
+    const auto runFrame = [&]() -> Sample {
+        fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+        fixture_.gl->Viewport(0, 0, kTarget, kTarget);
+        fixture_.gl->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        fixture_.gl->Clear(GL_COLOR_BUFFER_BIT);
+        (void)fixture_.context->GetAndResetDrawCallCount();
+        const uint32_t draws =
+            renderer.RenderVelocity(objects, shader, identity, identity);
+        fixture_.gl->Finish();
+        float leftPx[4] = {0, 0, 0, 0};
+        float rightPx[4] = {0, 0, 0, 0};
+        fixture_.gl->ReadBuffer(GL_COLOR_ATTACHMENT0);
+        fixture_.gl->ReadPixels(4, 8, 1, 1, GL_RGBA, GL_FLOAT, leftPx);
+        fixture_.gl->ReadPixels(12, 8, 1, 1, GL_RGBA, GL_FLOAT, rightPx);
+        return {draws, leftPx[0], rightPx[0]};
+    };
+
+    Sample first = runFrame();
+    EXPECT_EQ(first.draws, 1u);
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedInstanceCount(), 2u);
+    EXPECT_NEAR(first.leftVx, 0.0f, 1e-5f);
+    EXPECT_NEAR(first.rightVx, 0.0f, 1e-5f);
+
+    right->GetTransform().SetPosition(0.7f, 0.0f, 0.0f);
+    Sample moved = runFrame();
+    EXPECT_EQ(moved.draws, 1u);
+    EXPECT_NEAR(moved.leftVx, 0.0f, 1e-4f);
+    EXPECT_NEAR(moved.rightVx, 0.1f, 1e-4f)
+        << "instanced previous model must produce +0.1 uv motion";
+
+    renderer.SetInstancingEnabled(false);
+    right->GetTransform().SetPosition(0.9f, 0.0f, 0.0f);
+    Sample unbatched = runFrame();
+    EXPECT_EQ(unbatched.draws, 2u);
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 2u);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 0u);
+    EXPECT_NEAR(unbatched.leftVx, 0.0f, 1e-4f);
+    EXPECT_NEAR(unbatched.rightVx, 0.1f, 1e-4f);
+
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fixture_.fbo);
+    fixture_.gl->DeleteFramebuffers(1, &targetFbo);
+    fixture_.gl->DeleteTextures(1, &targetTex);
 }
 
 TEST_F(GL46GraphicsTest, GpuParticlesComputeUpdateWritesThroughRhi) {

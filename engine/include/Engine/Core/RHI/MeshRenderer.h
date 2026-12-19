@@ -272,9 +272,10 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void SetInstancingEnabled(bool enable) { m_InstancingEnabled = enable; }
         bool IsInstancingEnabled() const { return m_InstancingEnabled; }
         /// Per-invocation counters reset at the start of Render(),
-        /// RenderShadowPass() and RenderWithDepthPrePass(). Depth prepass
-        /// pass 1 and shadow cascades batch static casters (9.329); the
-        /// prepass colour pass remains per-object.
+        /// RenderShadowPass(), RenderWithDepthPrePass(), RenderObjectIds()
+        /// and RenderVelocity(). Depth prepass pass 1, shadow cascades,
+        /// Object-ID and velocity passes batch static meshes (9.329/9.330);
+        /// the prepass colour pass remains per-object.
         uint32_t GetLastInstancedBatchCount() const { return m_LastInstancedBatches; }
         uint32_t GetLastInstancedInstanceCount() const { return m_LastInstancedInstances; }
 
@@ -282,7 +283,9 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void Render(const std::vector<GameObject*>& objects);
 
         /// VP3: draw each mesh Entity ID into the bound Object-ID attachment
-        /// using the supplied pick shader (u_MVP + u_EntityID).
+        /// using the supplied pick shader (u_MVP + u_EntityID). Static meshes
+        /// sharing a GPU resource batch into DrawIndexedInstanced with the
+        /// per-instance ID stream (binding 7, 9.330).
         uint32_t RenderObjectIds(const std::vector<GameObject*>& objects,
                                  std::shared_ptr<Shader> shader);
 
@@ -291,7 +294,9 @@ namespace AssetImport { struct MeshMaterialBinding; }
         /// shader (u_Model/u_PrevModel/u_CurrViewProj/u_PrevViewProj are
         /// set here). Maintains the per-entity previous-model history:
         /// first frame, scene reset or hidden->visible yields zero
-        /// velocity. Both matrices must be UNJITTERED.
+        /// velocity. Both matrices must be UNJITTERED. Static meshes sharing
+        /// one GPU resource batch with per-instance current/previous models
+        /// (bindings 6/8, 9.330).
         uint32_t RenderVelocity(const std::vector<GameObject*>& objects,
                                 std::shared_ptr<Shader> shader,
                                 const Mat4& currUnjitteredViewProj,

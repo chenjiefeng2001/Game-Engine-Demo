@@ -75,6 +75,16 @@ namespace Engine {
 		virtual void SetInstanceTransforms(const Mat4* /*matrices*/,
 		                                   uint32 /*count*/) {}
 
+		/** Per-instance entity IDs for the Object-ID pick pass (binding 7).
+		 *  Contexts reporting SupportsInstancedDrawing() must implement the
+		 *  auxiliary streams too; defaults are honest no-ops. */
+		virtual void SetInstanceEntityIds(const int32* /*ids*/,
+		                                  uint32 /*count*/) {}
+
+		/** Per-instance previous models for the velocity pass (binding 8). */
+		virtual void SetPrevInstanceTransforms(const Mat4* /*matrices*/,
+		                                       uint32 /*count*/) {}
+
 		/** Draw the whole index buffer once per instance. */
 		virtual void DrawIndexedInstanced(const std::shared_ptr<VertexArray>& va,
 		                                  uint32 instanceCount) {

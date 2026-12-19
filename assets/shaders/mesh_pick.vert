@@ -14,6 +14,18 @@ layout(location = 8) in vec3 a_Morph2;
 layout(location = 9) in vec3 a_Morph3;
 
 uniform mat4 u_MVP;
+// 9.330: instanced pick with per-instance model (binding 6) and entity ID
+// (binding 7), parallel to 3d_lit/depth_only instancing.
+uniform int u_Instanced = 0;
+uniform mat4 u_InstancedViewProj;
+uniform int u_EntityID = -1;
+layout(std430, binding = 6) readonly buffer InstanceModels {
+    mat4 u_InstanceModels[];
+};
+layout(std430, binding = 7) readonly buffer InstanceEntityIds {
+    int u_InstanceEntityIds[];
+};
+flat out int v_EntityID;
 uniform int u_SkinningEnabled = 0;
 uniform mat4 u_BoneMatrices[128];
 uniform int u_MorphCount = 0;
@@ -35,5 +47,9 @@ void main() {
                   + u_BoneMatrices[a_BoneIndices.w] * wts.w;
         pos = (skin * vec4(pos, 1.0)).xyz;
     }
-    gl_Position = u_MVP * vec4(pos, 1.0);
+    v_EntityID = (u_Instanced != 0)
+        ? u_InstanceEntityIds[gl_InstanceID] : u_EntityID;
+    gl_Position = (u_Instanced != 0)
+        ? u_InstancedViewProj * u_InstanceModels[gl_InstanceID] * vec4(pos, 1.0)
+        : u_MVP * vec4(pos, 1.0);
 }
