@@ -35,14 +35,6 @@ namespace Engine { namespace Plugin {
 #endif
         }
 
-        void CloseLibrary(void* library) {
-            if (!library) return;
-#if defined(_WIN32)
-            FreeLibrary(static_cast<HMODULE>(library));
-#else
-            dlclose(library);
-#endif
-        }
     }
 
     PluginManager& PluginManager::Get() {
@@ -72,9 +64,10 @@ namespace Engine { namespace Plugin {
         // Plugin libraries stay loaded for the process lifetime:
         // unloading a DLL that ran plugin code crashes/hangs during its
         // static teardown (measured 9.286: access violation on exit).
-        // Plugin objects, menu items and hooks are already gone above;
-        // the OS reclaims the image at process exit. This mirrors the
-        // mainstream engines, which also never unload plugin DLLs.
+        // Rejected/skipped candidates are kept loaded too (9.321): even
+        // probing a DLL can pull EngineCore static objects whose teardown
+        // crashes, and LoadLibrary already ran DllMain. The OS reclaims the
+        // images at process exit; mainstream engines never unload plugins.
         m_LoadedLibraries.clear();
 
         s_Log.Info("Plugin system shut down");
@@ -109,8 +102,8 @@ namespace Engine { namespace Plugin {
             auto* destroySym = FindSymbol(library, kPluginDestroySymbol);
             if (!createSym || !destroySym) {
                 // Ordinary shared library in the same folder: skip.
-                s_Log.Info("Skipping non-plugin library: {}", path.string());
-                CloseLibrary(library);
+                s_Log.Info("Skipping non-plugin library: {} (kept loaded)", path.string());
+                m_LoadedLibraries.push_back(library);
                 continue;
             }
             // ABI version negotiation (9.312): a plugin built against a
@@ -120,7 +113,7 @@ namespace Engine { namespace Plugin {
                 s_Log.Error("Plugin rejected: '{}' exports no {} (built "
                             "against a pre-versioning ABI)",
                             path.string(), kPluginAbiVersionSymbol);
-                CloseLibrary(library);
+                m_LoadedLibraries.push_back(library);
                 continue;
             }
             using VersionFn = uint32 (*)();
@@ -129,7 +122,7 @@ namespace Engine { namespace Plugin {
                 s_Log.Error("Plugin rejected: '{}' ABI version {} does not "
                             "match the engine's {}",
                             path.string(), abiVersion, kPluginAbiVersion);
-                CloseLibrary(library);
+                m_LoadedLibraries.push_back(library);
                 continue;
             }
             using CreateFn = Plugin* (*)();
@@ -139,7 +132,7 @@ namespace Engine { namespace Plugin {
             Plugin* raw = create ? create() : nullptr;
             if (!raw) {
                 s_Log.Error("Plugin factory returned null: {}", path.string());
-                CloseLibrary(library);
+                m_LoadedLibraries.push_back(library);
                 continue;
             }
             std::unique_ptr<Plugin> plugin(raw);
