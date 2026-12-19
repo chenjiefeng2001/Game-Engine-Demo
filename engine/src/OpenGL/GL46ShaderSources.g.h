@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (22 files)
+// Source of truth : assets/shaders/*.comp.glsl (8 files) + *.vert/*.frag (24 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -18,6 +18,56 @@ struct Entry {
 };
 
 inline constexpr Entry kCompute[] = {
+    // assets/shaders/gpu_particles_update.comp.glsl  md5:cb9a36a8b3415859154589fe80b15f1e
+    { "gpu_particles_update",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GPU particle simulation update (9.319): RHI compute pass.
+// Runs through IRHICommandList::Dispatch with a persistent particle buffer
+// (binding 0). Struct layout is 64 bytes and matches GPUParticle in C++.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct Particle {
+    vec4 position;   // xyz world position, w padding
+    vec4 velocity;   // xyz velocity, w padding
+    vec4 color;      // rgba
+    float size;
+    float lifetime;
+    float age;
+    uint alive;
+};
+
+layout(std430, binding = 0) buffer ParticleBuf {
+    Particle particles[];
+} buf;
+
+uniform float u_DeltaTime;
+uniform float u_Gravity;
+uniform float u_Bounce;
+uniform uint u_MaxParticles;
+
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= u_MaxParticles) return;
+
+    Particle p = buf.particles[id];
+    if (p.alive == 0u) return;
+
+    p.age += u_DeltaTime;
+    if (p.age >= p.lifetime) {
+        p.alive = 0u;
+        buf.particles[id] = p;
+        return;
+    }
+
+    p.velocity.y += u_Gravity * u_DeltaTime;
+    p.position.xyz += p.velocity.xyz * u_DeltaTime;
+    if (p.position.y < 0.0) {
+        p.position.y = 0.0;
+        p.velocity.y = abs(p.velocity.y) * u_Bounce;
+    }
+    buf.particles[id] = p;
+}
+)GLSL_EMBED_7F3A" },
     // assets/shaders/gpu_physics_collide.comp.glsl  md5:6a2d2e390ad853577a22acdc980415f2
     { "gpu_physics_collide",
       R"GLSL_EMBED_7F3A(#version 460 core
@@ -1073,6 +1123,67 @@ void main() {
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gpu_particles.frag  md5:44764de8588149bd1b29e306df96acce
+    { "gpu_particles.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GPU particle billboard fragment shader (9.319): soft circular mask.
+in vec2 v_TexCoord;
+in vec4 v_Color;
+out vec4 o_Color;
+
+void main() {
+    vec2 centered = v_TexCoord - vec2(0.5);
+    float dist = length(centered);
+    if (dist > 0.5) discard;
+    float alpha = smoothstep(0.5, 0.0, dist) * v_Color.a;
+    o_Color = vec4(v_Color.rgb, alpha);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gpu_particles.vert  md5:41230f49e5190292d6457ba0854f80f6
+    { "gpu_particles.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GPU particle billboard vertex shader (9.319): particle state comes from
+// the same RHI buffer the compute pass updates (binding 0); draw is
+// instanced with instanced-quad vertex input.
+layout(location = 0) in vec2 a_Position;
+layout(location = 1) in vec2 a_TexCoord;
+
+struct Particle {
+    vec4 position;
+    vec4 velocity;
+    vec4 color;
+    float size;
+    float lifetime;
+    float age;
+    uint alive;
+};
+
+layout(std430, binding = 0) readonly buffer ParticleBuf {
+    Particle particles[];
+} buf;
+
+uniform mat4 u_ViewProj;
+
+out vec2 v_TexCoord;
+out vec4 v_Color;
+
+void main() {
+    Particle p = buf.particles[gl_InstanceID];
+    if (p.alive == 0u) {
+        gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+        v_TexCoord = vec2(0.0);
+        v_Color = vec4(0.0);
+        return;
+    }
+    vec3 camRight = vec3(u_ViewProj[0][0], u_ViewProj[1][0], u_ViewProj[2][0]);
+    vec3 camUp = vec3(u_ViewProj[0][1], u_ViewProj[1][1], u_ViewProj[2][1]);
+    vec3 worldPos = p.position.xyz +
+        (a_Position.x * camRight + a_Position.y * camUp) * p.size;
+    gl_Position = u_ViewProj * vec4(worldPos, 1.0);
+    v_TexCoord = a_TexCoord;
+    v_Color = p.color;
 }
 )GLSL_EMBED_7F3A" },
     // assets/shaders/post_bloom_composite.frag  md5:d63eb80b796cdaae428f7b6946134e84
