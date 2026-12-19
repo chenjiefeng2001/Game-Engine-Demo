@@ -6,6 +6,7 @@
 #include "Engine/Editor/EditorOverlay.h"
 #include "Engine/Editor/ViewportConfig.h"
 #include "Engine/Editor/SelectionAlignment.h"
+#include "Engine/Editor/ViewportMeasurement.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -136,6 +137,17 @@ namespace Engine {
             std::function<std::vector<std::shared_ptr<GameObject>>()>;
         void SetSceneObjectsProvider(SceneObjectsProvider cb) {
             m_SceneObjectsProvider = std::move(cb);
+        }
+
+        // ── Native ruler/measurement (9.335) ──
+        MeasurementState& GetMeasurementState() { return m_Measurement; }
+        const MeasurementState& GetMeasurementState() const { return m_Measurement; }
+        void ToggleMeasure() { m_Measurement.ToggleEnabled(); }
+        bool IsMeasureActive() const { return m_Measurement.IsEnabled(); }
+        using MeasurePointCallback = std::function<bool(
+            float ndcX, float ndcY, int32 entityId, Vec3& outWorld)>;
+        void SetMeasurePointCallback(MeasurePointCallback cb) {
+            m_MeasurePointCallback = std::move(cb);
         }
 
         // ── Frame all (Home) ──
@@ -321,6 +333,7 @@ namespace Engine {
         void InitMRTFramebuffer();
         void Render3DScene();
         void HandleMousePicking(int localX, int localY);
+        void HandleMeasurePicking(int localX, int localY);
         void HandleRectPicking(const ImVec2& a, const ImVec2& b);
         void HandleViewportContextMenu();
         void DrawGizmos();
@@ -413,6 +426,10 @@ namespace Engine {
         };
         std::vector<ProportionalDragTarget> m_GizmoProportionalTargets;
         Vec3 m_GizmoProportionalPivot = {0.0f, 0.0f, 0.0f};
+
+        // 9.335: native ruler/measurement session state + surface pick callback.
+        MeasurementState m_Measurement;
+        MeasurePointCallback m_MeasurePointCallback;
 
         // ── Phase 7: FBO readback ──
         bool m_ReadbackEnabled = false;

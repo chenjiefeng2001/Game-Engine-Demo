@@ -31,6 +31,7 @@ extern "C" {
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/EditorTools.h"
 #include "Engine/Editor/SelectionAlignment.h"
+#include "Engine/Editor/ViewportMeasurement.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/CameraComponent.h"
@@ -1160,6 +1161,147 @@ TEST(ViewportPanelProportional, ViewportStateClampsAndRejectsInvalid) {
     EXPECT_NEAR(vp.GetProportionalRadius(), ViewportPanel::kMaxProportionalRadius, kTol);
     vp.SetProportionalFalloff(ProportionalFalloff::Linear);
     EXPECT_EQ(vp.GetProportionalFalloff(), ProportionalFalloff::Linear);
+}
+
+
+// 9.335: native measurement state + CPU surface raycast for ruler picks.
+TEST(ViewportMeasurement, DistanceAngleLifecycleRemoveLastAndCap) {
+    using Engine::MeasurementMode;
+    using Engine::MeasurementState;
+    MeasurementState state;
+    EXPECT_FALSE(state.IsEnabled());
+    EXPECT_EQ(state.GetMode(), MeasurementMode::Distance);
+    EXPECT_FALSE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    state.SetEnabled(true);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    EXPECT_TRUE(state.HasPendingStart());
+    EXPECT_FALSE(state.HasPendingEnd());
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(3, 4, 0)));
+    EXPECT_EQ(state.GetCompletedCount(), 1u);
+    float value = 0.0f;
+    ASSERT_TRUE(state.TryGetPendingDistance(value));
+    EXPECT_NEAR(value, 5.0f, 1e-5f);
+    EXPECT_NEAR(state.GetCompleted().back().Length(), 5.0f, 1e-5f);
+
+    // Third click starts a new pending segment after the completed one.
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(10, 0, 0)));
+    EXPECT_FALSE(state.HasPendingEnd());
+    EXPECT_FALSE(state.TryGetPendingDistance(value));
+    EXPECT_TRUE(state.RemoveLast()); // drops pending start
+    EXPECT_FALSE(state.HasPendingStart());
+    EXPECT_EQ(state.GetCompletedCount(), 1u);
+
+    // Angle mode keeps completed annotations but resets pending picks.
+    state.SetMode(MeasurementMode::Angle);
+    EXPECT_FALSE(state.HasPendingStart());
+    EXPECT_EQ(state.GetCompletedCount(), 1u);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 1, 0)));
+    ASSERT_EQ(state.GetCompletedCount(), 2u);
+    const auto& angleSegment = state.GetCompleted().back();
+    EXPECT_TRUE(angleSegment.angle);
+    ASSERT_TRUE(angleSegment.TryGetAngleDegrees(value));
+    EXPECT_NEAR(value, 90.0f, 1e-3f);
+    ASSERT_TRUE(state.TryGetPendingAngle(value));
+    EXPECT_NEAR(value, 90.0f, 1e-3f);
+    // Non-finite points are rejected without altering pending state.
+    const Engine::Vec3 startBefore = *state.GetPendingStart();
+    EXPECT_FALSE(state.AddPoint(Engine::Vec3(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f)));
+    EXPECT_EQ(state.GetPendingStart()->x, startBefore.x);
+
+    // RemoveLast on completed pending re-anchors to the previous segment.
+    state.Clear();
+    ASSERT_FALSE(state.HasAnnotations());
+    state.SetMode(MeasurementMode::Distance);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(2, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(5, 0, 0)));
+    ASSERT_EQ(state.GetCompletedCount(), 2u);
+    ASSERT_TRUE(state.RemoveLast());
+    ASSERT_EQ(state.GetCompletedCount(), 1u);
+    ASSERT_NE(state.GetPendingStart(), nullptr);
+    ASSERT_NE(state.GetPendingEnd(), nullptr);
+    EXPECT_NEAR(state.GetPendingStart()->x, 0.0f, 1e-5f);
+    EXPECT_NEAR(state.GetPendingEnd()->x, 1.0f, 1e-5f);
+    ASSERT_TRUE(state.RemoveLast());
+    EXPECT_EQ(state.GetCompletedCount(), 0u);
+    EXPECT_FALSE(state.HasAnnotations());
+
+    // Completed annotation cap keeps the newest 64.
+    state.Clear();
+    for (int i = 0; i < 70; ++i) {
+        ASSERT_TRUE(state.AddPoint(Engine::Vec3(static_cast<float>(i), 0, 0)));
+        ASSERT_TRUE(state.AddPoint(Engine::Vec3(static_cast<float>(i) + 0.5f, 0, 0)));
+    }
+    EXPECT_EQ(state.GetCompletedCount(), MeasurementState::kMaxCompleted);
+    EXPECT_NEAR(state.GetCompleted().back().start.x, 69.0f, 1e-4f);
+    state.SetEnabled(false);
+    EXPECT_FALSE(state.HasPendingStart());
+    EXPECT_FALSE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    EXPECT_EQ(state.GetCompletedCount(), MeasurementState::kMaxCompleted);
+}
+
+TEST(ViewportMeasurement, RaycastHitsMeshTrianglesBoundsAndRejectsInactive) {
+    auto meshObj = std::make_shared<Engine::GameObject>("Cube");
+    auto* meshComp = meshObj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(meshComp, nullptr);
+    meshComp->SetMesh(std::make_shared<Engine::Mesh>(
+        Engine::Mesh::CreateCube(1.0f)));
+    Engine::Vec3 hit;
+    float distance = 0.0f;
+    ASSERT_TRUE(Engine::TryRaycastObject(
+        *meshObj, Engine::Vec3(0, 0, 5), Engine::Vec3(0, 0, -1), hit,
+        &distance));
+    EXPECT_NEAR(hit.z, 0.5f, 1e-4f);
+    EXPECT_NEAR(distance, 4.5f, 1e-4f);
+
+    // Scaled/translated mesh: half extent becomes 1 at x=5.
+    meshObj->GetTransform().SetPosition(5.0f, 0.0f, 0.0f);
+    meshObj->GetTransform().SetScale(Engine::Vec3(2.0f, 2.0f, 2.0f));
+    ASSERT_TRUE(Engine::TryRaycastObject(
+        *meshObj, Engine::Vec3(5, 0, 10), Engine::Vec3(0, 0, -1), hit,
+        &distance));
+    EXPECT_NEAR(hit.z, 1.0f, 1e-4f);
+    EXPECT_NEAR(distance, 9.0f, 1e-4f);
+    EXPECT_FALSE(Engine::TryRaycastObject(
+        *meshObj, Engine::Vec3(10, 0, 10), Engine::Vec3(0, 0, -1), hit));
+
+    // Metadata fallback AABB when no mesh is bound.
+    auto colliderObj = std::make_shared<Engine::GameObject>("Box");
+    auto* collider = colliderObj->AddComponent<Engine::ColliderComponent>();
+    ASSERT_NE(collider, nullptr);
+    collider->SetShape(Engine::ColliderShape::Box3D);
+    collider->SetHalfExtents(1.0f, 1.0f);
+    collider->SetHalfExtentsZ(1.0f);
+    colliderObj->GetTransform().SetPosition(0.0f, 3.0f, 0.0f);
+    ASSERT_TRUE(Engine::TryRaycastObject(
+        *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, -1), hit,
+        &distance));
+    EXPECT_NEAR(hit.z, 1.0f, 1e-4f);
+    EXPECT_NEAR(distance, 5.0f, 1e-4f);
+
+    colliderObj->SetActive(false);
+    EXPECT_FALSE(Engine::TryRaycastObject(
+        *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, -1), hit));
+    EXPECT_FALSE(Engine::TryRaycastObject(
+        *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, 0), hit));
+}
+
+TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
+    Engine::ViewportPanel vp("measure-state");
+    EXPECT_FALSE(vp.IsMeasureActive());
+    vp.ToggleMeasure();
+    EXPECT_TRUE(vp.IsMeasureActive());
+    EXPECT_TRUE(vp.GetMeasurementState().IsEnabled());
+    vp.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    EXPECT_EQ(vp.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Angle);
+    vp.ToggleMeasure();
+    EXPECT_FALSE(vp.IsMeasureActive());
+    EXPECT_FALSE(vp.GetMeasurementState().HasPendingStart());
 }
 
 }  // namespace

@@ -1,4 +1,5 @@
 #include "Engine/Editor/EditorTools.h"
+#include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Core/Input.h"
@@ -25,6 +26,7 @@
 #include <vector>
 #include <unordered_map>
 #include <functional>
+#include <limits>
 
 namespace Engine {
 
@@ -186,5 +188,128 @@ namespace Engine {
     bool HandleCameraBookmarkShortcuts(EditorCamera& camera) {
         return s_BookmarkManager.HandleShortcuts(camera);
     }
+
+
+bool TryRaycastObject(GameObject& object, const Vec3& rayOrigin,
+                      const Vec3& rayDirection, Vec3& outHit,
+                      float* outDistance) {
+    if (!object.IsActiveInHierarchy()) return false;
+    const float lenSq = rayDirection.x * rayDirection.x +
+                        rayDirection.y * rayDirection.y +
+                        rayDirection.z * rayDirection.z;
+    if (!std::isfinite(rayOrigin.x) || !std::isfinite(rayOrigin.y) ||
+        !std::isfinite(rayOrigin.z) || !std::isfinite(lenSq) ||
+        lenSq <= 1e-12f)
+        return false;
+    const Vec3 dir(rayDirection.x / std::sqrt(lenSq),
+                   rayDirection.y / std::sqrt(lenSq),
+                   rayDirection.z / std::sqrt(lenSq));
+    const glm::vec3 origin(rayOrigin.x, rayOrigin.y, rayOrigin.z);
+    const glm::vec3 worldDir(dir.x, dir.y, dir.z);
+    const glm::mat4 world =
+        glm::make_mat4(object.GetTransform().GetWorldMatrix().Data());
+
+    bool found = false;
+    float best = std::numeric_limits<float>::max();
+    glm::vec3 bestLocalHit(0.0f);
+
+    auto* meshComp = object.GetComponent<MeshComponent>();
+    if (meshComp && meshComp->HasMesh()) {
+        const auto& mesh = *meshComp->GetMesh();
+        const auto& vertices = mesh.GetVertices();
+        const auto& indices = mesh.GetIndices();
+        if (!vertices.empty()) {
+            const float detWorld = glm::determinant(glm::mat3(world));
+            if (std::isfinite(detWorld) && std::abs(detWorld) > 1e-10f) {
+                const glm::mat4 inv = glm::inverse(world);
+                const glm::vec3 localOrigin =
+                    glm::vec3(inv * glm::vec4(origin, 1.0f));
+                const glm::vec3 localDir =
+                    glm::mat3(inv) * worldDir;
+                const auto triVertex = [&](size_t tri, size_t corner) -> uint32 {
+                    if (indices.empty())
+                        return static_cast<uint32>(tri * 3 + corner);
+                    return indices[tri * 3 + corner];
+                };
+                const size_t triCount = indices.empty()
+                                            ? vertices.size() / 3
+                                            : indices.size() / 3;
+                for (size_t tri = 0; tri < triCount; ++tri) {
+                    const uint32 i0 = triVertex(tri, 0);
+                    const uint32 i1 = triVertex(tri, 1);
+                    const uint32 i2 = triVertex(tri, 2);
+                    if (i0 >= vertices.size() || i1 >= vertices.size() ||
+                        i2 >= vertices.size())
+                        continue;
+                    const auto toVec = [](const Vec3& p) {
+                        return glm::vec3(p.x, p.y, p.z);
+                    };
+                    const glm::vec3 a = toVec(vertices[i0].position);
+                    const glm::vec3 b = toVec(vertices[i1].position);
+                    const glm::vec3 c = toVec(vertices[i2].position);
+                    const glm::vec3 e1 = b - a;
+                    const glm::vec3 e2 = c - a;
+                    const glm::vec3 pvec = glm::cross(localDir, e2);
+                    const float det = glm::dot(e1, pvec);
+                    if (std::abs(det) < 1e-8f) continue;
+                    const float invDet = 1.0f / det;
+                    const glm::vec3 tvec = localOrigin - a;
+                    const float u = glm::dot(tvec, pvec) * invDet;
+                    if (u < -1e-5f || u > 1.0f + 1e-5f) continue;
+                    const glm::vec3 qvec = glm::cross(tvec, e1);
+                    const float v = glm::dot(localDir, qvec) * invDet;
+                    if (v < -1e-5f || u + v > 1.0f + 1e-5f) continue;
+                    const float t = glm::dot(e2, qvec) * invDet;
+                    if (!std::isfinite(t) || t <= 1e-5f || t >= best)
+                        continue;
+                    best = t;
+                    bestLocalHit = localOrigin + localDir * t;
+                    found = true;
+                }
+            }
+        }
+    }
+
+    if (found) {
+        const glm::vec3 worldHit =
+            glm::vec3(world * glm::vec4(bestLocalHit, 1.0f));
+        outHit = Vec3(worldHit.x, worldHit.y, worldHit.z);
+        if (outDistance) *outDistance = glm::dot(worldDir, worldHit - origin);
+        return true;
+    }
+
+    // Fallback: world-space AABB slabs (metadata-based bounds).
+    WorldBounds bounds = ComputeObjectWorldBounds(object);
+    if (!bounds.valid) return false;
+    const float minA[3] = {bounds.min.x, bounds.min.y, bounds.min.z};
+    const float maxA[3] = {bounds.max.x, bounds.max.y, bounds.max.z};
+    const float org[3] = {origin.x, origin.y, origin.z};
+    const float d[3] = {worldDir.x, worldDir.y, worldDir.z};
+    float tNear = -std::numeric_limits<float>::max();
+    float tFar = std::numeric_limits<float>::max();
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::abs(d[axis]) < 1e-8f) {
+            if (org[axis] < minA[axis] || org[axis] > maxA[axis])
+                return false;
+            continue;
+        }
+        const float invD = 1.0f / d[axis];
+        float t1 = (minA[axis] - org[axis]) * invD;
+        float t2 = (maxA[axis] - org[axis]) * invD;
+        if (t1 > t2) std::swap(t1, t2);
+        tNear = (std::max)(tNear, t1);
+        tFar = (std::min)(tFar, t2);
+        if (tNear > tFar) return false;
+    }
+    const float t = tNear >= 0.0f ? tNear : 0.0f;
+    if (tFar < 0.0f) return false;
+    const glm::vec3 hit = origin + worldDir * t;
+    if (!std::isfinite(hit.x) || !std::isfinite(hit.y) ||
+        !std::isfinite(hit.z))
+        return false;
+    outHit = Vec3(hit.x, hit.y, hit.z);
+    if (outDistance) *outDistance = t;
+    return true;
+}
 
 } // namespace Engine

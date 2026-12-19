@@ -80,5 +80,16 @@ namespace Engine {
      */
     void RestoreIsolationFromScene(Scene& scene, IsolationState& isolation);
 
+    // ══════════════════════════════════════════════════════════════
+    // 4. CPU 射线拾取辅助（测量/工具，9.335）
+    // ══════════════════════════════════════════════════════════════
+
+    /// Cast a world-space ray against one object: real mesh triangles when a
+    /// runtime mesh is bound, otherwise the conservative world AABB. Returns
+    /// the nearest hit along the normalized direction (mesh misses fall back
+    /// to bounds only when no mesh hit existed). Inactive objects reject.
+    bool TryRaycastObject(GameObject& object, const Vec3& rayOrigin,
+                          const Vec3& rayDirection, Vec3& outHit,
+                          float* outDistance = nullptr);
 
 } // namespace Engine
