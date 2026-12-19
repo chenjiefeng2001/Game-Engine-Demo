@@ -38,6 +38,15 @@ namespace {
 using Engine::ViewportPanel;
 using Engine::ViewportTool;
 
+namespace {
+std::shared_ptr<Engine::GameObject> MakeAlignedObject(
+    const char* name, float x, float y = 0.0f, float z = 0.0f) {
+    auto obj = std::make_shared<Engine::GameObject>(name);
+    obj->GetTransform().SetPosition(x, y, z);
+    return obj;
+}
+} // namespace
+
 constexpr float kTol = 1e-6f;
 
 // ────────────────────────────────────────────────────────────────────
@@ -650,12 +659,87 @@ TEST(ViewportPanelPivot, MedianAndActivePivotModes) {
         {}, Engine::ViewportPanel::PivotMode::Median);
     EXPECT_NEAR(empty.x, 0.0f, 1e-6f);
 
+    Engine::WorldBounds bounds;
+    bounds.min = Engine::Vec3(-2.0f, -4.0f, -6.0f);
+    bounds.max = Engine::Vec3(6.0f, 8.0f, 10.0f);
+    bounds.valid = true;
+    const Engine::Vec3 boundsPivot = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Bounds,
+        Engine::Vec3(0.0f, 0.0f, 0.0f), &bounds);
+    EXPECT_NEAR(boundsPivot.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(boundsPivot.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(boundsPivot.z, 2.0f, 1e-5f);
+    const Engine::Vec3 cursorPivot = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Cursor,
+        Engine::Vec3(9.0f, -3.0f, 1.5f));
+    EXPECT_NEAR(cursorPivot.x, 9.0f, 1e-5f);
+    EXPECT_NEAR(cursorPivot.y, -3.0f, 1e-5f);
+    EXPECT_NEAR(cursorPivot.z, 1.5f, 1e-5f);
+    const Engine::Vec3 individual = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Individual);
+    EXPECT_NEAR(individual.x, 4.0f, 1e-5f) << "individual = primary origin";
+
     Engine::ViewportPanel vp("pivot-test");
     EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Median);
     vp.CyclePivotMode();
     EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Active);
     vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Individual);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Bounds);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Cursor);
+    vp.CyclePivotMode();
     EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Median);
+}
+
+// 3D cursor workflows (9.325): Cursor to Selected/Active/Median/Origin/Grid,
+// Selection to Cursor, non-finite cursor rejection.
+TEST(ViewportPanelCursor, SnapWorkflowsAndSelectionToCursor) {
+    Engine::ViewportPanel vp("cursor-test");
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f, 2.0f, 0.0f);
+    vp.SetSelectedObject(a);
+    vp.AddToSelection(b); // b is primary/active
+
+    vp.SetCursorPosition(Engine::Vec3(1.5f, 2.5f, -3.5f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.5f, 1e-5f);
+    vp.SetCursorPosition(Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.5f, 1e-5f);
+
+    ASSERT_TRUE(vp.SnapCursorToSelection());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 1.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 0.0f, 1e-4f);
+
+    ASSERT_TRUE(vp.SnapCursorToActive());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 4.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 2.0f, 1e-4f);
+
+    ASSERT_TRUE(vp.SnapCursorToMedianOrigins());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 1.0f, 1e-4f);
+
+    ASSERT_TRUE(vp.SnapCursorToWorldOrigin());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 0.0f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.0f, 1e-5f);
+
+    vp.GetConfig().GridCellSize = 1.0f;
+    vp.SetCursorPosition(Engine::Vec3(1.4f, -1.6f, 2.5f));
+    ASSERT_TRUE(vp.SnapCursorToGrid());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, -2.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 3.0f, 1e-4f);
+    vp.GetConfig().GridCellSize = 0.0f;
+    EXPECT_FALSE(vp.SnapCursorToGrid());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.0f, 1e-4f);
+
+    vp.SetCursorPosition(Engine::Vec3(10.0f, 2.0f, 0.0f));
+    ASSERT_TRUE(vp.SelectionToCursor());
+    EXPECT_NEAR(a->GetTransform().GetPosition().x, 8.0f, 1e-3f);
+    EXPECT_NEAR(a->GetTransform().GetPosition().y, 1.0f, 1e-3f);
+    EXPECT_NEAR(b->GetTransform().GetPosition().x, 12.0f, 1e-3f);
+    EXPECT_NEAR(b->GetTransform().GetPosition().y, 3.0f, 1e-3f);
 }
 
 // Home 全部取景（9.291）：包围盒由所有者注入；无回调时相机不动。
@@ -730,15 +814,6 @@ protected:
 
 
 // ── 9.324 native selection alignment / distribution / cursor plans ──────
-namespace {
-std::shared_ptr<Engine::GameObject> MakeAlignedObject(
-    const char* name, float x, float y = 0.0f, float z = 0.0f) {
-    auto obj = std::make_shared<Engine::GameObject>(name);
-    obj->GetTransform().SetPosition(x, y, z);
-    return obj;
-}
-} // namespace
-
 TEST(SelectionAlignment, ComputesMeshAndMetadataWorldBounds) {
     auto meshObj = MakeAlignedObject("Mesh", 10.0f);
     auto* mc = meshObj->AddComponent<Engine::MeshComponent>();

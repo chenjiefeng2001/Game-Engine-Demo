@@ -789,15 +789,92 @@ void ViewportPanel::ApplyWorldDeltaToTransform(TransformComponent& transform,
 }
 
 Vec3 ViewportPanel::ComputeGizmoPivot(const std::vector<Vec3>& worldPositions,
-                                      PivotMode mode) {
+                                      PivotMode mode, const Vec3& cursor,
+                                      const WorldBounds* bounds) {
   if (worldPositions.empty()) return Vec3(0.0f, 0.0f, 0.0f);
-  if (mode == PivotMode::Active) return worldPositions.back();
+  switch (mode) {
+  case PivotMode::Cursor:
+    return cursor;
+  case PivotMode::Bounds:
+    if (bounds && bounds->valid) return bounds->Center();
+    break;
+  case PivotMode::Active:
+  case PivotMode::Individual:
+    return worldPositions.back();
+  case PivotMode::Median:
+  default:
+    break;
+  }
   Vec3 sum(0.0f, 0.0f, 0.0f);
   for (const Vec3& p : worldPositions) {
     sum = Vec3(sum.x + p.x, sum.y + p.y, sum.z + p.z);
   }
   const float32 count = static_cast<float32>(worldPositions.size());
   return Vec3(sum.x / count, sum.y / count, sum.z / count);
+}
+
+void ViewportPanel::SetCursorPosition(const Vec3& position) {
+  if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+      !std::isfinite(position.z))
+    return;
+  m_CursorPosition = position;
+}
+
+bool ViewportPanel::SnapCursorToSelection() {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  WorldBounds bounds;
+  if (roots.empty() || !ComputeSelectionWorldBounds(roots, bounds))
+    return false;
+  SetCursorPosition(bounds.Center());
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToActive() {
+  auto active = m_SelectedObject.lock();
+  if (!active) return false;
+  const Mat4& world = active->GetTransform().GetWorldMatrix();
+  SetCursorPosition(Vec3(world.data[12], world.data[13], world.data[14]));
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToMedianOrigins() {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.empty()) return false;
+  std::vector<Vec3> positions;
+  positions.reserve(roots.size());
+  for (GameObject* obj : roots) {
+    if (!obj) continue;
+    const Mat4& world = obj->GetTransform().GetWorldMatrix();
+    positions.push_back(Vec3(world.data[12], world.data[13], world.data[14]));
+  }
+  if (positions.empty()) return false;
+  SetCursorPosition(ComputeGizmoPivot(positions, PivotMode::Median));
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToWorldOrigin() {
+  SetCursorPosition(Vec3(0.0f, 0.0f, 0.0f));
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToGrid() {
+  if (!std::isfinite(m_Config.GridCellSize) || m_Config.GridCellSize <= 0.0f)
+    return false;
+  const Vec3 snapped = Engine::SnapCursorToGrid(m_CursorPosition,
+                                                 m_Config.GridCellSize);
+  if (!std::isfinite(snapped.x) || !std::isfinite(snapped.y) ||
+      !std::isfinite(snapped.z))
+    return false;
+  SetCursorPosition(snapped);
+  return true;
+}
+
+bool ViewportPanel::SelectionToCursor() {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.empty()) return false;
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionToCursor(roots, m_CursorPosition);
+  return ApplyAlignmentUpdates(updates);
 }
 
 void ViewportPanel::FrameAll() {
@@ -1089,12 +1166,31 @@ void ViewportPanel::HandleRectPicking(const ImVec2& a, const ImVec2& b) {
 // ═══════════════════════════════════════════════════════════════
 void ViewportPanel::HandleViewportContextMenu() {
   auto selected = m_SelectedObject.lock();
+  auto drawCursorMenu = [&]() {
+    if (!ImGui::BeginMenu("3D Cursor")) return;
+    const bool hasSel = selected != nullptr;
+    if (ImGui::MenuItem("Cursor to Selected", nullptr, false, hasSel))
+      SnapCursorToSelection();
+    if (ImGui::MenuItem("Cursor to Active", nullptr, false, hasSel))
+      SnapCursorToActive();
+    if (ImGui::MenuItem("Cursor to Median", nullptr, false, hasSel))
+      SnapCursorToMedianOrigins();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Cursor to World Origin"))
+      SnapCursorToWorldOrigin();
+    if (ImGui::MenuItem("Cursor to Grid"))
+      SnapCursorToGrid();
+    if (hasSel) {
+      ImGui::Separator();
+      if (ImGui::MenuItem("Selection to 3D Cursor"))
+        SelectionToCursor();
+    }
+    ImGui::EndMenu();
+  };
 
   if (selected) {
     ImGui::TextDisabled("Entity: %s", selected->GetName().c_str());
     ImGui::Separator();
-    if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Focus", "F"))
-      FocusOnSelected();
     if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Focus", "F"))
       FocusOnSelected();
     const std::vector<GameObject*> roots = SelectedRootObjects();
@@ -1149,6 +1245,7 @@ void ViewportPanel::HandleViewportContextMenu() {
     if (ImGui::MenuItem("Isolate Selection (Local View)", "Ctrl+I")) {
       if (m_SceneIsolateCallback) m_SceneIsolateCallback();
     }
+    drawCursorMenu();
     if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
       if (m_SceneDeleteCallback) m_SceneDeleteCallback();
     }
@@ -1162,6 +1259,7 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (m_SceneCreateCallback) m_SceneCreateCallback("PointLight");
       ImGui::EndMenu();
     }
+    drawCursorMenu();
   }
 
   ImGui::Separator();
@@ -1178,6 +1276,22 @@ void ViewportPanel::HandleViewportContextMenu() {
     ImGui::Checkbox("Particles", &m_SelMask.allowParticles);
     ImGui::Checkbox("Cameras", &m_SelMask.allowCameras);
     ImGui::Checkbox("Colliders", &m_SelMask.allowColliders);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Pivot Mode")) {
+    struct Entry { PivotMode mode; const char* label; };
+    static const Entry kEntries[] = {
+        {PivotMode::Median, "Median (Center)"},
+        {PivotMode::Active, "Active"},
+        {PivotMode::Individual, "Individual Origins"},
+        {PivotMode::Bounds, "Bounding Box Center"},
+        {PivotMode::Cursor, "3D Cursor"},
+    };
+    for (const Entry& entry : kEntries) {
+      if (ImGui::MenuItem(entry.label, nullptr,
+                          m_PivotMode == entry.mode))
+        SetPivotMode(entry.mode);
+    }
     ImGui::EndMenu();
   }
 }
@@ -1272,25 +1386,34 @@ void ViewportPanel::DrawGizmos() {
   ImGuizmo::SetRect(m_ViewportBounds[0].x, m_ViewportBounds[0].y, vpW, vpH);
   auto &xf = sel->GetTransform();
   const bool multi = selectedObjects.size() > 1;
+  std::vector<Vec3> positions;
+  positions.reserve(selectedObjects.size());
+  for (const auto& obj : selectedObjects) {
+    const Mat4& world = obj->GetTransform().GetWorldMatrix();
+    positions.push_back(Vec3(world.data[12], world.data[13], world.data[14]));
+  }
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  WorldBounds selectionBounds;
+  const bool hasBounds = ComputeSelectionWorldBounds(roots, selectionBounds);
+  const Vec3 pivot = ComputeGizmoPivot(
+      positions, m_PivotMode, m_CursorPosition,
+      hasBounds ? &selectionBounds : nullptr);
+  glm::vec3 primaryT, primaryS, primarySkew;
+  glm::quat primaryR;
+  glm::vec4 primaryP;
+  glm::decompose(glm::make_mat4(xf.GetWorldMatrix().Data()),
+                 primaryS, primaryR, primaryT, primarySkew, primaryP);
   glm::mat4 model;
   if (multi) {
-    // Pivot from the selection per the pivot mode (median/active),
-    // oriented like the primary.
-    std::vector<Vec3> positions;
-    positions.reserve(selectedObjects.size());
-    for (const auto& obj : selectedObjects) {
-      const Mat4& world = obj->GetTransform().GetWorldMatrix();
-      positions.push_back(Vec3(world.data[12], world.data[13], world.data[14]));
-    }
-    const Vec3 pivot = ComputeGizmoPivot(positions, m_PivotMode);
-    glm::vec3 t, s, sk;
-    glm::quat r;
-    glm::vec4 p;
-    glm::decompose(glm::make_mat4(xf.GetWorldMatrix().Data()), s, r, t, sk, p);
+    // Pivot from the selection per the pivot mode, oriented like the primary.
     model = glm::translate(glm::mat4(1.0f), glm::vec3(pivot.x, pivot.y, pivot.z)) *
-            glm::mat4_cast(r);
+            glm::mat4_cast(primaryR);
   } else {
-    model = glm::make_mat4(xf.GetWorldMatrix().Data());
+    // For the default origin pivots this equals the object's world matrix;
+    // Bounds/Cursor rotate and scale around the authored pivot instead.
+    model = glm::translate(glm::mat4(1.0f), glm::vec3(pivot.x, pivot.y, pivot.z)) *
+            glm::mat4_cast(primaryR) *
+            glm::scale(glm::mat4(1.0f), primaryS);
   }
   const glm::mat4 pivotBefore = model;
   glm::mat4 view = glm::make_mat4(m_Camera->GetViewMatrixPtr());
@@ -1304,22 +1427,40 @@ void ViewportPanel::DrawGizmos() {
                        m_Config.GizmoLocal ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
                        glm::value_ptr(model), nullptr, snap ? sv : nullptr);
   if (ImGuizmo::IsUsing()) {
-    if (multi) {
-      // One world delta for the pivot, applied to every selected
-      // object (each through its own parent inverse).
-      const glm::mat4 delta = model * glm::inverse(pivotBefore);
-      Mat4 deltaMat;
-      Mat4Copy(glm::value_ptr(delta), deltaMat);
+    const glm::mat4 delta = model * glm::inverse(pivotBefore);
+    if (multi && m_PivotMode == PivotMode::Individual &&
+        m_CurrentTool != ViewportTool::Translate) {
+      // Individual Origins: every object rotates/scales around its own
+      // origin by the same world rotation/scale delta (no shared offset).
+      glm::vec3 dT, dS, dSkew;
+      glm::quat dR;
+      glm::vec4 dP;
+      glm::decompose(delta, dS, dR, dT, dSkew, dP);
       for (const auto& obj : selectedObjects) {
+        const glm::mat4 oldWorld =
+            glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
+        const glm::vec3 origin(oldWorld[3]);
+        const glm::mat4 localDelta =
+            glm::translate(glm::mat4(1.0f), origin) *
+            glm::mat4_cast(dR) *
+            glm::scale(glm::mat4(1.0f), dS) *
+            glm::translate(glm::mat4(1.0f), -origin);
+        Mat4 deltaMat;
+        Mat4Copy(glm::value_ptr(localDelta), deltaMat);
         ApplyWorldDeltaToTransform(obj->GetTransform(), deltaMat);
       }
     } else {
-      // Same world-delta + quaternion decomposition as the multi path
-      // (9.297): the old euler round-trip could flip at gimbal angles.
-      const glm::mat4 delta = model * glm::inverse(pivotBefore);
       Mat4 deltaMat;
       Mat4Copy(glm::value_ptr(delta), deltaMat);
-      ApplyWorldDeltaToTransform(xf, deltaMat);
+      if (multi) {
+        for (const auto& obj : selectedObjects) {
+          ApplyWorldDeltaToTransform(obj->GetTransform(), deltaMat);
+        }
+      } else {
+        // Same world-delta + quaternion decomposition as the multi path
+        // (9.297): the old euler round-trip could flip at gimbal angles.
+        ApplyWorldDeltaToTransform(xf, deltaMat);
+      }
     }
   }
 
@@ -1415,13 +1556,26 @@ void ViewportPanel::DrawOverlay() {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(m_Config.GizmoLocal ? "Local" : "World");
     ImGui::SameLine();
-    // Pivot mode: Median (center of selection) / Active (primary origin).
-    if (ImGui::Button(m_PivotMode == PivotMode::Median ? "C" : "P"))
+    // Pivot mode cycles Median / Active / Individual / Bounds / Cursor.
+    const char* pivotButton = "C";
+    const char* pivotTooltip = "Median (Center)";
+    switch (m_PivotMode) {
+    case PivotMode::Active:
+      pivotButton = "P"; pivotTooltip = "Active"; break;
+    case PivotMode::Individual:
+      pivotButton = "I"; pivotTooltip = "Individual Origins"; break;
+    case PivotMode::Bounds:
+      pivotButton = "B"; pivotTooltip = "Bounding Box Center"; break;
+    case PivotMode::Cursor:
+      pivotButton = "3"; pivotTooltip = "3D Cursor"; break;
+    case PivotMode::Median:
+    default:
+      break;
+    }
+    if (ImGui::Button(pivotButton))
       CyclePivotMode();
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Pivot: %s",
-                        m_PivotMode == PivotMode::Median ? "Median (Center)"
-                                                         : "Active");
+      ImGui::SetTooltip("Pivot: %s", pivotTooltip);
     ImGui::SameLine();
     VSep();
     if (ImGui::Button(ICON_FA_MAGNET))
@@ -1508,6 +1662,46 @@ void ViewportPanel::DrawOverlay() {
         dl->AddText(ImVec2(sx + 8.0f, sy - 6.0f),
                     IM_COL32(255, 210, 120, 255), label);
       }
+    }
+  }
+
+  // 3D cursor marker (9.325): screen-space ring plus projected world-axis
+  // arms so the authored cursor is visible in every pivot mode.
+  if (m_Camera && m_Config.ShowGizmos) {
+    const Mat4 vp = *reinterpret_cast<const Mat4*>(
+        m_Camera->GetViewProjectionMatrixPtr());
+    const auto projectToScreen = [&](const Vec3& world, ImVec2& out) {
+      const ProjectedPoint p = ProjectToScreen(
+          vp, world, static_cast<float32>(m_Width),
+          static_cast<float32>(m_Height));
+      if (!p.valid) return false;
+      const ImVec2 b0 = m_ViewportBounds[0];
+      const ImVec2 b1 = m_ViewportBounds[1];
+      out.x = b0.x + p.x / static_cast<float>(m_Width) * (b1.x - b0.x);
+      out.y = b0.y + p.y / static_cast<float>(m_Height) * (b1.y - b0.y);
+      return true;
+    };
+    ImVec2 center;
+    if (projectToScreen(m_CursorPosition, center)) {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const Vec3 cursor = m_CursorPosition;
+      const Vec3 ends[3] = {
+          Vec3(cursor.x + 0.35f, cursor.y, cursor.z),
+          Vec3(cursor.x, cursor.y + 0.35f, cursor.z),
+          Vec3(cursor.x, cursor.y, cursor.z + 0.35f),
+      };
+      const ImU32 colors[3] = {
+          IM_COL32(235, 90, 90, 230),
+          IM_COL32(90, 220, 110, 230),
+          IM_COL32(100, 150, 245, 230),
+      };
+      for (int i = 0; i < 3; ++i) {
+        ImVec2 end;
+        if (projectToScreen(ends[i], end))
+          dl->AddLine(center, end, colors[i], 1.5f);
+      }
+      dl->AddCircle(center, 5.0f, IM_COL32(245, 245, 250, 230), 16, 1.5f);
+      dl->AddCircleFilled(center, 1.8f, IM_COL32(255, 255, 255, 240));
     }
   }
 }

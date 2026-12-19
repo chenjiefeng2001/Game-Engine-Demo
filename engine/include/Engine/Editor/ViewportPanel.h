@@ -75,17 +75,37 @@ namespace Engine {
         // Median = average of the selection (default), Active = the
         // primary (last clicked) object's origin. Mainstream editors
         // expose exactly this toggle (Unity Center/Pivot).
-        enum class PivotMode : uint8 { Median = 0, Active = 1 };
+        enum class PivotMode : uint8 {
+            Median = 0,
+            Active = 1,
+            Individual = 2,
+            Bounds = 3,
+            Cursor = 4,
+        };
         void SetPivotMode(PivotMode mode) { m_PivotMode = mode; }
         PivotMode GetPivotMode() const { return m_PivotMode; }
         void CyclePivotMode() {
-            m_PivotMode = m_PivotMode == PivotMode::Median ? PivotMode::Active
-                                                           : PivotMode::Median;
+            m_PivotMode = static_cast<PivotMode>(
+                (static_cast<uint8>(m_PivotMode) + 1u) % 5u);
         }
-        /// Median = average; Active = last entry (the primary selection
-        /// is appended last); empty input = zero.
+        /// Median = average; Active/Individual = last entry (the primary
+        /// selection is appended last); Cursor = authored 3D cursor;
+        /// Bounds = combined AABB center when bounds are supplied (median
+        /// fallback); empty input = zero.
         static Vec3 ComputeGizmoPivot(const std::vector<Vec3>& worldPositions,
-                                      PivotMode mode);
+                                      PivotMode mode,
+                                      const Vec3& cursor = Vec3(0, 0, 0),
+                                      const WorldBounds* bounds = nullptr);
+
+        // ── 3D cursor workflows (9.325) ──
+        void SetCursorPosition(const Vec3& position);
+        const Vec3& GetCursorPosition() const { return m_CursorPosition; }
+        bool SnapCursorToSelection();
+        bool SnapCursorToActive();
+        bool SnapCursorToMedianOrigins();
+        bool SnapCursorToWorldOrigin();
+        bool SnapCursorToGrid();
+        bool SelectionToCursor();
 
         // ── Frame all (Home) ──
         // Bounds come from the owner: the viewport has no scene. Without
@@ -321,6 +341,7 @@ namespace Engine {
         SelectionMask m_SelMask;
         SubElementHit m_SubSelection;
         PivotMode m_PivotMode = PivotMode::Median;
+        Vec3 m_CursorPosition = {0.0f, 0.0f, 0.0f};
         SceneBoundsCallback m_SceneBoundsCallback;
 
         // Gizmo drag undo capture (9.276): pre-drag transforms of the
