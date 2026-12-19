@@ -14,7 +14,10 @@
 layout(location = 0) in vec2 aPos;
 
 uniform mat4 u_ViewProjection;
+uniform int u_EntityID = -1;
+flat out int v_EntityID;
 
 void main() {
+    v_EntityID = u_EntityID;
     gl_Position = u_ViewProjection * vec4(aPos, 0.0, 1.0);
 }

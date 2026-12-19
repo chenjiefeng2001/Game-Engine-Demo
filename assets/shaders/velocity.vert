@@ -9,6 +9,15 @@ uniform mat4 u_Model;
 uniform mat4 u_PrevModel;
 uniform mat4 u_CurrViewProj; // unjittered
 uniform mat4 u_PrevViewProj; // unjittered
+// 9.330: instanced velocity reads per-instance current (binding 6) and
+// previous (binding 8) models from MeshRenderer batches.
+uniform int u_Instanced = 0;
+layout(std430, binding = 6) readonly buffer InstanceModels {
+    mat4 u_InstanceModels[];
+};
+layout(std430, binding = 8) readonly buffer PrevInstanceModels {
+    mat4 u_PrevInstanceModels[];
+};
 
 out vec2 v_Velocity;
 
@@ -19,8 +28,12 @@ vec2 ToUv(vec4 clip) {
 }
 
 void main() {
-    vec4 currClip = u_CurrViewProj * (u_Model * vec4(a_Position, 1.0));
-    vec4 prevClip = u_PrevViewProj * (u_PrevModel * vec4(a_Position, 1.0));
+    mat4 model = (u_Instanced != 0)
+        ? u_InstanceModels[gl_InstanceID] : u_Model;
+    mat4 prevModel = (u_Instanced != 0)
+        ? u_PrevInstanceModels[gl_InstanceID] : u_PrevModel;
+    vec4 currClip = u_CurrViewProj * (model * vec4(a_Position, 1.0));
+    vec4 prevClip = u_PrevViewProj * (prevModel * vec4(a_Position, 1.0));
     v_Velocity = ToUv(currClip) - ToUv(prevClip);
     gl_Position = currClip;
 }

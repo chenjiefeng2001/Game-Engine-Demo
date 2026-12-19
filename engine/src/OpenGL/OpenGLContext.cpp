@@ -24,9 +24,19 @@ namespace Engine {
 	OpenGLContext::~OpenGLContext()
 	{
 		CleanupGPUQueries();
-		if (m_InstanceSsbo && glfwGetCurrentContext()) {
-			m_GL.DeleteBuffers(1, &m_InstanceSsbo);
-			m_InstanceSsbo = 0;
+		if (glfwGetCurrentContext()) {
+			if (m_InstanceSsbo) {
+				m_GL.DeleteBuffers(1, &m_InstanceSsbo);
+				m_InstanceSsbo = 0;
+			}
+			if (m_InstanceEntitySsbo) {
+				m_GL.DeleteBuffers(1, &m_InstanceEntitySsbo);
+				m_InstanceEntitySsbo = 0;
+			}
+			if (m_InstancePrevSsbo) {
+				m_GL.DeleteBuffers(1, &m_InstancePrevSsbo);
+				m_InstancePrevSsbo = 0;
+			}
 		}
 	}
 
@@ -141,6 +151,25 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 			std::memcpy(&m_InstanceTransforms[static_cast<size_t>(i) * 16u],
 			            matrices[i].data, sizeof(float) * 16);
 		}
+		// A new batch starts without auxiliary streams; passes that need
+		// entity IDs or previous models set them right after this call.
+		m_InstanceEntityIds.clear();
+		m_PrevInstanceTransforms.clear();
+	}
+
+	void OpenGLContext::SetInstanceEntityIds(const int32* ids, uint32 count) {
+		m_InstanceEntityIds.clear();
+		if (!ids || count == 0) return;
+		m_InstanceEntityIds.assign(ids, ids + count);
+	}
+
+	void OpenGLContext::SetPrevInstanceTransforms(const Mat4* matrices,
+	                                              uint32 count) {
+		m_PrevInstanceTransforms.resize(static_cast<size_t>(count) * 16u);
+		for (uint32 i = 0; i < count; ++i) {
+			std::memcpy(&m_PrevInstanceTransforms[static_cast<size_t>(i) * 16u],
+			            matrices[i].data, sizeof(float) * 16);
+		}
 	}
 
 	void OpenGLContext::DrawIndexedInstanced(
@@ -176,6 +205,39 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		                                        sizeof(float)),
 		                m_InstanceTransforms.data(), GL_STREAM_DRAW);
 		m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, m_InstanceSsbo);
+		bool boundEntityIds = false;
+		if (m_InstanceEntityIds.size() >= instanceCount) {
+			if (m_InstanceEntitySsbo == 0) {
+				m_GL.GenBuffers(1, &m_InstanceEntitySsbo);
+				if (m_InstanceEntitySsbo == 0) return;
+			}
+			m_GL.BindBuffer(GL_SHADER_STORAGE_BUFFER, m_InstanceEntitySsbo);
+			m_GL.BufferData(
+				GL_SHADER_STORAGE_BUFFER,
+				static_cast<GLsizeiptr>(m_InstanceEntityIds.size() *
+				                        sizeof(int32)),
+				m_InstanceEntityIds.data(), GL_STREAM_DRAW);
+			m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 7,
+			                    m_InstanceEntitySsbo);
+			boundEntityIds = true;
+		}
+		bool boundPrevModels = false;
+		if (m_PrevInstanceTransforms.size() >=
+		    static_cast<size_t>(instanceCount) * 16u) {
+			if (m_InstancePrevSsbo == 0) {
+				m_GL.GenBuffers(1, &m_InstancePrevSsbo);
+				if (m_InstancePrevSsbo == 0) return;
+			}
+			m_GL.BindBuffer(GL_SHADER_STORAGE_BUFFER, m_InstancePrevSsbo);
+			m_GL.BufferData(
+				GL_SHADER_STORAGE_BUFFER,
+				static_cast<GLsizeiptr>(m_PrevInstanceTransforms.size() *
+				                        sizeof(float)),
+				m_PrevInstanceTransforms.data(), GL_STREAM_DRAW);
+			m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 8,
+			                    m_InstancePrevSsbo);
+			boundPrevModels = true;
+		}
 		const void* offset = reinterpret_cast<const void*>(
 			static_cast<uintptr_t>(firstIndex) * sizeof(uint32));
 		m_GL.DrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT,
@@ -183,6 +245,10 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		++m_DrawCallCount;
 		m_TriangleCount += (indexCount / 3) * instanceCount;
 		m_VertexCount += indexCount * instanceCount;
+		if (boundEntityIds)
+			m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
+		if (boundPrevModels)
+			m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, 0);
 		m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0);
 		m_GL.BindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 	}

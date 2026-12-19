@@ -2801,23 +2801,31 @@ namespace Engine {
     uint32_t MeshRenderer::RenderObjectIds(
         const std::vector<GameObject*>& objects,
         std::shared_ptr<Shader> shader) {
+        m_LastInstancedBatches = 0;
+        m_LastInstancedInstances = 0;
         if (!shader || (!m_Camera && !m_UseRawMatrices)) return 0;
         uint32_t draws = 0;
 
         shader->Bind();
+        shader->SetInt("u_Instanced", 0);
         const Mat4& projMatrix = GetProjectionMatrix();
         const Mat4& viewMatrix = GetViewMatrix();
         glm::mat4 viewGlm;
         glm::mat4 projGlm;
         std::memcpy(&viewGlm, viewMatrix.data, sizeof(float) * 16);
         std::memcpy(&projGlm, projMatrix.data, sizeof(float) * 16);
+        const glm::mat4 viewProj = projGlm * viewGlm;
+        shader->SetMat4("u_InstancedViewProj", glm::value_ptr(viewProj));
 
         // Camera frustum planes: an object fully outside cannot be
         // picked, so culling it here cannot change hit results.
         const std::array<glm::vec4, 6> cameraPlanes =
-            ExtractFrustumPlanes(projGlm * viewGlm, true);
+            ExtractFrustumPlanes(viewProj, true);
+        const bool instancingAvailable =
+            m_InstancingEnabled && m_Context.SupportsInstancedDrawing();
 
-        for (auto* obj : objects) {
+        for (size_t objIndex = 0; objIndex < objects.size(); ++objIndex) {
+            auto* obj = objects[objIndex];
             if (!obj || !obj->IsActive()) continue;
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
@@ -2825,10 +2833,12 @@ namespace Engine {
             const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
             if (!gpu) continue;
 
+            const Mat4& world = obj->GetTransform().GetWorldMatrix();
             glm::mat4 modelGlm;
-            std::memcpy(&modelGlm, obj->GetTransform().GetWorldMatrix().data,
-                        sizeof(float) * 16);
-            if (!obj->GetComponent<SkinningComponent>()) {
+            std::memcpy(&modelGlm, world.data, sizeof(float) * 16);
+            const bool hasSkin =
+                obj->GetComponent<SkinningComponent>() != nullptr;
+            if (!hasSkin) {
                 glm::vec3 centerW;
                 float radius;
                 MeshWorldSphere(modelGlm, gpu->LocalBoundsMin(),
@@ -2836,12 +2846,77 @@ namespace Engine {
                 if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
                     continue;
             }
-            glm::mat4 mvp = projGlm * viewGlm * modelGlm;
+            const int entityId = static_cast<int>(obj->GetID());
+            const int resolvedId = entityId > 0 ? entityId : -1;
+
+            if (instancingAvailable && !hasSkin) {
+                std::vector<Mat4> batchMatrices;
+                std::vector<int32> batchIds;
+                batchMatrices.push_back(world);
+                batchIds.push_back(resolvedId);
+                size_t scan = objIndex + 1;
+                while (scan < objects.size()) {
+                    GameObject* other = objects[scan];
+                    if (!other || !other->IsActive()) break;
+                    auto* omc = other->GetComponent<MeshComponent>();
+                    if (!omc || !omc->m_Visible || !omc->HasMesh()) break;
+                    if (other->GetComponent<SkinningComponent>()) break;
+                    if (omc->GetMesh().get() != meshComp->GetMesh().get()) break;
+                    if (omc->GetAssetIdentity() != meshComp->GetAssetIdentity())
+                        break;
+                    const auto ogpu = ResolveObjectGpuMesh(other, omc);
+                    if (!ogpu || ogpu.get() != gpu.get()) break;
+                    const Mat4& otherWorld =
+                        other->GetTransform().GetWorldMatrix();
+                    glm::mat4 otherModel;
+                    std::memcpy(&otherModel, otherWorld.data,
+                                sizeof(float) * 16);
+                    glm::vec3 otherCenter;
+                    float otherRadius;
+                    MeshWorldSphere(otherModel, ogpu->LocalBoundsMin(),
+                                    ogpu->LocalBoundsMax(), otherCenter,
+                                    otherRadius);
+                    if (!SphereOutsideFrustum(otherCenter, otherRadius,
+                                              cameraPlanes)) {
+                        batchMatrices.push_back(otherWorld);
+                        const int otherId = static_cast<int>(other->GetID());
+                        batchIds.push_back(otherId > 0 ? otherId : -1);
+                    }
+                    ++scan;
+                }
+                objIndex = scan - 1;
+                if (batchMatrices.size() >= 2) {
+                    const uint32_t instances =
+                        static_cast<uint32_t>(batchMatrices.size());
+                    shader->SetInt("u_Instanced", 1);
+                    m_Context.SetInstanceTransforms(batchMatrices.data(),
+                                                    instances);
+                    m_Context.SetInstanceEntityIds(batchIds.data(), instances);
+                    gpu->GetVertexArray()->Bind();
+                    if (gpu->Spans().empty()) {
+                        m_Context.DrawIndexedInstanced(gpu->GetVertexArray(),
+                                                       instances);
+                        ++draws;
+                    } else {
+                        for (const MeshGpuSpan& span : gpu->Spans()) {
+                            m_Context.DrawIndexedInstancedRange(
+                                gpu->GetVertexArray(), span.firstIndex,
+                                span.indexCount, instances);
+                            ++draws;
+                        }
+                    }
+                    shader->SetInt("u_Instanced", 0);
+                    ++m_LastInstancedBatches;
+                    m_LastInstancedInstances += instances;
+                    continue;
+                }
+            }
+
+            glm::mat4 mvp = viewProj * modelGlm;
             float mvpData[16];
             std::memcpy(mvpData, &mvp, sizeof(float) * 16);
             shader->SetMat4("u_MVP", mvpData);
-            const int entityId = static_cast<int>(obj->GetID());
-            shader->SetInt("u_EntityID", entityId > 0 ? entityId : -1);
+            shader->SetInt("u_EntityID", resolvedId);
 
             // Pick footprints track the drawn pose: skinned objects
             // rasterize through the bone VAO when the pick shader
@@ -2886,15 +2961,21 @@ namespace Engine {
         std::shared_ptr<Shader> shader,
         const Mat4& currUnjitteredViewProj,
         const Mat4& prevUnjitteredViewProj) {
+        m_LastInstancedBatches = 0;
+        m_LastInstancedInstances = 0;
         if (!shader) return 0;
         uint32_t draws = 0;
 
         shader->Bind();
+        shader->SetInt("u_Instanced", 0);
         shader->SetMat4("u_CurrViewProj", currUnjitteredViewProj.Data());
         shader->SetMat4("u_PrevViewProj", prevUnjitteredViewProj.Data());
+        const bool instancingAvailable =
+            m_InstancingEnabled && m_Context.SupportsInstancedDrawing();
 
         m_VelocityHistory.BeginFrame();
-        for (auto* obj : objects) {
+        for (size_t objIndex = 0; objIndex < objects.size(); ++objIndex) {
+            auto* obj = objects[objIndex];
             if (!obj || !obj->IsActive()) continue;
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
@@ -2905,12 +2986,73 @@ namespace Engine {
             const Mat4& model = obj->GetTransform().GetWorldMatrix();
             // Scene entity ID is stable across frames; the component-level
             // GameObject ID is the fallback for detached objects.
-            const uint64 entityId = obj->GetSceneEntityId() != 0
-                                        ? obj->GetSceneEntityId()
-                                        : static_cast<uint64>(obj->GetID());
-            const Mat4 prevModel = m_VelocityHistory.PrevModelFor(entityId, model);
-            shader->SetMat4("u_Model", model.Data());
-            shader->SetMat4("u_PrevModel", prevModel.Data());
+            const auto entityIdOf = [](GameObject* o) -> uint64 {
+                return o->GetSceneEntityId() != 0
+                           ? o->GetSceneEntityId()
+                           : static_cast<uint64>(o->GetID());
+            };
+            const uint64 entityId = entityIdOf(obj);
+            const bool hasSkin =
+                obj->GetComponent<SkinningComponent>() != nullptr;
+
+            if (instancingAvailable && !hasSkin) {
+                std::vector<Mat4> batchModels;
+                std::vector<Mat4> batchPrev;
+                batchModels.push_back(model);
+                batchPrev.push_back(
+                    m_VelocityHistory.PrevModelFor(entityId, model));
+                size_t scan = objIndex + 1;
+                while (scan < objects.size()) {
+                    GameObject* other = objects[scan];
+                    if (!other || !other->IsActive()) break;
+                    auto* omc = other->GetComponent<MeshComponent>();
+                    if (!omc || !omc->m_Visible || !omc->HasMesh()) break;
+                    if (other->GetComponent<SkinningComponent>()) break;
+                    if (omc->GetMesh().get() != meshComp->GetMesh().get()) break;
+                    const auto ogpu = ResolveObjectGpuMesh(other, omc);
+                    if (!ogpu || ogpu.get() != gpu.get()) break;
+                    const Mat4& otherModel =
+                        other->GetTransform().GetWorldMatrix();
+                    batchModels.push_back(otherModel);
+                    batchPrev.push_back(m_VelocityHistory.PrevModelFor(
+                        entityIdOf(other), otherModel));
+                    ++scan;
+                }
+                objIndex = scan - 1;
+                if (batchModels.size() >= 2) {
+                    const uint32_t instances =
+                        static_cast<uint32_t>(batchModels.size());
+                    shader->SetInt("u_Instanced", 1);
+                    m_Context.SetInstanceTransforms(batchModels.data(),
+                                                    instances);
+                    m_Context.SetPrevInstanceTransforms(batchPrev.data(),
+                                                        instances);
+                    gpu->GetVertexArray()->Bind();
+                    if (gpu->Spans().empty()) {
+                        m_Context.DrawIndexedInstanced(gpu->GetVertexArray(),
+                                                       instances);
+                        ++draws;
+                    } else {
+                        for (const MeshGpuSpan& span : gpu->Spans()) {
+                            m_Context.DrawIndexedInstancedRange(
+                                gpu->GetVertexArray(), span.firstIndex,
+                                span.indexCount, instances);
+                            ++draws;
+                        }
+                    }
+                    shader->SetInt("u_Instanced", 0);
+                    ++m_LastInstancedBatches;
+                    m_LastInstancedInstances += instances;
+                    continue;
+                }
+                shader->SetMat4("u_Model", batchModels[0].Data());
+                shader->SetMat4("u_PrevModel", batchPrev[0].Data());
+            } else {
+                const Mat4 prevModel =
+                    m_VelocityHistory.PrevModelFor(entityId, model);
+                shader->SetMat4("u_Model", model.Data());
+                shader->SetMat4("u_PrevModel", prevModel.Data());
+            }
 
             gpu->GetVertexArray()->Bind();
             if (gpu->Spans().empty()) {
