@@ -456,6 +456,218 @@ namespace Engine {
     }
 
 
+    bool Scene::ExportEntity(uint64 entityId, std::string& outJson,
+                             std::string* error) const {
+        auto fail = [&](const std::string& message) {
+            if (error) *error = message;
+            return false;
+        };
+        outJson.clear();
+        if (entityId == 0) return fail("export entity id is zero");
+        const GameObject* source = FindByEntityId(entityId);
+        if (!source) return fail("entity not found");
+        if (!ValidateComposition()) return fail("scene composition is invalid");
+
+        std::function<bool(const GameObject&, nlohmann::json&)> build =
+            [&](const GameObject& obj, nlohmann::json& j) -> bool {
+                j = nlohmann::json::object();
+                j["name"] = obj.GetName();
+                j["active"] = obj.IsActive();
+                j["layer"] = obj.GetLayer();
+                j["layerMask"] = obj.GetLayerMask();
+                const TransformComponent& xf = obj.GetTransform();
+                const Vec3& p = xf.GetPosition();
+                const Quat& q = xf.GetRotationQuat();
+                const Vec3& sc = xf.GetScale();
+                j["transform"] = {
+                    {"position", {p.x, p.y, p.z}},
+                    {"rotationQuat", {q.x, q.y, q.z, q.w}},
+                    {"scale", {sc.x, sc.y, sc.z}}};
+                j["components"] = nlohmann::json::array();
+                bool ok = true;
+                obj.ForEachComponent([&](const Component& component) {
+                    if (!ok) return;
+                    const char* typeName = component.GetComponentTypeName();
+                    if (!IsDuplicateComponentAllowed(typeName)) {
+                        ok = fail("export: unsupported component '" +
+                                  std::string(typeName ? typeName
+                                                       : "(non-contract)") +
+                                  "' on entity '" + obj.GetName() + "'");
+                        return;
+                    }
+                    nlohmann::json data;
+                    component.Serialize(data);
+                    j["components"].push_back(
+                        {{"contractType", typeName},
+                         {"enabled", component.IsEnabled()},
+                         {"data", std::move(data)}});
+                });
+                if (!ok) return false;
+                if (!obj.GetChildren().empty()) {
+                    j["children"] = nlohmann::json::array();
+                    for (const auto& child : obj.GetChildren()) {
+                        if (!child) return fail("null child in entity tree");
+                        nlohmann::json childJson;
+                        if (!build(*child, childJson)) return false;
+                        j["children"].push_back(std::move(childJson));
+                    }
+                }
+                return true;
+            };
+
+        nlohmann::json doc;
+        if (!build(*source, doc)) return false;
+        outJson = doc.dump();
+        return true;
+    }
+
+    bool Scene::PasteEntity(const std::string& json, uint64 parentId,
+                            uint64* newRootId, std::vector<uint64>* createdIds,
+                            std::string* error) {
+        auto fail = [&](const std::string& message) {
+            if (error) *error = message;
+            return false;
+        };
+        if (newRootId) *newRootId = 0;
+        if (createdIds) createdIds->clear();
+        if (parentId != 0 && m_EntityById.count(parentId) == 0)
+            return fail("parent entity not found");
+        if (!ValidateComposition()) return fail("scene composition is invalid");
+
+        nlohmann::json doc;
+        try {
+            doc = nlohmann::json::parse(json);
+        } catch (const std::exception&) {
+            return fail("paste: invalid entity json");
+        }
+        if (!doc.is_object()) return fail("paste: entity snapshot must be an object");
+
+        const auto readVec = [](const nlohmann::json& obj, const char* key,
+                                size_t count, float* out) -> bool {
+            if (!obj.contains(key) || !obj[key].is_array() ||
+                obj[key].size() < count)
+                return false;
+            for (size_t i = 0; i < count; ++i) {
+                if (!obj[key][i].is_number()) return false;
+                const double v = obj[key][i].get<double>();
+                if (!std::isfinite(v)) return false;
+                out[i] = static_cast<float>(v);
+            }
+            return true;
+        };
+
+        std::function<bool(const nlohmann::json&, bool,
+                           std::shared_ptr<GameObject>&)>
+            build = [&](const nlohmann::json& j, bool isRoot,
+                        std::shared_ptr<GameObject>& out) -> bool {
+                if (!j.is_object()) return fail("paste: entity entry must be an object");
+                if (!j.contains("name") || !j["name"].is_string())
+                    return fail("paste: entity name is missing");
+                const std::string baseName = j["name"].get<std::string>();
+                if (baseName.empty()) return fail("paste: entity name is empty");
+                auto dst = std::make_shared<GameObject>(
+                    isRoot ? MakeDuplicateName(*this, baseName) : baseName);
+                if (j.contains("active")) {
+                    if (!j["active"].is_boolean())
+                        return fail("paste: entity active must be boolean");
+                    dst->SetActive(j["active"].get<bool>());
+                }
+                for (const char* key : {"layer", "layerMask"}) {
+                    if (!j.contains(key)) continue;
+                    if (!j[key].is_number_unsigned() && !j[key].is_number_integer())
+                        return fail(std::string("paste: entity ") + key +
+                                    " must be an integer");
+                    const int64_t value = j[key].get<int64_t>();
+                    if (value < 0 || value > 0xFFFFFFFFLL)
+                        return fail(std::string("paste: entity ") + key +
+                                    " is out of range");
+                    if (std::string(key) == "layer")
+                        dst->SetLayer(static_cast<uint32>(value));
+                    else
+                        dst->SetLayerMask(static_cast<uint32>(value));
+                }
+                if (!j.contains("transform") || !j["transform"].is_object())
+                    return fail("paste: transform is missing");
+                const auto& tf = j["transform"];
+                float pos[3] = {0, 0, 0};
+                float rot[4] = {0, 0, 0, 1};
+                float scale[3] = {1, 1, 1};
+                if (!readVec(tf, "position", 3, pos) ||
+                    !readVec(tf, "rotationQuat", 4, rot) ||
+                    !readVec(tf, "scale", 3, scale))
+                    return fail("paste: transform arrays are invalid");
+                dst->GetTransform().SetPosition(Vec3(pos[0], pos[1], pos[2]));
+                dst->GetTransform().SetRotationQuat(
+                    Quat(rot[0], rot[1], rot[2], rot[3]));
+                dst->GetTransform().SetScale(Vec3(scale[0], scale[1], scale[2]));
+                if (j.contains("components")) {
+                    if (!j["components"].is_array())
+                        return fail("paste: components must be an array");
+                    std::unordered_set<std::string> seen;
+                    for (const auto& cj : j["components"]) {
+                        if (!cj.is_object() || !cj.contains("contractType") ||
+                            !cj["contractType"].is_string())
+                            return fail("paste: component entry is invalid");
+                        const std::string typeName =
+                            cj["contractType"].get<std::string>();
+                        if (!IsDuplicateComponentAllowed(typeName.c_str()))
+                            return fail("paste: unsupported component '" +
+                                        typeName + "'");
+                        if (!seen.insert(typeName).second)
+                            return fail("paste: duplicate component '" +
+                                        typeName + "'");
+                        auto comp = ComponentRegistryGo::Create(typeName);
+                        if (!comp)
+                            return fail("paste: component factory failed for '" +
+                                        typeName + "'");
+                        if (!cj.contains("data") || !cj["data"].is_object())
+                            return fail("paste: component data missing for '" +
+                                        typeName + "'");
+                        if (!comp->Deserialize(cj["data"]))
+                            return fail("paste: component data rejected for '" +
+                                        typeName + "'");
+                        if (cj.contains("enabled")) {
+                            if (!cj["enabled"].is_boolean())
+                                return fail("paste: component enabled must be boolean");
+                            comp->SetEnabled(cj["enabled"].get<bool>());
+                        }
+                        if (!dst->Attach(std::move(comp)))
+                            return fail("paste: component attach failed for '" +
+                                        typeName + "'");
+                    }
+                }
+                if (j.contains("children")) {
+                    if (!j["children"].is_array())
+                        return fail("paste: children must be an array");
+                    for (const auto& childJson : j["children"]) {
+                        std::shared_ptr<GameObject> childClone;
+                        if (!build(childJson, false, childClone)) return false;
+                        dst->AddChild(std::move(childClone));
+                    }
+                }
+                out = std::move(dst);
+                return true;
+            };
+
+        std::shared_ptr<GameObject> root;
+        if (!build(doc, true, root)) return false;
+        std::string addError;
+        if (!AddEntity(root, parentId, &addError))
+            return fail("paste: " + addError);
+        root->MarkTransformDirtyRecursive();
+        if (createdIds) {
+            std::function<void(GameObject*)> collect = [&](GameObject* node) {
+                if (!node) return;
+                createdIds->push_back(node->GetSceneEntityId());
+                for (const auto& child : node->GetChildren())
+                    collect(child.get());
+            };
+            collect(root.get());
+        }
+        if (newRootId) *newRootId = root->GetSceneEntityId();
+        return true;
+    }
+
     bool Scene::SetEntityParent(uint64 childId, uint64 parentId,
                                 ReparentMode mode, std::string* error) {
         auto fail = [&](const char* message) {

@@ -523,6 +523,14 @@ void ViewportPanel::OnImGui() {
     if (ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_A) &&
         m_SceneSelectNoneCallback)
       m_SceneSelectNoneCallback();
+    // Ctrl+C / Ctrl+V: entity clipboard snapshot copy/paste (9.332).
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) &&
+        m_SceneCopyCallback && !m_SelectedObject.expired())
+      m_SceneCopyCallback();
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) &&
+        m_ScenePasteCallback &&
+        (!m_ScenePasteAvailableCallback || m_ScenePasteAvailableCallback()))
+      m_ScenePasteCallback();
     // Ctrl+D: duplicate the selection (mainstream editor convention).
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) &&
         m_SceneDuplicateCallback && !m_SelectedObject.expired())
@@ -1268,6 +1276,15 @@ void ViewportPanel::HandleViewportContextMenu() {
       if (m_SceneIsolateCallback) m_SceneIsolateCallback();
     }
     drawCursorMenu();
+    const bool canPaste =
+        m_ScenePasteCallback &&
+        (!m_ScenePasteAvailableCallback || m_ScenePasteAvailableCallback());
+    if (ImGui::MenuItem("Copy", "Ctrl+C", false, m_SceneCopyCallback != nullptr)) {
+      if (m_SceneCopyCallback) m_SceneCopyCallback();
+    }
+    if (ImGui::MenuItem("Paste", "Ctrl+V", false, canPaste)) {
+      if (m_ScenePasteCallback) m_ScenePasteCallback();
+    }
     if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
       if (m_SceneDeleteCallback) m_SceneDeleteCallback();
     }
@@ -1282,6 +1299,12 @@ void ViewportPanel::HandleViewportContextMenu() {
       ImGui::EndMenu();
     }
     drawCursorMenu();
+    const bool canPaste =
+        m_ScenePasteCallback &&
+        (!m_ScenePasteAvailableCallback || m_ScenePasteAvailableCallback());
+    if (ImGui::MenuItem("Paste", "Ctrl+V", false, canPaste)) {
+      if (m_ScenePasteCallback) m_ScenePasteCallback();
+    }
   }
 
   ImGui::Separator();

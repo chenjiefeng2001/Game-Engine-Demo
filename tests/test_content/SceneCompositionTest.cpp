@@ -5,6 +5,7 @@
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/Component.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
+#include "Engine/Core/GameObject/ColliderComponent.h"
 #include "Engine/Core/GameObject/TransformComponent.h"
 #include "Engine/Core/RenderResources/TextureManager.h"
 #include "Engine/Core/Scene/Scene.h"
@@ -387,4 +388,152 @@ TEST(SceneComposition, DuplicateUnsupportedComponentFailsAtomically) {
     EXPECT_EQ(scene.GetTotalObjectCount(), before);
     EXPECT_EQ(scene.FindByEntityId(sourceId), root.get());
     EXPECT_TRUE(scene.ValidateComposition());
+}
+
+TEST(SceneComposition, ExportPasteSnapshotSurvivesSourceEditsAndDeletion) {
+    Scene scene;
+    auto root = MakeNode("Root");
+    auto child = MakeNode("Child");
+    auto grand = MakeNode("Grand");
+    AddRoot(scene, root);
+    AddChild(scene, child, root);
+    AddChild(scene, grand, child);
+    root->GetTransform().SetPosition(1.f, 2.f, 3.f);
+    root->GetTransform().SetScale(Vec3(2.f, 2.f, 2.f));
+    root->GetTransform().SetRotationEuler(Vec3(15.f, 30.f, 45.f));
+    child->GetTransform().SetPosition(4.f, 5.f, 6.f);
+    grand->GetTransform().SetPosition(7.f, 8.f, 9.f);
+    const Engine::ResourceGUID meshGuid =
+        Engine::ResourceGUID::FromHex("0123456789abcdef0123456789abcdef");
+    auto* mesh = child->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mesh, nullptr);
+    mesh->SetMeshGuid(meshGuid);
+    auto* collider = child->AddComponent<Engine::ColliderComponent>();
+    ASSERT_NE(collider, nullptr);
+    collider->SetShape(Engine::ColliderShape::Capsule3D);
+    collider->SetRadius(0.75f);
+    collider->SetCapsuleHeight(2.5f);
+    const Engine::Quat originalRot = root->GetTransform().GetRotationQuat();
+
+    std::string snapshot;
+    std::string error;
+    ASSERT_TRUE(scene.ExportEntity(root->GetSceneEntityId(), snapshot, &error))
+        << error;
+
+    // Mutate/delete the source after copying: paste must come from the
+    // snapshot, not from live objects.
+    root->GetTransform().SetPosition(90.f, 90.f, 90.f);
+    mesh->SetMeshGuid(Engine::ResourceGUID::Null);
+    scene.RemoveObject(child.get());
+    ASSERT_EQ(scene.GetTotalObjectCount(), 1u);
+
+    uint64 newRootId = 0;
+    std::vector<uint64> created;
+    ASSERT_TRUE(scene.PasteEntity(snapshot, 0, &newRootId, &created, &error))
+        << error;
+    ASSERT_EQ(created.size(), 3u);
+    EXPECT_EQ(std::set<uint64>(created.begin(), created.end()).size(), 3u);
+    auto* pasted = scene.FindByEntityId(newRootId);
+    ASSERT_NE(pasted, nullptr);
+    EXPECT_NE(newRootId, root->GetSceneEntityId());
+    EXPECT_EQ(pasted->GetName(), "Root_Copy");
+    EXPECT_EQ(created[0], newRootId);
+    EXPECT_NEAR(pasted->GetTransform().GetPosition().x, 1.f, 1e-5f);
+    EXPECT_NEAR(pasted->GetTransform().GetPosition().y, 2.f, 1e-5f);
+    EXPECT_NEAR(pasted->GetTransform().GetPosition().z, 3.f, 1e-5f);
+    EXPECT_NEAR(pasted->GetTransform().GetScale().x, 2.f, 1e-5f);
+    EXPECT_NEAR(pasted->GetTransform().GetRotationQuat().x, originalRot.x, 1e-5f);
+    EXPECT_NEAR(pasted->GetTransform().GetRotationQuat().w, originalRot.w, 1e-5f);
+    ASSERT_EQ(pasted->GetChildren().size(), 1u);
+    auto* pastedChild = pasted->GetChildren()[0].get();
+    EXPECT_EQ(pastedChild->GetParent(), pasted);
+    EXPECT_EQ(pastedChild->GetName(), "Child");
+    EXPECT_NE(pastedChild->GetSceneEntityId(), child->GetSceneEntityId());
+    EXPECT_NEAR(pastedChild->GetTransform().GetPosition().x, 4.f, 1e-5f);
+    auto* pastedMesh = pastedChild->GetComponent<Engine::MeshComponent>();
+    ASSERT_NE(pastedMesh, nullptr);
+    EXPECT_EQ(pastedMesh->GetMeshGuid(), meshGuid);
+    auto* pastedCollider = pastedChild->GetComponent<Engine::ColliderComponent>();
+    ASSERT_NE(pastedCollider, nullptr);
+    EXPECT_EQ(pastedCollider->GetShape(), Engine::ColliderShape::Capsule3D);
+    EXPECT_NEAR(pastedCollider->GetRadius(), 0.75f, 1e-5f);
+    EXPECT_NEAR(pastedCollider->GetCapsuleHeight(), 2.5f, 1e-5f);
+    ASSERT_EQ(pastedChild->GetChildren().size(), 1u);
+    auto* pastedGrand = pastedChild->GetChildren()[0].get();
+    EXPECT_EQ(pastedGrand->GetName(), "Grand");
+    EXPECT_NEAR(pastedGrand->GetTransform().GetPosition().z, 9.f, 1e-5f);
+    EXPECT_TRUE(scene.ValidateComposition());
+
+    // Paste again under the pasted root: local transform preserved + parent link.
+    std::string secondSnapshot;
+    ASSERT_TRUE(scene.ExportEntity(pastedChild->GetSceneEntityId(),
+                                   secondSnapshot, &error));
+    uint64 secondRootId = 0;
+    std::vector<uint64> secondCreated;
+    ASSERT_TRUE(scene.PasteEntity(secondSnapshot, pasted->GetSceneEntityId(),
+                                  &secondRootId, &secondCreated, &error))
+        << error;
+    auto* secondRoot = scene.FindByEntityId(secondRootId);
+    ASSERT_NE(secondRoot, nullptr);
+    EXPECT_EQ(secondRoot->GetParent(), pasted);
+    EXPECT_EQ(secondRoot->GetName(), "Child_Copy");
+    EXPECT_NEAR(secondRoot->GetTransform().GetPosition().x, 4.f, 1e-5f);
+    EXPECT_EQ(secondCreated.size(), 2u);
+    EXPECT_TRUE(scene.ValidateComposition());
+}
+
+TEST(SceneComposition, ExportPasteRejectInvalidInputWithoutMutation) {
+    Scene scene;
+    auto root = MakeNode("Root");
+    AddRoot(scene, root);
+    auto* mesh = root->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mesh, nullptr);
+    std::string valid;
+    std::string error;
+    ASSERT_TRUE(scene.ExportEntity(root->GetSceneEntityId(), valid, &error));
+
+    const size_t beforeCount = scene.GetTotalObjectCount();
+    const size_t beforeRoots = scene.GetObjectCount();
+    uint64 newRootId = 7;
+    std::vector<uint64> created = {1};
+    EXPECT_FALSE(scene.PasteEntity("not json", 0, &newRootId, &created, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(newRootId, 0u);
+    EXPECT_TRUE(created.empty());
+    EXPECT_FALSE(scene.PasteEntity("[]", 0, nullptr, nullptr, &error));
+    EXPECT_FALSE(scene.PasteEntity("{}", 0, nullptr, nullptr, &error));
+    EXPECT_FALSE(scene.PasteEntity(valid, 99999, nullptr, nullptr, &error))
+        << "missing parent must fail";
+    EXPECT_NE(error.find("parent"), std::string::npos) << error;
+
+    // Corrupt transform to a string: rejected before touching the scene.
+    const std::string badTransform = [&] {
+        nlohmann::json j = nlohmann::json::parse(valid);
+        j["transform"]["position"] = "oops";
+        return j.dump();
+    }();
+    EXPECT_FALSE(scene.PasteEntity(badTransform, 0, nullptr, nullptr, &error));
+    EXPECT_NE(error.find("transform"), std::string::npos) << error;
+
+    // Unsupported component name in the snapshot: rejected.
+    std::string badComponent = valid;
+    const size_t meshPos = badComponent.find("\"Mesh\"");
+    ASSERT_NE(meshPos, std::string::npos);
+    badComponent.replace(meshPos, std::string("\"Mesh\"").size(),
+                         "\"UnsupportedG3\"");
+    EXPECT_FALSE(scene.PasteEntity(badComponent, 0, nullptr, nullptr, &error));
+    EXPECT_NE(error.find("unsupported"), std::string::npos) << error;
+
+    EXPECT_EQ(scene.GetTotalObjectCount(), beforeCount);
+    EXPECT_EQ(scene.GetObjectCount(), beforeRoots);
+    EXPECT_TRUE(scene.ValidateComposition());
+
+    // Export rejects unsupported components atomically too.
+    auto bad = MakeNode("Bad");
+    AddRoot(scene, bad);
+    bad->AddComponent<UnsupportedDuplicateComponent>();
+    std::string out = "sentinel";
+    EXPECT_FALSE(scene.ExportEntity(bad->GetSceneEntityId(), out, &error));
+    EXPECT_TRUE(out.empty());
+    EXPECT_NE(error.find("unsupported"), std::string::npos) << error;
 }
