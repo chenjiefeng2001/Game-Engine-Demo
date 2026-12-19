@@ -870,6 +870,22 @@ void GL46CommandList::SetUnorderedAccess(uint32 slot, IRHIBuffer* buffer) {
     m_GL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, s.handle);
 }
 
+void GL46CommandList::SetGraphicsStorageBuffer(uint32 slot,
+                                               IRHIBuffer* buffer) {
+    if (!m_Impl->isRecording || !m_GL || !buffer) return;
+    auto* glBuf = dynamic_cast<GL46Buffer*>(buffer);
+    if (!glBuf || glBuf->GetGLHandle() == 0) {
+        s_Log.Warn("SetGraphicsStorageBuffer: buffer is not a GL46 buffer "
+                   "with a handle");
+        return;
+    }
+    if (slot >= 16) {
+        s_Log.Warn("SetGraphicsStorageBuffer: slot {} out of range", slot);
+        return;
+    }
+    m_GL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, glBuf->GetGLHandle());
+}
+
 // SetCompute* use glProgramUniform* (DSA) - no glUseProgram required
 void GL46CommandList::SetComputeFloat(const char* name, float value) {
     if (!m_GL || !m_Impl->currentComputePSO) return;
