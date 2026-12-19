@@ -25,6 +25,7 @@ extern "C" {
 
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/EditorTools.h"
+#include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/CameraComponent.h"
@@ -726,6 +727,174 @@ protected:
     }
     EditorSessionHandle session_ = nullptr;
 };
+
+
+// ── 9.324 native selection alignment / distribution / cursor plans ──────
+namespace {
+std::shared_ptr<Engine::GameObject> MakeAlignedObject(
+    const char* name, float x, float y = 0.0f, float z = 0.0f) {
+    auto obj = std::make_shared<Engine::GameObject>(name);
+    obj->GetTransform().SetPosition(x, y, z);
+    return obj;
+}
+} // namespace
+
+TEST(SelectionAlignment, ComputesMeshAndMetadataWorldBounds) {
+    auto meshObj = MakeAlignedObject("Mesh", 10.0f);
+    auto* mc = meshObj->AddComponent<Engine::MeshComponent>();
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> verts(2);
+    verts[0].position = Engine::Vec3(0.0f, 0.0f, -1.0f);
+    verts[1].position = Engine::Vec3(2.0f, 4.0f, 1.0f);
+    mesh->SetVertices(verts);
+    mesh->SetIndices({0, 1, 0});
+    mc->SetMesh(mesh);
+    const auto mb = Engine::ComputeObjectWorldBounds(*meshObj);
+    ASSERT_TRUE(mb.valid);
+    EXPECT_NEAR(mb.min.x, 10.0f, 1e-4f);
+    EXPECT_NEAR(mb.max.x, 12.0f, 1e-4f);
+    EXPECT_NEAR(mb.max.y, 4.0f, 1e-4f);
+    EXPECT_NEAR(mb.min.z, -1.0f, 1e-4f);
+
+    auto sphereObj = MakeAlignedObject("Sphere", 5.0f);
+    auto* collider = sphereObj->AddComponent<Engine::ColliderComponent>();
+    collider->SetShape(Engine::ColliderShape::Sphere3D);
+    collider->SetRadius(2.0f);
+    const auto sb = Engine::ComputeObjectWorldBounds(*sphereObj);
+    ASSERT_TRUE(sb.valid);
+    EXPECT_NEAR(sb.min.x, 3.0f, 1e-4f);
+    EXPECT_NEAR(sb.max.x, 7.0f, 1e-4f);
+    EXPECT_NEAR(sb.max.y, 2.0f, 1e-4f);
+
+    auto plain = MakeAlignedObject("Plain", 0.0f);
+    const auto pb = Engine::ComputeObjectWorldBounds(*plain);
+    ASSERT_TRUE(pb.valid);
+    EXPECT_NEAR(pb.min.x, -0.5f, 1e-4f);
+    EXPECT_NEAR(pb.max.x, 0.5f, 1e-4f);
+}
+
+TEST(SelectionAlignment, PlansAlignModesAndActiveReference) {
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f);
+    auto c = MakeAlignedObject("C", 10.0f);
+    std::vector<Engine::GameObject*> objects = {a.get(), b.get(), c.get()};
+    auto checkX = [](const std::vector<Engine::AlignmentUpdate>& updates,
+                     float dx0, float dx1, float dx2) {
+        ASSERT_EQ(updates.size(), 3u);
+        EXPECT_NEAR(updates[0].worldDelta.data[12], dx0, 1e-4f);
+        EXPECT_NEAR(updates[1].worldDelta.data[12], dx1, 1e-4f);
+        EXPECT_NEAR(updates[2].worldDelta.data[12], dx2, 1e-4f);
+    };
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Min),
+           0.0f, -4.0f, -10.0f);
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Center),
+           5.0f, 1.0f, -5.0f);
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Max),
+           10.0f, 6.0f, 0.0f);
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Center,
+                                       b.get()),
+           4.0f, 0.0f, -6.0f);
+    auto outsider = MakeAlignedObject("Outsider", 3.0f);
+    EXPECT_TRUE(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                           Engine::SelectionAlignMode::Min,
+                                           outsider.get()).empty());
+}
+
+TEST(SelectionAlignment, AppliesRotationAlignPreservingPositionAndScale) {
+    auto ref = MakeAlignedObject("Ref", 0.0f);
+    ref->GetTransform().SetRotationEuler(Engine::Vec3(0.0f, 90.0f, 0.0f));
+    auto target = MakeAlignedObject("Target", 2.0f);
+    target->GetTransform().SetScale(Engine::Vec3(2.0f, 3.0f, 4.0f));
+    std::vector<Engine::GameObject*> objects = {ref.get(), target.get()};
+    const auto updates = Engine::PlanSelectionRotationAlign(objects, *ref);
+    ASSERT_EQ(updates.size(), 2u);
+    for (const auto& u : updates)
+        Engine::ViewportPanel::ApplyWorldDeltaToTransform(
+            u.object->GetTransform(), u.worldDelta);
+    const auto euler = target->GetTransform().GetRotationEuler();
+    EXPECT_NEAR(euler.y, 90.0f, 0.05f);
+    EXPECT_NEAR(target->GetTransform().GetPosition().x, 2.0f, 1e-3f);
+    EXPECT_NEAR(target->GetTransform().GetScale().x, 2.0f, 1e-3f);
+    EXPECT_NEAR(target->GetTransform().GetScale().z, 4.0f, 1e-3f);
+}
+
+TEST(SelectionAlignment, DistributeCentersAndGapsDifferForFourObjects) {
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 2.0f);
+    auto c = MakeAlignedObject("C", 3.0f);
+    auto d = MakeAlignedObject("D", 10.0f);
+    std::vector<Engine::GameObject*> objects = {a.get(), b.get(), c.get(), d.get()};
+    const auto centers = Engine::PlanSelectionDistribute(
+        objects, Engine::SelectionAlignAxis::X, Engine::SelectionDistributeMode::Centers);
+    ASSERT_EQ(centers.size(), 4u);
+    // first/last fixed; middle centers at 10/3 and 20/3.
+    EXPECT_NEAR(centers[0].worldDelta.data[12], 0.0f, 1e-4f);
+    EXPECT_NEAR(centers[1].worldDelta.data[12], 10.0f / 3.0f - 2.0f, 1e-4f);
+    EXPECT_NEAR(centers[2].worldDelta.data[12], 20.0f / 3.0f - 3.0f, 1e-4f);
+    EXPECT_NEAR(centers[3].worldDelta.data[12], 0.0f, 1e-4f);
+
+    const auto gaps = Engine::PlanSelectionDistribute(
+        objects, Engine::SelectionAlignAxis::X, Engine::SelectionDistributeMode::Gaps);
+    ASSERT_EQ(gaps.size(), 4u);
+    // first/last fixed; equal empty gaps -> middle centers at 3 and 6.
+    EXPECT_NEAR(gaps[1].worldDelta.data[12], 4.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(gaps[2].worldDelta.data[12], 11.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(gaps[0].worldDelta.data[12], 0.0f, 1e-4f);
+    EXPECT_NEAR(gaps[3].worldDelta.data[12], 0.0f, 1e-4f);
+}
+
+TEST(SelectionAlignment, MovesSelectionToCursorAndSnapsCursorToGrid) {
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f);
+    std::vector<Engine::GameObject*> objects = {a.get(), b.get()};
+    const auto updates = Engine::PlanSelectionToCursor(
+        objects, Engine::Vec3(10.0f, 0.0f, 0.0f));
+    ASSERT_EQ(updates.size(), 2u);
+    for (const auto& u : updates) {
+        EXPECT_NEAR(u.worldDelta.data[12], 8.0f, 1e-4f);
+        Engine::ViewportPanel::ApplyWorldDeltaToTransform(
+            u.object->GetTransform(), u.worldDelta);
+    }
+    Engine::WorldBounds combined;
+    ASSERT_TRUE(Engine::ComputeSelectionWorldBounds(objects, combined));
+    EXPECT_NEAR(combined.Center().x, 10.0f, 1e-3f);
+
+    const auto snapped = Engine::SnapCursorToGrid(
+        Engine::Vec3(1.49f, -1.5f, 2.5f), 1.0f);
+    EXPECT_NEAR(snapped.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(snapped.y, -2.0f, 1e-4f);
+    EXPECT_NEAR(snapped.z, 3.0f, 1e-4f);
+    const auto rejected = Engine::SnapCursorToGrid(
+        Engine::Vec3(1.25f, 2.0f, 3.0f), 0.0f);
+    EXPECT_NEAR(rejected.x, 1.25f, 1e-4f);
+}
+
+TEST(SelectionAlignment, ViewportPanelAlignAppliesToSelection) {
+    Engine::ViewportPanel vp("align-test");
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f);
+    auto c = MakeAlignedObject("C", 10.0f);
+    vp.SetSelectedObject(a);
+    vp.AddToSelection(b);
+    vp.AddToSelection(c);
+    ASSERT_TRUE(vp.AlignSelection(Engine::SelectionAlignAxis::X,
+                                  Engine::SelectionAlignMode::Center));
+    EXPECT_NEAR(a->GetTransform().GetPosition().x, 5.0f, 1e-3f);
+    EXPECT_NEAR(b->GetTransform().GetPosition().x, 5.0f, 1e-3f);
+    EXPECT_NEAR(c->GetTransform().GetPosition().x, 5.0f, 1e-3f);
+    // Rotation align copies the primary (last added) object's rotation.
+    c->GetTransform().SetRotationEuler(Engine::Vec3(0.0f, 45.0f, 0.0f));
+    vp.SetSelectedObject(b);
+    vp.AddToSelection(a);
+    vp.AddToSelection(c);
+    EXPECT_TRUE(vp.AlignSelectionRotationToActive());
+    EXPECT_NEAR(a->GetTransform().GetRotationEuler().y, 45.0f, 0.05f);
+    EXPECT_NEAR(b->GetTransform().GetRotationEuler().y, 45.0f, 0.05f);
+}
 
 TEST_F(GizmoAbiFallbackTest, GizmoStateRoundTripsWithoutApplication) {
     EditorSession_SetGizmoMode(session_, 2);

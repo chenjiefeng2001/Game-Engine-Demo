@@ -5,6 +5,7 @@
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorOverlay.h"
 #include "Engine/Editor/ViewportConfig.h"
+#include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -96,6 +97,15 @@ namespace Engine {
             m_SceneBoundsCallback = std::move(cb);
         }
         void FrameAll();
+
+        // ── Selection alignment / distribution (9.324) ──
+        // Pure planning lives in SelectionAlignment.h; these apply the
+        // whole plan atomically with one undoable TransformChangeCommand.
+        bool AlignSelection(SelectionAlignAxis axis, SelectionAlignMode mode,
+                            bool relativeToActive = false);
+        bool AlignSelectionRotationToActive();
+        bool DistributeSelection(SelectionAlignAxis axis,
+                                 SelectionDistributeMode mode);
 
         // ── Phase 7-C: gizmo 状态对外入口 ──
         // 此前 m_GizmoLocal / m_SnapEnabled / m_SnapValue 只能由本类的 ImGui
@@ -257,6 +267,8 @@ namespace Engine {
         void DrawOverlay();
         void DrawViewportStats();
         void FocusOnSelected();
+        std::vector<GameObject*> SelectedRootObjects() const;
+        bool ApplyAlignmentUpdates(const std::vector<AlignmentUpdate>& updates);
 
         ViewportConfig m_Config;
         ViewportTool m_CurrentTool = ViewportTool::Select;
