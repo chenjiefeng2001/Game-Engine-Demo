@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -25,11 +26,14 @@
 #include <vector>
 
 #include "Engine/Application.h"
+#include "Engine/Editor/EditorCamera.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/SpriteComponent.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/Renderer/Mesh.h"
+#include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
+#include "Engine/Rendering/GPUParticleSystem.h"
 #include "Engine/Core/Scene/Scene.h"
 #include "Engine/OpenGL/OpenGLContext.h"
 #include "Engine/OpenGL/OpenGLFramebuffer.h"
@@ -158,6 +162,12 @@ public:
         return true;
     }
 
+    bool BuildEmptyScene() {
+        m_Scene = std::make_unique<Engine::Scene>("ParticlesFixture");
+        m_Scene->SetActive(true);
+        return true;
+    }
+
     bool Render3DFrame() {
         m_Fbo->Clear(0.05f, 0.05f, 0.07f, 1.0f);
         m_Fbo->Bind();
@@ -171,6 +181,38 @@ public:
         m_Factory->GetGLContext().Viewport(0, 0, kWidth, kHeight);
         const bool ok = m_App->RenderProduction3DFrame(
             *m_RenderContext, *m_Scene, kWidth, kHeight);
+        m_Fbo->Unbind();
+        return ok;
+    }
+
+    bool Render3DFrameWithCamera(Engine::EditorCamera* camera,
+                                 bool advanceParticles,
+                                 float deltaSeconds = 1.0f / 60.0f) {
+        m_Fbo->Bind();
+        m_App->SetProductionRenderTargetFbo(m_Fbo->GetFramebufferID());
+        m_App->SetProductionRenderTargetDepthTexture(
+            m_Fbo->GetDepthTextureID());
+        m_Factory->GetGLContext().Viewport(0, 0, kWidth, kHeight);
+        const bool ok = m_App->RenderProduction3DFrame(
+            *m_RenderContext, *m_Scene, kWidth, kHeight, deltaSeconds,
+            /*drawEditorOverlays=*/false, camera, advanceParticles);
+        m_Fbo->Unbind();
+        return ok;
+    }
+
+    bool Render3DFramePane(int32_t x, int32_t y, uint32_t width,
+                           uint32_t height, Engine::EditorCamera* camera,
+                           bool advanceParticles,
+                           float deltaSeconds = 1.0f / 60.0f) {
+        m_Fbo->Bind();
+        m_App->SetProductionRenderTargetFbo(m_Fbo->GetFramebufferID());
+        m_App->SetProductionRenderTargetDepthTexture(
+            m_Fbo->GetDepthTextureID());
+        m_Factory->GetGLContext().Viewport(x, y, width, height);
+        const bool ok = m_App->RenderProduction3DFrame(
+            *m_RenderContext, *m_Scene, width, height, deltaSeconds,
+            /*drawEditorOverlays=*/false, camera, advanceParticles, x, y,
+            width, height);
         m_Fbo->Unbind();
         return ok;
     }
@@ -205,6 +247,18 @@ private:
     std::shared_ptr<Engine::Texture> m_Texture;
     std::string m_FailStep;
 };
+
+std::array<uint8_t, 4> ReadColorPixelAt(
+    Engine::OpenGLGraphicsFactory& factory, Engine::OpenGLFramebuffer& fbo,
+    int glX, int glY) {
+    auto& gl = factory.GetGLContext();
+    std::array<uint8_t, 4> pixel{0, 0, 0, 0};
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo.GetFramebufferID());
+    gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
+    gl.ReadPixels(glX, glY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    return pixel;
+}
 
 // ── 直接读 attachment 1 的原始 ID 行（GL 底层，绕过 ReadPickPixel，
 //    用来交叉验证 ReadPickPixel 没有篡改 sentinel）──
@@ -282,6 +336,133 @@ TEST_F(P4B3DProof, MeshSceneRenders) {
     EXPECT_EQ(host_.Last3DRenderableCount(), 1u);
 }
 
+TEST_F(P4B3DProof, ProductionParticlesRenderInMainOverrideAndPane) {
+    ASSERT_TRUE(host_.BuildEmptyScene());
+    ASSERT_TRUE(host_.Render3DFrame()); // initializes production 3D + RHI device
+
+    Engine::GPUParticleConfig cfg;
+    cfg.maxParticles = 4;
+    cfg.spawnRate = 0.0f;
+    cfg.lifetime = 100.0f;
+    cfg.gravity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.bounce = 0.0f;
+    cfg.spawnArea = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.initialVelocity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.particleSize = 2.0f;
+    ASSERT_TRUE(host_.App().ConfigureProductionParticles(cfg));
+    host_.App().SpawnProductionParticles(1);
+    auto* particles = host_.App().GetProductionParticles();
+    ASSERT_NE(particles, nullptr);
+    auto* data = particles->GetParticleData();
+    ASSERT_NE(data, nullptr);
+    ASSERT_EQ(particles->GetActiveCount(), 1u);
+    data[0].position[0] = 0.0f;
+    data[0].position[1] = 0.0f;
+    data[0].position[2] = 0.0f;
+    data[0].position[3] = 0.0f;
+    data[0].velocity[0] = 0.0f;
+    data[0].velocity[1] = 0.0f;
+    data[0].velocity[2] = 0.0f;
+    data[0].velocity[3] = 0.0f;
+    data[0].color[0] = 1.0f;
+    data[0].color[1] = 0.0f;
+    data[0].color[2] = 0.0f;
+    data[0].color[3] = 1.0f;
+    data[0].size = 2.0f;
+    data[0].lifetime = 100.0f;
+    data[0].age = 0.0f;
+    data[0].alive = 1u;
+
+    const auto clearBlue = [&]() {
+        // OpenGLContext::Init leaves ClearDepth at 0.0 (reverse-Z default),
+        // while EditorCamera uses a standard [0,1] perspective where far is
+        // 1.0; set the far clear explicitly so the depth-tested billboard is
+        // not rejected by the cleared depth buffer.
+        host_.Factory().GetGLContext().ClearDepth(1.0f);
+        host_.Fbo().Clear(0.0f, 0.0f, 0.2f, 1.0f);
+    };
+    const auto expectRed = [&](const std::array<uint8_t, 4>& px,
+                               const char* where) {
+        EXPECT_GT(px[0], 180) << where << " R=" << (int)px[0];
+        EXPECT_LT(px[1], 80) << where << " G=" << (int)px[1];
+        EXPECT_LT(px[2], 80) << where << " B=" << (int)px[2];
+    };
+
+    // Full-frame main camera (viewportWidth == 0 path).
+    clearBlue();
+    ASSERT_TRUE(host_.Render3DFrameWithCamera(nullptr, /*advance=*/true));
+    expectRed(ReadColorPixelAt(host_.Factory(), host_.Fbo(),
+                               kWidth / 2, kHeight / 2),
+              "main full-frame");
+
+    // Camera-override full-frame path (isolated Game View): renders particles
+    // with the override camera's view-projection and no viewport rectangle.
+    Engine::EditorCamera overrideCamera;
+    overrideCamera.SetExternalInputMode(true);
+    overrideCamera.SetViewportSize(kWidth, kHeight);
+    overrideCamera.SetProjectionType(Engine::CameraProjectionType::Perspective);
+    overrideCamera.SetDistance(10.0f);
+    overrideCamera.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    overrideCamera.OnUpdate(0.0f);
+    clearBlue();
+    ASSERT_TRUE(host_.Render3DFrameWithCamera(&overrideCamera,
+                                              /*advance=*/false));
+    expectRed(ReadColorPixelAt(host_.Factory(), host_.Fbo(),
+                               kWidth / 2, kHeight / 2),
+              "camera override full-frame");
+
+    // Pane frame: confined to the requested viewport rectangle, outside
+    // pixels keep the caller's clear color.
+    const int32_t paneX = 40;
+    const int32_t paneY = 30;
+    const uint32_t paneW = 300;
+    const uint32_t paneH = 200;
+    clearBlue();
+    ASSERT_TRUE(host_.Render3DFramePane(paneX, paneY, paneW, paneH, nullptr,
+                                        /*advance=*/false));
+    expectRed(ReadColorPixelAt(host_.Factory(), host_.Fbo(),
+                               paneX + static_cast<int32_t>(paneW) / 2,
+                               paneY + static_cast<int32_t>(paneH) / 2),
+              "pane center");
+    const auto outside = ReadColorPixelAt(host_.Factory(), host_.Fbo(),
+                                          paneX + paneW + 120,
+                                          paneY + paneH + 100);
+    EXPECT_LT(outside[0], 16);
+    EXPECT_LT(outside[1], 16);
+    EXPECT_GT(outside[2], 30) << "outside pane must keep the clear color";
+    EXPECT_LT(outside[2], 72);
+
+    // advanceParticles=false must not step the compute simulation; a true
+    // call steps exactly once with deltaSeconds.
+    data = particles->GetParticleData();
+    ASSERT_NE(data, nullptr);
+    data[0].position[0] = 0.0f;
+    data[0].position[1] = 0.0f;
+    data[0].position[2] = 0.0f;
+    data[0].velocity[0] = 1.0f;
+    data[0].velocity[1] = 0.0f;
+    data[0].velocity[2] = 0.0f;
+    data[0].lifetime = 100.0f;
+    data[0].age = 0.0f;
+    data[0].alive = 1u;
+
+    ASSERT_TRUE(host_.Render3DFrameWithCamera(nullptr, /*advance=*/false,
+                                              /*deltaSeconds=*/1.0f));
+    data = particles->GetParticleData();
+    ASSERT_NE(data, nullptr);
+    EXPECT_NEAR(data[0].position[0], 0.0f, 1e-5f)
+        << "advanceParticles=false must not step particles";
+    EXPECT_NEAR(data[0].age, 0.0f, 1e-5f);
+
+    ASSERT_TRUE(host_.Render3DFrameWithCamera(nullptr, /*advance=*/true,
+                                              /*deltaSeconds=*/1.0f));
+    particles->GetParticleBuffer()->InvalidateForCpuRead();
+    data = particles->GetParticleData();
+    ASSERT_NE(data, nullptr);
+    EXPECT_NEAR(data[0].position[0], 1.0f, 1e-4f);
+    EXPECT_NEAR(data[0].age, 1.0f, 1e-4f);
+}
+
 class P4BC53DepthXRay : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -292,6 +473,86 @@ protected:
     void TearDown() override { host_.Teardown(); }
     PickFrameHost host_;
 };
+
+TEST_F(P4B3DProof, ProductionParticlesCollideWithSceneDepth) {
+    ASSERT_TRUE(host_.BuildMeshScene());
+    ASSERT_TRUE(host_.Render3DFrame()); // initializes production 3D + RHI
+
+    Engine::GPUParticleConfig cfg;
+    cfg.maxParticles = 2;
+    cfg.spawnRate = 0.0f;
+    cfg.lifetime = 100.0f;
+    cfg.gravity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.bounce = 0.0f;
+    cfg.spawnArea = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.initialVelocity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.particleSize = 0.5f;
+    ASSERT_TRUE(host_.App().ConfigureProductionParticles(cfg));
+    host_.App().SpawnProductionParticles(2);
+    auto* particles = host_.App().GetProductionParticles();
+    ASSERT_NE(particles, nullptr);
+    auto* data = particles->GetParticleData();
+    ASSERT_NE(data, nullptr);
+    ASSERT_EQ(particles->GetActiveCount(), 2u);
+
+    auto* camera = host_.App().GetProduction3DCameraMutable();
+    ASSERT_NE(camera, nullptr);
+    // Level side view along +X keeps test particles at y=0 (above the
+    // analytic floor plane so the floor clamp does not mask depth collision).
+    camera->SetYaw(0.0f);
+    camera->SetPitch(0.0f);
+    camera->SetRoll(0.0f);
+    camera->SetDistance(10.0f);
+    camera->SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    camera->OnUpdate(0.0f);
+    const Engine::Vec3 forward = camera->GetForwardVector();
+    const Engine::Vec3 right = camera->GetRightVector();
+    const Engine::Vec3 blockedPos(forward.x * 4.0f, forward.y * 4.0f,
+                                  forward.z * 4.0f);
+    const Engine::Vec3 freePos(
+        forward.x * 4.0f + right.x * 3.0f,
+        forward.y * 4.0f + right.y * 3.0f,
+        forward.z * 4.0f + right.z * 3.0f);
+    for (int i = 0; i < 2; ++i) {
+        const Engine::Vec3& p = i == 0 ? blockedPos : freePos;
+        data[i].position[0] = p.x;
+        data[i].position[1] = p.y;
+        data[i].position[2] = p.z;
+        data[i].position[3] = 0.0f;
+        data[i].velocity[0] = 0.0f;
+        data[i].velocity[1] = 0.0f;
+        data[i].velocity[2] = 0.0f;
+        data[i].velocity[3] = 0.0f;
+        data[i].color[0] = 1.0f;
+        data[i].color[1] = 0.5f;
+        data[i].color[2] = 0.2f;
+        data[i].color[3] = 1.0f;
+        data[i].size = 0.5f;
+        data[i].lifetime = 100.0f;
+        data[i].age = 0.0f;
+        data[i].alive = 1u;
+    }
+
+    // The cube sits at the camera focus between the camera and the blocked
+    // particle: collision moves that particle halfway to the surface point
+    // (toward the camera, opposite the camera forward vector). The free
+    // particle has far-depth background under its screen ray and stays put.
+    ASSERT_TRUE(host_.Render3DFrame());
+    EXPECT_TRUE(particles->IsDepthCollisionEnabled());
+    particles->GetParticleBuffer()->InvalidateForCpuRead();
+    data = particles->GetParticleData();
+    ASSERT_NE(data, nullptr);
+    const Engine::Vec3 afterBlocked(data[0].position[0], data[0].position[1],
+                                    data[0].position[2]);
+    const Engine::Vec3 blockedDelta(afterBlocked.x - blockedPos.x,
+                                    afterBlocked.y - blockedPos.y,
+                                    afterBlocked.z - blockedPos.z);
+    EXPECT_LT(Engine::Vec3::Dot(blockedDelta, forward), -0.05f)
+        << "particle behind the cube should move toward the camera surface";
+    EXPECT_NEAR(data[1].position[0], freePos.x, 1e-4f);
+    EXPECT_NEAR(data[1].position[1], freePos.y, 1e-4f);
+    EXPECT_NEAR(data[1].position[2], freePos.z, 1e-4f);
+}
 
 TEST_F(P4BC53DepthXRay, XRayPrimitiveVisible) {
     ASSERT_TRUE(host_.BuildMeshScene());

@@ -206,6 +206,8 @@ void Application::Shutdown() {
     m_ProductionParticles.reset();
   }
   m_ProductionParticlesEnabled = false;
+  m_ProductionParticleDepthView.reset();
+  m_ProductionParticleDepthViewId = 0;
   if (m_ProductionIBLBaker) {
     m_ProductionIBLBaker.reset();
     m_ProductionIBLBaked = false;
@@ -1369,9 +1371,13 @@ void Application::SpawnProductionParticles(uint32_t count) {
 }
 
 void Application::RenderProductionParticles(const Mat4& viewProj,
-                                            uint32_t width, uint32_t height) {
+                                            int32_t viewportX,
+                                            int32_t viewportY,
+                                            uint32_t viewportWidth,
+                                            uint32_t viewportHeight) {
   if (!m_ProductionParticlesEnabled || !m_ProductionParticles ||
-      !m_ProductionParticles->IsValid() || !m_GL || width == 0 || height == 0)
+      !m_ProductionParticles->IsValid() || !m_GL || viewportWidth == 0 ||
+      viewportHeight == 0)
     return;
   auto* gl = m_GL;
   // Isolate particle draw state (the GL46 command list binds its own PSO,
@@ -1406,8 +1412,8 @@ void Application::RenderProductionParticles(const Mat4& viewProj,
   const GLboolean savedScissorEnabled = gl->IsEnabled(GL_SCISSOR_TEST);
 
   gl->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
-  gl->Viewport(0, 0, static_cast<GLsizei>(width),
-               static_cast<GLsizei>(height));
+  gl->Viewport(viewportX, viewportY, static_cast<GLsizei>(viewportWidth),
+               static_cast<GLsizei>(viewportHeight));
   gl->Disable(GL_SCISSOR_TEST);
   m_ProductionParticles->Render(viewProj);
 
@@ -1833,6 +1839,14 @@ void Application::ResolveProductionMsaa(uint32_t width, uint32_t height) {
   m_GL->BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ProductionRenderTargetFbo);
   const uint32_t srcW = m_ProductionMsaaWidth;
   const uint32_t srcH = m_ProductionMsaaHeight;
+  // The presentation FBO may still advertise multiple draw buffers (color +
+  // Object-ID attachment). A color blit from the multisample target is
+  // rejected when a non-color-compatible extra draw buffer is active, which
+  // used to invalidate the whole combined color+depth blit. Restrict the draw
+  // target to attachment 0 for the resolve; later pick passes set their own
+  // draw buffers explicitly.
+  const GLenum colorDrawBuffer = GL_COLOR_ATTACHMENT0;
+  m_GL->DrawBuffers(1, &colorDrawBuffer);
   if (srcW == width && srcH == height) {
     // Depth blits alongside color so the cavity/AO post (which samples the
     // presentation depth texture) sees the same surface the resolve drew.
@@ -3243,6 +3257,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                          float32 deltaSeconds,
                                          bool drawEditorOverlays,
                                          EditorCamera *cameraOverride,
+                                         bool advanceParticles,
                                          int32_t viewportX, int32_t viewportY,
                                          uint32_t viewportWidth,
                                          uint32_t viewportHeight) {
@@ -3309,14 +3324,50 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   const Mat4 projMat =
       *reinterpret_cast<const Mat4 *>(activeCamera->GetProjectionMatrixPtr());
 
-  // 9.337: production GPU particles update once per full-frame main render;
-  // pane/override frames reuse the current particle state without stepping.
-  const bool productionParticleMainFrame =
-      cameraOverride == nullptr && viewportWidth == 0;
-  if (productionParticleMainFrame && m_ProductionParticlesEnabled &&
-      m_ProductionParticles && m_ProductionParticles->IsValid()) {
+  // 9.337/9.341/9.342: production GPU particles step once per host frame
+  // (caller gates secondary panes and the Game View pass via advanceParticles)
+  // after the current frame's scene depth exists so compute depth collision
+  // samples this frame's depth texture with the frame camera. Every 2D frame
+  // (main, pane, camera override) renders the current state with its own
+  // camera and viewport rectangle.
+  const auto advanceProductionParticles = [&](bool useSceneDepth) {
+    if (!advanceParticles || !m_ProductionParticlesEnabled ||
+        !m_ProductionParticles || !m_ProductionParticles->IsValid())
+      return;
+    if (useSceneDepth && m_ProductionRenderTargetDepthTexture != 0) {
+      if (!m_ProductionParticleDepthView ||
+          m_ProductionParticleDepthViewId !=
+              m_ProductionRenderTargetDepthTexture) {
+        auto view = std::make_shared<RHI::GL46Texture>();
+        view->SetGLHandle(m_ProductionRenderTargetDepthTexture);
+        view->SetTarget(GL_TEXTURE_2D);
+        view->SetSize(targetWidth, targetHeight,
+                      RHI::Format::D24_UNorm_S8_UInt);
+        m_ProductionParticleDepthView = std::move(view);
+        m_ProductionParticleDepthViewId =
+            m_ProductionRenderTargetDepthTexture;
+      }
+      Mat4 particleViewProj;
+      Mat4Multiply(projMat, viewMat, particleViewProj);
+      m_ProductionParticles->SetDepthCollision(
+          m_ProductionParticleDepthView.get(), particleViewProj, true);
+    } else {
+      m_ProductionParticles->ClearDepthCollision();
+    }
     m_ProductionParticles->Update(deltaSeconds);
-  }
+  };
+  const auto renderProductionParticles = [&]() {
+    if (!m_ProductionParticlesEnabled || !m_ProductionParticles ||
+        !m_ProductionParticles->IsValid())
+      return;
+    Mat4 particleViewProj;
+    Mat4Multiply(projMat, viewMat, particleViewProj);
+    const int32_t vpX = viewportWidth > 0 ? viewportX : 0;
+    const int32_t vpY = viewportHeight > 0 ? viewportY : 0;
+    const uint32_t vpW = viewportWidth > 0 ? viewportWidth : targetWidth;
+    const uint32_t vpH = viewportHeight > 0 ? viewportHeight : targetHeight;
+    RenderProductionParticles(particleViewProj, vpX, vpY, vpW, vpH);
+  };
 
   // TAA jitter (9.282): sub-pixel projection offset applied ONLY to the
   // visible mesh pass; picking, Hi-Z and gizmos keep the pristine
@@ -3377,10 +3428,13 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   }
 
   if (meshObjects.empty()) {
-    // clear-only when there is no 3D mesh
+    // clear-only mesh path when there is no 3D mesh; GPU particles are
+    // independent of scene meshes and still render/update in this frame.
     if (drawEditorOverlays && m_ProductionDebugDrawReady && m_ProductionDebugDraw) {
       m_ProductionDebugDraw->EndFrame();
     }
+    advanceProductionParticles(/*useSceneDepth=*/false);
+    renderProductionParticles();
     m_Production3DRenderableCount = 0;
     return true;
   }
@@ -3468,6 +3522,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
           if (m_GL) {
             m_GL->Enable(GL_DEPTH_TEST);
             m_GL->DepthFunc(GL_LESS);
+            m_GL->DepthMask(GL_TRUE);
             if (msaaFbo != 0)
               BeginProductionMsaaTarget();
           }
@@ -3539,6 +3594,7 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
     if (m_GL) {
       m_GL->Enable(GL_DEPTH_TEST);
       m_GL->DepthFunc(GL_LESS);
+      m_GL->DepthMask(GL_TRUE);
       if (msaaFbo != 0)
         BeginProductionMsaaTarget();
     }
@@ -3641,12 +3697,8 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
       viewportWidth <= 0 && aaChannel) {
     RenderProductionFxaaPost(targetWidth, targetHeight);
   }
-  if (productionParticleMainFrame && m_ProductionParticlesEnabled &&
-      m_ProductionParticles && m_ProductionParticles->IsValid()) {
-    Mat4 particleViewProj;
-    Mat4Multiply(projMat, viewMat, particleViewProj);
-    RenderProductionParticles(particleViewProj, targetWidth, targetHeight);
-  }
+  advanceProductionParticles(/*useSceneDepth=*/true);
+  renderProductionParticles();
 
   // Hi-Z: build next frame's occlusion pyramid from this frame's
   // presentation depth. Must run before the pick pass below (which

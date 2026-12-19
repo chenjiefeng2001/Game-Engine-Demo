@@ -72,6 +72,7 @@ class HiZPyramid;
 namespace RHI {
 class IRHIDevice;
 class IRHICommandQueue;
+class IRHITexture;
 }
 class Scene;
 class ConsolePanel;
@@ -163,11 +164,18 @@ public:
 
   // P4-B C2: production 3D scene render
   bool InitProduction3DRenderResources(IRenderContext &context);
+   /// @param advanceParticles When true, steps the production GPU particle
+   /// simulation once for this call. Multi-pane hosts pass true only for the
+   /// first pane frame and false for secondary panes / the isolated Game View
+   /// pass so a single host frame advances particles exactly once; every 2D
+   /// call still renders the current particle state with its own camera and
+   /// viewport rectangle.
    bool RenderProduction3DFrame(IRenderContext &context, Scene &scene,
                                uint32_t targetWidth, uint32_t targetHeight,
                                float32 deltaSeconds = 1.0f / 60.0f,
                                bool drawEditorOverlays = true,
                                EditorCamera *cameraOverride = nullptr,
+                               bool advanceParticles = true,
                                int32_t viewportX = 0,
                                int32_t viewportY = 0,
                                uint32_t viewportWidth = 0,
@@ -443,7 +451,9 @@ public:
 
   // ── Production GPU particles (9.337, opt-in; default off) ──
   // Uses the production GL46 RHI device: compute update + instanced
-  // billboards rendered into the presentation target on full-frame frames.
+  // billboards rendered into the active presentation target for the main
+  // frame, quad panes and camera-override (Game View) frames. Callers gate
+  // Update to once per host frame via advanceParticles.
   bool ConfigureProductionParticles(const GPUParticleConfig& config);
   void SetProductionParticlesEnabled(bool enabled) {
     m_ProductionParticlesEnabled = enabled;
@@ -1051,8 +1061,14 @@ private:
   // releases particle RHI resources before the device.
   std::unique_ptr<GPUParticleSystem> m_ProductionParticles;
   bool m_ProductionParticlesEnabled = false;
-  void RenderProductionParticles(const Mat4& viewProj, uint32_t width,
-                                 uint32_t height);
+  // 9.342: non-owning RHI view over the presentation FBO's raw GL depth
+  // texture for compute depth collision; recreated when the FBO texture id
+  // changes and kept alive for the particle system's raw pointer.
+  std::shared_ptr<RHI::IRHITexture> m_ProductionParticleDepthView;
+  uint32_t m_ProductionParticleDepthViewId = 0;
+  void RenderProductionParticles(const Mat4& viewProj, int32_t viewportX,
+                                 int32_t viewportY, uint32_t viewportWidth,
+                                 uint32_t viewportHeight);
 
   // ── HRC-3 D3：production pick pass 资源 ──
   // 遵循 D3 Step 2 冻结的 U1/U3：R32I attachment 1 + 专用 pick shader。
