@@ -17,6 +17,7 @@
 #include "Engine/Core/RHI/IRHICommandList.h"
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/RHI/PSODesc.h"
+#include "Engine/Rendering/GPUParticleSystem.h"
 #include "Engine/Rendering/DebugDraw/OpenGL/OpenGL46DebugDrawRenderer.h"
 #include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter2D.h"
 #include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter3D.h"
@@ -1609,6 +1610,121 @@ void main() { o_Color = u_ObjectColor; }
     fixture_.gl->Finish();
     EXPECT_GT(fixture_.ReadPixel(64, 64)[0], 220);
     EXPECT_EQ(renderer.GetLastLODCount(0), 1u);
+}
+
+TEST_F(GL46GraphicsTest, GpuParticlesComputeUpdateWritesThroughRhi) {
+    // 9.319: GPUParticleSystem no longer touches OpenGL directly; spawn +
+    // update go through the persistent RHI particle buffer and a compute
+    // PSO/dispatch. Verify gravity + floor bounce + age/lifetime kill by
+    // reading the mapped storage back.
+    Engine::GPUParticleConfig cfg;
+    cfg.maxParticles = 8;
+    cfg.spawnRate = 0.0f;
+    cfg.lifetime = 5.0f;
+    cfg.gravity = Engine::Vec3(0.0f, -10.0f, 0.0f);
+    cfg.bounce = 0.25f;
+    cfg.spawnArea = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.initialVelocity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.particleSize = 1.0f;
+
+    Engine::GPUParticleSystem particles;
+    EXPECT_FALSE(particles.Initialize(cfg))
+        << "device-less legacy overload must fail honestly";
+    ASSERT_TRUE(particles.Initialize(*fixture_.device, cfg));
+    ASSERT_NE(particles.GetParticleBuffer(), nullptr);
+    particles.Spawn(1);
+    auto* data = particles.GetParticleData();
+    ASSERT_NE(data, nullptr);
+    ASSERT_EQ(particles.GetActiveCount(), 1u);
+
+    // Controlled particle: at y=2, moving +x, falls and hits the floor.
+    data[0].position[0] = 0.0f;
+    data[0].position[1] = 2.0f;
+    data[0].position[2] = 0.0f;
+    data[0].position[3] = 0.0f;
+    data[0].velocity[0] = 1.0f;
+    data[0].velocity[1] = 0.0f;
+    data[0].velocity[2] = 0.0f;
+    data[0].velocity[3] = 0.0f;
+    data[0].color[0] = 1.0f;
+    data[0].color[1] = 0.0f;
+    data[0].color[2] = 0.0f;
+    data[0].color[3] = 1.0f;
+    data[0].size = 1.0f;
+    data[0].lifetime = 5.0f;
+    data[0].age = 0.0f;
+    data[0].alive = 1u;
+
+    particles.Update(0.5f);
+    fixture_.device->WaitIdle();
+    particles.GetParticleBuffer()->InvalidateForCpuRead();
+    data = particles.GetParticleData();
+    ASSERT_NE(data, nullptr);
+    EXPECT_NEAR(data[0].age, 0.5f, 1e-5f);
+    // velocity.y = -10*0.5 = -5; y = 2 - 2.5 -> clamped to 0; bounce = 5*0.25
+    EXPECT_NEAR(data[0].position[0], 0.5f, 1e-4f);
+    EXPECT_NEAR(data[0].position[1], 0.0f, 1e-4f);
+    EXPECT_NEAR(data[0].velocity[1], 1.25f, 1e-4f);
+    EXPECT_EQ(data[0].alive, 1u);
+
+    // Lifetime expiry kills the particle on the next GPU update.
+    data[0].lifetime = 0.6f;
+    particles.Update(0.2f);
+    fixture_.device->WaitIdle();
+    data = particles.GetParticleData();
+    ASSERT_NE(data, nullptr);
+    EXPECT_EQ(data[0].alive, 0u);
+    EXPECT_GE(data[0].age, 0.6f);
+    particles.Shutdown();
+}
+
+TEST_F(GL46GraphicsTest, GpuParticlesRenderThroughRhi) {
+    // 9.319: instanced billboard render through an RHI graphics PSO and
+    // DrawIndexedInstanced reading the particle buffer from binding 0.
+    Engine::GPUParticleConfig cfg;
+    cfg.maxParticles = 8;
+    cfg.spawnRate = 0.0f;
+    cfg.lifetime = 5.0f;
+    cfg.gravity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.spawnArea = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.initialVelocity = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    cfg.particleSize = 1.0f;
+
+    Engine::GPUParticleSystem particles;
+    ASSERT_TRUE(particles.Initialize(*fixture_.device, cfg));
+    particles.Spawn(1);
+    auto* data = particles.GetParticleData();
+    ASSERT_NE(data, nullptr);
+    data[0].position[0] = 0.0f;
+    data[0].position[1] = 0.0f;
+    data[0].position[2] = 0.0f;
+    data[0].position[3] = 0.0f;
+    data[0].velocity[0] = 0.0f;
+    data[0].velocity[1] = 0.0f;
+    data[0].velocity[2] = 0.0f;
+    data[0].color[0] = 1.0f;
+    data[0].color[1] = 0.0f;
+    data[0].color[2] = 0.0f;
+    data[0].color[3] = 1.0f;
+    data[0].size = 1.0f;
+    data[0].lifetime = 5.0f;
+    data[0].age = 0.0f;
+    data[0].alive = 1u;
+
+    const Engine::Mat4 identity;
+    fixture_.ClearBlack();
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fixture_.fbo);
+    fixture_.gl->Viewport(0, 0, kSize, kSize);
+    particles.Render(identity);
+    fixture_.gl->Finish();
+
+    const auto center = fixture_.ReadPixel(kSize / 2, kSize / 2);
+    EXPECT_GT(center[0], 220) << "particle center should be red, R=" << (int)center[0];
+    EXPECT_LT(center[1], 24) << "G=" << (int)center[1];
+    EXPECT_LT(center[2], 24) << "B=" << (int)center[2];
+    const auto corner = fixture_.ReadPixel(8, 8);
+    EXPECT_LT(corner[0], 8) << "outside billboard should stay black";
+    particles.Shutdown();
 }
 
 TEST_F(GL46GraphicsTest, DofCocPixel) {

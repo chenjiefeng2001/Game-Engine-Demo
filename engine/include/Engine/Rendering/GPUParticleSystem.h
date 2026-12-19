@@ -2,31 +2,33 @@
 
 /**
  * @file GPUParticleSystem.h
- * @brief GPU 粒子系统 — Compute Shader 驱动的海量粒子
+ * @brief GPU 粒子系统 — RHI Compute Shader + 实例化公告板渲染（9.319）
  *
  * 设计要点：
- *   - 所有粒子物理在 Compute Shader 中运行，GPU 零回读
- *   - 使用 Depth Buffer 进行碰撞检测（屏幕空间深度图碰撞）
- *   - 支持 Spawn/Update/Render 三阶段管线
- *   - 粒子数据存储在 SSBO (Shader Storage Buffer Object) 中
- *
- * 架构定位：
- *   CPU 负责：生成粒子、更新 spawn rate、管理生命周期
- *   GPU 负责：物理积分、碰撞检测、渲染
- *
- * 与 CPU ParticleSystem 的关系：
- *   CPU ParticleSystem (保留) — 用于小型/逻辑敏感的粒子（<1000）
- *   GPU ParticleSystem (新增) — 用于大规模视觉特效（>10000）
+ *   - 所有 GPU 操作经过 IRHIDevice / IRHICommandList（不再直接调用 GL）
+ *   - 粒子数据驻留在一个持久映射 SSBO（RHI Buffer）中
+ *   - 计算管线：IRHICommandList::Dispatch + SetUnorderedAccess
+ *   - 渲染管线：RHI 图形 PSO + DrawIndexedInstanced（公告板四边形）
+ *   - CPU 负责发射与调度，GPU 负责物理积分、生命周期与渲染
  */
 
 #include "Engine/Types.h"
 #include "Engine/Core/RHI/MathTypes.h"
 #include <cstdint>
+#include <memory>
+#include <random>
 
 namespace Engine {
 
+namespace RHI {
+class IRHIDevice;
+class IRHIBuffer;
+class IRHIPipelineState;
+class IRHICommandList;
+}
+
 // ═══════════════════════════════════════════════════════════
-// GPU 粒子系统配置
+// GPU 粒子配置
 // ═══════════════════════════════════════════════════════════
 struct GPUParticleConfig {
     uint32_t maxParticles  = 65536;    // 最大粒子数
@@ -40,7 +42,23 @@ struct GPUParticleConfig {
 };
 
 // ═══════════════════════════════════════════════════════════
-// GPU 粒子系统管理器
+// GPU 粒子 CPU/GPU 共享布局（64 字节，std430 兼容）
+// ═══════════════════════════════════════════════════════════
+#pragma pack(push, 4)
+struct GPUParticle {
+    float position[4];  // xyz + pad
+    float velocity[4];  // xyz + pad
+    float color[4];     // rgba
+    float size;
+    float lifetime;
+    float age;
+    uint32_t alive;     // 1=活跃, 0=死亡
+};
+#pragma pack(pop)
+static_assert(sizeof(GPUParticle) == 64, "GPUParticle must be 64 bytes");
+
+// ═══════════════════════════════════════════════════════════
+// GPU 粒子系统管理器（RHI 后端无关）
 // ═══════════════════════════════════════════════════════════
 class GPUParticleSystem {
 public:
@@ -51,50 +69,58 @@ public:
     GPUParticleSystem& operator=(const GPUParticleSystem&) = delete;
 
     // ── 初始化/关闭 ──
+    bool Initialize(RHI::IRHIDevice& device, const GPUParticleConfig& config);
+    /// 旧的隐式 GL 路径已移除；无设备时如实返回 false（不伪造成功）。
     bool Initialize(const GPUParticleConfig& config);
     void Shutdown();
 
-    // ── 每帧更新（CPU 端逻辑） ──
+    // ── 每帧更新（CPU 端逻辑 + RHI compute dispatch） ──
     void Update(float32 dt);
-    
+
     /** 生成一批新粒子 */
     void Spawn(uint32_t count);
 
-    /** 获取当前活跃粒子数 */
+    /** 获取当前活跃粒子数（CPU 估计值） */
     uint32_t GetActiveCount() const { return m_ActiveCount; }
 
     /** 获取最大粒子数 */
     uint32_t GetMaxParticles() const { return m_Config.maxParticles; }
 
-    /** 渲染所有活跃粒子 */
+    /** 渲染所有活跃粒子（RHI 图形管线 + 实例化） */
     void Render(const Mat4& viewProj);
-
-    /** 获取 SSBO 句柄（供 Compute Shader 和渲染使用） */
-    uint32_t GetParticleSSBO() const { return m_SSBO; }
 
     /** 是否已初始化 */
     bool IsValid() const { return m_Initialized; }
+
+    /** 映射的粒子数据指针（CPU_To_GPU 持久映射；测试/工具用） */
+    GPUParticle* GetParticleData();
+    const GPUParticle* GetParticleData() const;
+    RHI::IRHIBuffer* GetParticleBuffer() const { return m_ParticleBuffer.get(); }
 
     // ── 配置 ──
     const GPUParticleConfig& GetConfig() const { return m_Config; }
     void SetSpawnRate(float rate) { m_Config.spawnRate = rate; }
 
 private:
+    float Rnd01();
+
     bool m_Initialized = false;
+    RHI::IRHIDevice* m_Device = nullptr;
     GPUParticleConfig m_Config;
 
-    // OpenGL SSBO 句柄
-    uint32_t m_SSBO = 0;         // Shader Storage Buffer Object
-    uint32_t m_VAO = 0;          // 粒子渲染用 VAO
-    uint32_t m_ComputeProgram = 0; // Compute Shader 程序
-    uint32_t m_RenderProgram = 0;  // 粒子渲染程序
+    // RHI 资源
+    std::shared_ptr<RHI::IRHIBuffer> m_ParticleBuffer;
+    std::shared_ptr<RHI::IRHIPipelineState> m_ComputePSO;
+    std::shared_ptr<RHI::IRHIPipelineState> m_RenderPSO;
+    std::shared_ptr<RHI::IRHIBuffer> m_QuadVertexBuffer;
+    std::shared_ptr<RHI::IRHIBuffer> m_QuadIndexBuffer;
+    std::unique_ptr<RHI::IRHICommandList> m_CommandList;
 
     // CPU 端管理
     uint32_t m_ActiveCount = 0;
     float   m_SpawnAccumulator = 0.0f;
-
-    // 时间
     float   m_ElapsedTime = 0.0f;
+    std::mt19937 m_Rng{1337u};
 };
 
 } // namespace Engine

@@ -23,3 +23,5 @@ gl46_arr.frag
 post_taa.frag
 gl46_inst.vert
 gl46_inst.frag
+gpu_particles.vert
+gpu_particles.frag

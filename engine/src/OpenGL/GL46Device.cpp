@@ -156,6 +156,7 @@ bool GL46Device::CompileComputeShaders() {
         { "gpu_physics_hash_scan",        "CS_HashScan"         },
         { "gpu_physics_hash_scatter",     "CS_HashScatter"      },
         { "gpu_physics_collide_spatial",  "CS_CollideSpatial"   },
+        { "gpu_particles_update",         "CS_ParticlesUpdate"  },
     };
 
     for (const auto& desc : kComputeProgs) {
@@ -213,6 +214,7 @@ static constexpr GraphicsProgDescInfo kGraphicsProgs[] = {
     { "post_fullscreen_vs", "post_dof_coc", "post_fullscreen.vert", "post_dof_coc.frag", "PS_PostDof" },
     { "gl46_tex_vs", "gl46_arr_ps", "gl46_tex.vert", "gl46_arr.frag", "PS_Gl46Arr" },
     { "gl46_inst_vs", "gl46_inst_ps", "gl46_inst.vert", "gl46_inst.frag", "PS_Gl46Inst" },
+    { "gl46_particle_vs", "gl46_particle_ps", "gpu_particles.vert", "gpu_particles.frag", "PS_Gl46Particles" },
 };
 
 uint32_t GL46Device::GetOrCompileGraphicsProgram(const GraphicsPSODesc& desc) {
