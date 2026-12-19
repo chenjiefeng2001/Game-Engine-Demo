@@ -1304,4 +1304,143 @@ TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
     EXPECT_FALSE(vp.GetMeasurementState().HasPendingStart());
 }
 
+
+// 9.336: native mesh edit topology/vertex operations + viewport wrappers.
+TEST(ViewportPanelMeshEdit, PureMoveDeleteExtrudeSplitAndSnapshots) {
+    Engine::Mesh mesh = Engine::Mesh::CreateCube(1.0f);
+    ASSERT_TRUE(mesh.IsValid());
+    const size_t baseVerts = mesh.GetVertexCount();
+    const size_t baseIndices = mesh.GetIndexCount();
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+
+    // Move vertex 0; invalid index / non-finite rejects atomically.
+    const Engine::Vec3 beforePos = mesh.GetVertices()[0].position;
+    ASSERT_TRUE(Engine::MoveMeshVertices(mesh, {0, 0},
+                                         Engine::Vec3(1.0f, 2.0f, 3.0f)));
+    EXPECT_NEAR(mesh.GetVertices()[0].position.x, beforePos.x + 1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.z, beforePos.z + 3.0f, 1e-5f);
+    EXPECT_FALSE(Engine::MoveMeshVertices(mesh, {9999},
+                                          Engine::Vec3(1, 0, 0)));
+    EXPECT_FALSE(Engine::MoveMeshVertices(
+        mesh, {0}, Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+
+    // Snapshot round-trip restores vertices/indices/spans.
+    const Engine::MeshGeometryData snapshot = Engine::CaptureMeshGeometry(mesh);
+    ASSERT_TRUE(Engine::DeleteMeshFaces(mesh, {0}));
+    EXPECT_EQ(mesh.GetIndexCount(), baseIndices - 3u);
+    EXPECT_FALSE(Engine::DeleteMeshFaces(mesh, {99999}));
+    EXPECT_EQ(mesh.GetIndexCount(), baseIndices - 3u);
+    Engine::RestoreMeshGeometry(mesh, snapshot);
+    EXPECT_EQ(mesh.GetIndexCount(), baseIndices);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.x, beforePos.x + 1.0f, 1e-5f);
+
+    // Delete vertices compacts and drops faces referencing them.
+    ASSERT_TRUE(Engine::DeleteMeshVertices(mesh, {0}));
+    EXPECT_EQ(mesh.GetVertexCount(), baseVerts - 1u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    EXPECT_TRUE(mesh.GetSpans().empty());
+
+    // Extrude one face: +3 vertices, +7 faces (top + 3 side quads=2 tris each).
+    Engine::Mesh extruded = Engine::Mesh::CreateCube(1.0f);
+    const size_t faceCount = extruded.GetIndexCount() / 3;
+    const auto oldVerts = extruded.GetVertices();
+    const auto firstFace = std::vector<Engine::Vertex3D>{
+        oldVerts[extruded.GetIndices()[0]],
+        oldVerts[extruded.GetIndices()[1]],
+        oldVerts[extruded.GetIndices()[2]]};
+    ASSERT_TRUE(Engine::ExtrudeMeshFaces(extruded, {0},
+                                         Engine::Vec3(0.0f, 0.5f, 0.0f)));
+    EXPECT_EQ(extruded.GetVertexCount(), baseVerts + 3u);
+    EXPECT_EQ(extruded.GetIndexCount(), baseIndices + 21u);
+    EXPECT_EQ(extruded.GetIndexCount() / 3, faceCount + 7u);
+    for (size_t i = 0; i < 3; ++i) {
+        const auto& moved = extruded.GetVertices()[baseVerts + i];
+        EXPECT_NEAR(moved.position.x, firstFace[i].position.x, 1e-5f);
+        EXPECT_NEAR(moved.position.y, firstFace[i].position.y + 0.5f, 1e-5f);
+    }
+    EXPECT_FALSE(Engine::ExtrudeMeshFaces(
+        extruded, {0},
+        Engine::Vec3(std::numeric_limits<float>::infinity(), 0, 0)));
+
+    // Split one face edge: midpoint appended and triangle split in two.
+    Engine::Mesh split = Engine::Mesh::CreateCube(1.0f);
+    const uint32 a = split.GetIndices()[0];
+    const uint32 b = split.GetIndices()[1];
+    ASSERT_TRUE(Engine::SplitMeshEdges(split, {{a, b}}));
+    EXPECT_EQ(split.GetVertexCount(), baseVerts + 1u);
+    EXPECT_EQ(split.GetIndexCount(), baseIndices + 3u);
+    const auto& mid = split.GetVertices().back().position;
+    const auto& pa = split.GetVertices()[a].position;
+    const auto& pb = split.GetVertices()[b].position;
+    EXPECT_NEAR(mid.x, (pa.x + pb.x) * 0.5f, 1e-5f);
+    EXPECT_NEAR(mid.y, (pa.y + pb.y) * 0.5f, 1e-5f);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(split));
+    EXPECT_FALSE(Engine::SplitMeshEdges(split, {{a, a}}));
+
+    // Element mapping helpers.
+    const Engine::Mesh ref = Engine::Mesh::CreateCube(1.0f);
+    EXPECT_EQ(Engine::MeshVertexIndicesForElement(
+                  ref, Engine::SelectionMode::Vertex, 3, 0).size(), 1u);
+    EXPECT_EQ(Engine::MeshVertexIndicesForElement(
+                  ref, Engine::SelectionMode::Edge, 0, 0).size(), 2u);
+    EXPECT_EQ(Engine::MeshVertexIndicesForElement(
+                  ref, Engine::SelectionMode::Face, 0, 0).size(), 3u);
+    const auto edgeFaces = Engine::MeshFaceIndicesForElement(
+        ref, Engine::SelectionMode::Edge, 0, 0);
+    ASSERT_FALSE(edgeFaces.empty());
+    uint32 ea = 0, eb = 0;
+    EXPECT_TRUE(Engine::MeshEdgeEndpointsForElement(ref, 0, ea, eb));
+    EXPECT_EQ(ea, ref.GetIndices()[0]);
+    EXPECT_EQ(eb, ref.GetIndices()[1]);
+}
+
+TEST(ViewportPanelMeshEdit, ViewportMethodsEditSelectedMeshAndRejectInvalid) {
+    auto obj = std::make_shared<Engine::GameObject>("Editable");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto resetMesh = [&]() {
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            Engine::Mesh::CreateCube(1.0f)));
+    };
+    resetMesh();
+    Engine::ViewportPanel vp("mesh-edit");
+    vp.SetSelectedObject(obj);
+    EXPECT_FALSE(vp.CanEditSelectedMeshElement());
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Vertex, 0, 0, 0.0f});
+    EXPECT_TRUE(vp.CanEditSelectedMeshElement());
+    const Engine::Vec3 p0 = mc->GetMesh()->GetVertices()[0].position;
+    EXPECT_TRUE(vp.MoveSelectedMeshElement(Engine::Vec3(0.25f, -0.5f, 1.0f)));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].position.x, p0.x + 0.25f, 1e-5f);
+    EXPECT_FALSE(vp.MoveSelectedMeshElement(Engine::Vec3(0, 0, 0)));
+
+    // Extrude is face-only; vertex mode rejects without mutation.
+    EXPECT_FALSE(vp.ExtrudeSelectedMeshFace(Engine::Vec3(0, 0, 1)));
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    const size_t beforeExtrude = mc->GetMesh()->GetVertexCount();
+    EXPECT_TRUE(vp.ExtrudeSelectedMeshFace(Engine::Vec3(0.0f, 0.0f, 1.0f)));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), beforeExtrude + 3u);
+    EXPECT_FALSE(vp.CanEditSelectedMeshElement());
+
+    // Delete face mode.
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    const size_t beforeDelete = mc->GetMesh()->GetIndexCount();
+    EXPECT_TRUE(vp.DeleteSelectedMeshElements());
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), beforeDelete - 3u);
+    EXPECT_FALSE(vp.DeleteSelectedMeshElements());
+
+    // Split edge mode.
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Edge);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Edge, 0, 0, 0.0f});
+    const size_t beforeSplit = mc->GetMesh()->GetVertexCount();
+    EXPECT_TRUE(vp.SplitSelectedMeshEdge());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), beforeSplit + 1u);
+    EXPECT_FALSE(vp.CanEditSelectedMeshElement());
+}
+
 }  // namespace

@@ -7,6 +7,7 @@
 #include "Engine/Editor/ViewportConfig.h"
 #include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/ViewportMeasurement.h"
+#include "Engine/Editor/EditorMeshEdit.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -208,6 +209,19 @@ namespace Engine {
         static bool TryGetSubElementWorldPosition(GameObject& object,
                                                   const SubElementHit& hit,
                                                   Vec3& out);
+
+        // ── Native mesh edit operations (9.336) ──
+        /// True when the active sub-element hit maps to editable mesh data.
+        bool CanEditSelectedMeshElement() const;
+        /// Moves selected vertices (local space), one undo command.
+        bool MoveSelectedMeshElement(const Vec3& localDelta);
+        /// Deletes by mode: vertex -> vertex, edge -> containing faces,
+        /// face -> face; clears sub-selection on success.
+        bool DeleteSelectedMeshElements();
+        /// Extrudes the selected face by @p localOffset (face mode only).
+        bool ExtrudeSelectedMeshFace(const Vec3& localOffset);
+        /// Splits the selected edge at its midpoint (edge mode only).
+        bool SplitSelectedMeshEdge();
 
         /// Applies a world-space delta (the gizmo's pivot transform
         /// change) to one object: newWorld = delta * oldWorld, then
@@ -430,6 +444,13 @@ namespace Engine {
         // 9.335: native ruler/measurement session state + surface pick callback.
         MeasurementState m_Measurement;
         MeasurePointCallback m_MeasurePointCallback;
+
+        // 9.336: sub-element translate drag (single undo snapshot on release).
+        bool m_SubElementWasUsing = false;
+        MeshGeometryData m_SubElementDragBefore;
+        uint64 m_SubElementDragBeforeHash = 0;
+        bool ApplyMeshEdit(const std::function<bool(class Mesh&)>& op,
+                           bool clearSubSelection);
 
         // ── Phase 7: FBO readback ──
         bool m_ReadbackEnabled = false;
