@@ -107,6 +107,37 @@ namespace Engine {
         bool SnapCursorToGrid();
         bool SelectionToCursor();
 
+        // ── Object-mode proportional editing (9.334) ──
+        static constexpr float kMinProportionalRadius = 0.01f;
+        static constexpr float kMaxProportionalRadius = 1000.0f;
+        void SetProportionalEditingEnabled(bool enabled) {
+            m_ProportionalEditingEnabled = enabled;
+        }
+        bool IsProportionalEditingEnabled() const {
+            return m_ProportionalEditingEnabled;
+        }
+        void ToggleProportionalEditing() {
+            m_ProportionalEditingEnabled = !m_ProportionalEditingEnabled;
+        }
+        void SetProportionalRadius(float radius) {
+            if (!std::isfinite(radius) || radius <= 0.0f) return;
+            m_ProportionalRadius = (std::max)(
+                kMinProportionalRadius,
+                (std::min)(kMaxProportionalRadius, radius));
+        }
+        float GetProportionalRadius() const { return m_ProportionalRadius; }
+        void SetProportionalFalloff(ProportionalFalloff falloff) {
+            m_ProportionalFalloff = falloff;
+        }
+        ProportionalFalloff GetProportionalFalloff() const {
+            return m_ProportionalFalloff;
+        }
+        using SceneObjectsProvider =
+            std::function<std::vector<std::shared_ptr<GameObject>>()>;
+        void SetSceneObjectsProvider(SceneObjectsProvider cb) {
+            m_SceneObjectsProvider = std::move(cb);
+        }
+
         // ── Frame all (Home) ──
         // Bounds come from the owner: the viewport has no scene. Without
         // a callback FrameAll leaves the camera untouched (no invented
@@ -370,6 +401,18 @@ namespace Engine {
         bool m_GizmoWasUsing = false;
         std::vector<GizmoDragSnapshot> m_GizmoDragStart;
         float m_RotationSnapDegrees = 45.0f;
+
+        // 9.334: object-mode proportional editing state + drag targets.
+        bool m_ProportionalEditingEnabled = false;
+        float m_ProportionalRadius = 1.0f;
+        ProportionalFalloff m_ProportionalFalloff = ProportionalFalloff::Smooth;
+        SceneObjectsProvider m_SceneObjectsProvider;
+        struct ProportionalDragTarget {
+            std::weak_ptr<GameObject> object;
+            float weight = 0.0f;
+        };
+        std::vector<ProportionalDragTarget> m_GizmoProportionalTargets;
+        Vec3 m_GizmoProportionalPivot = {0.0f, 0.0f, 0.0f};
 
         // ── Phase 7: FBO readback ──
         bool m_ReadbackEnabled = false;

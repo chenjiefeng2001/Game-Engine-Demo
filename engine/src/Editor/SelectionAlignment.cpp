@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <functional>
+#include <unordered_set>
 
 namespace Engine {
 namespace {
@@ -359,6 +361,128 @@ Vec3 SnapCursorToGrid(const Vec3& cursor, float gridCellSize) {
         return std::round(v / gridCellSize) * gridCellSize;
     };
     return Vec3(snap(cursor.x), snap(cursor.y), snap(cursor.z));
+}
+
+
+float ComputeProportionalWeight(float distance, float radius,
+                                ProportionalFalloff falloff) {
+    if (!std::isfinite(distance) || distance < 0.0f) return 0.0f;
+    if (!std::isfinite(radius) || radius <= 0.0f) return 0.0f;
+    const float t = distance / radius;
+    if (!std::isfinite(t) || t >= 1.0f) return 0.0f;
+    switch (falloff) {
+        case ProportionalFalloff::Constant:
+            return 1.0f;
+        case ProportionalFalloff::Linear:
+            return 1.0f - t;
+        case ProportionalFalloff::Sharp:
+            return (1.0f - t) * (1.0f - t);
+        case ProportionalFalloff::Sphere:
+            return std::sqrt((std::max)(0.0f, 1.0f - t * t));
+        case ProportionalFalloff::Root:
+            return std::sqrt((std::max)(0.0f, 1.0f - t));
+        case ProportionalFalloff::Smooth:
+        default:
+            return 1.0f - (3.0f * t * t - 2.0f * t * t * t);
+    }
+}
+
+std::vector<ProportionalNeighbor> CollectProportionalNeighbors(
+    const std::vector<GameObject*>& allObjects,
+    const std::vector<GameObject*>& selectedRoots,
+    const Vec3& pivot, float radius, ProportionalFalloff falloff) {
+    std::vector<ProportionalNeighbor> result;
+    if (!std::isfinite(pivot.x) || !std::isfinite(pivot.y) ||
+        !std::isfinite(pivot.z) || !std::isfinite(radius) || radius <= 0.0f)
+        return result;
+
+    std::unordered_set<GameObject*> excluded;
+    std::function<void(GameObject*)> addDescendants = [&](GameObject* node) {
+        if (!node) return;
+        excluded.insert(node);
+        for (const auto& child : node->GetChildren())
+            addDescendants(child.get());
+    };
+    for (GameObject* root : selectedRoots) {
+        if (!root) continue;
+        addDescendants(root);
+        for (GameObject* parent = root->GetParent(); parent;
+             parent = parent->GetParent()) {
+            excluded.insert(parent);
+        }
+    }
+
+    std::unordered_set<GameObject*> seen;
+    for (GameObject* object : allObjects) {
+        if (!object) continue;
+        if (!seen.insert(object).second) continue;
+        if (excluded.count(object) != 0) continue;
+        if (!object->IsActiveInHierarchy()) continue;
+        const Mat4& world = object->GetTransform().GetWorldMatrix();
+        const Vec3 origin(world.data[12], world.data[13], world.data[14]);
+        const float distance =
+            Vec3::Length(Vec3(origin.x - pivot.x, origin.y - pivot.y,
+                              origin.z - pivot.z));
+        const float weight = ComputeProportionalWeight(distance, radius, falloff);
+        if (weight > 0.0f) result.push_back({object, weight});
+    }
+    return result;
+}
+
+bool BuildProportionalNeighborDelta(const Mat4& dragDelta,
+                                    ProportionalTool tool,
+                                    const Vec3& pivot,
+                                    float weight,
+                                    Mat4& outDelta) {
+    outDelta.Identity();
+    if (!std::isfinite(pivot.x) || !std::isfinite(pivot.y) ||
+        !std::isfinite(pivot.z) || !std::isfinite(weight))
+        return false;
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(dragDelta.data[i])) return false;
+    }
+    if (weight <= 0.0f) return true;
+    const float w = (std::min)(1.0f, weight);
+    const glm::mat4 drag = glm::make_mat4(dragDelta.data);
+    const glm::vec3 p(pivot.x, pivot.y, pivot.z);
+    const glm::mat4 toPivot = glm::translate(glm::mat4(1.0f), p);
+    const glm::mat4 fromPivot = glm::translate(glm::mat4(1.0f), -p);
+    glm::mat4 result(1.0f);
+    switch (tool) {
+        case ProportionalTool::Translate: {
+            const glm::vec3 translation(drag[3]);
+            result = glm::translate(glm::mat4(1.0f), translation * w);
+            break;
+        }
+        case ProportionalTool::Rotate: {
+            const glm::mat3 linear(drag);
+            const float det = glm::determinant(linear);
+            if (!std::isfinite(det) || det <= 1e-8f) return false;
+            glm::quat q = glm::quat_cast(linear);
+            if (!std::isfinite(q.w) || !std::isfinite(q.x) ||
+                !std::isfinite(q.y) || !std::isfinite(q.z))
+                return false;
+            const float qlen = glm::dot(q, q);
+            if (!std::isfinite(qlen) || qlen <= 1e-12f) return false;
+            q = glm::normalize(q);
+            const glm::quat weighted =
+                glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, w);
+            result = toPivot * glm::mat4_cast(weighted) * fromPivot;
+            break;
+        }
+        case ProportionalTool::Scale: {
+            const glm::mat3 identity(1.0f);
+            const glm::mat3 linear(drag);
+            const glm::mat3 weighted = identity + (linear - identity) * w;
+            result = toPivot * glm::mat4(weighted) * fromPivot;
+            break;
+        }
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(glm::value_ptr(result)[i])) return false;
+    }
+    Mat4Copy(glm::value_ptr(result), outDelta);
+    return true;
 }
 
 } // namespace Engine

@@ -499,6 +499,23 @@ namespace Engine {
             m_SceneViewerPanel.OnOverlay(dt, camera);
         });
 
+        // 9.334: all live scene entities as shared pointers for object-mode
+        // proportional editing neighbor collection.
+        m_Viewport.SetSceneObjectsProvider([this]() {
+            std::vector<std::shared_ptr<GameObject>> all;
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return all;
+            std::function<void(const std::shared_ptr<GameObject>&)> visit =
+                [&](const std::shared_ptr<GameObject>& obj) {
+                    if (!obj) return;
+                    all.push_back(obj);
+                    for (const auto& child : obj->GetChildren())
+                        visit(child);
+                };
+            for (const auto& root : scene->GetObjects()) visit(root);
+            return all;
+        });
+
         // ── 连接 Viewport 拾取回调（鼠标点击 → 查找 Entity ID → 发布选中事件） ──
         // Ctrl/Shift 点击走多选：在视口选择集上增删（主选中=最后点击），
         // 不替换现有选择；普通点击仍发布单选事件。

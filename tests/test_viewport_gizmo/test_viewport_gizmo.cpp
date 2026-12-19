@@ -19,6 +19,11 @@
 
 #include <cstdint>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <limits>
+
 extern "C" {
 #include "editor_bridge/capi.h"
 }
@@ -1008,6 +1013,153 @@ TEST_F(GizmoAbiFallbackTest, OutOfRangeGizmoModeIsRememberedVerbatim) {
 TEST_F(GizmoAbiFallbackTest, GizmoSpaceIsStoredAsGiven) {
     EditorSession_SetGizmoSpace(session_, 7);
     EXPECT_EQ(EditorSession_GetGizmoSpace(session_), 7);
+}
+
+
+// 9.334: object-mode proportional editing policy + native viewport state.
+TEST(ViewportPanelProportional, WeightCurvesValidateInputs) {
+    using Engine::ProportionalFalloff;
+    const float r = 2.0f;
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Constant), 1.0f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Linear), 0.5f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Sharp), 0.25f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Smooth), 0.5f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Sphere), 0.8660254f, 1e-4f);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Root), 0.7071068f, 1e-4f);
+    for (ProportionalFalloff f : {ProportionalFalloff::Constant, ProportionalFalloff::Linear,
+                                   ProportionalFalloff::Sharp, ProportionalFalloff::Sphere,
+                                   ProportionalFalloff::Root, ProportionalFalloff::Smooth}) {
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(2.0f, r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(3.0f, r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(-1.0f, r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(std::numeric_limits<float>::quiet_NaN(), r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(0.5f, 0.0f, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(0.5f, -1.0f, f), 0.0f, kTol);
+    }
+}
+
+TEST(ViewportPanelProportional, NeighborsExcludeRelatedAndInactive) {
+    using Engine::ProportionalFalloff;
+    Engine::Scene scene;
+    auto root = MakeAlignedObject("Root", 0.0f);
+    auto child = MakeAlignedObject("Child", 0.0f);
+    auto grand = MakeAlignedObject("Grand", 0.2f);
+    auto sibling = MakeAlignedObject("Sibling", 0.5f);
+    auto far = MakeAlignedObject("Far", 2.0f);
+    auto inactive = MakeAlignedObject("Inactive", 0.25f);
+    scene.AddObject(root);
+    ASSERT_TRUE(scene.AddEntity(child, root->GetSceneEntityId()));
+    ASSERT_TRUE(scene.AddEntity(grand, child->GetSceneEntityId()));
+    scene.AddObject(sibling);
+    scene.AddObject(far);
+    scene.AddObject(inactive);
+    inactive->SetActive(false);
+
+    const auto all = scene.GetAllEntities();
+    const auto neighbors = Engine::CollectProportionalNeighbors(
+        all, {child.get()}, Engine::Vec3(0.0f, 0.0f, 0.0f), 1.0f,
+        ProportionalFalloff::Linear);
+    ASSERT_EQ(neighbors.size(), 1u);
+    EXPECT_EQ(neighbors[0].object, sibling.get());
+    EXPECT_NEAR(neighbors[0].weight, 0.5f, 1e-5f);
+}
+
+TEST(ViewportPanelProportional, NeighborDeltaWeightsTranslateRotateScale) {
+    using Engine::ProportionalTool;
+    const auto toMat = [](const glm::mat4& m) {
+        Engine::Mat4 out;
+        Engine::Mat4Copy(glm::value_ptr(m), out);
+        return out;
+    };
+    const auto apply = [](const Engine::Mat4& m, float x, float y, float z) {
+        const glm::vec4 r = glm::make_mat4(m.Data()) * glm::vec4(x, y, z, 1.0f);
+        return glm::vec3(r);
+    };
+
+    const Engine::Mat4 translateDrag = toMat(
+        glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f)));
+    Engine::Mat4 out;
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        translateDrag, ProportionalTool::Translate, Engine::Vec3(0, 0, 0),
+        0.5f, out));
+    glm::vec3 p = apply(out, 0.0f, 1.0f, 0.0f);
+    EXPECT_NEAR(p.x, 5.0f, 1e-4f);
+    EXPECT_NEAR(p.y, 1.0f, 1e-4f);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        translateDrag, ProportionalTool::Translate, Engine::Vec3(0, 0, 0),
+        2.0f, out));
+    EXPECT_NEAR(apply(out, 0.0f, 0.0f, 0.0f).x, 10.0f, 1e-4f);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        translateDrag, ProportionalTool::Translate, Engine::Vec3(0, 0, 0),
+        0.0f, out));
+    EXPECT_NEAR(apply(out, 0.0f, 0.0f, 0.0f).x, 0.0f, 1e-5f);
+
+    const glm::vec3 pivot(1.0f, 0.0f, 0.0f);
+    const glm::mat4 rotateDrag =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 1, 0)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        toMat(rotateDrag), ProportionalTool::Rotate, Engine::Vec3(1, 0, 0),
+        0.5f, out));
+    p = apply(out, 2.0f, 0.0f, 0.0f);
+    const glm::mat4 expectedRotate =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0, 1, 0)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    const glm::vec3 expectedPoint = glm::vec3(expectedRotate * glm::vec4(2, 0, 0, 1));
+    EXPECT_NEAR(p.x, expectedPoint.x, 1e-4f);
+    EXPECT_NEAR(p.z, expectedPoint.z, 1e-4f);
+
+    const glm::mat4 scaleDrag =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::scale(glm::mat4(1.0f), glm::vec3(3.0f)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        toMat(scaleDrag), ProportionalTool::Scale, Engine::Vec3(1, 0, 0),
+        0.5f, out));
+    p = apply(out, 2.0f, 0.0f, 0.0f);
+    EXPECT_NEAR(p.x, 3.0f, 1e-4f);
+    const glm::mat4 nonUniform =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 4.0f, 1.0f)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        toMat(nonUniform), ProportionalTool::Scale, Engine::Vec3(1, 0, 0),
+        0.5f, out));
+    p = apply(out, 2.0f, 1.0f, 1.0f);
+    EXPECT_NEAR(p.x, 2.5f, 1e-4f);
+    EXPECT_NEAR(p.y, 2.5f, 1e-4f);
+    EXPECT_NEAR(p.z, 1.0f, 1e-4f);
+
+    Engine::Mat4 bad = translateDrag;
+    bad.data[12] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(Engine::BuildProportionalNeighborDelta(
+        bad, ProportionalTool::Translate, Engine::Vec3(0, 0, 0), 0.5f, out));
+    EXPECT_NEAR(out.data[12], 0.0f, 1e-6f);
+}
+
+TEST(ViewportPanelProportional, ViewportStateClampsAndRejectsInvalid) {
+    using Engine::ViewportPanel;
+    using Engine::ProportionalFalloff;
+    ViewportPanel vp("proportional-state");
+    EXPECT_FALSE(vp.IsProportionalEditingEnabled());
+    EXPECT_NEAR(vp.GetProportionalRadius(), 1.0f, kTol);
+    EXPECT_EQ(vp.GetProportionalFalloff(), ProportionalFalloff::Smooth);
+    vp.ToggleProportionalEditing();
+    EXPECT_TRUE(vp.IsProportionalEditingEnabled());
+    vp.SetProportionalEditingEnabled(false);
+    EXPECT_FALSE(vp.IsProportionalEditingEnabled());
+    vp.SetProportionalRadius(0.0f);
+    vp.SetProportionalRadius(-3.0f);
+    vp.SetProportionalRadius(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_NEAR(vp.GetProportionalRadius(), 1.0f, kTol);
+    vp.SetProportionalRadius(0.001f);
+    EXPECT_NEAR(vp.GetProportionalRadius(), ViewportPanel::kMinProportionalRadius, kTol);
+    vp.SetProportionalRadius(5000.0f);
+    EXPECT_NEAR(vp.GetProportionalRadius(), ViewportPanel::kMaxProportionalRadius, kTol);
+    vp.SetProportionalFalloff(ProportionalFalloff::Linear);
+    EXPECT_EQ(vp.GetProportionalFalloff(), ProportionalFalloff::Linear);
 }
 
 }  // namespace

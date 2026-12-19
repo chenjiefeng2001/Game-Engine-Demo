@@ -83,4 +83,48 @@ namespace Engine {
     /// positive step; invalid step returns the input unchanged).
     Vec3 SnapCursorToGrid(const Vec3& cursor, float gridCellSize);
 
+    // ── Object-mode proportional editing (9.334) ──
+    enum class ProportionalFalloff : uint8 {
+        Constant = 0,
+        Linear = 1,
+        Sharp = 2,
+        Sphere = 3,
+        Root = 4,
+        Smooth = 5,
+    };
+    enum class ProportionalTool : uint8 {
+        Translate = 0,
+        Rotate = 1,
+        Scale = 2,
+    };
+
+    /// Neighbor weight by distance from pivot; distances at/outside radius,
+    /// negative/non-finite distances and non-positive/non-finite radii = 0.
+    float ComputeProportionalWeight(float distance, float radius,
+                                    ProportionalFalloff falloff);
+
+    struct ProportionalNeighbor {
+        GameObject* object = nullptr;
+        float weight = 0.0f;
+    };
+
+    /// Collect unrelated, effectively-active objects inside @p radius of
+    /// @p pivot. Selected roots, their descendants and ancestors are excluded
+    /// so parent/child pairs are never transformed twice.
+    std::vector<ProportionalNeighbor> CollectProportionalNeighbors(
+        const std::vector<GameObject*>& allObjects,
+        const std::vector<GameObject*>& selectedRoots,
+        const Vec3& pivot, float radius, ProportionalFalloff falloff);
+
+    /// Convert the selection's world drag delta into the weighted delta for
+    /// one neighbor around @p pivot: translation scaled by weight, rotation
+    /// slerped toward identity, scale linear part blended toward identity.
+    /// Returns false on non-finite input (outDelta is identity); weight <= 0
+    /// returns true with identity.
+    bool BuildProportionalNeighborDelta(const Mat4& dragDelta,
+                                        ProportionalTool tool,
+                                        const Vec3& pivot,
+                                        float weight,
+                                        Mat4& outDelta);
+
 } // namespace Engine
