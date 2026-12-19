@@ -113,6 +113,25 @@ namespace Engine { namespace Plugin {
                 CloseLibrary(library);
                 continue;
             }
+            // ABI version negotiation (9.312): a plugin built against a
+            // different Plugin layout must not run.
+            auto* versionSym = FindSymbol(library, kPluginAbiVersionSymbol);
+            if (!versionSym) {
+                s_Log.Error("Plugin rejected: '{}' exports no {} (built "
+                            "against a pre-versioning ABI)",
+                            path.string(), kPluginAbiVersionSymbol);
+                CloseLibrary(library);
+                continue;
+            }
+            using VersionFn = uint32 (*)();
+            const uint32 abiVersion = reinterpret_cast<VersionFn>(versionSym)();
+            if (abiVersion != kPluginAbiVersion) {
+                s_Log.Error("Plugin rejected: '{}' ABI version {} does not "
+                            "match the engine's {}",
+                            path.string(), abiVersion, kPluginAbiVersion);
+                CloseLibrary(library);
+                continue;
+            }
             using CreateFn = Plugin* (*)();
             using DestroyFn = void (*)(Plugin*);
             auto create = reinterpret_cast<CreateFn>(createSym);
