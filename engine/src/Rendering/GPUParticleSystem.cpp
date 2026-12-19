@@ -64,7 +64,7 @@ bool GPUParticleSystem::Initialize(RHI::IRHIDevice& device,
     computeDesc.bindings.push_back(
         RHI::DescriptorBindingDesc{0, 0, RHI::DescriptorKind::StorageBuffer, 1});
     computeDesc.bindings.push_back(
-        RHI::DescriptorBindingDesc{0, 1, RHI::DescriptorKind::SampledTexture, 1});
+        RHI::DescriptorBindingDesc{0, 1, RHI::DescriptorKind::CombinedImageSampler, 1});
     m_ComputePSO = device.CreateComputePSO(computeDesc);
     if (!m_ComputePSO) {
         Log::Error("[GPU Particle] failed to create compute PSO");

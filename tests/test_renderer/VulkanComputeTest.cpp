@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "Engine/Core/RHI/IRHICommandList.h"
+#include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Core/RHI/RHIBackend.h"
 #include "Engine/Core/RHI/RHIDeviceFactory.h"
@@ -86,6 +87,61 @@ TEST(VulkanCompute, MissingBytecodeIsRejected) {
     ComputePSODesc desc; // no SPIR-V, no bindings
     EXPECT_EQ(device->CreateComputePSO(desc), nullptr)
         << "a compute PSO without bytecode cannot be real";
+}
+
+
+TEST(VulkanCompute, SamplesTextureIntoStorageBuffer) {
+    // 9.339: compute PSO with a combined-image-sampler binding at (0,1)
+    // alongside the storage buffer (0,0); SetShaderResource binds the set
+    // after updating the descriptor and samples the uploaded texture centre.
+    auto device = CreateRHIDevice(Backend::Vulkan, nullptr, 16, 16);
+    if (!device) GTEST_SKIP() << "Vulkan device unavailable on this runner";
+
+    ComputePSODesc desc;
+    desc.spirvCode =
+        LoadSpirvWords("tests/test_renderer/data/compute_sample.comp.spv");
+    ASSERT_FALSE(desc.spirvCode.empty()) << "SPIR-V fixture missing";
+    desc.bindings.push_back({0, 0, DescriptorKind::StorageBuffer, 1});
+    desc.bindings.push_back({0, 1, DescriptorKind::CombinedImageSampler, 1});
+    auto pso = device->CreateComputePSO(desc);
+    ASSERT_NE(pso, nullptr) << "compute PSO with sampler binding";
+
+    const uint8_t texels[2 * 2 * 4] = {
+        10, 20, 30, 255, 10, 20, 30, 255,
+        10, 20, 30, 255, 10, 20, 30, 255};
+    TextureDesc td;
+    td.width = 2;
+    td.height = 2;
+    td.format = Format::RGBA8_UNorm;
+    td.initialData = texels;
+    auto texture = device->CreateTexture(td);
+    ASSERT_NE(texture, nullptr);
+
+    const float zeros[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    RHIBufferDesc bd;
+    bd.size = sizeof(zeros);
+    bd.memoryUsage = MemoryUsage::CPU_To_GPU;
+    bd.initialData = zeros;
+    auto buffer = device->CreateBuffer(bd);
+    ASSERT_NE(buffer, nullptr);
+
+    auto cmd = device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->SetPipelineState(pso.get());
+    cmd->SetUnorderedAccess(0, buffer.get());
+    cmd->SetShaderResource(0, 1, texture.get());
+    cmd->Dispatch(1, 1, 1);
+    cmd->End();
+    cmd->Submit();
+    device->WaitIdle();
+    buffer->InvalidateForCpuRead();
+    const auto* out = static_cast<const float*>(buffer->GetMappedPtr());
+    ASSERT_NE(out, nullptr);
+    EXPECT_NEAR(out[0], 10.0f / 255.0f, 0.02f);
+    EXPECT_NEAR(out[1], 20.0f / 255.0f, 0.02f);
+    EXPECT_NEAR(out[2], 30.0f / 255.0f, 0.02f);
+    EXPECT_NEAR(out[3], 1.0f, 0.02f);
 }
 
 TEST(VulkanGraphics, UboDrivesFullscreenDrawAndReadback) {
