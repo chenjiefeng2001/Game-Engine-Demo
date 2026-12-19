@@ -12,6 +12,8 @@
 #include "Engine/Rendering/ShadowMapper.h"
 #include "Engine/Rendering/IBLBaker.h"
 #include "Engine/Core/RHI/MeshGpuResource.h"
+#include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -24,6 +26,7 @@ namespace Engine {
 namespace AssetImport { struct MeshMaterialBinding; }
 
     class Mesh;
+    class MeshComponent;
     class OpenGLFramebuffer;
     class Shader;
     class PerspectiveCamera;
@@ -248,6 +251,20 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void RenderDeferred(const std::vector<GameObject*>& objects,
                             std::shared_ptr<Shader> lightShader);
 
+        // ── Mesh LOD selection (9.318) ──
+        void SetLODEnabled(bool enable) { m_LODEnabled = enable; }
+        bool IsLODEnabled() const { return m_LODEnabled; }
+        /// bias > 1 keeps higher detail farther away; invalid values rejected.
+        void SetLODBias(float bias) {
+            if (std::isfinite(bias) && bias > 0.0f) m_LODBias = bias;
+        }
+        float GetLODBias() const { return m_LODBias; }
+        static constexpr uint32_t kMaxTrackedLOD = 16;
+        /// Number of instances drawn at @p level during the last Render().
+        uint32_t GetLastLODCount(uint32_t level) const {
+            return level < kMaxTrackedLOD ? m_LastLODCounts[level] : 0u;
+        }
+
         // ── MeshRenderer-level instancing (9.317) ──
         // Eligible static objects sharing one mesh/material are collapsed
         // into a single DrawIndexedInstanced call when the context supports
@@ -395,6 +412,9 @@ namespace AssetImport { struct MeshMaterialBinding; }
         bool m_InstancingEnabled = true;
         uint32_t m_LastInstancedBatches = 0;
         uint32_t m_LastInstancedInstances = 0;
+        bool m_LODEnabled = true;
+        float m_LODBias = 1.0f;
+        std::array<uint32_t, kMaxTrackedLOD> m_LastLODCounts{};
 
         // ════════════════════════════════════
         // v1 旧路径 GPU 资源（向后兼容）
@@ -428,6 +448,13 @@ namespace AssetImport { struct MeshMaterialBinding; }
         bool RenderTransmissionPassForExtraction(
             const RHI::SceneExtraction& extraction);
         void BindTransmissionFrameTexture();
+
+        // ── Mesh LOD resolution helpers (9.318) ──
+        std::shared_ptr<Mesh> ResolveObjectMesh(GameObject* obj,
+                                                MeshComponent* mc,
+                                                uint32_t* outLOD = nullptr);
+        std::shared_ptr<const MeshGpuResource> ResolveObjectGpuMesh(
+            GameObject* obj, MeshComponent* mc, uint32_t* outLOD = nullptr);
 
         // v1.50: binds the nearest baked probe atlas (unit 8) and sets the
         // smooth range falloff weight for one object; no probe in range

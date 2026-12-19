@@ -1,6 +1,7 @@
 #include "Engine/Core/Renderer/Mesh.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
+#include <algorithm>
 #include <cmath>
 
 namespace Engine {
@@ -37,6 +38,48 @@ namespace Engine {
         m_ContentHash = h;
         m_ContentHashValid = true;
         return m_ContentHash;
+    }
+
+    // ============================================================
+    // Mesh LOD chain (9.318)
+    // ============================================================
+
+    void Mesh::AddLODLevel(const std::shared_ptr<Mesh>& mesh, float minDistance) {
+        if (!mesh || mesh.get() == this || !mesh->IsValid()) return;
+        if (!std::isfinite(minDistance) || minDistance <= 0.0f) return;
+        m_LODLevels.push_back(MeshLODLevel{mesh, minDistance});
+        std::stable_sort(
+            m_LODLevels.begin(), m_LODLevels.end(),
+            [](const MeshLODLevel& a, const MeshLODLevel& b) {
+                return a.minDistance < b.minDistance;
+            });
+    }
+
+    uint32_t Mesh::SelectLODIndex(float distance, float bias) const {
+        if (m_LODLevels.empty()) return 0;
+        if (!std::isfinite(distance) || distance < 0.0f) return 0;
+        if (!std::isfinite(bias) || bias <= 0.0f) bias = 1.0f;
+        uint32_t level = 0;
+        for (uint32_t i = 0; i < m_LODLevels.size(); ++i) {
+            const double threshold =
+                static_cast<double>(m_LODLevels[i].minDistance) * bias;
+            if (static_cast<double>(distance) >= threshold) {
+                level = i + 1;
+            } else {
+                break;
+            }
+        }
+        return level;
+    }
+
+    std::shared_ptr<Mesh> Mesh::SelectLODMesh(
+        const std::shared_ptr<Mesh>& base, float distance, float bias,
+        uint32_t* outLevel) const {
+        const uint32_t level = SelectLODIndex(distance, bias);
+        if (outLevel) *outLevel = level;
+        if (level == 0 || level > m_LODLevels.size()) return base;
+        const auto& mesh = m_LODLevels[level - 1].mesh;
+        return mesh ? mesh : base;
     }
 
     // ============================================================
