@@ -146,6 +146,117 @@ namespace Engine {
         return true;
     }
 
+    /// Unit geometric normal of a triangle face; degenerate/out-of-range
+    /// faces are rejected so callers can validate all-or-nothing.
+    inline bool ComputeMeshFaceNormal(const Mesh& mesh, uint32 face,
+                                      Vec3& outNormal) {
+        const auto& indices = mesh.GetIndices();
+        const auto& vertices = mesh.GetVertices();
+        if (face >= indices.size() / 3) return false;
+        const uint32 i0 = indices[face * 3];
+        const uint32 i1 = indices[face * 3 + 1];
+        const uint32 i2 = indices[face * 3 + 2];
+        if (i0 >= vertices.size() || i1 >= vertices.size() ||
+            i2 >= vertices.size())
+            return false;
+        const Vec3& a = vertices[i0].position;
+        const Vec3& b = vertices[i1].position;
+        const Vec3& c = vertices[i2].position;
+        const Vec3 n = Vec3::Cross(Vec3(b.x - a.x, b.y - a.y, b.z - a.z),
+                                   Vec3(c.x - a.x, c.y - a.y, c.z - a.z));
+        const float len = Vec3::Length(n);
+        if (!std::isfinite(len) || len <= 1e-8f) return false;
+        outNormal = Vec3(n.x / len, n.y / len, n.z / len);
+        return true;
+    }
+
+    /// Edge loop through @p seedA/@p seedB mirroring the managed
+    /// MeshTopology.FindEdgeLoop face-strip walk and ordering exactly.
+    /// Unknown seeds pass through alone (the later split then rejects them).
+    inline std::vector<std::pair<uint32, uint32>> FindMeshEdgeLoop(
+        const Mesh& mesh, uint32 seedA, uint32 seedB) {
+        std::vector<std::pair<uint32, uint32>> result;
+        if (!ValidateMeshIndices(mesh)) return result;
+        const auto& indices = mesh.GetIndices();
+        const auto edgeKey = [](uint32 x, uint32 y) -> uint64_t {
+            return (static_cast<uint64_t>((std::min)(x, y)) << 32) |
+                   (std::max)(x, y);
+        };
+        const auto makeEdge = [](uint32 x, uint32 y) {
+            return std::make_pair((std::min)(x, y), (std::max)(x, y));
+        };
+        std::unordered_map<uint64_t, std::vector<uint32>> byEdge;
+        const size_t faceCount = indices.size() / 3;
+        for (size_t f = 0; f < faceCount; ++f) {
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = indices[f * 3 + static_cast<size_t>(e)];
+                const uint32 b =
+                    indices[f * 3 + static_cast<size_t>((e + 1) % 3)];
+                byEdge[edgeKey(a, b)].push_back(static_cast<uint32>(f));
+            }
+        }
+        const std::pair<uint32, uint32> seedKey = makeEdge(seedA, seedB);
+        const auto seedIt = byEdge.find(edgeKey(seedKey.first, seedKey.second));
+        if (seedIt == byEdge.end() || seedIt->second.empty()) {
+            result.push_back(seedKey);
+            return result;
+        }
+        const std::vector<uint32> seedFaces = seedIt->second;
+        const auto walk = [&](uint32 startFace, uint32 exitVertex) {
+            std::vector<std::pair<uint32, uint32>> path;
+            std::unordered_set<uint32> seenFaces{startFace};
+            uint32 currentFace = startFace;
+            uint32 vertex = exitVertex;
+            std::pair<uint32, uint32> entryEdge = seedKey;
+            while (true) {
+                const uint32 corners[3] = {
+                    indices[currentFace * 3],
+                    indices[currentFace * 3 + 1],
+                    indices[currentFace * 3 + 2]};
+                uint32 third = 0xFFFFFFFFu;
+                bool foundThird = false;
+                for (uint32 c : corners) {
+                    if (c != entryEdge.first && c != entryEdge.second) {
+                        third = c;
+                        foundThird = true;
+                        break;
+                    }
+                }
+                if (!foundThird) break;
+                const std::pair<uint32, uint32> exitEdge =
+                    makeEdge(vertex, third);
+                path.push_back(exitEdge);
+                const auto nextIt =
+                    byEdge.find(edgeKey(exitEdge.first, exitEdge.second));
+                if (nextIt == byEdge.end()) break;
+                int64_t nextFace = -1;
+                for (uint32 candidate : nextIt->second) {
+                    if (candidate != currentFace) {
+                        nextFace = static_cast<int64_t>(candidate);
+                        break;
+                    }
+                }
+                if (nextFace < 0 ||
+                    seenFaces.count(static_cast<uint32>(nextFace)) != 0)
+                    break;
+                seenFaces.insert(static_cast<uint32>(nextFace));
+                vertex = third;
+                entryEdge = exitEdge;
+                currentFace = static_cast<uint32>(nextFace);
+            }
+            return path;
+        };
+        auto forward = walk(seedFaces[0], seedKey.second);
+        auto backward = walk(seedFaces.size() > 1 ? seedFaces[1] : seedFaces[0],
+                             seedKey.first);
+        std::reverse(backward.begin(), backward.end());
+        result.reserve(backward.size() + 1 + forward.size());
+        result.insert(result.end(), backward.begin(), backward.end());
+        result.push_back(seedKey);
+        result.insert(result.end(), forward.begin(), forward.end());
+        return result;
+    }
+
     inline bool MoveMeshVertices(Mesh& mesh, const std::vector<uint32>& indices,
                                  const Vec3& delta) {
         if (indices.empty() || !IsFiniteVec3(delta)) return false;
@@ -224,6 +335,49 @@ namespace Engine {
         return true;
     }
 
+    inline bool ExtrudeMeshFaceList(Mesh& mesh,
+                                    const std::vector<uint32>& uniqueFaces,
+                                    const std::vector<Vec3>& offsets) {
+        if (uniqueFaces.size() != offsets.size()) return false;
+        const auto& oldIndices = mesh.GetIndices();
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<uint32> indices = oldIndices;
+        for (size_t index = 0; index < uniqueFaces.size(); ++index) {
+            const uint32 face = uniqueFaces[index];
+            const Vec3& offset = offsets[index];
+            const uint32 a = oldIndices[face * 3];
+            const uint32 b = oldIndices[face * 3 + 1];
+            const uint32 c = oldIndices[face * 3 + 2];
+            const uint32 na = static_cast<uint32>(vertices.size());
+            for (uint32 src : {a, b, c}) {
+                Vertex3D nv = vertices[src];
+                nv.position.x += offset.x;
+                nv.position.y += offset.y;
+                nv.position.z += offset.z;
+                vertices.push_back(nv);
+            }
+            const auto addSide = [&](uint32 x, uint32 y, uint32 nx,
+                                     uint32 ny) {
+                indices.push_back(x);
+                indices.push_back(y);
+                indices.push_back(ny);
+                indices.push_back(x);
+                indices.push_back(ny);
+                indices.push_back(nx);
+            };
+            indices.push_back(na);
+            indices.push_back(na + 1);
+            indices.push_back(na + 2);
+            addSide(a, b, na, na + 1);
+            addSide(b, c, na + 1, na + 2);
+            addSide(c, a, na + 2, na);
+        }
+        mesh.SetVertices(std::move(vertices));
+        mesh.SetIndices(std::move(indices));
+        mesh.SetSpans({});
+        return true;
+    }
+
     inline bool ExtrudeMeshFaces(Mesh& mesh, const std::vector<uint32>& faces,
                                  const Vec3& offset) {
         if (faces.empty() || !IsFiniteVec3(offset) ||
@@ -239,18 +393,103 @@ namespace Engine {
                 uniqueFaces.push_back(face);
         }
         std::sort(uniqueFaces.begin(), uniqueFaces.end());
-        std::vector<Vertex3D> vertices = mesh.GetVertices();
-        std::vector<uint32> indices = oldIndices;
+        return ExtrudeMeshFaceList(
+            mesh, uniqueFaces, std::vector<Vec3>(uniqueFaces.size(), offset));
+    }
+
+    /// Extrudes every selected face along its own geometric normal (scaled by
+    /// @p distance), so multi-face selections with different orientations no
+    /// longer share the primary face's uniform offset. All-or-nothing: a
+    /// degenerate selected face rejects before any mutation.
+    inline bool ExtrudeMeshFacesAlongNormals(Mesh& mesh,
+                                             const std::vector<uint32>& faces,
+                                             float distance) {
+        if (faces.empty() || !std::isfinite(distance) ||
+            !ValidateMeshIndices(mesh))
+            return false;
+        const size_t faceCount = mesh.GetIndices().size() / 3;
+        std::vector<uint32> uniqueFaces;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(uniqueFaces.begin(), uniqueFaces.end(), face) ==
+                uniqueFaces.end())
+                uniqueFaces.push_back(face);
+        }
+        std::sort(uniqueFaces.begin(), uniqueFaces.end());
+        std::vector<Vec3> offsets;
+        offsets.reserve(uniqueFaces.size());
         for (uint32 face : uniqueFaces) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, face, normal)) return false;
+            offsets.push_back(
+                Vec3(normal.x * distance, normal.y * distance,
+                     normal.z * distance));
+        }
+        return ExtrudeMeshFaceList(mesh, uniqueFaces, offsets);
+    }
+
+    /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
+    /// cap plus three rim quads. Inner positions move toward the face centroid
+    /// by @p insetFraction (strictly between 0 and 1) and offset along the
+    /// face normal by @p depth. Outer vertices/edges are untouched, so
+    /// neighbouring faces stay connected. All-or-nothing on validation.
+    inline bool BevelMeshFaces(Mesh& mesh, const std::vector<uint32>& faces,
+                               float insetFraction, float depth) {
+        if (faces.empty() || !std::isfinite(insetFraction) ||
+            !std::isfinite(depth) || insetFraction <= 0.0f ||
+            insetFraction >= 1.0f || !ValidateMeshIndices(mesh))
+            return false;
+        const auto& oldVertices = mesh.GetVertices();
+        const auto& oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3;
+        std::vector<uint32> uniqueFaces;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(uniqueFaces.begin(), uniqueFaces.end(), face) ==
+                uniqueFaces.end())
+                uniqueFaces.push_back(face);
+        }
+        std::sort(uniqueFaces.begin(), uniqueFaces.end());
+        std::vector<Vec3> normals;
+        normals.reserve(uniqueFaces.size());
+        for (uint32 face : uniqueFaces) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, face, normal)) return false;
+            normals.push_back(normal);
+        }
+        const std::unordered_set<uint32> selected(uniqueFaces.begin(),
+                                                  uniqueFaces.end());
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size() + uniqueFaces.size() * 18);
+        for (size_t f = 0; f < faceCount; ++f) {
+            if (selected.count(static_cast<uint32>(f)) != 0) continue;
+            indices.push_back(oldIndices[f * 3]);
+            indices.push_back(oldIndices[f * 3 + 1]);
+            indices.push_back(oldIndices[f * 3 + 2]);
+        }
+        std::vector<Vertex3D> vertices = oldVertices;
+        for (size_t i = 0; i < uniqueFaces.size(); ++i) {
+            const uint32 face = uniqueFaces[i];
             const uint32 a = oldIndices[face * 3];
             const uint32 b = oldIndices[face * 3 + 1];
             const uint32 c = oldIndices[face * 3 + 2];
+            const Vec3& pa = oldVertices[a].position;
+            const Vec3& pb = oldVertices[b].position;
+            const Vec3& pc = oldVertices[c].position;
+            const Vec3 centroid((pa.x + pb.x + pc.x) / 3.0f,
+                                (pa.y + pb.y + pc.y) / 3.0f,
+                                (pa.z + pb.z + pc.z) / 3.0f);
+            const Vec3& normal = normals[i];
             const uint32 na = static_cast<uint32>(vertices.size());
             for (uint32 src : {a, b, c}) {
-                Vertex3D nv = vertices[src];
-                nv.position.x += offset.x;
-                nv.position.y += offset.y;
-                nv.position.z += offset.z;
+                Vertex3D nv = oldVertices[src];
+                const Vec3& p = oldVertices[src].position;
+                nv.position.x =
+                    p.x + (centroid.x - p.x) * insetFraction + normal.x * depth;
+                nv.position.y =
+                    p.y + (centroid.y - p.y) * insetFraction + normal.y * depth;
+                nv.position.z =
+                    p.z + (centroid.z - p.z) * insetFraction + normal.z * depth;
                 vertices.push_back(nv);
             }
             const auto addSide = [&](uint32 x, uint32 y, uint32 nx,
@@ -385,6 +624,19 @@ namespace Engine {
         mesh.SetIndices(std::move(newIndices));
         mesh.SetSpans({});
         return true;
+    }
+
+    /// Loop cut: walks the edge loop through the seed edge (raw index
+    /// topology, matching managed MeshTopology.FindEdgeLoop) and splits every
+    /// edge on it in one all-or-nothing transaction.
+    inline bool LoopCutMeshEdges(Mesh& mesh, uint32 seedA, uint32 seedB) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const size_t vertexCount = mesh.GetVertices().size();
+        if (seedA == seedB || seedA >= vertexCount || seedB >= vertexCount)
+            return false;
+        const auto loop = FindMeshEdgeLoop(mesh, seedA, seedB);
+        if (loop.empty()) return false;
+        return SplitMeshEdges(mesh, loop);
     }
 
 } // namespace Engine

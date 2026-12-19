@@ -1301,6 +1301,40 @@ bool ViewportPanel::ExtrudeSelectedMeshFace(const Vec3& localOffset) {
       [&](Mesh& m) { return ExtrudeMeshFaces(m, faces, localOffset); }, true);
 }
 
+bool ViewportPanel::ExtrudeSelectedMeshFaces(float distance) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement() || !std::isfinite(distance))
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return ExtrudeMeshFacesAlongNormals(m, faces, distance);
+      },
+      true);
+}
+
+bool ViewportPanel::BevelSelectedMeshFaces(float insetFraction, float depth) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return BevelMeshFaces(m, faces, insetFraction, depth); },
+      true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1322,6 +1356,33 @@ bool ViewportPanel::SplitSelectedMeshEdge() {
   if (edges.empty()) return false;
   return ApplyMeshEdit(
       [&](Mesh& m) { return SplitMeshEdges(m, edges); }, true);
+}
+
+bool ViewportPanel::LoopCutSelectedMeshEdge() {
+  if (m_SelectionMode != SelectionMode::Edge ||
+      !CanEditSelectedMeshElement())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  bool found = false;
+  std::pair<uint32, uint32> seed{0, 0};
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Edge) continue;
+    uint32 a = 0, b = 0;
+    if (!MeshEdgeEndpointsForElement(*mesh, hit.index, a, b)) continue;
+    const std::pair<uint32, uint32> key((std::min)(a, b), (std::max)(a, b));
+    if (!found || key < seed) {
+      seed = key;
+      found = true;
+    }
+  }
+  if (!found) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return LoopCutMeshEdges(m, seed.first, seed.second); },
+      true);
 }
 
 void ViewportPanel::FocusOnSelected() {
@@ -1578,39 +1639,15 @@ void ViewportPanel::HandleViewportContextMenu() {
       if (ImGui::MenuItem("Delete Element", "Del", false, canEdit))
         DeleteSelectedMeshElements();
       if (m_SelectionMode == SelectionMode::Face) {
-        if (ImGui::MenuItem("Extrude Face (+0.5 Normal)", nullptr, false,
-                            canEdit)) {
-          Vec3 localOffset(0.0f, 0.0f, 0.5f);
-          auto selected = m_SelectedObject.lock();
-          auto* mc = selected ? selected->GetComponent<MeshComponent>()
-                              : nullptr;
-          if (mc && mc->HasMesh()) {
-            const auto& mesh = *mc->GetMesh();
-            const auto& indices = mesh.GetIndices();
-            const auto& vertices = mesh.GetVertices();
-            const size_t face = m_SubSelection.triangle;
-            if (face * 3 + 2 < indices.size()) {
-              const uint32 i0 = indices[face * 3];
-              const uint32 i1 = indices[face * 3 + 1];
-              const uint32 i2 = indices[face * 3 + 2];
-              if (i0 < vertices.size() && i1 < vertices.size() &&
-                  i2 < vertices.size()) {
-                const Vec3& a = vertices[i0].position;
-                const Vec3& b = vertices[i1].position;
-                const Vec3& c = vertices[i2].position;
-                const Vec3 n = Vec3::Cross(Vec3(b.x - a.x, b.y - a.y, b.z - a.z),
-                                           Vec3(c.x - a.x, c.y - a.y, c.z - a.z));
-                const float len = Vec3::Length(n);
-                if (len > 1e-8f)
-                  localOffset = Vec3(n.x / len * 0.5f, n.y / len * 0.5f,
-                                     n.z / len * 0.5f);
-              }
-            }
-          }
-          ExtrudeSelectedMeshFace(localOffset);
-        }
+        if (ImGui::MenuItem("Extrude Selection (+0.5 Normal)", nullptr, false,
+                            canEdit))
+          ExtrudeSelectedMeshFaces(0.5f);
+        if (ImGui::MenuItem("Bevel Face (Inset 25%)", nullptr, false, canEdit))
+          BevelSelectedMeshFaces(0.25f, 0.0f);
       }
       if (m_SelectionMode == SelectionMode::Edge) {
+        if (ImGui::MenuItem("Loop Cut", nullptr, false, canEdit))
+          LoopCutSelectedMeshEdge();
         if (ImGui::MenuItem("Split Edge", nullptr, false, canEdit))
           SplitSelectedMeshEdge();
       }
