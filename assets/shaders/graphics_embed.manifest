@@ -21,3 +21,5 @@ post_fxaa.frag
 post_dof_coc.frag
 gl46_arr.frag
 post_taa.frag
+gl46_inst.vert
+gl46_inst.frag

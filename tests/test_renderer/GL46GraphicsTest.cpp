@@ -1373,6 +1373,45 @@ TEST_F(GL46GraphicsTest, ProductionTaaUsesVelocityTexture) {
         << "off-screen history is rejected";
 }
 
+TEST_F(GL46GraphicsTest, InstancedIndexedDrawRendersBothInstances) {
+    // 9.314: DrawIndexedInstanced reaches glDrawElementsInstancedBaseVertexBaseInstance;
+    // each instance covers its own half (gl_InstanceID in the shaders).
+    GraphicsPSODesc desc = GraphicsPSODesc::DefaultUI();
+    desc.vertexShader = SID("gl46_inst_vs");
+    desc.pixelShader = SID("gl46_inst_ps");
+    desc.depthStencil.depthTest = false;
+    desc.depthStencil.depthWrite = false;
+    desc.rasterizer.cullMode = CullMode::None;
+    auto pso = fixture_.device->CreateGraphicsPSO(desc);
+    ASSERT_NE(dynamic_cast<GL46PipelineState*>(pso.get())->program, 0u);
+
+    const uint32_t indices[3] = {0, 1, 2};
+    RHIBufferDesc ibd;
+    ibd.size = sizeof(indices);
+    ibd.memoryUsage = MemoryUsage::CPU_To_GPU;
+    ibd.initialData = indices;
+    auto ib = fixture_.device->CreateBuffer(ibd);
+    ASSERT_NE(ib, nullptr);
+
+    fixture_.ClearBlack();
+    auto cmd = fixture_.device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->BindNativeFramebuffer(fixture_.fbo);
+    cmd->SetPipelineState(pso.get());
+    cmd->SetIndexBuffer(ib.get(), 0);
+    cmd->DrawIndexedInstanced(3, 2, 0, 0, 0);
+    cmd->End();
+    fixture_.gl->Finish();
+
+    const auto left = fixture_.ReadPixel(16, 16);
+    EXPECT_GT(left[0], 240) << "instance 0 is red, R=" << (int)left[0];
+    EXPECT_LT(left[1], 16) << "G=" << (int)left[1];
+    const auto right = fixture_.ReadPixel(112, 16);
+    EXPECT_GT(right[1], 240) << "instance 1 is green, G=" << (int)right[1];
+    EXPECT_LT(right[0], 16) << "R=" << (int)right[0];
+}
+
 TEST_F(GL46GraphicsTest, DofCocPixel) {
     Rendering::PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(*fixture_.device));

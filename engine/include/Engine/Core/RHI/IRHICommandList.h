@@ -182,6 +182,21 @@ namespace RHI {
         virtual void Draw(uint32 vertexCount,
                           uint32 startVertex = 0) = 0;
 
+        /**
+         * @brief 实例化索引绘制（9.314）
+         *
+         * 默认空实现：不支持的后端不改即可。着色器经 gl_InstanceID /
+         * SV_InstanceID / gl_InstanceIndex 区分实例。
+         */
+        virtual void DrawIndexedInstanced(uint32 indexCount,
+                                          uint32 instanceCount,
+                                          uint32 startIndex = 0,
+                                          uint32 baseVertex = 0,
+                                          uint32 startInstance = 0) {
+            (void)indexCount; (void)instanceCount; (void)startIndex;
+            (void)baseVertex; (void)startInstance;
+        }
+
         /** 间接绘制（参数从 GPU 缓冲读取） */
         virtual void DrawIndexedIndirect(IRHIBuffer* argsBuffer,
                                          uint32 offset = 0) = 0;

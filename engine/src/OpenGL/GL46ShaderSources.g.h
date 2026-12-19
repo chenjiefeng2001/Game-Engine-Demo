@@ -1,6 +1,6 @@
 // ═════════════════════════════════════════════════════════
 // GENERATED FILE — DO NOT EDIT
-// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (20 files)
+// Source of truth : assets/shaders/*.comp.glsl (7 files) + *.vert/*.frag (22 files)
 // Regenerator     : tools/embed_shaders.cmake (invoked by engine/CMakeLists.txt)
 // Contract        : docs/GPU-Physics-v3.0-Simulation-Domain-Architecture.md · Phase 1
 // ═════════════════════════════════════════════════════════
@@ -955,6 +955,32 @@ layout(location = 0) out vec4 o_color;
 void main() {
     float v = texture(u_tex, vec3(v_uv, 0.0)).r;
     o_color = vec4(v, v, v, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_inst.frag  md5:13767543d6270e4342b01af25b0c95f2
+    { "gl46_inst.frag",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 instanced-draw probe (9.314): instance 0 red, instance 1 green.
+in flat int v_Instance;
+layout(location = 0) out vec4 o_color;
+void main() {
+    o_color = v_Instance == 0 ? vec4(1.0, 0.0, 0.0, 1.0)
+                             : vec4(0.0, 1.0, 0.0, 1.0);
+}
+)GLSL_EMBED_7F3A" },
+    // assets/shaders/gl46_inst.vert  md5:8ea8231c2f7985dc9be68fa56433c3b4
+    { "gl46_inst.vert",
+      R"GLSL_EMBED_7F3A(#version 460 core
+// GL46 instanced-draw probe (9.314): half-screen triangle shifted by
+// gl_InstanceID so each instance covers a distinct half. The instance id
+// is forwarded flat: gl_InstanceID is a vertex-stage input only.
+out flat int v_Instance;
+void main() {
+    const vec2 base[3] = vec2[3](vec2(-1.0, -1.0), vec2(0.0, -1.0),
+                                vec2(-1.0, 1.0));
+    vec2 p = base[gl_VertexID] + vec2(float(gl_InstanceID), 0.0);
+    v_Instance = gl_InstanceID;
+    gl_Position = vec4(p, 0.0, 1.0);
 }
 )GLSL_EMBED_7F3A" },
     // assets/shaders/gl46_probe.frag  md5:25b135d4b23a84ea99c5e8b145cde299

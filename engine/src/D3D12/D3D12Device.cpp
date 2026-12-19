@@ -294,6 +294,13 @@ void D3D12CommandList::SetPrimitiveTopology(PrimitiveTopology topo) {
 void D3D12CommandList::DrawIndexed(uint32 idxCount, uint32 startIdx, uint32 baseVtx) {
     m_Impl->cmdList->DrawIndexedInstanced(idxCount, 1, startIdx, baseVtx, 0);
 }
+void D3D12CommandList::DrawIndexedInstanced(uint32 idxCount, uint32 instanceCount,
+                                           uint32 startIdx, uint32 baseVtx,
+                                           uint32 startInstance) {
+    if (!m_Impl->cmdList || instanceCount == 0) return;
+    m_Impl->cmdList->DrawIndexedInstanced(idxCount, instanceCount, startIdx,
+                                         baseVtx, startInstance);
+}
 void D3D12CommandList::Draw(uint32 vtxCount, uint32 startVtx) {
     m_Impl->cmdList->DrawInstanced(vtxCount, 1, startVtx, 0);
 }
