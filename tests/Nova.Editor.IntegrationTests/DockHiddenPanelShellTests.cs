@@ -482,25 +482,34 @@ public sealed class DockHiddenPanelShellTests
 
     private sealed class SaveCompletion
     {
-        private TaskCompletionSource<LayoutSaveResult> _next = Create();
+        // The reset command may finish its save synchronously before the test
+        // reaches Next(). Keeping the completed result queued (instead of
+        // swapping a single "next" TCS inside the event handler) closes that
+        // race; forward-only Next() callers see the event either way.
+        private readonly Queue<TaskCompletionSource<LayoutSaveResult>> _waiters = new();
+        private readonly Queue<LayoutSaveResult> _completed = new();
 
         public SaveCompletion(EditorWorkspace workspace)
             => workspace.LayoutSaveCompleted += OnCompleted;
 
         public Task<LayoutSaveResult> Next()
-            // Generous cap: the save is asynchronous by design, and 30 s was
-            // hit under parallel test load (the event-driven wait itself is
-            // deterministic; only the deadline flaked).
-            => _next.Task.WaitAsync(TimeSpan.FromSeconds(90));
+        {
+            if (_completed.Count > 0)
+                return Task.FromResult(_completed.Dequeue());
+
+            var waiter = new TaskCompletionSource<LayoutSaveResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiters.Enqueue(waiter);
+            return waiter.Task.WaitAsync(TimeSpan.FromSeconds(90));
+        }
 
         private void OnCompleted(object? sender, LayoutSaveCompletedEventArgs e)
         {
-            _next.TrySetResult(e.Result);
-            _next = Create();
+            if (_waiters.Count > 0)
+                _waiters.Dequeue().TrySetResult(e.Result);
+            else
+                _completed.Enqueue(e.Result);
         }
-
-        private static TaskCompletionSource<LayoutSaveResult> Create()
-            => new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class RecordingFactory : IDockPanelViewFactory
