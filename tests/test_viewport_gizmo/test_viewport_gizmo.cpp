@@ -1443,4 +1443,83 @@ TEST(ViewportPanelMeshEdit, ViewportMethodsEditSelectedMeshAndRejectInvalid) {
     EXPECT_FALSE(vp.CanEditSelectedMeshElement());
 }
 
+
+// 9.338: multi sub-element selection + batch mesh operations.
+TEST(ViewportPanelMeshEdit, MultiSubElementSelectionAppliesToAllElements) {
+    auto obj = std::make_shared<Engine::GameObject>("MultiEdit");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto resetMesh = [&]() {
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            Engine::Mesh::CreateCube(1.0f)));
+    };
+    resetMesh();
+    Engine::ViewportPanel vp("multi-mesh-edit");
+    vp.SetSelectedObject(obj);
+    const size_t baseVerts = mc->GetMesh()->GetVertexCount();
+    const size_t baseIndices = mc->GetMesh()->GetIndexCount();
+
+    // Vertex mode: additive selection dedupes, moves both vertices.
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Vertex, 1, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Vertex, 1, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Edge, 0, 0, 0.0f});
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    const Engine::Vec3 v0 = mc->GetMesh()->GetVertices()[0].position;
+    const Engine::Vec3 v1 = mc->GetMesh()->GetVertices()[1].position;
+    ASSERT_TRUE(vp.MoveSelectedMeshElement(Engine::Vec3(1.0f, 0.0f, 0.0f)));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].position.x, v0.x + 1.0f, 1e-5f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[1].position.x, v1.x + 1.0f, 1e-5f);
+
+    // Delete both selected vertices.
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Vertex, 1, 0, 0.0f});
+    ASSERT_TRUE(vp.DeleteSelectedMeshElements());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), baseVerts - 2u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+
+    // Delete two faces.
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    ASSERT_TRUE(vp.DeleteSelectedMeshElements());
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), baseIndices - 6u);
+
+    // Extrude two faces: each adds 3 vertices and 7 triangles.
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_TRUE(vp.ExtrudeSelectedMeshFace(Engine::Vec3(0.0f, 0.0f, 1.0f)));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), baseVerts + 6u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), baseIndices + 42u);
+
+    // Split two distinct edges.
+    resetMesh();
+    vp.SetSelectionMode(Engine::SelectionMode::Edge);
+    const auto& idx = mc->GetMesh()->GetIndices();
+    const uint32 a0 = idx[0], b0 = idx[1];
+    int secondEdge = -1;
+    for (int face = 1; face < 4; ++face) {
+        const uint32 a = idx[face * 3];
+        const uint32 b = idx[face * 3 + 1];
+        if ((a == a0 && b == b0) || (a == b0 && b == a0)) continue;
+        secondEdge = face * 3;
+        break;
+    }
+    ASSERT_GE(secondEdge, 0);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Edge, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Edge,
+                              static_cast<uint32>(secondEdge), 0, 0.0f});
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    ASSERT_TRUE(vp.SplitSelectedMeshEdge());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), baseVerts + 2u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+}
+
 }  // namespace

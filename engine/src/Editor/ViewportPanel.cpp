@@ -949,7 +949,7 @@ void ViewportPanel::SetSelectedObject(std::shared_ptr<GameObject> obj) {
   m_SelectedObject = obj;
   m_Selection.clear();
   if (obj) m_Selection.push_back(obj);
-  m_SubSelection = SubElementHit{}; // sub-element hits belong to the old object
+  ClearSelectedSubElement(); // sub-element hits belong to the old object
 }
 
 void ViewportPanel::AddToSelection(std::shared_ptr<GameObject> obj) {
@@ -958,7 +958,7 @@ void ViewportPanel::AddToSelection(std::shared_ptr<GameObject> obj) {
     if (auto existing = weak.lock()) {
       if (existing.get() == obj.get()) {
         m_SelectedObject = obj; // re-click promotes to primary
-        m_SubSelection = SubElementHit{};
+        ClearSelectedSubElement();
         return;
       }
     }
@@ -969,7 +969,7 @@ void ViewportPanel::AddToSelection(std::shared_ptr<GameObject> obj) {
       m_Selection.end());
   m_Selection.push_back(obj);
   m_SelectedObject = obj;
-  m_SubSelection = SubElementHit{};
+  ClearSelectedSubElement();
 }
 
 void ViewportPanel::RemoveFromSelection(const GameObject* obj) {
@@ -989,14 +989,14 @@ void ViewportPanel::RemoveFromSelection(const GameObject* obj) {
         break;
       }
     }
-    m_SubSelection = SubElementHit{};
+    ClearSelectedSubElement();
   }
 }
 
 void ViewportPanel::ClearSelection() {
   m_Selection.clear();
   m_SelectedObject.reset();
-  m_SubSelection = SubElementHit{};
+  ClearSelectedSubElement();
 }
 
 bool ViewportPanel::IsSelected(const GameObject* obj) const {
@@ -1102,6 +1102,92 @@ bool ViewportPanel::DistributeSelection(SelectionAlignAxis axis,
   return ApplyAlignmentUpdates(updates);
 }
 
+namespace {
+bool SameSubElement(const ViewportPanel::SubElementHit& a,
+                    const ViewportPanel::SubElementHit& b) {
+  if (a.mode != b.mode) return false;
+  if (a.mode == SelectionMode::Face) return a.triangle == b.triangle;
+  return a.index == b.index;
+}
+} // namespace
+
+void ViewportPanel::AddSelectedSubElement(const SubElementHit& hit) {
+  if (hit.mode == SelectionMode::Object) return;
+  if (hit.mode != m_SelectionMode) return;
+  for (const SubElementHit& existing : m_SubElementSelection) {
+    if (SameSubElement(existing, hit)) {
+      m_SubSelection = hit;
+      return;
+    }
+  }
+  m_SubElementSelection.push_back(hit);
+  m_SubSelection = hit;
+}
+
+std::vector<ViewportPanel::SubElementHit>
+ViewportPanel::ActiveSubElements() const {
+  std::vector<SubElementHit> result;
+  if (m_SelectionMode == SelectionMode::Object) return result;
+  if (!m_SubElementSelection.empty()) {
+    for (const SubElementHit& hit : m_SubElementSelection) {
+      if (hit.mode == m_SelectionMode) result.push_back(hit);
+    }
+    return result;
+  }
+  if (m_SubSelection.mode == m_SelectionMode)
+    result.push_back(m_SubSelection);
+  return result;
+}
+
+std::vector<uint32> ViewportPanel::SelectedVertexIndices(
+    const Mesh& mesh) const {
+  std::vector<uint32> result;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    const auto vertices = MeshVertexIndicesForElement(
+        mesh, hit.mode, hit.index, hit.triangle);
+    for (uint32 v : vertices) {
+      if (std::find(result.begin(), result.end(), v) == result.end())
+        result.push_back(v);
+    }
+  }
+  return result;
+}
+
+bool ViewportPanel::TryGetSubElementSelectionCenter(GameObject& object,
+                                                    Vec3& outCenter) const {
+  auto* mc = object.GetComponent<MeshComponent>();
+  if (!mc || !mc->HasMesh()) return false;
+  const auto mesh = mc->GetMesh();
+  if (!mesh || !mesh->IsValid()) return false;
+  const auto vertexIndices = SelectedVertexIndices(*mesh);
+  if (vertexIndices.empty()) return false;
+  const auto& vertices = mesh->GetVertices();
+  const Mat4& world = object.GetTransform().GetWorldMatrix();
+  const auto toWorld = [&world](const Vec3& p) {
+    return Vec3(
+        world.data[0] * p.x + world.data[4] * p.y + world.data[8] * p.z +
+            world.data[12],
+        world.data[1] * p.x + world.data[5] * p.y + world.data[9] * p.z +
+            world.data[13],
+        world.data[2] * p.x + world.data[6] * p.y + world.data[10] * p.z +
+            world.data[14]);
+  };
+  Vec3 sum(0.0f, 0.0f, 0.0f);
+  uint32 count = 0;
+  for (uint32 index : vertexIndices) {
+    if (index >= vertices.size()) continue;
+    const Vec3 p = toWorld(vertices[index].position);
+    sum.x += p.x;
+    sum.y += p.y;
+    sum.z += p.z;
+    ++count;
+  }
+  if (count == 0) return false;
+  const float inv = 1.0f / static_cast<float>(count);
+  outCenter = Vec3(sum.x * inv, sum.y * inv, sum.z * inv);
+  return true;
+}
+
 bool ViewportPanel::CanEditSelectedMeshElement() const {
   if (m_SelectionMode == SelectionMode::Object) return false;
   auto selected = m_SelectedObject.lock();
@@ -1110,17 +1196,22 @@ bool ViewportPanel::CanEditSelectedMeshElement() const {
   if (!mc || !mc->HasMesh()) return false;
   const auto mesh = mc->GetMesh();
   if (!mesh || !mesh->IsValid()) return false;
-  if (m_SubSelection.mode != m_SelectionMode) return false;
+  const auto elements = ActiveSubElements();
+  if (elements.empty()) return false;
   const auto& indices = mesh->GetIndices();
-  if (m_SelectionMode == SelectionMode::Vertex)
-    return m_SubSelection.index < mesh->GetVertices().size();
-  if (m_SelectionMode == SelectionMode::Face)
-    return m_SubSelection.triangle < indices.size() / 3;
-  if (m_SelectionMode == SelectionMode::Edge) {
-    uint32 a = 0, b = 0;
-    return MeshEdgeEndpointsForElement(*mesh, m_SubSelection.index, a, b);
+  for (const SubElementHit& hit : elements) {
+    if (hit.mode == SelectionMode::Vertex) {
+      if (hit.index >= mesh->GetVertices().size()) return false;
+    } else if (hit.mode == SelectionMode::Face) {
+      if (hit.triangle >= indices.size() / 3) return false;
+    } else if (hit.mode == SelectionMode::Edge) {
+      uint32 a = 0, b = 0;
+      if (!MeshEdgeEndpointsForElement(*mesh, hit.index, a, b)) return false;
+    } else {
+      return false;
+    }
   }
-  return false;
+  return true;
 }
 
 bool ViewportPanel::ApplyMeshEdit(
@@ -1138,7 +1229,7 @@ bool ViewportPanel::ApplyMeshEdit(
       std::make_unique<MeshGeometryChangeCommand>(
           static_cast<uint64>(selected->GetID()), selected->GetName(),
           std::move(before), std::move(after)));
-  if (clearSubSelection) m_SubSelection = SubElementHit{};
+  if (clearSubSelection) ClearSelectedSubElement();
   return true;
 }
 
@@ -1152,8 +1243,7 @@ bool ViewportPanel::MoveSelectedMeshElement(const Vec3& localDelta) {
   auto* mc = selected->GetComponent<MeshComponent>();
   auto mesh = mc ? mc->GetMesh() : nullptr;
   if (!mesh) return false;
-  const auto vertices = MeshVertexIndicesForElement(
-      *mesh, m_SubSelection.mode, m_SubSelection.index, m_SubSelection.triangle);
+  const auto vertices = SelectedVertexIndices(*mesh);
   if (vertices.empty()) return false;
   return ApplyMeshEdit(
       [&](Mesh& m) { return MoveMeshVertices(m, vertices, localDelta); },
@@ -1167,13 +1257,29 @@ bool ViewportPanel::DeleteSelectedMeshElements() {
   auto* mc = selected->GetComponent<MeshComponent>();
   auto mesh = mc ? mc->GetMesh() : nullptr;
   if (!mesh) return false;
-  const SelectionMode mode = m_SelectionMode;
-  const uint32 index = m_SubSelection.index;
-  const uint32 triangle = m_SubSelection.triangle;
-  if (mode == SelectionMode::Vertex)
+  const auto elements = ActiveSubElements();
+  if (elements.empty()) return false;
+  if (m_SelectionMode == SelectionMode::Vertex) {
+    std::vector<uint32> vertices;
+    for (const SubElementHit& hit : elements) {
+      if (hit.mode == SelectionMode::Vertex &&
+          std::find(vertices.begin(), vertices.end(), hit.index) ==
+              vertices.end())
+        vertices.push_back(hit.index);
+    }
+    if (vertices.empty()) return false;
     return ApplyMeshEdit(
-        [&](Mesh& m) { return DeleteMeshVertices(m, {index}); }, true);
-  const auto faces = MeshFaceIndicesForElement(*mesh, mode, index, triangle);
+        [&](Mesh& m) { return DeleteMeshVertices(m, vertices); }, true);
+  }
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : elements) {
+    const auto elementFaces = MeshFaceIndicesForElement(
+        *mesh, hit.mode, hit.index, hit.triangle);
+    for (uint32 face : elementFaces) {
+      if (std::find(faces.begin(), faces.end(), face) == faces.end())
+        faces.push_back(face);
+    }
+  }
   if (faces.empty()) return false;
   return ApplyMeshEdit(
       [&](Mesh& m) { return DeleteMeshFaces(m, faces); }, true);
@@ -1184,9 +1290,15 @@ bool ViewportPanel::ExtrudeSelectedMeshFace(const Vec3& localOffset) {
       !CanEditSelectedMeshElement())
     return false;
   if (!IsFiniteVec3(localOffset)) return false;
-  const uint32 face = m_SubSelection.triangle;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
   return ApplyMeshEdit(
-      [&](Mesh& m) { return ExtrudeMeshFaces(m, {face}, localOffset); }, true);
+      [&](Mesh& m) { return ExtrudeMeshFaces(m, faces, localOffset); }, true);
 }
 
 bool ViewportPanel::SplitSelectedMeshEdge() {
@@ -1198,11 +1310,18 @@ bool ViewportPanel::SplitSelectedMeshEdge() {
   auto* mc = selected->GetComponent<MeshComponent>();
   auto mesh = mc ? mc->GetMesh() : nullptr;
   if (!mesh) return false;
-  uint32 a = 0, b = 0;
-  if (!MeshEdgeEndpointsForElement(*mesh, m_SubSelection.index, a, b))
-    return false;
+  std::vector<std::pair<uint32, uint32>> edges;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Edge) continue;
+    uint32 a = 0, b = 0;
+    if (!MeshEdgeEndpointsForElement(*mesh, hit.index, a, b)) continue;
+    const auto key = std::make_pair((std::min)(a, b), (std::max)(a, b));
+    if (std::find(edges.begin(), edges.end(), key) == edges.end())
+      edges.push_back(key);
+  }
+  if (edges.empty()) return false;
   return ApplyMeshEdit(
-      [&](Mesh& m) { return SplitMeshEdges(m, {{a, b}}); }, true);
+      [&](Mesh& m) { return SplitMeshEdges(m, edges); }, true);
 }
 
 void ViewportPanel::FocusOnSelected() {
@@ -1279,15 +1398,19 @@ void ViewportPanel::HandleMousePicking(int localX, int localY) {
     SubElementHit hit;
     // 12 px is the axis hit radius the gizmo uses; element handles
     // are thinner, so allow a tighter 8 px.
+    const bool additive = ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift;
     if (TryPickSubElement(*selected, viewProjection,
                           static_cast<float32>(localX),
                           static_cast<float32>(localY),
                           static_cast<float32>(m_Width),
                           static_cast<float32>(m_Height),
                           m_SelectionMode, 8.0f, hit)) {
-      m_SubSelection = hit;
-    } else {
-      m_SubSelection = SubElementHit{};
+      if (additive)
+        AddSelectedSubElement(hit);
+      else
+        SetSelectedSubElement(hit);
+    } else if (!additive) {
+      ClearSelectedSubElement();
     }
     return;
   }
@@ -1671,8 +1794,7 @@ void ViewportPanel::DrawGizmos() {
     Vec3 anchor;
     auto* meshComp = sel->GetComponent<MeshComponent>();
     auto mesh = meshComp ? meshComp->GetMesh() : nullptr;
-    if (!mesh || !TryGetSubElementWorldPosition(*sel, m_SubSelection, anchor))
-      return;
+    if (!mesh || !TryGetSubElementSelectionCenter(*sel, anchor)) return;
     ImGuizmo::SetOrthographic(m_Camera->GetProjectionType() ==
                               CameraProjectionType::Orthographic);
     ImGuizmo::SetDrawlist();
@@ -1712,9 +1834,7 @@ void ViewportPanel::DrawGizmos() {
       const glm::mat3 invWorld = glm::inverse(glm::mat3(glm::make_mat4(
           sel->GetTransform().GetWorldMatrix().Data())));
       const glm::vec3 localDelta = invWorld * worldDelta;
-      const auto vertexIndices = MeshVertexIndicesForElement(
-          *mesh, m_SubSelection.mode, m_SubSelection.index,
-          m_SubSelection.triangle);
+      const auto vertexIndices = SelectedVertexIndices(*mesh);
       if (!vertexIndices.empty())
         MoveMeshVertices(*mesh, vertexIndices,
                          Vec3(localDelta.x, localDelta.y, localDelta.z));
@@ -2044,7 +2164,7 @@ void ViewportPanel::DrawOverlay() {
       if (ImGui::Button(label)) {
         m_SelectionMode = active ? SelectionMode::Object : mode;
         if (m_SelectionMode == SelectionMode::Object)
-          m_SubSelection = SubElementHit{};
+          ClearSelectedSubElement();
       }
       if (active)
         ImGui::PopStyleColor();
@@ -2063,28 +2183,30 @@ void ViewportPanel::DrawOverlay() {
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor();
 
-  // Sub-element marker: projected anchor of the last picked vertex /
-  // edge midpoint / face centroid.
+  // Sub-element markers (9.338): projected anchors of every selected
+  // vertex/edge midpoint/face centroid.
   if (m_SelectionMode != SelectionMode::Object && m_Camera) {
     auto selected = m_SelectedObject.lock();
-    Vec3 anchor;
-    if (selected &&
-        TryGetSubElementWorldPosition(*selected, m_SubSelection, anchor)) {
+    if (selected) {
       const Mat4 vp = *reinterpret_cast<const Mat4*>(
           m_Camera->GetViewProjectionMatrixPtr());
-      const ProjectedPoint p = ProjectToScreen(
-          vp, anchor, static_cast<float32>(m_Width),
-          static_cast<float32>(m_Height));
-      if (p.valid) {
-        const ImVec2 b0 = m_ViewportBounds[0];
-        const ImVec2 b1 = m_ViewportBounds[1];
+      const ImVec2 b0 = m_ViewportBounds[0];
+      const ImVec2 b1 = m_ViewportBounds[1];
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      for (const SubElementHit& element : ActiveSubElements()) {
+        Vec3 anchor;
+        if (!TryGetSubElementWorldPosition(*selected, element, anchor))
+          continue;
+        const ProjectedPoint p = ProjectToScreen(
+            vp, anchor, static_cast<float32>(m_Width),
+            static_cast<float32>(m_Height));
+        if (!p.valid) continue;
         const float sx = b0.x + p.x / (float)m_Width * (b1.x - b0.x);
         const float sy = b0.y + p.y / (float)m_Height * (b1.y - b0.y);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddCircleFilled(ImVec2(sx, sy), 5.0f, IM_COL32(255, 180, 40, 230));
-        const char* label = m_SelectionMode == SelectionMode::Vertex ? "V"
-                            : m_SelectionMode == SelectionMode::Edge ? "E"
-                                                                     : "F";
+        const char* label = element.mode == SelectionMode::Vertex ? "V"
+                            : element.mode == SelectionMode::Edge ? "E"
+                                                                  : "F";
         dl->AddText(ImVec2(sx + 8.0f, sy - 6.0f),
                     IM_COL32(255, 210, 120, 255), label);
       }
