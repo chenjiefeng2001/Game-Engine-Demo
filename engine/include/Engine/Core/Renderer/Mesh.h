@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Core/RHI/MathTypes.h"
+#include <memory>
 #include <vector>
 #include <cstdint>
 
@@ -36,6 +37,19 @@ namespace Engine {
         uint32 materialIndex = 0xFFFFFFFFu;
     };
 
+    class Mesh;
+
+    /**
+     * @brief One alternate LOD mesh, active from @c minDistance onward.
+     *
+     * LOD0 is always the base Mesh itself; entries here are LOD1..N sorted
+     * by ascending switching distance.
+     */
+    struct MeshLODLevel {
+        std::shared_ptr<Mesh> mesh;
+        float minDistance = 0.0f;
+    };
+
     class Mesh {
     public:
         Mesh() = default;
@@ -59,6 +73,26 @@ namespace Engine {
         size_t GetIndexCount()  const { return m_Indices.size(); }
         bool   IsValid()        const { return !m_Vertices.empty() && !m_Indices.empty(); }
 
+        // ── Mesh LOD chain (9.318) ──
+        /// Registers a coarse LOD mesh activated at/after minDistance
+        /// (world units). Invalid meshes, self references and non-positive /
+        /// non-finite distances are rejected. Levels stay sorted by distance.
+        void AddLODLevel(const std::shared_ptr<Mesh>& mesh, float minDistance);
+        void ClearLODLevels() { m_LODLevels.clear(); }
+        const std::vector<MeshLODLevel>& GetLODLevels() const { return m_LODLevels; }
+        /// Total levels including the implicit base mesh LOD0.
+        uint32_t GetLODCount() const {
+            return 1u + static_cast<uint32_t>(m_LODLevels.size());
+        }
+        /// Selects a level for a camera distance; bias > 1 keeps detail
+        /// longer (switches farther away). Returns 0 when no LOD matches.
+        uint32_t SelectLODIndex(float distance, float bias = 1.0f) const;
+        /// Resolves the selected mesh, returning @p base for LOD0.
+        std::shared_ptr<Mesh> SelectLODMesh(const std::shared_ptr<Mesh>& base,
+                                            float distance,
+                                            float bias = 1.0f,
+                                            uint32_t* outLevel = nullptr) const;
+
         // ── 法线重算 ──
         void RecalculateNormals();
 
@@ -75,6 +109,7 @@ namespace Engine {
         std::vector<uint32>   m_Indices;
         std::vector<MeshSpan> m_Spans;
         std::vector<uint8_t>  m_VertexFlags;
+        std::vector<MeshLODLevel> m_LODLevels;
         mutable uint64 m_ContentHash = 0;
         mutable bool   m_ContentHashValid = false;
     };

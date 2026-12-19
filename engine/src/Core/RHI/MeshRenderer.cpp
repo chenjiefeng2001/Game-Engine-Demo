@@ -366,6 +366,61 @@ namespace Engine {
         return GetOrCreateGpuMesh(mesh, assetIdentity);
     }
 
+    std::shared_ptr<Mesh> MeshRenderer::ResolveObjectMesh(
+        GameObject* obj, MeshComponent* mc, uint32_t* outLOD) {
+        if (outLOD) *outLOD = 0;
+        if (!mc || !mc->HasMesh()) return nullptr;
+        const std::shared_ptr<Mesh> base = mc->GetMesh();
+        if (!m_LODEnabled || !obj || base->GetLODLevels().empty())
+            return base;
+        if (obj->GetComponent<SkinningComponent>())
+            return base;
+        if (!m_Camera && !m_UseRawMatrices)
+            return base;
+        const Mat4& world = obj->GetTransform().GetWorldMatrix();
+        const Vec3 view = GetViewPosition();
+        const float dx = world.data[12] - view.x;
+        const float dy = world.data[13] - view.y;
+        const float dz = world.data[14] - view.z;
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        uint32_t level = 0;
+        std::shared_ptr<Mesh> selected =
+            base->SelectLODMesh(base, distance, m_LODBias, &level);
+        if (!selected) return base;
+        if (outLOD) *outLOD = level;
+        return selected;
+    }
+
+    std::shared_ptr<const MeshGpuResource> MeshRenderer::ResolveObjectGpuMesh(
+        GameObject* obj, MeshComponent* mc, uint32_t* outLOD) {
+        if (outLOD) *outLOD = 0;
+        if (!mc || !mc->HasMesh()) return nullptr;
+        uint32_t level = 0;
+        const std::shared_ptr<Mesh> selected = ResolveObjectMesh(obj, mc, &level);
+        if (!selected) return nullptr;
+        auto gpu = GetOrCreateGpuMesh(selected, mc->GetAssetIdentity());
+        if (!gpu && selected.get() != mc->GetMesh().get()) {
+            level = 0;
+            gpu = GetOrCreateGpuMesh(mc->GetMesh(), mc->GetAssetIdentity());
+        } else if (gpu && selected.get() != mc->GetMesh().get()) {
+            // A bound Material/Texture asset is keyed by the LOD0 GPU mesh;
+            // carry that binding onto the selected LOD resource so dropping
+            // to a lower LOD never drops the authored material.
+            const auto baseGpu =
+                GetOrCreateGpuMesh(mc->GetMesh(), mc->GetAssetIdentity());
+            if (baseGpu && gpu->Key() != baseGpu->Key() &&
+                m_MeshMaterialBindings.find(gpu->Key()) ==
+                    m_MeshMaterialBindings.end()) {
+                const auto bindingIt =
+                    m_MeshMaterialBindings.find(baseGpu->Key());
+                if (bindingIt != m_MeshMaterialBindings.end())
+                    m_MeshMaterialBindings.emplace(gpu->Key(), bindingIt->second);
+            }
+        }
+        if (outLOD) *outLOD = level;
+        return gpu;
+    }
+
     void MeshRenderer::SetMeshMaterialBinding(
         const MeshGpuResourceKey& key,
         std::shared_ptr<const AssetImport::MeshMaterialBinding> binding) {
@@ -937,7 +992,8 @@ namespace Engine {
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
                 continue;
 
-            auto mesh = meshComp->GetMesh();
+            auto mesh = ResolveObjectMesh(obj, meshComp);
+            if (!mesh) continue;
             auto& verts = mesh->GetVertices();
             auto& indices = mesh->GetIndices();
 
@@ -1039,7 +1095,7 @@ namespace Engine {
             if (!obj || !obj->IsActive()) continue;
             auto* mc = obj->GetComponent<MeshComponent>();
             if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
-            const auto gpu = GetOrCreateGpuMesh(mc->GetMesh(), mc->GetAssetIdentity());
+            const auto gpu = ResolveObjectGpuMesh(obj, mc);
             if (!gpu) continue;
             glm::mat4 model = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
             glm::mat4 mvp = projGlm * viewGlm * model;
@@ -1252,7 +1308,7 @@ namespace Engine {
             if (!obj || !obj->IsActive()) continue;
             auto* mc = obj->GetComponent<MeshComponent>();
             if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
-            const auto gpu = GetOrCreateGpuMesh(mc->GetMesh(), mc->GetAssetIdentity());
+            const auto gpu = ResolveObjectGpuMesh(obj, mc);
             if (!gpu) continue;
             glm::mat4 model = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
             // Per-cascade caster culling for rigid static meshes:
@@ -1321,7 +1377,7 @@ namespace Engine {
             if (!obj || !obj->IsActive()) continue;
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh()) continue;
-                        (void)GetOrCreateGpuMesh(meshComp->GetMesh(), meshComp->GetAssetIdentity());
+                        (void)ResolveObjectGpuMesh(obj, meshComp);
         }
 
         // ── Pass 1: 深度只写 ──
@@ -1336,7 +1392,7 @@ namespace Engine {
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh()) continue;
 
-                        const auto gpu = GetOrCreateGpuMesh(meshComp->GetMesh(), meshComp->GetAssetIdentity());
+                        const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
             if (!gpu) continue;
             glm::mat4 modelGlm = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
             if (!obj->GetComponent<SkinningComponent>()) {
@@ -1399,7 +1455,7 @@ namespace Engine {
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh()) continue;
 
-                        const auto gpu = GetOrCreateGpuMesh(meshComp->GetMesh(), meshComp->GetAssetIdentity());
+                        const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
             if (!gpu) continue;
             glm::mat4 modelGlm = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
             if (!obj->GetComponent<SkinningComponent>()) {
@@ -1818,8 +1874,7 @@ namespace Engine {
             return nullptr;
         if (auto overrideBinding = meshComp->GetMaterialOverride())
             return overrideBinding;
-        const auto gpu = GetOrCreateGpuMesh(meshComp->GetMesh(),
-                                            meshComp->GetAssetIdentity());
+        const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
         if (!gpu)
             return nullptr;
         const auto it = m_MeshMaterialBindings.find(gpu->Key());
@@ -1980,6 +2035,7 @@ namespace Engine {
         m_HiZCulled = 0;
         m_LastInstancedBatches = 0;
         m_LastInstancedInstances = 0;
+        m_LastLODCounts.fill(0u);
         if (!m_Shader || (!m_Camera && !m_UseRawMatrices))
             return;
 
@@ -2101,7 +2157,8 @@ namespace Engine {
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
                 continue;
 
-                        const auto gpu = GetOrCreateGpuMesh(meshComp->GetMesh(), meshComp->GetAssetIdentity());
+                        uint32_t lodLevel = 0;
+            const auto gpu = ResolveObjectGpuMesh(obj, meshComp, &lodLevel);
             if (!gpu) continue;
             if (m_TransmittingPass &&
                 IsTransmissiveBinding(
@@ -2489,6 +2546,7 @@ namespace Engine {
                 drewSkinned = true;
             }
             if (drewSkinned) {
+                m_LastLODCounts[0] += 1u;
                 continue;
             }
             if (auto morphVao = BeginStaticMorphDraw(
@@ -2500,6 +2558,7 @@ namespace Engine {
                     ApplyMeshMaterialBinding(*gpu, *m_Shader);
                 m_Context.DrawIndexed(morphVao);
                 EndSkinnedDraw(*m_Shader);
+                m_LastLODCounts[0] += 1u;
                 continue;
             }
 
@@ -2521,8 +2580,8 @@ namespace Engine {
                     if (omc->GetMaterialOverride().get() !=
                         meshComp->GetMaterialOverride().get()) break;
                     if (!SameInstanceMaterial(*meshComp, *omc)) break;
-                    const auto ogpu = GetOrCreateGpuMesh(
-                        omc->GetMesh(), omc->GetAssetIdentity());
+                    uint32_t oLod = 0;
+                    const auto ogpu = ResolveObjectGpuMesh(other, omc, &oLod);
                     if (!ogpu || ogpu.get() != gpu.get()) break;
 
                     const Mat4& otherWorld =
@@ -2592,6 +2651,9 @@ namespace Engine {
                     }
                 }
             }
+            const uint32_t trackedLOD =
+                lodLevel < kMaxTrackedLOD ? lodLevel : kMaxTrackedLOD - 1;
+            m_LastLODCounts[trackedLOD] += useInstanced ? instanceCount : 1u;
             if (useInstanced)
                 m_Shader->SetInt("u_Instanced", 0);
         }
@@ -2627,8 +2689,7 @@ namespace Engine {
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
                 continue;
-            const auto gpu = GetOrCreateGpuMesh(
-                meshComp->GetMesh(), meshComp->GetAssetIdentity());
+            const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
             if (!gpu) continue;
 
             glm::mat4 modelGlm;
@@ -2705,8 +2766,7 @@ namespace Engine {
             auto* meshComp = obj->GetComponent<MeshComponent>();
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
                 continue;
-            const auto gpu = GetOrCreateGpuMesh(
-                meshComp->GetMesh(), meshComp->GetAssetIdentity());
+            const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
             if (!gpu) continue;
 
             const Mat4& model = obj->GetTransform().GetWorldMatrix();
@@ -2847,7 +2907,9 @@ namespace Engine {
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
                 continue;
 
-            auto mesh = meshComp->GetMesh();
+            uint32_t lodLevel = 0;
+            auto mesh = ResolveObjectMesh(obj, meshComp, &lodLevel);
+            if (!mesh) continue;
             uint64 gpuId = reinterpret_cast<uint64>(mesh.get());
 
             auto it = m_MeshCache_RHI.find(gpuId);
@@ -3062,7 +3124,8 @@ namespace Engine {
             if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
                 continue;
 
-            auto mesh = meshComp->GetMesh();
+            uint32_t lodLevel = 0;
+            auto mesh = ResolveObjectMesh(obj, meshComp, &lodLevel);
             if (!mesh || !mesh->IsValid()) continue;
 
             // ── 构建 RenderPacket ──
@@ -3108,8 +3171,7 @@ namespace Engine {
                 std::shared_ptr<const AssetImport::MeshMaterialBinding>
                     resolved = meshComp->GetMaterialOverride();
                 if (!resolved) {
-                    if (const auto gpu = GetOrCreateGpuMesh(
-                            mesh, meshComp->GetAssetIdentity())) {
+                    if (const auto gpu = ResolveObjectGpuMesh(obj, meshComp)) {
                         const auto bit =
                             m_MeshMaterialBindings.find(gpu->Key());
                         if (bit != m_MeshMaterialBindings.end())

@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -1500,6 +1501,114 @@ void main() { o_Color = u_ObjectColor; }
     const auto tinted = fixture_.ReadPixel(96, 64);
     EXPECT_GT(tinted[0], 200) << "right half should be red";
     EXPECT_LT(tinted[1], 32) << "right half should be red";
+}
+
+TEST_F(GL46GraphicsTest, MeshRendererSelectsLodByCameraDistance) {
+    // 9.318: Mesh LOD chain selection + MeshRenderer consumption. LOD0 is a
+    // fullscreen quad; LOD1 is a tiny corner quad that leaves the center
+    // untouched, so the center pixel proves which mesh was drawn.
+    auto shader = fixture_.factory->CreateShaderFromStages({
+        {ShaderStageType::Vertex, ShaderSourceType::GLSL, std::string(R"(
+#version 460 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 u_Model;
+uniform mat4 u_View;
+uniform mat4 u_Projection;
+uniform mat4 u_MVP;
+uniform int u_Instanced = 0;
+layout(std430, binding = 6) readonly buffer InstanceModels { mat4 u_Models[]; };
+void main() {
+    mat4 model = (u_Instanced != 0) ? u_Models[gl_InstanceID] : u_Model;
+    gl_Position = (u_Instanced != 0)
+        ? u_Projection * u_View * model * vec4(aPos, 1.0)
+        : u_MVP * vec4(aPos, 1.0);
+}
+)")},
+        {ShaderStageType::Fragment, ShaderSourceType::GLSL, std::string(R"(
+#version 460 core
+uniform vec4 u_ObjectColor;
+out vec4 o_Color;
+void main() { o_Color = u_ObjectColor; }
+)")},
+    });
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed());
+    ASSERT_TRUE(shader->IsLoaded());
+
+    auto makeQuad = [](float x0, float y0, float x1, float y1) {
+        auto mesh = std::make_shared<Engine::Mesh>();
+        std::vector<Engine::Vertex3D> vertices(4);
+        vertices[0].position = Engine::Vec3(x0, y0, 0.0f);
+        vertices[1].position = Engine::Vec3(x1, y0, 0.0f);
+        vertices[2].position = Engine::Vec3(x1, y1, 0.0f);
+        vertices[3].position = Engine::Vec3(x0, y1, 0.0f);
+        mesh->SetVertices(vertices);
+        mesh->SetIndices({0, 1, 2, 0, 2, 3});
+        return mesh;
+    };
+    auto lod0 = makeQuad(-1.0f, -1.0f, 1.0f, 1.0f);
+    auto lod1 = makeQuad(-1.0f, -1.0f, -0.8f, -0.8f);
+
+    // Pure selection contract: thresholds, bias, invalid entries rejected.
+    lod0->AddLODLevel(nullptr, 2.0f);
+    lod0->AddLODLevel(lod0, 3.0f);
+    lod0->AddLODLevel(lod1, -5.0f);
+    lod0->AddLODLevel(lod1, std::numeric_limits<float>::quiet_NaN());
+    EXPECT_EQ(lod0->GetLODCount(), 1u);
+    lod0->AddLODLevel(lod1, 10.0f);
+    ASSERT_EQ(lod0->GetLODCount(), 2u);
+    EXPECT_EQ(lod0->SelectLODIndex(9.99f), 0u);
+    EXPECT_EQ(lod0->SelectLODIndex(10.0f), 1u);
+    EXPECT_EQ(lod0->SelectLODIndex(15.0f, 2.0f), 0u);
+    EXPECT_EQ(lod0->SelectLODIndex(20.0f, 2.0f), 1u);
+
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+    renderer.SetShader(shader);
+    auto object = std::make_shared<Engine::GameObject>("LodObject");
+    auto* mc = object->AddComponent<Engine::MeshComponent>();
+    mc->SetMesh(lod0);
+    std::vector<Engine::GameObject*> objects = {object.get()};
+
+    // Near camera (distance 5 < 10): LOD0 covers the center.
+    renderer.SetCameraMatrices(Engine::Mat4{}, Engine::Mat4{},
+                               Engine::Vec3(0.0f, 0.0f, 5.0f));
+    fixture_.ClearBlack();
+    fixture_.gl->Viewport(0, 0, kSize, kSize);
+    renderer.Render(objects);
+    fixture_.gl->Finish();
+    EXPECT_GT(fixture_.ReadPixel(64, 64)[0], 220) << "LOD0 should cover center";
+    EXPECT_EQ(renderer.GetLastLODCount(0), 1u);
+    EXPECT_EQ(renderer.GetLastLODCount(1), 0u);
+
+    // Far camera (distance 15 >= 10): LOD1 is selected, center goes black,
+    // bottom-left corner is drawn.
+    renderer.SetCameraMatrices(Engine::Mat4{}, Engine::Mat4{},
+                               Engine::Vec3(0.0f, 0.0f, 15.0f));
+    fixture_.ClearBlack();
+    fixture_.gl->Viewport(0, 0, kSize, kSize);
+    renderer.Render(objects);
+    fixture_.gl->Finish();
+    EXPECT_LT(fixture_.ReadPixel(64, 64)[0], 8) << "LOD1 should leave center empty";
+    EXPECT_GT(fixture_.ReadPixel(4, 4)[0], 220) << "LOD1 corner should be drawn";
+    EXPECT_EQ(renderer.GetLastLODCount(0), 0u);
+    EXPECT_EQ(renderer.GetLastLODCount(1), 1u);
+
+    // Bias 3 keeps LOD0 at distance 15 (threshold 10*3=30).
+    renderer.SetLODBias(3.0f);
+    fixture_.ClearBlack();
+    renderer.Render(objects);
+    fixture_.gl->Finish();
+    EXPECT_GT(fixture_.ReadPixel(64, 64)[0], 220) << "bias should keep LOD0";
+    EXPECT_EQ(renderer.GetLastLODCount(0), 1u);
+    renderer.SetLODBias(1.0f);
+
+    // Disabling LOD also renders LOD0.
+    renderer.SetLODEnabled(false);
+    fixture_.ClearBlack();
+    renderer.Render(objects);
+    fixture_.gl->Finish();
+    EXPECT_GT(fixture_.ReadPixel(64, 64)[0], 220);
+    EXPECT_EQ(renderer.GetLastLODCount(0), 1u);
 }
 
 TEST_F(GL46GraphicsTest, DofCocPixel) {
