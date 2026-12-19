@@ -151,6 +151,9 @@ namespace Engine {
 
         std::weak_ptr<class GameObject> m_SelectedObject;
 
+        // 9.332: self-contained entity snapshot clipboard (Ctrl+C / Ctrl+V).
+        std::vector<std::string> m_ClipboardEntities;
+
         // ── EventBus 订阅句柄（RAII 自动取消订阅） ──
         SubscriptionHandle m_PickSubscription;
         SubscriptionHandle m_SceneSwitchSubscription;

@@ -28,6 +28,7 @@
 #include <glm/gtx/matrix_decompose.hpp>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "Engine/Platform/FileDialog.h"
 
@@ -276,6 +277,129 @@ namespace Engine {
                 m_Viewport.AddToSelection(copies[i]);
             }
             SyncSelectionFromViewport();
+        });
+
+        // Ctrl+C / Ctrl+V: self-contained subtree snapshot clipboard.
+        // Copy collapses selected descendants into subtree roots; paste
+        // creates fresh Scene IDs after the active entity, pushes undo
+        // commands parents-first and selects the pasted roots.
+        m_Viewport.SetSceneCopyCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            std::vector<std::shared_ptr<GameObject>> selected;
+            for (const auto& weak : m_Viewport.GetSelection()) {
+                if (auto obj = weak.lock()) selected.push_back(obj);
+            }
+            if (selected.empty()) {
+                if (auto current = m_SelectedObject.lock())
+                    selected.push_back(current);
+            }
+            if (selected.empty()) return;
+            std::unordered_set<uint32> selectedIds;
+            for (const auto& obj : selected) selectedIds.insert(obj->GetID());
+            std::vector<std::shared_ptr<GameObject>> roots;
+            for (const auto& obj : selected) {
+                bool nested = false;
+                for (GameObject* p = obj->GetParent(); p; p = p->GetParent()) {
+                    if (selectedIds.count(p->GetID())) { nested = true; break; }
+                }
+                if (!nested) roots.push_back(obj);
+            }
+            std::vector<std::string> next;
+            for (const auto& obj : roots) {
+                std::string json, error;
+                if (!scene->ExportEntity(obj->GetSceneEntityId(), json, &error)) {
+                    ENGINE_LOG_WARN("Viewport", "Copy failed for entity {}: {}",
+                                    obj->GetSceneEntityId(), error);
+                    return;
+                }
+                next.push_back(std::move(json));
+            }
+            if (next.empty()) return;
+            m_ClipboardEntities = std::move(next);
+            ENGINE_LOG_INFO("Viewport", "Copied {} entities",
+                            m_ClipboardEntities.size());
+        });
+        m_Viewport.SetScenePasteAvailableCallback(
+            [this]() { return !m_ClipboardEntities.empty(); });
+        m_Viewport.SetScenePasteCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene || m_ClipboardEntities.empty()) return;
+            auto active = m_Viewport.GetSelectedObject();
+            if (!active) active = m_SelectedObject.lock();
+            uint64 parentId = 0;
+            int insertIndex = -1;
+            if (active) {
+                if (auto* parent = active->GetParent()) {
+                    parentId = parent->GetSceneEntityId();
+                    const auto& siblings = parent->GetChildren();
+                    for (size_t i = 0; i < siblings.size(); ++i) {
+                        if (siblings[i].get() == active.get()) {
+                            insertIndex = static_cast<int>(i) + 1;
+                            break;
+                        }
+                    }
+                } else {
+                    const auto& roots = scene->GetObjects();
+                    for (size_t i = 0; i < roots.size(); ++i) {
+                        if (roots[i].get() == active.get()) {
+                            insertIndex = static_cast<int>(i) + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            std::vector<uint64> createdIds;
+            std::vector<std::shared_ptr<GameObject>> pastedRoots;
+            for (const auto& json : m_ClipboardEntities) {
+                uint64 rootId = 0;
+                std::vector<uint64> ids;
+                std::string error;
+                if (!scene->PasteEntity(json, parentId, &rootId, &ids, &error)) {
+                    ENGINE_LOG_WARN("Viewport", "Paste failed: {}", error);
+                    continue;
+                }
+                if (insertIndex >= 0) {
+                    std::string siblingError;
+                    (void)scene->SetEntitySiblingIndex(
+                        rootId, insertIndex + static_cast<int>(pastedRoots.size()),
+                        &siblingError);
+                }
+                createdIds.insert(createdIds.end(), ids.begin(), ids.end());
+                if (auto root = ResolveSharedObject(
+                        scene, scene->FindByEntityId(rootId))) {
+                    pastedRoots.push_back(root);
+                }
+            }
+            if (pastedRoots.empty()) return;
+            std::vector<std::shared_ptr<GameObject>> createdShared;
+            for (uint64 id : createdIds) {
+                if (auto obj = ResolveSharedObject(scene, scene->FindByEntityId(id)))
+                    createdShared.push_back(obj);
+            }
+            std::sort(createdShared.begin(), createdShared.end(),
+                      [](const std::shared_ptr<GameObject>& a,
+                         const std::shared_ptr<GameObject>& b) {
+                          const auto depth = [](GameObject* o) {
+                              int d = 0;
+                              for (GameObject* p = o ? o->GetParent() : nullptr;
+                                   p; p = p->GetParent())
+                                  ++d;
+                              return d;
+                          };
+                          return depth(a.get()) < depth(b.get());
+                      });
+            auto& stack = UndoManager::Get().GetGlobalStack();
+            for (const auto& obj : createdShared) {
+                stack.PushCommand(
+                    std::make_unique<CreateGameObjectCommand>(scene, obj));
+            }
+            m_Viewport.SetSelectedObject(pastedRoots.front());
+            for (size_t i = 1; i < pastedRoots.size(); ++i)
+                m_Viewport.AddToSelection(pastedRoots[i]);
+            SyncSelectionFromViewport();
+            ENGINE_LOG_INFO("Viewport", "Pasted {} entities",
+                            pastedRoots.size());
         });
 
         // Ctrl+I / context menu: local view. Isolates the selected subtree

@@ -145,6 +145,20 @@ namespace Engine {
                              uint64* newRootId = nullptr,
                              std::unordered_map<uint64, uint64>* idMap = nullptr,
                              std::string* error = nullptr);
+
+        /// 9.332: serialize an entity subtree into a self-contained JSON
+        /// snapshot for copy/paste (same contract-component allowlist as
+        /// DuplicateEntity; unsupported components reject the whole export).
+        bool ExportEntity(uint64 entityId, std::string& outJson,
+                          std::string* error = nullptr) const;
+
+        /// Paste a snapshot produced by ExportEntity as fresh entities with
+        /// new Scene IDs under parentId (0 = root). On failure nothing is
+        /// added to the scene. createdIds receives the new IDs in pre-order.
+        bool PasteEntity(const std::string& json, uint64 parentId,
+                         uint64* newRootId = nullptr,
+                         std::vector<uint64>* createdIds = nullptr,
+                         std::string* error = nullptr);
         /** Prefab Instance metadata anchored at a Scene Entity root. */
         bool SetPrefabInstanceMetadata(uint64 rootId,
                                        const PrefabInstanceMetadata& metadata,

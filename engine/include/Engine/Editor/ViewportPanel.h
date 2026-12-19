@@ -254,6 +254,8 @@ namespace Engine {
         using SceneDuplicateCallback = std::function<void()>;
         using SceneIsolateCallback = std::function<void()>; // Ctrl+I local view
         using SceneSelectionCallback = std::function<void()>; // select all/none/invert
+        using SceneCopyPasteCallback = std::function<void()>; // Ctrl+C / Ctrl+V
+        using ScenePasteAvailableCallback = std::function<bool()>;
         using DropAssetCallback = std::function<void(const std::string&, const float*)>;
         void SetSceneCreateCallback(SceneCreateCallback cb) { m_SceneCreateCallback = std::move(cb); }
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
@@ -262,6 +264,9 @@ namespace Engine {
         void SetSceneSelectAllCallback(SceneSelectionCallback cb) { m_SceneSelectAllCallback = std::move(cb); }
         void SetSceneSelectNoneCallback(SceneSelectionCallback cb) { m_SceneSelectNoneCallback = std::move(cb); }
         void SetSceneSelectInvertCallback(SceneSelectionCallback cb) { m_SceneSelectInvertCallback = std::move(cb); }
+        void SetSceneCopyCallback(SceneCopyPasteCallback cb) { m_SceneCopyCallback = std::move(cb); }
+        void SetScenePasteCallback(SceneCopyPasteCallback cb) { m_ScenePasteCallback = std::move(cb); }
+        void SetScenePasteAvailableCallback(ScenePasteAvailableCallback cb) { m_ScenePasteAvailableCallback = std::move(cb); }
         void SetDropAssetCallback(DropAssetCallback cb) { m_DropAssetCallback = std::move(cb); }
         using ResizeCallback = std::function<void(int32, int32)>;
         void SetResizeCallback(ResizeCallback cb) { m_ResizeCallback = std::move(cb); }
@@ -340,6 +345,9 @@ namespace Engine {
         SceneSelectionCallback m_SceneSelectAllCallback;
         SceneSelectionCallback m_SceneSelectNoneCallback;
         SceneSelectionCallback m_SceneSelectInvertCallback;
+        SceneCopyPasteCallback m_SceneCopyCallback;
+        SceneCopyPasteCallback m_ScenePasteCallback;
+        ScenePasteAvailableCallback m_ScenePasteAvailableCallback;
         DropAssetCallback   m_DropAssetCallback;
         LayerDrawCallback   m_LayerDrawCallback;
         SceneRefreshCallback m_SceneRefreshCallback;
