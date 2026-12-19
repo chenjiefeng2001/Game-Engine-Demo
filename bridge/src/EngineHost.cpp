@@ -2154,6 +2154,7 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                             effectiveDt,
                             true,
                             paneCamera,
+                            /*advanceParticles=*/slot == 1,
                             px,
                             glY,
                             static_cast<uint32_t>(pw),
@@ -6614,7 +6615,8 @@ bool EngineHost::RenderGameViewSurface() {
         *m_RenderContext, *scene, width, height);
     const bool rendered3D = m_Application->RenderProduction3DFrame(
         *m_RenderContext, *scene, width, height, /*deltaSeconds=*/0.0f,
-        /*drawEditorOverlays=*/false, /*cameraOverride=*/gameCamera);
+        /*drawEditorOverlays=*/false, /*cameraOverride=*/gameCamera,
+        /*advanceParticles=*/false);
     m_GameViewFbo->Unbind();
     m_Application->SetProductionRenderTargetFbo(
         m_PresentationFbo->GetFramebufferID());
