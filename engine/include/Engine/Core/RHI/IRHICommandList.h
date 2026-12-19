@@ -227,6 +227,17 @@ namespace RHI {
          */
         virtual void SetUnorderedAccess(uint32 slot, IRHIBuffer* buffer) = 0;
 
+        /**
+         * @brief 绑定 SSBO 到 Graphics Shader（9.319；默认空实现）
+         *
+         * 供需要直接读取 GPU 数据缓冲的图形管线使用（例如 GPU 粒子：
+         * billboard 顶点着色器按 gl_InstanceID 索引粒子数组）。GL46
+         * 立即以 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, ...) 绑定；
+         * 其它后端可在引入图形存储描述符时再实现。
+         */
+        virtual void SetGraphicsStorageBuffer(uint32 /*slot*/,
+                                              IRHIBuffer* /*buffer*/) {}
+
         // ── Compute Shader Uniforms ──
 
         /**

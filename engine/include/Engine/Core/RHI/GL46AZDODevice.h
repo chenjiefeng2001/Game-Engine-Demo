@@ -178,6 +178,7 @@ namespace RHI {
         void SetShaderResource(uint32 set, uint32 binding, IRHITexture* texture) override;
         void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override;
         void SetUnorderedAccess(uint32 slot, IRHIBuffer* buffer) override;
+        void SetGraphicsStorageBuffer(uint32 slot, IRHIBuffer* buffer) override;
         void SetComputeFloat(const char* name, float value) override;
         void SetComputeVec3(const char* name, float x, float y, float z) override;
         void SetComputeInt(const char* name, int32_t value) override;

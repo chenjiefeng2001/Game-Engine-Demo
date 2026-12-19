@@ -244,7 +244,7 @@ void GPUParticleSystem::Render(const Mat4& viewProj) {
     m_CommandList->SetIndexBuffer(m_QuadIndexBuffer.get(), 0);
     // RHI graphics storage binding: the GL46 backend binds the buffer at the
     // declared binding slot (0) for the particle vertex shader.
-    m_CommandList->SetUnorderedAccess(0, m_ParticleBuffer.get());
+    m_CommandList->SetGraphicsStorageBuffer(0, m_ParticleBuffer.get());
     m_CommandList->SetGraphicsMat4("u_ViewProj", viewProj.Data());
     m_CommandList->DrawIndexedInstanced(kParticleQuadIndexCount,
                                         m_ActiveCount, 0, 0, 0);
