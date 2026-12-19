@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 #include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorCameraInput.h"
@@ -473,3 +474,37 @@ TEST(EditorCameraMouse, InvalidSensitivityRejected) {
 }
 
 }  // namespace
+
+TEST(EditorCameraOrbit, OrbitByStepsWrapYawClampPitchAndPreserveFocus) {
+    EditorCamera cam;
+    const Vec3 focus = cam.GetFocusPoint();
+    const float32 distance = cam.GetDistance();
+    const float32 yaw0 = cam.GetYaw();
+    const float32 pitch0 = cam.GetPitch();
+
+    cam.OrbitBy(15.0f, 0.0f);
+    EXPECT_NEAR(cam.GetYaw(), yaw0 + 15.0f, kTol);
+    EXPECT_NEAR(cam.GetPitch(), pitch0, kTol);
+    EXPECT_NEAR(cam.GetDistance(), distance, kTol);
+    EXPECT_NEAR(cam.GetFocusPoint().x, focus.x, kTol);
+
+    cam.OrbitBy(0.0f, 200.0f);
+    EXPECT_NEAR(cam.GetPitch(), 89.0f, kTol);
+    cam.OrbitBy(0.0f, -500.0f);
+    EXPECT_NEAR(cam.GetPitch(), -89.0f, kTol);
+
+    const float yawBeforeBig = cam.GetYaw();
+    cam.OrbitBy(400.0f, 0.0f);
+    EXPECT_GE(cam.GetYaw(), -180.0f);
+    EXPECT_LT(cam.GetYaw(), 180.0f);
+    EXPECT_NEAR(cam.GetYaw(), std::fmod(yawBeforeBig + 400.0f + 180.0f, 360.0f) - 180.0f, kTol);
+
+    // Non-finite input is rejected without touching the state.
+    const float yawSnapshot = cam.GetYaw();
+    cam.OrbitBy(std::numeric_limits<float>::quiet_NaN(), 10.0f);
+    EXPECT_NEAR(cam.GetYaw(), yawSnapshot, kTol);
+
+    const float* view = cam.GetViewMatrixPtr();
+    for (int i = 0; i < 16; ++i)
+        ASSERT_TRUE(std::isfinite(view[i])) << "view[" << i << "]";
+}

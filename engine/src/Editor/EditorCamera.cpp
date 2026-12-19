@@ -103,6 +103,15 @@ namespace Engine {
         RecalculateMatrices();
     }
 
+    void EditorCamera::OrbitBy(float32 yawDeltaDegrees, float32 pitchDeltaDegrees) {
+        if (!std::isfinite(yawDeltaDegrees) || !std::isfinite(pitchDeltaDegrees))
+            return;
+        m_Yaw = std::fmod(m_Yaw + yawDeltaDegrees + 180.0f, 360.0f) - 180.0f;
+        m_Pitch = std::clamp(m_Pitch + pitchDeltaDegrees, -89.0f, 89.0f);
+        m_Dirty = true;
+        RecalculateMatrices();
+    }
+
     void EditorCamera::SetRoll(float32 roll) {
         if (!std::isfinite(roll)) return;
         roll = std::fmod(roll, 360.0f);
