@@ -87,6 +87,11 @@ namespace Engine {
         /// from the degenerate world-up when looking straight down/up.
         void SetStandardView(StandardView view);
 
+        /// Relative orbit step (NumPad 2/4/6/8 in the viewport): yaw is
+        /// wrapped to [-180,180), pitch is clamped to [-89,89] to avoid the
+        /// straight-up/down degeneracy. Non-finite deltas are rejected.
+        void OrbitBy(float32 yawDeltaDegrees, float32 pitchDeltaDegrees);
+
         void LockRotation(bool lock) { m_RotationLocked = lock; }
         bool IsRotationLocked() const { return m_RotationLocked; }
 

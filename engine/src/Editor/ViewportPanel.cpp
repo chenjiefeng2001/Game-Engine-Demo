@@ -500,6 +500,21 @@ void ViewportPanel::OnImGui() {
                 ? CameraProjectionType::Orthographic
                 : CameraProjectionType::Perspective);
       }
+      // Mainstream numpad navigation: 4/6 orbit yaw, 8/2 orbit pitch,
+      // 0 frame all, decimal frame selected.
+      const float orbitStep = 15.0f * (ctrl ? -1.0f : 1.0f);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad4))
+        m_Camera->OrbitBy(-orbitStep, 0.0f);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad6))
+        m_Camera->OrbitBy(orbitStep, 0.0f);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad8))
+        m_Camera->OrbitBy(0.0f, orbitStep);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad2))
+        m_Camera->OrbitBy(0.0f, -orbitStep);
+      if (ImGui::IsKeyPressed(ImGuiKey_Keypad0))
+        FrameAll();
+      if (ImGui::IsKeyPressed(ImGuiKey_KeypadDecimal))
+        FocusOnSelected();
     }
     // Ctrl+A select all / Alt+A deselect all (mainstream selection keys).
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A) &&
