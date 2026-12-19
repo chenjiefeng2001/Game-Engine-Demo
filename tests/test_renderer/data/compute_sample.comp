@@ -1,0 +1,12 @@
+#version 450
+// Vulkan compute sampled-texture probe (9.339): sample binding 1 at centre and
+// write the RGBA value into the storage buffer (binding 0).
+//   glslangValidator -V -o compute_sample.comp.spv compute_sample.comp
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) buffer OutBlock {
+    vec4 value;
+} outBlock;
+layout(set = 0, binding = 1) uniform sampler2D u_Texture;
+void main() {
+    outBlock.value = texture(u_Texture, vec2(0.5, 0.5));
+}

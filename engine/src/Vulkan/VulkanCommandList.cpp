@@ -693,9 +693,10 @@ void VulkanCommandList::SetConstantBuffer(uint32 set, uint32 binding,
                                    ? 0 : VK_ACCESS_SHADER_READ_BIT;
           b.dstAccessMask    = VK_ACCESS_SHADER_READ_BIT;
           m_Impl->FlushBarriers();
-          vkCmdPipelineBarrier(m_Impl->cmdBuffer,
-                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+          const VkPipelineStageFlags stage =
+              pso->IsCompute() ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                               : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+          vkCmdPipelineBarrier(m_Impl->cmdBuffer, stage, stage, 0,
                                0, nullptr, 0, nullptr, 1, &b);
           vkTex->SetLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       }
@@ -715,6 +716,10 @@ void VulkanCommandList::SetConstantBuffer(uint32 set, uint32 binding,
       write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
       write.pImageInfo      = &img;
       vkUpdateDescriptorSets(m_Impl->device->GetVkDevice(), 1, &write, 0, nullptr);
+      // 9.339: bind AFTER the write (bind-then-update snapshots stale state),
+      // matching SetUnorderedAccess/SetConstantBuffer; required when a compute
+      // PSO samples a texture without another descriptor bind call.
+      m_Impl->BindDescriptorSet(dset, set);
   }
 
 // ════════════════════════════════════════════════════════════
