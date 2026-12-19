@@ -874,6 +874,99 @@ bool ViewportPanel::IsSelected(const GameObject* obj) const {
   return false;
 }
 
+std::vector<GameObject*> ViewportPanel::SelectedRootObjects() const {
+  std::vector<GameObject*> selected;
+  for (const auto& weak : m_Selection) {
+    if (auto obj = weak.lock()) {
+      if (std::find(selected.begin(), selected.end(), obj.get()) == selected.end())
+        selected.push_back(obj.get());
+    }
+  }
+  if (selected.size() <= 1) return selected;
+  // Only subtree roots move: an ancestor and its descendant cannot be
+  // aligned independently (moving the parent changes the child's world).
+  std::vector<GameObject*> roots;
+  for (GameObject* obj : selected) {
+    bool hasSelectedAncestor = false;
+    for (GameObject* parent = obj ? obj->GetParent() : nullptr; parent;
+         parent = parent->GetParent()) {
+      if (std::find(selected.begin(), selected.end(), parent) != selected.end()) {
+        hasSelectedAncestor = true;
+        break;
+      }
+    }
+    if (!hasSelectedAncestor) roots.push_back(obj);
+  }
+  return roots;
+}
+
+bool ViewportPanel::ApplyAlignmentUpdates(
+    const std::vector<AlignmentUpdate>& updates) {
+  if (updates.empty()) return false;
+  struct Before {
+    GameObject* object = nullptr;
+    TransformChangeCommand::Entry entry;
+  };
+  std::vector<Before> before;
+  before.reserve(updates.size());
+  for (const AlignmentUpdate& update : updates) {
+    if (!update.object) continue;
+    before.push_back({update.object, TransformChangeCommand::Capture(*update.object)});
+  }
+  if (before.empty()) return false;
+  for (const AlignmentUpdate& update : updates) {
+    if (!update.object) continue;
+    ApplyWorldDeltaToTransform(update.object->GetTransform(), update.worldDelta);
+  }
+  std::vector<TransformChangeCommand::Entry> entries;
+  for (Before& b : before) {
+    TransformChangeCommand::Entry after = TransformChangeCommand::Capture(*b.object);
+    if (after.newValue != b.entry.oldValue) {
+      b.entry.newValue = std::move(after.newValue);
+      entries.push_back(std::move(b.entry));
+    }
+  }
+  if (entries.empty()) return false;
+  UndoManager::Get().GetGlobalStack().PushCommand(
+      std::make_unique<TransformChangeCommand>(std::move(entries)));
+  return true;
+}
+
+bool ViewportPanel::AlignSelection(SelectionAlignAxis axis,
+                                   SelectionAlignMode mode,
+                                   bool relativeToActive) {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.empty()) return false;
+  GameObject* reference = nullptr;
+  if (relativeToActive) {
+    auto active = m_SelectedObject.lock();
+    reference = active.get();
+    if (!reference) return false;
+  }
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionAlign(roots, axis, mode, reference);
+  return ApplyAlignmentUpdates(updates);
+}
+
+bool ViewportPanel::AlignSelectionRotationToActive() {
+  auto active = m_SelectedObject.lock();
+  if (!active) return false;
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.size() < 2) return false;
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionRotationAlign(roots, *active);
+  return ApplyAlignmentUpdates(updates);
+}
+
+bool ViewportPanel::DistributeSelection(SelectionAlignAxis axis,
+                                        SelectionDistributeMode mode) {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.size() < 3) return false;
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionDistribute(roots, axis, mode);
+  return ApplyAlignmentUpdates(updates);
+}
+
 void ViewportPanel::FocusOnSelected() {
   auto sel = m_SelectedObject.lock();
   if (!sel || !m_Camera)
@@ -1002,6 +1095,57 @@ void ViewportPanel::HandleViewportContextMenu() {
     ImGui::Separator();
     if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Focus", "F"))
       FocusOnSelected();
+    if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Focus", "F"))
+      FocusOnSelected();
+    const std::vector<GameObject*> roots = SelectedRootObjects();
+    static const char* kAxes[3] = {"X", "Y", "Z"};
+    static const char* kAlignModes[3] = {"Min", "Center", "Max"};
+    if (ImGui::BeginMenu("Align")) {
+      for (int axis = 0; axis < 3; ++axis) {
+        for (int mode = 0; mode < 3; ++mode) {
+          char label[48];
+          std::snprintf(label, sizeof(label), "%s %s", kAlignModes[mode], kAxes[axis]);
+          if (ImGui::MenuItem(label))
+            AlignSelection(static_cast<SelectionAlignAxis>(axis),
+                           static_cast<SelectionAlignMode>(mode), false);
+        }
+        if (axis < 2) ImGui::Separator();
+      }
+      ImGui::Separator();
+      if (ImGui::BeginMenu("To Active", roots.size() > 1)) {
+        for (int axis = 0; axis < 3; ++axis) {
+          for (int mode = 0; mode < 3; ++mode) {
+            char label[48];
+            std::snprintf(label, sizeof(label), "%s %s", kAlignModes[mode], kAxes[axis]);
+            if (ImGui::MenuItem(label))
+              AlignSelection(static_cast<SelectionAlignAxis>(axis),
+                             static_cast<SelectionAlignMode>(mode), true);
+          }
+          if (axis < 2) ImGui::Separator();
+        }
+        ImGui::EndMenu();
+      }
+      if (ImGui::MenuItem("Rotation to Active", nullptr, false, roots.size() > 1))
+        AlignSelectionRotationToActive();
+      ImGui::EndMenu();
+    }
+    if (roots.size() >= 3 && ImGui::BeginMenu("Distribute")) {
+      const bool enough = roots.size() >= 3;
+      for (int axis = 0; axis < 3; ++axis) {
+        char centers[48];
+        char gaps[48];
+        std::snprintf(centers, sizeof(centers), "Centers %s", kAxes[axis]);
+        std::snprintf(gaps, sizeof(gaps), "Gaps %s", kAxes[axis]);
+        if (ImGui::MenuItem(centers, nullptr, false, enough))
+          DistributeSelection(static_cast<SelectionAlignAxis>(axis),
+                              SelectionDistributeMode::Centers);
+        if (ImGui::MenuItem(gaps, nullptr, false, enough))
+          DistributeSelection(static_cast<SelectionAlignAxis>(axis),
+                              SelectionDistributeMode::Gaps);
+        if (axis < 2) ImGui::Separator();
+      }
+      ImGui::EndMenu();
+    }
     if (ImGui::MenuItem("Isolate Selection (Local View)", "Ctrl+I")) {
       if (m_SceneIsolateCallback) m_SceneIsolateCallback();
     }
