@@ -1961,12 +1961,30 @@ namespace Engine {
         return true;
     }
 
+    namespace {
+    bool SameInstanceMaterial(const MeshComponent& a, const MeshComponent& b) {
+        return a.m_Color == b.m_Color &&
+               a.m_Shininess == b.m_Shininess &&
+               a.m_SpecularStrength == b.m_SpecularStrength &&
+               a.m_Roughness == b.m_Roughness &&
+               a.m_Metallic == b.m_Metallic &&
+               a.m_NormalStrength == b.m_NormalStrength &&
+               a.m_ParallaxScale == b.m_ParallaxScale &&
+               a.m_DisplacementStrength == b.m_DisplacementStrength &&
+               a.m_NormalMap == b.m_NormalMap &&
+               a.m_HeightMap == b.m_HeightMap;
+    }
+    } // namespace
+
     void MeshRenderer::Render(const std::vector<GameObject*>& objects) {
         m_HiZCulled = 0;
+        m_LastInstancedBatches = 0;
+        m_LastInstancedInstances = 0;
         if (!m_Shader || (!m_Camera && !m_UseRawMatrices))
             return;
 
         m_Shader->Bind();
+        m_Shader->SetInt("u_Instanced", 0);
         // UI-EC EC-05 (v1.26): propagate the view mode to the lit shader so
         // Unlit/debug channels are actually produced by the GPU, not by a
         // managed-side tint that would fake the result.
@@ -2075,7 +2093,8 @@ namespace Engine {
         }
 
         // ── 遍历所有 GameObject 并渲染带 MeshComponent 的 ──
-        for (auto* obj : objects) {
+        for (size_t objIndex = 0; objIndex < objects.size(); ++objIndex) {
+            auto* obj = objects[objIndex];
             if (!obj || !obj->IsActive()) continue;
 
             auto* meshComp = obj->GetComponent<MeshComponent>();
@@ -2483,13 +2502,78 @@ namespace Engine {
                 EndSkinnedDraw(*m_Shader);
                 continue;
             }
+
+            // MeshRenderer-level instancing (9.317): gather consecutive static
+            // objects sharing the same mesh + material state into one batch.
+            std::vector<Mat4> batchMatrices;
+            if (m_InstancingEnabled && m_Context.SupportsInstancedDrawing() &&
+                !obj->GetComponent<SkinningComponent>()) {
+                batchMatrices.push_back(worldMatrix);
+                size_t scan = objIndex + 1;
+                while (scan < objects.size()) {
+                    GameObject* other = objects[scan];
+                    if (!other || !other->IsActive()) break;
+                    auto* omc = other->GetComponent<MeshComponent>();
+                    if (!omc || !omc->m_Visible || !omc->HasMesh()) break;
+                    if (other->GetComponent<SkinningComponent>()) break;
+                    if (omc->GetMesh().get() != meshComp->GetMesh().get()) break;
+                    if (omc->GetAssetIdentity() != meshComp->GetAssetIdentity()) break;
+                    if (omc->GetMaterialOverride().get() !=
+                        meshComp->GetMaterialOverride().get()) break;
+                    if (!SameInstanceMaterial(*meshComp, *omc)) break;
+                    const auto ogpu = GetOrCreateGpuMesh(
+                        omc->GetMesh(), omc->GetAssetIdentity());
+                    if (!ogpu || ogpu.get() != gpu.get()) break;
+
+                    const Mat4& otherWorld =
+                        other->GetTransform().GetWorldMatrix();
+                    glm::mat4 otherModel;
+                    std::memcpy(&otherModel, otherWorld.data,
+                                sizeof(float) * 16);
+                    glm::vec3 centerW;
+                    float radius;
+                    MeshWorldSphere(otherModel, ogpu->LocalBoundsMin(),
+                                    ogpu->LocalBoundsMax(), centerW, radius);
+                    radius += 0.5f * std::abs(omc->m_DisplacementStrength);
+                    bool culled =
+                        SphereOutsideFrustum(centerW, radius, cameraPlanes);
+                    if (!culled && m_HiZTest) {
+                        HiZOcclusionInput hizInput;
+                        if (ComputeHiZOcclusionInput(centerW, radius, viewGlm,
+                                                     projGlm, &hizInput) &&
+                            m_HiZTest(hizInput)) {
+                            ++m_HiZCulled;
+                            culled = true;
+                        }
+                    }
+                    if (!culled) batchMatrices.push_back(otherWorld);
+                    ++scan;
+                }
+                objIndex = scan - 1;
+            }
+            const uint32_t instanceCount =
+                static_cast<uint32_t>(batchMatrices.size());
+            const bool useInstanced = instanceCount >= 2;
+
+            if (useInstanced) {
+                m_Shader->SetInt("u_Instanced", 1);
+                m_Context.SetInstanceTransforms(batchMatrices.data(),
+                                                instanceCount);
+                ++m_LastInstancedBatches;
+                m_LastInstancedInstances += instanceCount;
+            }
             if (gpu->Spans().empty()) {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);
                 else
                     ApplyMeshMaterialBinding(*gpu, *m_Shader);
                 gpu->GetVertexArray()->Bind();
-                m_Context.DrawIndexed(gpu->GetVertexArray());
+                if (useInstanced) {
+                    m_Context.DrawIndexedInstanced(gpu->GetVertexArray(),
+                                                   instanceCount);
+                } else {
+                    m_Context.DrawIndexed(gpu->GetVertexArray());
+                }
             } else {
                 if (materialOverride)
                     ApplyMaterialBinding(*materialOverride, *m_Shader);
@@ -2497,11 +2581,19 @@ namespace Engine {
                     if (!materialOverride)
                         ApplyMeshMaterialBinding(*gpu, *m_Shader,
                                                  span.materialIndex);
-                    m_Context.DrawIndexedRange(gpu->GetVertexArray(),
-                                               span.firstIndex,
-                                               span.indexCount);
+                    if (useInstanced) {
+                        m_Context.DrawIndexedInstancedRange(
+                            gpu->GetVertexArray(), span.firstIndex,
+                            span.indexCount, instanceCount);
+                    } else {
+                        m_Context.DrawIndexedRange(gpu->GetVertexArray(),
+                                                   span.firstIndex,
+                                                   span.indexCount);
+                    }
                 }
             }
+            if (useInstanced)
+                m_Shader->SetInt("u_Instanced", 0);
         }
 
     m_Shader->Unbind();

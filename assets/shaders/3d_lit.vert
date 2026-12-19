@@ -17,6 +17,10 @@ uniform int u_MorphCount=0;
 uniform float u_MorphWeights[4];
 layout(std430, binding=5) readonly buffer MorphTangents { vec4 u_MorphTangentDeltas[]; };
 uniform int u_MorphTangentVertexCount=0;
+// Per-instance model matrices (9.317): MeshRenderer binds the batch at
+// binding 6 and toggles u_Instanced; non-instanced draws keep u_Model/u_MVP.
+layout(std430, binding=6) readonly buffer InstanceModels { mat4 u_InstanceModels[]; };
+uniform int u_Instanced=0;
 out vec3 v_WorldPos,v_ViewPos,v_Normal,v_Tangent,v_Bitangent,v_ViewDir;
 out vec2 v_TexCoord;out float v_Displacement;out vec4 v_LightSpacePos;
 out vec4 v_VertexColor;out vec2 v_TexCoord2;out vec2 v_TexCoord3;
@@ -51,20 +55,25 @@ void main(){
         modelNormal=mat3(skin)*morphNormal;
         modelTangent=mat3(skin)*modelTangent;
     }
-    vec4 worldPos=u_Model*vec4(modelPos,1);
+    mat4 model = (u_Instanced != 0) ? u_InstanceModels[gl_InstanceID] : u_Model;
+    vec4 worldPos = model * vec4(modelPos, 1);
+    mat3 normalMat = (u_Instanced != 0)
+        ? transpose(inverse(mat3(model))) : mat3(u_NormalMatrix);
     float disp=0;
     if(u_HasHeightMap&&u_DisplacementStrength>0){
         float h=texture(u_HeightMap,aTexCoord).r;
         disp=(h-0.5)*u_DisplacementStrength;
-        worldPos.xyz+=normalize(mat3(u_NormalMatrix)*modelNormal)*disp;
+        worldPos.xyz+=normalize(normalMat*modelNormal)*disp;
     }
     v_Displacement=disp;v_WorldPos=worldPos.xyz;v_ViewPos=(u_View*worldPos).xyz;
-    v_Normal=mat3(u_NormalMatrix)*modelNormal;
+    v_Normal=normalMat*modelNormal;
     if(length(modelTangent)>0.001){
-        v_Tangent=normalize(mat3(u_Model)*modelTangent);
+        v_Tangent=normalize(mat3(model)*modelTangent);
         v_Bitangent=normalize(cross(v_Normal,v_Tangent))*tangentSign;
-    }else{v_Tangent=mat3(u_Model)*normalize(cross(modelNormal,vec3(0,0,1)));v_Bitangent=cross(v_Normal,v_Tangent);}
+    }else{v_Tangent=mat3(model)*normalize(cross(modelNormal,vec3(0,0,1)));v_Bitangent=cross(v_Normal,v_Tangent);}
     v_TexCoord=aTexCoord;v_TexCoord2=a_TexCoord12.xy;v_TexCoord3=a_TexCoord12.zw;v_VertexColor=a_VertexColor;v_ViewDir=(u_View*vec4(0,0,0,1)-u_View*worldPos).xyz;
     v_LightSpacePos=u_LightSpaceMatrix*worldPos;
-    gl_Position=u_MVP*vec4(modelPos,1);
+    gl_Position=(u_Instanced != 0)
+        ? u_Projection * u_View * worldPos
+        : u_MVP * vec4(modelPos, 1);
 }

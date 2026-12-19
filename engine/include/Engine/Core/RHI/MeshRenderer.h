@@ -248,6 +248,15 @@ namespace AssetImport { struct MeshMaterialBinding; }
         void RenderDeferred(const std::vector<GameObject*>& objects,
                             std::shared_ptr<Shader> lightShader);
 
+        // ── MeshRenderer-level instancing (9.317) ──
+        // Eligible static objects sharing one mesh/material are collapsed
+        // into a single DrawIndexedInstanced call when the context supports
+        // real instanced drawing.
+        void SetInstancingEnabled(bool enable) { m_InstancingEnabled = enable; }
+        bool IsInstancingEnabled() const { return m_InstancingEnabled; }
+        uint32_t GetLastInstancedBatchCount() const { return m_LastInstancedBatches; }
+        uint32_t GetLastInstancedInstanceCount() const { return m_LastInstancedInstances; }
+
         // ── 主渲染入口 ──
         void Render(const std::vector<GameObject*>& objects);
 
@@ -383,6 +392,9 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // ── 统计 ──
         mutable uint32 m_LastTotalObjects = 0;
         mutable uint32 m_LastVisibleObjects = 0;
+        bool m_InstancingEnabled = true;
+        uint32_t m_LastInstancedBatches = 0;
+        uint32_t m_LastInstancedInstances = 0;
 
         // ════════════════════════════════════
         // v1 旧路径 GPU 资源（向后兼容）

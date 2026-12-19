@@ -24,6 +24,10 @@ namespace Engine {
 	OpenGLContext::~OpenGLContext()
 	{
 		CleanupGPUQueries();
+		if (m_InstanceSsbo && glfwGetCurrentContext()) {
+			m_GL.DeleteBuffers(1, &m_InstanceSsbo);
+			m_InstanceSsbo = 0;
+		}
 	}
 
 	void OpenGLContext::SetAntiAliasingConfig(const AntiAliasingConfig& config)
@@ -131,7 +135,59 @@ void OpenGLContext::DrawIndexed(const std::shared_ptr<VertexArray>& va)
 		}
 	}
 
-void OpenGLContext::DrawIndexed_RHI(const std::shared_ptr<RHI::IRHIVertexArray>& va)
+	void OpenGLContext::SetInstanceTransforms(const Mat4* matrices, uint32 count) {
+		m_InstanceTransforms.resize(static_cast<size_t>(count) * 16u);
+		for (uint32 i = 0; i < count; ++i) {
+			std::memcpy(&m_InstanceTransforms[static_cast<size_t>(i) * 16u],
+			            matrices[i].data, sizeof(float) * 16);
+		}
+	}
+
+	void OpenGLContext::DrawIndexedInstanced(
+		const std::shared_ptr<VertexArray>& va, uint32 instanceCount) {
+		if (!va || instanceCount == 0) return;
+		va->Bind();
+		const auto& indexBuffer = va->GetIndexBuffer();
+		if (!indexBuffer) return;
+		const uint32 available = indexBuffer->GetCount();
+		if (available == 0) return;
+		DrawIndexedInstancedRange(va, 0, available, instanceCount);
+	}
+
+	void OpenGLContext::DrawIndexedInstancedRange(
+		const std::shared_ptr<VertexArray>& va, uint32 firstIndex,
+		uint32 indexCount, uint32 instanceCount) {
+		if (!va || indexCount == 0 || instanceCount == 0) return;
+		const auto& indexBuffer = va->GetIndexBuffer();
+		if (!indexBuffer) return;
+		const uint32 available = indexBuffer->GetCount();
+		if (firstIndex > available || indexCount > available - firstIndex) return;
+		if (m_InstanceTransforms.size() <
+		    static_cast<size_t>(instanceCount) * 16u) return;
+
+		if (m_InstanceSsbo == 0) {
+			m_GL.GenBuffers(1, &m_InstanceSsbo);
+			if (m_InstanceSsbo == 0) return;
+		}
+		va->Bind();
+		m_GL.BindBuffer(GL_SHADER_STORAGE_BUFFER, m_InstanceSsbo);
+		m_GL.BufferData(GL_SHADER_STORAGE_BUFFER,
+		                static_cast<GLsizeiptr>(m_InstanceTransforms.size() *
+		                                        sizeof(float)),
+		                m_InstanceTransforms.data(), GL_STREAM_DRAW);
+		m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, m_InstanceSsbo);
+		const void* offset = reinterpret_cast<const void*>(
+			static_cast<uintptr_t>(firstIndex) * sizeof(uint32));
+		m_GL.DrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT,
+		                           offset, instanceCount);
+		++m_DrawCallCount;
+		m_TriangleCount += (indexCount / 3) * instanceCount;
+		m_VertexCount += indexCount * instanceCount;
+		m_GL.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0);
+		m_GL.BindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+	}
+
+	void OpenGLContext::DrawIndexed_RHI(const std::shared_ptr<RHI::IRHIVertexArray>& va)
 	{
 		va->Bind();
 		uint32 indexCount = va->GetIndexCount();

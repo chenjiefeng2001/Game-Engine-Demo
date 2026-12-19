@@ -27,6 +27,13 @@ namespace Engine {
 		void DrawIndexed(const std::shared_ptr<VertexArray>& va) override;
 		void DrawIndexedRange(const std::shared_ptr<VertexArray>& va,
 		                      uint32 firstIndex, uint32 indexCount) override;
+		bool SupportsInstancedDrawing() const override { return true; }
+		void SetInstanceTransforms(const Mat4* matrices, uint32 count) override;
+		void DrawIndexedInstanced(const std::shared_ptr<VertexArray>& va,
+		                          uint32 instanceCount) override;
+		void DrawIndexedInstancedRange(const std::shared_ptr<VertexArray>& va,
+		                               uint32 firstIndex, uint32 indexCount,
+		                               uint32 instanceCount) override;
 		void DrawIndexed_RHI(const std::shared_ptr<RHI::IRHIVertexArray>& va) override;
 		void OnResize(int32 width, int32 height) override;
 
@@ -155,6 +162,10 @@ namespace Engine {
 		bool m_XRayActive = false;
 		bool m_XRayDepthTestWasEnabled = false;
 		bool m_XRayBlendWasEnabled = false;
+
+		// ── 实例化绘制（9.317）：binding 6 的 mat4 数组 ──
+		uint32 m_InstanceSsbo = 0;
+		std::vector<float> m_InstanceTransforms;
 
 		// ── 显存占用估算 ──
 		uint64 m_TextureVRAMBytes = 0;

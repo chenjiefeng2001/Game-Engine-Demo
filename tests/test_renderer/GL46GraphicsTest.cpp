@@ -1412,6 +1412,96 @@ TEST_F(GL46GraphicsTest, InstancedIndexedDrawRendersBothInstances) {
     EXPECT_LT(right[0], 16) << "R=" << (int)right[0];
 }
 
+TEST_F(GL46GraphicsTest, MeshRendererInstancesShareOneDrawCall) {
+    // 9.317: MeshRenderer collapses consecutive static objects that share a
+    // mesh + material into a single instanced draw. Two translated quads
+    // cover the left/right halves of the target.
+    auto shader = fixture_.factory->CreateShaderFromStages({
+        {ShaderStageType::Vertex, ShaderSourceType::GLSL, std::string(R"(
+#version 460 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 u_Model;
+uniform mat4 u_View;
+uniform mat4 u_Projection;
+uniform mat4 u_MVP;
+uniform int u_Instanced = 0;
+layout(std430, binding = 6) readonly buffer InstanceModels { mat4 u_Models[]; };
+void main() {
+    mat4 model = (u_Instanced != 0) ? u_Models[gl_InstanceID] : u_Model;
+    gl_Position = (u_Instanced != 0)
+        ? u_Projection * u_View * model * vec4(aPos, 1.0)
+        : u_MVP * vec4(aPos, 1.0);
+}
+)")},
+        {ShaderStageType::Fragment, ShaderSourceType::GLSL, std::string(R"(
+#version 460 core
+uniform vec4 u_ObjectColor;
+out vec4 o_Color;
+void main() { o_Color = u_ObjectColor; }
+)")},
+    });
+    ASSERT_TRUE(shader != nullptr);
+    ASSERT_FALSE(shader->IsFailed());
+    ASSERT_TRUE(shader->IsLoaded());
+
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+    renderer.SetShader(shader);
+    renderer.SetCameraMatrices(Engine::Mat4{}, Engine::Mat4{},
+                               Engine::Vec3(0.0f, 0.0f, 5.0f));
+
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(-0.5f, -0.5f, 0.0f);
+    vertices[1].position = Engine::Vec3(0.5f, -0.5f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.5f, 0.5f, 0.0f);
+    vertices[3].position = Engine::Vec3(-0.5f, 0.5f, 0.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 2, 0, 2, 3});
+
+    auto makeObject = [&](const char* name, float x) {
+        auto object = std::make_shared<Engine::GameObject>(name);
+        auto* mc = object->AddComponent<Engine::MeshComponent>();
+        mc->SetMesh(mesh);
+        object->GetTransform().SetPosition(x, 0.0f, 0.0f);
+        return object;
+    };
+    auto left = makeObject("Left", -0.5f);
+    auto right = makeObject("Right", 0.5f);
+    std::vector<Engine::GameObject*> objects = {left.get(), right.get()};
+    auto* leftComp = left->GetComponent<Engine::MeshComponent>();
+    auto* rightComp = right->GetComponent<Engine::MeshComponent>();
+    ASSERT_NE(leftComp, nullptr);
+    ASSERT_NE(rightComp, nullptr);
+
+    fixture_.ClearBlack();
+    fixture_.gl->Viewport(0, 0, kSize, kSize);
+    (void)fixture_.context->GetAndResetDrawCallCount();
+    renderer.Render(objects);
+    fixture_.gl->Finish();
+
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 1u)
+        << "both instances must collapse into one instanced draw";
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedInstanceCount(), 2u);
+    const auto leftPx = fixture_.ReadPixel(32, 64);
+    const auto rightPx = fixture_.ReadPixel(96, 64);
+    EXPECT_GT(leftPx[0], 240) << "left instance missing";
+    EXPECT_GT(rightPx[0], 240) << "right instance missing";
+
+    // Different material state breaks the batch: two ordinary draws.
+    rightComp->m_Color = Engine::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    fixture_.ClearBlack();
+    fixture_.gl->Viewport(0, 0, kSize, kSize);
+    (void)fixture_.context->GetAndResetDrawCallCount();
+    renderer.Render(objects);
+    fixture_.gl->Finish();
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 2u);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 0u);
+    const auto tinted = fixture_.ReadPixel(96, 64);
+    EXPECT_GT(tinted[0], 200) << "right half should be red";
+    EXPECT_LT(tinted[1], 32) << "right half should be red";
+}
+
 TEST_F(GL46GraphicsTest, DofCocPixel) {
     Rendering::PostProcessPipeline pipeline;
     ASSERT_TRUE(pipeline.Initialize(*fixture_.device));
