@@ -5,6 +5,7 @@
 #include <string>
 #include "Engine/Types.h"
 #include "Engine/Core/ViewMode.h"
+#include "Engine/Core/RHI/MathTypes.h"
 #include "Engine/Core/BufferVisualization.h"
 #include "Engine/Core/LightingDebug.h"
 #include "Engine/Core/GeometryDebug.h"
@@ -58,6 +59,34 @@ namespace Engine {
 		                              uint32 firstIndex, uint32 indexCount) {
 			(void)firstIndex; (void)indexCount;
 			DrawIndexed(va);
+		}
+
+		/**
+		 * @brief Whether this context implements real instanced drawing (9.317).
+		 *
+		 * Batch paths (MeshRenderer) only collapse repeated draws into one
+		 * instanced call when this is true; otherwise they keep one draw per
+		 * object.
+		 */
+		virtual bool SupportsInstancedDrawing() const { return false; }
+
+		/** Feed per-instance model matrices consumed by the instanced shader
+		 *  (column-major Mat4 array, binding 6 for the GL backend). */
+		virtual void SetInstanceTransforms(const Mat4* /*matrices*/,
+		                                   uint32 /*count*/) {}
+
+		/** Draw the whole index buffer once per instance. */
+		virtual void DrawIndexedInstanced(const std::shared_ptr<VertexArray>& va,
+		                                  uint32 instanceCount) {
+			for (uint32 i = 0; i < instanceCount; ++i) DrawIndexed(va);
+		}
+
+		/** Instanced draw of an index sub-range (index units, GL semantics). */
+		virtual void DrawIndexedInstancedRange(const std::shared_ptr<VertexArray>& va,
+		                                       uint32 firstIndex, uint32 indexCount,
+		                                       uint32 instanceCount) {
+			for (uint32 i = 0; i < instanceCount; ++i)
+				DrawIndexedRange(va, firstIndex, indexCount);
 		}
 
 		/**
