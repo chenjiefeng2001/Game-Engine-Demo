@@ -33,6 +33,7 @@
 #include "Engine/Rendering/HiZPyramid.h"
 #include "Engine/Rendering/IBLBaker.h"
 #include "Engine/Rendering/PostProcessPipeline.h" // GetJitterOffset (TAA)
+#include "Engine/Rendering/GPUParticleSystem.h"
 #include "Engine/Core/PostProcessingDebug.h"       // AAType
 // HRC-3 P1：production scene render（sprite batch 路径）。刻意**不**引入
 // ViewportPanel / EngineEditor 的任何渲染依赖（P1-H1 / P1-H2）。
@@ -200,6 +201,11 @@ void Application::Shutdown() {
   if (m_Production3DMeshRenderer) {
     m_Production3DMeshRenderer->SetIBL(nullptr);
   }
+  if (m_ProductionParticles) {
+    m_ProductionParticles->Shutdown();
+    m_ProductionParticles.reset();
+  }
+  m_ProductionParticlesEnabled = false;
   if (m_ProductionIBLBaker) {
     m_ProductionIBLBaker.reset();
     m_ProductionIBLBaked = false;
@@ -1328,6 +1334,104 @@ bool Application::InitProduction3DRenderResources(IRenderContext &context) {
   }
 
   return true;
+}
+
+bool Application::ConfigureProductionParticles(
+    const GPUParticleConfig& config) {
+  if (!m_ProductionRenderGraphDevice) {
+    Log::Warn("[Particles] production RHI device unavailable "
+              "(headless or GL not initialized)");
+    return false;
+  }
+  auto particles = std::make_unique<GPUParticleSystem>();
+  if (!particles->Initialize(*m_ProductionRenderGraphDevice, config)) {
+    Log::Warn("[Particles] failed to initialize production GPU particles");
+    return false;
+  }
+  m_ProductionParticles = std::move(particles);
+  m_ProductionParticlesEnabled = true;
+  Log::Info("[Particles] production GPU particles configured ({} max)",
+            config.maxParticles);
+  return true;
+}
+
+bool Application::ProductionParticlesReady() const {
+  return m_ProductionParticles && m_ProductionParticles->IsValid();
+}
+
+uint32_t Application::ProductionParticleActiveCount() const {
+  return m_ProductionParticles ? m_ProductionParticles->GetActiveCount() : 0u;
+}
+
+void Application::SpawnProductionParticles(uint32_t count) {
+  if (m_ProductionParticles && m_ProductionParticles->IsValid())
+    m_ProductionParticles->Spawn(count);
+}
+
+void Application::RenderProductionParticles(const Mat4& viewProj,
+                                            uint32_t width, uint32_t height) {
+  if (!m_ProductionParticlesEnabled || !m_ProductionParticles ||
+      !m_ProductionParticles->IsValid() || !m_GL || width == 0 || height == 0)
+    return;
+  auto* gl = m_GL;
+  // Isolate particle draw state (the GL46 command list binds its own PSO,
+  // VAO, blend/depth/cull state) so post/overlay passes are unaffected.
+  GLint savedFbo = 0;
+  GLint savedViewport[4] = {0, 0, 0, 0};
+  GLint savedProgram = 0;
+  GLint savedVao = 0;
+  GLint savedDepthFunc = 0;
+  GLint savedDepthMask = GL_TRUE;
+  GLint savedSrcRgb = GL_ONE, savedDstRgb = GL_ZERO;
+  GLint savedSrcA = GL_ONE, savedDstA = GL_ZERO;
+  GLint savedScissor[4] = {0, 0, 0, 0};
+  GLint savedPolygon[2] = {GL_FILL, GL_FILL};
+  GLboolean savedColorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+  gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &savedFbo);
+  gl->GetIntegerv(GL_VIEWPORT, savedViewport);
+  gl->GetIntegerv(GL_CURRENT_PROGRAM, &savedProgram);
+  gl->GetIntegerv(GL_VERTEX_ARRAY_BINDING, &savedVao);
+  gl->GetIntegerv(GL_DEPTH_FUNC, &savedDepthFunc);
+  gl->GetIntegerv(GL_DEPTH_WRITEMASK, &savedDepthMask);
+  gl->GetIntegerv(GL_BLEND_SRC_RGB, &savedSrcRgb);
+  gl->GetIntegerv(GL_BLEND_DST_RGB, &savedDstRgb);
+  gl->GetIntegerv(GL_BLEND_SRC_ALPHA, &savedSrcA);
+  gl->GetIntegerv(GL_BLEND_DST_ALPHA, &savedDstA);
+  gl->GetIntegerv(GL_SCISSOR_BOX, savedScissor);
+  gl->GetIntegerv(GL_POLYGON_MODE, savedPolygon);
+  gl->GetBooleanv(GL_COLOR_WRITEMASK, savedColorMask);
+  const GLboolean savedBlend = gl->IsEnabled(GL_BLEND);
+  const GLboolean savedDepth = gl->IsEnabled(GL_DEPTH_TEST);
+  const GLboolean savedCull = gl->IsEnabled(GL_CULL_FACE);
+  const GLboolean savedScissorEnabled = gl->IsEnabled(GL_SCISSOR_TEST);
+
+  gl->BindFramebuffer(GL_FRAMEBUFFER, m_ProductionRenderTargetFbo);
+  gl->Viewport(0, 0, static_cast<GLsizei>(width),
+               static_cast<GLsizei>(height));
+  gl->Disable(GL_SCISSOR_TEST);
+  m_ProductionParticles->Render(viewProj);
+
+  gl->BindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(savedFbo));
+  gl->Viewport(savedViewport[0], savedViewport[1], savedViewport[2],
+               savedViewport[3]);
+  gl->UseProgram(static_cast<GLuint>(savedProgram));
+  gl->BindVertexArray(static_cast<GLuint>(savedVao));
+  gl->DepthFunc(static_cast<GLenum>(savedDepthFunc));
+  gl->DepthMask(savedDepthMask != 0 ? GL_TRUE : GL_FALSE);
+  gl->BlendFuncSeparate(static_cast<GLenum>(savedSrcRgb),
+                        static_cast<GLenum>(savedDstRgb),
+                        static_cast<GLenum>(savedSrcA),
+                        static_cast<GLenum>(savedDstA));
+  gl->PolygonMode(GL_FRONT_AND_BACK, static_cast<GLenum>(savedPolygon[0]));
+  gl->ColorMask(savedColorMask[0], savedColorMask[1], savedColorMask[2],
+                savedColorMask[3]);
+  gl->Scissor(savedScissor[0], savedScissor[1], savedScissor[2],
+              savedScissor[3]);
+  if (savedBlend) gl->Enable(GL_BLEND); else gl->Disable(GL_BLEND);
+  if (savedDepth) gl->Enable(GL_DEPTH_TEST); else gl->Disable(GL_DEPTH_TEST);
+  if (savedCull) gl->Enable(GL_CULL_FACE); else gl->Disable(GL_CULL_FACE);
+  if (savedScissorEnabled) gl->Enable(GL_SCISSOR_TEST);
+  else gl->Disable(GL_SCISSOR_TEST);
 }
 
 void Application::SetProductionSurfaceGeneration(uint64_t generation) {
@@ -3205,6 +3309,15 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   const Mat4 projMat =
       *reinterpret_cast<const Mat4 *>(activeCamera->GetProjectionMatrixPtr());
 
+  // 9.337: production GPU particles update once per full-frame main render;
+  // pane/override frames reuse the current particle state without stepping.
+  const bool productionParticleMainFrame =
+      cameraOverride == nullptr && viewportWidth == 0;
+  if (productionParticleMainFrame && m_ProductionParticlesEnabled &&
+      m_ProductionParticles && m_ProductionParticles->IsValid()) {
+    m_ProductionParticles->Update(deltaSeconds);
+  }
+
   // TAA jitter (9.282): sub-pixel projection offset applied ONLY to the
   // visible mesh pass; picking, Hi-Z and gizmos keep the pristine
   // projection. Skipped on the first frame (no history to compensate).
@@ -3527,6 +3640,12 @@ bool Application::RenderProduction3DFrame(IRenderContext &context, Scene &scene,
   if (!taaRan && m_ProductionFxaaEnabled && m_PostFxEnabled &&
       viewportWidth <= 0 && aaChannel) {
     RenderProductionFxaaPost(targetWidth, targetHeight);
+  }
+  if (productionParticleMainFrame && m_ProductionParticlesEnabled &&
+      m_ProductionParticles && m_ProductionParticles->IsValid()) {
+    Mat4 particleViewProj;
+    Mat4Multiply(projMat, viewMat, particleViewProj);
+    RenderProductionParticles(particleViewProj, targetWidth, targetHeight);
   }
 
   // Hi-Z: build next frame's occlusion pyramid from this frame's

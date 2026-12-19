@@ -55,6 +55,8 @@ class SceneRenderer;
 class MeshRenderer;
 class GameObject;
 class Mesh;
+class GPUParticleSystem;
+struct GPUParticleConfig;
 
 namespace AssetImport {
 struct MeshMaterialBinding;
@@ -438,6 +440,23 @@ public:
   uint32_t ProductionHiZCulledCount() const;
   bool ProductionHiZOccluded(float nearestForwardDepth, float ndcMinX,
                              float ndcMinY, float ndcMaxX, float ndcMaxY);
+
+  // ── Production GPU particles (9.337, opt-in; default off) ──
+  // Uses the production GL46 RHI device: compute update + instanced
+  // billboards rendered into the presentation target on full-frame frames.
+  bool ConfigureProductionParticles(const GPUParticleConfig& config);
+  void SetProductionParticlesEnabled(bool enabled) {
+    m_ProductionParticlesEnabled = enabled;
+  }
+  bool ProductionParticlesEnabled() const {
+    return m_ProductionParticlesEnabled;
+  }
+  bool ProductionParticlesReady() const;
+  uint32_t ProductionParticleActiveCount() const;
+  void SpawnProductionParticles(uint32_t count);
+  GPUParticleSystem* GetProductionParticles() {
+    return m_ProductionParticles.get();
+  }
 
   // ── Production audio (canonical IAudioEngine, Stack 2) ──
   // Owned by the "Audio" subsystem (Resources phase; skipped when
@@ -1028,6 +1047,12 @@ private:
   std::unique_ptr<RHI::IRHIDevice> m_ProductionRenderGraphDevice;
   RHI::IRHICommandQueue* m_ProductionRenderGraphQueue = nullptr;
   std::unique_ptr<Rendering::TransientHeap> m_ProductionTransientHeap;
+  // 9.337: declared after the RHI device so reverse-order destruction
+  // releases particle RHI resources before the device.
+  std::unique_ptr<GPUParticleSystem> m_ProductionParticles;
+  bool m_ProductionParticlesEnabled = false;
+  void RenderProductionParticles(const Mat4& viewProj, uint32_t width,
+                                 uint32_t height);
 
   // ── HRC-3 D3：production pick pass 资源 ──
   // 遵循 D3 Step 2 冻结的 U1/U3：R32I attachment 1 + 专用 pick shader。

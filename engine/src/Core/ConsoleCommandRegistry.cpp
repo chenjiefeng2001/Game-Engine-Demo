@@ -10,6 +10,7 @@
 #include "Engine/Core/PostProcessingDebug.h"
 #include "Engine/Debug/ScreenshotCapture.h"
 #include "Engine/Application.h"
+#include "Engine/Rendering/GPUParticleSystem.h"
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Audio/AudioSystem.h"
 #include <algorithm>
@@ -627,6 +628,51 @@ void ConsoleCommandRegistry::RegisterBuiltins() {
             } else {
                 out = "^1Invalid r_bloom argument:^7 '" + args[1] +
                       "'  Usage: r_bloom on|off";
+            }
+        }
+    });
+
+    Register({
+        "r_particles",
+        "开关生产帧 GPU 粒子（RHI compute；默认关，支持 burst 发射）",
+        "r_particles [on|off|burst]",
+        [](const std::vector<std::string>& args, std::string& out) {
+            Application* app = Application::GetInstance();
+            if (!app) {
+                out = "^3No application instance; GPU particles unavailable^7";
+                return;
+            }
+            if (args.size() < 2) {
+                out = std::string("GPU particles: ") +
+                      (app->ProductionParticlesEnabled() ? "ON" : "OFF") +
+                      (app->ProductionParticlesReady() ? " (ready)"
+                                                       : " (not configured)");
+                return;
+            }
+            const std::string arg = ToLower(args[1]);
+            if (arg == "on" || arg == "1") {
+                if (!app->ProductionParticlesReady() &&
+                    !app->ConfigureProductionParticles(GPUParticleConfig{})) {
+                    out = "^1GPU particles unavailable (no production RHI device)^7";
+                    return;
+                }
+                app->SetProductionParticlesEnabled(true);
+                out = "^2GPU particles ON^7";
+            } else if (arg == "off" || arg == "0") {
+                app->SetProductionParticlesEnabled(false);
+                out = "^2GPU particles OFF^7";
+            } else if (arg == "burst") {
+                if (!app->ProductionParticlesReady() &&
+                    !app->ConfigureProductionParticles(GPUParticleConfig{})) {
+                    out = "^1GPU particles unavailable (no production RHI device)^7";
+                    return;
+                }
+                app->SetProductionParticlesEnabled(true);
+                app->SpawnProductionParticles(256);
+                out = "^2GPU particles ON^7 (spawned 256 particles)";
+            } else {
+                out = "^1Invalid r_particles argument:^7 '" + args[1] +
+                      "'  Usage: r_particles on|off|burst";
             }
         }
     });
