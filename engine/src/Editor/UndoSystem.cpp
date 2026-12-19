@@ -1,6 +1,7 @@
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/Component.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 #include "Engine/Core/GameObject/TransformComponent.h"
 #include "Engine/Core/Scene/Scene.h"
@@ -270,6 +271,39 @@ namespace Engine {
         ids.reserve(m_Entries.size());
         for (const Entry& entry : m_Entries) ids.push_back(entry.objectID);
         return ids;
+    }
+
+    // ============================================================
+    // MeshGeometryChangeCommand (9.336)
+    // ============================================================
+    MeshGeometryChangeCommand::MeshGeometryChangeCommand(
+        uint64 objectID, std::string objectName, MeshGeometryData before,
+        MeshGeometryData after)
+        : m_ObjectID(objectID)
+        , m_ObjectName(std::move(objectName))
+        , m_Before(std::move(before))
+        , m_After(std::move(after)) {}
+
+    const char* MeshGeometryChangeCommand::GetDescription() const {
+        static std::string desc;
+        desc = "Edit Mesh " + m_ObjectName;
+        return desc.c_str();
+    }
+
+    void MeshGeometryChangeCommand::Apply(const MeshGeometryData& data) {
+        GameObject* object = UndoManager::Get().ResolveObject(m_ObjectID);
+        if (!object) return;
+        auto* meshComp = object->GetComponent<MeshComponent>();
+        auto mesh = meshComp ? meshComp->GetMesh() : nullptr;
+        if (!mesh) return;
+        RestoreMeshGeometry(*mesh, data);
+    }
+
+    void MeshGeometryChangeCommand::Execute() { Apply(m_After); }
+    void MeshGeometryChangeCommand::Undo() { Apply(m_Before); }
+
+    std::vector<uint64> MeshGeometryChangeCommand::GetAffectedObjectIDs() const {
+        return {m_ObjectID};
     }
 
     // ============================================================

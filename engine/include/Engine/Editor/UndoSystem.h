@@ -28,6 +28,7 @@
 
 #include "Engine/Types.h"
 #include "Engine/Core/Scene/Scene.h"
+#include "Engine/Editor/EditorMeshEdit.h"
 #include <string>
 #include <vector>
 #include <memory>
@@ -116,6 +117,28 @@ namespace Engine {
     private:
         void Apply(bool toNew);
         std::vector<Entry> m_Entries;
+    };
+
+    // ============================================================
+    // 2c. 网格几何编辑命令（原生网格编辑单事务撤销，9.336）
+    // ============================================================
+    class MeshGeometryChangeCommand : public UndoCommand {
+    public:
+        MeshGeometryChangeCommand(uint64 objectID, std::string objectName,
+                                  MeshGeometryData before,
+                                  MeshGeometryData after);
+
+        const char* GetDescription() const override;
+        void Execute() override;
+        void Undo() override;
+        std::vector<uint64> GetAffectedObjectIDs() const override;
+
+    private:
+        void Apply(const MeshGeometryData& data);
+        uint64 m_ObjectID = 0;
+        std::string m_ObjectName;
+        MeshGeometryData m_Before;
+        MeshGeometryData m_After;
     };
 
     // ============================================================

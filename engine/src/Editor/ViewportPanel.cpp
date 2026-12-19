@@ -471,9 +471,14 @@ void ViewportPanel::OnImGui() {
       FocusOnSelected();
     if (ImGui::IsKeyPressed(ImGuiKey_Home))
       FrameAll();
-    if (ImGui::IsKeyPressed(ImGuiKey_Delete) && m_SceneDeleteCallback &&
-        !m_SelectedObject.expired())
-      m_SceneDeleteCallback();
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete) &&
+        !m_SelectedObject.expired()) {
+      if (m_SelectionMode != SelectionMode::Object &&
+          CanEditSelectedMeshElement())
+        DeleteSelectedMeshElements();
+      else if (m_SceneDeleteCallback)
+        m_SceneDeleteCallback();
+    }
     if (!isFlying) {
       if (ImGui::IsKeyPressed(ImGuiKey_Q))
         m_CurrentTool = ViewportTool::Select;
@@ -1097,6 +1102,109 @@ bool ViewportPanel::DistributeSelection(SelectionAlignAxis axis,
   return ApplyAlignmentUpdates(updates);
 }
 
+bool ViewportPanel::CanEditSelectedMeshElement() const {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  if (!mc || !mc->HasMesh()) return false;
+  const auto mesh = mc->GetMesh();
+  if (!mesh || !mesh->IsValid()) return false;
+  if (m_SubSelection.mode != m_SelectionMode) return false;
+  const auto& indices = mesh->GetIndices();
+  if (m_SelectionMode == SelectionMode::Vertex)
+    return m_SubSelection.index < mesh->GetVertices().size();
+  if (m_SelectionMode == SelectionMode::Face)
+    return m_SubSelection.triangle < indices.size() / 3;
+  if (m_SelectionMode == SelectionMode::Edge) {
+    uint32 a = 0, b = 0;
+    return MeshEdgeEndpointsForElement(*mesh, m_SubSelection.index, a, b);
+  }
+  return false;
+}
+
+bool ViewportPanel::ApplyMeshEdit(
+    const std::function<bool(Mesh&)>& operation, bool clearSubSelection) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected || !operation) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  if (!mc || !mc->HasMesh()) return false;
+  auto mesh = mc->GetMesh();
+  if (!mesh) return false;
+  MeshGeometryData before = CaptureMeshGeometry(*mesh);
+  if (!operation(*mesh)) return false;
+  MeshGeometryData after = CaptureMeshGeometry(*mesh);
+  UndoManager::Get().GetGlobalStack().PushCommand(
+      std::make_unique<MeshGeometryChangeCommand>(
+          static_cast<uint64>(selected->GetID()), selected->GetName(),
+          std::move(before), std::move(after)));
+  if (clearSubSelection) m_SubSelection = SubElementHit{};
+  return true;
+}
+
+bool ViewportPanel::MoveSelectedMeshElement(const Vec3& localDelta) {
+  if (!CanEditSelectedMeshElement()) return false;
+  if (!IsFiniteVec3(localDelta)) return false;
+  if (localDelta.x == 0.0f && localDelta.y == 0.0f && localDelta.z == 0.0f)
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = MeshVertexIndicesForElement(
+      *mesh, m_SubSelection.mode, m_SubSelection.index, m_SubSelection.triangle);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return MoveMeshVertices(m, vertices, localDelta); },
+      false);
+}
+
+bool ViewportPanel::DeleteSelectedMeshElements() {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const SelectionMode mode = m_SelectionMode;
+  const uint32 index = m_SubSelection.index;
+  const uint32 triangle = m_SubSelection.triangle;
+  if (mode == SelectionMode::Vertex)
+    return ApplyMeshEdit(
+        [&](Mesh& m) { return DeleteMeshVertices(m, {index}); }, true);
+  const auto faces = MeshFaceIndicesForElement(*mesh, mode, index, triangle);
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return DeleteMeshFaces(m, faces); }, true);
+}
+
+bool ViewportPanel::ExtrudeSelectedMeshFace(const Vec3& localOffset) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  if (!IsFiniteVec3(localOffset)) return false;
+  const uint32 face = m_SubSelection.triangle;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return ExtrudeMeshFaces(m, {face}, localOffset); }, true);
+}
+
+bool ViewportPanel::SplitSelectedMeshEdge() {
+  if (m_SelectionMode != SelectionMode::Edge ||
+      !CanEditSelectedMeshElement())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  uint32 a = 0, b = 0;
+  if (!MeshEdgeEndpointsForElement(*mesh, m_SubSelection.index, a, b))
+    return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return SplitMeshEdges(m, {{a, b}}); }, true);
+}
+
 void ViewportPanel::FocusOnSelected() {
   auto sel = m_SelectedObject.lock();
   if (!sel || !m_Camera)
@@ -1341,6 +1449,50 @@ void ViewportPanel::HandleViewportContextMenu() {
     if (ImGui::MenuItem("Paste", "Ctrl+V", false, canPaste)) {
       if (m_ScenePasteCallback) m_ScenePasteCallback();
     }
+    if (m_SelectionMode != SelectionMode::Object &&
+        ImGui::BeginMenu("Mesh Edit")) {
+      const bool canEdit = CanEditSelectedMeshElement();
+      if (ImGui::MenuItem("Delete Element", "Del", false, canEdit))
+        DeleteSelectedMeshElements();
+      if (m_SelectionMode == SelectionMode::Face) {
+        if (ImGui::MenuItem("Extrude Face (+0.5 Normal)", nullptr, false,
+                            canEdit)) {
+          Vec3 localOffset(0.0f, 0.0f, 0.5f);
+          auto selected = m_SelectedObject.lock();
+          auto* mc = selected ? selected->GetComponent<MeshComponent>()
+                              : nullptr;
+          if (mc && mc->HasMesh()) {
+            const auto& mesh = *mc->GetMesh();
+            const auto& indices = mesh.GetIndices();
+            const auto& vertices = mesh.GetVertices();
+            const size_t face = m_SubSelection.triangle;
+            if (face * 3 + 2 < indices.size()) {
+              const uint32 i0 = indices[face * 3];
+              const uint32 i1 = indices[face * 3 + 1];
+              const uint32 i2 = indices[face * 3 + 2];
+              if (i0 < vertices.size() && i1 < vertices.size() &&
+                  i2 < vertices.size()) {
+                const Vec3& a = vertices[i0].position;
+                const Vec3& b = vertices[i1].position;
+                const Vec3& c = vertices[i2].position;
+                const Vec3 n = Vec3::Cross(Vec3(b.x - a.x, b.y - a.y, b.z - a.z),
+                                           Vec3(c.x - a.x, c.y - a.y, c.z - a.z));
+                const float len = Vec3::Length(n);
+                if (len > 1e-8f)
+                  localOffset = Vec3(n.x / len * 0.5f, n.y / len * 0.5f,
+                                     n.z / len * 0.5f);
+              }
+            }
+          }
+          ExtrudeSelectedMeshFace(localOffset);
+        }
+      }
+      if (m_SelectionMode == SelectionMode::Edge) {
+        if (ImGui::MenuItem("Split Edge", nullptr, false, canEdit))
+          SplitSelectedMeshEdge();
+      }
+      ImGui::EndMenu();
+    }
     if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
       if (m_SceneDeleteCallback) m_SceneDeleteCallback();
     }
@@ -1509,13 +1661,74 @@ void ViewportPanel::DrawGizmos() {
       m_CurrentTool != ViewportTool::Scale)
     return;
 
+  // Native mesh sub-element translate gizmo (9.336): draw at the picked
+  // vertex/edge midpoint/face centroid and move its vertices in local space.
+  if (m_SelectionMode != SelectionMode::Object) {
+    if (m_CurrentTool != ViewportTool::Translate) {
+      m_SubElementWasUsing = false;
+      return;
+    }
+    Vec3 anchor;
+    auto* meshComp = sel->GetComponent<MeshComponent>();
+    auto mesh = meshComp ? meshComp->GetMesh() : nullptr;
+    if (!mesh || !TryGetSubElementWorldPosition(*sel, m_SubSelection, anchor))
+      return;
+    ImGuizmo::SetOrthographic(m_Camera->GetProjectionType() ==
+                              CameraProjectionType::Orthographic);
+    ImGuizmo::SetDrawlist();
+    const float vpW = m_ViewportBounds[1].x - m_ViewportBounds[0].x;
+    const float vpH = m_ViewportBounds[1].y - m_ViewportBounds[0].y;
+    ImGuizmo::SetRect(m_ViewportBounds[0].x, m_ViewportBounds[0].y, vpW, vpH);
+    glm::mat4 model = glm::translate(
+        glm::mat4(1.0f), glm::vec3(anchor.x, anchor.y, anchor.z));
+    const glm::mat4 pivotBefore = model;
+    glm::mat4 view = glm::make_mat4(m_Camera->GetViewMatrixPtr());
+    glm::mat4 proj = glm::make_mat4(m_Camera->GetProjectionMatrixPtr());
+    float sv[3] = {m_Config.SnapValue, m_Config.SnapValue, m_Config.SnapValue};
+    bool snap = m_Config.SnapEnabled ||
+                (Input::Get() && Input::IsKeyDown(KeyCode::LeftCtrl));
+    ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj),
+                         ImGuizmo::TRANSLATE,
+                         m_Config.GizmoLocal ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
+                         glm::value_ptr(model), nullptr, snap ? sv : nullptr);
+    const bool usingNow = ImGuizmo::IsUsing();
+    if (!usingNow) {
+      if (m_SubElementWasUsing) {
+        MeshGeometryData after = CaptureMeshGeometry(*mesh);
+        const uint64 afterHash = mesh->GetContentHash();
+        if (afterHash != m_SubElementDragBeforeHash) {
+          UndoManager::Get().GetGlobalStack().PushCommand(
+              std::make_unique<MeshGeometryChangeCommand>(
+                  static_cast<uint64>(sel->GetID()), sel->GetName(),
+                  std::move(m_SubElementDragBefore), std::move(after)));
+        }
+        m_SubElementWasUsing = false;
+      }
+      m_SubElementDragBefore = CaptureMeshGeometry(*mesh);
+      m_SubElementDragBeforeHash = mesh->GetContentHash();
+    } else {
+      const glm::mat4 delta = model * glm::inverse(pivotBefore);
+      const glm::vec3 worldDelta(delta[3]);
+      const glm::mat3 invWorld = glm::inverse(glm::mat3(glm::make_mat4(
+          sel->GetTransform().GetWorldMatrix().Data())));
+      const glm::vec3 localDelta = invWorld * worldDelta;
+      const auto vertexIndices = MeshVertexIndicesForElement(
+          *mesh, m_SubSelection.mode, m_SubSelection.index,
+          m_SubSelection.triangle);
+      if (!vertexIndices.empty())
+        MoveMeshVertices(*mesh, vertexIndices,
+                         Vec3(localDelta.x, localDelta.y, localDelta.z));
+      m_SubElementWasUsing = true;
+    }
+    return;
+  }
+
   // Multi-selection: the gizmo sits at the median pivot and its
   // transform delta is applied to every selected object (9.274).
   std::vector<std::shared_ptr<GameObject>> selectedObjects;
   for (const auto& weak : m_Selection) {
     if (auto obj = weak.lock()) selectedObjects.push_back(obj);
   }
-
   ImGuizmo::OPERATION op;
   switch (m_CurrentTool) {
   case ViewportTool::Translate:
