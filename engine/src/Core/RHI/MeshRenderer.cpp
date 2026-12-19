@@ -35,6 +35,24 @@ namespace Engine {
     // fall back to static drawing on every path.
     constexpr size_t kMaxShaderBones = 128;
 
+    namespace {
+    // Shared batching material compatibility predicate for MeshRenderer-level
+    // instancing (9.317/9.329): two MeshComponents may share one instanced
+    // draw only when every per-object material uniform matches.
+    bool SameInstanceMaterial(const MeshComponent& a, const MeshComponent& b) {
+        return a.m_Color == b.m_Color &&
+               a.m_Shininess == b.m_Shininess &&
+               a.m_SpecularStrength == b.m_SpecularStrength &&
+               a.m_Roughness == b.m_Roughness &&
+               a.m_Metallic == b.m_Metallic &&
+               a.m_NormalStrength == b.m_NormalStrength &&
+               a.m_ParallaxScale == b.m_ParallaxScale &&
+               a.m_DisplacementStrength == b.m_DisplacementStrength &&
+               a.m_NormalMap == b.m_NormalMap &&
+               a.m_HeightMap == b.m_HeightMap;
+    }
+    } // namespace
+
     // ════════════════════════════════════════════════
     // 构造
     // ════════════════════════════════════════════════
@@ -1275,6 +1293,8 @@ namespace Engine {
     // ════════════════════════════════════════════════
 
     void MeshRenderer::RenderShadowPass(const std::vector<GameObject*>& objects) {
+        m_LastInstancedBatches = 0;
+        m_LastInstancedInstances = 0;
         if (!m_ShadowMapper || !m_ShadowMapper->IsValid() || !m_DepthShader) {
             return;
         }
@@ -1288,6 +1308,7 @@ namespace Engine {
         if (texCascades != 0 && texCascades < cascadeCount)
             cascadeCount = texCascades;
         m_DepthShader->Bind();
+        m_DepthShader->SetInt("u_Instanced", 0);
 
         for (uint32_t ci = 0; ci < cascadeCount; ++ci) {
             // Bind + clear the cascade layer. Mappers that cannot bind
@@ -1303,49 +1324,111 @@ namespace Engine {
             // clip convention: the CSM ortho fit targets [-1,1]).
             const std::array<glm::vec4, 6> frustumPlanes =
                 ExtractFrustumPlanes(lightVP, false);
+            m_DepthShader->SetMat4("u_InstancedViewProj",
+                                   glm::value_ptr(lightVP));
+            m_DepthShader->SetInt("u_Instanced", 0);
 
-        for (auto* obj : objects) {
-            if (!obj || !obj->IsActive()) continue;
-            auto* mc = obj->GetComponent<MeshComponent>();
-            if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
-            const auto gpu = ResolveObjectGpuMesh(obj, mc);
-            if (!gpu) continue;
-            glm::mat4 model = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
-            // Per-cascade caster culling for rigid static meshes:
-            // objects with a SkinningComponent can deform outside
-            // their bind-pose bounds and always cast into every layer.
-            if (!obj->GetComponent<SkinningComponent>()) {
-                glm::vec3 centerW;
-                float radius;
-                MeshWorldSphere(model, gpu->LocalBoundsMin(),
-                                gpu->LocalBoundsMax(), centerW, radius);
-                if (SphereOutsideFrustum(centerW, radius, frustumPlanes))
-                    continue;
-            }
-            glm::mat4 mvp = lightVP * model;
-            m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
-            // Skinned casters write their current pose into the shadow
-            // map (same 128-bone shader budget as the main pass); objects
-            // without a usable binding keep the static depth draw.
-            bool drewSkinned = false;
-            if (auto skinnedVao = BeginSkinnedDraw(
-                    obj->GetComponent<SkinningComponent>(), *m_DepthShader)) {
-                m_Context.DrawIndexed(skinnedVao);
-                EndSkinnedDraw(*m_DepthShader);
-                drewSkinned = true;
-            }
-            if (!drewSkinned) {
-                if (auto morphVao = BeginStaticMorphDraw(
-                        mc, obj->GetComponent<SkinningComponent>(),
-                        *m_DepthShader)) {
-                    m_Context.DrawIndexed(morphVao);
+            for (size_t objIndex = 0; objIndex < objects.size(); ++objIndex) {
+                auto* obj = objects[objIndex];
+                if (!obj || !obj->IsActive()) continue;
+                auto* mc = obj->GetComponent<MeshComponent>();
+                if (!mc || !mc->m_Visible || !mc->HasMesh()) continue;
+                const auto gpu = ResolveObjectGpuMesh(obj, mc);
+                if (!gpu) continue;
+                const Mat4& world = obj->GetTransform().GetWorldMatrix();
+                glm::mat4 model;
+                std::memcpy(&model, world.data, sizeof(float) * 16);
+                const bool hasSkin =
+                    obj->GetComponent<SkinningComponent>() != nullptr;
+                // Per-cascade caster culling for rigid static meshes:
+                // objects with a SkinningComponent can deform outside
+                // their bind-pose bounds and always cast into every layer.
+                if (!hasSkin) {
+                    glm::vec3 centerW;
+                    float radius;
+                    MeshWorldSphere(model, gpu->LocalBoundsMin(),
+                                    gpu->LocalBoundsMax(), centerW, radius);
+                    if (SphereOutsideFrustum(centerW, radius, frustumPlanes))
+                        continue;
+                }
+
+                // Batch consecutive compatible static casters into one
+                // instanced depth draw (9.329).
+                if (m_InstancingEnabled && m_Context.SupportsInstancedDrawing() &&
+                    !hasSkin) {
+                    std::vector<Mat4> batchMatrices;
+                    batchMatrices.push_back(world);
+                    size_t scan = objIndex + 1;
+                    while (scan < objects.size()) {
+                        GameObject* other = objects[scan];
+                        if (!other || !other->IsActive()) break;
+                        auto* omc = other->GetComponent<MeshComponent>();
+                        if (!omc || !omc->m_Visible || !omc->HasMesh()) break;
+                        if (other->GetComponent<SkinningComponent>()) break;
+                        if (omc->GetMesh().get() != mc->GetMesh().get()) break;
+                        if (omc->GetAssetIdentity() != mc->GetAssetIdentity())
+                            break;
+                        if (omc->GetMaterialOverride().get() !=
+                            mc->GetMaterialOverride().get()) break;
+                        if (!SameInstanceMaterial(*mc, *omc)) break;
+                        const auto ogpu = ResolveObjectGpuMesh(other, omc);
+                        if (!ogpu || ogpu.get() != gpu.get()) break;
+                        const Mat4& otherWorld =
+                            other->GetTransform().GetWorldMatrix();
+                        glm::mat4 otherModel;
+                        std::memcpy(&otherModel, otherWorld.data,
+                                    sizeof(float) * 16);
+                        glm::vec3 otherCenter;
+                        float otherRadius;
+                        MeshWorldSphere(otherModel, ogpu->LocalBoundsMin(),
+                                        ogpu->LocalBoundsMax(), otherCenter,
+                                        otherRadius);
+                        if (!SphereOutsideFrustum(otherCenter, otherRadius,
+                                                  frustumPlanes)) {
+                            batchMatrices.push_back(otherWorld);
+                        }
+                        ++scan;
+                    }
+                    objIndex = scan - 1;
+                    if (batchMatrices.size() >= 2) {
+                        const uint32_t instances =
+                            static_cast<uint32_t>(batchMatrices.size());
+                        m_DepthShader->SetInt("u_Instanced", 1);
+                        m_Context.SetInstanceTransforms(batchMatrices.data(),
+                                                        instances);
+                        m_Context.DrawIndexedInstanced(gpu->GetVertexArray(),
+                                                       instances);
+                        m_DepthShader->SetInt("u_Instanced", 0);
+                        ++m_LastInstancedBatches;
+                        m_LastInstancedInstances += instances;
+                        continue;
+                    }
+                }
+
+                glm::mat4 mvp = lightVP * model;
+                m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
+                // Skinned casters write their current pose into the shadow
+                // map (same 128-bone shader budget as the main pass); objects
+                // without a usable binding keep the static depth draw.
+                bool drewSkinned = false;
+                if (auto skinnedVao = BeginSkinnedDraw(
+                        obj->GetComponent<SkinningComponent>(), *m_DepthShader)) {
+                    m_Context.DrawIndexed(skinnedVao);
                     EndSkinnedDraw(*m_DepthShader);
-                } else {
-                    gpu->GetVertexArray()->Bind();
-                    m_Context.DrawIndexed(gpu->GetVertexArray());
+                    drewSkinned = true;
+                }
+                if (!drewSkinned) {
+                    if (auto morphVao = BeginStaticMorphDraw(
+                            mc, obj->GetComponent<SkinningComponent>(),
+                            *m_DepthShader)) {
+                        m_Context.DrawIndexed(morphVao);
+                        EndSkinnedDraw(*m_DepthShader);
+                    } else {
+                        gpu->GetVertexArray()->Bind();
+                        m_Context.DrawIndexed(gpu->GetVertexArray());
+                    }
                 }
             }
-        }
         }
 
         m_Shader->Bind(); // 绑定主 shader 以便继续主渲染
@@ -1357,6 +1440,8 @@ namespace Engine {
 
     void MeshRenderer::RenderWithDepthPrePass(const std::vector<GameObject*>& objects)
     {
+        m_LastInstancedBatches = 0;
+        m_LastInstancedInstances = 0;
         if (!m_DepthPrePassEnabled || !m_DepthShader || !m_Camera) {
             Render(objects);
             return;
@@ -1380,22 +1465,33 @@ namespace Engine {
                         (void)ResolveObjectGpuMesh(obj, meshComp);
         }
 
-        // ── Pass 1: 深度只写 ──
+        // ── Pass 1: depth only (static meshes batched, 9.329) ──
         m_Context.SetDepthMask(true);
         m_Context.SetColorMask(false, false, false, false);
 
         m_DepthShader->Bind();
         m_DepthShader->SetInt("u_SkinningEnabled", 0);
+        m_DepthShader->SetInt("u_Instanced", 0);
+        {
+            glm::mat4 camVP = projGlm * viewGlm;
+            m_DepthShader->SetMat4("u_InstancedViewProj",
+                                   glm::value_ptr(camVP));
+        }
 
-        for (auto* obj : objects) {
+        for (size_t objIndex = 0; objIndex < objects.size(); ++objIndex) {
+            auto* obj = objects[objIndex];
             if (!obj || !obj->IsActive()) continue;
             auto* meshComp = obj->GetComponent<MeshComponent>();
-            if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh()) continue;
-
-                        const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
+            if (!meshComp || !meshComp->m_Visible || !meshComp->HasMesh())
+                continue;
+            const auto gpu = ResolveObjectGpuMesh(obj, meshComp);
             if (!gpu) continue;
-            glm::mat4 modelGlm = glm::make_mat4(obj->GetTransform().GetWorldMatrix().Data());
-            if (!obj->GetComponent<SkinningComponent>()) {
+            const Mat4& world = obj->GetTransform().GetWorldMatrix();
+            glm::mat4 modelGlm;
+            std::memcpy(&modelGlm, world.data, sizeof(float) * 16);
+            const bool hasSkin =
+                obj->GetComponent<SkinningComponent>() != nullptr;
+            if (!hasSkin) {
                 glm::vec3 centerW;
                 float radius;
                 MeshWorldSphere(modelGlm, gpu->LocalBoundsMin(),
@@ -1403,6 +1499,58 @@ namespace Engine {
                 if (SphereOutsideFrustum(centerW, radius, cameraPlanes))
                     continue;
             }
+
+            if (m_InstancingEnabled && m_Context.SupportsInstancedDrawing() &&
+                !hasSkin) {
+                std::vector<Mat4> batchMatrices;
+                batchMatrices.push_back(world);
+                size_t scan = objIndex + 1;
+                while (scan < objects.size()) {
+                    GameObject* other = objects[scan];
+                    if (!other || !other->IsActive()) break;
+                    auto* omc = other->GetComponent<MeshComponent>();
+                    if (!omc || !omc->m_Visible || !omc->HasMesh()) break;
+                    if (other->GetComponent<SkinningComponent>()) break;
+                    if (omc->GetMesh().get() != meshComp->GetMesh().get()) break;
+                    if (omc->GetAssetIdentity() != meshComp->GetAssetIdentity())
+                        break;
+                    if (omc->GetMaterialOverride().get() !=
+                        meshComp->GetMaterialOverride().get()) break;
+                    if (!SameInstanceMaterial(*meshComp, *omc)) break;
+                    const auto ogpu = ResolveObjectGpuMesh(other, omc);
+                    if (!ogpu || ogpu.get() != gpu.get()) break;
+                    const Mat4& otherWorld =
+                        other->GetTransform().GetWorldMatrix();
+                    glm::mat4 otherModel;
+                    std::memcpy(&otherModel, otherWorld.data,
+                                sizeof(float) * 16);
+                    glm::vec3 otherCenter;
+                    float otherRadius;
+                    MeshWorldSphere(otherModel, ogpu->LocalBoundsMin(),
+                                    ogpu->LocalBoundsMax(), otherCenter,
+                                    otherRadius);
+                    if (!SphereOutsideFrustum(otherCenter, otherRadius,
+                                              cameraPlanes)) {
+                        batchMatrices.push_back(otherWorld);
+                    }
+                    ++scan;
+                }
+                objIndex = scan - 1;
+                if (batchMatrices.size() >= 2) {
+                    const uint32_t instances =
+                        static_cast<uint32_t>(batchMatrices.size());
+                    m_DepthShader->SetInt("u_Instanced", 1);
+                    m_Context.SetInstanceTransforms(batchMatrices.data(),
+                                                    instances);
+                    m_Context.DrawIndexedInstanced(gpu->GetVertexArray(),
+                                                   instances);
+                    m_DepthShader->SetInt("u_Instanced", 0);
+                    ++m_LastInstancedBatches;
+                    m_LastInstancedInstances += instances;
+                    continue;
+                }
+            }
+
             glm::mat4 mvp = projGlm * viewGlm * modelGlm;
             m_DepthShader->SetMat4("u_MVP", glm::value_ptr(mvp));
             // Pass 1 skins exactly when pass 2 below will — deformed
@@ -1427,7 +1575,6 @@ namespace Engine {
             }
         }
 
-        // ── Pass 2: 主渲染（颜色）with GL_EQUAL ──
         m_Context.SetColorMask(true, true, true, true);
         m_Context.SetDepthFunc(0x0202);  // GL_EQUAL
         m_Context.SetDepthMask(false);
@@ -2016,20 +2163,6 @@ namespace Engine {
         return true;
     }
 
-    namespace {
-    bool SameInstanceMaterial(const MeshComponent& a, const MeshComponent& b) {
-        return a.m_Color == b.m_Color &&
-               a.m_Shininess == b.m_Shininess &&
-               a.m_SpecularStrength == b.m_SpecularStrength &&
-               a.m_Roughness == b.m_Roughness &&
-               a.m_Metallic == b.m_Metallic &&
-               a.m_NormalStrength == b.m_NormalStrength &&
-               a.m_ParallaxScale == b.m_ParallaxScale &&
-               a.m_DisplacementStrength == b.m_DisplacementStrength &&
-               a.m_NormalMap == b.m_NormalMap &&
-               a.m_HeightMap == b.m_HeightMap;
-    }
-    } // namespace
 
     void MeshRenderer::Render(const std::vector<GameObject*>& objects) {
         m_HiZCulled = 0;

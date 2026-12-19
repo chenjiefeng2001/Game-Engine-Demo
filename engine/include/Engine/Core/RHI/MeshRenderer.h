@@ -271,6 +271,10 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // real instanced drawing.
         void SetInstancingEnabled(bool enable) { m_InstancingEnabled = enable; }
         bool IsInstancingEnabled() const { return m_InstancingEnabled; }
+        /// Per-invocation counters reset at the start of Render(),
+        /// RenderShadowPass() and RenderWithDepthPrePass(). Depth prepass
+        /// pass 1 and shadow cascades batch static casters (9.329); the
+        /// prepass colour pass remains per-object.
         uint32_t GetLastInstancedBatchCount() const { return m_LastInstancedBatches; }
         uint32_t GetLastInstancedInstanceCount() const { return m_LastInstancedInstances; }
 

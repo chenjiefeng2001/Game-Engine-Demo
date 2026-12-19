@@ -18,6 +18,7 @@
 #include "Engine/Core/RHI/PSOCache.h"
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Rendering/GPUParticleSystem.h"
+#include "Engine/Rendering/GLShadowMapper.h"
 #include "Engine/Rendering/DebugDraw/OpenGL/OpenGL46DebugDrawRenderer.h"
 #include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter2D.h"
 #include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter3D.h"
@@ -1610,6 +1611,172 @@ void main() { o_Color = u_ObjectColor; }
     fixture_.gl->Finish();
     EXPECT_GT(fixture_.ReadPixel(64, 64)[0], 220);
     EXPECT_EQ(renderer.GetLastLODCount(0), 1u);
+}
+
+TEST_F(GL46GraphicsTest, ShadowPassInstancesStaticCasters) {
+    // 9.329: RenderShadowPass collapses consecutive static casters that
+    // share mesh + material into one instanced depth draw per cascade.
+    auto litShader = fixture_.factory->CreateShader(
+        "assets/shaders/3d_lit.vert", "assets/shaders/3d_lit.frag");
+    auto depthShader = fixture_.factory->CreateShader(
+        "assets/shaders/depth_only.vert", "assets/shaders/depth_only.frag");
+    ASSERT_TRUE(litShader && litShader->GetNativeHandle() != 0);
+    ASSERT_TRUE(depthShader && depthShader->GetNativeHandle() != 0);
+
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+    renderer.SetShader(litShader);
+    renderer.SetDepthShader(depthShader);
+    Engine::PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0.0f, 0.0f, 5.0f});
+    camera.LookAt({0.0f, 0.0f, 0.0f});
+    renderer.SetCamera(&camera);
+
+    Engine::Rendering::GLShadowMapper mapper(*fixture_.gl);
+    Engine::Rendering::ShadowMapperConfig config;
+    config.shadowMapSize = 256;
+    config.numCascades = 1;
+    config.sceneRadius = 10.0f;
+    config.lightDir = Engine::Vec3::Normalize(Engine::Vec3(1.0f, 4.0f, 3.0f));
+    config.lightPos = {2.0f, 8.0f, 6.0f};
+    ASSERT_TRUE(mapper.InitializeGL(config));
+    ASSERT_TRUE(mapper.IsValid());
+    mapper.UpdateForFrame(camera.GetViewMatrix(), camera.GetProjectionMatrix(),
+                          camera.GetPosition(), camera.GetNear(),
+                          camera.GetFar());
+    renderer.SetShadowMapper(&mapper);
+
+    auto mesh = std::make_shared<Engine::Mesh>(Engine::Mesh::CreateCube(1.0f));
+    auto makeCaster = [&](const char* name, float x) {
+        auto obj = std::make_shared<Engine::GameObject>(name);
+        auto* mc = obj->AddComponent<Engine::MeshComponent>();
+        mc->SetMesh(mesh);
+        obj->GetTransform().SetPosition(x, 0.0f, 0.0f);
+        return obj;
+    };
+    auto left = makeCaster("Left", -0.8f);
+    auto right = makeCaster("Right", 0.8f);
+    std::vector<Engine::GameObject*> casters = {left.get(), right.get()};
+
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, mapper.GetFbo());
+    fixture_.gl->Viewport(0, 0, 256, 256);
+    (void)fixture_.context->GetAndResetDrawCallCount();
+    renderer.RenderShadowPass(casters);
+    fixture_.gl->Finish();
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 1u)
+        << "both static casters must share one instanced shadow draw";
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedInstanceCount(), 2u);
+
+    renderer.SetInstancingEnabled(false);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, mapper.GetFbo());
+    (void)fixture_.context->GetAndResetDrawCallCount();
+    renderer.RenderShadowPass(casters);
+    fixture_.gl->Finish();
+    EXPECT_EQ(fixture_.context->GetAndResetDrawCallCount(), 2u);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 0u);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fixture_.fbo);
+}
+
+TEST_F(GL46GraphicsTest, DepthPrePassInstancesStaticMeshes) {
+    // 9.329: the depth prepass batches consecutive static meshes. Pass 1
+    // collapses both cubes into one instanced draw; the colour pass stays
+    // per-object, so total draws are 3 instead of 4. Pixels prove both
+    // halves reach the EQUAL-depth colour pass.
+    auto litShader = fixture_.factory->CreateShader(
+        "assets/shaders/3d_lit.vert", "assets/shaders/3d_lit.frag");
+    auto depthShader = fixture_.factory->CreateShader(
+        "assets/shaders/depth_only.vert", "assets/shaders/depth_only.frag");
+    ASSERT_TRUE(litShader && litShader->GetNativeHandle() != 0);
+    ASSERT_TRUE(depthShader && depthShader->GetNativeHandle() != 0);
+
+    GLuint colorTex = 0;
+    fixture_.gl->GenTextures(1, &colorTex);
+    fixture_.gl->BindTexture(GL_TEXTURE_2D, colorTex);
+    fixture_.gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSize, kSize, 0,
+                            GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    GLuint fbo = 0;
+    fixture_.gl->GenFramebuffers(1, &fbo);
+    fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    fixture_.gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                      GL_TEXTURE_2D, colorTex, 0);
+    GLuint depthRb = 0;
+    fixture_.gl->GenRenderbuffers(1, &depthRb);
+    fixture_.gl->BindRenderbuffer(GL_RENDERBUFFER, depthRb);
+    fixture_.gl->RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24,
+                                     kSize, kSize);
+    fixture_.gl->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                         GL_RENDERBUFFER, depthRb);
+    ASSERT_EQ(fixture_.gl->CheckFramebufferStatus(GL_FRAMEBUFFER),
+              static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
+
+    Engine::MeshRenderer renderer(*fixture_.factory, *fixture_.context);
+    renderer.SetShader(litShader);
+    renderer.SetDepthShader(depthShader);
+    renderer.SetDepthPrePassEnabled(true);
+    Engine::PerspectiveCamera camera(60.0f, 1.0f, 0.1f, 100.0f);
+    camera.SetPosition({0.0f, 0.0f, 5.0f});
+    camera.LookAt({0.0f, 0.0f, 0.0f});
+    renderer.SetCamera(&camera);
+
+    auto mesh = std::make_shared<Engine::Mesh>(Engine::Mesh::CreateCube(1.0f));
+    auto makeBox = [&](const char* name, float x) {
+        auto obj = std::make_shared<Engine::GameObject>(name);
+        auto* mc = obj->AddComponent<Engine::MeshComponent>();
+        mc->SetMesh(mesh);
+        obj->GetTransform().SetPosition(x, 0.0f, 0.0f);
+        obj->GetTransform().SetScale(Engine::Vec3(0.5f, 0.5f, 0.5f));
+        return obj;
+    };
+    auto left = makeBox("Left", -0.8f);
+    auto right = makeBox("Right", 0.8f);
+    std::vector<Engine::GameObject*> objects = {left.get(), right.get()};
+
+    const auto drawAndCount = [&](bool& leftLit, bool& rightLit) {
+        fixture_.gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        fixture_.gl->Viewport(0, 0, kSize, kSize);
+        fixture_.gl->Enable(GL_DEPTH_TEST);
+        fixture_.gl->DepthFunc(GL_GREATER);
+        fixture_.gl->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        fixture_.gl->ClearDepth(0.0);
+        fixture_.gl->Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        (void)fixture_.context->GetAndResetDrawCallCount();
+        renderer.RenderWithDepthPrePass(objects);
+        fixture_.gl->Finish();
+        const uint32_t draws = fixture_.context->GetAndResetDrawCallCount();
+        std::vector<uint8_t> pixels(kSize * kSize * 4, 0);
+        fixture_.gl->ReadBuffer(GL_COLOR_ATTACHMENT0);
+        fixture_.gl->ReadPixels(0, 0, kSize, kSize, GL_RGBA,
+                                GL_UNSIGNED_BYTE, pixels.data());
+        leftLit = false;
+        rightLit = false;
+        for (int y = 0; y < kSize; ++y) {
+            for (int x = 0; x < kSize; ++x) {
+                const uint8_t* px = &pixels[(y * kSize + x) * 4];
+                if (px[0] + px[1] + px[2] < 24) continue;
+                if (x < kSize / 2) leftLit = true;
+                else rightLit = true;
+            }
+        }
+        return draws;
+    };
+
+    bool leftLit = false, rightLit = false;
+    EXPECT_EQ(drawAndCount(leftLit, rightLit), 3u)
+        << "pass 1 instance + 2 colour draws";
+    EXPECT_TRUE(leftLit && rightLit)
+        << "both cubes must pass the EQUAL-depth colour pass";
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 1u);
+    EXPECT_EQ(renderer.GetLastInstancedInstanceCount(), 2u);
+
+    renderer.SetInstancingEnabled(false);
+    EXPECT_EQ(drawAndCount(leftLit, rightLit), 4u)
+        << "instancing off restores one depth draw per mesh";
+    EXPECT_TRUE(leftLit && rightLit);
+    EXPECT_EQ(renderer.GetLastInstancedBatchCount(), 0u);
+
+    fixture_.gl->DeleteRenderbuffers(1, &depthRb);
+    fixture_.gl->DeleteFramebuffers(1, &fbo);
+    fixture_.gl->DeleteTextures(1, &colorTex);
 }
 
 TEST_F(GL46GraphicsTest, GpuParticlesComputeUpdateWritesThroughRhi) {
