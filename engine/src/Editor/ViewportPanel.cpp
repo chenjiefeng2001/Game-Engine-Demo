@@ -260,8 +260,8 @@ void ViewportPanel::Render3DScene() {
       m_GL->Disable(GL_BLEND);
     }
     // Corner world-axis indicator (mainstream viewport convention);
-    // independent of the grid toggle, same overlay lifecycle.
-    if (m_Overlay.IsInitialized()) {
+    // gated by the persisted ShowGridAxis toggle (9.316).
+    if (m_Config.ShowGridAxis && m_Overlay.IsInitialized()) {
       m_Overlay.DrawAxisIndicator(m_GL, glm::value_ptr(view), m_Config);
     }
 
@@ -1070,6 +1070,14 @@ void ViewportPanel::DrawGizmos() {
   auto sel = m_SelectedObject.lock();
   if (!sel || !m_Camera)
     return;
+  // Persisted visibility toggles now really gate the overlay (9.316):
+  // previously ShowGizmos/ShowGridAxis were serialized but never read.
+  if (!m_Config.ShowGizmos)
+    return;
+  // GizmoMode is a mirror of the active tool (the tool is authoritative).
+  m_Config.GizmoMode = m_CurrentTool == ViewportTool::Rotate    ? 1
+                       : m_CurrentTool == ViewportTool::Scale ? 2
+                                                              : 0;
   if (m_CurrentTool != ViewportTool::Translate &&
       m_CurrentTool != ViewportTool::Rotate &&
       m_CurrentTool != ViewportTool::Scale)
