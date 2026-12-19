@@ -55,7 +55,13 @@ namespace Engine {
 
         ViewportConfig&       GetConfig()       { return m_Config; }
         const ViewportConfig& GetConfig() const { return m_Config; }
-        void SetViewMode(ViewMode mode) { m_Config.CurrentMode = mode; }
+        /// Applies to the render context too (9.315): the context mode is
+        /// what the scene render actually consumes, so storing only the
+        /// config made the ABI setter a silent no-op.
+        void SetViewMode(ViewMode mode) {
+            m_Config.CurrentMode = mode;
+            if (m_RenderContext) m_RenderContext->SetViewMode(mode);
+        }
         ViewMode GetViewMode() const { return m_Config.CurrentMode; }
         void SetShowGrid(bool show) { m_Config.ShowGrid = show; }
         bool IsShowGrid() const { return m_Config.ShowGrid; }
