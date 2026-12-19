@@ -523,6 +523,13 @@ void ViewportPanel::OnImGui() {
     if (ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_A) &&
         m_SceneSelectNoneCallback)
       m_SceneSelectNoneCallback();
+    // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y: global undo/redo (9.333).
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {
+      auto& stack = UndoManager::Get().GetGlobalStack();
+      if (ImGui::GetIO().KeyShift) stack.Redo(); else stack.Undo();
+    }
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y))
+      UndoManager::Get().GetGlobalStack().Redo();
     // Ctrl+C / Ctrl+V: entity clipboard snapshot copy/paste (9.332).
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) &&
         m_SceneCopyCallback && !m_SelectedObject.expired())
@@ -1308,6 +1315,13 @@ void ViewportPanel::HandleViewportContextMenu() {
   }
 
   ImGui::Separator();
+  {
+    auto& stack = UndoManager::Get().GetGlobalStack();
+    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, stack.GetUndoCount() > 0))
+      stack.Undo();
+    if (ImGui::MenuItem("Redo", "Ctrl+Shift+Z", false, stack.GetRedoCount() > 0))
+      stack.Redo();
+  }
   if (ImGui::MenuItem(m_Config.ShowGrid ? "Hide Grid" : "Show Grid", "G")) {
     m_Config.ShowGrid = !m_Config.ShowGrid;
   }
