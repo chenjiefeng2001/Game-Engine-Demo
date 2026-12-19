@@ -220,8 +220,16 @@ namespace Engine {
         bool DeleteSelectedMeshElements();
         /// Extrudes the selected face by @p localOffset (face mode only).
         bool ExtrudeSelectedMeshFace(const Vec3& localOffset);
+        /// Extrudes every selected face along its own face normal by
+        /// @p distance (face mode only, per-face direction for multi-select).
+        bool ExtrudeSelectedMeshFaces(float distance);
+        /// Bevels every selected face: shrunk inner cap moved toward the
+        /// centroid by @p insetFraction plus @p depth along the face normal.
+        bool BevelSelectedMeshFaces(float insetFraction, float depth);
         /// Splits the selected edge at its midpoint (edge mode only).
         bool SplitSelectedMeshEdge();
+        /// Splits the whole edge loop through the selected edge (edge mode).
+        bool LoopCutSelectedMeshEdge();
 
         /// Applies a world-space delta (the gizmo's pivot transform
         /// change) to one object: newWorld = delta * oldWorld, then

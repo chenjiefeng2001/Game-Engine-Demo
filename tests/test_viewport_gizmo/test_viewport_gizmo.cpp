@@ -1522,4 +1522,185 @@ TEST(ViewportPanelMeshEdit, MultiSubElementSelectionAppliesToAllElements) {
     EXPECT_TRUE(vp.GetSelectedSubElements().empty());
 }
 
+// 9.340: loop cut / face bevel / per-face-normal extrusion.
+TEST(ViewportPanelMeshEdit, LoopCutBevelAndPerFaceNormalExtrude) {
+    auto makeGrid = []() {
+        Engine::Mesh mesh;
+        std::vector<Engine::Vertex3D> vertices;
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 3; ++x) {
+                Engine::Vertex3D v;
+                v.position = Engine::Vec3(static_cast<float>(x),
+                                          static_cast<float>(y), 0.0f);
+                v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+                v.texCoord = Engine::Vec2(x * 0.5f, y * 0.5f);
+                vertices.push_back(v);
+            }
+        }
+        mesh.SetVertices(vertices);
+        mesh.SetIndices({0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4,
+                         3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7});
+        return mesh;
+    };
+
+    Engine::Mesh grid = makeGrid();
+    const auto loop = Engine::FindMeshEdgeLoop(grid, 3, 4);
+    const std::vector<std::pair<uint32_t, uint32_t>> expected{
+        {6, 7}, {3, 7}, {3, 4}, {0, 4}, {0, 1}};
+    EXPECT_EQ(loop, expected);
+    const auto unknown = Engine::FindMeshEdgeLoop(grid, 20, 10);
+    ASSERT_EQ(unknown.size(), 1u);
+    EXPECT_EQ(unknown[0], std::make_pair(uint32_t{10}, uint32_t{20}));
+
+    ASSERT_TRUE(Engine::LoopCutMeshEdges(grid, 3, 4));
+    EXPECT_EQ(grid.GetVertexCount(), 14u);
+    EXPECT_EQ(grid.GetIndexCount(), 48u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(grid));
+    Engine::Mesh fresh = makeGrid();
+    EXPECT_FALSE(Engine::LoopCutMeshEdges(fresh, 3, 3));
+    EXPECT_FALSE(Engine::LoopCutMeshEdges(fresh, 9, 10));
+    EXPECT_EQ(fresh.GetVertexCount(), 9u);
+    EXPECT_EQ(fresh.GetIndexCount(), 24u);
+
+    Engine::Mesh cube = Engine::Mesh::CreateCube(1.0f);
+    const auto cubeVerts = cube.GetVertices();
+    const auto cubeIndices = cube.GetIndices();
+    ASSERT_TRUE(Engine::BevelMeshFaces(cube, {0}, 0.25f, 0.0f));
+    EXPECT_EQ(cube.GetVertexCount(), 27u);
+    EXPECT_EQ(cube.GetIndexCount(), 54u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(cube));
+    const Engine::Vec3& ba = cubeVerts[cubeIndices[0]].position;
+    const Engine::Vec3& bb = cubeVerts[cubeIndices[1]].position;
+    const Engine::Vec3& bc = cubeVerts[cubeIndices[2]].position;
+    const Engine::Vec3 centroid((ba.x + bb.x + bc.x) / 3.0f,
+                                (ba.y + bb.y + bc.y) / 3.0f,
+                                (ba.z + bb.z + bc.z) / 3.0f);
+    for (uint32 i = 0; i < 3; ++i) {
+        const Engine::Vec3& oldP = cubeVerts[cubeIndices[i]].position;
+        const Engine::Vec3& newP = cube.GetVertices()[24 + i].position;
+        EXPECT_NEAR(newP.x, oldP.x + (centroid.x - oldP.x) * 0.25f, 1e-5f);
+        EXPECT_NEAR(newP.y, oldP.y + (centroid.y - oldP.y) * 0.25f, 1e-5f);
+        EXPECT_NEAR(newP.z, oldP.z + (centroid.z - oldP.z) * 0.25f, 1e-5f);
+    }
+    const size_t cubeVertsBefore = cube.GetVertexCount();
+    const size_t cubeIndicesBefore = cube.GetIndexCount();
+    EXPECT_FALSE(Engine::BevelMeshFaces(cube, {0}, 0.0f, 0.20f));
+    EXPECT_FALSE(Engine::BevelMeshFaces(cube, {0}, 1.0f, 0.0f));
+    EXPECT_FALSE(Engine::BevelMeshFaces(
+        cube, {0}, 0.2f, std::numeric_limits<float>::infinity()));
+    EXPECT_FALSE(Engine::BevelMeshFaces(cube, {}, 0.2f, 0.0f));
+    EXPECT_FALSE(Engine::BevelMeshFaces(cube, {999}, 0.2f, 0.0f));
+    EXPECT_EQ(cube.GetVertexCount(), cubeVertsBefore);
+    EXPECT_EQ(cube.GetIndexCount(), cubeIndicesBefore);
+
+    Engine::Mesh depthCube = Engine::Mesh::CreateCube(1.0f);
+    const auto depthVerts = depthCube.GetVertices();
+    const auto depthIndices = depthCube.GetIndices();
+    ASSERT_TRUE(Engine::BevelMeshFaces(depthCube, {2}, 0.5f, 0.5f));
+    for (uint32 i = 0; i < 3; ++i) {
+        const Engine::Vec3& oldP =
+            depthVerts[depthIndices[6 + i]].position;
+        const Engine::Vec3& newP =
+            depthCube.GetVertices()[depthVerts.size() + i].position;
+        EXPECT_NEAR(newP.z, oldP.z - 0.5f, 1e-5f);
+    }
+
+    Engine::Mesh degenerate;
+    std::vector<Engine::Vertex3D> line(3);
+    line[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    line[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    line[2].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    degenerate.SetVertices(line);
+    degenerate.SetIndices({0, 1, 2});
+    EXPECT_FALSE(Engine::BevelMeshFaces(degenerate, {0}, 0.25f, 0.0f));
+    EXPECT_FALSE(Engine::ExtrudeMeshFacesAlongNormals(degenerate, {0}, 0.5f));
+    EXPECT_EQ(degenerate.GetVertexCount(), 3u);
+
+    Engine::Mesh extruded = Engine::Mesh::CreateCube(1.0f);
+    const auto extVerts = extruded.GetVertices();
+    const auto extIndices = extruded.GetIndices();
+    ASSERT_TRUE(Engine::ExtrudeMeshFacesAlongNormals(extruded, {0, 2}, 0.5f));
+    EXPECT_EQ(extruded.GetVertexCount(), 30u);
+    EXPECT_EQ(extruded.GetIndexCount(), 78u);
+    for (uint32 i = 0; i < 3; ++i) {
+        EXPECT_NEAR(extruded.GetVertices()[24 + i].position.z,
+                    extVerts[extIndices[i]].position.z + 0.5f, 1e-5f);
+        EXPECT_NEAR(extruded.GetVertices()[27 + i].position.z,
+                    extVerts[extIndices[6 + i]].position.z - 0.5f, 1e-5f);
+    }
+    const size_t extVertsBefore = extruded.GetVertexCount();
+    const size_t extIndicesBefore = extruded.GetIndexCount();
+    EXPECT_FALSE(Engine::ExtrudeMeshFacesAlongNormals(
+        extruded, {0}, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(Engine::ExtrudeMeshFacesAlongNormals(extruded, {999}, 1.0f));
+    EXPECT_EQ(extruded.GetVertexCount(), extVertsBefore);
+    EXPECT_EQ(extruded.GetIndexCount(), extIndicesBefore);
+}
+
+TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
+    auto makeGrid = []() {
+        Engine::Mesh mesh;
+        std::vector<Engine::Vertex3D> vertices;
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 3; ++x) {
+                Engine::Vertex3D v;
+                v.position = Engine::Vec3(static_cast<float>(x),
+                                          static_cast<float>(y), 0.0f);
+                v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+                v.texCoord = Engine::Vec2(x * 0.5f, y * 0.5f);
+                vertices.push_back(v);
+            }
+        }
+        mesh.SetVertices(vertices);
+        mesh.SetIndices({0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4,
+                         3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7});
+        return mesh;
+    };
+
+    auto obj = std::make_shared<Engine::GameObject>("LoopBevel");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(makeGrid()));
+    Engine::ViewportPanel vp("loop-bevel");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(Engine::SelectionMode::Edge);
+    // Grid face 1 edge 1 = (4, 3) -> normalized seed (3, 4).
+    vp.SetSelectedSubElement({Engine::SelectionMode::Edge, 4, 0, 0.0f});
+    ASSERT_TRUE(vp.LoopCutSelectedMeshEdge());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 14u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 48u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+
+    auto resetCube = [&]() {
+        mc->SetMesh(std::make_shared<Engine::Mesh>(
+            Engine::Mesh::CreateCube(1.0f)));
+        vp.ClearSelectedSubElement();
+    };
+    resetCube();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Face, 2, 2, 0.0f});
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    ASSERT_TRUE(vp.ExtrudeSelectedMeshFaces(0.5f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 30u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 78u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+
+    resetCube();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.BevelSelectedMeshFaces(0.25f, 0.0f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 27u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 54u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    EXPECT_FALSE(vp.BevelSelectedMeshFaces(0.25f, 0.0f));
+
+    resetCube();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    EXPECT_FALSE(vp.BevelSelectedMeshFaces(0.0f, 0.0f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
+}
+
 }  // namespace
