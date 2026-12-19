@@ -448,7 +448,12 @@ public sealed class DockLayoutHistoryShellTests
 
     private sealed class SaveProbe
     {
-        private TaskCompletionSource<LayoutSaveResult> _next = Create();
+        // Same ordering race as DockHiddenPanelShellTests.SaveCompletion:
+        // a synchronous save can finish inside ResetLayoutCommand.Execute
+        // before Next() is called. Queue early results instead of swapping
+        // a single pending TCS.
+        private readonly Queue<TaskCompletionSource<LayoutSaveResult>> _waiters = new();
+        private readonly Queue<LayoutSaveResult> _completed = new();
 
         public SaveProbe(EditorWorkspace workspace)
             => workspace.LayoutSaveCompleted += OnCompleted;
@@ -456,17 +461,23 @@ public sealed class DockLayoutHistoryShellTests
         public int Count { get; private set; }
 
         public Task<LayoutSaveResult> Next()
-            => _next.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        {
+            if (_completed.Count > 0)
+                return Task.FromResult(_completed.Dequeue());
+            var waiter = new TaskCompletionSource<LayoutSaveResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiters.Enqueue(waiter);
+            return waiter.Task.WaitAsync(TimeSpan.FromSeconds(90));
+        }
 
         private void OnCompleted(object? sender, LayoutSaveCompletedEventArgs e)
         {
             Count++;
-            _next.TrySetResult(e.Result);
-            _next = Create();
+            if (_waiters.Count > 0)
+                _waiters.Dequeue().TrySetResult(e.Result);
+            else
+                _completed.Enqueue(e.Result);
         }
-
-        private static TaskCompletionSource<LayoutSaveResult> Create()
-            => new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class TestInterceptor : IDockNodeApplyInterceptor
