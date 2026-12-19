@@ -18,7 +18,7 @@ struct Entry {
 };
 
 inline constexpr Entry kCompute[] = {
-    // assets/shaders/gpu_particles_update.comp.glsl  md5:cb9a36a8b3415859154589fe80b15f1e
+    // assets/shaders/gpu_particles_update.comp.glsl  md5:0a88e1201e27982ed8ca331a77278cdc
     { "gpu_particles_update",
       R"GLSL_EMBED_7F3A(#version 460 core
 // GPU particle simulation update (9.319): RHI compute pass.
@@ -44,6 +44,14 @@ uniform float u_DeltaTime;
 uniform float u_Gravity;
 uniform float u_Bounce;
 uniform uint u_MaxParticles;
+// 9.331: optional scene-depth collision through RHI compute sampling:
+// u_DepthTexture is bound at texture unit / binding 1, u_ViewProj maps
+// world -> clip, and the depth texture stores normalized device depth
+// (ndc.z * 0.5 + 0.5) in the red channel. Disabled keeps the analytic path.
+layout(binding = 1) uniform sampler2D u_DepthTexture;
+uniform mat4 u_ViewProj;
+uniform float u_DepthBias;
+uniform uint u_DepthCollisionEnabled;
 
 void main() {
     uint id = gl_GlobalInvocationID.x;
@@ -64,6 +72,27 @@ void main() {
     if (p.position.y < 0.0) {
         p.position.y = 0.0;
         p.velocity.y = abs(p.velocity.y) * u_Bounce;
+    }
+    if (u_DepthCollisionEnabled != 0u) {
+        vec4 clip = u_ViewProj * vec4(p.position.xyz, 1.0);
+        if (clip.w > 1e-6) {
+            vec3 ndc = clip.xyz / clip.w;
+            vec2 uv = ndc.xy * 0.5 + 0.5;
+            if (all(greaterThanEqual(uv, vec2(0.0))) &&
+                all(lessThanEqual(uv, vec2(1.0)))) {
+                float sceneDepth = texture(u_DepthTexture, uv).r;
+                float particleDepth = ndc.z * 0.5 + 0.5;
+                if (particleDepth > sceneDepth + u_DepthBias) {
+                    vec4 world = inverse(u_ViewProj) *
+                                 vec4(ndc.xy, sceneDepth * 2.0 - 1.0, 1.0);
+                    if (abs(world.w) > 1e-6) {
+                        vec3 surface = world.xyz / world.w;
+                        p.position.xyz = mix(p.position.xyz, surface, 0.5);
+                        p.velocity.y = abs(p.velocity.y) * u_Bounce;
+                    }
+                }
+            }
+        }
     }
     buf.particles[id] = p;
 }

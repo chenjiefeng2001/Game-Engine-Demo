@@ -63,6 +63,8 @@ bool GPUParticleSystem::Initialize(RHI::IRHIDevice& device,
     computeDesc.computeShader = StringID::Runtime("gpu_particles_update");
     computeDesc.bindings.push_back(
         RHI::DescriptorBindingDesc{0, 0, RHI::DescriptorKind::StorageBuffer, 1});
+    computeDesc.bindings.push_back(
+        RHI::DescriptorBindingDesc{0, 1, RHI::DescriptorKind::SampledTexture, 1});
     m_ComputePSO = device.CreateComputePSO(computeDesc);
     if (!m_ComputePSO) {
         Log::Error("[GPU Particle] failed to create compute PSO");
@@ -133,6 +135,7 @@ bool GPUParticleSystem::Initialize(RHI::IRHIDevice& device,
 }
 
 void GPUParticleSystem::Shutdown() {
+    ClearDepthCollision();
     m_CommandList.reset();
     m_RenderPSO.reset();
     m_ComputePSO.reset();
@@ -224,12 +227,34 @@ void GPUParticleSystem::Update(float32 dt) {
     m_CommandList->SetComputeFloat("u_Bounce", m_Config.bounce);
     m_CommandList->SetComputeInt(
         "u_MaxParticles", static_cast<int32_t>(m_Config.maxParticles));
+    const bool collide = m_DepthCollisionEnabled && m_DepthTexture != nullptr;
+    m_CommandList->SetComputeInt("u_DepthCollisionEnabled", collide ? 1 : 0);
+    if (collide) {
+        m_CommandList->SetShaderResource(0, 1, m_DepthTexture);
+        m_CommandList->SetComputeMat4("u_ViewProj", m_DepthViewProj.Data());
+        m_CommandList->SetComputeFloat("u_DepthBias", m_DepthBias);
+    }
     const uint32_t groups =
         (m_Config.maxParticles + kParticleWorkgroupSize - 1u) /
         kParticleWorkgroupSize;
     m_CommandList->Dispatch(groups, 1, 1);
     m_CommandList->End();
     m_CommandList->Submit();
+}
+
+void GPUParticleSystem::SetDepthCollision(RHI::IRHITexture* depthTexture,
+                                           const Mat4& viewProj,
+                                           bool enabled, float bias) {
+    m_DepthTexture = depthTexture;
+    m_DepthViewProj = viewProj;
+    m_DepthCollisionEnabled = enabled && depthTexture != nullptr;
+    if (std::isfinite(bias) && bias >= 0.0f) m_DepthBias = bias;
+}
+
+void GPUParticleSystem::ClearDepthCollision() {
+    m_DepthTexture = nullptr;
+    m_DepthViewProj = Mat4{};
+    m_DepthCollisionEnabled = false;
 }
 
 void GPUParticleSystem::Render(const Mat4& viewProj) {

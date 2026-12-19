@@ -182,6 +182,7 @@ namespace RHI {
         void SetComputeFloat(const char* name, float value) override;
         void SetComputeVec3(const char* name, float x, float y, float z) override;
         void SetComputeInt(const char* name, int32_t value) override;
+        void SetComputeMat4(const char* name, const float* columnMajor16) override;
         void SetGraphicsFloat(const char* name, float value) override;
         void SetGraphicsVec2(const char* name, float x, float y) override;
         void SetGraphicsVec3(const char* name, float x, float y, float z) override;
