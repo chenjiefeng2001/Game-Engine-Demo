@@ -311,6 +311,29 @@ TEST(ViewportSerializerTest, LoadFromFile_InvalidMeasurements_Rejected)
     EXPECT_FALSE(ViewportSerializer::LoadFromFile(c, badAngle.path()));
 }
 
+TEST(ViewportSerializerTest, CameraRollOptionalRoundTripAndTypeValidated)
+{
+    ViewportConfig defaultConfig;
+    EXPECT_FALSE(ViewportSerializer::Serialize(defaultConfig)["Camera"].contains("Roll"))
+        << "default camera keeps its original 10 serialized fields";
+
+    ViewportConfig banked;
+    banked.Camera.Roll = 12.5f;
+    const auto json = ViewportSerializer::Serialize(banked);
+    ASSERT_TRUE(json["Camera"].contains("Roll"));
+    EXPECT_FLOAT_EQ(json["Camera"]["Roll"].get<float>(), 12.5f);
+    const auto restored = ViewportSerializer::Deserialize(json);
+    EXPECT_FLOAT_EQ(restored.Camera.Roll, 12.5f);
+
+    std::string error;
+    TempViewportFile badRoll("vp_bad_roll");
+    badRoll.writeText(R"({"Camera":{"Roll":"tilt"}})");
+    ViewportConfig untouched;
+    untouched.Camera.Roll = 7.0f;
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, badRoll.path()));
+    EXPECT_FLOAT_EQ(untouched.Camera.Roll, 7.0f);
+}
+
 TEST(ViewportSerializerTest, RoundTrip_DefaultConfig)
 {
     ViewportConfig src;

@@ -22,12 +22,15 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 
 extern "C" {
 #include "editor_bridge/capi.h"
 }
 
+#include "Engine/Editor/EngineEditor.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/EditorTools.h"
 #include "Engine/Editor/SelectionAlignment.h"
@@ -1333,6 +1336,162 @@ TEST(ViewportMeasurement, CompletedSegmentsRestoreAndSyncToViewportConfig) {
     restored.ApplyMeasurements(tooMany);
     EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(),
               Engine::MeasurementState::kMaxCompleted);
+}
+
+TEST(ViewportConfigPersistence, CaptureApplyRestoresCameraToolAndMeasurements) {
+    Engine::ViewportPanel source("config-source");
+    auto& cam = source.GetCamera();
+    cam.SetFieldOfView(72.0f);
+    cam.SetClipPlanes(0.2f, 2500.0f);
+    cam.SetProjectionType(Engine::CameraProjectionType::Perspective);
+    cam.SetFocusPoint(Engine::Vec3(1.0f, 2.0f, 3.0f));
+    cam.SetDistance(14.0f);
+    cam.SetPitch(-25.0f);
+    cam.SetYaw(35.0f);
+    cam.SetRoll(12.0f);
+    cam.SetFlySpeed(9.5f);
+    cam.OnUpdate(0.0f);
+    source.SetShowGrid(false);
+    source.GetConfig().ShowGizmos = false;
+    source.GetConfig().ShowGridAxis = false;
+    source.GetConfig().SnapEnabled = true;
+    source.GetConfig().SnapValue = 0.25f;
+    source.GetConfig().GridCellSize = 2.0f;
+    source.SetViewMode(Engine::ViewMode::Wireframe);
+    source.SetTool(Engine::ViewportTool::Rotate);
+    source.ToggleMeasure();
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(6, 8, 0)));
+    source.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 1, 0)));
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_FLOAT_EQ(captured.Camera.FOV, 72.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.NearClip, 0.2f);
+    EXPECT_FLOAT_EQ(captured.Camera.FarClip, 2500.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Distance, 14.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Pitch, -25.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Yaw, 35.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Roll, 12.0f);
+    EXPECT_FLOAT_EQ(captured.CameraFlySpeed, 9.5f);
+    EXPECT_FLOAT_EQ(captured.Camera.PositionX, cam.GetPosition().x);
+    EXPECT_FLOAT_EQ(captured.Camera.PositionY, cam.GetPosition().y);
+    EXPECT_FLOAT_EQ(captured.Camera.PositionZ, cam.GetPosition().z);
+    EXPECT_EQ(captured.CurrentMode, Engine::ViewMode::Wireframe);
+    EXPECT_EQ(captured.GizmoMode, 1);
+    EXPECT_TRUE(captured.SnapEnabled);
+    EXPECT_FLOAT_EQ(captured.SnapValue, 0.25f);
+    EXPECT_FLOAT_EQ(captured.GridCellSize, 2.0f);
+    EXPECT_FALSE(captured.ShowGrid);
+    EXPECT_EQ(captured.Measurements.size(), 2u);
+
+    Engine::ViewportPanel restored("config-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    const auto& rcam = restored.GetCamera();
+    EXPECT_NEAR(rcam.GetFieldOfView(), 72.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetNearPlane(), 0.2f, 1e-5f);
+    EXPECT_NEAR(rcam.GetFarPlane(), 2500.0f, 1e-3f);
+    EXPECT_NEAR(rcam.GetDistance(), 14.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetPitch(), -25.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetYaw(), 35.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetRoll(), 12.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetFlySpeed(), 9.5f, 1e-4f);
+    EXPECT_NEAR(rcam.GetPosition().x, cam.GetPosition().x, 1e-3f);
+    EXPECT_NEAR(rcam.GetPosition().y, cam.GetPosition().y, 1e-3f);
+    EXPECT_NEAR(rcam.GetPosition().z, cam.GetPosition().z, 1e-3f);
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Rotate);
+    EXPECT_EQ(restored.GetViewMode(), Engine::ViewMode::Wireframe);
+    EXPECT_TRUE(restored.GetConfig().SnapEnabled);
+    EXPECT_FLOAT_EQ(restored.GetConfig().GridCellSize, 2.0f);
+    EXPECT_FALSE(restored.GetConfig().ShowGrid);
+    EXPECT_EQ(restored.CaptureMeasurements().size(), 2u);
+    EXPECT_EQ(restored.GetConfig().Measurements.size(), 2u);
+
+    // Invalid persisted values reject atomically and leave live state intact.
+    Engine::ViewportConfig bad = captured;
+    bad.Camera.PositionX = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_NEAR(restored.GetCamera().GetFieldOfView(), 72.0f, 1e-4f);
+    bad = captured;
+    bad.Camera.FOV = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.Camera.Distance = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.CameraFlySpeed = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.GizmoMode = 7;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Rotate);
+    bad = captured;
+    bad.Camera.Type = static_cast<Engine::ProjectionType>(9);
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.CurrentMode = static_cast<Engine::ViewMode>(65000);
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.GridCellSize = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_NEAR(restored.GetCamera().GetFieldOfView(), 72.0f, 1e-4f);
+}
+
+TEST(ViewportConfigPersistence, EngineEditorFileRoundTripAndInvalidReject) {
+    const auto dir =
+        std::filesystem::temp_directory_path() / "engine_viewport_tests";
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "engine_editor_viewport.json").string();
+    const std::string badPath = (dir / "engine_editor_viewport_bad.json").string();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(badPath, ec);
+
+    Engine::EngineEditor source;
+    auto& vp = source.GetViewport();
+    vp.GetCamera().SetFieldOfView(66.0f);
+    vp.GetCamera().SetClipPlanes(0.3f, 900.0f);
+    vp.GetCamera().SetFocusPoint(Engine::Vec3(2.0f, 1.0f, -3.0f));
+    vp.GetCamera().SetDistance(11.0f);
+    vp.GetCamera().SetPitch(-15.0f);
+    vp.GetCamera().SetYaw(20.0f);
+    vp.GetCamera().SetRoll(-8.0f);
+    vp.GetCamera().OnUpdate(0.0f);
+    vp.SetTool(Engine::ViewportTool::Scale);
+    vp.SetViewMode(Engine::ViewMode::ShadedWireframe);
+    const Engine::Vec3 eye = vp.GetCamera().GetPosition();
+    vp.ToggleMeasure();
+    ASSERT_TRUE(vp.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(vp.GetMeasurementState().AddPoint(Engine::Vec3(3, 4, 0)));
+
+    EXPECT_FALSE(source.SaveViewportConfigFile(""));
+    ASSERT_TRUE(source.SaveViewportConfigFile(path))
+        << "failed to save viewport config to " << path;
+
+    Engine::EngineEditor restored;
+    restored.GetViewport().SetTool(Engine::ViewportTool::Translate);
+    EXPECT_FALSE(restored.LoadViewportConfigFile(badPath));
+    EXPECT_EQ(restored.GetViewport().GetTool(), Engine::ViewportTool::Translate);
+    ASSERT_TRUE(restored.LoadViewportConfigFile(path));
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetFieldOfView(), 66.0f, 1e-4f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetRoll(), -8.0f, 1e-4f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetPosition().x, eye.x, 1e-3f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetPosition().y, eye.y, 1e-3f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetPosition().z, eye.z, 1e-3f);
+    EXPECT_EQ(restored.GetViewport().GetTool(), Engine::ViewportTool::Scale);
+    EXPECT_EQ(restored.GetViewport().CaptureMeasurements().size(), 1u);
+
+    {
+        std::ofstream bad(badPath, std::ios::binary | std::ios::trunc);
+        bad << R"({"Camera":{"FOV":"wide"}})";
+    }
+    EXPECT_FALSE(restored.LoadViewportConfigFile(badPath));
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetFieldOfView(), 66.0f, 1e-4f);
+    EXPECT_FALSE(restored.LoadViewportConfigFile(""));
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(badPath, ec);
 }
 
 TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {

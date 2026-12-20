@@ -12,6 +12,7 @@
 #include <Engine/ConsolePanel.h>
 #include <Engine/Editor/EngineEditor.h>
 #include <Engine/Editor/ViewportPanel.h>
+#include <Engine/Editor/ViewportSerializer.h>
 #include <Engine/InspectorPanel.h>
 #include <Engine/SceneHierarchyPanel.h>
 #include <Engine/Core/Scene/Scene.h>
@@ -52,6 +53,21 @@ public:
     }
 
     ~EditorDemoApp() override {
+        // 9.347/9.348: persist the live viewport config (camera pose/roll,
+        // tool, view mode, completed ruler annotations) for the next run,
+        // preserving any other saved viewports/preset/UI scale.
+        ViewportSerializer::EditorSettings settings;
+        if (std::filesystem::exists("engine/editor_settings.json"))
+            settings = ViewportSerializer::LoadEditorSettings();
+        if (settings.viewports.empty())
+            settings.viewports.push_back(m_Editor.CaptureViewportConfig());
+        else
+            settings.viewports.front() = m_Editor.CaptureViewportConfig();
+        if (settings.activePreset.empty())
+            settings.activePreset = "Level Design";
+        if (!std::isfinite(settings.uiScale) || settings.uiScale <= 0.0f)
+            settings.uiScale = 1.0f;
+        (void)ViewportSerializer::SaveEditorSettings(settings);
         std::cout << "=== EditorDemo Shutdown ===" << std::endl;
     }
 
@@ -188,6 +204,16 @@ protected:
         // ── 10. 相机 ──
         m_Editor.GetViewport().GetCamera().SetPosition(Vec3(0.0f, 3.0f, 8.0f));
         m_Editor.GetViewport().GetCamera().SetFocusPoint(Vec3(0.0f, 0.0f, 0.0f));
+
+        // 9.347: restore a previously persisted viewport config (if present)
+        // after the default camera setup so user state wins.
+        if (std::filesystem::exists("engine/editor_settings.json")) {
+            const auto settings = ViewportSerializer::LoadEditorSettings();
+            if (!settings.viewports.empty() &&
+                !m_Editor.ApplyViewportConfig(settings.viewports.front())) {
+                Log::Warn("[EditorDemo] persisted viewport config rejected");
+            }
+        }
 
         std::cout << "=== EditorDemo Started ===" << std::endl;
         std::cout << "  Scene: " << m_Scene->GetName()

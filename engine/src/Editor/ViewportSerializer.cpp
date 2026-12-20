@@ -110,7 +110,8 @@ namespace {
             !NumOk(cam, "PositionZ") ||
             !NumOk(cam, "Pitch") ||
             !NumOk(cam, "Yaw") ||
-            !NumOk(cam, "Distance")) {
+            !NumOk(cam, "Distance") ||
+            !NumOk(cam, "Roll")) {
             s_Log.Error("Viewport camera has a field with unexpected type");
             return false;
         }
@@ -138,7 +139,7 @@ namespace Engine {
     // ============================================================
 
     nlohmann::json ViewportSerializer::SerializeCameraConfig(const CameraConfig& cam) {
-        return nlohmann::json{
+        nlohmann::json doc = {
             {"FOV",          cam.FOV},
             {"NearClip",     cam.NearClip},
             {"FarClip",      cam.FarClip},
@@ -150,6 +151,9 @@ namespace Engine {
             {"Yaw",          cam.Yaw},
             {"Distance",     cam.Distance},
         };
+        if (std::isfinite(cam.Roll) && cam.Roll != 0.0f)
+            doc["Roll"] = cam.Roll;
+        return doc;
     }
 
     CameraConfig ViewportSerializer::DeserializeCameraConfig(const nlohmann::json& json) {
@@ -164,6 +168,7 @@ namespace Engine {
         cam.Pitch     = json.value("Pitch",     -30.0f);
         cam.Yaw       = json.value("Yaw",       -45.0f);
         cam.Distance  = json.value("Distance",  10.0f);
+        cam.Roll      = json.value("Roll",      0.0f);
         return cam;
     }
 
