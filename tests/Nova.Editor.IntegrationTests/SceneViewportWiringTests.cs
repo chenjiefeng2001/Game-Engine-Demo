@@ -114,6 +114,82 @@ public sealed class SceneViewportWiringTests
     }
 
     [TestMethod]
+    public void Extension_tool_custom_gizmo_shape_and_pointer_drag_route_to_source()
+    {
+        using var fixture = new Fixture(customGizmo: true);
+        var pointerPhases = new List<ViewportToolPointerPhase>();
+        var pivot = Vector3.Zero;
+        var custom = new ViewportToolDescriptor(
+            "acme.box", "Box Tool",
+            shortcut: Key.F7, shortcutModifiers: KeyModifiers.None,
+            gizmo: _ => new ViewportToolGizmoShape(
+                new[]
+                {
+                    new ViewportToolGizmoSegment(
+                        Vector3.Zero, new Vector3(1f, 0f, 0f),
+                        new Vector4(1f, 0f, 0f, 1f), 7),
+                },
+                Pivot: pivot, ActiveSegmentId: 7),
+            pointer: (vm, ev) =>
+            {
+                pointerPhases.Add(ev.Phase);
+                if (ev.Phase == ViewportToolPointerPhase.Move)
+                {
+                    pivot = new Vector3(ev.Position.X, ev.Position.Y, 0f);
+                    vm.RefreshCustomGizmo();
+                }
+            });
+
+        Assert.IsTrue(fixture.Scene.RegisterTool(custom));
+        Assert.IsTrue(fixture.Scene.ActivateTool("acme.box"));
+        Assert.IsFalse(custom.IsBuiltIn);
+        Assert.IsNotNull(fixture.Source.LastCustomGizmo,
+            "activating a custom gizmo tool must publish op-128 payload");
+        using (var doc = JsonDocument.Parse(fixture.Source.LastCustomGizmo!))
+        {
+            Assert.AreEqual(7,
+                doc.RootElement.GetProperty("activeId").GetInt32());
+            var segment = doc.RootElement.GetProperty("segments")[0];
+            Assert.AreEqual(1f,
+                segment.GetProperty("to")[0].GetSingle(), 1e-6f);
+        }
+
+        var identity = new float[16];
+        identity[0] = identity[5] = identity[10] = identity[15] = 1f;
+        Assert.IsTrue(fixture.Scene.TryHandleCustomToolPointer(
+            ViewportToolPointerPhase.Press, new Vector2(10f, 20f),
+            640f, 360f, identity, KeyModifiers.None));
+        Assert.IsTrue(fixture.Scene.TryHandleCustomToolPointer(
+            ViewportToolPointerPhase.Move, new Vector2(25f, 35f),
+            640f, 360f, identity, KeyModifiers.Shift));
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                ViewportToolPointerPhase.Press,
+                ViewportToolPointerPhase.Move,
+            },
+            pointerPhases);
+        using (var moved = JsonDocument.Parse(
+            fixture.Source.LastCustomGizmo!))
+        {
+            var movedPivot = moved.RootElement.GetProperty("pivot");
+            Assert.AreEqual(25f, movedPivot[0].GetSingle(), 1e-6f);
+            Assert.AreEqual(35f, movedPivot[1].GetSingle(), 1e-6f);
+        }
+        Assert.IsTrue(fixture.Scene.TryHandleCustomToolPointer(
+            ViewportToolPointerPhase.Release, new Vector2(25f, 35f),
+            640f, 360f, identity, KeyModifiers.None));
+        Assert.AreEqual(3, pointerPhases.Count);
+
+        // Built-in activation clears the custom native gizmo and pointer route.
+        Assert.IsTrue(fixture.Scene.ActivateTool("viewport.tool.move"));
+        Assert.IsNull(fixture.Source.LastCustomGizmo);
+        Assert.IsFalse(fixture.Scene.TryHandleCustomToolPointer(
+            ViewportToolPointerPhase.Press, Vector2.Zero,
+            640f, 360f, identity, KeyModifiers.None));
+    }
+
+    [TestMethod]
     public void Pivot_mode_marks_the_primary_pivot_for_native_drawing()
     {
         using var fixture = new Fixture();
@@ -3344,7 +3420,8 @@ public sealed class SceneViewportWiringTests
             bool animScrub = false,
             bool renderedView = false,
             bool animTransport = false,
-            bool clipSelection = false)
+            bool clipSelection = false,
+            bool customGizmo = false)
         {
             var path = Path.Combine(
                 Path.GetTempPath(), $"nova-viewport-wiring-{Guid.NewGuid():N}.json");
@@ -3372,6 +3449,7 @@ public sealed class SceneViewportWiringTests
                 SupportsRenderedView = renderedView,
                 SupportsAnimationTransport = animTransport,
                 SupportsAnimationClipSelection = clipSelection,
+                SupportsCustomGizmo = customGizmo,
             };
             Source = new FakeFrameSource(profile);
             Workspace.ViewportFrameSource = Source;
@@ -3433,6 +3511,14 @@ public sealed class SceneViewportWiringTests
         public ViewportOverlayStyle LastOverlayStyle { get; private set; }
         public int WeightBoneCalls { get; private set; }
         public string? LastWeightBone { get; private set; }
+        public int CustomGizmoCalls { get; private set; }
+        public string? LastCustomGizmo { get; private set; }
+
+        public void SetCustomGizmo(string? payload)
+        {
+            CustomGizmoCalls++;
+            LastCustomGizmo = payload;
+        }
         public string[] SkinningBones { get; set; } = Array.Empty<string>();
 
         public bool SetWeightBone(string? boneName)

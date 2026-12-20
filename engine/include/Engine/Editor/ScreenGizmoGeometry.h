@@ -85,6 +85,24 @@ struct ScreenGizmoFrame {
     std::vector<ScreenGizmoSegment> occluded;
 };
 
+/// v1.65: one custom gizmo segment in normalized handle units relative to the
+/// gizmo pivot. x/y lie on the camera-facing plane (1.0 == handle pixel size),
+/// z runs along the camera forward axis.
+struct ScreenGizmoCustomSegment {
+    Vec3 from{};
+    Vec3 to{};
+    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    int32_t id = 0;
+};
+
+struct ScreenGizmoCustomGizmo {
+    bool enabled = false;
+    bool hasPivot = false;
+    Vec3 pivot{};
+    int32_t activeId = -1;
+    std::vector<ScreenGizmoCustomSegment> segments;
+};
+
 // Frozen visual constants shared with the managed hit test.
 constexpr float32 kScreenGizmoMinPixels = 38.0f;
 constexpr float32 kScreenGizmoMaxPixels = 70.0f;
@@ -112,6 +130,15 @@ bool UnprojectScreenGizmoPoint(const Mat4& viewProjection,
 /// framebuffer pixels; when null no axis/core is highlighted.
 bool BuildScreenGizmoFrame(const ScreenGizmoCamera& camera, const Vec3& pivot,
                            const Vec2* hover, ScreenGizmoFrame* out);
+
+/// v1.65: appends a custom extension gizmo shape in the same depth-aware
+/// two-pass frame as the built-in gizmo. Segment endpoints are normalized
+/// handle-space offsets (1 unit = ScreenGizmoPixelSize pixels on the pivot
+/// plane). Returns true when at least one segment was appended.
+bool AppendScreenGizmoCustomGeometry(const ScreenGizmoCamera& camera,
+                                     const Vec3& fallbackPivot,
+                                     const ScreenGizmoCustomGizmo& custom,
+                                     ScreenGizmoFrame* out);
 
 /// View-orientation basis: X = camera right, Y = camera up, Z = camera
 /// forward. Falls back to the world basis when `forward` is degenerate.

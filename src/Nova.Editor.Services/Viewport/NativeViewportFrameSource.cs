@@ -170,6 +170,12 @@ public sealed class NativeViewportFrameSource : IViewportFrameSource, IDisposabl
             _session.SetGizmoBasis(basis);
     }
 
+    public void SetCustomGizmo(string? payload)
+    {
+        if (!_disposed)
+            _session.SetCustomGizmo(payload);
+    }
+
     public bool TryGetCamera(out ViewportCameraState camera)
     {
         if (_disposed)

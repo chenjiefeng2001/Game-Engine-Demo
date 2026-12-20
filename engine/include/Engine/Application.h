@@ -21,6 +21,7 @@
 #include "Engine/Types.h"
 #include "Engine/UIManager.h"
 #include "Engine/Editor/EditorCamera.h"
+#include "Engine/Editor/ScreenGizmoGeometry.h"
 #include "Engine/Audio/AudioSystem.h"
 #include "Engine/Rendering/DebugDraw/DebugDraw.h"
 #include "Engine/Rendering/DebugDraw/Physics/PhysicsDebugDrawAdapter2D.h"
@@ -229,9 +230,24 @@ public:
     bool occludedPassDepthTested = true;
     int32_t hoveredAxis = -1;
     bool centerHovered = false;
+    /// v1.65: custom native gizmo (op 128) evidence.
+    bool customGizmoEnabled = false;
+    uint32_t customSegments = 0;
+    int32_t customActiveId = -1;
   };
   ScreenGizmoProbe ScreenGizmoProbeForTesting() const noexcept {
     return m_ScreenGizmoProbe;
+  }
+  /// v1.65: custom extension gizmo presentation state (op 128). Coordinates
+  /// are normalized handle-space offsets drawn in the depth-aware two-pass
+  /// screen-gizmo path.
+  void SetProductionCustomGizmo(
+      const Engine::Editor::ScreenGizmoCustomGizmo &custom) {
+    m_ProductionCustomGizmo = custom;
+  }
+  const Engine::Editor::ScreenGizmoCustomGizmo &
+  ProductionCustomGizmo() const {
+    return m_ProductionCustomGizmo;
   }
    /// P6-1B B5-G4: internal bridge access to the single production renderer.
    MeshRenderer *GetProduction3DMeshRenderer() const {
@@ -957,6 +973,7 @@ private:
   Vec3 m_ProductionGizmoBasisY{0.0f, 1.0f, 0.0f};
   Vec3 m_ProductionGizmoBasisZ{0.0f, 0.0f, 1.0f};
   bool m_ProductionGizmoBasisValid = false;
+  Engine::Editor::ScreenGizmoCustomGizmo m_ProductionCustomGizmo;
   uint32_t m_ProductionOverlayMask = 1u | 8u | 16u; // origin + camera + light proxies
   float m_ProductionOverlayOpacity = 1.0f;
   float m_ProductionOverlayTintR = 1.0f;

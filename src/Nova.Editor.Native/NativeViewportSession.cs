@@ -179,6 +179,8 @@ public sealed class NativeViewportSession : IDisposable
                                     HasOp(124) && HasOp(127);
     public bool SupportsMeshSave => SupportsMeshEdit && HasOp(125);
     public bool SupportsMeshUndo => SupportsMeshEdit && HasOp(126);
+    public bool SupportsCustomGizmo => AbiVersion >= ((1 << 16) | 65) &&
+                                       HasOp(128);
 
     public int OpCount => (int)EditorBridgeApi.OpCount;
 
@@ -632,6 +634,21 @@ public sealed class NativeViewportSession : IDisposable
         {
             _gizmoBasis = basis;
         }
+    }
+
+    /// <summary>
+    /// v1.65 op-128: publishes or clears (null) a custom native gizmo shape
+    /// JSON for extension tools. Never sent to older ABI hosts.
+    /// </summary>
+    public bool SetCustomGizmo(string? payload)
+    {
+        if (!IsOpen || _disposed || !SupportsCustomGizmo)
+            return false;
+        var result = default(EditorBridgeApi.RuntimeResult);
+        var code = EditorBridgeApi.EngineHost_Dispatch(
+            _host, EditorBridgeApi.OpSetCustomGizmo,
+            payload is null ? 0 : 1, 0, payload, null, null, null, ref result);
+        return code == 0 && result.Status == EditorBridgeApi.StatusSuccess;
     }
 
     private static float FiniteOrZero(float value)

@@ -113,6 +113,13 @@ public interface IViewportFrameSource
     /// </summary>
     void SetGizmoBasis(GizmoBasis? basis) { }
 
+    /// <summary>
+    /// v1.65 (op 128): configures or clears (null) the custom native gizmo
+    /// shape drawn by the depth-aware two-pass path. Offline/fake sources stay
+    /// inert.
+    /// </summary>
+    void SetCustomGizmo(string? payload) { }
+
     bool TryGetCamera(out ViewportCameraState camera);
 
     bool TrySetCamera(ViewportCameraState camera);

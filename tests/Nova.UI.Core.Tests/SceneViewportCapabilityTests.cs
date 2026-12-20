@@ -323,6 +323,23 @@ public sealed class SceneViewportCapabilityTests
         Assert.AreEqual(meshUndo64, meshUndo64.WithOpMask(fullMask128));
         Assert.IsTrue(meshUndo.WithOpMask(fullMask128).SupportsMeshEdit);
 
+        // v1.65 adds op 128 for custom native extension gizmo shapes.
+        var customGizmo =
+            SceneViewportCapabilities.FromAbi((1 << 16) | 65, 129);
+        Assert.AreSame(SceneViewportCapabilities.EngineHostCustomGizmo,
+            customGizmo);
+        Assert.IsTrue(customGizmo.SupportsCustomGizmo);
+        Assert.IsTrue(customGizmo.SupportsMeshEdit);
+        Assert.IsFalse(meshUndo64.SupportsCustomGizmo);
+        var fullMask129 = new ulong[4];
+        for (var op = 0; op < 129; op++)
+            fullMask129[op / 64] |= 1ul << (op % 64);
+        Assert.AreEqual(customGizmo, customGizmo.WithOpMask(fullMask129));
+        var noCustom = (ulong[])fullMask129.Clone();
+        noCustom[128 / 64] &= ~(1ul << (128 % 64));
+        Assert.IsFalse(customGizmo.WithOpMask(noCustom).SupportsCustomGizmo);
+        Assert.IsTrue(customGizmo.WithOpMask(noCustom).SupportsMeshEdit);
+
         // RenderMode name/value mapping round-trips the filmic mode.
         Assert.AreEqual(23,
             SceneViewportRenderMode.ToViewMode("Rendered"));

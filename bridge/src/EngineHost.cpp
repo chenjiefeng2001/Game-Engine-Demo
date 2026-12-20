@@ -2033,6 +2033,8 @@ int32_t EngineHost::PumpOneFrame(float requestedDtSeconds, RuntimeResult* result
                 m_Application->SetProductionGizmoBasis(
                     m_ProductionGizmoBasis[0], m_ProductionGizmoBasis[1],
                     m_ProductionGizmoBasis[2], m_ProductionGizmoBasisValid);
+                m_Application->SetProductionCustomGizmo(
+                    m_ProductionCustomGizmo);
                 m_ProductionCameraInput.mouseDeltaX = 0.0f;
                 m_ProductionCameraInput.mouseDeltaY = 0.0f;
                 m_ProductionCameraInput.mouseWheel = 0.0f;
@@ -5812,6 +5814,119 @@ int32_t EngineHost::Dispatch(int32_t op,
       }
       if (op == ENGINE_HOST_OP_APPLY_SCENE_PROJECTION) {
           return EnqueueProjectionEdit(text, result);
+      }
+      // v1.65 additive: custom extension gizmo presentation state.
+      if (op == ENGINE_HOST_OP_SET_CUSTOM_GIZMO) {
+          return Submit([this, arg0, text, result]() {
+              auto reject = [&](const char* diagnostic) {
+                  FillRejectedResult(result, ENGINE_HOST_STATUS_INVALID_STATE,
+                                     ENGINE_HOST_STAGE_EDIT, diagnostic);
+                  return -1;
+              };
+              if (!m_Application)
+                  return reject("set custom gizmo: runtime unavailable");
+              if (arg0 != 0 && arg0 != 1)
+                  return reject("set custom gizmo: flag must be 0 or 1");
+              Engine::Editor::ScreenGizmoCustomGizmo custom;
+              if (arg0 == 1) {
+                  if (text.empty() || text.size() > 512 * 1024)
+                      return reject("set custom gizmo: payload missing or oversized");
+                  nlohmann::json payload;
+                  try {
+                      payload = nlohmann::json::parse(text);
+                  } catch (...) {
+                      return reject("set custom gizmo: invalid JSON payload");
+                  }
+                  if (!payload.is_object())
+                      return reject("set custom gizmo: payload must be an object");
+                  const auto parseVec3 = [](const nlohmann::json& value,
+                                            Engine::Vec3& out) {
+                      if (!value.is_array() || value.size() != 3)
+                          return false;
+                      double c[3]{};
+                      for (size_t i = 0; i < 3; ++i) {
+                          if (!value[i].is_number()) return false;
+                          c[i] = value[i].get<double>();
+                          if (!std::isfinite(c[i])) return false;
+                      }
+                      out = Engine::Vec3(static_cast<float>(c[0]),
+                                         static_cast<float>(c[1]),
+                                         static_cast<float>(c[2]));
+                      return true;
+                  };
+                  if (payload.contains("pivot")) {
+                      if (!parseVec3(payload["pivot"], custom.pivot))
+                          return reject("set custom gizmo: invalid pivot");
+                      custom.hasPivot = true;
+                  }
+                  if (payload.contains("activeId")) {
+                      if (!payload["activeId"].is_number_integer())
+                          return reject("set custom gizmo: activeId must be an integer");
+                      const int64_t id = payload["activeId"].get<int64_t>();
+                      if (id < std::numeric_limits<int32_t>::min() ||
+                          id > std::numeric_limits<int32_t>::max())
+                          return reject("set custom gizmo: activeId out of range");
+                      custom.activeId = static_cast<int32_t>(id);
+                  }
+                  if (!payload.contains("segments") ||
+                      !payload["segments"].is_array())
+                      return reject("set custom gizmo: segments must be an array");
+                  const auto& segments = payload["segments"];
+                  if (segments.empty() || segments.size() > 128)
+                      return reject("set custom gizmo: segment count out of range");
+                  custom.segments.reserve(segments.size());
+                  for (size_t i = 0; i < segments.size(); ++i) {
+                      const auto& entry = segments[i];
+                      if (!entry.is_object() || !entry.contains("from") ||
+                          !entry.contains("to"))
+                          return reject("set custom gizmo: malformed segment");
+                      Engine::Editor::ScreenGizmoCustomSegment segment;
+                      if (!parseVec3(entry["from"], segment.from) ||
+                          !parseVec3(entry["to"], segment.to))
+                          return reject("set custom gizmo: invalid segment endpoint");
+                      if (entry.contains("color")) {
+                          const auto& color = entry["color"];
+                          if (!color.is_array() ||
+                              (color.size() != 3 && color.size() != 4))
+                              return reject("set custom gizmo: color must have 3 or 4 components");
+                          float rgba[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+                          for (size_t c = 0; c < color.size(); ++c) {
+                              if (!color[c].is_number())
+                                  return reject("set custom gizmo: invalid color component");
+                              const double value = color[c].get<double>();
+                              if (!std::isfinite(value) || value < 0.0 ||
+                                  value > 1.0)
+                                  return reject("set custom gizmo: color outside [0,1]");
+                              rgba[c] = static_cast<float>(value);
+                          }
+                          segment.color = Engine::Vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
+                      }
+                      if (entry.contains("id")) {
+                          if (!entry["id"].is_number_integer())
+                              return reject("set custom gizmo: segment id must be an integer");
+                          const int64_t id = entry["id"].get<int64_t>();
+                          if (id < std::numeric_limits<int32_t>::min() ||
+                              id > std::numeric_limits<int32_t>::max())
+                              return reject("set custom gizmo: segment id out of range");
+                          segment.id = static_cast<int32_t>(id);
+                      } else {
+                          segment.id = static_cast<int32_t>(i);
+                      }
+                      custom.segments.push_back(std::move(segment));
+                  }
+                  custom.enabled = true;
+              }
+              {
+                  std::lock_guard<std::mutex> lock(m_Mutex);
+                  m_ProductionCustomGizmo = custom;
+              }
+              m_Application->SetProductionCustomGizmo(custom);
+              if (result) {
+                  SetResult(result, ENGINE_HOST_STATUS_SUCCESS,
+                            ENGINE_HOST_STAGE_EDIT, 0, nullptr, m_State.load());
+              }
+              return 0;
+          }, result, ENGINE_HOST_STAGE_EDIT);
       }
       // v1.30 additive: presentation surface configuration is independent of
       // an editor session, so it must bypass RequireSessionForEdit.

@@ -41,6 +41,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private readonly ViewportToolRegistry _toolRegistry =
         ViewportToolRegistry.CreateDefault();
     private SceneViewportTool _tool = SceneViewportTool.Select;
+    private ViewportToolDescriptor? _activeExtensionTool;
     private SceneViewportSpace _space = SceneViewportSpace.World;
     private SceneViewportPivotMode _pivotMode = SceneViewportPivotMode.Median;
     private ViewportCameraBookmark? _selectedCameraBookmark;
@@ -486,12 +487,14 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
             if (!Set(ref _tool, value))
                 return;
 
+            _activeExtensionTool = null;
             Raise(nameof(ToolLabel));
             Raise(nameof(IsSelectTool));
             Raise(nameof(IsMoveTool));
             Raise(nameof(IsRotateTool));
             Raise(nameof(IsScaleTool));
             PushGizmoState();
+            PushCustomGizmoState();
         }
     }
 
@@ -548,9 +551,65 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     private void ActivateTool(ViewportToolDescriptor tool)
     {
+        if (tool.IsBuiltIn)
+            _activeExtensionTool = null;
         if (tool.Transform is { } transform)
             SetTool(transform);
+        if (!tool.IsBuiltIn)
+            _activeExtensionTool = tool;
         tool.Activate?.Invoke(this);
+        PushCustomGizmoState();
+    }
+
+    /// <summary>
+    /// v1.65: re-evaluates the active extension tool's custom native gizmo
+    /// shape (op 128). Extension pointer handlers call this after mutating the
+    /// state their Gizmo provider reads so the native visual follows drags.
+    /// </summary>
+    public void RefreshCustomGizmo() => PushCustomGizmoState();
+
+    /// <summary>
+    /// v1.65: routes a pointer event to the active extension tool's optional
+    /// Pointer handler for custom drag semantics. Returns false when no
+    /// extension pointer handler is active (built-in tools continue through
+    /// the built-in gizmo path).
+    /// </summary>
+    public bool TryHandleCustomToolPointer(
+        ViewportToolPointerPhase phase,
+        Vector2 position,
+        float viewportWidth,
+        float viewportHeight,
+        float[] viewProjection,
+        KeyModifiers modifiers)
+    {
+        if (_activeExtensionTool?.Pointer is not { } handler)
+            return false;
+        handler(this, new ViewportToolPointerEvent(
+            phase, position, viewportWidth, viewportHeight,
+            viewProjection, modifiers));
+        return true;
+    }
+
+    private void PushCustomGizmoState()
+    {
+        if (_workspace.ViewportFrameSource is not { } source ||
+            !source.Capabilities.SupportsCustomGizmo)
+        {
+            return;
+        }
+        string? payload = null;
+        if (_activeExtensionTool?.Gizmo is { } provider)
+        {
+            try
+            {
+                payload = ViewportToolGizmoSerializer.Serialize(provider(this));
+            }
+            catch
+            {
+                payload = null;
+            }
+        }
+        source.SetCustomGizmo(payload);
     }
 
     private void OnToolRegistryChanged(object? sender, EventArgs e)
@@ -560,6 +619,12 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
         {
             if (!tool.IsBuiltIn)
                 ExtensionTools.Add(tool);
+        }
+        if (_activeExtensionTool is not null &&
+            _toolRegistry.Find(_activeExtensionTool.Id) is null)
+        {
+            _activeExtensionTool = null;
+            PushCustomGizmoState();
         }
         Raise(nameof(HasExtensionTools));
     }

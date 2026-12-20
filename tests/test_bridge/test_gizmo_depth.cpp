@@ -324,6 +324,67 @@ TEST_F(GizmoDepthHost, HoveringAnAxisMatchesTheDrawnHandle) {
         << Diagnostic();
 }
 
+TEST_F(GizmoDepthHost, CustomGizmoOpValidatesDrawsAndClears) {
+    auto* impl = static_cast<editor_bridge::EngineHost*>(host);
+    SetStraightOnCamera();
+
+    const char* payload =
+        R"({"pivot":[0,0,0],"activeId":1,"segments":[)"
+        R"({"from":[0,0,0],"to":[1,0,0],"color":[1,0,0,1],"id":1},)"
+        R"({"from":[0,0,0],"to":[0,1,0],"color":[0,0.5,1,1],"id":2}]})";
+    result = RuntimeResult{};
+    ASSERT_EQ(EngineHost_Dispatch(
+                  host, ENGINE_HOST_OP_SET_CUSTOM_GIZMO, 1, 0, payload,
+                  nullptr, nullptr, nullptr, &result),
+              0)
+        << Diagnostic();
+    EXPECT_EQ(result.status, ENGINE_HOST_STATUS_SUCCESS);
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0)
+        << Diagnostic();
+    const auto probe = impl->ScreenGizmoProbeForTest();
+    ASSERT_TRUE(probe.valid);
+    EXPECT_TRUE(probe.customGizmoEnabled);
+    EXPECT_EQ(probe.customSegments, 2u);
+    EXPECT_EQ(probe.customActiveId, 1);
+    EXPECT_GT(probe.visibleLines, 0u);
+    EXPECT_EQ(probe.visibleLines, probe.occludedLines);
+    EXPECT_TRUE(probe.visiblePassDepthTested);
+    EXPECT_FALSE(probe.occludedPassDepthTested);
+
+    // Malformed payloads are rejected atomically and keep the previous shape.
+    for (const char* bad : {
+             R"({"segments":[]})",
+             R"({"segments":[{"from":[0,0,0],"to":[1,0,0],"color":[2,0,0,1]}]})",
+             R"({"pivot":[0,"x",0],"segments":[{"from":[0,0,0],"to":[1,0,0]}]})",
+             "not json",
+         }) {
+        result = RuntimeResult{};
+        EXPECT_EQ(EngineHost_Dispatch(
+                      host, ENGINE_HOST_OP_SET_CUSTOM_GIZMO, 1, 0, bad,
+                      nullptr, nullptr, nullptr, &result),
+                  -1)
+            << bad;
+        EXPECT_EQ(result.status, ENGINE_HOST_STATUS_INVALID_STATE);
+    }
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    const auto kept = impl->ScreenGizmoProbeForTest();
+    ASSERT_TRUE(kept.valid);
+    EXPECT_EQ(kept.customSegments, 2u);
+
+    // arg0=0 clears the custom shape; without selection the gizmo is gone.
+    result = RuntimeResult{};
+    ASSERT_EQ(EngineHost_Dispatch(
+                  host, ENGINE_HOST_OP_SET_CUSTOM_GIZMO, 0, 0, nullptr,
+                  nullptr, nullptr, nullptr, &result),
+              0)
+        << Diagnostic();
+    ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+    const auto cleared = impl->ScreenGizmoProbeForTest();
+    EXPECT_FALSE(cleared.valid);
+    EXPECT_FALSE(cleared.customGizmoEnabled);
+    EXPECT_EQ(cleared.customSegments, 0u);
+}
+
 TEST_F(GizmoDepthHost, AnOccludedHandleKeepsItsHoverHit) {
     auto* impl = static_cast<editor_bridge::EngineHost*>(host);
     SetStraightOnCamera();
