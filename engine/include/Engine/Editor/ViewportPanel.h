@@ -145,6 +145,16 @@ namespace Engine {
         const MeasurementState& GetMeasurementState() const { return m_Measurement; }
         void ToggleMeasure() { m_Measurement.ToggleEnabled(); }
         bool IsMeasureActive() const { return m_Measurement.IsEnabled(); }
+        std::vector<MeasurementSegment> CaptureMeasurements() const {
+            return m_Measurement.GetCompleted();
+        }
+        void SyncMeasurementsToConfig() {
+            m_Config.Measurements = m_Measurement.GetCompleted();
+        }
+        void ApplyMeasurements(const std::vector<MeasurementSegment>& segments) {
+            m_Measurement.SetCompleted(segments);
+            m_Config.Measurements = m_Measurement.GetCompleted();
+        }
         using MeasurePointCallback = std::function<bool(
             float ndcX, float ndcY, int32 entityId, Vec3& outWorld)>;
         void SetMeasurePointCallback(MeasurePointCallback cb) {
@@ -225,11 +235,23 @@ namespace Engine {
         bool ExtrudeSelectedMeshFaces(float distance);
         /// Bevels every selected face: shrunk inner cap moved toward the
         /// centroid by @p insetFraction plus @p depth along the face normal.
-        bool BevelSelectedMeshFaces(float insetFraction, float depth);
+        /// @p segments (1..16) subdivides the rim into curved-profile bands.
+        bool BevelSelectedMeshFaces(float insetFraction, float depth,
+                                    uint32 segments = 1u);
         /// Splits the selected edge at its midpoint (edge mode only).
         bool SplitSelectedMeshEdge();
         /// Splits the whole edge loop through the selected edge (edge mode).
         bool LoopCutSelectedMeshEdge();
+
+        // ── Native mesh asset writeback (9.344) ──
+        // The host owns asset path resolution/persistence; the viewport only
+        // invokes the callback for the selected mesh object.
+        using SaveMeshAssetCallback = std::function<bool(GameObject&)>;
+        void SetSaveMeshAssetCallback(SaveMeshAssetCallback cb) {
+            m_SaveMeshAssetCallback = std::move(cb);
+        }
+        bool CanSaveSelectedMeshAsset() const;
+        bool SaveSelectedMeshAsset();
 
         /// Applies a world-space delta (the gizmo's pivot transform
         /// change) to one object: newWorld = delta * oldWorld, then
@@ -465,6 +487,9 @@ namespace Engine {
         // 9.335: native ruler/measurement session state + surface pick callback.
         MeasurementState m_Measurement;
         MeasurePointCallback m_MeasurePointCallback;
+
+        // 9.344: selected-mesh asset writeback host hook.
+        SaveMeshAssetCallback m_SaveMeshAssetCallback;
 
         // 9.336: sub-element translate drag (single undo snapshot on release).
         bool m_SubElementWasUsing = false;

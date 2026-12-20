@@ -4,6 +4,8 @@
     #include "Engine/Editor/ViewModePanel.h"
     #include "Engine/Editor/EditorTools.h"
     #include "Engine/Editor/EditorDefs.h"
+    #include "Engine/Editor/EditorMeshAsset.h"
+    #include "Engine/Core/FileSystem.h"
     #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 
 // glm 实验性扩展声明（必须在包含 glm 相关头文件之前）
@@ -17,6 +19,7 @@
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Editor/EditorLayoutSpec.h"
 #include "Engine/Core/GameObject/GameObject.h"
+#include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/IWindow.h"
 #include "Engine/Core/IRenderContext.h"
 #include "Engine/Core/Scene/Scene.h"
@@ -516,6 +519,37 @@ namespace Engine {
                 };
             for (const auto& root : scene->GetObjects()) visit(root);
             return all;
+        });
+
+        // 9.344: native mesh edit asset writeback. Runtime geometry is
+        // serialized to the committed .mesh format at the component's
+        // resolved project-relative asset path (relative to the engine
+        // filesystem base path, default CWD).
+        m_Viewport.SetSaveMeshAssetCallback([this](GameObject& object) -> bool {
+            auto* mc = object.GetComponent<MeshComponent>();
+            if (!mc || !mc->HasMesh()) return false;
+            const std::string& assetPath = mc->GetResolvedAssetPath();
+            if (assetPath.empty()) {
+                ENGINE_LOG_WARN("Viewport",
+                                "Save mesh asset failed: '{}' has no resolved asset path",
+                                object.GetName());
+                return false;
+            }
+            const std::string absolute = FileSystem::ResolvePath(assetPath);
+            if (absolute.empty()) {
+                ENGINE_LOG_WARN("Viewport",
+                                "Save mesh asset failed: cannot resolve '{}'",
+                                assetPath);
+                return false;
+            }
+            std::string error;
+            if (!WriteRuntimeMeshAssetFile(*mc->GetMesh(), absolute, assetPath,
+                                           &error)) {
+                ENGINE_LOG_WARN("Viewport", "Save mesh asset failed: {}", error);
+                return false;
+            }
+            ENGINE_LOG_INFO("Viewport", "Saved mesh asset: {}", assetPath);
+            return true;
         });
 
         // 9.335: ruler click -> CPU surface raycast (mesh triangles, AABB

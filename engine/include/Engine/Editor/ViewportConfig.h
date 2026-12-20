@@ -10,8 +10,10 @@
 
 #include "Engine/Types.h"
 #include "Engine/Core/ViewMode.h"
+#include "Engine/Editor/ViewportMeasurement.h"
 #include <string>
 #include <cstdint>
+#include <vector>
 
 namespace Engine {
 
@@ -73,6 +75,10 @@ namespace Engine {
         float GridSize        = 20.0f;    ///< 网格总尺寸
         float GridCellSize    = 1.0f;     ///< 单元格大小
         int   GridSubdivision = 1;        ///< 子网格细分（用于精确对齐）
+
+        /// 9.346: completed ruler annotations (optional JSON field; empty
+        /// omits the key so legacy configs keep the original 14 fields).
+        std::vector<MeasurementSegment> Measurements;
     };
 
     // ──────────────────────────────────────────────

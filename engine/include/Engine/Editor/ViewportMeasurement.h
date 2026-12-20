@@ -175,6 +175,23 @@ namespace Engine {
         }
         size_t GetCompletedCount() const noexcept { return m_Completed.size(); }
 
+        /// Replaces completed annotations from persisted state (finite points
+        /// only; invalid entries are dropped, capacity capped like AddPoint).
+        /// Any half-picked pending points reset so restored segments are not
+        /// drawn twice.
+        void SetCompleted(const std::vector<MeasurementSegment>& segments) {
+            m_Completed.clear();
+            for (const auto& segment : segments) {
+                if (!IsFinite(segment.start) || !IsFinite(segment.vertex) ||
+                    !IsFinite(segment.end))
+                    continue;
+                m_Completed.push_back(segment);
+                if (m_Completed.size() > kMaxCompleted)
+                    m_Completed.erase(m_Completed.begin());
+            }
+            ResetPending();
+        }
+
         bool HasAnnotations() const noexcept {
             return m_Start.has_value() || m_Vertex.has_value() ||
                    m_End.has_value() || !m_Completed.empty();
