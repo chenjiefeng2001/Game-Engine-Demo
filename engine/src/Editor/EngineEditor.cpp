@@ -543,7 +543,7 @@ namespace Engine {
                 return false;
             }
             std::string error;
-            if (!WriteRuntimeMeshAssetFile(*mc->GetMesh(), absolute, assetPath,
+            if (!WriteRuntimeMeshAssetFile(*mc->GetMesh(), absolute, {},
                                            &error)) {
                 ENGINE_LOG_WARN("Viewport", "Save mesh asset failed: {}", error);
                 return false;

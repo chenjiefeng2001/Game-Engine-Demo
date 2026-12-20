@@ -2,6 +2,7 @@
 #include "Engine/Editor/EditorMeshEdit.h"
 #include "Engine/Core/Renderer/Mesh.h"
 #include "AssetImport/MeshAssetReader.h"
+#include "AssetImport/MeshAssetWriter.h"
 #include "AssetImport/MeshUploadAdapter.h"
 
 #include <gtest/gtest.h>
@@ -95,6 +96,112 @@ TEST(EditorMeshAssetWriteback, RuntimeMeshRoundTripsThroughAssetReader) {
     EXPECT_EQ(upload.input.spans[0].indexCount,
               static_cast<uint32_t>(mesh.GetIndexCount()));
     EXPECT_FLOAT_EQ(upload.input.vertices[0].position.x, moved.x);
+}
+
+TEST(EditorMeshAssetWriteback, PreservesExistingMaterialAndImageMetadata) {
+    ScopedTempFile file("preserve");
+    Engine::AssetImport::MeshImportIR seed;
+    seed.sourceFile = "art/cube.obj";
+    for (int i = 0; i < 3; ++i) {
+        Engine::AssetImport::ImportVertex v;
+        v.position[0] = static_cast<float>(i);
+        v.normal[2] = 1.0f;
+        v.flags = Engine::AssetImport::kVertexFlagNormalValid |
+                  Engine::AssetImport::kVertexFlagUvValid;
+        seed.vertices.push_back(v);
+    }
+    seed.indices = {0, 1, 2};
+    Engine::AssetImport::MeshPrimitiveIR prim;
+    prim.firstIndex = 0;
+    prim.indexCount = 3;
+    prim.materialIndex = 1;
+    prim.nodeName = "CubeNode";
+    for (int i = 0; i < 16; ++i)
+        prim.sourceTransform[i] = (i % 5 == 0) ? 2.0f : 0.0f;
+    seed.primitives.push_back(prim);
+    for (const char* name : {"skin", "metal"}) {
+        Engine::AssetImport::MaterialIR mat;
+        mat.name = name;
+        seed.materials.push_back(mat);
+    }
+    Engine::AssetImport::TextureImageIR image;
+    image.uri = "textures/albedo.png";
+    image.mimeType = "image/png";
+    seed.images.push_back(image);
+    {
+        const std::string seedJson =
+            Engine::AssetImport::SerializeMeshAssetJson(seed);
+        std::ofstream out(file.path, std::ios::binary | std::ios::trunc);
+        out.write(seedJson.data(),
+                  static_cast<std::streamsize>(seedJson.size()));
+    }
+
+    Engine::Mesh cube = Engine::Mesh::CreateCube(1.0f);
+    std::string error;
+    ASSERT_TRUE(Engine::WriteRuntimeMeshAssetFile(
+        cube, file.path.string(), {}, &error)) << error;
+    const auto read =
+        Engine::AssetImport::ReadMeshAssetJson(ReadBytes(file.path));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_EQ(read.mesh.sourceFile, "art/cube.obj");
+    ASSERT_EQ(read.mesh.materialNames.size(), 2u);
+    EXPECT_EQ(read.mesh.materialNames[0], "skin");
+    EXPECT_EQ(read.mesh.materialNames[1], "metal");
+    ASSERT_EQ(read.mesh.images.size(), 1u);
+    EXPECT_EQ(read.mesh.images[0].uri, "textures/albedo.png");
+    EXPECT_EQ(read.mesh.images[0].mimeType, "image/png");
+    ASSERT_EQ(read.mesh.primitives.size(), 1u);
+    EXPECT_EQ(read.mesh.primitives[0].materialIndex, 1u);
+    EXPECT_EQ(read.mesh.primitives[0].nodeName, "CubeNode");
+    EXPECT_FLOAT_EQ(read.mesh.primitives[0].sourceTransform[0], 2.0f);
+    EXPECT_EQ(read.mesh.primitives[0].indexCount, 36u);
+    EXPECT_EQ(read.mesh.vertices.size(), 24u);
+}
+
+TEST(EditorMeshAssetWriteback, RejectsInvalidExistingAndSkinnedAssets) {
+    ScopedTempFile invalid("invalid_existing");
+    {
+        std::ofstream out(invalid.path, std::ios::binary | std::ios::trunc);
+        out << "not a mesh";
+    }
+    Engine::Mesh cube = Engine::Mesh::CreateCube(1.0f);
+    std::string error;
+    EXPECT_FALSE(Engine::WriteRuntimeMeshAssetFile(
+        cube, invalid.path.string(), {}, &error));
+    EXPECT_FALSE(error.empty());
+    std::ifstream in(invalid.path, std::ios::binary);
+    const std::string content((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+    EXPECT_EQ(content, "not a mesh");
+
+    ScopedTempFile skinned("skinned_existing");
+    Engine::AssetImport::MeshImportIR seed;
+    seed.sourceFile = "art/rig.obj";
+    Engine::AssetImport::ImportVertex v;
+    v.position[0] = 0.0f;
+    v.normal[2] = 1.0f;
+    v.flags = Engine::AssetImport::kVertexFlagSkinValid;
+    v.boneWeights[0] = 1.0f;
+    seed.vertices.push_back(v);
+    seed.indices = {0, 0, 0};
+    Engine::AssetImport::MeshPrimitiveIR prim;
+    prim.indexCount = 3;
+    seed.primitives.push_back(prim);
+    {
+        const std::string seedJson =
+            Engine::AssetImport::SerializeMeshAssetJson(seed);
+        std::ofstream out(skinned.path, std::ios::binary | std::ios::trunc);
+        out.write(seedJson.data(),
+                  static_cast<std::streamsize>(seedJson.size()));
+    }
+    error.clear();
+    EXPECT_FALSE(Engine::WriteRuntimeMeshAssetFile(
+        cube, skinned.path.string(), {}, &error));
+    EXPECT_NE(error.find("skinning"), std::string::npos);
+    const auto preserved =
+        Engine::AssetImport::ReadMeshAssetJson(ReadBytes(skinned.path));
+    ASSERT_TRUE(preserved.ok) << preserved.error;
+    EXPECT_EQ(preserved.mesh.sourceFile, "art/rig.obj");
 }
 
 TEST(EditorMeshAssetWriteback, RejectsInvalidGeometryAndLeavesTargetUntouched) {
