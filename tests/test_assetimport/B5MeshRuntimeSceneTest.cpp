@@ -310,6 +310,9 @@ TEST(MeshRuntimeSceneGLTest, ReadyLoadsCpuGpuAndMaterialBinding) {
     ASSERT_EQ(mc->GetRuntimeStatus(), MeshRuntimeStatus::Ready)
         << mc->GetRuntimeError();
     ASSERT_TRUE(mc->HasMesh());
+    ASSERT_FALSE(mc->GetMesh()->GetSpans().empty());
+    EXPECT_EQ(mc->GetMesh()->GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(mc->GetMesh()->GetSpans()[0].nodeName, "Root");
     EXPECT_EQ(mc->GetResolvedRevision(), 1);
     EXPECT_EQ(mc->GetResolvedAssetPath(), kMeshPath);
     EXPECT_EQ(fx.renderer->GpuMeshCountForTesting(), 1u);

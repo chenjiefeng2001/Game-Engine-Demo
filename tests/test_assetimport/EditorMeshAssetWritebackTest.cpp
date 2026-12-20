@@ -266,6 +266,86 @@ TEST(EditorMeshAssetWriteback, SpanWritebackWithoutExistingAssetStaysMaterialLes
     EXPECT_FLOAT_EQ(read.mesh.primitives[1].sourceTransform[5], 1.0f);
 }
 
+TEST(EditorMeshAssetWriteback, PreservesRuntimeSpanMetadataAfterTopologyEdit) {
+    ScopedTempFile file("runtime_span_meta");
+    Engine::AssetImport::MeshImportIR seed;
+    seed.sourceFile = "art/source.gltf";
+    for (int i = 0; i < 3; ++i) {
+        Engine::AssetImport::ImportVertex v;
+        v.position[0] = static_cast<float>(i);
+        v.normal[2] = 1.0f;
+        v.flags = Engine::AssetImport::kVertexFlagNormalValid |
+                  Engine::AssetImport::kVertexFlagUvValid;
+        seed.vertices.push_back(v);
+    }
+    seed.indices = {0, 1, 2};
+    Engine::AssetImport::MeshPrimitiveIR oldPrim;
+    oldPrim.indexCount = 3;
+    oldPrim.materialIndex = 0;
+    oldPrim.nodeName = "OldNode";
+    for (int k = 0; k < 16; ++k)
+        oldPrim.sourceTransform[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+    oldPrim.sourceTransform[12] = 9.0f;
+    seed.primitives.push_back(oldPrim);
+    for (const char* name : {"red", "blue"}) {
+        Engine::AssetImport::MaterialIR mat;
+        mat.name = name;
+        seed.materials.push_back(mat);
+    }
+    {
+        const std::string seedJson =
+            Engine::AssetImport::SerializeMeshAssetJson(seed);
+        std::ofstream out(file.path, std::ios::binary | std::ios::trunc);
+        out.write(seedJson.data(),
+                  static_cast<std::streamsize>(seedJson.size()));
+    }
+
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 1, 2, 3});
+    Engine::MeshSpan a;
+    a.firstIndex = 0;
+    a.indexCount = 3;
+    a.materialIndex = 0;
+    a.nodeName = "PartA";
+    a.sourceTransform[12] = 5.0f;
+    Engine::MeshSpan b;
+    b.firstIndex = 3;
+    b.indexCount = 3;
+    b.materialIndex = 1;
+    b.nodeName = "PartB";
+    b.sourceTransform[12] = -3.0f;
+    mesh.SetSpans({a, b});
+    ASSERT_TRUE(Engine::ExtrudeMeshFaces(mesh, {0},
+                                         Engine::Vec3(0.0f, 0.0f, 1.0f)));
+
+    std::string error;
+    ASSERT_TRUE(Engine::WriteRuntimeMeshAssetFile(
+        mesh, file.path.string(), {}, &error)) << error;
+    const auto read =
+        Engine::AssetImport::ReadMeshAssetJson(ReadBytes(file.path));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_EQ(read.mesh.sourceFile, "art/source.gltf");
+    ASSERT_EQ(read.mesh.materialNames.size(), 2u);
+    ASSERT_EQ(read.mesh.primitives.size(), 3u);
+    EXPECT_EQ(read.mesh.primitives[0].materialIndex, 0u);
+    EXPECT_EQ(read.mesh.primitives[0].nodeName, "PartA");
+    EXPECT_EQ(read.mesh.primitives[0].indexCount, 3u);
+    EXPECT_FLOAT_EQ(read.mesh.primitives[0].sourceTransform[12], 5.0f);
+    EXPECT_EQ(read.mesh.primitives[1].materialIndex, 1u);
+    EXPECT_EQ(read.mesh.primitives[1].nodeName, "PartB");
+    EXPECT_EQ(read.mesh.primitives[1].indexCount, 3u);
+    EXPECT_FLOAT_EQ(read.mesh.primitives[1].sourceTransform[12], -3.0f);
+    EXPECT_EQ(read.mesh.primitives[2].materialIndex, 0u);
+    EXPECT_EQ(read.mesh.primitives[2].nodeName, "PartA");
+    EXPECT_EQ(read.mesh.primitives[2].indexCount, 21u);
+    EXPECT_FLOAT_EQ(read.mesh.primitives[2].sourceTransform[12], 5.0f);
+}
+
 TEST(EditorMeshAssetWriteback, RejectsInvalidRuntimeSpansAtomically) {
     ScopedTempFile file("invalid_spans");
     Engine::Mesh cube = Engine::Mesh::CreateCube(1.0f);
@@ -282,6 +362,13 @@ TEST(EditorMeshAssetWriteback, RejectsInvalidRuntimeSpansAtomically) {
     expectReject({{0, 6, 0}, {3, 3, 0}});
     expectReject({{0, 36, 0}, {36, 3, 0}});
     expectReject({{0, 2, 0}});
+
+    std::vector<Engine::MeshSpan> badMetadata(1);
+    badMetadata[0].firstIndex = 0;
+    badMetadata[0].indexCount = 36;
+    badMetadata[0].sourceTransform[12] =
+        std::numeric_limits<float>::quiet_NaN();
+    expectReject(badMetadata);
 
     // Span cap uses ImportLimits::kMaxPrimitives.
     std::vector<Engine::Vertex3D> vertices(3);

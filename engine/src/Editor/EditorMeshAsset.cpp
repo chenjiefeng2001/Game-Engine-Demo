@@ -37,6 +37,14 @@ bool Finite4(const Vec4& v) {
            std::isfinite(v.z) && std::isfinite(v.w);
 }
 
+bool IsIdentityTransform(const std::array<float, 16>& m) {
+    for (size_t i = 0; i < m.size(); ++i) {
+        const float expected = (i % 5 == 0) ? 1.0f : 0.0f;
+        if (m[i] != expected) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
@@ -177,6 +185,12 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
             if ((span.firstIndex % 3) != 0 || (span.indexCount % 3) != 0)
                 return Fail(outError, "mesh span " + std::to_string(i) +
                                           " is not triangle-aligned");
+            for (float value : span.sourceTransform) {
+                if (!std::isfinite(value))
+                    return Fail(outError, "mesh span " + std::to_string(i) +
+                                              " has a non-finite source "
+                                              "transform");
+            }
             prevEnd = end;
         }
 
@@ -192,9 +206,20 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
                 primitive.materialIndex = 0xFFFFFFFFu;
             for (int k = 0; k < 16; ++k)
                 primitive.sourceTransform[k] = (k % 5 == 0) ? 1.0f : 0.0f;
-            if (hasExisting && i < existing.primitives.size() &&
-                existing.primitives[i].firstIndex == span.firstIndex &&
-                existing.primitives[i].indexCount == span.indexCount) {
+            // 9.359: runtime span metadata (loaded primitive node/transform
+            // and inherited through topology edits) wins over the existing
+            // asset fallback when it carries real data.
+            const bool hasRuntimeMetadata =
+                !span.nodeName.empty() ||
+                !IsIdentityTransform(span.sourceTransform);
+            if (hasRuntimeMetadata) {
+                primitive.nodeName = span.nodeName;
+                for (int k = 0; k < 16; ++k)
+                    primitive.sourceTransform[k] =
+                        span.sourceTransform[static_cast<size_t>(k)];
+            } else if (hasExisting && i < existing.primitives.size() &&
+                       existing.primitives[i].firstIndex == span.firstIndex &&
+                       existing.primitives[i].indexCount == span.indexCount) {
                 const AssetImport::MeshAssetSpan& source =
                     existing.primitives[i];
                 primitive.nodeName = source.nodeName;

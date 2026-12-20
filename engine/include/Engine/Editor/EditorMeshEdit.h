@@ -55,6 +55,7 @@ namespace Engine {
     struct MeshFaceMaterial {
         bool covered = false;
         uint32 materialIndex = 0xFFFFFFFFu;
+        uint32 spanIndex = 0xFFFFFFFFu;
     };
 
     inline std::vector<MeshFaceMaterial> CaptureMeshFaceMaterials(
@@ -64,7 +65,9 @@ namespace Engine {
             indices.size() % 3 == 0 ? indices.size() / 3 : 0;
         std::vector<MeshFaceMaterial> faces(faceCount);
         if (faceCount == 0) return faces;
-        for (const MeshSpan& span : mesh.GetSpans()) {
+        const auto& spans = mesh.GetSpans();
+        for (size_t spanIndex = 0; spanIndex < spans.size(); ++spanIndex) {
+            const MeshSpan& span = spans[spanIndex];
             if (span.indexCount == 0 || (span.firstIndex % 3) != 0 ||
                 (span.indexCount % 3) != 0)
                 continue;
@@ -77,29 +80,41 @@ namespace Engine {
                  face < lastFace && face < faces.size(); ++face) {
                 faces[face].covered = true;
                 faces[face].materialIndex = span.materialIndex;
+                faces[face].spanIndex = static_cast<uint32>(spanIndex);
             }
         }
         return faces;
     }
 
+    inline bool SameMeshSpanMetadata(const MeshSpan& a, const MeshSpan& b) {
+        return a.materialIndex == b.materialIndex &&
+               a.nodeName == b.nodeName &&
+               a.sourceTransform == b.sourceTransform;
+    }
+
     inline std::vector<MeshSpan> RebuildMeshSpansFromFaceMaterials(
-        const std::vector<MeshFaceMaterial>& faces) {
+        const std::vector<MeshFaceMaterial>& faces,
+        const std::vector<MeshSpan>& sourceSpans) {
         std::vector<MeshSpan> spans;
         for (size_t face = 0; face < faces.size(); ++face) {
             if (!faces[face].covered) continue;
-            const uint32 firstIndex = static_cast<uint32>(face * 3);
+            MeshSpan span;
+            span.firstIndex = static_cast<uint32>(face * 3);
+            span.indexCount = 3u;
+            span.materialIndex = faces[face].materialIndex;
+            if (faces[face].spanIndex < sourceSpans.size()) {
+                const MeshSpan& source = sourceSpans[faces[face].spanIndex];
+                span.nodeName = source.nodeName;
+                span.sourceTransform = source.sourceTransform;
+            }
             if (!spans.empty() &&
-                spans.back().materialIndex == faces[face].materialIndex &&
                 static_cast<uint64>(spans.back().firstIndex) +
                         spans.back().indexCount ==
-                    firstIndex) {
+                    span.firstIndex &&
+                SameMeshSpanMetadata(spans.back(), span)) {
                 spans.back().indexCount += 3u;
             } else {
-                MeshSpan span;
-                span.firstIndex = firstIndex;
-                span.indexCount = 3u;
-                span.materialIndex = faces[face].materialIndex;
-                spans.push_back(span);
+                spans.push_back(std::move(span));
             }
         }
         return spans;
@@ -345,7 +360,8 @@ namespace Engine {
         if (faces.empty() || !ValidateMeshIndices(mesh)) return false;
         const auto& oldIndices = mesh.GetIndices();
         const size_t faceCount = oldIndices.size() / 3;
-        const bool hadSpans = !mesh.GetSpans().empty();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
         const auto oldFaceMaterials = CaptureMeshFaceMaterials(mesh);
         std::unordered_set<uint32> dead;
         for (uint32 face : faces) {
@@ -365,7 +381,7 @@ namespace Engine {
         }
         mesh.SetIndices(std::move(kept));
         mesh.SetSpans(hadSpans
-                          ? RebuildMeshSpansFromFaceMaterials(keptFaceMaterials)
+                          ? RebuildMeshSpansFromFaceMaterials(keptFaceMaterials, oldSpans)
                           : std::vector<MeshSpan>{});
         return true;
     }
@@ -375,7 +391,8 @@ namespace Engine {
         if (vertices.empty() || !ValidateMeshIndices(mesh)) return false;
         const auto& oldVertices = mesh.GetVertices();
         const auto& oldIndices = mesh.GetIndices();
-        const bool hadSpans = !mesh.GetSpans().empty();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
         const auto oldFaceMaterials = CaptureMeshFaceMaterials(mesh);
         std::unordered_set<uint32> dead;
         for (uint32 vertex : vertices) {
@@ -406,7 +423,7 @@ namespace Engine {
         mesh.SetVertices(std::move(keptVertices));
         mesh.SetIndices(std::move(keptIndices));
         mesh.SetSpans(hadSpans
-                          ? RebuildMeshSpansFromFaceMaterials(keptFaceMaterials)
+                          ? RebuildMeshSpansFromFaceMaterials(keptFaceMaterials, oldSpans)
                           : std::vector<MeshSpan>{});
         mesh.SetVertexFlags({});
         return true;
@@ -417,7 +434,8 @@ namespace Engine {
                                     const std::vector<Vec3>& offsets) {
         if (uniqueFaces.size() != offsets.size()) return false;
         const auto& oldIndices = mesh.GetIndices();
-        const bool hadSpans = !mesh.GetSpans().empty();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
         const auto oldFaceMaterials = CaptureMeshFaceMaterials(mesh);
         std::vector<MeshFaceMaterial> newFaceMaterials = oldFaceMaterials;
         std::vector<Vertex3D> vertices = mesh.GetVertices();
@@ -457,7 +475,7 @@ namespace Engine {
         mesh.SetVertices(std::move(vertices));
         mesh.SetIndices(std::move(indices));
         mesh.SetSpans(hadSpans
-                          ? RebuildMeshSpansFromFaceMaterials(newFaceMaterials)
+                          ? RebuildMeshSpansFromFaceMaterials(newFaceMaterials, oldSpans)
                           : std::vector<MeshSpan>{});
         return true;
     }
@@ -529,7 +547,8 @@ namespace Engine {
             return false;
         const auto& oldVertices = mesh.GetVertices();
         const auto& oldIndices = mesh.GetIndices();
-        const bool hadSpans = !mesh.GetSpans().empty();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
         const auto oldFaceMaterials = CaptureMeshFaceMaterials(mesh);
         const size_t faceCount = oldIndices.size() / 3;
         std::vector<uint32> uniqueFaces;
@@ -643,7 +662,7 @@ namespace Engine {
         mesh.SetVertices(std::move(vertices));
         mesh.SetIndices(std::move(indices));
         mesh.SetSpans(hadSpans
-                          ? RebuildMeshSpansFromFaceMaterials(newFaceMaterials)
+                          ? RebuildMeshSpansFromFaceMaterials(newFaceMaterials, oldSpans)
                           : std::vector<MeshSpan>{});
         return true;
     }
@@ -653,7 +672,8 @@ namespace Engine {
         if (edges.empty() || !ValidateMeshIndices(mesh)) return false;
         const auto& oldVertices = mesh.GetVertices();
         const auto& oldIndices = mesh.GetIndices();
-        const bool hadSpans = !mesh.GetSpans().empty();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
         const auto oldFaceMaterials = CaptureMeshFaceMaterials(mesh);
         const uint64_t vertCount = oldVertices.size();
         std::unordered_set<uint64_t> wanted;
@@ -763,7 +783,7 @@ namespace Engine {
         mesh.SetVertices(std::move(vertices));
         mesh.SetIndices(std::move(newIndices));
         mesh.SetSpans(hadSpans
-                          ? RebuildMeshSpansFromFaceMaterials(newFaceMaterials)
+                          ? RebuildMeshSpansFromFaceMaterials(newFaceMaterials, oldSpans)
                           : std::vector<MeshSpan>{});
         return true;
     }
