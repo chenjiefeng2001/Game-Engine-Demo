@@ -449,6 +449,61 @@ TEST(ViewportSerializerTest, ObjectModeStateOptionalRoundTripAndValidation)
         untouched, badProportional.path()));
 }
 
+TEST(ViewportSerializerTest, SelectionFilterAndMeasureStateOptionalRoundTripAndValidation)
+{
+    ViewportConfig defaultConfig;
+    const auto defaultJson = ViewportSerializer::Serialize(defaultConfig);
+    EXPECT_EQ(defaultJson.size(), 14u);
+    EXPECT_FALSE(defaultJson.contains("SelectionFilter"));
+    EXPECT_FALSE(defaultJson.contains("MeasureEnabled"));
+    EXPECT_FALSE(defaultJson.contains("MeasureMode"));
+
+    ViewportConfig src;
+    src.SelectionFilter.allowGeometry = false;
+    src.SelectionFilter.allowLights = false;
+    src.SelectionFilter.allowColliders = true;
+    src.MeasureEnabled = true;
+    src.MeasureMode = 1;
+    const auto json = ViewportSerializer::Serialize(src);
+    ASSERT_TRUE(json["SelectionFilter"].is_object());
+    EXPECT_FALSE(json["SelectionFilter"]["AllowGeometry"].get<bool>());
+    EXPECT_FALSE(json["SelectionFilter"]["AllowLights"].get<bool>());
+    EXPECT_TRUE(json["SelectionFilter"]["AllowAudio"].get<bool>());
+    EXPECT_TRUE(json["SelectionFilter"]["AllowColliders"].get<bool>());
+    EXPECT_TRUE(json["MeasureEnabled"].get<bool>());
+    EXPECT_EQ(json["MeasureMode"].get<int>(), 1);
+
+    const auto restored = ViewportSerializer::Deserialize(json);
+    EXPECT_FALSE(restored.SelectionFilter.allowGeometry);
+    EXPECT_FALSE(restored.SelectionFilter.allowLights);
+    EXPECT_TRUE(restored.SelectionFilter.allowAudio);
+    EXPECT_TRUE(restored.SelectionFilter.allowTriggers);
+    EXPECT_TRUE(restored.SelectionFilter.allowParticles);
+    EXPECT_TRUE(restored.SelectionFilter.allowCameras);
+    EXPECT_TRUE(restored.SelectionFilter.allowColliders);
+    EXPECT_TRUE(restored.MeasureEnabled);
+    EXPECT_EQ(restored.MeasureMode, 1);
+
+    ViewportConfig untouched;
+    untouched.MeasureMode = 1;
+    untouched.MeasureEnabled = true;
+    TempViewportFile bad("vp_bad_filter_measure");
+    for (const char* text : {
+             R"({"Camera":{},"SelectionFilter":[]})",
+             R"({"Camera":{},"SelectionFilter":{"AllowGeometry":1}})",
+             R"({"Camera":{},"MeasureEnabled":1})",
+             R"({"Camera":{},"MeasureMode":"angle"})",
+         }) {
+        bad.writeText(text);
+        EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, bad.path()))
+            << text;
+    }
+    EXPECT_TRUE(untouched.SelectionFilter.allowGeometry);
+    EXPECT_FALSE(untouched.SelectionFilter.allowColliders);
+    EXPECT_TRUE(untouched.MeasureEnabled);
+    EXPECT_EQ(untouched.MeasureMode, 1);
+}
+
 TEST(ViewportSerializerTest, RoundTrip_DefaultConfig)
 {
     ViewportConfig src;

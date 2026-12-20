@@ -64,6 +64,21 @@ namespace Engine {
         }
         bool SaveViewportConfigFile(const std::string& filePath) const;
         bool LoadViewportConfigFile(const std::string& filePath);
+
+        // ── 9.355: optional host settings sidecar lifecycle ──
+        // Setting a path opts the editor into automatic load during Init()
+        // (when the file exists) and save in the destructor. Saving preserves
+        // other saved viewports/preset/UI scale.
+        void SetViewportSettingsPath(const std::string& filePath) {
+            m_ViewportSettingsPath = filePath;
+        }
+        const std::string& GetViewportSettingsPath() const {
+            return m_ViewportSettingsPath;
+        }
+        bool SaveViewportSettings() const;
+        bool LoadViewportSettings();
+        bool SaveViewportSettingsFile(const std::string& filePath) const;
+        bool LoadViewportSettingsFile(const std::string& filePath);
         EditorSceneManager&   GetSceneManager()   { return m_SceneManager; }
         ContentBrowserPanel&  GetContentBrowser()   { return m_ContentBrowser; }
         AssetBrowserPanel&      GetAssetBrowser()     { return m_AssetBrowser; }
@@ -158,6 +173,7 @@ namespace Engine {
         // 这里有第二套布局状态机。
         bool m_ShowDockingDemo      = false;
         Application* m_App = nullptr;
+        std::string m_ViewportSettingsPath; ///< 9.355 opt-in settings sidecar
 
         std::weak_ptr<class GameObject> m_SelectedObject;
 
