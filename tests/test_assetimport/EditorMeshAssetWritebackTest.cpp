@@ -388,6 +388,108 @@ TEST(EditorMeshAssetWriteback, RejectsInvalidRuntimeSpansAtomically) {
     EXPECT_NE(error.find("span"), std::string::npos) << error;
 }
 
+TEST(EditorMeshAssetWriteback, PreservesSkinnedMorphAndAnimationData) {
+    ScopedTempFile file("preserve_authoring");
+    Engine::AssetImport::MeshImportIR seed;
+    seed.sourceFile = "art/rigged.gltf";
+    for (int i = 0; i < 3; ++i) {
+        Engine::AssetImport::ImportVertex v;
+        v.position[0] = static_cast<float>(i);
+        v.normal[2] = 1.0f;
+        v.flags = Engine::AssetImport::kVertexFlagNormalValid |
+                  Engine::AssetImport::kVertexFlagUvValid |
+                  Engine::AssetImport::kVertexFlagSkinValid;
+        v.boneIndices[0] = static_cast<uint32_t>(i % 2);
+        v.boneWeights[0] = 1.0f;
+        seed.vertices.push_back(v);
+    }
+    seed.indices = {0, 1, 2};
+    Engine::AssetImport::MeshPrimitiveIR prim;
+    prim.indexCount = 3;
+    prim.materialIndex = 0;
+    prim.nodeName = "RigRoot";
+    seed.primitives.push_back(prim);
+    Engine::AssetImport::MaterialIR mat;
+    mat.name = "Skin";
+    seed.materials.push_back(mat);
+    Engine::AssetImport::BoneIR hips;
+    hips.name = "Hips";
+    hips.parent = -1;
+    hips.bindWorld[13] = 1.5f;
+    Engine::AssetImport::BoneIR spine;
+    spine.name = "Spine";
+    spine.parent = 0;
+    spine.inverseBind[13] = -2.0f;
+    seed.bones = {hips, spine};
+    Engine::AssetImport::MorphTargetIR morph;
+    morph.positionDeltas = {{0.0f, 1.0f, 0.0f},
+                            {0.0f, 2.0f, 0.0f},
+                            {0.0f, 3.0f, 0.0f}};
+    seed.morphTargets.push_back(morph);
+    seed.morphDefaultWeights = {0.35f};
+    Engine::AssetImport::AnimationClipIR clip;
+    clip.name = "Lift";
+    clip.duration = 1.25f;
+    Engine::AssetImport::AnimationTrackIR track;
+    track.bone = 1;
+    track.property = "position";
+    track.interpolation = 1;
+    track.keys.push_back({0.0f, {0.0f, 0.0f, 0.0f}});
+    track.keys.push_back({1.25f, {0.0f, 4.0f, 0.0f}});
+    clip.tracks.push_back(track);
+    seed.animations.push_back(clip);
+    {
+        const std::string seedJson =
+            Engine::AssetImport::SerializeMeshAssetJson(seed);
+        std::ofstream out(file.path, std::ios::binary | std::ios::trunc);
+        out.write(seedJson.data(),
+                  static_cast<std::streamsize>(seedJson.size()));
+    }
+
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    std::string error;
+    ASSERT_TRUE(Engine::WriteRuntimeMeshAssetFile(
+        mesh, file.path.string(), {}, &error)) << error;
+
+    const auto read =
+        Engine::AssetImport::ReadMeshAssetJson(ReadBytes(file.path));
+    ASSERT_TRUE(read.ok) << read.error;
+    EXPECT_EQ(read.mesh.formatVersion, 2u);
+    ASSERT_EQ(read.mesh.vertices.size(), 3u);
+    ASSERT_EQ(read.mesh.bones.size(), 2u);
+    EXPECT_EQ(read.mesh.bones[0].name, "Hips");
+    EXPECT_FLOAT_EQ(read.mesh.bones[0].bindWorld[13], 1.5f);
+    EXPECT_EQ(read.mesh.bones[1].parent, 0);
+    EXPECT_FLOAT_EQ(read.mesh.bones[1].inverseBind[13], -2.0f);
+    ASSERT_EQ(read.mesh.animations.size(), 1u);
+    ASSERT_EQ(read.mesh.animations[0].name, "Lift");
+    EXPECT_FLOAT_EQ(read.mesh.animations[0].duration, 1.25f);
+    ASSERT_EQ(read.mesh.animations[0].tracks.size(), 1u);
+    EXPECT_EQ(read.mesh.animations[0].tracks[0].bone, 1);
+    ASSERT_EQ(read.mesh.animations[0].tracks[0].keys.size(), 2u);
+    EXPECT_FLOAT_EQ(read.mesh.animations[0].tracks[0].keys[1].value[1], 4.0f);
+    ASSERT_EQ(read.mesh.morphTargets.size(), 1u);
+    ASSERT_EQ(read.mesh.morphTargets[0].deltas.size(), 3u);
+    EXPECT_FLOAT_EQ(read.mesh.morphTargets[0].deltas[2][1], 3.0f);
+    ASSERT_EQ(read.mesh.morphDefaultWeights.size(), 1u);
+    EXPECT_FLOAT_EQ(read.mesh.morphDefaultWeights[0], 0.35f);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_NE(read.mesh.vertices[i].flags &
+                      Engine::AssetImport::kVertexFlagSkinValid,
+                  0u);
+        EXPECT_EQ(read.mesh.vertices[i].boneIndices[0],
+                  static_cast<uint32_t>(i % 2));
+        EXPECT_FLOAT_EQ(read.mesh.vertices[i].boneWeights[0], 1.0f);
+    }
+    EXPECT_FLOAT_EQ(read.mesh.vertices[2].position[1], 2.0f)
+        << "runtime geometry edits are written while authoring data survives";
+}
+
 TEST(EditorMeshAssetWriteback, RejectsInvalidExistingAndSkinnedAssets) {
     ScopedTempFile invalid("invalid_existing");
     {

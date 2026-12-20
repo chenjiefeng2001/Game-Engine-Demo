@@ -26,8 +26,12 @@ class Mesh;
 /// If @p absolutePath already contains a valid mesh asset, its sourceFile
 /// (when @p sourceFile is empty), material names, image metadata and
 /// per-primitive node/transform are preserved; otherwise primitives stay
-/// material-less with identity transforms. Existing assets with
-/// skinning/morph data are rejected (runtime Mesh cannot represent them).
+/// material-less with identity transforms. Existing assets with vertex-aligned
+/// skinning/morph data are preserved when the runtime vertex count matches
+/// (bones, animations, morph targets/default weights and per-vertex bone
+/// indices/weights are carried through MeshAssetToImportIR); vertex-count-
+/// changing edits are rejected fail-closed rather than silently dropping those
+/// sections.
 /// When the runtime Mesh carries spans, one asset primitive is emitted per
 /// span (validated non-overlapping, triangle-aligned, bounded), preserving
 /// each span's runtime nodeName/sourceTransform and material slot that names

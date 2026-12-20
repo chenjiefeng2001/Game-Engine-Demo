@@ -84,20 +84,23 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
                     return Fail(outError,
                                 "existing mesh asset is invalid: " + read.error);
                 }
-                const bool hasSkinData =
-                    !read.mesh.bones.empty() ||
-                    !read.mesh.animations.empty() ||
-                    !read.mesh.morphTargets.empty() ||
-                    std::any_of(read.mesh.vertices.begin(),
-                                read.mesh.vertices.end(),
-                                [](const AssetImport::MeshAssetVertex& v) {
-                                    return (v.flags &
-                                            AssetImport::kVertexFlagSkinValid) != 0;
-                                });
-                if (hasSkinData) {
-                    return Fail(outError,
-                                "existing mesh asset has skinning/morph data "
-                                "that runtime mesh writeback cannot preserve");
+                const bool hasVertexSkinning = std::any_of(
+                    read.mesh.vertices.begin(), read.mesh.vertices.end(),
+                    [](const AssetImport::MeshAssetVertex& v) {
+                        return (v.flags & AssetImport::kVertexFlagSkinValid) != 0;
+                    });
+                const bool hasVertexAlignedAuthoring =
+                    hasVertexSkinning || !read.mesh.morphTargets.empty();
+                if (hasVertexAlignedAuthoring &&
+                    read.mesh.vertices.size() != vertices.size()) {
+                    return Fail(
+                        outError,
+                        "existing mesh asset has vertex-aligned skinning/morph "
+                        "data for " +
+                            std::to_string(read.mesh.vertices.size()) +
+                            " vertices; writeback with " +
+                            std::to_string(vertices.size()) +
+                            " vertices cannot preserve it");
                 }
                 existing = std::move(read.mesh);
                 hasExisting = true;
@@ -105,23 +108,20 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
         }
     }
 
+    // 9.363 Wave 3: preserve the authoring layer (bones, animations, morph
+    // targets/weights and per-vertex skinning) by starting from the existing
+    // asset's full IR conversion, then replacing only the runtime geometry.
+    // Vertex-aligned authoring data was validated above to match vertex count;
+    // other metadata is preserved as-is. Fail closed on any future unknown
+    // mismatch rather than silently dropping a section.
     AssetImport::MeshImportIR ir;
-    ir.sourceFile = !sourceFile.empty()
-                        ? sourceFile
-                        : (hasExisting ? existing.sourceFile : std::string());
     if (hasExisting) {
-        for (const std::string& name : existing.materialNames) {
-            AssetImport::MaterialIR material;
-            material.name = name;
-            ir.materials.push_back(std::move(material));
-        }
-        for (const auto& image : existing.images) {
-            AssetImport::TextureImageIR outImage;
-            outImage.uri = image.uri;
-            outImage.mimeType = image.mimeType;
-            ir.images.push_back(std::move(outImage));
-        }
+        ir = AssetImport::MeshAssetToImportIR(existing);
+        if (!sourceFile.empty()) ir.sourceFile = sourceFile;
+    } else {
+        ir.sourceFile = sourceFile;
     }
+    ir.vertices.clear();
     ir.vertices.reserve(vertices.size());
     for (size_t i = 0; i < vertices.size(); ++i) {
         const Vertex3D& v = vertices[i];
@@ -160,9 +160,19 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
             AssetImport::kVertexFlagUv3Valid);
         if (v.tangent.w < 0.0f)
             out.flags |= AssetImport::kVertexFlagTangentNegHanded;
+        if (hasExisting && i < existing.vertices.size() &&
+            (existing.vertices[i].flags &
+             AssetImport::kVertexFlagSkinValid) != 0) {
+            for (int c = 0; c < 4; ++c) {
+                out.boneIndices[c] = existing.vertices[i].boneIndices[c];
+                out.boneWeights[c] = existing.vertices[i].boneWeights[c];
+            }
+            out.flags |= AssetImport::kVertexFlagSkinValid;
+        }
         ir.vertices.push_back(out);
     }
     ir.indices = indices;
+    ir.primitives.clear();
 
     const auto& spans = mesh.GetSpans();
     if (!spans.empty()) {
