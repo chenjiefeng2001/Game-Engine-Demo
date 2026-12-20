@@ -104,6 +104,12 @@ ViewportConfig ViewportPanel::CaptureConfig() const {
                                                             : 0;
   config.ActiveTool = ViewportToolName(m_CurrentTool);
   config.Measurements = m_Measurement.GetCompleted();
+  config.PivotMode = static_cast<int>(m_PivotMode);
+  config.CursorPosition = m_CursorPosition;
+  config.RotationSnapDegrees = m_RotationSnapDegrees;
+  config.ProportionalEditingEnabled = m_ProportionalEditingEnabled;
+  config.ProportionalRadius = m_ProportionalRadius;
+  config.ProportionalFalloff = static_cast<int>(m_ProportionalFalloff);
   return config;
 }
 
@@ -136,7 +142,16 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
       !finite(config.CameraFlySpeed) || config.CameraFlySpeed <= 0.0f ||
       config.GizmoMode < 0 || config.GizmoMode > 2 || !validViewMode ||
       !finite(config.SnapValue) || !finite(config.GridSize) ||
-      !finite(config.GridCellSize))
+      !finite(config.GridCellSize) || config.PivotMode < 0 ||
+      config.PivotMode > 4 || !finite(config.CursorPosition.x) ||
+      !finite(config.CursorPosition.y) || !finite(config.CursorPosition.z) ||
+      !finite(config.RotationSnapDegrees) ||
+      config.RotationSnapDegrees < 1.0f ||
+      config.RotationSnapDegrees > 180.0f ||
+      !finite(config.ProportionalRadius) ||
+      config.ProportionalRadius < kMinProportionalRadius ||
+      config.ProportionalRadius > kMaxProportionalRadius ||
+      config.ProportionalFalloff < 0 || config.ProportionalFalloff > 5)
     return false;
 
   m_Config = config;
@@ -169,6 +184,13 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
   }
   m_CurrentTool = activeTool;
   m_Config.ActiveTool = ViewportToolName(activeTool);
+  m_PivotMode = static_cast<PivotMode>(config.PivotMode);
+  m_CursorPosition = config.CursorPosition;
+  SetRotationSnapDegrees(config.RotationSnapDegrees);
+  m_ProportionalEditingEnabled = config.ProportionalEditingEnabled;
+  SetProportionalRadius(config.ProportionalRadius);
+  SetProportionalFalloff(
+      static_cast<ProportionalFalloff>(config.ProportionalFalloff));
   if (m_RenderContext) m_RenderContext->SetViewMode(config.CurrentMode);
   m_Measurement.SetCompleted(config.Measurements);
   m_Config.Measurements = m_Measurement.GetCompleted();
@@ -365,6 +387,12 @@ void ViewportPanel::OnUpdate(float32 dt, bool) {
                        : m_CurrentTool == ViewportTool::Scale ? 2
                                                               : 0;
   m_Config.ActiveTool = ViewportToolName(m_CurrentTool);
+  m_Config.PivotMode = static_cast<int>(m_PivotMode);
+  m_Config.CursorPosition = m_CursorPosition;
+  m_Config.RotationSnapDegrees = m_RotationSnapDegrees;
+  m_Config.ProportionalEditingEnabled = m_ProportionalEditingEnabled;
+  m_Config.ProportionalRadius = m_ProportionalRadius;
+  m_Config.ProportionalFalloff = static_cast<int>(m_ProportionalFalloff);
   if (!m_Camera)
     return;
 

@@ -387,6 +387,68 @@ TEST(ViewportSerializerTest, ActiveToolOptionalRoundTripAndTypeValidated)
     EXPECT_EQ(untouched.ActiveTool, "Select");
 }
 
+TEST(ViewportSerializerTest, ObjectModeStateOptionalRoundTripAndValidation)
+{
+    ViewportConfig defaultConfig;
+    const auto defaultJson = ViewportSerializer::Serialize(defaultConfig);
+    EXPECT_EQ(defaultJson.size(), 14u);
+    for (const char* key : {"PivotMode", "CursorPosition",
+                            "RotationSnapDegrees",
+                            "ProportionalEditingEnabled",
+                            "ProportionalRadius", "ProportionalFalloff"}) {
+        EXPECT_FALSE(defaultJson.contains(key)) << key;
+    }
+
+    ViewportConfig src;
+    src.PivotMode = 4;
+    src.CursorPosition = Vec3(1.5f, -2.25f, 3.0f);
+    src.RotationSnapDegrees = 15.0f;
+    src.ProportionalEditingEnabled = true;
+    src.ProportionalRadius = 4.5f;
+    src.ProportionalFalloff = 1;
+    const auto json = ViewportSerializer::Serialize(src);
+    ASSERT_EQ(json["PivotMode"].get<int>(), 4);
+    ASSERT_TRUE(json["CursorPosition"].is_array());
+    ASSERT_EQ(json["CursorPosition"].size(), 3u);
+    EXPECT_NEAR(json["CursorPosition"][0].get<float>(), 1.5f, 1e-6f);
+    EXPECT_NEAR(json["CursorPosition"][1].get<float>(), -2.25f, 1e-6f);
+    EXPECT_NEAR(json["CursorPosition"][2].get<float>(), 3.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(json["RotationSnapDegrees"].get<float>(), 15.0f);
+    EXPECT_TRUE(json["ProportionalEditingEnabled"].get<bool>());
+    EXPECT_FLOAT_EQ(json["ProportionalRadius"].get<float>(), 4.5f);
+    EXPECT_EQ(json["ProportionalFalloff"].get<int>(), 1);
+
+    const auto restored = ViewportSerializer::Deserialize(json);
+    EXPECT_EQ(restored.PivotMode, 4);
+    EXPECT_NEAR(restored.CursorPosition.x, 1.5f, 1e-6f);
+    EXPECT_NEAR(restored.CursorPosition.y, -2.25f, 1e-6f);
+    EXPECT_NEAR(restored.CursorPosition.z, 3.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.RotationSnapDegrees, 15.0f);
+    EXPECT_TRUE(restored.ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(restored.ProportionalRadius, 4.5f);
+    EXPECT_EQ(restored.ProportionalFalloff, 1);
+
+    TempViewportFile badCursor("vp_bad_cursor");
+    badCursor.writeText(R"({"Camera":{},"CursorPosition":[1,2]})");
+    ViewportConfig untouched;
+    untouched.CursorPosition = Vec3(7.0f, 8.0f, 9.0f);
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, badCursor.path()));
+    EXPECT_NEAR(untouched.CursorPosition.x, 7.0f, 1e-6f);
+
+    badCursor.writeText(R"({"Camera":{},"CursorPosition":[1,"x",3]})");
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, badCursor.path()));
+    EXPECT_NEAR(untouched.CursorPosition.x, 7.0f, 1e-6f);
+
+    TempViewportFile badPivot("vp_bad_pivot");
+    badPivot.writeText(R"({"Camera":{},"PivotMode":"cursor"})");
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, badPivot.path()));
+
+    TempViewportFile badProportional("vp_bad_proportional");
+    badProportional.writeText(R"({"Camera":{},"ProportionalEditingEnabled":1})");
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(
+        untouched, badProportional.path()));
+}
+
 TEST(ViewportSerializerTest, RoundTrip_DefaultConfig)
 {
     ViewportConfig src;
@@ -604,6 +666,121 @@ TEST(ViewportSerializerTest, DeserializeSettings_UsesDocumentedDefaults)
     EXPECT_TRUE(s.viewports.empty());
     EXPECT_EQ(s.activePreset, "Level Design");
     EXPECT_FLOAT_EQ(s.uiScale, 1.0f);
+}
+
+TEST(ViewportSerializerTest, DeserializeLayout_SkipsMalformedEntries)
+{
+    nlohmann::json arr = nlohmann::json::array();
+    arr.push_back(nlohmann::json{{"Name", "ok"},
+                                 {"Camera", nlohmann::json::object()}});
+    arr.push_back(42);
+    arr.push_back(nlohmann::json{{"Name", "bad"}, {"Camera", 7}});
+    arr.push_back(nlohmann::json{{"Name", "ok2"},
+                                 {"Camera", nlohmann::json::object()}});
+    const auto out = ViewportSerializer::DeserializeLayout(arr);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].Name, "ok");
+    EXPECT_EQ(out[1].Name, "ok2");
+}
+
+TEST(ViewportSerializerTest, DeserializeSettings_InvalidFieldsFallBackSafely)
+{
+    const auto nonObject = ViewportSerializer::DeserializeSettings(
+        nlohmann::json::array({1, 2, 3}));
+    EXPECT_TRUE(nonObject.viewports.empty());
+    EXPECT_EQ(nonObject.activePreset, "Level Design");
+    EXPECT_FLOAT_EQ(nonObject.uiScale, 1.0f);
+
+    nlohmann::json j = nlohmann::json::object();
+    nlohmann::json viewports = nlohmann::json::array();
+    viewports.push_back(nlohmann::json{{"Name", "good"},
+                                       {"Camera", nlohmann::json::object()}});
+    viewports.push_back(42);
+    viewports.push_back(nlohmann::json{{"Name", "no_camera"}});
+    viewports.push_back(nlohmann::json{{"Name", 5},
+                                       {"Camera", nlohmann::json::object()}});
+    viewports.push_back(nlohmann::json{{"Name", "also_good"},
+                                       {"Camera", nlohmann::json::object()},
+                                       {"GridSize", 44.0}});
+    j["viewports"] = viewports;
+    j["activePreset"] = 42;
+    j["uiScale"] = "huge";
+    const auto s = ViewportSerializer::DeserializeSettings(j);
+    ASSERT_EQ(s.viewports.size(), 2u);
+    EXPECT_EQ(s.viewports[0].Name, "good");
+    EXPECT_EQ(s.viewports[1].Name, "also_good");
+    EXPECT_FLOAT_EQ(s.viewports[1].GridSize, 44.0f);
+    EXPECT_EQ(s.activePreset, "Level Design");
+    EXPECT_FLOAT_EQ(s.uiScale, 1.0f);
+
+    nlohmann::json j2 = nlohmann::json::object();
+    j2["viewports"] = "nope";
+    j2["activePreset"] = "Custom";
+    j2["uiScale"] = 0.0;
+    const auto s2 = ViewportSerializer::DeserializeSettings(j2);
+    EXPECT_TRUE(s2.viewports.empty());
+    EXPECT_EQ(s2.activePreset, "Custom");
+    EXPECT_FLOAT_EQ(s2.uiScale, 1.0f);
+}
+
+TEST(ViewportSerializerTest, EditorSettings_ExplicitPathRoundTripAndMalformedFallback)
+{
+    TempViewportFile file("settings_roundtrip");
+    ViewportSerializer::EditorSettings src;
+    ViewportConfig one = MakeConfig("one");
+    one.ActiveTool = "Hand";
+    one.PivotMode = 3;
+    ViewportConfig two = MakeConfig("two");
+    two.GridSize = 48.0f;
+    two.Camera.OrthoSize = 3.0f;
+    src.viewports = {one, two};
+    src.activePreset = "Minimap";
+    src.uiScale = 1.5f;
+    ASSERT_TRUE(ViewportSerializer::SaveEditorSettings(src, file.path()));
+
+    const auto loaded =
+        ViewportSerializer::LoadEditorSettings(file.path());
+    ASSERT_EQ(loaded.viewports.size(), 2u);
+    EXPECT_EQ(loaded.viewports[0].Name, "one");
+    EXPECT_EQ(loaded.viewports[0].ActiveTool, "Hand");
+    EXPECT_EQ(loaded.viewports[0].PivotMode, 3);
+    EXPECT_EQ(loaded.viewports[1].Name, "two");
+    EXPECT_FLOAT_EQ(loaded.viewports[1].GridSize, 48.0f);
+    EXPECT_EQ(loaded.activePreset, "Minimap");
+    EXPECT_FLOAT_EQ(loaded.uiScale, 1.5f);
+
+    // Malformed root falls back to one default viewport instead of throwing.
+    file.writeText("[1,2,3]");
+    const auto badRoot = ViewportSerializer::LoadEditorSettings(file.path());
+    ASSERT_EQ(badRoot.viewports.size(), 1u);
+    EXPECT_EQ(badRoot.viewports[0].Name, "Viewport");
+    EXPECT_EQ(badRoot.activePreset, "Level Design");
+    EXPECT_FLOAT_EQ(badRoot.uiScale, 1.0f);
+
+    // Valid root with wrong field types keeps safe defaults.
+    file.writeText(R"({"viewports":"nope","activePreset":42,"uiScale":"big"})");
+    const auto badFields =
+        ViewportSerializer::LoadEditorSettings(file.path());
+    EXPECT_TRUE(badFields.viewports.empty());
+    EXPECT_EQ(badFields.activePreset, "Level Design");
+    EXPECT_FLOAT_EQ(badFields.uiScale, 1.0f);
+
+    // Missing file and empty path also return the documented fallback.
+    TempViewportFile missing("settings_missing");
+    const auto missingLoaded =
+        ViewportSerializer::LoadEditorSettings(missing.path());
+    ASSERT_EQ(missingLoaded.viewports.size(), 1u);
+    EXPECT_EQ(missingLoaded.viewports[0].Name, "Viewport");
+    const auto emptyPath = ViewportSerializer::LoadEditorSettings("");
+    ASSERT_EQ(emptyPath.viewports.size(), 1u);
+    EXPECT_FALSE(ViewportSerializer::SaveEditorSettings(src, ""));
+}
+
+TEST(ViewportSerializerTest, LoadPresetsFromFile_NonObjectRoot_ReturnsEmptyMap)
+{
+    TempViewportFile f("presets_array_root");
+    f.writeText(R"([{"Name":"x","Camera":{}}, 42, "str"])");
+    EXPECT_TRUE(ViewportSerializer::LoadPresetsFromFile(f.path()).empty());
 }
 
 TEST(ViewportSerializerTest, RoundTrip_Settings)

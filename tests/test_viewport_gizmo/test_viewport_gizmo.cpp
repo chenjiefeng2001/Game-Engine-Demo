@@ -1677,6 +1677,98 @@ TEST(ViewportConfigPersistence, ActiveToolRoundTripAndLegacyFallback) {
     EXPECT_EQ(restored.GetConfig().GizmoMode, 0);
 }
 
+TEST(ViewportConfigPersistence, ObjectModeStateRoundTripAndAtomicValidation) {
+    Engine::ViewportPanel defaults("object-state-defaults");
+    const Engine::ViewportConfig defaultConfig = defaults.CaptureConfig();
+    EXPECT_EQ(defaultConfig.PivotMode, 0);
+    EXPECT_FLOAT_EQ(defaultConfig.CursorPosition.x, 0.0f);
+    EXPECT_FLOAT_EQ(defaultConfig.CursorPosition.y, 0.0f);
+    EXPECT_FLOAT_EQ(defaultConfig.CursorPosition.z, 0.0f);
+    EXPECT_FLOAT_EQ(defaultConfig.RotationSnapDegrees, 45.0f);
+    EXPECT_FALSE(defaultConfig.ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(defaultConfig.ProportionalRadius, 1.0f);
+    EXPECT_EQ(defaultConfig.ProportionalFalloff, 5);
+
+    Engine::ViewportPanel source("object-state");
+    source.SetPivotMode(Engine::ViewportPanel::PivotMode::Cursor);
+    source.SetCursorPosition(Engine::Vec3(1.5f, -2.25f, 3.0f));
+    source.SetRotationSnapDegrees(15.0f);
+    source.SetProportionalEditingEnabled(true);
+    source.SetProportionalRadius(4.5f);
+    source.SetProportionalFalloff(Engine::ProportionalFalloff::Linear);
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_EQ(captured.PivotMode,
+              static_cast<int>(Engine::ViewportPanel::PivotMode::Cursor));
+    EXPECT_FLOAT_EQ(captured.CursorPosition.x, 1.5f);
+    EXPECT_FLOAT_EQ(captured.CursorPosition.y, -2.25f);
+    EXPECT_FLOAT_EQ(captured.CursorPosition.z, 3.0f);
+    EXPECT_FLOAT_EQ(captured.RotationSnapDegrees, 15.0f);
+    EXPECT_TRUE(captured.ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(captured.ProportionalRadius, 4.5f);
+    EXPECT_EQ(captured.ProportionalFalloff,
+              static_cast<int>(Engine::ProportionalFalloff::Linear));
+
+    Engine::ViewportPanel restored("object-state-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_EQ(restored.GetPivotMode(), Engine::ViewportPanel::PivotMode::Cursor);
+    EXPECT_NEAR(restored.GetCursorPosition().x, 1.5f, 1e-6f);
+    EXPECT_NEAR(restored.GetCursorPosition().y, -2.25f, 1e-6f);
+    EXPECT_NEAR(restored.GetCursorPosition().z, 3.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.GetRotationSnapDegrees(), 15.0f);
+    EXPECT_TRUE(restored.IsProportionalEditingEnabled());
+    EXPECT_FLOAT_EQ(restored.GetProportionalRadius(), 4.5f);
+    EXPECT_EQ(restored.GetProportionalFalloff(),
+              Engine::ProportionalFalloff::Linear);
+
+    Engine::ViewportConfig bad = captured;
+    bad.PivotMode = 5;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.CursorPosition =
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.RotationSnapDegrees = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.RotationSnapDegrees = 181.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.ProportionalRadius = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.ProportionalRadius = 1001.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.ProportionalFalloff = 6;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_EQ(restored.GetPivotMode(), Engine::ViewportPanel::PivotMode::Cursor);
+    EXPECT_NEAR(restored.GetCursorPosition().z, 3.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.GetRotationSnapDegrees(), 15.0f);
+    EXPECT_TRUE(restored.IsProportionalEditingEnabled());
+    EXPECT_FLOAT_EQ(restored.GetProportionalRadius(), 4.5f);
+    EXPECT_EQ(restored.GetProportionalFalloff(),
+              Engine::ProportionalFalloff::Linear);
+
+    // OnUpdate mirrors live setters into GetConfig() directly.
+    restored.SetPivotMode(Engine::ViewportPanel::PivotMode::Bounds);
+    restored.SetCursorPosition(Engine::Vec3(4.0f, 5.0f, 6.0f));
+    restored.SetRotationSnapDegrees(30.0f);
+    restored.SetProportionalEditingEnabled(false);
+    restored.SetProportionalRadius(2.5f);
+    restored.SetProportionalFalloff(Engine::ProportionalFalloff::Sharp);
+    restored.OnUpdate(0.0f, false);
+    EXPECT_EQ(restored.GetConfig().PivotMode,
+              static_cast<int>(Engine::ViewportPanel::PivotMode::Bounds));
+    EXPECT_NEAR(restored.GetConfig().CursorPosition.x, 4.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.GetConfig().RotationSnapDegrees, 30.0f);
+    EXPECT_FALSE(restored.GetConfig().ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(restored.GetConfig().ProportionalRadius, 2.5f);
+    EXPECT_EQ(restored.GetConfig().ProportionalFalloff,
+              static_cast<int>(Engine::ProportionalFalloff::Sharp));
+}
+
 TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
     Engine::ViewportPanel vp("measure-state");
     EXPECT_FALSE(vp.IsMeasureActive());
