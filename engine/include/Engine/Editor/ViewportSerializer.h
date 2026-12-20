@@ -78,7 +78,7 @@ namespace Engine {
         /** 编辑器全部设置 */
         struct EditorSettings {
             std::vector<ViewportConfig> viewports;   ///< 所有打开的视口
-            std::string activePreset;                 ///< 当前激活的预设名称
+            std::string activePreset = "Level Design"; ///< 当前激活的预设名称
             float uiScale = 1.0f;                     ///< UI 缩放比
         };
 
@@ -93,6 +93,12 @@ namespace Engine {
 
         /** 从默认路径加载编辑器设置 */
         static EditorSettings LoadEditorSettings();
+
+        /// 9.353: explicit-path settings I/O for hosts and tests; malformed
+        /// files/fields never throw and fall back to documented defaults.
+        static bool SaveEditorSettings(const EditorSettings& settings,
+                                       const std::string& filePath);
+        static EditorSettings LoadEditorSettings(const std::string& filePath);
 
     private:
         // ── 内部辅助 ──

@@ -96,9 +96,22 @@ namespace {
             !NumOk(json, "SnapValue") ||
             !NumOk(json, "CameraFlySpeed") ||
             !NumOk(json, "GridSize") ||
-            !NumOk(json, "GridCellSize")) {
+            !NumOk(json, "GridCellSize") ||
+            !IntOk(json, "PivotMode") ||
+            !IntOk(json, "ProportionalFalloff") ||
+            !NumOk(json, "RotationSnapDegrees") ||
+            !NumOk(json, "ProportionalRadius") ||
+            !TypeOk(json, "ProportionalEditingEnabled",
+                    nlohmann::json::value_t::boolean)) {
             s_Log.Error("Viewport config has a field with unexpected type");
             return false;
+        }
+        if (json.contains("CursorPosition")) {
+            Engine::Vec3 parsedCursor;
+            if (!ParseMeasurementVec3(json.at("CursorPosition"), parsedCursor)) {
+                s_Log.Error("Viewport config has an invalid CursorPosition");
+                return false;
+            }
         }
 
         const auto& cam = json.at("Camera");
@@ -200,6 +213,28 @@ namespace Engine {
         };
         if (!config.ActiveTool.empty())
             doc["ActiveTool"] = config.ActiveTool;
+        if (config.PivotMode != 0)
+            doc["PivotMode"] = config.PivotMode;
+        if (std::isfinite(config.CursorPosition.x) &&
+            std::isfinite(config.CursorPosition.y) &&
+            std::isfinite(config.CursorPosition.z) &&
+            (config.CursorPosition.x != 0.0f ||
+             config.CursorPosition.y != 0.0f ||
+             config.CursorPosition.z != 0.0f)) {
+            doc["CursorPosition"] = {config.CursorPosition.x,
+                                     config.CursorPosition.y,
+                                     config.CursorPosition.z};
+        }
+        if (std::isfinite(config.RotationSnapDegrees) &&
+            config.RotationSnapDegrees != 45.0f)
+            doc["RotationSnapDegrees"] = config.RotationSnapDegrees;
+        if (config.ProportionalEditingEnabled)
+            doc["ProportionalEditingEnabled"] = true;
+        if (std::isfinite(config.ProportionalRadius) &&
+            config.ProportionalRadius != 1.0f)
+            doc["ProportionalRadius"] = config.ProportionalRadius;
+        if (config.ProportionalFalloff != 5)
+            doc["ProportionalFalloff"] = config.ProportionalFalloff;
         if (!config.Measurements.empty()) {
             nlohmann::json measurements = nlohmann::json::array();
             for (const MeasurementSegment& segment : config.Measurements) {
@@ -234,6 +269,20 @@ namespace Engine {
         config.ActiveTool         = json.value("ActiveTool",          std::string());
         config.SnapEnabled        = json.value("SnapEnabled",         false);
         config.SnapValue          = json.value("SnapValue",           0.5f);
+        config.PivotMode          = json.value("PivotMode",           0);
+        config.CursorPosition     = Vec3(0.0f, 0.0f, 0.0f);
+        if (json.contains("CursorPosition") &&
+            json.at("CursorPosition").is_array()) {
+            ParseMeasurementVec3(json.at("CursorPosition"), config.CursorPosition);
+        }
+        config.RotationSnapDegrees =
+            json.value("RotationSnapDegrees", 45.0f);
+        config.ProportionalEditingEnabled =
+            json.value("ProportionalEditingEnabled", false);
+        config.ProportionalRadius =
+            json.value("ProportionalRadius", 1.0f);
+        config.ProportionalFalloff =
+            json.value("ProportionalFalloff", 5);
         config.CameraFlySpeed     = json.value("CameraFlySpeed",      5.0f);
         config.GridSize           = json.value("GridSize",            20.0f);
         config.GridCellSize       = json.value("GridCellSize",        1.0f);
@@ -320,7 +369,20 @@ namespace Engine {
         if (!json.is_array()) return result;
 
         for (const auto& item : json) {
-            result.push_back(Deserialize(item));
+            if (!item.is_object()) {
+                s_Log.Warn("Skipping non-object viewport layout entry");
+                continue;
+            }
+            try {
+                if (!ValidateConfig(item)) {
+                    s_Log.Warn("Skipping malformed viewport layout entry");
+                    continue;
+                }
+                result.push_back(Deserialize(item));
+            } catch (const nlohmann::json::exception& e) {
+                s_Log.Warn("Skipping invalid viewport layout entry: {}",
+                           e.what());
+            }
         }
         return result;
     }
@@ -359,8 +421,12 @@ namespace Engine {
         nlohmann::json root;
         try {
             file >> root;
-        } catch (const nlohmann::json::parse_error& e) {
+        } catch (const nlohmann::json::exception& e) {
             s_Log.Error("Parse error: {}", e.what());
+            return presets;
+        }
+        if (!root.is_object()) {
+            s_Log.Error("Presets root is not an object: {}", filePath);
             return presets;
         }
 
@@ -370,7 +436,11 @@ namespace Engine {
                 s_Log.Warn("Skipping malformed preset: {}", it.key());
                 continue;
             }
-            presets[it.key()] = Deserialize(it.value());
+            try {
+                presets[it.key()] = Deserialize(it.value());
+            } catch (const nlohmann::json::exception& e) {
+                s_Log.Warn("Skipping invalid preset {}: {}", it.key(), e.what());
+            }
         }
 
         s_Log.Info("Presets loaded ({} entries) from {}", presets.size(), filePath);
@@ -476,56 +546,110 @@ namespace Engine {
     ViewportSerializer::EditorSettings ViewportSerializer::DeserializeSettings(
         const nlohmann::json& json) {
         EditorSettings settings;
-        settings.viewports   = DeserializeLayout(json.value("viewports", nlohmann::json::array()));
-        settings.activePreset = json.value("activePreset", std::string("Level Design"));
-        settings.uiScale     = json.value("uiScale", 1.0f);
+        if (!json.is_object()) {
+            s_Log.Warn("Editor settings root is not an object; using defaults");
+            return settings;
+        }
+        if (json.contains("viewports")) {
+            if (json.at("viewports").is_array())
+                settings.viewports = DeserializeLayout(json.at("viewports"));
+            else
+                s_Log.Warn("Editor settings 'viewports' is not an array; ignoring");
+        }
+        if (json.contains("activePreset")) {
+            if (json.at("activePreset").is_string())
+                settings.activePreset =
+                    json.at("activePreset").get<std::string>();
+            else
+                s_Log.Warn("Editor settings 'activePreset' is not a string; "
+                           "using default");
+        }
+        if (json.contains("uiScale")) {
+            if (json.at("uiScale").is_number()) {
+                const double scale = json.at("uiScale").get<double>();
+                if (std::isfinite(scale) && scale > 0.0)
+                    settings.uiScale = static_cast<float>(scale);
+                else
+                    s_Log.Warn("Editor settings 'uiScale' must be positive; "
+                               "using default");
+            } else {
+                s_Log.Warn("Editor settings 'uiScale' is not a number; "
+                           "using default");
+            }
+        }
         return settings;
     }
 
     bool ViewportSerializer::SaveEditorSettings(const EditorSettings& settings) {
-        nlohmann::json root = SerializeSettings(settings);
-        std::ofstream file(kEditorSettingsPath);
-        if (!file.is_open()) {
-            s_Log.Error("Failed to save editor settings: {}", kEditorSettingsPath);
+        return SaveEditorSettings(settings, kEditorSettingsPath);
+    }
+
+    bool ViewportSerializer::SaveEditorSettings(const EditorSettings& settings,
+                                                const std::string& filePath) {
+        if (filePath.empty()) {
+            s_Log.Error("Failed to save editor settings: empty path");
             return false;
         }
-        file << root.dump(4);
+        nlohmann::json root = SerializeSettings(settings);
+        std::string text;
+        try {
+            text = root.dump(4);
+        } catch (const nlohmann::json::exception& e) {
+            s_Log.Error("Failed to serialize editor settings: {}", e.what());
+            return false;
+        }
+        std::ofstream file(filePath);
+        if (!file.is_open()) {
+            s_Log.Error("Failed to save editor settings: {}", filePath);
+            return false;
+        }
+        file << text;
         file.close();
-        s_Log.Info("Editor settings saved to {}", kEditorSettingsPath);
+        s_Log.Info("Editor settings saved to {}", filePath);
         return true;
     }
 
     ViewportSerializer::EditorSettings ViewportSerializer::LoadEditorSettings() {
-        std::ifstream file(kEditorSettingsPath);
-        if (!file.is_open()) {
-            s_Log.Info("No editor settings found, using defaults");
+        return LoadEditorSettings(kEditorSettingsPath);
+    }
+
+    ViewportSerializer::EditorSettings ViewportSerializer::LoadEditorSettings(
+        const std::string& filePath) {
+        const auto makeDefaults = []() {
             EditorSettings defaults;
             defaults.viewports.push_back(ViewportConfig{}); // 一个默认视口
             defaults.viewports.back().Name = "Viewport";
             defaults.activePreset = "Level Design";
             defaults.uiScale = 1.0f;
             return defaults;
+        };
+        if (filePath.empty()) {
+            s_Log.Warn("Editor settings path is empty; using defaults");
+            return makeDefaults();
+        }
+        std::ifstream file(filePath);
+        if (!file.is_open()) {
+            s_Log.Info("No editor settings found, using defaults");
+            return makeDefaults();
         }
 
         nlohmann::json root;
         try {
             file >> root;
-        } catch (const nlohmann::json::parse_error& e) {
+        } catch (const nlohmann::json::exception& e) {
             s_Log.Error("Parse error in editor settings: {}", e.what());
-            EditorSettings defaults;
-            defaults.viewports.push_back(ViewportConfig{});
-            defaults.viewports.back().Name = "Viewport";
-            return defaults;
-        } catch (const nlohmann::json::type_error& e) {
-            // 语法合法但字段类型不符：与 parse_error 同等对待
-            s_Log.Error("Type error in editor settings: {}", e.what());
-            EditorSettings defaults;
-            defaults.viewports.push_back(ViewportConfig{});
-            defaults.viewports.back().Name = "Viewport";
-            return defaults;
+            return makeDefaults();
         }
-
-        return DeserializeSettings(root);
+        if (!root.is_object()) {
+            s_Log.Error("Editor settings root is not an object");
+            return makeDefaults();
+        }
+        try {
+            return DeserializeSettings(root);
+        } catch (const nlohmann::json::exception& e) {
+            s_Log.Error("Failed to deserialize editor settings: {}", e.what());
+            return makeDefaults();
+        }
     }
 
 } // namespace Engine

@@ -10,6 +10,7 @@
 
 #include "Engine/Types.h"
 #include "Engine/Core/ViewMode.h"
+#include "Engine/Core/RHI/MathTypes.h"
 #include "Engine/Editor/ViewportMeasurement.h"
 #include <string>
 #include <cstdint>
@@ -79,6 +80,15 @@ namespace Engine {
         // ── 吸附 ──
         bool  SnapEnabled = false;
         float SnapValue   = 0.5f;
+
+        /// 9.352: optional object-mode editing state (all omitted from JSON
+        /// at their defaults so legacy configs keep the original 14 keys).
+        int   PivotMode = 0;   ///< 0=Median,1=Active,2=Individual,3=Bounds,4=Cursor
+        Vec3  CursorPosition = {0.0f, 0.0f, 0.0f}; ///< authored 3D cursor
+        float RotationSnapDegrees = 45.0f;         ///< gizmo rotation snap [1,180]
+        bool  ProportionalEditingEnabled = false;
+        float ProportionalRadius = 1.0f;           ///< [0.01,1000]
+        int   ProportionalFalloff = 5;             ///< 0=Constant..5=Smooth
 
         // ── 相机飞行速度 ──
         float CameraFlySpeed = 5.0f;
