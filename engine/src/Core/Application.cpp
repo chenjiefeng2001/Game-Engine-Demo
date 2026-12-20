@@ -4186,8 +4186,14 @@ void Application::SetProductionAAType(AAType type) {
       // (r_aa sample count): neither is a selectable production mode.
       return;
   }
-  // A mode change restarts temporal history (it belongs to the mode).
+  // A mode change restarts temporal history (it belongs to the mode) and
+  // clears per-entity velocity history so the next resolve starts at zero.
   m_ProductionTaaHistoryValid = false;
+  m_PrevUnjitteredValid = false;
+  if (m_Production3DMeshRenderer) {
+    m_Production3DMeshRenderer->ResetVelocityHistory();
+    m_LastVelocityScene = nullptr;
+  }
 }
 
 bool Application::RenderProductionVelocityPass(
@@ -4342,6 +4348,13 @@ bool Application::RenderProductionTaaPost(uint32_t targetWidth,
     m_ProductionTaaHeight = targetHeight;
     m_ProductionTaaHistoryIndex = 0;
     m_ProductionTaaHistoryValid = false;
+    // Wave 2: resize invalidates the per-entity velocity history together
+    // with the unjittered previous pair so the next frame starts clean.
+    m_PrevUnjitteredValid = false;
+    if (m_Production3DMeshRenderer) {
+      m_Production3DMeshRenderer->ResetVelocityHistory();
+      m_LastVelocityScene = nullptr;
+    }
   }
 
   const uint32_t readIndex = m_ProductionTaaHistoryIndex;

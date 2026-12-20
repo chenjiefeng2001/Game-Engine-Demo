@@ -16,9 +16,27 @@
 #include "Engine/Core/RHI/MathTypes.h"
 
 #include <unordered_map>
+#include <vector>
 
 namespace Engine {
 namespace RHI {
+
+/// Wave 2 contract (9.362): inputs consumed by the velocity pass. The rigid
+/// branch is live today (current/previous model matrices); the skinning and
+/// morph slots are reserved for Wave 3 authoring-fidelity work so adding
+/// skinned/vertex-animated velocity requires no interface rewrite.
+struct MotionVectorInput {
+    Mat4 currModel;
+    Mat4 prevModel;
+    /// Optional previous-frame bone palette (empty for rigid entities).
+    std::vector<Mat4> prevBoneMatrices;
+    /// Optional previous-frame morph weights (empty for rigid entities).
+    std::vector<float> prevMorphWeights;
+
+    bool HasSkinning() const noexcept { return !prevBoneMatrices.empty(); }
+    bool HasMorphs() const noexcept { return !prevMorphWeights.empty(); }
+    bool IsRigid() const noexcept { return !HasSkinning() && !HasMorphs(); }
+};
 
 class VelocityHistory {
 public:
@@ -29,15 +47,38 @@ public:
     /// the current one. Returns the current matrix on the first frame
     /// the entity is seen (or after any gap), i.e. zero velocity.
     Mat4 PrevModelFor(uint64 entityId, const Mat4& currentModel) {
+        return PrevMotionFor(entityId, currentModel).prevModel;
+    }
+
+    /// Wave 2: rigid plus reserved skinning/morph motion input. Previous bone
+    /// palettes / morph weights are returned only for consecutive frames and
+    /// only when the caller supplies current ones (otherwise they stay empty,
+    /// preserving the rigid path).
+    MotionVectorInput PrevMotionFor(
+        uint64 entityId, const Mat4& currentModel,
+        const std::vector<Mat4>* currentBoneMatrices = nullptr,
+        const std::vector<float>* currentMorphWeights = nullptr) {
         auto it = m_Entries.find(entityId);
-        Mat4 previous = currentModel;
-        if (it != m_Entries.end() && it->second.lastSeenFrame + 1 == m_Frame) {
-            previous = it->second.model;
+        const bool consecutive =
+            it != m_Entries.end() && it->second.lastSeenFrame + 1 == m_Frame;
+        MotionVectorInput input;
+        input.currModel = currentModel;
+        input.prevModel = currentModel;
+        if (consecutive) {
+            input.prevModel = it->second.model;
+            if (currentBoneMatrices && !it->second.boneMatrices.empty())
+                input.prevBoneMatrices = it->second.boneMatrices;
+            if (currentMorphWeights && !it->second.morphWeights.empty())
+                input.prevMorphWeights = it->second.morphWeights;
         }
         Entry& entry = m_Entries[entityId];
         entry.model = currentModel;
         entry.lastSeenFrame = m_Frame;
-        return previous;
+        entry.boneMatrices =
+            currentBoneMatrices ? *currentBoneMatrices : std::vector<Mat4>{};
+        entry.morphWeights =
+            currentMorphWeights ? *currentMorphWeights : std::vector<float>{};
+        return input;
     }
 
     /// Drops entities that were not drawn this frame.
@@ -63,6 +104,8 @@ private:
     struct Entry {
         Mat4 model;
         uint64 lastSeenFrame = 0;
+        std::vector<Mat4> boneMatrices;
+        std::vector<float> morphWeights;
     };
     std::unordered_map<uint64, Entry> m_Entries;
     uint64 m_Frame = 0;
