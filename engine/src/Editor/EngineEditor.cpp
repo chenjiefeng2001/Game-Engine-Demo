@@ -18,6 +18,7 @@
 #include "Engine/PerformanceWindow.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Editor/EditorLayoutSpec.h"
+#include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/IWindow.h"
@@ -61,6 +62,19 @@ namespace Engine {
 
     EngineEditor::EngineEditor() = default;
     EngineEditor::~EngineEditor() = default;
+
+    bool EngineEditor::SaveViewportConfigFile(const std::string& filePath) const {
+        if (filePath.empty()) return false;
+        return ViewportSerializer::SaveToFile(m_Viewport.CaptureConfig(),
+                                              filePath);
+    }
+
+    bool EngineEditor::LoadViewportConfigFile(const std::string& filePath) {
+        if (filePath.empty()) return false;
+        ViewportConfig config;
+        if (!ViewportSerializer::LoadFromFile(config, filePath)) return false;
+        return m_Viewport.ApplyConfig(config);
+    }
 
     void EngineEditor::RegisterSceneHierarchy(SceneHierarchyPanel* panel) {
         m_SceneHierarchy = panel;

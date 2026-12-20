@@ -54,6 +54,16 @@ namespace Engine {
         MainMenuBar&          GetMenuBar()        { return m_MenuBar; }
         Toolbar&              GetToolbar()        { return m_Toolbar; }
         ViewportPanel&        GetViewport()       { return m_Viewport; }
+
+        // ── 9.347: host viewport config persistence ──
+        ViewportConfig CaptureViewportConfig() const {
+            return m_Viewport.CaptureConfig();
+        }
+        bool ApplyViewportConfig(const ViewportConfig& config) {
+            return m_Viewport.ApplyConfig(config);
+        }
+        bool SaveViewportConfigFile(const std::string& filePath) const;
+        bool LoadViewportConfigFile(const std::string& filePath);
         EditorSceneManager&   GetSceneManager()   { return m_SceneManager; }
         ContentBrowserPanel&  GetContentBrowser()   { return m_ContentBrowser; }
         AssetBrowserPanel&      GetAssetBrowser()     { return m_AssetBrowser; }

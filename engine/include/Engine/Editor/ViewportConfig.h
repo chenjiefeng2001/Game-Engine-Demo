@@ -41,6 +41,9 @@ namespace Engine {
         float Pitch     = -30.0f;   ///< 俯仰角（度）
         float Yaw       = -45.0f;   ///< 偏航角（度）
         float Distance  = 10.0f;    ///< 到焦点的距离（轨道模式）
+        /// 9.347: optional camera roll (degrees; omitted from JSON at 0 so
+        /// legacy camera objects keep their original 10 fields).
+        float Roll      = 0.0f;
     };
 
     // ──────────────────────────────────────────────

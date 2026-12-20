@@ -85,6 +85,9 @@ content_scratch/
 script_gameplay_scratch/
 script_mvp_scratch/
 logs/
+# Native EditorDemo persisted viewport/settings sidecars.
+/engine/editor_settings.json
+/engine/editor_presets.json
 # Stray gate-capture stdout/stderr pairs written to the repo root.
 /g_gate*.txt
 /*.txt.err

@@ -51,6 +51,94 @@ ViewportPanel::ViewportPanel(const std::string &name) {
 }
 ViewportPanel::~ViewportPanel() { Cleanup(); }
 
+ViewportConfig ViewportPanel::CaptureConfig() const {
+  ViewportConfig config = m_Config;
+  if (m_Camera) {
+    const float flySpeed = m_Camera->GetFlySpeed();
+    if (std::isfinite(flySpeed) && flySpeed > 0.0f)
+      config.CameraFlySpeed = flySpeed;
+    config.Camera.FOV = m_Camera->GetFieldOfView();
+    config.Camera.NearClip = m_Camera->GetNearPlane();
+    config.Camera.FarClip = m_Camera->GetFarPlane();
+    config.Camera.Type =
+        m_Camera->GetProjectionType() == CameraProjectionType::Orthographic
+            ? ProjectionType::Orthographic
+            : ProjectionType::Perspective;
+    const Vec3 pos = m_Camera->GetPosition();
+    config.Camera.PositionX = pos.x;
+    config.Camera.PositionY = pos.y;
+    config.Camera.PositionZ = pos.z;
+    config.Camera.Pitch = m_Camera->GetPitch();
+    config.Camera.Yaw = m_Camera->GetYaw();
+    config.Camera.Distance = m_Camera->GetDistance();
+    config.Camera.Roll = m_Camera->GetRoll();
+  }
+  config.CurrentMode =
+      m_RenderContext ? m_RenderContext->GetViewMode() : m_Config.CurrentMode;
+  config.GizmoMode = m_CurrentTool == ViewportTool::Rotate    ? 1
+                     : m_CurrentTool == ViewportTool::Scale ? 2
+                                                            : 0;
+  config.Measurements = m_Measurement.GetCompleted();
+  return config;
+}
+
+bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
+  const CameraConfig& cam = config.Camera;
+  const auto finite = [](float v) { return std::isfinite(v); };
+  const bool validProjection = cam.Type == ProjectionType::Perspective ||
+                               cam.Type == ProjectionType::Orthographic;
+  const bool validViewMode =
+      static_cast<uint16_t>(config.CurrentMode) <
+      static_cast<uint16_t>(ViewMode::COUNT);
+  if (!finite(cam.FOV) || cam.FOV < 1.0f || cam.FOV > 179.0f ||
+      !finite(cam.NearClip) || cam.NearClip <= 0.0f ||
+      !finite(cam.FarClip) || cam.FarClip <= cam.NearClip ||
+      !finite(cam.PositionX) || !finite(cam.PositionY) ||
+      !finite(cam.PositionZ) || !finite(cam.Pitch) ||
+      !finite(cam.Yaw) || !finite(cam.Distance) || cam.Distance <= 0.0f ||
+      !finite(cam.Roll) || !validProjection ||
+      !finite(config.CameraFlySpeed) || config.CameraFlySpeed <= 0.0f ||
+      config.GizmoMode < 0 || config.GizmoMode > 2 || !validViewMode ||
+      !finite(config.SnapValue) || !finite(config.GridSize) ||
+      !finite(config.GridCellSize))
+    return false;
+
+  m_Config = config;
+  m_Config.GizmoLocal = config.GizmoLocal;
+  if (m_Camera) {
+    // Reconstruct the focus from the persisted eye position + view direction
+    // so the focus-driven EditorCamera reproduces the exact eye pose.
+    const float yawRad = glm::radians(cam.Yaw);
+    const float pitchRad = glm::radians(cam.Pitch);
+    const Vec3 forward(std::cos(pitchRad) * std::cos(yawRad),
+                       std::sin(pitchRad),
+                       std::cos(pitchRad) * std::sin(yawRad));
+    const Vec3 focus(cam.PositionX + forward.x * cam.Distance,
+                     cam.PositionY + forward.y * cam.Distance,
+                     cam.PositionZ + forward.z * cam.Distance);
+    m_Camera->SetFieldOfView(cam.FOV);
+    m_Camera->SetClipPlanes(cam.NearClip, cam.FarClip);
+    m_Camera->SetProjectionType(
+        cam.Type == ProjectionType::Orthographic
+            ? CameraProjectionType::Orthographic
+            : CameraProjectionType::Perspective);
+    m_Camera->SetFocusPoint(focus);
+    m_Camera->SetDistance(cam.Distance);
+    m_Camera->SetPitch(cam.Pitch);
+    m_Camera->SetYaw(cam.Yaw);
+    m_Camera->SetRoll(cam.Roll);
+    m_Camera->SetFlySpeed(config.CameraFlySpeed);
+    m_Camera->OnUpdate(0.0f);
+  }
+  m_CurrentTool = config.GizmoMode == 1   ? ViewportTool::Rotate
+                  : config.GizmoMode == 2 ? ViewportTool::Scale
+                                          : ViewportTool::Translate;
+  if (m_RenderContext) m_RenderContext->SetViewMode(config.CurrentMode);
+  m_Measurement.SetCompleted(config.Measurements);
+  m_Config.Measurements = m_Measurement.GetCompleted();
+  return true;
+}
+
 void ViewportPanel::CycleGizmoTool() {
   switch (m_CurrentTool) {
   case ViewportTool::Select:

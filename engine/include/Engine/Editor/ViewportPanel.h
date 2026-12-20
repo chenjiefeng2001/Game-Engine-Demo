@@ -58,6 +58,13 @@ namespace Engine {
 
         ViewportConfig&       GetConfig()       { return m_Config; }
         const ViewportConfig& GetConfig() const { return m_Config; }
+        /// 9.347: full live-state snapshot (camera pose/projection/roll, tool,
+        /// view mode, completed measurements) for host persistence.
+        ViewportConfig CaptureConfig() const;
+        /// Applies a persisted config to the live panel/camera/tool/measurement
+        /// state. Non-finite or invalid camera/projection/view-mode/tool values
+        /// reject without mutating the panel.
+        bool ApplyConfig(const ViewportConfig& config);
         /// Applies to the render context too (9.315): the context mode is
         /// what the scene render actually consumes, so storing only the
         /// config made the ABI setter a silent no-op.
