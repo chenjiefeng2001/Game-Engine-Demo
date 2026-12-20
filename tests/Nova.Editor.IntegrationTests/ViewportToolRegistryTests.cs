@@ -98,15 +98,43 @@ public sealed class ViewportToolRegistryTests
     {
         Assert.ThrowsException<ArgumentException>(() =>
             new ViewportToolDescriptor("acme.empty", "Empty"));
-
-        Assert.ThrowsException<ArgumentException>(() =>
-            new ViewportToolDescriptor(
-                "acme.both", "Both",
-                transform: SceneViewportTool.Move,
-                activate: _ => { }));
-
         Assert.ThrowsException<ArgumentException>(() =>
             new ViewportToolDescriptor("   ", "Blank"));
+
+        // Extensions may combine a native gizmo transform with an activation
+        // callback; the combination is not marked built-in.
+        var combined = new ViewportToolDescriptor(
+            "acme.both", "Both",
+            transform: SceneViewportTool.Move,
+            activate: _ => { });
+        Assert.AreEqual(SceneViewportTool.Move, combined.Transform);
+        Assert.IsNotNull(combined.Activate);
+        Assert.IsFalse(combined.IsBuiltIn);
+
+        var transformOnly = new ViewportToolDescriptor(
+            "acme.alias", "Alias", transform: SceneViewportTool.Rotate);
+        Assert.AreEqual(SceneViewportTool.Rotate, transformOnly.Transform);
+        Assert.IsNull(transformOnly.Activate);
+        Assert.IsFalse(transformOnly.IsBuiltIn);
+    }
+
+    [TestMethod]
+    public void Transform_backed_extension_tools_register_beside_builtins()
+    {
+        var registry = ViewportToolRegistry.CreateDefault();
+        var alias = new ViewportToolDescriptor(
+            "acme.alias", "Alias", transform: SceneViewportTool.Move);
+        var combined = new ViewportToolDescriptor(
+            "acme.rotate", "Custom Rotate",
+            shortcut: Key.F6, shortcutModifiers: KeyModifiers.None,
+            transform: SceneViewportTool.Rotate, activate: _ => { });
+
+        Assert.IsTrue(registry.Register(alias));
+        Assert.IsTrue(registry.Register(combined));
+        Assert.AreEqual(6, registry.Tools.Count);
+        Assert.IsFalse(alias.IsBuiltIn);
+        Assert.IsFalse(combined.IsBuiltIn);
+        Assert.AreSame(combined, registry.FindByShortcut(Key.F6, KeyModifiers.None));
     }
 
     [TestMethod]
@@ -167,6 +195,16 @@ public sealed class ViewportToolRegistryTests
 
         Assert.IsTrue(scene.TryActivateToolByShortcut(Key.W, KeyModifiers.None));
         Assert.AreEqual(SceneViewportTool.Select, scene.Tool);
+
+        // Extension transform tools reuse the same capability gate while
+        // still invoking their optional host callback.
+        var callbacks = 0;
+        Assert.IsTrue(scene.RegisterTool(new ViewportToolDescriptor(
+            "acme.gated", "Gated", transform: SceneViewportTool.Move,
+            activate: _ => callbacks++)));
+        Assert.IsTrue(scene.ActivateTool("acme.gated"));
+        Assert.AreEqual(SceneViewportTool.Select, scene.Tool);
+        Assert.AreEqual(1, callbacks);
 
         Assert.IsFalse(scene.ActivateTool("viewport.tool.unknown"));
     }

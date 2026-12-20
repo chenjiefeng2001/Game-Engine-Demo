@@ -4,12 +4,14 @@ using Nova.Editor.Services.Model;
 using Nova.Editor.Services.Viewport;
 using Nova.Editor.Views.Docking;
 using Nova.Editor.Views.ViewModels;
+using Nova.Editor.Views.Viewport;
 using Nova.UI;
 using Nova.UI.Core.Layout;
 using Nova.UI.Core.Localization;
 using Nova.UI.Core.Viewport;
 using System.Numerics;
 using System.Text.Json;
+using Avalonia.Input;
 
 namespace Nova.Editor.IntegrationTests;
 
@@ -72,6 +74,43 @@ public sealed class SceneViewportWiringTests
         fixture.Scene.Tool = SceneViewportTool.Rotate;
         Assert.IsFalse(fixture.Source.LastGizmoLocal);
         Assert.IsFalse(fixture.Source.LastGizmoView);
+    }
+
+    [TestMethod]
+    public void Extension_tool_can_drive_the_native_gizmo_and_run_callback()
+    {
+        using var fixture = new Fixture();
+        var activations = 0;
+        var customRotate = new ViewportToolDescriptor(
+            "acme.rotate", "Custom Rotate", "Rotate with callback",
+            Key.F6, KeyModifiers.None,
+            transform: SceneViewportTool.Rotate,
+            activate: _ => activations++);
+
+        Assert.IsTrue(fixture.Scene.RegisterTool(customRotate));
+        Assert.IsFalse(customRotate.IsBuiltIn);
+        Assert.IsTrue(fixture.Scene.ExtensionTools.Any(
+            tool => tool.Id == "acme.rotate"));
+        Assert.IsTrue(fixture.Scene.ActivateTool("acme.rotate"));
+        Assert.AreEqual(SceneViewportTool.Rotate, fixture.Scene.Tool);
+        Assert.AreEqual((int)SceneViewportTool.Rotate,
+            fixture.Source.LastGizmoTool);
+        Assert.AreEqual(1, activations);
+
+        Assert.IsTrue(fixture.Scene.TryActivateToolByShortcut(
+            Key.F6, KeyModifiers.None));
+        Assert.AreEqual(2, activations);
+
+        var aliasMove = new ViewportToolDescriptor(
+            "acme.move", "Alias Move", transform: SceneViewportTool.Move);
+        Assert.IsTrue(fixture.Scene.RegisterTool(aliasMove));
+        Assert.IsTrue(fixture.Scene.UnregisterTool("acme.rotate"));
+        Assert.AreEqual(1, fixture.Scene.ExtensionTools.Count);
+        Assert.AreEqual("acme.move", fixture.Scene.ExtensionTools[0].Id);
+        Assert.IsTrue(fixture.Scene.ActivateTool("acme.move"));
+        Assert.AreEqual(SceneViewportTool.Move, fixture.Scene.Tool);
+        Assert.AreEqual((int)SceneViewportTool.Move,
+            fixture.Source.LastGizmoTool);
     }
 
     [TestMethod]
