@@ -513,7 +513,10 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<ViewportToolDescriptor> Tools => _toolRegistry.Tools;
 
-    /// <summary>Registered non-transform tools, in registration order.</summary>
+    /// <summary>
+    /// Registered extension tools, in registration order. Entries may be
+    /// callback-only, transform-backed native-gizmo aliases, or both.
+    /// </summary>
     public ObservableCollection<ViewportToolDescriptor> ExtensionTools { get; } = [];
 
     public bool HasExtensionTools => ExtensionTools.Count > 0;
@@ -546,11 +549,7 @@ public sealed class SceneViewportViewModel : ObservableObject, IDisposable
     private void ActivateTool(ViewportToolDescriptor tool)
     {
         if (tool.Transform is { } transform)
-        {
             SetTool(transform);
-            return;
-        }
-
         tool.Activate?.Invoke(this);
     }
 

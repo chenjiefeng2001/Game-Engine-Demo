@@ -9,7 +9,8 @@ namespace Nova.Editor.Views.Viewport;
 /// at construction so the toolbar, keyboard shortcuts and programmatic
 /// activation all read the same source of truth. Extensions can add further
 /// tools with <see cref="Register"/>; those appear in the toolbar strip and can
-/// bind their own shortcut. Registration is additive and never replaces a tool
+/// bind their own shortcut, drive a native gizmo transform and/or run an
+/// activation callback. Registration is additive and never replaces a tool
 /// with an existing id, so a plugin cannot shadow a built-in.
 /// </summary>
 public sealed class ViewportToolRegistry
@@ -73,5 +74,7 @@ public sealed class ViewportToolRegistry
             NovaStrings.Get($"viewport.tool.{name}.tip"),
             shortcut,
             KeyModifiers.None,
-            transform);
+            transform,
+            activate: null,
+            isBuiltIn: true);
 }
