@@ -23,6 +23,11 @@ class Mesh;
 /// Serializes @p mesh and atomically writes @p absolutePath.
 /// Rejects empty meshes, invalid topology, non-finite vertex attributes and
 /// file I/O failures; the previous file is untouched on failure.
+/// If @p absolutePath already contains a valid mesh asset, its sourceFile
+/// (when @p sourceFile is empty), material names, image metadata and the
+/// first primitive's material slot/node/transform are preserved; otherwise
+/// the asset is written as one material-less primitive. Existing assets with
+/// skinning/morph data are rejected (runtime Mesh cannot represent them).
 bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
                                const std::string& absolutePath,
                                const std::string& sourceFile = {},

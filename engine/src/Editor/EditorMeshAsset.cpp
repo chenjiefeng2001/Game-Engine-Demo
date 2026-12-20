@@ -3,11 +3,15 @@
 #include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Core/Content/AtomicFile.h"
 #include "AssetImport/ImportLimits.h"
+#include "AssetImport/MeshAssetReader.h"
 #include "AssetImport/MeshAssetWriter.h"
 #include "AssetImport/MeshImportIR.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -55,8 +59,61 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
             return Fail(outError, "mesh index out of vertex range");
     }
 
+    // Merge metadata from an existing valid asset target before overwriting:
+    // runtime geometry cannot reconstruct material/image/source metadata.
+    AssetImport::MeshAsset existing;
+    bool hasExisting = false;
+    {
+        std::ifstream file(absolutePath, std::ios::binary);
+        if (file) {
+            const std::vector<uint8_t> bytes(
+                (std::istreambuf_iterator<char>(file)),
+                std::istreambuf_iterator<char>());
+            if (!bytes.empty()) {
+                AssetImport::MeshAssetReadResult read =
+                    AssetImport::ReadMeshAssetJson(bytes);
+                if (!read.ok) {
+                    return Fail(outError,
+                                "existing mesh asset is invalid: " + read.error);
+                }
+                const bool hasSkinData =
+                    !read.mesh.bones.empty() ||
+                    !read.mesh.animations.empty() ||
+                    !read.mesh.morphTargets.empty() ||
+                    std::any_of(read.mesh.vertices.begin(),
+                                read.mesh.vertices.end(),
+                                [](const AssetImport::MeshAssetVertex& v) {
+                                    return (v.flags &
+                                            AssetImport::kVertexFlagSkinValid) != 0;
+                                });
+                if (hasSkinData) {
+                    return Fail(outError,
+                                "existing mesh asset has skinning/morph data "
+                                "that runtime mesh writeback cannot preserve");
+                }
+                existing = std::move(read.mesh);
+                hasExisting = true;
+            }
+        }
+    }
+
     AssetImport::MeshImportIR ir;
-    ir.sourceFile = sourceFile;
+    ir.sourceFile = !sourceFile.empty()
+                        ? sourceFile
+                        : (hasExisting ? existing.sourceFile : std::string());
+    if (hasExisting) {
+        for (const std::string& name : existing.materialNames) {
+            AssetImport::MaterialIR material;
+            material.name = name;
+            ir.materials.push_back(std::move(material));
+        }
+        for (const auto& image : existing.images) {
+            AssetImport::TextureImageIR outImage;
+            outImage.uri = image.uri;
+            outImage.mimeType = image.mimeType;
+            ir.images.push_back(std::move(outImage));
+        }
+    }
     ir.vertices.reserve(vertices.size());
     for (size_t i = 0; i < vertices.size(); ++i) {
         const Vertex3D& v = vertices[i];
@@ -99,16 +156,26 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
     }
     ir.indices = indices;
 
-    // Runtime geometry has no material names; emit one material-less
-    // primitive covering the contiguous index stream so the asset still
-    // satisfies the reader/upload span invariants.
+    // One primitive covering the contiguous index stream satisfies the
+    // reader/upload span invariants. Preserve the first existing material
+    // slot/node/transform when available; otherwise stay material-less.
     AssetImport::MeshPrimitiveIR primitive;
     primitive.firstIndex = 0;
     primitive.indexCount = static_cast<uint32_t>(indices.size());
     primitive.materialIndex = 0xFFFFFFFFu;
     for (int i = 0; i < 16; ++i)
         primitive.sourceTransform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-    ir.primitives.push_back(primitive);
+    if (hasExisting && !existing.primitives.empty()) {
+        const AssetImport::MeshAssetSpan& first = existing.primitives.front();
+        primitive.materialIndex = first.materialIndex;
+        if (primitive.materialIndex != 0xFFFFFFFFu &&
+            primitive.materialIndex >= ir.materials.size())
+            primitive.materialIndex = 0xFFFFFFFFu;
+        primitive.nodeName = first.nodeName;
+        for (int i = 0; i < 16; ++i)
+            primitive.sourceTransform[i] = first.sourceTransform[i];
+    }
+    ir.primitives.push_back(std::move(primitive));
 
     const std::string bytes = AssetImport::SerializeMeshAssetJson(ir);
     const Content::AtomicFileResult written =
