@@ -156,26 +156,75 @@ bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
     }
     ir.indices = indices;
 
-    // One primitive covering the contiguous index stream satisfies the
-    // reader/upload span invariants. Preserve the first existing material
-    // slot/node/transform when available; otherwise stay material-less.
-    AssetImport::MeshPrimitiveIR primitive;
-    primitive.firstIndex = 0;
-    primitive.indexCount = static_cast<uint32_t>(indices.size());
-    primitive.materialIndex = 0xFFFFFFFFu;
-    for (int i = 0; i < 16; ++i)
-        primitive.sourceTransform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-    if (hasExisting && !existing.primitives.empty()) {
-        const AssetImport::MeshAssetSpan& first = existing.primitives.front();
-        primitive.materialIndex = first.materialIndex;
-        if (primitive.materialIndex != 0xFFFFFFFFu &&
-            primitive.materialIndex >= ir.materials.size())
-            primitive.materialIndex = 0xFFFFFFFFu;
-        primitive.nodeName = first.nodeName;
-        for (int i = 0; i < 16; ++i)
-            primitive.sourceTransform[i] = first.sourceTransform[i];
+    const auto& spans = mesh.GetSpans();
+    if (!spans.empty()) {
+        if (spans.size() > AssetImport::kMaxPrimitives)
+            return Fail(outError, "mesh span count exceeds asset limit");
+        uint64 prevEnd = 0;
+        for (size_t i = 0; i < spans.size(); ++i) {
+            const MeshSpan& span = spans[i];
+            if (span.indexCount == 0)
+                return Fail(outError, "mesh span " + std::to_string(i) +
+                                          " has zero index count");
+            const uint64 end =
+                static_cast<uint64>(span.firstIndex) + span.indexCount;
+            if (end > indices.size())
+                return Fail(outError, "mesh span " + std::to_string(i) +
+                                          " exceeds index range");
+            if (static_cast<uint64>(span.firstIndex) < prevEnd)
+                return Fail(outError, "mesh span " + std::to_string(i) +
+                                          " overlaps previous span");
+            if ((span.firstIndex % 3) != 0 || (span.indexCount % 3) != 0)
+                return Fail(outError, "mesh span " + std::to_string(i) +
+                                          " is not triangle-aligned");
+            prevEnd = end;
+        }
+
+        ir.primitives.reserve(spans.size());
+        for (size_t i = 0; i < spans.size(); ++i) {
+            const MeshSpan& span = spans[i];
+            AssetImport::MeshPrimitiveIR primitive;
+            primitive.firstIndex = span.firstIndex;
+            primitive.indexCount = span.indexCount;
+            primitive.materialIndex = span.materialIndex;
+            if (primitive.materialIndex != 0xFFFFFFFFu &&
+                primitive.materialIndex >= ir.materials.size())
+                primitive.materialIndex = 0xFFFFFFFFu;
+            for (int k = 0; k < 16; ++k)
+                primitive.sourceTransform[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+            if (hasExisting && i < existing.primitives.size() &&
+                existing.primitives[i].firstIndex == span.firstIndex &&
+                existing.primitives[i].indexCount == span.indexCount) {
+                const AssetImport::MeshAssetSpan& source =
+                    existing.primitives[i];
+                primitive.nodeName = source.nodeName;
+                for (int k = 0; k < 16; ++k)
+                    primitive.sourceTransform[k] = source.sourceTransform[k];
+            }
+            ir.primitives.push_back(std::move(primitive));
+        }
+    } else {
+        // No runtime spans: emit one primitive covering the contiguous index
+        // stream so the asset still satisfies reader/upload span invariants.
+        // Preserve the first existing material slot/node/transform if any.
+        AssetImport::MeshPrimitiveIR primitive;
+        primitive.firstIndex = 0;
+        primitive.indexCount = static_cast<uint32>(indices.size());
+        primitive.materialIndex = 0xFFFFFFFFu;
+        for (int k = 0; k < 16; ++k)
+            primitive.sourceTransform[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+        if (hasExisting && !existing.primitives.empty()) {
+            const AssetImport::MeshAssetSpan& first = existing.primitives.front();
+            primitive.materialIndex = first.materialIndex;
+            if (primitive.materialIndex != 0xFFFFFFFFu &&
+                primitive.materialIndex >= ir.materials.size())
+                primitive.materialIndex = 0xFFFFFFFFu;
+            primitive.nodeName = first.nodeName;
+            for (int k = 0; k < 16; ++k)
+                primitive.sourceTransform[k] = first.sourceTransform[k];
+        }
+        ir.primitives.push_back(std::move(primitive));
     }
-    ir.primitives.push_back(std::move(primitive));
 
     const std::string bytes = AssetImport::SerializeMeshAssetJson(ir);
     const Content::AtomicFileResult written =
