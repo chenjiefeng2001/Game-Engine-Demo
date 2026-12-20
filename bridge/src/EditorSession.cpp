@@ -6169,9 +6169,14 @@ bool EditorSession::Fail(const std::string& msg) {
 uint32_t EditorSession::GetViewportTextureHandle() const {
     auto* app = m_Application;
     if (!app) return 0;
-    // 引擎 ViewportPanel 的 FBO 颜色纹理句柄
-    // 注意：当前为 CPU readback 路径，实际 GLuint 由引擎管理
-    return 0; // TODO: GPU interop 路径返回真实句柄
+    // 9.364 Wave 4 decision: this legacy EditorSession surface is the
+    // CPU-readback contract, not a GPU-interop contract. Returning a raw
+    // GLuint would be meaningless to Avalonia's compositor and could outlive
+    // the GL context. The supported GPU path is EngineHost op 92
+    // GET_PRESENTATION_SHARED_TEXTURE (D3D11 keyed-mutex producer) with the
+    // 3-slot PBO / zero-copy top-left readback as automatic fallback. Keep
+    // this entry honestly at 0 instead of faking a handle.
+    return 0;
 }
 
 void EditorSession::GetViewportSize(int32_t* outWidth, int32_t* outHeight) const {

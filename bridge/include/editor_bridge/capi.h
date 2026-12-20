@@ -380,8 +380,11 @@ EDITOR_BRIDGE_API int32_t EditorSession_SetComponentProperty(
 
 // ── Viewport（Phase 7）：纹理共享 / 相机 / 输入 / Gizmo ──────────
 
-/// 获取视口 FBO 颜色纹理的 OpenGL 句柄（GLuint）。用于 Avalonia 纹理互操作。
-/// 非编辑态/未初始化时返回 0。尺寸经 GetViewportSize 获取。
+/// 获取视口 FBO 颜色纹理的 OpenGL 句柄（GLuint）— Legacy 占位入口。
+/// Wave 4 (9.364) 决策：此旧 EditorSession 接口保持 CPU-readback 语义，
+/// 恒返回 0（不伪造跨上下文 GLuint）；GPU 共享纹理请使用 EngineHost
+/// FETCH op 92 GET_PRESENTATION_SHARED_TEXTURE + PBO 自动降级。
+/// 非编辑态/未初始化时同样返回 0；尺寸经 GetViewportSize 获取。
 EDITOR_BRIDGE_API uint32_t EditorSession_GetViewportTextureHandle(
     EditorSessionHandle h);
 /// 获取视口当前渲染尺寸（像素）。outWidth/outHeight 不可为 NULL。
