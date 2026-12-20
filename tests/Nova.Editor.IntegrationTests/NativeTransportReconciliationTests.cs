@@ -19,8 +19,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V131_ops_are_append_only_at_the_tail()
     {
-        Assert.AreEqual((1 << 16) | 64, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(128, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 65, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(129, EditorBridgeApi.OpCount);
         Assert.AreEqual(87, EditorBridgeApi.OpGetGameViewFrame);
         Assert.AreEqual(88, EditorBridgeApi.OpGetRuntimeGameCamera);
         Assert.AreEqual(89, EditorBridgeApi.OpGetTransportState);
@@ -65,6 +65,7 @@ public sealed class NativeTransportReconciliationTests
         Assert.AreEqual(125, EditorBridgeApi.OpSaveMeshAsset);
         Assert.AreEqual(126, EditorBridgeApi.OpReplaceMeshGeometry);
         Assert.AreEqual(127, EditorBridgeApi.OpSplitMeshEdges);
+        Assert.AreEqual(128, EditorBridgeApi.OpSetCustomGizmo);
     }
 
     [TestMethod]
@@ -177,8 +178,8 @@ public sealed class NativeTransportReconciliationTests
     [TestMethod]
     public void V134_quad_view_layout_mirror_is_frozen()
     {
-        Assert.AreEqual((1 << 16) | 64, EditorBridgeApi.ExpectedAbiVersion);
-        Assert.AreEqual(128, EditorBridgeApi.OpCount);
+        Assert.AreEqual((1 << 16) | 65, EditorBridgeApi.ExpectedAbiVersion);
+        Assert.AreEqual(129, EditorBridgeApi.OpCount);
         Assert.AreEqual(0, EditorBridgeApi.ViewportLayoutSingle);
         Assert.AreEqual(1, EditorBridgeApi.ViewportLayoutQuad);
         Assert.AreEqual(2, EditorBridgeApi.ViewportLayoutColumns);

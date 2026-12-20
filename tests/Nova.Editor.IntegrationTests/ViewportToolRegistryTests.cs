@@ -116,6 +116,17 @@ public sealed class ViewportToolRegistryTests
         Assert.AreEqual(SceneViewportTool.Rotate, transformOnly.Transform);
         Assert.IsNull(transformOnly.Activate);
         Assert.IsFalse(transformOnly.IsBuiltIn);
+
+        // v1.65: custom native gizmo shape / pointer handlers are valid tool
+        // bindings even without a built-in transform or activation callback.
+        var gizmoOnly = new ViewportToolDescriptor(
+            "acme.gizmo", "Gizmo", gizmo: _ => null);
+        Assert.IsNotNull(gizmoOnly.Gizmo);
+        Assert.IsFalse(gizmoOnly.IsBuiltIn);
+        var pointerOnly = new ViewportToolDescriptor(
+            "acme.pointer", "Pointer", pointer: (_, _) => { });
+        Assert.IsNotNull(pointerOnly.Pointer);
+        Assert.IsFalse(pointerOnly.IsBuiltIn);
     }
 
     [TestMethod]

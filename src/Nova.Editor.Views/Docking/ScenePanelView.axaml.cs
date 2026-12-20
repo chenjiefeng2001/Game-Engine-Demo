@@ -137,6 +137,8 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private int _cyclePendingFrames;
     private ViewportSnapDetail? _snapDetail;
     private bool _gizmoDragging;
+    private bool _customToolPointerCaptured;
+    private Point _customToolPointerLast;
     private bool _meshEditDragging;
     private Vector3 _meshEditDragPlanePoint;
     private Vector3 _meshEditDragPlaneNormal;
@@ -1442,6 +1444,34 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _viewModel?.ActiveViewportSlot ?? 1, destination);
     }
 
+    /// <summary>
+    /// v1.65: routes pane-local pointer events to the active extension tool's
+    /// custom Pointer handler (custom drag semantics). Built-in tools and
+    /// extension tools without a Pointer handler return false and keep the
+    /// existing gizmo/selection paths.
+    /// </summary>
+    private bool TryRouteCustomToolPointer(
+        ViewportToolPointerPhase phase, Point position, KeyModifiers modifiers)
+    {
+        if (_viewModel is null || _source is null)
+            return false;
+        if (!TryGetActiveViewProjection(_viewProjection) ||
+            !TryGetActivePane(out var paneX, out var paneY,
+                out var paneWidthDip, out var paneHeightDip))
+        {
+            return false;
+        }
+        var scale = (float)ViewportGrid.RenderScaling;
+        var local = new Vector2(
+            (float)((position.X - paneX) * scale),
+            (float)((position.Y - paneY) * scale));
+        var width = (float)(paneWidthDip * scale);
+        var height = (float)(paneHeightDip * scale);
+        return _viewModel.TryHandleCustomToolPointer(
+            phase, local, width, height, (float[])_viewProjection.Clone(),
+            modifiers);
+    }
+
     private void OnCanvasPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         var point = e.GetCurrentPoint(ViewportCanvas);
@@ -1526,6 +1556,17 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             _viewModel is { MeshEditEnabled: true, HasMeshEditSelection: true } &&
             TryBeginMeshEditDrag(point.Position))
         {
+            e.Pointer.Capture(ViewportCanvas);
+            e.Handled = true;
+            return;
+        }
+
+        if (point.Properties.IsLeftButtonPressed &&
+            TryRouteCustomToolPointer(
+                ViewportToolPointerPhase.Press, point.Position, e.KeyModifiers))
+        {
+            _customToolPointerCaptured = true;
+            _customToolPointerLast = point.Position;
             e.Pointer.Capture(ViewportCanvas);
             e.Handled = true;
             return;
@@ -2737,6 +2778,18 @@ public partial class ScenePanelView : UserControl, IDockPanelView
             BeginRightDragOrbit();
         }
 
+        if (_customToolPointerCaptured && _viewModel is not null)
+        {
+            _customToolPointerLast = point.Position;
+            if (TryRouteCustomToolPointer(
+                    ViewportToolPointerPhase.Move, point.Position,
+                    e.KeyModifiers))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (_gizmoDragging)
         {
             UpdateGizmoDrag(point.Position, e.KeyModifiers);
@@ -3502,6 +3555,13 @@ public partial class ScenePanelView : UserControl, IDockPanelView
     private void ReleasePointerInput()
     {
         CancelGizmoDrag();
+        if (_customToolPointerCaptured)
+        {
+            _customToolPointerCaptured = false;
+            TryRouteCustomToolPointer(
+                ViewportToolPointerPhase.Cancel, _customToolPointerLast,
+                KeyModifiers.None);
+        }
         _orbiting = false;
         _rightPressed = false;
         _rightDragging = false;
@@ -3544,6 +3604,18 @@ public partial class ScenePanelView : UserControl, IDockPanelView
 
     private void HandleCanvasPointerReleased(PointerReleasedEventArgs e)
     {
+        if (_customToolPointerCaptured)
+        {
+            var position = e.GetPosition(ViewportCanvas);
+            _customToolPointerCaptured = false;
+            _customToolPointerLast = position;
+            TryRouteCustomToolPointer(
+                ViewportToolPointerPhase.Release, position, e.KeyModifiers);
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
         if (_splitDragAxis != 0)
         {
             UpdateSplitDrag(e.GetPosition(ViewportCanvas));

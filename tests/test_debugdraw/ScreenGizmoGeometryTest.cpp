@@ -267,6 +267,65 @@ TEST(ScreenGizmoGeometry, HoverUsesNinePixelRadiusAndTheYellowHighlight) {
     EXPECT_EQ(-1, centerFrame.hoveredAxis);
 }
 
+TEST(ScreenGizmoGeometry, CustomGizmoUsesPixelConstantDepthAwareGeometry) {
+    const ScreenGizmoCamera camera = EditorLikeCamera(10.0f);
+    ScreenGizmoCustomGizmo custom;
+    custom.enabled = true;
+    custom.hasPivot = true;
+    custom.pivot = Vec3{0.0f, 0.0f, 0.0f};
+    custom.activeId = 1;
+    ScreenGizmoCustomSegment x;
+    x.from = Vec3{0.0f, 0.0f, 0.0f};
+    x.to = Vec3{1.0f, 0.0f, 0.0f};
+    x.color = Vec4{1.0f, 0.0f, 0.0f, 1.0f};
+    x.id = 1;
+    ScreenGizmoCustomSegment y;
+    y.from = Vec3{0.0f, 0.0f, 0.0f};
+    y.to = Vec3{0.0f, 1.0f, 0.0f};
+    y.color = Vec4{0.0f, 0.5f, 1.0f, 1.0f};
+    y.id = 2;
+    custom.segments = {x, y};
+
+    ScreenGizmoFrame customOnly;
+    ASSERT_TRUE(AppendScreenGizmoCustomGeometry(
+        camera, Vec3{0.0f, 0.0f, 0.0f}, custom, &customOnly));
+    ASSERT_EQ(customOnly.visible.size(), 2u);
+    ASSERT_EQ(customOnly.occluded.size(), 2u);
+    EXPECT_FALSE(customOnly.axisVisible[0]);
+    EXPECT_FALSE(customOnly.axisVisible[1]);
+    EXPECT_FALSE(customOnly.axisVisible[2]);
+    EXPECT_GT(customOnly.visible[0].visibleColor.x, 0.99f);
+    EXPECT_NEAR(customOnly.visible[0].visibleColor.y, 0.85f, 1e-3f)
+        << "active segment uses the hover highlight";
+    EXPECT_NEAR(customOnly.visible[1].visibleColor.x, 0.0f, 1e-3f);
+    EXPECT_NEAR(customOnly.visible[1].visibleColor.y, 0.5f, 1e-3f);
+    EXPECT_NEAR(customOnly.visible[1].visibleColor.z, 1.0f, 1e-3f);
+    EXPECT_NEAR(customOnly.visible[0].visibleColor.w, 1.0f, 1e-6f);
+    EXPECT_NEAR(customOnly.occluded[0].occludedColor.w,
+                kScreenGizmoOccludedAlpha, 1e-4f);
+
+    Vec2 from;
+    Vec2 to;
+    ASSERT_TRUE(ProjectScreenGizmoPoint(camera.viewProjection,
+                                        customOnly.visible[0].from,
+                                        kWidth, kHeight, &from));
+    ASSERT_TRUE(ProjectScreenGizmoPoint(camera.viewProjection,
+                                        customOnly.visible[0].to,
+                                        kWidth, kHeight, &to));
+    const float32 size = ScreenGizmoPixelSize(kWidth, kHeight);
+    EXPECT_NEAR(Vec2::Distance(from, to), size, 0.5f)
+        << "1 normalized handle unit equals the frozen handle pixel size";
+
+    ScreenGizmoFrame combined;
+    ASSERT_TRUE(BuildScreenGizmoFrame(camera, Vec3{0.0f, 0.0f, 0.0f},
+                                      nullptr, &combined));
+    const size_t baseVisible = combined.visible.size();
+    ASSERT_TRUE(AppendScreenGizmoCustomGeometry(
+        camera, Vec3{0.0f, 0.0f, 0.0f}, custom, &combined));
+    EXPECT_EQ(combined.visible.size(), baseVisible + 2u);
+    EXPECT_EQ(combined.occluded.size(), combined.visible.size());
+}
+
 TEST(ScreenGizmoGeometry, OccludedHandleStillWinsTheHoverHitTest) {
     // A drag must start on the handle the user sees, whichever pass painted it.
     const ScreenGizmoCamera camera = EditorLikeCamera(10.0f);

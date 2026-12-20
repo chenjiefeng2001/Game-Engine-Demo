@@ -701,7 +701,12 @@ typedef int32_t EngineHostStage;
 /// (whole-geometry restore for mesh-edit undo/redo). Ops 0..125 frozen.
 /// v1.63 -> v1.64: additive Dispatch op 127 SPLIT_MESH_EDGES (midpoint
 /// edge split for mesh editing). Ops 0..126 and structs stay frozen.
-#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 64)
+/// v1.64 -> v1.65: additive Dispatch op 128 SET_CUSTOM_GIZMO (strArg = UTF-8
+/// JSON custom native gizmo shape: pivot/activeId/segments in normalized
+/// screen-plane handle units; arg0=0 clears, arg0=1 replaces atomically).
+/// The shape is drawn depth-aware in the same two-pass path as the built-in
+/// gizmo; legacy ops 0..127 and structs stay frozen.
+#define ENGINE_HOST_ABI_VERSION ((1 << 16) | 65)
 
 /// v1.39 op-77 arg1 marker: the style floatArg also carries [5] = line width.
 /// Passing any other arg1 keeps the v1.37 payload length (five floats).
@@ -1113,7 +1118,13 @@ ENGINE_HOST_OP_DELETE_ENTITY_BY_ID = 56,
     ENGINE_HOST_OP_REPLACE_MESH_GEOMETRY = 126,
     /// v1.64 additive Dispatch: JSON {"entity":id,"edges":[[a,b],...]}.
     ENGINE_HOST_OP_SPLIT_MESH_EDGES = 127,
-    ENGINE_HOST_OP_COUNT = 128
+    /// v1.65 additive Dispatch: arg0 = enabled (0 clears, 1 sets). strArg =
+    /// UTF-8 JSON {"pivot":[x,y,z]?,"activeId":int?,"segments":[{"from":[...],
+    /// "to":[...],"color":[r,g,b,a]?,"id":int?}]}. Presentation-only; drawn
+    /// by the native depth-aware screen gizmo at pivot with pixel-constant
+    /// normalized handle coordinates.
+    ENGINE_HOST_OP_SET_CUSTOM_GIZMO = 128,
+    ENGINE_HOST_OP_COUNT = 129
 };
 
 /// HRC-3 P2：presentation frame packet 的容量常量（编译期，非 ABI 结构）。

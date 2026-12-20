@@ -827,6 +827,8 @@ private:
     /// Optional explicit Gimbal basis sent in the op-31 strArg `;g=` suffix.
     Engine::Vec3 m_ProductionGizmoBasis[3]{};
     bool m_ProductionGizmoBasisValid = false;
+    /// v1.65 op 128: presentation-only custom extension gizmo shape.
+    Engine::Editor::ScreenGizmoCustomGizmo m_ProductionCustomGizmo;
     ViewportHoverState m_HoverState;
     std::vector<uint64_t> m_SelectionSceneIds;
     std::vector<uint32_t> m_SelectionObjectIds;

@@ -4752,14 +4752,7 @@ void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
   const EditorCamera *gizmoCamera =
       cameraOverride ? cameraOverride : m_Production3DCamera.get();
   if (!m_GL || !gizmoCamera || !m_ProductionDebugDrawReady ||
-      !m_ProductionDebugDraw ||
-      (m_SelectionHighlightCount == 0 && !cursorPivot) || width == 0 ||
-      height == 0) {
-    return;
-  }
-  if (((m_ProductionGizmoFlags >> 1) & 0x3) == 0) {
-    // Select tool: selection outline/hover is enough; do not present a
-    // non-interactive transform gizmo.
+      !m_ProductionDebugDraw || width == 0 || height == 0) {
     return;
   }
 
@@ -4774,15 +4767,27 @@ void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
           world.data[12], world.data[13], world.data[14]};
     }
   }
-  if (!cursorPivot && pivotCount == 0) return;
+  const bool builtInEnabled =
+      ((m_ProductionGizmoFlags >> 1) & 0x3) != 0 &&
+      (pivotCount > 0 || cursorPivot);
+  const auto &customGizmo = m_ProductionCustomGizmo;
+  const bool customEnabled =
+      customGizmo.enabled && !customGizmo.segments.empty();
+  if (!builtInEnabled && !customEnabled) return;
+  if (!cursorPivot && pivotCount == 0 && !customGizmo.hasPivot) return;
+
   // Median uses the average of all selected objects. Active and Individual
   // draw the single gizmo at the primary selection, matching the managed hit
   // test and the per-object Individual transform semantics. Cursor uses the
   // explicit scene cursor and can be shown even with an empty selection.
-  const Engine::Vec3 pivotPoint = cursorPivot
-      ? m_ProductionCursorPosition
-      : Engine::Editor::ScreenGizmoSelectionPivot(
-            pivotPositions, pivotCount, (m_ProductionGizmoFlags & 0x20) != 0);
+  const Engine::Vec3 pivotPoint =
+      (cursorPivot || pivotCount > 0)
+          ? (cursorPivot
+                 ? m_ProductionCursorPosition
+                 : Engine::Editor::ScreenGizmoSelectionPivot(
+                       pivotPositions, pivotCount,
+                       (m_ProductionGizmoFlags & 0x20) != 0))
+          : Engine::Vec3{};
   const glm::vec3 pivot(pivotPoint.x, pivotPoint.y, pivotPoint.z);
 
   // M2.2: the gizmo is authored in pixels but placed in world space on the
@@ -4840,11 +4845,20 @@ void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
   }
 
   Engine::Editor::ScreenGizmoFrame frame{};
-  if (!Engine::Editor::BuildScreenGizmoFrame(
-          camera, Engine::Vec3(pivot.x, pivot.y, pivot.z), hoverPointer,
-          &frame)) {
-    return;
+  if (builtInEnabled) {
+    if (!Engine::Editor::BuildScreenGizmoFrame(
+            camera, Engine::Vec3(pivot.x, pivot.y, pivot.z), hoverPointer,
+            &frame)) {
+      if (!customEnabled) return;
+      frame = Engine::Editor::ScreenGizmoFrame{};
+    }
   }
+  bool customAppended = false;
+  if (customEnabled) {
+    customAppended = Engine::Editor::AppendScreenGizmoCustomGeometry(
+        camera, Engine::Vec3(pivot.x, pivot.y, pivot.z), customGizmo, &frame);
+  }
+  if (frame.visible.empty() && frame.occluded.empty()) return;
 
   Engine::Rendering::DebugDraw::View view{};
   view.viewProjection = camera.viewProjection;
@@ -4880,6 +4894,10 @@ void Application::RenderProductionScreenGizmo(uint32_t width, uint32_t height,
   probe.occludedPassDepthTested = false;
   probe.hoveredAxis = frame.hoveredAxis;
   probe.centerHovered = frame.centerHovered;
+  probe.customGizmoEnabled = customEnabled;
+  probe.customSegments =
+      customAppended ? static_cast<uint32_t>(customGizmo.segments.size()) : 0u;
+  probe.customActiveId = customAppended ? customGizmo.activeId : -1;
 }
 
 void Application::Run() {

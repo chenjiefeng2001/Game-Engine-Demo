@@ -45,12 +45,13 @@ namespace Nova.Editor.Native;
 /// ops 122-124 for mesh topology editing (count 122 -> 125); v1.62 adds
 /// op 125 to save mesh edits back to the asset (count 125 -> 126);
 /// v1.63 adds op 126 for mesh-edit undo geometry replace (126 -> 127);
-/// v1.64 adds op 127 for mesh edge splitting (127 -> 128).
+/// v1.64 adds op 127 for mesh edge splitting (127 -> 128); v1.65 adds
+/// op 128 SET_CUSTOM_GIZMO for custom native gizmo shapes (128 -> 129).
 /// </summary>
 public static class EditorBridgeApi
 {
-    public const int ExpectedAbiVersion = (1 << 16) | 64;
-    public const int OpCount = 128;
+    public const int ExpectedAbiVersion = (1 << 16) | 65;
+    public const int OpCount = 129;
 
     /// <summary>v1.39 op-77 arg1 marker: floatArg also carries [5] line width.</summary>
     public const int OverlayArgStyleExtended = 1;
@@ -147,6 +148,7 @@ public static class EditorBridgeApi
     public const int OpSaveMeshAsset = 125;
     public const int OpReplaceMeshGeometry = 126;
     public const int OpSplitMeshEdges = 127;
+    public const int OpSetCustomGizmo = 128;
 
     /// <summary>v1.59: clip packet capacity (16B header + 64 x 56B).</summary>
     public const int AnimationClipsPacketBytes = 16 + 64 * 56;

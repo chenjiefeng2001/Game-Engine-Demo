@@ -178,6 +178,12 @@ public interface ISceneViewportCapabilities
     /// Default false keeps non-record implementers compatible.
     /// </summary>
     bool SupportsMeshUndo => false;
+    /// <summary>
+    /// v1.65: op 128 configures a custom native gizmo shape for extension
+    /// tools (depth-aware two-pass drawing). Default false keeps non-record
+    /// implementers compatible.
+    /// </summary>
+    bool SupportsCustomGizmo => false;
 }
 
 public sealed record SceneViewportCapabilities(
@@ -226,7 +232,8 @@ public sealed record SceneViewportCapabilities(
     bool SupportsAnimationClipSelection = false,
     bool SupportsMeshEdit = false,
     bool SupportsMeshSave = false,
-    bool SupportsMeshUndo = false) : ISceneViewportCapabilities
+    bool SupportsMeshUndo = false,
+    bool SupportsCustomGizmo = false) : ISceneViewportCapabilities
 {
     /// <summary>No engine attached: the panel renders the offline placeholder.</summary>
     public static SceneViewportCapabilities Offline { get; } = new(
@@ -526,6 +533,13 @@ public sealed record SceneViewportCapabilities(
         EngineHostMeshSave with { SupportsMeshUndo = true };
 
     /// <summary>
+    /// v1.65 profile: the mesh-undo surface plus op 128 for custom native
+    /// gizmo shapes configured by extension tools.
+    /// </summary>
+    public static SceneViewportCapabilities EngineHostCustomGizmo { get; } =
+        EngineHostMeshUndo with { SupportsCustomGizmo = true };
+
+    /// <summary>
     /// Downgrades op-backed flags whose introducing ops are absent from a
     /// probed capability mask (v1.55 op 113). A host with this ABI version
     /// but a trimmed op set keeps only the surfaces it really implements;
@@ -564,6 +578,7 @@ public sealed record SceneViewportCapabilities(
                                Has(123) && Has(124) && Has(127),
             SupportsMeshSave = SupportsMeshSave && Has(125),
             SupportsMeshUndo = SupportsMeshUndo && Has(126),
+            SupportsCustomGizmo = SupportsCustomGizmo && Has(128),
         };
     }
 
@@ -573,7 +588,9 @@ public sealed record SceneViewportCapabilities(
     /// offline profile.
     /// </summary>
     public static SceneViewportCapabilities FromAbi(int abiVersion, int opCount)
-        => abiVersion >= ((1 << 16) | 63) && opCount >= 127
+        => abiVersion >= ((1 << 16) | 65) && opCount >= 129
+               ? EngineHostCustomGizmo
+           : abiVersion >= ((1 << 16) | 63) && opCount >= 127
                ? EngineHostMeshUndo
            : abiVersion >= ((1 << 16) | 62) && opCount >= 126
                ? EngineHostMeshSave

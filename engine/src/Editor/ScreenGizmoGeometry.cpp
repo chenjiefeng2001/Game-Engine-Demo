@@ -437,6 +437,81 @@ bool BuildScreenGizmoFrame(const ScreenGizmoCamera& camera, const Vec3& pivot,
     return !out->visible.empty();
 }
 
+bool AppendScreenGizmoCustomGeometry(const ScreenGizmoCamera& camera,
+                                     const Vec3& fallbackPivot,
+                                     const ScreenGizmoCustomGizmo& custom,
+                                     ScreenGizmoFrame* out) {
+    if (!out || !custom.enabled || custom.segments.empty()) return false;
+    const float32 width = camera.viewportWidth;
+    const float32 height = camera.viewportHeight;
+    const float32 size = ScreenGizmoPixelSize(width, height);
+    if (size <= 0.0f) return false;
+    const Vec3 pivot = custom.hasPivot ? custom.pivot : fallbackPivot;
+    Vec2 origin;
+    if (!ProjectScreenGizmoPoint(camera.viewProjection, pivot, width, height,
+                                 &origin)) {
+        return false;
+    }
+    Vec3 rightPoint;
+    Vec3 upPoint;
+    if (!UnprojectScreenGizmoPoint(camera.viewProjection, pivot, camera.forward,
+                                   Vec2(origin.x + size, origin.y), width,
+                                   height, &rightPoint) ||
+        !UnprojectScreenGizmoPoint(camera.viewProjection, pivot, camera.forward,
+                                   Vec2(origin.x, origin.y - size), width,
+                                   height, &upPoint)) {
+        return false;
+    }
+    const Vec3 worldRight = rightPoint - pivot;
+    const Vec3 worldUp = upPoint - pivot;
+    const float32 lenRight = Vec3::Length(worldRight);
+    const float32 lenUp = Vec3::Length(worldUp);
+    if (!std::isfinite(lenRight) || !std::isfinite(lenUp) ||
+        (lenRight < 1e-6f && lenUp < 1e-6f)) {
+        return false;
+    }
+    Vec3 forward = camera.forward;
+    const float32 forwardLen = Vec3::Length(forward);
+    if (!std::isfinite(forwardLen) || forwardLen < 1e-6f) {
+        forward = Vec3{0.0f, 0.0f, -1.0f};
+    } else {
+        forward = forward * (1.0f / forwardLen);
+    }
+    const Vec3 worldForward = forward * ((lenRight + lenUp) * 0.5f);
+    if (out->visible.empty() && out->occluded.empty()) {
+        out->origin = origin;
+        out->pixelSize = size;
+        out->pivot = pivot;
+        out->forward = forward;
+        out->hoveredAxis = -1;
+        out->centerHovered = false;
+    }
+    const auto resolveLocal = [&](const Vec3& local) {
+        return pivot + worldRight * local.x + worldUp * local.y +
+               worldForward * local.z;
+    };
+    uint32 appended = 0;
+    for (const ScreenGizmoCustomSegment& segment : custom.segments) {
+        if (!std::isfinite(segment.from.x) || !std::isfinite(segment.from.y) ||
+            !std::isfinite(segment.from.z) || !std::isfinite(segment.to.x) ||
+            !std::isfinite(segment.to.y) || !std::isfinite(segment.to.z) ||
+            !std::isfinite(segment.color.x) || !std::isfinite(segment.color.y) ||
+            !std::isfinite(segment.color.z)) {
+            continue;
+        }
+        const Vec3 from = resolveLocal(segment.from);
+        const Vec3 to = resolveLocal(segment.to);
+        Vec4 color = segment.color;
+        if (custom.activeId >= 0 && segment.id == custom.activeId) {
+            color = Vec4{1.0f, 0.85f, 0.25f, 1.0f};
+        }
+        out->visible.push_back(MakeSegment(from, to, color));
+        out->occluded.push_back(MakeSegment(from, to, color));
+        ++appended;
+    }
+    return appended > 0;
+}
+
 ScreenGizmoPassStats SubmitScreenGizmoFrame(
     Rendering::DebugDraw::DebugDraw& draw, const ScreenGizmoFrame& frame) {
     ScreenGizmoPassStats stats;
