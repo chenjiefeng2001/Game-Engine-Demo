@@ -212,6 +212,17 @@ add_executable(test_d3d12
 target_link_libraries(test_d3d12 PRIVATE ${COMMON_LIBS})
 add_test(NAME test_d3d12 COMMAND test_d3d12)
 
+# 9.361 Wave 1: isolated WARP 10-cycle teardown stress gate. Separate process
+# from the hardware single-device test so a driver teardown fault cannot mask
+# the others and so the pressure case owns its own WARP environment.
+add_executable(test_d3d12_teardown
+    test_renderer/D3D12TeardownStressTest.cpp
+    main.cpp
+)
+target_link_libraries(test_d3d12_teardown PRIVATE ${COMMON_LIBS})
+add_test(NAME test_d3d12_teardown COMMAND test_d3d12_teardown)
+set_tests_properties(test_d3d12_teardown PROPERTIES TIMEOUT 600)
+
 # ── L4: Game Production 契约测试（GP-P1，见 docs/GP-P1-Charter.md §11）──
 add_executable(test_gp01
     test_gp01/GP01Test.cpp

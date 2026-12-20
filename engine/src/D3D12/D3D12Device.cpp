@@ -196,6 +196,11 @@ struct D3D12CommandList::Impl {
     ID3D12Resource* timestampReadback{nullptr};
     uint64_t timestampFrequency{0};
     uint32_t pendingTimestamps{0};
+
+    // 9.361: release the command list before its descriptor heap, root
+    // signatures, device references and allocator. Member reverse-destruction
+    // alone would release later-declared helper COM objects before cmdList.
+    ~Impl() { cmdList.Reset(); }
 };
 D3D12CommandList::D3D12CommandList() : m_Impl(std::make_unique<Impl>()) {}
 D3D12CommandList::~D3D12CommandList() = default;
@@ -691,6 +696,9 @@ struct D3D12Queue::Impl {
 D3D12Queue::D3D12Queue() : m_Impl(std::make_unique<Impl>()) {}
 D3D12Queue::~D3D12Queue() {
     if (m_Impl->fenceEvent) CloseHandle(m_Impl->fenceEvent);
+    // Explicit order: queue before its fence, both while the device is alive.
+    m_Impl->queue.Reset();
+    m_Impl->fence.Reset();
 }
 void D3D12Queue::ExecuteCommandLists(uint32 count, IRHICommandList** lists) {
     if (m_Impl->isDeviceLost && m_Impl->isDeviceLost()) return;
@@ -1861,6 +1869,13 @@ void D3D12Device::WaitIdle() {
 
 void D3D12Device::Shutdown() {
     if (!m_Impl->initialized) return;
+    // 9.361 teardown gate: drain every queue (not just the graphics frame
+    // fence) before releasing any resource, heap, allocator or the device.
+    if (!m_Impl->deviceLost) {
+        if (m_Impl->graphicsQueueWrapper) m_Impl->graphicsQueueWrapper->WaitIdle();
+        if (m_Impl->computeQueueWrapper) m_Impl->computeQueueWrapper->WaitIdle();
+        if (m_Impl->copyQueueWrapper) m_Impl->copyQueueWrapper->WaitIdle();
+    }
     if (m_Impl->graphicsQueue && m_Impl->fence && !m_Impl->deviceLost) {
         m_Impl->graphicsQueue->Signal(m_Impl->fence.Get(), ++m_Impl->fenceCounter);
         if (m_Impl->fence->GetCompletedValue() < m_Impl->fenceCounter) {
