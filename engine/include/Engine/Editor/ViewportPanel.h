@@ -62,8 +62,8 @@ namespace Engine {
         /// view mode, completed measurements) for host persistence.
         ViewportConfig CaptureConfig() const;
         /// Applies a persisted config to the live panel/camera/tool/measurement
-        /// state. Non-finite or invalid camera/projection/view-mode/tool values
-        /// reject without mutating the panel.
+        /// state. Non-finite or out-of-range camera/projection/view-mode/tool
+        /// values reject without mutating the panel.
         bool ApplyConfig(const ViewportConfig& config);
         /// 9.349: legacy FBO scene/debug pass view-projection derived from the
         /// live EditorCamera (FOV, clip planes, orthographic half-height,
@@ -80,7 +80,7 @@ namespace Engine {
         void SetShowGrid(bool show) { m_Config.ShowGrid = show; }
         bool IsShowGrid() const { return m_Config.ShowGrid; }
 
-        void SetTool(ViewportTool tool) { m_CurrentTool = tool; }
+        void SetTool(ViewportTool tool);
         ViewportTool GetTool() const { return m_CurrentTool; }
         void CycleGizmoTool();
 

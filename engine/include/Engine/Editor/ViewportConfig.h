@@ -44,6 +44,10 @@ namespace Engine {
         /// 9.347: optional camera roll (degrees; omitted from JSON at 0 so
         /// legacy camera objects keep their original 10 fields).
         float Roll      = 0.0f;
+        /// 9.350: optional orthographic half-height (default matches
+        /// EditorCamera; omitted from JSON at default so legacy camera
+        /// objects keep their original 10 fields).
+        float OrthoSize = 5.0f;
     };
 
     // ──────────────────────────────────────────────
@@ -63,9 +67,14 @@ namespace Engine {
         // ── 渲染模式 ──
         ViewMode CurrentMode = ViewMode::Normal;
 
-        // ── Gizmo 空间控制 ──
+        /// ── Gizmo 空间控制 ──
         bool GizmoLocal = false;     ///< true=Local, false=World
         int  GizmoMode  = 0;         ///< 0=Translate, 1=Rotate, 2=Scale
+        /// 9.351: optional authoritative active tool name
+        /// ("Select"/"Hand"/"Translate"/"Rotate"/"Scale"). Empty keeps the
+        /// legacy GizmoMode fallback; omitted from JSON when empty so
+        /// default configs retain their 14-key shape.
+        std::string ActiveTool;
 
         // ── 吸附 ──
         bool  SnapEnabled = false;
