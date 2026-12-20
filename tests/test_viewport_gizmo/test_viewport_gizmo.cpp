@@ -1290,6 +1290,51 @@ TEST(ViewportMeasurement, RaycastHitsMeshTrianglesBoundsAndRejectsInactive) {
         *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, 0), hit));
 }
 
+TEST(ViewportMeasurement, CompletedSegmentsRestoreAndSyncToViewportConfig) {
+    Engine::ViewportPanel vp("measure-persist");
+    vp.ToggleMeasure();
+    auto& state = vp.GetMeasurementState();
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(3.0f, 4.0f, 0.0f)));
+    state.SetMode(Engine::MeasurementMode::Angle);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(1.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0.0f, 1.0f, 0.0f)));
+    ASSERT_EQ(state.GetCompletedCount(), 2u);
+    vp.SyncMeasurementsToConfig();
+    ASSERT_EQ(vp.GetConfig().Measurements.size(), 2u);
+
+    Engine::ViewportPanel restored("measure-restore");
+    restored.ToggleMeasure();
+    restored.ApplyMeasurements(vp.GetConfig().Measurements);
+    ASSERT_EQ(restored.CaptureMeasurements().size(), 2u);
+    EXPECT_NEAR(restored.GetMeasurementState().GetCompleted()[0].Length(),
+                5.0f, 1e-5f);
+    float angle = 0.0f;
+    ASSERT_TRUE(restored.GetMeasurementState()
+                    .GetCompleted()[1].TryGetAngleDegrees(angle));
+    EXPECT_NEAR(angle, 90.0f, 1e-4f);
+    EXPECT_FALSE(restored.GetMeasurementState().HasPendingStart())
+        << "restoring completed segments must not leave half-picked points";
+    EXPECT_TRUE(restored.GetMeasurementState().RemoveLast());
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 1u);
+
+    // Non-finite entries are dropped; capacity remains capped.
+    std::vector<Engine::MeasurementSegment> mixed;
+    mixed.push_back(vp.GetConfig().Measurements[0]);
+    mixed.push_back(vp.GetConfig().Measurements[1]);
+    mixed.push_back(Engine::MeasurementSegment{});
+    mixed.back().start.x = std::numeric_limits<float>::quiet_NaN();
+    restored.ApplyMeasurements(mixed);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 2u);
+    std::vector<Engine::MeasurementSegment> tooMany(
+        Engine::MeasurementState::kMaxCompleted + 5,
+        vp.GetConfig().Measurements[0]);
+    restored.ApplyMeasurements(tooMany);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(),
+              Engine::MeasurementState::kMaxCompleted);
+}
+
 TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
     Engine::ViewportPanel vp("measure-state");
     EXPECT_FALSE(vp.IsMeasureActive());
@@ -1590,8 +1635,36 @@ TEST(ViewportPanelMeshEdit, LoopCutBevelAndPerFaceNormalExtrude) {
         cube, {0}, 0.2f, std::numeric_limits<float>::infinity()));
     EXPECT_FALSE(Engine::BevelMeshFaces(cube, {}, 0.2f, 0.0f));
     EXPECT_FALSE(Engine::BevelMeshFaces(cube, {999}, 0.2f, 0.0f));
+    EXPECT_FALSE(Engine::BevelMeshFaces(cube, {0}, 0.2f, 0.0f, 0u));
+    EXPECT_FALSE(Engine::BevelMeshFaces(cube, {0}, 0.2f, 0.0f, 17u));
     EXPECT_EQ(cube.GetVertexCount(), cubeVertsBefore);
     EXPECT_EQ(cube.GetIndexCount(), cubeIndicesBefore);
+
+    // 9.345: multi-segment bevel subdivides the rim with a quarter-ellipse
+    // profile; segments=1 stays the single chamfer band.
+    Engine::Mesh multiCube = Engine::Mesh::CreateCube(1.0f);
+    const auto multiVerts = multiCube.GetVertices();
+    const auto multiIndices = multiCube.GetIndices();
+    ASSERT_TRUE(Engine::BevelMeshFaces(multiCube, {0}, 0.25f, 0.5f, 2u));
+    EXPECT_EQ(multiCube.GetVertexCount(), 30u);
+    EXPECT_EQ(multiCube.GetIndexCount(), 72u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(multiCube));
+    const Engine::Vec3& mp0 = multiVerts[multiIndices[0]].position;
+    const Engine::Vec3& mp1 = multiVerts[multiIndices[1]].position;
+    const Engine::Vec3& mp2 = multiVerts[multiIndices[2]].position;
+    const Engine::Vec3 mcentroid((mp0.x + mp1.x + mp2.x) / 3.0f,
+                                 (mp0.y + mp1.y + mp2.y) / 3.0f,
+                                 (mp0.z + mp1.z + mp2.z) / 3.0f);
+    const float inset45 = 0.25f * 0.70710678f;
+    const float depth45 = 0.5f * (1.0f - 0.70710678f);
+    const Engine::Vec3& ring1 = multiCube.GetVertices()[24].position;
+    EXPECT_NEAR(ring1.x, mp0.x + (mcentroid.x - mp0.x) * inset45, 1e-5f);
+    EXPECT_NEAR(ring1.y, mp0.y + (mcentroid.y - mp0.y) * inset45, 1e-5f);
+    EXPECT_NEAR(ring1.z, mp0.z + depth45, 1e-5f);
+    const Engine::Vec3& ring2 = multiCube.GetVertices()[27].position;
+    EXPECT_NEAR(ring2.x, mp0.x + (mcentroid.x - mp0.x) * 0.25f, 1e-5f);
+    EXPECT_NEAR(ring2.y, mp0.y + (mcentroid.y - mp0.y) * 0.25f, 1e-5f);
+    EXPECT_NEAR(ring2.z, mp0.z + 0.5f, 1e-5f);
 
     Engine::Mesh depthCube = Engine::Mesh::CreateCube(1.0f);
     const auto depthVerts = depthCube.GetVertices();
@@ -1701,6 +1774,67 @@ TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     EXPECT_FALSE(vp.BevelSelectedMeshFaces(0.0f, 0.0f));
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
     EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
+
+    resetCube();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.BevelSelectedMeshFaces(0.25f, 0.0f, 2u));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 30u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 72u);
+    resetCube();
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    EXPECT_FALSE(vp.BevelSelectedMeshFaces(0.25f, 0.0f, 0u));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
+}
+
+TEST(ViewportPanelMeshEdit, SaveMeshAssetCallbackRequiresSelectedMesh) {
+    Engine::ViewportPanel vp("save-asset");
+    EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
+    EXPECT_FALSE(vp.SaveSelectedMeshAsset());
+
+    auto meshObj = std::make_shared<Engine::GameObject>("Savable");
+    auto* mc = meshObj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(
+        Engine::Mesh::CreateCube(1.0f)));
+    vp.SetSelectedObject(meshObj);
+    EXPECT_FALSE(vp.CanSaveSelectedMeshAsset())
+        << "no host callback means writeback is unavailable";
+
+    int calls = 0;
+    Engine::GameObject* seen = nullptr;
+    bool result = true;
+    vp.SetSaveMeshAssetCallback([&](Engine::GameObject& object) {
+        ++calls;
+        seen = &object;
+        return result;
+    });
+    EXPECT_TRUE(vp.CanSaveSelectedMeshAsset());
+    EXPECT_TRUE(vp.SaveSelectedMeshAsset());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(seen, meshObj.get());
+
+    result = false;
+    EXPECT_FALSE(vp.SaveSelectedMeshAsset());
+    EXPECT_EQ(calls, 2);
+
+    auto noMesh = std::make_shared<Engine::GameObject>("NoMeshComponent");
+    vp.SetSelectedObject(noMesh);
+    EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
+    EXPECT_FALSE(vp.SaveSelectedMeshAsset());
+    EXPECT_EQ(calls, 2);
+
+    auto emptyMesh = std::make_shared<Engine::GameObject>("EmptyMesh");
+    auto* emptyMc = emptyMesh->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(emptyMc, nullptr);
+    emptyMc->SetMesh(std::make_shared<Engine::Mesh>());
+    vp.SetSelectedObject(emptyMesh);
+    EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
+    vp.SetSaveMeshAssetCallback({});
+    vp.SetSelectedObject(meshObj);
+    EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
 }
 
 }  // namespace

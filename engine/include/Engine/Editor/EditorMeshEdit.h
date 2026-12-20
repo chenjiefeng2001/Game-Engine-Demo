@@ -16,6 +16,7 @@
 #include "Engine/Editor/EditorDefs.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
@@ -429,15 +430,19 @@ namespace Engine {
     }
 
     /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
-    /// cap plus three rim quads. Inner positions move toward the face centroid
+    /// cap plus three rim bands. Inner positions move toward the face centroid
     /// by @p insetFraction (strictly between 0 and 1) and offset along the
-    /// face normal by @p depth. Outer vertices/edges are untouched, so
-    /// neighbouring faces stay connected. All-or-nothing on validation.
+    /// face normal by @p depth. @p segments (1..16) subdivides the rim into
+    /// that many bands using a quarter-ellipse inset/depth profile; segments=1
+    /// keeps the original single chamfer band. Outer vertices/edges are
+    /// untouched, so neighbouring faces stay connected. All-or-nothing.
     inline bool BevelMeshFaces(Mesh& mesh, const std::vector<uint32>& faces,
-                               float insetFraction, float depth) {
+                               float insetFraction, float depth,
+                               uint32 segments = 1u) {
         if (faces.empty() || !std::isfinite(insetFraction) ||
             !std::isfinite(depth) || insetFraction <= 0.0f ||
-            insetFraction >= 1.0f || !ValidateMeshIndices(mesh))
+            insetFraction >= 1.0f || segments == 0u || segments > 16u ||
+            !ValidateMeshIndices(mesh))
             return false;
         const auto& oldVertices = mesh.GetVertices();
         const auto& oldIndices = mesh.GetIndices();
@@ -460,38 +465,72 @@ namespace Engine {
         const std::unordered_set<uint32> selected(uniqueFaces.begin(),
                                                   uniqueFaces.end());
         std::vector<uint32> indices;
-        indices.reserve(oldIndices.size() + uniqueFaces.size() * 18);
+        indices.reserve(oldIndices.size() +
+                        uniqueFaces.size() * (3u + 18u * segments));
         for (size_t f = 0; f < faceCount; ++f) {
             if (selected.count(static_cast<uint32>(f)) != 0) continue;
             indices.push_back(oldIndices[f * 3]);
             indices.push_back(oldIndices[f * 3 + 1]);
             indices.push_back(oldIndices[f * 3 + 2]);
         }
+        constexpr float kHalfPi = 1.5707963267948966f;
         std::vector<Vertex3D> vertices = oldVertices;
         for (size_t i = 0; i < uniqueFaces.size(); ++i) {
             const uint32 face = uniqueFaces[i];
-            const uint32 a = oldIndices[face * 3];
-            const uint32 b = oldIndices[face * 3 + 1];
-            const uint32 c = oldIndices[face * 3 + 2];
-            const Vec3& pa = oldVertices[a].position;
-            const Vec3& pb = oldVertices[b].position;
-            const Vec3& pc = oldVertices[c].position;
+            const uint32 corners[3] = {oldIndices[face * 3],
+                                       oldIndices[face * 3 + 1],
+                                       oldIndices[face * 3 + 2]};
+            const Vec3& pa = oldVertices[corners[0]].position;
+            const Vec3& pb = oldVertices[corners[1]].position;
+            const Vec3& pc = oldVertices[corners[2]].position;
+            const Vec3 outerPos[3] = {pa, pb, pc};
             const Vec3 centroid((pa.x + pb.x + pc.x) / 3.0f,
                                 (pa.y + pb.y + pc.y) / 3.0f,
                                 (pa.z + pb.z + pc.z) / 3.0f);
             const Vec3& normal = normals[i];
-            const uint32 na = static_cast<uint32>(vertices.size());
-            for (uint32 src : {a, b, c}) {
-                Vertex3D nv = oldVertices[src];
-                const Vec3& p = oldVertices[src].position;
-                nv.position.x =
-                    p.x + (centroid.x - p.x) * insetFraction + normal.x * depth;
-                nv.position.y =
-                    p.y + (centroid.y - p.y) * insetFraction + normal.y * depth;
-                nv.position.z =
-                    p.z + (centroid.z - p.z) * insetFraction + normal.z * depth;
-                vertices.push_back(nv);
+            Vec3 innerPos[3];
+            for (int k = 0; k < 3; ++k) {
+                const Vec3& p = outerPos[k];
+                innerPos[k] = Vec3(
+                    p.x + (centroid.x - p.x) * insetFraction + normal.x * depth,
+                    p.y + (centroid.y - p.y) * insetFraction + normal.y * depth,
+                    p.z + (centroid.z - p.z) * insetFraction + normal.z * depth);
             }
+            std::vector<std::array<uint32, 3>> rings;
+            rings.reserve(segments);
+            for (uint32 ring = 1; ring <= segments; ++ring) {
+                const uint32 base = static_cast<uint32>(vertices.size());
+                const float t = static_cast<float>(ring) /
+                                static_cast<float>(segments);
+                const float insetScale =
+                    ring == segments ? 1.0f : std::sin(t * kHalfPi);
+                const float depthScale =
+                    ring == segments ? 1.0f : 1.0f - std::cos(t * kHalfPi);
+                for (int k = 0; k < 3; ++k) {
+                    Vertex3D nv = oldVertices[corners[k]];
+                    const Vec3& p = outerPos[k];
+                    if (ring == segments) {
+                        const Vec3& q = innerPos[k];
+                        nv.position = q;
+                    } else {
+                        nv.position.x =
+                            p.x + (centroid.x - p.x) * insetFraction * insetScale +
+                            normal.x * depth * depthScale;
+                        nv.position.y =
+                            p.y + (centroid.y - p.y) * insetFraction * insetScale +
+                            normal.y * depth * depthScale;
+                        nv.position.z =
+                            p.z + (centroid.z - p.z) * insetFraction * insetScale +
+                            normal.z * depth * depthScale;
+                    }
+                    vertices.push_back(nv);
+                }
+                rings.push_back({base, base + 1, base + 2});
+            }
+            const auto& cap = rings.back();
+            indices.push_back(cap[0]);
+            indices.push_back(cap[1]);
+            indices.push_back(cap[2]);
             const auto addSide = [&](uint32 x, uint32 y, uint32 nx,
                                      uint32 ny) {
                 indices.push_back(x);
@@ -501,12 +540,13 @@ namespace Engine {
                 indices.push_back(ny);
                 indices.push_back(nx);
             };
-            indices.push_back(na);
-            indices.push_back(na + 1);
-            indices.push_back(na + 2);
-            addSide(a, b, na, na + 1);
-            addSide(b, c, na + 1, na + 2);
-            addSide(c, a, na + 2, na);
+            std::array<uint32, 3> prev = {corners[0], corners[1], corners[2]};
+            for (const auto& ring : rings) {
+                addSide(prev[0], prev[1], ring[0], ring[1]);
+                addSide(prev[1], prev[2], ring[1], ring[2]);
+                addSide(prev[2], prev[0], ring[2], ring[0]);
+                prev = ring;
+            }
         }
         mesh.SetVertices(std::move(vertices));
         mesh.SetIndices(std::move(indices));

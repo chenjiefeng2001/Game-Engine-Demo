@@ -261,6 +261,56 @@ TEST(ViewportSerializerTest, RoundTrip_HighViewModeValue)
     EXPECT_EQ(c.CurrentMode, ViewMode::CollisionDebug);
 }
 
+TEST(ViewportSerializerTest, MeasurementsRoundTripAndDefaultKeyOmitted)
+{
+    ViewportConfig empty;
+    EXPECT_FALSE(ViewportSerializer::Serialize(empty).contains("Measurements"))
+        << "empty annotations keep the legacy 14-key config shape";
+
+    MeasurementSegment distance;
+    distance.start = Vec3(0.0f, 0.0f, 0.0f);
+    distance.end = Vec3(3.0f, 4.0f, 0.0f);
+    MeasurementSegment angle;
+    angle.angle = true;
+    angle.start = Vec3(1.0f, 0.0f, 0.0f);
+    angle.vertex = Vec3(0.0f, 0.0f, 0.0f);
+    angle.end = Vec3(0.0f, 2.0f, 0.0f);
+
+    ViewportConfig src;
+    src.Measurements = {distance, angle};
+    const auto json = ViewportSerializer::Serialize(src);
+    ASSERT_TRUE(json.contains("Measurements"));
+    ASSERT_EQ(json["Measurements"].size(), 2u);
+    EXPECT_FALSE(json["Measurements"][0]["angle"].get<bool>());
+    EXPECT_TRUE(json["Measurements"][1]["angle"].get<bool>());
+
+    const ViewportConfig restored = ViewportSerializer::Deserialize(json);
+    ASSERT_EQ(restored.Measurements.size(), 2u);
+    EXPECT_FALSE(restored.Measurements[0].angle);
+    EXPECT_NEAR(restored.Measurements[0].Length(), 5.0f, 1e-5f);
+    EXPECT_TRUE(restored.Measurements[1].angle);
+    EXPECT_NEAR(restored.Measurements[1].start.x, 1.0f, 1e-6f);
+    EXPECT_NEAR(restored.Measurements[1].end.y, 2.0f, 1e-6f);
+}
+
+TEST(ViewportSerializerTest, LoadFromFile_InvalidMeasurements_Rejected)
+{
+    TempViewportFile wrongArray("vp_measure_type");
+    wrongArray.writeText(R"({"Camera":{},"Measurements":42})");
+    ViewportConfig c;
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(c, wrongArray.path()));
+
+    TempViewportFile badEntry("vp_measure_entry");
+    badEntry.writeText(
+        R"({"Camera":{},"Measurements":[{"angle":false,"start":[0,0],"vertex":[0,0,0],"end":[1,0,0]}]})");
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(c, badEntry.path()));
+
+    TempViewportFile badAngle("vp_measure_angle");
+    badAngle.writeText(
+        R"({"Camera":{},"Measurements":[{"angle":"no","start":[0,0,0],"vertex":[0,0,0],"end":[1,0,0]}]})");
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(c, badAngle.path()));
+}
+
 TEST(ViewportSerializerTest, RoundTrip_DefaultConfig)
 {
     ViewportConfig src;

@@ -474,6 +474,7 @@ add_executable(test_assetimport
     test_assetimport/B5GpuMeshResourceTest.cpp
     test_assetimport/B5MaterialTextureRuntimeTest.cpp
     test_assetimport/B5MeshRuntimeSceneTest.cpp
+    test_assetimport/EditorMeshAssetWritebackTest.cpp
     main.cpp
 )
 target_link_libraries(test_assetimport PRIVATE ${COMMON_LIBS} glfw)

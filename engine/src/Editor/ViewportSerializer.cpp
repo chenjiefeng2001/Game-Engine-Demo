@@ -1,9 +1,41 @@
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Core/Log.h"
+#include <cmath>
 #include <fstream>
 
 namespace {
     Engine::Logger s_Log("ViewportSerializer");
+
+    bool ParseMeasurementVec3(const nlohmann::json& value, Engine::Vec3& out) {
+        if (!value.is_array() || value.size() != 3) return false;
+        double components[3] = {};
+        for (size_t i = 0; i < 3; ++i) {
+            if (!value[i].is_number()) return false;
+            components[i] = value[i].get<double>();
+            if (!std::isfinite(components[i])) return false;
+        }
+        out = Engine::Vec3(static_cast<float>(components[0]),
+                           static_cast<float>(components[1]),
+                           static_cast<float>(components[2]));
+        return true;
+    }
+
+    bool ParseMeasurementEntry(const nlohmann::json& entry,
+                               Engine::MeasurementSegment& out) {
+        if (!entry.is_object()) return false;
+        if (!entry.contains("angle") || !entry["angle"].is_boolean() ||
+            !entry.contains("start") || !entry.contains("vertex") ||
+            !entry.contains("end"))
+            return false;
+        Engine::MeasurementSegment parsed;
+        parsed.angle = entry["angle"].get<bool>();
+        if (!ParseMeasurementVec3(entry["start"], parsed.start) ||
+            !ParseMeasurementVec3(entry["vertex"], parsed.vertex) ||
+            !ParseMeasurementVec3(entry["end"], parsed.end))
+            return false;
+        out = parsed;
+        return true;
+    }
 
     // 默认编辑器设置文件路径
     constexpr const char* kEditorSettingsPath = "engine/editor_settings.json";
@@ -82,6 +114,19 @@ namespace {
             s_Log.Error("Viewport camera has a field with unexpected type");
             return false;
         }
+        if (!TypeOk(json, "Measurements", nlohmann::json::value_t::array)) {
+            s_Log.Error("Viewport config field 'Measurements' must be an array");
+            return false;
+        }
+        if (json.contains("Measurements")) {
+            for (const auto& entry : json.at("Measurements")) {
+                Engine::MeasurementSegment parsed;
+                if (!ParseMeasurementEntry(entry, parsed)) {
+                    s_Log.Error("Viewport config has an invalid measurement entry");
+                    return false;
+                }
+            }
+        }
         return true;
     }
 }
@@ -127,7 +172,7 @@ namespace Engine {
     // ============================================================
 
     nlohmann::json ViewportSerializer::Serialize(const ViewportConfig& config) {
-        return nlohmann::json{
+        nlohmann::json doc = {
             {"Name",              config.Name},
             {"Camera",            SerializeCameraConfig(config.Camera)},
             {"ShowGrid",          config.ShowGrid},
@@ -143,6 +188,19 @@ namespace Engine {
             {"GridCellSize",      config.GridCellSize},
             {"GridSubdivision",   config.GridSubdivision},
         };
+        if (!config.Measurements.empty()) {
+            nlohmann::json measurements = nlohmann::json::array();
+            for (const MeasurementSegment& segment : config.Measurements) {
+                measurements.push_back(nlohmann::json{
+                    {"angle", segment.angle},
+                    {"start", {segment.start.x, segment.start.y, segment.start.z}},
+                    {"vertex", {segment.vertex.x, segment.vertex.y, segment.vertex.z}},
+                    {"end", {segment.end.x, segment.end.y, segment.end.z}},
+                });
+            }
+            doc["Measurements"] = std::move(measurements);
+        }
+        return doc;
     }
 
     ViewportConfig ViewportSerializer::Deserialize(const nlohmann::json& json) {
@@ -167,6 +225,16 @@ namespace Engine {
         config.GridSize           = json.value("GridSize",            20.0f);
         config.GridCellSize       = json.value("GridCellSize",        1.0f);
         config.GridSubdivision    = json.value("GridSubdivision",     1);
+        config.Measurements.clear();
+        if (json.contains("Measurements") && json.at("Measurements").is_array()) {
+            for (const auto& entry : json.at("Measurements")) {
+                MeasurementSegment parsed;
+                if (!ParseMeasurementEntry(entry, parsed)) continue;
+                config.Measurements.push_back(parsed);
+                if (config.Measurements.size() > MeasurementState::kMaxCompleted)
+                    config.Measurements.erase(config.Measurements.begin());
+            }
+        }
         return config;
     }
 

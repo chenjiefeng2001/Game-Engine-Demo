@@ -194,6 +194,9 @@ void ViewportPanel::InitMRTFramebuffer() {
 // 2. OnUpdate — 仅负责相机平滑更新 + 渲染（输入处理移至 OnImGui）
 // ═══════════════════════════════════════════════════════════════
 void ViewportPanel::OnUpdate(float32 dt, bool) {
+  // 9.346: keep persisted config measurements aligned with completed ruler
+  // annotations so a host saving ViewportConfig captures them.
+  m_Config.Measurements = m_Measurement.GetCompleted();
   if (!m_Camera)
     return;
 
@@ -1319,7 +1322,8 @@ bool ViewportPanel::ExtrudeSelectedMeshFaces(float distance) {
       true);
 }
 
-bool ViewportPanel::BevelSelectedMeshFaces(float insetFraction, float depth) {
+bool ViewportPanel::BevelSelectedMeshFaces(float insetFraction, float depth,
+                                           uint32 segments) {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
     return false;
@@ -1331,7 +1335,9 @@ bool ViewportPanel::BevelSelectedMeshFaces(float insetFraction, float depth) {
   }
   if (faces.empty()) return false;
   return ApplyMeshEdit(
-      [&](Mesh& m) { return BevelMeshFaces(m, faces, insetFraction, depth); },
+      [&](Mesh& m) {
+        return BevelMeshFaces(m, faces, insetFraction, depth, segments);
+      },
       true);
 }
 
@@ -1356,6 +1362,21 @@ bool ViewportPanel::SplitSelectedMeshEdge() {
   if (edges.empty()) return false;
   return ApplyMeshEdit(
       [&](Mesh& m) { return SplitMeshEdges(m, edges); }, true);
+}
+
+bool ViewportPanel::CanSaveSelectedMeshAsset() const {
+  if (!m_SaveMeshAssetCallback) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  return mc && mc->HasMesh();
+}
+
+bool ViewportPanel::SaveSelectedMeshAsset() {
+  if (!CanSaveSelectedMeshAsset()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  return m_SaveMeshAssetCallback(*selected);
 }
 
 bool ViewportPanel::LoopCutSelectedMeshEdge() {
@@ -1651,6 +1672,10 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Split Edge", nullptr, false, canEdit))
           SplitSelectedMeshEdge();
       }
+      ImGui::Separator();
+      const bool canSaveAsset = CanSaveSelectedMeshAsset();
+      if (ImGui::MenuItem("Save Mesh Asset", nullptr, false, canSaveAsset))
+        SaveSelectedMeshAsset();
       ImGui::EndMenu();
     }
     if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del")) {
