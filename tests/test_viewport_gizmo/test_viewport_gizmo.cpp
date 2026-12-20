@@ -1557,6 +1557,126 @@ TEST(ViewportConfigPersistence, SceneProjectionHonorsFovClipsAndRoll) {
     for (float v : extremeView.data) EXPECT_TRUE(std::isfinite(v));
 }
 
+TEST(ViewportConfigPersistence, OrthographicSizeRoundTripAndSceneProjection) {
+    Engine::ViewportPanel source("ortho-source");
+    auto& cam = source.GetCamera();
+    cam.SetProjectionType(Engine::CameraProjectionType::Orthographic);
+    cam.SetOrthographicSize(12.5f);
+    cam.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    cam.SetDistance(20.0f);
+    cam.SetPitch(0.0f);
+    cam.SetYaw(0.0f);
+    cam.SetRoll(0.0f);
+    cam.SetClipPlanes(0.5f, 50.0f);
+    cam.OnUpdate(0.0f);
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_EQ(captured.Camera.Type, Engine::ProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(captured.Camera.OrthoSize, 12.5f);
+
+    Engine::ViewportPanel restored("ortho-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_EQ(restored.GetCamera().GetProjectionType(),
+              Engine::CameraProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(restored.GetCamera().GetOrthographicSize(), 12.5f);
+
+    // The legacy FBO scene projection uses the camera's ortho half-height
+    // (12.5), not half the orbit distance (10).
+    Engine::Mat4 view;
+    const Engine::Mat4 viewProj =
+        restored.ComputeSceneViewProjection(1.0f, &view);
+    const glm::mat4 vpGlm = glm::make_mat4(viewProj.data);
+    const Engine::Vec3 eye = restored.GetCamera().GetPosition();
+    const Engine::Vec3 fwd = restored.GetCamera().GetForwardVector();
+    const Engine::Vec3 right = restored.GetCamera().GetRightVector();
+    auto ndcX = [&](float side) {
+        const glm::vec3 p(eye.x + fwd.x * 1.0f + right.x * side,
+                          eye.y + fwd.y * 1.0f + right.y * side,
+                          eye.z + fwd.z * 1.0f + right.z * side);
+        const glm::vec4 clip = vpGlm * glm::vec4(p, 1.0f);
+        return clip.x / clip.w;
+    };
+    EXPECT_NEAR(ndcX(12.5f), 1.0f, 1e-3f);
+    EXPECT_GT(ndcX(15.0f), 1.0f);
+    EXPECT_LT(ndcX(11.0f), 1.0f);
+
+    // OrthoSize is validated atomically with the rest of the config.
+    Engine::ViewportConfig bad = captured;
+    bad.Camera.OrthoSize = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad.Camera.OrthoSize = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad.Camera.OrthoSize = 10001.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_FLOAT_EQ(restored.GetCamera().GetOrthographicSize(), 12.5f);
+    EXPECT_EQ(restored.GetCamera().GetProjectionType(),
+              Engine::CameraProjectionType::Orthographic);
+}
+
+TEST(ViewportConfigPersistence, ActiveToolRoundTripAndLegacyFallback) {
+    struct ToolCase {
+        Engine::ViewportTool tool;
+        const char* name;
+        int legacyMode;
+    };
+    const ToolCase cases[] = {
+        {Engine::ViewportTool::Select, "Select", 0},
+        {Engine::ViewportTool::Hand, "Hand", 0},
+        {Engine::ViewportTool::Translate, "Translate", 0},
+        {Engine::ViewportTool::Rotate, "Rotate", 1},
+        {Engine::ViewportTool::Scale, "Scale", 2},
+    };
+    for (const ToolCase& tc : cases) {
+        Engine::ViewportPanel source("tool-source");
+        source.SetTool(tc.tool);
+        EXPECT_EQ(source.GetConfig().ActiveTool, tc.name);
+        EXPECT_EQ(source.GetConfig().GizmoMode, tc.legacyMode);
+        const Engine::ViewportConfig captured = source.CaptureConfig();
+        EXPECT_EQ(captured.ActiveTool, tc.name);
+        EXPECT_EQ(captured.GizmoMode, tc.legacyMode);
+
+        Engine::ViewportPanel restored("tool-restored");
+        ASSERT_TRUE(restored.ApplyConfig(captured));
+        EXPECT_EQ(restored.GetTool(), tc.tool);
+        EXPECT_EQ(restored.GetConfig().ActiveTool, tc.name);
+        EXPECT_EQ(restored.GetConfig().GizmoMode, tc.legacyMode);
+    }
+
+    // The default panel tool is Select; capture/apply must not downgrade it
+    // to legacy GizmoMode 0 -> Translate.
+    Engine::ViewportPanel fresh("fresh");
+    EXPECT_EQ(fresh.GetTool(), Engine::ViewportTool::Select);
+    Engine::ViewportPanel restored("restored");
+    ASSERT_TRUE(restored.ApplyConfig(fresh.CaptureConfig()));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Select);
+
+    // Legacy configs without ActiveTool keep the GizmoMode mapping.
+    Engine::ViewportConfig legacy;
+    legacy.GizmoMode = 0;
+    ASSERT_TRUE(restored.ApplyConfig(legacy));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Translate);
+    EXPECT_EQ(restored.GetConfig().ActiveTool, "Translate");
+    legacy.GizmoMode = 1;
+    ASSERT_TRUE(restored.ApplyConfig(legacy));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Rotate);
+    legacy.GizmoMode = 2;
+    ASSERT_TRUE(restored.ApplyConfig(legacy));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Scale);
+
+    // Unknown tool names reject atomically without changing live state.
+    Engine::ViewportConfig bad = fresh.CaptureConfig();
+    bad.ActiveTool = "Knife";
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Scale);
+    EXPECT_EQ(restored.GetConfig().ActiveTool, "Scale");
+
+    // OnUpdate mirrors direct UI tool changes into persisted config fields.
+    restored.CycleGizmoTool(); // Scale -> Translate
+    restored.OnUpdate(0.0f, false);
+    EXPECT_EQ(restored.GetConfig().ActiveTool, "Translate");
+    EXPECT_EQ(restored.GetConfig().GizmoMode, 0);
+}
+
 TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
     Engine::ViewportPanel vp("measure-state");
     EXPECT_FALSE(vp.IsMeasureActive());

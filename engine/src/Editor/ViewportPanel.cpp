@@ -35,6 +35,29 @@ namespace {
 inline glm::vec3 ToGlm(const Engine::Vec3 &v) {
   return glm::vec3(v.x, v.y, v.z);
 }
+const char *ViewportToolName(Engine::ViewportTool tool) {
+  switch (tool) {
+  case Engine::ViewportTool::Select:
+    return "Select";
+  case Engine::ViewportTool::Hand:
+    return "Hand";
+  case Engine::ViewportTool::Translate:
+    return "Translate";
+  case Engine::ViewportTool::Rotate:
+    return "Rotate";
+  case Engine::ViewportTool::Scale:
+    return "Scale";
+  }
+  return "Select";
+}
+bool ViewportToolFromName(const std::string &name, Engine::ViewportTool &out) {
+  if (name == "Select") { out = Engine::ViewportTool::Select; return true; }
+  if (name == "Hand") { out = Engine::ViewportTool::Hand; return true; }
+  if (name == "Translate") { out = Engine::ViewportTool::Translate; return true; }
+  if (name == "Rotate") { out = Engine::ViewportTool::Rotate; return true; }
+  if (name == "Scale") { out = Engine::ViewportTool::Scale; return true; }
+  return false;
+}
 } // namespace
 
 namespace Engine {
@@ -72,12 +95,14 @@ ViewportConfig ViewportPanel::CaptureConfig() const {
     config.Camera.Yaw = m_Camera->GetYaw();
     config.Camera.Distance = m_Camera->GetDistance();
     config.Camera.Roll = m_Camera->GetRoll();
+    config.Camera.OrthoSize = m_Camera->GetOrthographicSize();
   }
   config.CurrentMode =
       m_RenderContext ? m_RenderContext->GetViewMode() : m_Config.CurrentMode;
   config.GizmoMode = m_CurrentTool == ViewportTool::Rotate    ? 1
                      : m_CurrentTool == ViewportTool::Scale ? 2
                                                             : 0;
+  config.ActiveTool = ViewportToolName(m_CurrentTool);
   config.Measurements = m_Measurement.GetCompleted();
   return config;
 }
@@ -90,13 +115,24 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
   const bool validViewMode =
       static_cast<uint16_t>(config.CurrentMode) <
       static_cast<uint16_t>(ViewMode::COUNT);
+  ViewportTool activeTool = ViewportTool::Translate;
+  if (!config.ActiveTool.empty()) {
+    if (!ViewportToolFromName(config.ActiveTool, activeTool))
+      return false;
+  } else {
+    activeTool = config.GizmoMode == 1   ? ViewportTool::Rotate
+                 : config.GizmoMode == 2 ? ViewportTool::Scale
+                                         : ViewportTool::Translate;
+  }
   if (!finite(cam.FOV) || cam.FOV < 1.0f || cam.FOV > 179.0f ||
       !finite(cam.NearClip) || cam.NearClip <= 0.0f ||
       !finite(cam.FarClip) || cam.FarClip <= cam.NearClip ||
       !finite(cam.PositionX) || !finite(cam.PositionY) ||
       !finite(cam.PositionZ) || !finite(cam.Pitch) ||
       !finite(cam.Yaw) || !finite(cam.Distance) || cam.Distance <= 0.0f ||
-      !finite(cam.Roll) || !validProjection ||
+      !finite(cam.Roll) || !finite(cam.OrthoSize) ||
+      cam.OrthoSize < 0.01f || cam.OrthoSize > 10000.0f ||
+      !validProjection ||
       !finite(config.CameraFlySpeed) || config.CameraFlySpeed <= 0.0f ||
       config.GizmoMode < 0 || config.GizmoMode > 2 || !validViewMode ||
       !finite(config.SnapValue) || !finite(config.GridSize) ||
@@ -122,6 +158,7 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
         cam.Type == ProjectionType::Orthographic
             ? CameraProjectionType::Orthographic
             : CameraProjectionType::Perspective);
+    m_Camera->SetOrthographicSize(cam.OrthoSize);
     m_Camera->SetFocusPoint(focus);
     m_Camera->SetDistance(cam.Distance);
     m_Camera->SetPitch(cam.Pitch);
@@ -130,9 +167,8 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
     m_Camera->SetFlySpeed(config.CameraFlySpeed);
     m_Camera->OnUpdate(0.0f);
   }
-  m_CurrentTool = config.GizmoMode == 1   ? ViewportTool::Rotate
-                  : config.GizmoMode == 2 ? ViewportTool::Scale
-                                          : ViewportTool::Translate;
+  m_CurrentTool = activeTool;
+  m_Config.ActiveTool = ViewportToolName(activeTool);
   if (m_RenderContext) m_RenderContext->SetViewMode(config.CurrentMode);
   m_Measurement.SetCompleted(config.Measurements);
   m_Config.Measurements = m_Measurement.GetCompleted();
@@ -151,7 +187,9 @@ Mat4 ViewportPanel::ComputeSceneViewProjection(float aspect, Mat4* outView) cons
   const float farClip = m_Camera->GetFarPlane();
   glm::mat4 proj;
   if (m_Camera->GetProjectionType() == CameraProjectionType::Orthographic) {
-    const float halfHeight = m_Camera->GetDistance() * 0.5f;
+    // 9.350: match EditorCamera's orthographic projection half-height and
+    // persisted OrthoSize instead of deriving it from orbit distance.
+    const float halfHeight = m_Camera->GetOrthographicSize();
     proj = glm::ortho(-halfHeight * aspect, halfHeight * aspect, -halfHeight,
                       halfHeight, nearClip, farClip);
   } else {
@@ -167,6 +205,14 @@ Mat4 ViewportPanel::ComputeSceneViewProjection(float aspect, Mat4* outView) cons
   if (outView)
     std::memcpy(outView->data, &view[0][0], sizeof(float) * 16);
   return result;
+}
+
+void ViewportPanel::SetTool(ViewportTool tool) {
+  m_CurrentTool = tool;
+  m_Config.GizmoMode = m_CurrentTool == ViewportTool::Rotate    ? 1
+                       : m_CurrentTool == ViewportTool::Scale ? 2
+                                                              : 0;
+  m_Config.ActiveTool = ViewportToolName(m_CurrentTool);
 }
 
 void ViewportPanel::CycleGizmoTool() {
@@ -312,9 +358,13 @@ void ViewportPanel::InitMRTFramebuffer() {
 // 2. OnUpdate — 仅负责相机平滑更新 + 渲染（输入处理移至 OnImGui）
 // ═══════════════════════════════════════════════════════════════
 void ViewportPanel::OnUpdate(float32 dt, bool) {
-  // 9.346: keep persisted config measurements aligned with completed ruler
-  // annotations so a host saving ViewportConfig captures them.
+  // 9.346/9.351: keep persisted config mirrors aligned with live state so a
+  // host reading ViewportConfig sees completed annotations and active tool.
   m_Config.Measurements = m_Measurement.GetCompleted();
+  m_Config.GizmoMode = m_CurrentTool == ViewportTool::Rotate    ? 1
+                       : m_CurrentTool == ViewportTool::Scale ? 2
+                                                              : 0;
+  m_Config.ActiveTool = ViewportToolName(m_CurrentTool);
   if (!m_Camera)
     return;
 

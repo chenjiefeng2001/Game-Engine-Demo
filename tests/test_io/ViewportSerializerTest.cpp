@@ -334,6 +334,59 @@ TEST(ViewportSerializerTest, CameraRollOptionalRoundTripAndTypeValidated)
     EXPECT_FLOAT_EQ(untouched.Camera.Roll, 7.0f);
 }
 
+TEST(ViewportSerializerTest, CameraOrthoSizeOptionalRoundTripAndTypeValidated)
+{
+    ViewportConfig defaultConfig;
+    const auto defaultCam =
+        ViewportSerializer::Serialize(defaultConfig)["Camera"];
+    EXPECT_EQ(defaultCam.size(), 10u)
+        << "default camera still omits optional Roll and OrthoSize";
+    EXPECT_FALSE(defaultCam.contains("OrthoSize"));
+    EXPECT_FALSE(defaultCam.contains("Roll"));
+
+    ViewportConfig ortho;
+    ortho.Camera.Type = ProjectionType::Orthographic;
+    ortho.Camera.OrthoSize = 12.5f;
+    const auto json = ViewportSerializer::Serialize(ortho);
+    ASSERT_TRUE(json["Camera"].contains("OrthoSize"));
+    EXPECT_FLOAT_EQ(json["Camera"]["OrthoSize"].get<float>(), 12.5f);
+    const auto restored = ViewportSerializer::Deserialize(json);
+    EXPECT_EQ(restored.Camera.Type, ProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(restored.Camera.OrthoSize, 12.5f);
+
+    TempViewportFile badSize("vp_bad_ortho_size");
+    badSize.writeText(R"({"Camera":{"OrthoSize":"wide"}})");
+    ViewportConfig untouched;
+    untouched.Camera.OrthoSize = 7.0f;
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, badSize.path()));
+    EXPECT_FLOAT_EQ(untouched.Camera.OrthoSize, 7.0f);
+}
+
+TEST(ViewportSerializerTest, ActiveToolOptionalRoundTripAndTypeValidated)
+{
+    ViewportConfig defaultConfig;
+    const auto defaultJson = ViewportSerializer::Serialize(defaultConfig);
+    EXPECT_EQ(defaultJson.size(), 14u);
+    EXPECT_FALSE(defaultJson.contains("ActiveTool"));
+
+    ViewportConfig hand;
+    hand.GizmoMode = 0; // legacy mirror of non-rotate/scale tools
+    hand.ActiveTool = "Hand";
+    const auto json = ViewportSerializer::Serialize(hand);
+    ASSERT_TRUE(json.contains("ActiveTool"));
+    EXPECT_EQ(json["ActiveTool"].get<std::string>(), "Hand");
+    const auto restored = ViewportSerializer::Deserialize(json);
+    EXPECT_EQ(restored.ActiveTool, "Hand");
+    EXPECT_EQ(restored.GizmoMode, 0);
+
+    TempViewportFile badTool("vp_bad_active_tool");
+    badTool.writeText(R"({"Camera":{},"ActiveTool":42})");
+    ViewportConfig untouched;
+    untouched.ActiveTool = "Select";
+    EXPECT_FALSE(ViewportSerializer::LoadFromFile(untouched, badTool.path()));
+    EXPECT_EQ(untouched.ActiveTool, "Select");
+}
+
 TEST(ViewportSerializerTest, RoundTrip_DefaultConfig)
 {
     ViewportConfig src;

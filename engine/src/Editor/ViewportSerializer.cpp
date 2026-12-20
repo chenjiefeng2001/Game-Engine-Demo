@@ -88,6 +88,7 @@ namespace {
             !TypeOk(json, "ShowGizmos", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "ShowGridAxis", nlohmann::json::value_t::boolean) ||
             !TypeOk(json, "GizmoLocal", nlohmann::json::value_t::boolean) ||
+            !TypeOk(json, "ActiveTool", nlohmann::json::value_t::string) ||
             !TypeOk(json, "SnapEnabled", nlohmann::json::value_t::boolean) ||
             !IntOk(json, "CurrentMode") ||
             !IntOk(json, "GizmoMode") ||
@@ -111,7 +112,8 @@ namespace {
             !NumOk(cam, "Pitch") ||
             !NumOk(cam, "Yaw") ||
             !NumOk(cam, "Distance") ||
-            !NumOk(cam, "Roll")) {
+            !NumOk(cam, "Roll") ||
+            !NumOk(cam, "OrthoSize")) {
             s_Log.Error("Viewport camera has a field with unexpected type");
             return false;
         }
@@ -153,6 +155,8 @@ namespace Engine {
         };
         if (std::isfinite(cam.Roll) && cam.Roll != 0.0f)
             doc["Roll"] = cam.Roll;
+        if (std::isfinite(cam.OrthoSize) && cam.OrthoSize != 5.0f)
+            doc["OrthoSize"] = cam.OrthoSize;
         return doc;
     }
 
@@ -169,6 +173,7 @@ namespace Engine {
         cam.Yaw       = json.value("Yaw",       -45.0f);
         cam.Distance  = json.value("Distance",  10.0f);
         cam.Roll      = json.value("Roll",      0.0f);
+        cam.OrthoSize = json.value("OrthoSize", 5.0f);
         return cam;
     }
 
@@ -193,6 +198,8 @@ namespace Engine {
             {"GridCellSize",      config.GridCellSize},
             {"GridSubdivision",   config.GridSubdivision},
         };
+        if (!config.ActiveTool.empty())
+            doc["ActiveTool"] = config.ActiveTool;
         if (!config.Measurements.empty()) {
             nlohmann::json measurements = nlohmann::json::array();
             for (const MeasurementSegment& segment : config.Measurements) {
@@ -224,6 +231,7 @@ namespace Engine {
         config.CurrentMode        = static_cast<ViewMode>(json.value("CurrentMode", 0));
         config.GizmoLocal         = json.value("GizmoLocal",          false);
         config.GizmoMode          = json.value("GizmoMode",           0);
+        config.ActiveTool         = json.value("ActiveTool",          std::string());
         config.SnapEnabled        = json.value("SnapEnabled",         false);
         config.SnapValue          = json.value("SnapValue",           0.5f);
         config.CameraFlySpeed     = json.value("CameraFlySpeed",      5.0f);
