@@ -22,6 +22,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1492,6 +1493,68 @@ TEST(ViewportConfigPersistence, EngineEditorFileRoundTripAndInvalidReject) {
     EXPECT_FALSE(restored.LoadViewportConfigFile(""));
     std::filesystem::remove(path, ec);
     std::filesystem::remove(badPath, ec);
+}
+
+TEST(ViewportConfigPersistence, SceneProjectionHonorsFovClipsAndRoll) {
+    Engine::ViewportPanel vp("scene-projection");
+    auto& cam = vp.GetCamera();
+    cam.SetProjectionType(Engine::CameraProjectionType::Perspective);
+    cam.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    cam.SetDistance(10.0f);
+    cam.SetPitch(0.0f);
+    cam.SetYaw(0.0f); // forward +X, right +Z, up +Y
+    cam.SetRoll(0.0f);
+    cam.SetFieldOfView(90.0f);
+    cam.SetClipPlanes(0.5f, 50.0f);
+    cam.OnUpdate(0.0f);
+    const Engine::Vec3 eye = cam.GetPosition();
+    const Engine::Vec3 fwd = cam.GetForwardVector();
+    const Engine::Vec3 right = cam.GetRightVector();
+
+    Engine::Mat4 view;
+    const Engine::Mat4 viewProj = vp.ComputeSceneViewProjection(1.0f, &view);
+    const glm::mat4 vpGlm = glm::make_mat4(viewProj.data);
+    auto project = [&](float along, float side) {
+        const glm::vec3 p(eye.x + fwd.x * along + right.x * side,
+                          eye.y + fwd.y * along + right.y * side,
+                          eye.z + fwd.z * along + right.z * side);
+        const glm::vec4 clip = vpGlm * glm::vec4(p, 1.0f);
+        return glm::vec3(clip) / clip.w;
+    };
+
+    // FOV 90° at aspect 1: one unit forward and one unit right maps to the
+    // right NDC edge (the old fixed 60° projection produced ~0.577).
+    const glm::vec3 edge = project(1.0f, 1.0f);
+    EXPECT_NEAR(edge.x, 1.0f, 1e-3f);
+    EXPECT_NEAR(edge.y, 0.0f, 1e-3f);
+
+    // Persisted near/far clip planes clip depth in NDC.
+    EXPECT_LT(project(0.25f, 0.0f).z, -1.0f);
+    EXPECT_GT(project(100.0f, 0.0f).z, 1.0f);
+    const float insideZ = project(5.0f, 0.0f).z;
+    EXPECT_GE(insideZ, -1.0f);
+    EXPECT_LE(insideZ, 1.0f);
+
+    // Roll rotates the camera basis used by the scene view matrix.
+    cam.SetRoll(45.0f);
+    cam.OnUpdate(0.0f);
+    Engine::Mat4 rolledView;
+    (void)vp.ComputeSceneViewProjection(1.0f, &rolledView);
+    const glm::mat4 rolled = glm::make_mat4(rolledView.data);
+    const glm::vec3 rolledUp = glm::vec3(rolled * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(rolledUp.x, 0.70710678f, 1e-3f);
+    EXPECT_NEAR(rolledUp.y, 0.70710678f, 1e-3f);
+
+    // Degenerate straight-up view still yields finite matrices (camera basis
+    // falls back away from world up) and invalid aspect is sanitized.
+    cam.SetPitch(90.0f);
+    cam.SetRoll(30.0f);
+    cam.OnUpdate(0.0f);
+    Engine::Mat4 extremeView;
+    const Engine::Mat4 extremeVp =
+        vp.ComputeSceneViewProjection(0.0f, &extremeView);
+    for (float v : extremeVp.data) EXPECT_TRUE(std::isfinite(v));
+    for (float v : extremeView.data) EXPECT_TRUE(std::isfinite(v));
 }
 
 TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {

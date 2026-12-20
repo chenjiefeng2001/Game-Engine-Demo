@@ -65,6 +65,10 @@ namespace Engine {
         /// state. Non-finite or invalid camera/projection/view-mode/tool values
         /// reject without mutating the panel.
         bool ApplyConfig(const ViewportConfig& config);
+        /// 9.349: legacy FBO scene/debug pass view-projection derived from the
+        /// live EditorCamera (FOV, clip planes, orthographic half-height,
+        /// roll-aware up vector). @p outView optionally receives the view matrix.
+        Mat4 ComputeSceneViewProjection(float aspect, Mat4* outView = nullptr) const;
         /// Applies to the render context too (9.315): the context mode is
         /// what the scene render actually consumes, so storing only the
         /// config made the ABI setter a silent no-op.
