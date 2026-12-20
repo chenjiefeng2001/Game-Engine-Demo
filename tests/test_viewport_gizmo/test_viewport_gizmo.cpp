@@ -1994,6 +1994,80 @@ TEST(ViewportPanelMeshEdit, PureMoveDeleteExtrudeSplitAndSnapshots) {
     EXPECT_EQ(eb, ref.GetIndices()[1]);
 }
 
+TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
+    const auto makeTwoMaterialMesh = []() {
+        std::vector<Engine::Vertex3D> vertices(4);
+        vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+        for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+        Engine::Mesh mesh(vertices, {0, 1, 2, 1, 2, 3});
+        mesh.SetSpans({{0, 3, 0}, {3, 3, 1}});
+        return mesh;
+    };
+
+    Engine::Mesh delFace = makeTwoMaterialMesh();
+    ASSERT_TRUE(Engine::DeleteMeshFaces(delFace, {0}));
+    ASSERT_EQ(delFace.GetIndices().size(), 3u);
+    ASSERT_EQ(delFace.GetSpans().size(), 1u);
+    EXPECT_EQ(delFace.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(delFace.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(delFace.GetSpans()[0].materialIndex, 1u);
+
+    Engine::Mesh delVert = makeTwoMaterialMesh();
+    ASSERT_TRUE(Engine::DeleteMeshVertices(delVert, {0}));
+    EXPECT_TRUE(Engine::ValidateMeshIndices(delVert));
+    ASSERT_EQ(delVert.GetIndices().size(), 3u);
+    ASSERT_EQ(delVert.GetSpans().size(), 1u);
+    EXPECT_EQ(delVert.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(delVert.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(delVert.GetSpans()[0].materialIndex, 1u);
+
+    Engine::Mesh extruded = makeTwoMaterialMesh();
+    ASSERT_TRUE(Engine::ExtrudeMeshFaces(extruded, {0},
+                                         Engine::Vec3(0.0f, 0.0f, 1.0f)));
+    ASSERT_EQ(extruded.GetIndices().size(), 27u);
+    ASSERT_EQ(extruded.GetSpans().size(), 3u);
+    EXPECT_EQ(extruded.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(extruded.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(extruded.GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(extruded.GetSpans()[1].firstIndex, 3u);
+    EXPECT_EQ(extruded.GetSpans()[1].indexCount, 3u);
+    EXPECT_EQ(extruded.GetSpans()[1].materialIndex, 1u);
+    EXPECT_EQ(extruded.GetSpans()[2].firstIndex, 6u);
+    EXPECT_EQ(extruded.GetSpans()[2].indexCount, 21u);
+    EXPECT_EQ(extruded.GetSpans()[2].materialIndex, 0u);
+
+    Engine::Mesh beveled = makeTwoMaterialMesh();
+    ASSERT_TRUE(Engine::BevelMeshFaces(beveled, {0}, 0.25f, 0.1f, 1u));
+    ASSERT_EQ(beveled.GetIndices().size(), 24u);
+    ASSERT_EQ(beveled.GetSpans().size(), 2u);
+    EXPECT_EQ(beveled.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(beveled.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(beveled.GetSpans()[0].materialIndex, 1u);
+    EXPECT_EQ(beveled.GetSpans()[1].firstIndex, 3u);
+    EXPECT_EQ(beveled.GetSpans()[1].indexCount, 21u);
+    EXPECT_EQ(beveled.GetSpans()[1].materialIndex, 0u);
+
+    Engine::Mesh split = makeTwoMaterialMesh();
+    const auto splitIdx = split.GetIndices();
+    ASSERT_TRUE(Engine::SplitMeshEdges(split, {{splitIdx[0], splitIdx[1]}}));
+    ASSERT_EQ(split.GetIndices().size(), 9u);
+    ASSERT_EQ(split.GetSpans().size(), 2u);
+    EXPECT_EQ(split.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(split.GetSpans()[0].indexCount, 6u);
+    EXPECT_EQ(split.GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(split.GetSpans()[1].firstIndex, 6u);
+    EXPECT_EQ(split.GetSpans()[1].indexCount, 3u);
+    EXPECT_EQ(split.GetSpans()[1].materialIndex, 1u);
+
+    // Meshes without spans keep the historical empty-span result.
+    Engine::Mesh noSpans = Engine::Mesh::CreateCube(1.0f);
+    ASSERT_TRUE(Engine::DeleteMeshFaces(noSpans, {0}));
+    EXPECT_TRUE(noSpans.GetSpans().empty());
+}
+
 TEST(ViewportPanelMeshEdit, ViewportMethodsEditSelectedMeshAndRejectInvalid) {
     auto obj = std::make_shared<Engine::GameObject>("Editable");
     auto* mc = obj->AddComponent<Engine::MeshComponent>();
