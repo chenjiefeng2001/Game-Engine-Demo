@@ -96,6 +96,7 @@ struct D3D12Buffer::Impl {
     uint64_t size{0};
     D3D12_GPU_VIRTUAL_ADDRESS gpuAddress{0};
     void* mappedPtr{nullptr};
+    bool supportsUav{false};
     /// Current resource state (9.295): buffers need it for readback and
     /// UAV transitions just like textures do.
     D3D12_RESOURCE_STATES state{D3D12_RESOURCE_STATE_COMMON};
@@ -162,6 +163,12 @@ struct D3D12CommandList::Impl {
     uint32_t descriptorsPerFrame{0};
     uint32_t localHeapOffset{0};
     uint32_t descriptorSize{0};
+    // 9.343: compute descriptor tables reserve 8-slot blocks so slot/binding
+    // maps directly to uN / tN shader registers instead of overwriting one table.
+    static constexpr uint32_t kComputeTableSlots = 8;
+    static constexpr uint32_t kNoTable = 0xFFFFFFFFu;
+    uint32_t computeUavTable = kNoTable;
+    uint32_t computeSrvTable = kNoTable;
     bool isRecording{false};
     bool currentIsCompute{false};
     std::function<bool()> deviceLost;
@@ -209,6 +216,8 @@ void D3D12CommandList::Begin() {
     if (Failed(impl.cmdList->Reset(impl.allocator.Get(), nullptr), "Reset command list")) return;
     impl.isRecording = true;
     impl.localHeapOffset = 0;
+    impl.computeUavTable = Impl::kNoTable;
+    impl.computeSrvTable = Impl::kNoTable;
     impl.computeConstants.fill(0.f);
     impl.computeUniformSlots.clear();
     impl.nextComputeSlot = 0;
@@ -388,18 +397,46 @@ void D3D12CommandList::SetConstantBuffer(uint32 set, uint32, IRHIBuffer* buffer,
         m_Impl->cmdList->SetGraphicsRootConstantBufferView(set, d->GetGPUAddress() + offset);
 }
 
-void D3D12CommandList::SetShaderResource(uint32, uint32, IRHITexture* texture) {
+void D3D12CommandList::SetShaderResource(uint32 set, uint32 binding,
+                                         IRHITexture* texture) {
+    (void)set; // D3D12 fixed layout: compute SRV table is root parameter 2.
     auto& impl = *m_Impl;
     if (!impl.cmdList || !texture || !impl.visibleHeap) return;
     auto* d3dTex = static_cast<D3D12Texture*>(texture);
     if (!d3dTex->GetNativeResource()) return;
-    if (impl.localHeapOffset >= impl.descriptorsPerFrame) {
-        Log::Error("[D3D12] shader-visible descriptor ring exhausted this frame");
-        return;
-    }
 
-    const uint32_t slot = (impl.frameHeapOffset ? *impl.frameHeapOffset : 0)
-                          + impl.localHeapOffset++;
+    uint32_t slot = 0;
+    if (impl.currentIsCompute) {
+        if (binding >= Impl::kComputeTableSlots) {
+            Log::Warn("[D3D12] compute SRV binding {} exceeds {} slots",
+                      binding, Impl::kComputeTableSlots);
+            return;
+        }
+        if (impl.computeSrvTable == Impl::kNoTable) {
+            if (impl.localHeapOffset + Impl::kComputeTableSlots >
+                impl.descriptorsPerFrame) {
+                Log::Error("[D3D12] shader-visible descriptor ring exhausted this frame");
+                return;
+            }
+            impl.computeSrvTable =
+                (impl.frameHeapOffset ? *impl.frameHeapOffset : 0) +
+                impl.localHeapOffset;
+            impl.localHeapOffset += Impl::kComputeTableSlots;
+            D3D12_GPU_DESCRIPTOR_HANDLE table =
+                impl.visibleHeap->GetGPUDescriptorHandleForHeapStart();
+            table.ptr += static_cast<SIZE_T>(impl.computeSrvTable) *
+                         impl.descriptorSize;
+            impl.cmdList->SetComputeRootDescriptorTable(2, table);
+        }
+        slot = impl.computeSrvTable + binding;
+    } else {
+        if (impl.localHeapOffset >= impl.descriptorsPerFrame) {
+            Log::Error("[D3D12] shader-visible descriptor ring exhausted this frame");
+            return;
+        }
+        slot = (impl.frameHeapOffset ? *impl.frameHeapOffset : 0)
+               + impl.localHeapOffset++;
+    }
     D3D12_CPU_DESCRIPTOR_HANDLE cpu =
         impl.visibleHeap->GetCPUDescriptorHandleForHeapStart();
     cpu.ptr += static_cast<SIZE_T>(slot) * impl.descriptorSize;
@@ -410,7 +447,8 @@ void D3D12CommandList::SetShaderResource(uint32, uint32, IRHITexture* texture) {
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srvDesc.Texture2D.MipLevels = 1;
 
-    impl.cmdList->GetDevice(IID_PPV_ARGS(&impl.visibleHeapDevice));
+    if (!impl.visibleHeapDevice)
+        impl.cmdList->GetDevice(IID_PPV_ARGS(&impl.visibleHeapDevice));
     if (!impl.visibleHeapDevice) return;
     impl.visibleHeapDevice->CreateShaderResourceView(
         static_cast<ID3D12Resource*>(d3dTex->GetNativeResource()), &srvDesc, cpu);
@@ -419,13 +457,12 @@ void D3D12CommandList::SetShaderResource(uint32, uint32, IRHITexture* texture) {
         impl.transition(texture,
                         ToD3D12State(ResourceState::ShaderResource), impl.cmdList.Get());
 
-    D3D12_GPU_DESCRIPTOR_HANDLE gpu =
-        impl.visibleHeap->GetGPUDescriptorHandleForHeapStart();
-    gpu.ptr += static_cast<SIZE_T>(slot) * impl.descriptorSize;
-    if (impl.currentIsCompute)
-        impl.cmdList->SetComputeRootDescriptorTable(1, gpu);
-    else
+    if (!impl.currentIsCompute) {
+        D3D12_GPU_DESCRIPTOR_HANDLE gpu =
+            impl.visibleHeap->GetGPUDescriptorHandleForHeapStart();
+        gpu.ptr += static_cast<SIZE_T>(slot) * impl.descriptorSize;
         impl.cmdList->SetGraphicsRootDescriptorTable(1, gpu);
+    }
 }
 
 void D3D12CommandList::BeginRendering(const RenderTargetDesc& desc) {
@@ -488,19 +525,42 @@ void D3D12CommandList::EndRendering() {
 void D3D12CommandList::Dispatch(uint32_t gx, uint32_t gy, uint32_t gz) {
     if (m_Impl->nextComputeSlot > 0) {
         m_Impl->cmdList->SetComputeRoot32BitConstants(
-            2, static_cast<UINT>(m_Impl->computeConstants.size()),
+            3, static_cast<UINT>(m_Impl->computeConstants.size()),
             m_Impl->computeConstants.data(), 0);
     }
     m_Impl->cmdList->Dispatch(gx, gy, gz);
 }
-void D3D12CommandList::SetUnorderedAccess(uint32, IRHIBuffer* buffer) {
+void D3D12CommandList::SetUnorderedAccess(uint32 slot, IRHIBuffer* buffer) {
     auto& impl = *m_Impl;
     auto* d = static_cast<D3D12Buffer*>(buffer);
     if (!d || !d->GetD3D12Resource() || !impl.visibleHeap) return;
-    if (impl.localHeapOffset >= impl.descriptorsPerFrame) return;
-
-    const uint32_t index = (impl.frameHeapOffset ? *impl.frameHeapOffset : 0)
-                           + impl.localHeapOffset++;
+    if (slot >= Impl::kComputeTableSlots) {
+        Log::Warn("[D3D12] compute UAV slot {} exceeds {} slots", slot,
+                  Impl::kComputeTableSlots);
+        return;
+    }
+    if (!d->m_Impl->supportsUav) {
+        Log::Warn("[D3D12] SetUnorderedAccess buffer was not created with "
+                  "UAV-capable GPU_Only usage");
+        return;
+    }
+    if (impl.computeUavTable == Impl::kNoTable) {
+        if (impl.localHeapOffset + Impl::kComputeTableSlots >
+            impl.descriptorsPerFrame) {
+            Log::Error("[D3D12] shader-visible descriptor ring exhausted this frame");
+            return;
+        }
+        impl.computeUavTable =
+            (impl.frameHeapOffset ? *impl.frameHeapOffset : 0) +
+            impl.localHeapOffset;
+        impl.localHeapOffset += Impl::kComputeTableSlots;
+        D3D12_GPU_DESCRIPTOR_HANDLE table =
+            impl.visibleHeap->GetGPUDescriptorHandleForHeapStart();
+        table.ptr += static_cast<SIZE_T>(impl.computeUavTable) *
+                     impl.descriptorSize;
+        impl.cmdList->SetComputeRootDescriptorTable(1, table);
+    }
+    const uint32_t index = impl.computeUavTable + slot;
     D3D12_CPU_DESCRIPTOR_HANDLE cpu =
         impl.visibleHeap->GetCPUDescriptorHandleForHeapStart();
     cpu.ptr += static_cast<SIZE_T>(index) * impl.descriptorSize;
@@ -517,16 +577,23 @@ void D3D12CommandList::SetUnorderedAccess(uint32, IRHIBuffer* buffer) {
     // drop the device on dispatch (9.295).
     uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
 
+    if (d->m_Impl->state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+        D3D12_RESOURCE_BARRIER transition = {};
+        transition.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        transition.Transition.pResource = d->GetD3D12Resource();
+        transition.Transition.StateBefore = d->m_Impl->state;
+        transition.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        transition.Transition.Subresource =
+            D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        impl.cmdList->ResourceBarrier(1, &transition);
+        d->m_Impl->state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+
     if (!impl.visibleHeapDevice)
         impl.cmdList->GetDevice(IID_PPV_ARGS(&impl.visibleHeapDevice));
     if (!impl.visibleHeapDevice) return;
     impl.visibleHeapDevice->CreateUnorderedAccessView(
         d->GetD3D12Resource(), nullptr, &uav, cpu);
-
-    D3D12_GPU_DESCRIPTOR_HANDLE gpu =
-        impl.visibleHeap->GetGPUDescriptorHandleForHeapStart();
-    gpu.ptr += static_cast<SIZE_T>(index) * impl.descriptorSize;
-    impl.cmdList->SetComputeRootDescriptorTable(1, gpu);
 }
 
 uint32_t D3D12CommandList::AllocateComputeUniform(const char* name, uint32_t count) {
@@ -559,6 +626,14 @@ void D3D12CommandList::SetComputeInt(const char* name, int32_t value) {
     float encoded = 0.f;
     memcpy(&encoded, &value, sizeof(encoded));
     m_Impl->computeConstants[slot] = encoded;
+}
+void D3D12CommandList::SetComputeMat4(const char* name,
+                                      const float* columnMajor16) {
+    if (!name || !columnMajor16) return;
+    const uint32_t slot = AllocateComputeUniform(name, 16);
+    if (slot == kInvalidTimestamp) return;
+    memcpy(&m_Impl->computeConstants[slot], columnMajor16,
+           16 * sizeof(float));
 }
 
 uint32_t D3D12CommandList::WriteTimestamp() {
@@ -905,19 +980,32 @@ bool D3D12Device::Impl::CreateRootSignatures() {
     uavRange.BaseShaderRegister = 0;
     uavRange.RegisterSpace = 0;
 
-    D3D12_ROOT_PARAMETER computeParams[3] = {};
+    // 9.343: compute SRV table (t0..t7) is separate from UAVs (u0..u7)
+    // and root constants move to parameter 3. The previous single UAV table
+    // made sampled textures impossible and each bind overwrote the last.
+    D3D12_DESCRIPTOR_RANGE computeSrvRange = {};
+    computeSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    computeSrvRange.NumDescriptors = 8;
+    computeSrvRange.BaseShaderRegister = 0;
+    computeSrvRange.RegisterSpace = 0;
+
+    D3D12_ROOT_PARAMETER computeParams[4] = {};
     computeParams[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     computeParams[0].Descriptor.ShaderRegister = 0;
     computeParams[0].Descriptor.RegisterSpace = 0;
     computeParams[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     computeParams[1].DescriptorTable.NumDescriptorRanges = 1;
     computeParams[1].DescriptorTable.pDescriptorRanges = &uavRange;
-    computeParams[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    computeParams[2].Constants.ShaderRegister = 1;
-    computeParams[2].Constants.Num32BitValues = 32;
+    computeParams[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    computeParams[2].DescriptorTable.NumDescriptorRanges = 1;
+    computeParams[2].DescriptorTable.pDescriptorRanges = &computeSrvRange;
+    computeParams[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    computeParams[3].Constants.ShaderRegister = 1;
+    computeParams[3].Constants.RegisterSpace = 0;
+    computeParams[3].Constants.Num32BitValues = 32;
 
     D3D12_ROOT_SIGNATURE_DESC computeDesc = {};
-    computeDesc.NumParameters = 3;
+    computeDesc.NumParameters = 4;
     computeDesc.pParameters = computeParams;
     computeDesc.NumStaticSamplers = 1;
     computeDesc.pStaticSamplers = &sampler;
@@ -1244,6 +1332,7 @@ std::shared_ptr<IRHIBuffer> D3D12Device::CreateBuffer(const RHIBufferDesc& desc)
     buffer->m_Impl->resource = allocation->GetResource();
     buffer->m_Impl->size = desc.size;
     buffer->m_Impl->gpuAddress = allocation->GetResource()->GetGPUVirtualAddress();
+    buffer->m_Impl->supportsUav = !dynamic;
     // Upload-heap resources must stay in GENERIC_READ; default-heap
     // buffers start in COMMON (freely transitionable).
     buffer->m_Impl->state = dynamic ? D3D12_RESOURCE_STATE_GENERIC_READ
