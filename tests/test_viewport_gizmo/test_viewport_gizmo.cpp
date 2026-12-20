@@ -2003,7 +2003,19 @@ TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
         vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
         for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
         Engine::Mesh mesh(vertices, {0, 1, 2, 1, 2, 3});
-        mesh.SetSpans({{0, 3, 0}, {3, 3, 1}});
+        Engine::MeshSpan a;
+        a.firstIndex = 0;
+        a.indexCount = 3;
+        a.materialIndex = 0;
+        a.nodeName = "PartA";
+        a.sourceTransform[12] = 1.0f;
+        Engine::MeshSpan b;
+        b.firstIndex = 3;
+        b.indexCount = 3;
+        b.materialIndex = 1;
+        b.nodeName = "PartB";
+        b.sourceTransform[12] = 2.0f;
+        mesh.SetSpans({a, b});
         return mesh;
     };
 
@@ -2014,6 +2026,8 @@ TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
     EXPECT_EQ(delFace.GetSpans()[0].firstIndex, 0u);
     EXPECT_EQ(delFace.GetSpans()[0].indexCount, 3u);
     EXPECT_EQ(delFace.GetSpans()[0].materialIndex, 1u);
+    EXPECT_EQ(delFace.GetSpans()[0].nodeName, "PartB");
+    EXPECT_FLOAT_EQ(delFace.GetSpans()[0].sourceTransform[12], 2.0f);
 
     Engine::Mesh delVert = makeTwoMaterialMesh();
     ASSERT_TRUE(Engine::DeleteMeshVertices(delVert, {0}));
@@ -2023,6 +2037,8 @@ TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
     EXPECT_EQ(delVert.GetSpans()[0].firstIndex, 0u);
     EXPECT_EQ(delVert.GetSpans()[0].indexCount, 3u);
     EXPECT_EQ(delVert.GetSpans()[0].materialIndex, 1u);
+    EXPECT_EQ(delVert.GetSpans()[0].nodeName, "PartB");
+    EXPECT_FLOAT_EQ(delVert.GetSpans()[0].sourceTransform[12], 2.0f);
 
     Engine::Mesh extruded = makeTwoMaterialMesh();
     ASSERT_TRUE(Engine::ExtrudeMeshFaces(extruded, {0},
@@ -2032,12 +2048,18 @@ TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
     EXPECT_EQ(extruded.GetSpans()[0].firstIndex, 0u);
     EXPECT_EQ(extruded.GetSpans()[0].indexCount, 3u);
     EXPECT_EQ(extruded.GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(extruded.GetSpans()[0].nodeName, "PartA");
+    EXPECT_FLOAT_EQ(extruded.GetSpans()[0].sourceTransform[12], 1.0f);
     EXPECT_EQ(extruded.GetSpans()[1].firstIndex, 3u);
     EXPECT_EQ(extruded.GetSpans()[1].indexCount, 3u);
     EXPECT_EQ(extruded.GetSpans()[1].materialIndex, 1u);
+    EXPECT_EQ(extruded.GetSpans()[1].nodeName, "PartB");
+    EXPECT_FLOAT_EQ(extruded.GetSpans()[1].sourceTransform[12], 2.0f);
     EXPECT_EQ(extruded.GetSpans()[2].firstIndex, 6u);
     EXPECT_EQ(extruded.GetSpans()[2].indexCount, 21u);
     EXPECT_EQ(extruded.GetSpans()[2].materialIndex, 0u);
+    EXPECT_EQ(extruded.GetSpans()[2].nodeName, "PartA");
+    EXPECT_FLOAT_EQ(extruded.GetSpans()[2].sourceTransform[12], 1.0f);
 
     Engine::Mesh beveled = makeTwoMaterialMesh();
     ASSERT_TRUE(Engine::BevelMeshFaces(beveled, {0}, 0.25f, 0.1f, 1u));
@@ -2046,9 +2068,12 @@ TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
     EXPECT_EQ(beveled.GetSpans()[0].firstIndex, 0u);
     EXPECT_EQ(beveled.GetSpans()[0].indexCount, 3u);
     EXPECT_EQ(beveled.GetSpans()[0].materialIndex, 1u);
+    EXPECT_EQ(beveled.GetSpans()[0].nodeName, "PartB");
     EXPECT_EQ(beveled.GetSpans()[1].firstIndex, 3u);
     EXPECT_EQ(beveled.GetSpans()[1].indexCount, 21u);
     EXPECT_EQ(beveled.GetSpans()[1].materialIndex, 0u);
+    EXPECT_EQ(beveled.GetSpans()[1].nodeName, "PartA");
+    EXPECT_FLOAT_EQ(beveled.GetSpans()[1].sourceTransform[12], 1.0f);
 
     Engine::Mesh split = makeTwoMaterialMesh();
     const auto splitIdx = split.GetIndices();
@@ -2058,9 +2083,24 @@ TEST(ViewportPanelMeshEdit, TopologyEditsRebuildMaterialSpans) {
     EXPECT_EQ(split.GetSpans()[0].firstIndex, 0u);
     EXPECT_EQ(split.GetSpans()[0].indexCount, 6u);
     EXPECT_EQ(split.GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(split.GetSpans()[0].nodeName, "PartA");
     EXPECT_EQ(split.GetSpans()[1].firstIndex, 6u);
     EXPECT_EQ(split.GetSpans()[1].indexCount, 3u);
     EXPECT_EQ(split.GetSpans()[1].materialIndex, 1u);
+    EXPECT_EQ(split.GetSpans()[1].nodeName, "PartB");
+
+    // Same material but distinct primitive metadata must not merge.
+    Engine::Mesh sameMaterial = makeTwoMaterialMesh();
+    auto sameSpans = sameMaterial.GetSpans();
+    sameSpans[1].materialIndex = 0;
+    sameMaterial.SetSpans(sameSpans);
+    ASSERT_TRUE(Engine::ExtrudeMeshFaces(sameMaterial, {0},
+                                         Engine::Vec3(0.0f, 0.0f, 1.0f)));
+    ASSERT_EQ(sameMaterial.GetSpans().size(), 3u);
+    EXPECT_EQ(sameMaterial.GetSpans()[0].nodeName, "PartA");
+    EXPECT_EQ(sameMaterial.GetSpans()[1].nodeName, "PartB");
+    EXPECT_EQ(sameMaterial.GetSpans()[2].nodeName, "PartA");
+    EXPECT_EQ(sameMaterial.GetSpans()[2].indexCount, 21u);
 
     // Meshes without spans keep the historical empty-span result.
     Engine::Mesh noSpans = Engine::Mesh::CreateCube(1.0f);

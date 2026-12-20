@@ -30,9 +30,11 @@ class Mesh;
 /// skinning/morph data are rejected (runtime Mesh cannot represent them).
 /// When the runtime Mesh carries spans, one asset primitive is emitted per
 /// span (validated non-overlapping, triangle-aligned, bounded), preserving
-/// material slots that name an available material and matching existing
-/// primitive metadata; an empty span list falls back to one primitive
-/// covering the contiguous index stream.
+/// each span's runtime nodeName/sourceTransform and material slot that names
+/// an available material; ranges matching an existing primitive fall back to
+/// its metadata when the runtime span carries none. An empty span list falls
+/// back to one primitive covering the contiguous index stream. Runtime span
+/// transforms must be finite.
 bool WriteRuntimeMeshAssetFile(const Mesh& mesh,
                                const std::string& absolutePath,
                                const std::string& sourceFile = {},

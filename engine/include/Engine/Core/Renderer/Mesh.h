@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Engine/Core/RHI/MathTypes.h"
+#include <array>
 #include <memory>
+#include <string>
 #include <vector>
 #include <cstdint>
 
@@ -35,6 +37,14 @@ namespace Engine {
         uint32 firstIndex = 0;
         uint32 indexCount = 0;
         uint32 materialIndex = 0xFFFFFFFFu;
+        /// 9.359: optional source primitive metadata carried on the runtime
+        /// mesh so topology edits and editor writeback can preserve it.
+        std::string nodeName;
+        std::array<float, 16> sourceTransform = {
+            1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 1.0f};
     };
 
     class Mesh;

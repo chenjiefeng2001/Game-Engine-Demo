@@ -307,9 +307,24 @@ MeshRuntimeLoadResult LoadMeshRuntimeAsset(
     cpuMesh->SetIndices(upload.input.indices);
     std::vector<MeshSpan> cpuSpans;
     cpuSpans.reserve(upload.input.spans.size());
-    for (const MeshGpuSpan& span : upload.input.spans)
-        cpuSpans.push_back({span.firstIndex, span.indexCount,
-                            span.materialIndex});
+    for (size_t i = 0; i < upload.input.spans.size(); ++i) {
+        const MeshGpuSpan& span = upload.input.spans[i];
+        MeshSpan cpuSpan;
+        cpuSpan.firstIndex = span.firstIndex;
+        cpuSpan.indexCount = span.indexCount;
+        cpuSpan.materialIndex = span.materialIndex;
+        if (i < read.mesh.primitives.size()) {
+            const auto& primitive = read.mesh.primitives[i];
+            if (primitive.firstIndex == span.firstIndex &&
+                primitive.indexCount == span.indexCount) {
+                cpuSpan.nodeName = primitive.nodeName;
+                for (int k = 0; k < 16; ++k)
+                    cpuSpan.sourceTransform[static_cast<size_t>(k)] =
+                        primitive.sourceTransform[k];
+            }
+        }
+        cpuSpans.push_back(std::move(cpuSpan));
+    }
     cpuMesh->SetSpans(cpuSpans);
     cpuMesh->SetVertexFlags(upload.input.vertexFlags);
     const std::shared_ptr<const MeshGpuResource> gpu =
