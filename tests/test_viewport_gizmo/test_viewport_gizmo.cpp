@@ -33,6 +33,7 @@ extern "C" {
 
 #include "Engine/Editor/EngineEditor.h"
 #include "Engine/Editor/ViewportPanel.h"
+#include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
 #include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/ViewportMeasurement.h"
@@ -1767,6 +1768,126 @@ TEST(ViewportConfigPersistence, ObjectModeStateRoundTripAndAtomicValidation) {
     EXPECT_FLOAT_EQ(restored.GetConfig().ProportionalRadius, 2.5f);
     EXPECT_EQ(restored.GetConfig().ProportionalFalloff,
               static_cast<int>(Engine::ProportionalFalloff::Sharp));
+}
+
+TEST(ViewportConfigPersistence, SelectionFilterAndMeasurementStateRoundTrip) {
+    Engine::ViewportPanel source("filter-measure");
+    source.GetSelectionMask().allowGeometry = false;
+    source.GetSelectionMask().allowLights = false;
+    source.GetSelectionMask().allowColliders = true;
+    source.ToggleMeasure();
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(3, 4, 0)));
+    source.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 1, 0)));
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_FALSE(captured.SelectionFilter.allowGeometry);
+    EXPECT_FALSE(captured.SelectionFilter.allowLights);
+    EXPECT_TRUE(captured.SelectionFilter.allowAudio);
+    EXPECT_TRUE(captured.SelectionFilter.allowColliders);
+    EXPECT_TRUE(captured.MeasureEnabled);
+    EXPECT_EQ(captured.MeasureMode, 1);
+    EXPECT_EQ(captured.Measurements.size(), 2u);
+
+    Engine::ViewportPanel restored("filter-measure-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_FALSE(restored.GetSelectionMask().allowGeometry);
+    EXPECT_FALSE(restored.GetSelectionMask().allowLights);
+    EXPECT_TRUE(restored.GetSelectionMask().allowAudio);
+    EXPECT_TRUE(restored.GetSelectionMask().allowColliders);
+    EXPECT_TRUE(restored.IsMeasureActive());
+    EXPECT_EQ(restored.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Angle);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 2u);
+
+    // Invalid measure mode rejects atomically without changing live state.
+    Engine::ViewportConfig bad = captured;
+    bad.MeasureMode = 2;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_TRUE(restored.IsMeasureActive());
+    EXPECT_EQ(restored.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Angle);
+    EXPECT_FALSE(restored.GetSelectionMask().allowGeometry);
+
+    // Default config restores the documented mask/measurement defaults.
+    Engine::ViewportConfig defaults;
+    ASSERT_TRUE(restored.ApplyConfig(defaults));
+    EXPECT_TRUE(restored.GetSelectionMask().allowGeometry);
+    EXPECT_FALSE(restored.GetSelectionMask().allowColliders);
+    EXPECT_FALSE(restored.IsMeasureActive());
+    EXPECT_EQ(restored.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Distance);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 0u);
+
+    // OnUpdate mirrors direct UI/session changes into GetConfig().
+    restored.GetSelectionMask().allowColliders = true;
+    restored.ToggleMeasure();
+    restored.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    restored.OnUpdate(0.0f, false);
+    EXPECT_TRUE(restored.GetConfig().SelectionFilter.allowColliders);
+    EXPECT_TRUE(restored.GetConfig().MeasureEnabled);
+    EXPECT_EQ(restored.GetConfig().MeasureMode, 1);
+}
+
+TEST(ViewportConfigPersistence, EngineEditorSettingsSidecarLifecycle) {
+    const auto dir =
+        std::filesystem::temp_directory_path() / "engine_viewport_tests";
+    std::filesystem::create_directories(dir);
+    const std::string path =
+        (dir / "engine_editor_settings_sidecar.json").string();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    Engine::ViewportSerializer::EditorSettings seed;
+    seed.viewports.push_back(Engine::ViewportConfig{});
+    Engine::ViewportConfig second;
+    second.Name = "second";
+    second.GridSize = 33.0f;
+    seed.viewports.push_back(second);
+    seed.activePreset = "Minimap";
+    seed.uiScale = 1.25f;
+    ASSERT_TRUE(Engine::ViewportSerializer::SaveEditorSettings(seed, path));
+
+    {
+        Engine::EngineEditor editor;
+        editor.SetViewportSettingsPath(path);
+        EXPECT_EQ(editor.GetViewportSettingsPath(), path);
+        ASSERT_TRUE(editor.LoadViewportSettings());
+        editor.GetViewport().SetTool(Engine::ViewportTool::Hand);
+        editor.GetViewport().SetPivotMode(
+            Engine::ViewportPanel::PivotMode::Bounds);
+        editor.GetViewport().SetViewMode(Engine::ViewMode::ShadedWireframe);
+        editor.GetViewport().GetConfig().ShowGrid = false;
+    } // destructor auto-saves live viewport and preserves other entries
+
+    const auto loaded = Engine::ViewportSerializer::LoadEditorSettings(path);
+    ASSERT_EQ(loaded.viewports.size(), 2u);
+    EXPECT_EQ(loaded.viewports[0].ActiveTool, "Hand");
+    EXPECT_EQ(loaded.viewports[0].PivotMode,
+              static_cast<int>(Engine::ViewportPanel::PivotMode::Bounds));
+    EXPECT_EQ(loaded.viewports[0].CurrentMode,
+              Engine::ViewMode::ShadedWireframe);
+    EXPECT_FALSE(loaded.viewports[0].ShowGrid);
+    EXPECT_EQ(loaded.viewports[1].Name, "second");
+    EXPECT_FLOAT_EQ(loaded.viewports[1].GridSize, 33.0f);
+    EXPECT_EQ(loaded.activePreset, "Minimap");
+    EXPECT_FLOAT_EQ(loaded.uiScale, 1.25f);
+
+    Engine::EngineEditor restored;
+    EXPECT_FALSE(restored.SaveViewportSettings());
+    EXPECT_FALSE(restored.LoadViewportSettings());
+    restored.SetViewportSettingsPath(path);
+    ASSERT_TRUE(restored.LoadViewportSettings());
+    EXPECT_EQ(restored.GetViewport().GetTool(), Engine::ViewportTool::Hand);
+    EXPECT_EQ(restored.GetViewport().GetPivotMode(),
+              Engine::ViewportPanel::PivotMode::Bounds);
+    ASSERT_TRUE(restored.SaveViewportSettingsFile(path));
+    EXPECT_FALSE(restored.SaveViewportSettingsFile(""));
+    EXPECT_FALSE(restored.LoadViewportSettingsFile(""));
+    std::filesystem::remove(path, ec);
 }
 
 TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {

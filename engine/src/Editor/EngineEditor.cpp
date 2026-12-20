@@ -31,6 +31,7 @@
 #include "Engine/Editor/IconsFontAwesome6.h"
 #include <glm/gtx/matrix_decompose.hpp>
 #include <algorithm>
+#include <filesystem>
 #include <unordered_map>
 #include <cmath>
 #include <limits>
@@ -61,7 +62,10 @@ namespace Engine {
     }
 
     EngineEditor::EngineEditor() = default;
-    EngineEditor::~EngineEditor() = default;
+    EngineEditor::~EngineEditor() {
+        if (!m_ViewportSettingsPath.empty())
+            (void)SaveViewportSettings();
+    }
 
     bool EngineEditor::SaveViewportConfigFile(const std::string& filePath) const {
         if (filePath.empty()) return false;
@@ -74,6 +78,39 @@ namespace Engine {
         ViewportConfig config;
         if (!ViewportSerializer::LoadFromFile(config, filePath)) return false;
         return m_Viewport.ApplyConfig(config);
+    }
+
+    bool EngineEditor::SaveViewportSettings() const {
+        return SaveViewportSettingsFile(m_ViewportSettingsPath);
+    }
+
+    bool EngineEditor::LoadViewportSettings() {
+        return LoadViewportSettingsFile(m_ViewportSettingsPath);
+    }
+
+    bool EngineEditor::SaveViewportSettingsFile(const std::string& filePath) const {
+        if (filePath.empty()) return false;
+        ViewportSerializer::EditorSettings settings;
+        if (std::filesystem::exists(filePath))
+            settings = ViewportSerializer::LoadEditorSettings(filePath);
+        if (settings.viewports.empty())
+            settings.viewports.push_back(m_Viewport.CaptureConfig());
+        else
+            settings.viewports.front() = m_Viewport.CaptureConfig();
+        if (settings.activePreset.empty())
+            settings.activePreset = "Level Design";
+        if (!std::isfinite(settings.uiScale) || settings.uiScale <= 0.0f)
+            settings.uiScale = 1.0f;
+        return ViewportSerializer::SaveEditorSettings(settings, filePath);
+    }
+
+    bool EngineEditor::LoadViewportSettingsFile(const std::string& filePath) {
+        if (filePath.empty() || !std::filesystem::exists(filePath))
+            return false;
+        const ViewportSerializer::EditorSettings settings =
+            ViewportSerializer::LoadEditorSettings(filePath);
+        if (settings.viewports.empty()) return false;
+        return m_Viewport.ApplyConfig(settings.viewports.front());
     }
 
     void EngineEditor::RegisterSceneHierarchy(SceneHierarchyPanel* panel) {
@@ -176,6 +213,17 @@ namespace Engine {
                                           "assets/shaders/3d_lit.frag");
                 // Phase 7: Enable FBO readback for Avalonia texture interop
                 m_Viewport.EnableReadback(true);
+            }
+        }
+
+        // 9.355: opt-in sidecar restore after the host's default camera setup
+        // and after the render context is attached so view mode forwards.
+        if (!m_ViewportSettingsPath.empty() &&
+            std::filesystem::exists(m_ViewportSettingsPath)) {
+            if (!LoadViewportSettings()) {
+                ENGINE_LOG_WARN("Editor",
+                                "Persisted viewport settings rejected: {}",
+                                m_ViewportSettingsPath);
             }
         }
 

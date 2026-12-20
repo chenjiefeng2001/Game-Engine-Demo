@@ -110,6 +110,9 @@ ViewportConfig ViewportPanel::CaptureConfig() const {
   config.ProportionalEditingEnabled = m_ProportionalEditingEnabled;
   config.ProportionalRadius = m_ProportionalRadius;
   config.ProportionalFalloff = static_cast<int>(m_ProportionalFalloff);
+  config.SelectionFilter = m_SelMask;
+  config.MeasureEnabled = m_Measurement.IsEnabled();
+  config.MeasureMode = static_cast<int>(m_Measurement.GetMode());
   return config;
 }
 
@@ -151,7 +154,8 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
       !finite(config.ProportionalRadius) ||
       config.ProportionalRadius < kMinProportionalRadius ||
       config.ProportionalRadius > kMaxProportionalRadius ||
-      config.ProportionalFalloff < 0 || config.ProportionalFalloff > 5)
+      config.ProportionalFalloff < 0 || config.ProportionalFalloff > 5 ||
+      config.MeasureMode < 0 || config.MeasureMode > 1)
     return false;
 
   m_Config = config;
@@ -192,7 +196,15 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
   SetProportionalFalloff(
       static_cast<ProportionalFalloff>(config.ProportionalFalloff));
   if (m_RenderContext) m_RenderContext->SetViewMode(config.CurrentMode);
+  m_SelMask = config.SelectionFilter;
+  m_Measurement.SetMode(
+      config.MeasureMode == 1 ? MeasurementMode::Angle
+                              : MeasurementMode::Distance);
+  m_Measurement.SetEnabled(config.MeasureEnabled);
   m_Measurement.SetCompleted(config.Measurements);
+  m_Config.SelectionFilter = m_SelMask;
+  m_Config.MeasureEnabled = m_Measurement.IsEnabled();
+  m_Config.MeasureMode = static_cast<int>(m_Measurement.GetMode());
   m_Config.Measurements = m_Measurement.GetCompleted();
   return true;
 }
@@ -393,6 +405,9 @@ void ViewportPanel::OnUpdate(float32 dt, bool) {
   m_Config.ProportionalEditingEnabled = m_ProportionalEditingEnabled;
   m_Config.ProportionalRadius = m_ProportionalRadius;
   m_Config.ProportionalFalloff = static_cast<int>(m_ProportionalFalloff);
+  m_Config.SelectionFilter = m_SelMask;
+  m_Config.MeasureEnabled = m_Measurement.IsEnabled();
+  m_Config.MeasureMode = static_cast<int>(m_Measurement.GetMode());
   if (!m_Camera)
     return;
 

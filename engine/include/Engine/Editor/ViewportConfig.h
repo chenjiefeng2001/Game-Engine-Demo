@@ -11,6 +11,7 @@
 #include "Engine/Types.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/RHI/MathTypes.h"
+#include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/ViewportMeasurement.h"
 #include <string>
 #include <cstdint>
@@ -89,6 +90,11 @@ namespace Engine {
         bool  ProportionalEditingEnabled = false;
         float ProportionalRadius = 1.0f;           ///< [0.01,1000]
         int   ProportionalFalloff = 5;             ///< 0=Constant..5=Smooth
+
+        /// 9.354: optional selection filter mask + measurement session state.
+        SelectionMask SelectionFilter;
+        bool MeasureEnabled = false;
+        int  MeasureMode = 0; ///< 0=Distance, 1=Angle
 
         // ── 相机飞行速度 ──
         float CameraFlySpeed = 5.0f;

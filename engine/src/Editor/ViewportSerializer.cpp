@@ -102,9 +102,28 @@ namespace {
             !NumOk(json, "RotationSnapDegrees") ||
             !NumOk(json, "ProportionalRadius") ||
             !TypeOk(json, "ProportionalEditingEnabled",
-                    nlohmann::json::value_t::boolean)) {
+                    nlohmann::json::value_t::boolean) ||
+            !TypeOk(json, "MeasureEnabled", nlohmann::json::value_t::boolean) ||
+            !IntOk(json, "MeasureMode")) {
             s_Log.Error("Viewport config has a field with unexpected type");
             return false;
+        }
+        if (json.contains("SelectionFilter")) {
+            const auto& filter = json.at("SelectionFilter");
+            if (!filter.is_object()) {
+                s_Log.Error("Viewport config 'SelectionFilter' must be an object");
+                return false;
+            }
+            for (const char* key : {"AllowGeometry", "AllowLights",
+                                    "AllowAudio", "AllowTriggers",
+                                    "AllowParticles", "AllowCameras",
+                                    "AllowColliders"}) {
+                if (filter.contains(key) && !filter.at(key).is_boolean()) {
+                    s_Log.Error("Viewport config SelectionFilter.{} must be boolean",
+                                key);
+                    return false;
+                }
+            }
         }
         if (json.contains("CursorPosition")) {
             Engine::Vec3 parsedCursor;
@@ -235,6 +254,25 @@ namespace Engine {
             doc["ProportionalRadius"] = config.ProportionalRadius;
         if (config.ProportionalFalloff != 5)
             doc["ProportionalFalloff"] = config.ProportionalFalloff;
+        if (config.MeasureEnabled)
+            doc["MeasureEnabled"] = true;
+        if (config.MeasureMode != 0)
+            doc["MeasureMode"] = config.MeasureMode;
+        const SelectionMask& filter = config.SelectionFilter;
+        if (!(filter.allowGeometry && filter.allowLights &&
+              filter.allowAudio && filter.allowTriggers &&
+              filter.allowParticles && filter.allowCameras &&
+              !filter.allowColliders)) {
+            doc["SelectionFilter"] = {
+                {"AllowGeometry", filter.allowGeometry},
+                {"AllowLights", filter.allowLights},
+                {"AllowAudio", filter.allowAudio},
+                {"AllowTriggers", filter.allowTriggers},
+                {"AllowParticles", filter.allowParticles},
+                {"AllowCameras", filter.allowCameras},
+                {"AllowColliders", filter.allowColliders},
+            };
+        }
         if (!config.Measurements.empty()) {
             nlohmann::json measurements = nlohmann::json::array();
             for (const MeasurementSegment& segment : config.Measurements) {
@@ -283,6 +321,27 @@ namespace Engine {
             json.value("ProportionalRadius", 1.0f);
         config.ProportionalFalloff =
             json.value("ProportionalFalloff", 5);
+        config.MeasureEnabled = json.value("MeasureEnabled", false);
+        config.MeasureMode = json.value("MeasureMode", 0);
+        config.SelectionFilter = SelectionMask{};
+        if (json.contains("SelectionFilter") &&
+            json.at("SelectionFilter").is_object()) {
+            const auto& filter = json.at("SelectionFilter");
+            config.SelectionFilter.allowGeometry =
+                filter.value("AllowGeometry", true);
+            config.SelectionFilter.allowLights =
+                filter.value("AllowLights", true);
+            config.SelectionFilter.allowAudio =
+                filter.value("AllowAudio", true);
+            config.SelectionFilter.allowTriggers =
+                filter.value("AllowTriggers", true);
+            config.SelectionFilter.allowParticles =
+                filter.value("AllowParticles", true);
+            config.SelectionFilter.allowCameras =
+                filter.value("AllowCameras", true);
+            config.SelectionFilter.allowColliders =
+                filter.value("AllowColliders", false);
+        }
         config.CameraFlySpeed     = json.value("CameraFlySpeed",      5.0f);
         config.GridSize           = json.value("GridSize",            20.0f);
         config.GridCellSize       = json.value("GridCellSize",        1.0f);
