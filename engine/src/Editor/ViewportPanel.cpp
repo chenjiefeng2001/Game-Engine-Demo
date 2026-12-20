@@ -139,6 +139,36 @@ bool ViewportPanel::ApplyConfig(const ViewportConfig& config) {
   return true;
 }
 
+Mat4 ViewportPanel::ComputeSceneViewProjection(float aspect, Mat4* outView) const {
+  Mat4 result;
+  if (!m_Camera) {
+    if (outView) outView->Identity();
+    return result;
+  }
+  if (!std::isfinite(aspect) || aspect <= 0.0f)
+    aspect = 1.0f;
+  const float nearClip = m_Camera->GetNearPlane();
+  const float farClip = m_Camera->GetFarPlane();
+  glm::mat4 proj;
+  if (m_Camera->GetProjectionType() == CameraProjectionType::Orthographic) {
+    const float halfHeight = m_Camera->GetDistance() * 0.5f;
+    proj = glm::ortho(-halfHeight * aspect, halfHeight * aspect, -halfHeight,
+                      halfHeight, nearClip, farClip);
+  } else {
+    proj = glm::perspective(glm::radians(m_Camera->GetFieldOfView()), aspect,
+                            nearClip, farClip);
+  }
+  const glm::mat4 view =
+      glm::lookAt(ToGlm(m_Camera->GetPosition()),
+                  ToGlm(m_Camera->GetFocusPoint()),
+                  ToGlm(m_Camera->GetUpVector()));
+  const glm::mat4 viewProj = proj * view;
+  std::memcpy(result.data, &viewProj[0][0], sizeof(float) * 16);
+  if (outView)
+    std::memcpy(outView->data, &view[0][0], sizeof(float) * 16);
+  return result;
+}
+
 void ViewportPanel::CycleGizmoTool() {
   switch (m_CurrentTool) {
   case ViewportTool::Select:
@@ -335,36 +365,27 @@ void ViewportPanel::Render3DScene() {
 
   // ── 渲染场景 ──
   if (m_Camera && m_SceneRenderCallback) {
-    float aspect = (float)fbW / (float)fbH;
-    glm::mat4 proj =
-        (m_Camera->GetProjectionType() == CameraProjectionType::Orthographic)
-            ? glm::ortho(-m_Camera->GetDistance() * 0.5f * aspect,
-                         m_Camera->GetDistance() * 0.5f * aspect,
-                         -m_Camera->GetDistance() * 0.5f,
-                         m_Camera->GetDistance() * 0.5f, 0.1f, 1000.0f)
-            : glm::perspective(glm::radians(60.0f), aspect, 0.1f, 1000.0f);
-    glm::mat4 view =
-        glm::lookAt(ToGlm(m_Camera->GetPosition()),
-                    ToGlm(m_Camera->GetFocusPoint()), glm::vec3(0, 1, 0));
-    glm::mat4 vp = proj * view;
+    const float aspect = static_cast<float>(fbW) / static_cast<float>(fbH);
+    Mat4 viewMatrix;
+    const Mat4 viewProj = ComputeSceneViewProjection(aspect, &viewMatrix);
 
     Vec3 cp = m_Camera->GetPosition();
-    m_SceneRenderCallback(glm::value_ptr(vp), &cp.x, false);
+    m_SceneRenderCallback(viewProj.data, &cp.x, false);
 
     if (m_Config.ShowGrid && m_Overlay.IsInitialized()) {
       m_GL->Enable(GL_BLEND);
       m_GL->BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-      m_Overlay.DrawGrid(m_GL, glm::value_ptr(vp), &cp.x, m_Config);
+      m_Overlay.DrawGrid(m_GL, viewProj.data, &cp.x, m_Config);
       m_GL->Disable(GL_BLEND);
     }
     // Corner world-axis indicator (mainstream viewport convention);
     // gated by the persisted ShowGridAxis toggle (9.316).
     if (m_Config.ShowGridAxis && m_Overlay.IsInitialized()) {
-      m_Overlay.DrawAxisIndicator(m_GL, glm::value_ptr(view), m_Config);
+      m_Overlay.DrawAxisIndicator(m_GL, viewMatrix.data, m_Config);
     }
 
     if (m_DebugRenderCallback) {
-      m_DebugRenderCallback(glm::value_ptr(vp), &cp.x);
+      m_DebugRenderCallback(viewProj.data, &cp.x);
     }
   }
 
