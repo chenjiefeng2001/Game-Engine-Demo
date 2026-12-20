@@ -164,4 +164,98 @@ float4 main() : SV_Target { return float4(0.0, 1.0, 0.0, 1.0); }
         cmd->End();
     }
 
+    // ── 9.343: compute sampled-texture SRV walk + root constants + UAV ──
+    // A compute PSO samples a cleared 2x2 texture through the dedicated
+    // compute SRV table (t0), scales by the first float4 root constant from
+    // SetComputeVec3 (b1), and writes raw floats into the u0 UAV buffer.
+    const char* csSource = R"(
+Texture2D<float4> g_Tex : register(t0);
+SamplerState g_Samp : register(s0);
+RWByteAddressBuffer g_Out : register(u0);
+cbuffer Params : register(b1) {
+    float4 g_Scale;
+    float4 g_Pad0;
+    float4 g_Pad1;
+    float4 g_Pad2;
+    float4 g_Pad3;
+    float4 g_Pad4;
+    float4 g_Pad5;
+    float4 g_Pad6;
+};
+[numthreads(1, 1, 1)]
+void main(uint3 tid : SV_DispatchThreadID) {
+    float4 c = g_Tex.SampleLevel(g_Samp, float2(0.5, 0.5), 0);
+    float pad = dot(g_Pad0, float4(1, 1, 1, 1))
+              + dot(g_Pad1, float4(1, 1, 1, 1))
+              + dot(g_Pad2, float4(1, 1, 1, 1))
+              + dot(g_Pad3, float4(1, 1, 1, 1))
+              + dot(g_Pad4, float4(1, 1, 1, 1))
+              + dot(g_Pad5, float4(1, 1, 1, 1))
+              + dot(g_Pad6, float4(1, 1, 1, 1));
+    g_Out.Store4(0, asuint(float4(c.rgb * g_Scale.x + pad, 1.0)));
+}
+)";
+    ASSERT_TRUE(registry.RegisterHlsl("d3d12_compute_sample",
+                                      ShaderStageType::Compute, csSource));
+
+    TextureDesc sampleTexDesc;
+    sampleTexDesc.width = 2;
+    sampleTexDesc.height = 2;
+    sampleTexDesc.format = Format::RGBA8_UNorm;
+    auto sampleTex = device->CreateTexture(sampleTexDesc);
+    ASSERT_NE(sampleTex, nullptr);
+    {
+        auto clearCmd = device->CreateCommandList(CommandListType::Direct);
+        ASSERT_NE(clearCmd, nullptr);
+        clearCmd->Begin();
+        RenderTargetDesc scope{};
+        scope.color[0] = sampleTex.get();
+        scope.colorCount = 1;
+        scope.clear = true;
+        scope.clearColor[0] = 0.2f;
+        scope.clearColor[1] = 0.4f;
+        scope.clearColor[2] = 0.6f;
+        scope.clearColor[3] = 1.0f;
+        clearCmd->BeginRendering(scope);
+        clearCmd->EndRendering();
+        clearCmd->End();
+        clearCmd->Submit();
+    }
+
+    RHIBufferDesc outDesc;
+    outDesc.size = 4 * sizeof(float);
+    outDesc.memoryUsage = MemoryUsage::GPU_Only;
+    auto outBuffer = device->CreateBuffer(outDesc);
+    ASSERT_NE(outBuffer, nullptr);
+
+    ComputePSODesc computeDesc;
+    computeDesc.computeShader = StringID::Runtime("d3d12_compute_sample");
+    computeDesc.bindings.push_back({0, 0, DescriptorKind::StorageBuffer, 1});
+    computeDesc.bindings.push_back({0, 0, DescriptorKind::CombinedImageSampler, 1});
+    auto computePso = device->CreateComputePSO(computeDesc);
+    if (!computePso && d3d->IsDeviceLost()) {
+        GTEST_SKIP() << "D3D12 device removed by the driver: "
+                     << d3d->GetDeviceLostReason();
+    }
+    ASSERT_NE(computePso, nullptr) << "compute PSO from runtime-compiled HLSL";
+
+    auto computeCmd = device->CreateCommandList(CommandListType::Direct);
+    ASSERT_NE(computeCmd, nullptr);
+    computeCmd->Begin();
+    computeCmd->SetPipelineState(computePso.get());
+    computeCmd->SetUnorderedAccess(0, outBuffer.get());
+    computeCmd->SetShaderResource(0, 0, sampleTex.get());
+    computeCmd->SetComputeVec3("g_Scale", 2.0f, 3.0f, 4.0f);
+    computeCmd->Dispatch(1, 1, 1);
+    computeCmd->End();
+    computeCmd->Submit();
+    d3d->WaitIdle();
+
+    float computed[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(d3d->ReadbackBuffer(outBuffer.get(), 0, computed,
+                                    sizeof(computed)));
+    EXPECT_NEAR(computed[0], 0.4f, 0.01f) << "sampled R * g_Scale.x";
+    EXPECT_NEAR(computed[1], 0.8f, 0.01f) << "sampled G * g_Scale.x";
+    EXPECT_NEAR(computed[2], 1.2f, 0.01f) << "sampled B * g_Scale.x";
+    EXPECT_NEAR(computed[3], 1.0f, 0.01f) << "alpha written as 1";
 }

@@ -130,6 +130,8 @@ namespace RHI {
         void SetComputeFloat(const char* name, float value) override;
         void SetComputeVec3(const char* name, float x, float y, float z) override;
         void SetComputeInt(const char* name, int32_t value) override;
+        void SetComputeMat4(const char* name,
+                            const float* columnMajor16) override;
         uint32_t WriteTimestamp() override;
         bool ResolveTimestampSpan(uint32 beginIdx, uint32 endIdx, double& outMs) override;
         void ResetTimestamps() override;
