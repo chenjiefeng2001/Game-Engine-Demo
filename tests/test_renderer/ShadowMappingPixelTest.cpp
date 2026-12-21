@@ -13,6 +13,8 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 
+#include <cmath>
+
 #include "SkinningPixelRig.h"
 
 #include "Engine/Core/GameObject/GameObject.h"
