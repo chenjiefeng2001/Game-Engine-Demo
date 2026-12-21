@@ -486,9 +486,9 @@ jobs:
           echo "AssetBakery failed; collecting loader diagnostics"
           ls -la "$(dirname "$BAKERY")" || true
           echo "PATH=$PATH"
-          # cmd prints the loader's missing-module message (Git Bash only
-          # maps it to a silent 127).
-          cmd //c "\"$(cygpath -w "$BAKERY")\"" 2>&1 | head -5 || true
+          # Git Bash ships ldd, which resolves PE imports and prints
+          # "not found" for every module the loader would reject.
+          ldd "$BAKERY" 2>&1 | head -60 || true
           exit 1
         fi
         "$BAKERY" --dogfood-scenes assets/scenes
