@@ -2251,13 +2251,17 @@ namespace Engine {
         // Units 5/6/7 are disjoint from base color (0), normal (1), height (2)
         // and screen-space AO (4). Missing/broken baked data disables the
         // branch so the single ambient term stays the honest fallback.
+        //
+        // The units are pinned even when no IBL is bound: an unset
+        // samplerCube defaults to unit 0 next to sampler2D uniforms, and Mesa
+        // rejects the draw when two sampler types share one unit.
+        m_Shader->SetInt("u_IrradianceMap", 5);
+        m_Shader->SetInt("u_PrefilterMap", 6);
+        m_Shader->SetInt("u_BRDFLUT", 7);
         if (m_IBL != nullptr && m_IBL->IsValid()) {
             m_IBL->irradianceMap->Bind(5);
             m_IBL->prefilteredMap->Bind(6);
             m_IBL->brdfLUT->Bind(7);
-            m_Shader->SetInt("u_IrradianceMap", 5);
-            m_Shader->SetInt("u_PrefilterMap", 6);
-            m_Shader->SetInt("u_BRDFLUT", 7);
             m_Shader->SetFloat("u_IBLIntensity", m_IBLIntensity);
             m_Shader->SetInt("u_HasIBL", 1);
         } else {
