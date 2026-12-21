@@ -5,6 +5,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "SkinningPixelRig.h"
 
@@ -59,6 +60,7 @@ TEST(TransmissionPixelTest, TransmissiveSurfaceShowsBackdrop) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "TransmissionPixel", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -70,8 +72,6 @@ TEST(TransmissionPixelTest, TransmissiveSurfaceShowsBackdrop) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -195,8 +195,6 @@ TEST(TransmissionPixelTest, TransmissiveSurfaceShowsBackdrop) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Same scene through ExtractScene -> ExecuteRenderPackets: the snapshot
@@ -209,6 +207,7 @@ TEST(TransmissionPixelTest, TransmissiveSnapshotShowsBackdrop) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "TransmissionSnapshot", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -220,8 +219,6 @@ TEST(TransmissionPixelTest, TransmissiveSnapshotShowsBackdrop) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -332,8 +329,6 @@ TEST(TransmissionPixelTest, TransmissiveSnapshotShowsBackdrop) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

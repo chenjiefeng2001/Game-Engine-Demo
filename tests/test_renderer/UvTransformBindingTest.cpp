@@ -6,6 +6,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/GameObject/GameObject.h"
@@ -217,6 +218,7 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(64, 64, "UvTransformBinding", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; test did not run";
@@ -228,8 +230,6 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -446,8 +446,6 @@ TEST(UvTransformBindingTest, BaseAndNormalTransformsWrittenIndependently) {
     EXPECT_EQ(fake->ints["u_MetallicRoughnessUvSet"], 2);
     EXPECT_EQ(fake->ints["u_NormalUvSet"], 2);
 
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // ExtractScene must freeze the mesh-derived binding into the packet's
@@ -461,6 +459,7 @@ TEST(UvTransformBindingTest, ExtractExecuteAppliesMaterialBinding) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(64, 64, "UvTransformSnapshot", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; test did not run";
@@ -472,8 +471,6 @@ TEST(UvTransformBindingTest, ExtractExecuteAppliesMaterialBinding) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -540,8 +537,6 @@ TEST(UvTransformBindingTest, ExtractExecuteAppliesMaterialBinding) {
     EXPECT_FLOAT_EQ(fake->vec3s["u_Emissive"][0], 1.0f);
     EXPECT_EQ(fake->ints["u_BaseUvSet"], 1);
 
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

@@ -6,6 +6,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "SkinningPixelRig.h"
 
@@ -59,6 +60,7 @@ TEST(SkinnedDrawPixelTest, ScrubbedPoseMovesRenderedPixels) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SkinnedDrawPixel", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -70,8 +72,6 @@ TEST(SkinnedDrawPixelTest, ScrubbedPoseMovesRenderedPixels) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -189,8 +189,6 @@ TEST(SkinnedDrawPixelTest, ScrubbedPoseMovesRenderedPixels) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Skeletons past the old 64-bone shader budget (66 bones here, vertices
@@ -204,6 +202,7 @@ TEST(SkinnedDrawPixelTest, Beyond64BonesStillSkins) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SkinnedDrawPixel65", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -215,8 +214,6 @@ TEST(SkinnedDrawPixelTest, Beyond64BonesStillSkins) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -340,8 +337,6 @@ TEST(SkinnedDrawPixelTest, Beyond64BonesStillSkins) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Depth-prepass two-pass consistency: pass 1 (depth) and pass 2 (color,
@@ -356,6 +351,7 @@ TEST(SkinnedDrawPixelTest, DepthPrePassDeformsBothPasses) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SkinnedPrepass", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -367,8 +363,6 @@ TEST(SkinnedDrawPixelTest, DepthPrePassDeformsBothPasses) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -491,8 +485,6 @@ TEST(SkinnedDrawPixelTest, DepthPrePassDeformsBothPasses) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Object-ID pick pass must rasterize the scrubbed pose, not the bind
@@ -506,6 +498,7 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassUsesScrubbedPose) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SkinnedPick", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -517,8 +510,6 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassUsesScrubbedPose) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -648,8 +639,6 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassUsesScrubbedPose) {
     gl.DeleteTextures(1, &color0);
     gl.DeleteTextures(1, &ids);
     gl.DeleteRenderbuffers(1, &depth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Depth prepass frustum culling: the behind-camera cube must be
@@ -663,6 +652,7 @@ TEST(SkinnedDrawPixelTest, DepthPrePassCullsOutsideFrustum) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "PrepassCull", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -674,8 +664,6 @@ TEST(SkinnedDrawPixelTest, DepthPrePassCullsOutsideFrustum) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -764,8 +752,6 @@ TEST(SkinnedDrawPixelTest, DepthPrePassCullsOutsideFrustum) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Object-ID pass frustum culling: the behind-camera cube cannot be
@@ -778,6 +764,7 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassCullsOutsideFrustum) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "PickCull", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -789,8 +776,6 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassCullsOutsideFrustum) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -878,8 +863,6 @@ TEST(SkinnedDrawPixelTest, ObjectIdPassCullsOutsideFrustum) {
     gl.DeleteTextures(1, &color0);
     gl.DeleteTextures(1, &ids);
     gl.DeleteRenderbuffers(1, &depth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // ExtractScene -> ExecuteRenderPackets must deform from the extraction
@@ -893,6 +876,7 @@ TEST(SkinnedDrawPixelTest, ExtractSceneUsesScrubbedPose) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SkinnedExtract", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -904,8 +888,6 @@ TEST(SkinnedDrawPixelTest, ExtractSceneUsesScrubbedPose) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -1030,8 +1012,6 @@ TEST(SkinnedDrawPixelTest, ExtractSceneUsesScrubbedPose) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Dynamic morph: a "$morph0" track sweeps weight 0->1; every vertex
@@ -1047,6 +1027,7 @@ TEST(SkinnedDrawPixelTest, SnapshotPacketsCullOutsideFrustum) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SnapshotCull", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -1058,8 +1039,6 @@ TEST(SkinnedDrawPixelTest, SnapshotPacketsCullOutsideFrustum) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -1148,8 +1127,6 @@ TEST(SkinnedDrawPixelTest, SnapshotPacketsCullOutsideFrustum) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 TEST(SkinnedDrawPixelTest, MorphWeightMovesRenderedPixels) {
@@ -1160,6 +1137,7 @@ TEST(SkinnedDrawPixelTest, MorphWeightMovesRenderedPixels) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "SkinnedMorph", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -1171,8 +1149,6 @@ TEST(SkinnedDrawPixelTest, MorphWeightMovesRenderedPixels) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -1298,8 +1274,6 @@ TEST(SkinnedDrawPixelTest, MorphWeightMovesRenderedPixels) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Unskinned dynamic morph: static triangle + morph-only component
@@ -1317,6 +1291,7 @@ TEST(SkinnedDrawPixelTest, MorphTangentDeltaRotatesNormalMappedPixels) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "MorphTangent", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -1328,8 +1303,6 @@ TEST(SkinnedDrawPixelTest, MorphTangentDeltaRotatesNormalMappedPixels) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -1537,8 +1510,6 @@ TEST(SkinnedDrawPixelTest, MorphTangentDeltaRotatesNormalMappedPixels) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Tangent handedness (9.166): the same 1x1 normal map encodes the
@@ -1554,6 +1525,7 @@ TEST(SkinnedDrawPixelTest, TangentHandednessFlipsNormalMappedPixels) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "TangentHandedness", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -1565,8 +1537,6 @@ TEST(SkinnedDrawPixelTest, TangentHandednessFlipsNormalMappedPixels) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -1758,8 +1728,6 @@ TEST(SkinnedDrawPixelTest, TangentHandednessFlipsNormalMappedPixels) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 TEST(SkinnedDrawPixelTest, StaticMorphMovesRenderedPixels) {
@@ -1770,6 +1738,7 @@ TEST(SkinnedDrawPixelTest, StaticMorphMovesRenderedPixels) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "StaticMorph", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -1781,8 +1750,6 @@ TEST(SkinnedDrawPixelTest, StaticMorphMovesRenderedPixels) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -1890,8 +1857,6 @@ TEST(SkinnedDrawPixelTest, StaticMorphMovesRenderedPixels) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Vertex colors: RGB corners interpolate to a mid-grey center (not
@@ -1904,6 +1869,7 @@ TEST(SkinnedDrawPixelTest, VertexColorsTintCenterPixel) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "VertexColor", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -1915,8 +1881,6 @@ TEST(SkinnedDrawPixelTest, VertexColorsTintCenterPixel) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -2005,8 +1969,6 @@ TEST(SkinnedDrawPixelTest, VertexColorsTintCenterPixel) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

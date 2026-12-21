@@ -12,6 +12,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include <cmath>
 
@@ -67,6 +68,7 @@ TEST(ShadowMappingPixelTest, OccluderShadowDarkensReceiver) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "ShadowPixel", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -78,8 +80,6 @@ TEST(ShadowMappingPixelTest, OccluderShadowDarkensReceiver) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -209,8 +209,6 @@ TEST(ShadowMappingPixelTest, OccluderShadowDarkensReceiver) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // With a 4-cascade mapper the receiver point below sits ~24m from the
@@ -226,6 +224,7 @@ TEST(ShadowMappingPixelTest, FarCascadeLayerShadowsReceiver) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "ShadowCsmPixel", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -237,8 +236,6 @@ TEST(ShadowMappingPixelTest, FarCascadeLayerShadowsReceiver) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -362,8 +359,6 @@ TEST(ShadowMappingPixelTest, FarCascadeLayerShadowsReceiver) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Per-cascade caster culling: a rigid caster far outside every
@@ -377,6 +372,7 @@ TEST(ShadowMappingPixelTest, CascadesCullOutsideCasters) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "ShadowCull", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -388,8 +384,6 @@ TEST(ShadowMappingPixelTest, CascadesCullOutsideCasters) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -533,8 +527,6 @@ TEST(ShadowMappingPixelTest, CascadesCullOutsideCasters) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 // Pure-math coverage clamp: cascade splits span [near, effFar] with
@@ -590,6 +582,7 @@ TEST(ShadowMappingPixelTest, MainPassCullsOutsideFrustum) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "FrustumCull", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -601,8 +594,6 @@ TEST(ShadowMappingPixelTest, MainPassCullsOutsideFrustum) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -689,8 +680,6 @@ TEST(ShadowMappingPixelTest, MainPassCullsOutsideFrustum) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

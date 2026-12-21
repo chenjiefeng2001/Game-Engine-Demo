@@ -5,6 +5,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -65,6 +66,7 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(64, 64, "HiZPyramid", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -76,8 +78,6 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -240,8 +240,6 @@ TEST(HiZPyramidPixel, MinPyramidMatchesCpuReference) {
     ASSERT_TRUE(pyramid.IsReady());
 
     gl.DeleteTextures(1, &depthTex);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace
