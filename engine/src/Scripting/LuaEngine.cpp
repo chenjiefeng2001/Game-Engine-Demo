@@ -52,9 +52,11 @@ namespace Engine { namespace Scripting {
             std::error_code ec;
             auto ftime = std::filesystem::last_write_time(path, ec);
             if (ec) return 0;
+            // file_clock's epoch is unspecified and to_utc() is not
+            // implemented by libstdc++/libc++; the value is only compared
+            // against itself for change detection, so raw ticks suffice.
             return std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::time_point_cast<std::chrono::seconds>(
-                    std::chrono::file_clock::to_utc(ftime)).time_since_epoch()).count();
+                       ftime.time_since_epoch()).count();
         }
     }
 
