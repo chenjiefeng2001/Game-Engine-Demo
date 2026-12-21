@@ -12,6 +12,10 @@
 
 #include <gtest/gtest.h>
 
+// The Vulkan backend is optional (find_package(Vulkan) at configure time):
+// without it these end-to-end tests reference symbols that do not exist.
+#if defined(ENGINE_HAS_VULKAN)
+
 #include <fstream>
 #include <vector>
 
@@ -220,3 +224,5 @@ TEST(VulkanGraphics, UboDrivesFullscreenDrawAndReadback) {
     EXPECT_GT(pixels[center + 1], 240) << "G from the UBO";
     EXPECT_LT(pixels[center + 2], 16) << "B";
 }
+
+#endif // ENGINE_HAS_VULKAN

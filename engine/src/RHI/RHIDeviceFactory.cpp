@@ -12,7 +12,9 @@
 #include "Engine/Core/RHI/RHIDeviceFactory.h"
 
 #include "Engine/Core/RHI/GL46AZDODevice.h"
+#if defined(ENGINE_HAS_VULKAN)
 #include "Engine/Core/RHI/VulkanIRHIDevice.h"
+#endif
 
 #if defined(ENGINE_HAS_D3D12) && defined(_WIN32)
 #include "Engine/Core/RHI/D3D12IRHIDevice.h"
@@ -45,6 +47,7 @@ std::unique_ptr<IRHIDevice> CreateRHIDevice(Backend backend,
         }
 
         case Backend::Vulkan: {
+#if defined(ENGINE_HAS_VULKAN)
             if (!HasVulkanSupport()) {
                 std::fprintf(stderr, "[RHI] Vulkan backend not available on this system\n");
                 return nullptr;
@@ -52,6 +55,10 @@ std::unique_ptr<IRHIDevice> CreateRHIDevice(Backend backend,
             auto dev = std::make_unique<VulkanDevice>();
             if (!dev->Initialize(windowHandle, width, height)) return nullptr;
             return dev;
+#else
+            std::fprintf(stderr, "[RHI] Vulkan backend is not compiled into this build\n");
+            return nullptr;
+#endif
         }
 
         case Backend::D3D12: {
