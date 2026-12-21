@@ -83,6 +83,18 @@ add_library(EngineCore STATIC
     ${ENGINE_HEADERS}
 )
 
+# The SSE blend kernel and the scalar LERP reference must stay bit-exact
+# (SoAPoseBufferTest.BlendComponentMatchesScalarLerpBitExact). Compilers are
+# free to contract `a + t * (b - a)` into an FMA in one TU but not the other,
+# which is a one-ulp difference and a spurious test failure on targets where
+# FMA is available. Disable contraction for both animation TUs.
+if(NOT MSVC)
+    set_source_files_properties(
+        src/Animation/AnimationBatch.cpp
+        src/Animation/AnimationBlend.cpp
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # ── Shader 单一真理源嵌入（v3.0 Phase 1）──
 # assets/shaders/*.comp.glsl 为唯一来源；修改着色器后重新构建即生效。
 # 生成器为纯 CMake 脚本，零外部依赖；fail-fast 不静默回退。
