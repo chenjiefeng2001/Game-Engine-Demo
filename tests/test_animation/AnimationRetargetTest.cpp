@@ -21,6 +21,7 @@
 //   - AnimationRetarget.cpp 为 GBK 编码
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
