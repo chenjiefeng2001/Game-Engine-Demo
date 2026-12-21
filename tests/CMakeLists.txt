@@ -205,6 +205,8 @@ add_test(NAME test_plugin_host COMMAND test_plugin_host)
 # 同进程内先跑 Vulkan 再建 D3D12 设备会在 NVIDIA 驱动内部崩溃
 # （nvwgf2umx.dll，PageHeap 下确定性复现的跨 API 驱动干扰）；拆分可执行文件
 # 让 ctest 以独立进程运行两套件。见 D3D12DeviceTest.cpp 头注释。
+# D3D12 头文件只在 Windows 上存在，两个套件都只在 Windows 构建。
+if(WIN32)
 add_executable(test_d3d12
     test_renderer/D3D12DeviceTest.cpp
     main.cpp
@@ -222,6 +224,7 @@ add_executable(test_d3d12_teardown
 target_link_libraries(test_d3d12_teardown PRIVATE ${COMMON_LIBS})
 add_test(NAME test_d3d12_teardown COMMAND test_d3d12_teardown)
 set_tests_properties(test_d3d12_teardown PROPERTIES TIMEOUT 600)
+endif()
 
 # ── L4: Game Production 契约测试（GP-P1，见 docs/GP-P1-Charter.md §11）──
 add_executable(test_gp01

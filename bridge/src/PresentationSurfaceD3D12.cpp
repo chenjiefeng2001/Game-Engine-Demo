@@ -5,7 +5,9 @@
 
 #include "PresentationSurfaceD3D12.h"
 
+#if defined(_WIN32) && defined(ENGINE_HAS_D3D12)
 #include "Engine/Core/RHI/D3D12IRHIDevice.h"
+#endif
 #include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Core/RHI/IRHICommandList.h"
 
