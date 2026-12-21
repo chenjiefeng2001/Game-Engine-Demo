@@ -153,7 +153,7 @@ namespace Engine {
                 static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
             if (!deltaVbo) return nullptr;
             const VertexAttribute morphAttr = {
-                static_cast<int>(6 + t), 3, sizeof(Vec3), 0};
+                static_cast<uint32_t>(6 + t), 3, sizeof(Vec3), 0};
             vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
         }
         if (morphs.HasNormalDeltas()) {
@@ -164,7 +164,7 @@ namespace Engine {
                     static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
                 if (!deltaVbo) return nullptr;
                 const VertexAttribute morphAttr = {
-                    static_cast<int>(10 + t), 3, sizeof(Vec3), 0};
+                    static_cast<uint32_t>(10 + t), 3, sizeof(Vec3), 0};
                 vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
             }
         }
@@ -302,7 +302,7 @@ namespace Engine {
                 static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
             if (!deltaVbo) return nullptr;
             const VertexAttribute morphAttr = {
-                static_cast<int>(6 + t), 3, sizeof(Vec3), 0};
+                static_cast<uint32_t>(6 + t), 3, sizeof(Vec3), 0};
             vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
         }
         if (morphs.HasNormalDeltas()) {
@@ -313,7 +313,7 @@ namespace Engine {
                     static_cast<uint32_t>(morphs.vertexCount * sizeof(Vec3)));
                 if (!deltaVbo) return nullptr;
                 const VertexAttribute morphAttr = {
-                    static_cast<int>(10 + t), 3, sizeof(Vec3), 0};
+                    static_cast<uint32_t>(10 + t), 3, sizeof(Vec3), 0};
                 vao->AddVertexBuffer(deltaVbo, &morphAttr, 1);
             }
         }
