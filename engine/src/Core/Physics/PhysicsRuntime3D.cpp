@@ -43,6 +43,10 @@ PhysicsRuntime3D::~PhysicsRuntime3D() {
     Stop();
 }
 
+bool PhysicsRuntime3D::Start(Scene& scene, std::string* error) {
+    return Start(scene, error, Config{});
+}
+
 bool PhysicsRuntime3D::Start(Scene& scene, std::string* error,
                              const Config& runtimeConfig) {
     Stop();

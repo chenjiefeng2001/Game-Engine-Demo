@@ -50,8 +50,9 @@ namespace Engine {
         };
 
         /// 创建 World、观察场景对象并按 RigidBody+Collider 建体。
-        bool Start(Scene& scene, std::string* error = nullptr,
-                   const Config& config = Config{});
+        bool Start(Scene& scene, std::string* error = nullptr);
+        bool Start(Scene& scene, std::string* error,
+                   const Config& config);
 
         /// 销毁全部 body/World 并清除观察到对象上的变更钩子。
         void Stop();
