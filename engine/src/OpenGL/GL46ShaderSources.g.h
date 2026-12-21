@@ -1023,13 +1023,16 @@ void main() {
 
     FragColor = vec4(finalColor, 1.0);
 })GLSL_EMBED_7F3A" },
-    // assets/shaders/gl46_arr.frag  md5:ecb0c84ed1bdc61daa96305b01fb8411
+    // assets/shaders/gl46_arr.frag  md5:735e3fd886947d846511a7f47a7cc7ed
     { "gl46_arr.frag",
       R"GLSL_EMBED_7F3A(#version 460 core
 // GL46 texture-array probe fragment (9.249, G10): samples layer 0 of
 // the bound sampler2DArray and republishes its red channel.
 layout(binding = 0) uniform sampler2DArray u_tex;
-layout(location = 0) in vec2 v_uv;
+// No explicit location: the vertex stage's v_uv output has none either.
+// Mesa rejects a mixed pair ("fragment shader input with explicit location
+// has no matching output"), NVIDIA accepts it.
+in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 void main() {
     float v = texture(u_tex, vec3(v_uv, 0.0)).r;
@@ -1085,14 +1088,16 @@ void main() {
     v_uv = p;
 }
 )GLSL_EMBED_7F3A" },
-    // assets/shaders/gl46_tex.frag  md5:b5afbd406e9787460bd0985b4179aa41
+    // assets/shaders/gl46_tex.frag  md5:c571418ea45bc80775af4d26086839ba
     { "gl46_tex.frag",
       R"GLSL_EMBED_7F3A(#version 460 core
 // GL46 texture probe fragment (9.244, G3): samples the bound texture
 // at the center quadrant; with NEAREST filtering the screen center
 // resolves to texel (1,1).
 layout(binding = 0) uniform sampler2D u_tex;
-layout(location = 0) in vec2 v_uv;
+// No explicit location: the vertex stage's v_uv output has none either.
+// Mesa rejects a mixed pair; NVIDIA accepts it.
+in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 void main() {
     o_color = texture(u_tex, v_uv * 0.5 + vec2(0.25));
@@ -1109,11 +1114,12 @@ void main() {
     v_uv = p;
 }
 )GLSL_EMBED_7F3A" },
-    // assets/shaders/gl46_tri.frag  md5:7b78e8ca0ebd0eefbf6e05a1659f742d
+    // assets/shaders/gl46_tri.frag  md5:075dd1e8eae40ca39ebc48f8252085db
     { "gl46_tri.frag",
       R"GLSL_EMBED_7F3A(#version 460 core
 // GL46 graphics vertex-input probe fragment (9.243, G2).
-layout(location = 0) in vec4 v_color;
+// No explicit location: the vertex stage's v_color output has none either.
+in vec4 v_color;
 layout(location = 0) out vec4 o_color;
 void main() {
     o_color = v_color;
