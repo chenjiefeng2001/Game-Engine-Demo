@@ -11,6 +11,7 @@
 #include <functional>
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <string>
 
@@ -173,8 +174,13 @@ TEST(MeshAssetReaderTest, DeterministicRepeatedRead) {
     ASSERT_TRUE(b.ok);
     ASSERT_EQ(a.mesh.vertices.size(), b.mesh.vertices.size());
     for (size_t i = 0; i < a.mesh.vertices.size(); ++i) {
+        // Compare the meaningful bytes only: sizeof() includes tail padding
+        // after `flags`, which is not part of the value and is not
+        // initialised deterministically (MSVC zero-fills it, libstdc++ does
+        // not), so a raw sizeof() memcmp is not a valid equality check.
         EXPECT_EQ(std::memcmp(&a.mesh.vertices[i], &b.mesh.vertices[i],
-                              sizeof(MeshAssetVertex)),
+                              offsetof(MeshAssetVertex, flags) +
+                                  sizeof(uint8_t)),
                   0);
     }
     EXPECT_TRUE(a.mesh.indices == b.mesh.indices);
