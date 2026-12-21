@@ -147,7 +147,12 @@ bool BackendTest::TestSwapChainCreation() {
     scDesc.height = 720;
     scDesc.format = RHI::Format::BGRA8_UNorm;
     scDesc.bufferCount = 2;
-    scDesc.windowHandle = GetConsoleWindow();
+    scDesc.windowHandle =
+#if defined(_WIN32)
+        GetConsoleWindow();
+#else
+        nullptr;
+#endif
 
     auto sc = device.CreateSwapChain(scDesc);
     if (!sc) {
