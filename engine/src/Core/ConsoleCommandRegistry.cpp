@@ -1580,20 +1580,17 @@ void ConsoleCommandRegistry::Register(const ConsoleCommand& cmd) {
 
     if (!m_RegisteringBuiltins) {
         // First external registration: snapshot the pristine builtin
-        // set, then preserve any builtin this registration displaces
-        // so Unregister can restore it (shadow semantics, refcounted
-        // for overlapping sessions: only the last unregister restores).
+        // set, then preserve whatever this registration displaces (a
+        // builtin for the first shadow, or an outer session's callback
+        // for nested sessions) so Unregister can restore it in LIFO order.
         if (m_BuiltinSnapshot.empty()) m_BuiltinSnapshot = m_Commands;
         auto snapshotIt = m_BuiltinSnapshot.find(enriched.name);
         if (snapshotIt != m_BuiltinSnapshot.end()) {
-            auto& shadow = m_ShadowedBuiltins[enriched.name];
-            if (shadow.refCount == 0) {
-                auto current = m_Commands.find(enriched.name);
-                shadow.builtin = (current != m_Commands.end())
-                                     ? current->second
-                                     : snapshotIt->second;
-            }
-            ++shadow.refCount;
+            auto current = m_Commands.find(enriched.name);
+            ConsoleCommand displaced = (current != m_Commands.end())
+                                           ? current->second
+                                           : snapshotIt->second;
+            m_ShadowedBuiltins[enriched.name].push_back(std::move(displaced));
         }
     }
 
@@ -1602,11 +1599,10 @@ void ConsoleCommandRegistry::Register(const ConsoleCommand& cmd) {
 
 void ConsoleCommandRegistry::Unregister(const std::string& name) {
     auto shadowed = m_ShadowedBuiltins.find(name);
-    if (shadowed != m_ShadowedBuiltins.end()) {
-        if (--shadowed->second.refCount <= 0) {
-            m_Commands[name] = std::move(shadowed->second.builtin);
-            m_ShadowedBuiltins.erase(shadowed);
-        }
+    if (shadowed != m_ShadowedBuiltins.end() && !shadowed->second.empty()) {
+        m_Commands[name] = std::move(shadowed->second.back());
+        shadowed->second.pop_back();
+        if (shadowed->second.empty()) m_ShadowedBuiltins.erase(shadowed);
         return;
     }
     // No shadow pending: erasing a present builtin here would break
