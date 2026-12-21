@@ -225,7 +225,13 @@ namespace Engine {
 
         /** 主线程派发器队列 */
         static std::mutex s_MainThreadMutex;
-        static std::queue<std::function<void()>> s_MainThreadTasks;
+        // Pointer on purpose: EngineCore is a static library linked into both
+        // the executable and EditorBridge.so, so a namespace-scope static is
+        // constructed once per module but is a single interposed symbol whose
+        // destructor then runs twice (observed as a double free at exit on
+        // Linux). A zero-initialised pointer has no destructor; the queue is
+        // allocated lazily and intentionally lives for the process lifetime.
+        static std::queue<std::function<void()>>* s_MainThreadTasks;
     };
 
 } // namespace Engine
