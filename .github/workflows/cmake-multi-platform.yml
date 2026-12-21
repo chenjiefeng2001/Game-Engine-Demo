@@ -482,8 +482,16 @@ jobs:
           exit 1
         fi
         echo "using bakery: $BAKERY"
-        if ! "$BAKERY" --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene; then
-          echo "AssetBakery failed; collecting loader diagnostics"
+        set +e
+        "$BAKERY" --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene
+        BAKERY_RC=$?
+        set -e
+        if [ "$BAKERY_RC" -ne 0 ]; then
+          echo "AssetBakery failed rc=$BAKERY_RC; collecting loader diagnostics"
+          # PowerShell reports the raw process exit code (a negative int for
+          # NTSTATUS failures such as -1073741515 STATUS_DLL_NOT_FOUND), which
+          # Git Bash otherwise collapses into a generic code.
+          powershell -NoProfile -Command "& '$(cygpath -w "$BAKERY")' --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene; Write-Host \"powershell exit: \$LASTEXITCODE\""
           ls -la "$(dirname "$BAKERY")" || true
           echo "PATH=$PATH"
           # Git Bash ships ldd, which resolves PE imports and prints
