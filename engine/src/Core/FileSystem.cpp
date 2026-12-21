@@ -41,7 +41,7 @@ namespace Engine {
     std::atomic<uint32_t> FileSystem::s_AsyncPendingCount{0};
 
     std::mutex FileSystem::s_MainThreadMutex;
-    std::queue<std::function<void()>> FileSystem::s_MainThreadTasks;
+    std::queue<std::function<void()>>* FileSystem::s_MainThreadTasks = nullptr;
 
     // ============================================================
     // 生命周期
@@ -481,14 +481,18 @@ namespace Engine {
     void FileSystem::SubmitToMainThread(std::function<void()> task) {
         if (!task) return;
         std::lock_guard<std::mutex> lock(s_MainThreadMutex);
-        s_MainThreadTasks.push(std::move(task));
+        if (!s_MainThreadTasks) {
+            s_MainThreadTasks = new std::queue<std::function<void()>>();
+        }
+        s_MainThreadTasks->push(std::move(task));
     }
 
     void FileSystem::PollMainThreadTasks() {
         std::queue<std::function<void()>> pending;
         {
             std::lock_guard<std::mutex> lock(s_MainThreadMutex);
-            std::swap(pending, s_MainThreadTasks);
+            if (!s_MainThreadTasks) return;
+            std::swap(pending, *s_MainThreadTasks);
         }
 
         while (!pending.empty()) {
