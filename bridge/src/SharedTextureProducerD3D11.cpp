@@ -1,5 +1,7 @@
 #include "SharedTextureProducerD3D11.h"
 
+#if defined(_WIN32)
+
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -401,3 +403,38 @@ uint64_t SharedTextureProducerD3D11::FrameId() const noexcept {
 }
 
 } // namespace EngineHostBridge
+
+#else // !_WIN32: no D3D11 / WGL interop on this platform; keep the same
+      // fail-soft surface so EngineHost compiles and links unchanged.
+
+namespace EngineHostBridge {
+
+struct SharedTextureProducerD3D11::Impl {};
+
+std::unique_ptr<SharedTextureProducerD3D11> SharedTextureProducerD3D11::Create(
+    GladGLContext&, uint32_t, uint32_t) {
+    return nullptr;
+}
+
+SharedTextureProducerD3D11::~SharedTextureProducerD3D11() = default;
+
+bool SharedTextureProducerD3D11::IsAvailable() const noexcept { return false; }
+uint32_t SharedTextureProducerD3D11::Status() const noexcept { return 0; }
+bool SharedTextureProducerD3D11::Resize(GladGLContext&, uint32_t, uint32_t) {
+    return false;
+}
+bool SharedTextureProducerD3D11::Publish(GladGLContext&, uint32_t, uint32_t,
+                                         uint32_t, uint64_t) {
+    return false;
+}
+bool SharedTextureProducerD3D11::ConsumeForTest() noexcept { return false; }
+uint64_t SharedTextureProducerD3D11::SharedHandle() const noexcept { return 0; }
+uint32_t SharedTextureProducerD3D11::Width() const noexcept { return 0; }
+uint32_t SharedTextureProducerD3D11::Height() const noexcept { return 0; }
+uint32_t SharedTextureProducerD3D11::Format() const noexcept { return 0; }
+uint32_t SharedTextureProducerD3D11::Generation() const noexcept { return 0; }
+uint64_t SharedTextureProducerD3D11::FrameId() const noexcept { return 0; }
+
+} // namespace EngineHostBridge
+
+#endif // _WIN32
