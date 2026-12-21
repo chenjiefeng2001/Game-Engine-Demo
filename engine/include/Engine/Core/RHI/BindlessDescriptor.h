@@ -9,6 +9,7 @@
  */
 
 #include "Engine/Types.h"
+#include <atomic>
 #include <vulkan/vulkan.h>
 
 namespace Engine {

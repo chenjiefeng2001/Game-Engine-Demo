@@ -11,7 +11,9 @@
 
 #include "Rendering3DTest.h"
 #include <Engine/Core/RHI/VulkanIRHIDevice.h>
+#if defined(ENGINE_HAS_D3D12)
 #include <Engine/Core/RHI/D3D12IRHIDevice.h>
+#endif
 #include <cstring>
 #include <cstdio>
 

@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(GameEngineDemo LANGUAGES C CXX)
 
+# Position-independent code: on Linux the static EngineCore library is linked
+# into the shared EditorBridge library, and a non-PIC thread_local produces an
+# R_X86_64_TPOFF32 relocation that cannot be used in a shared object. MSVC
+# ignores this property, so Windows is unaffected.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 # ── AddressSanitizer (ASan) 选项：默认关闭，需要时在 CMake 中开启 ──
 # 开启方式：
 #   cmake -S . -B build -DENABLE_ASAN=ON
