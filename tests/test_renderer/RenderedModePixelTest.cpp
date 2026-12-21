@@ -6,6 +6,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "SkinningPixelRig.h"
 
@@ -45,6 +46,7 @@ TEST(RenderedModePixelTest, FilmicModeRollsOffHighlights) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "RenderedPixel", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -56,8 +58,6 @@ TEST(RenderedModePixelTest, FilmicModeRollsOffHighlights) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -143,8 +143,6 @@ TEST(RenderedModePixelTest, FilmicModeRollsOffHighlights) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

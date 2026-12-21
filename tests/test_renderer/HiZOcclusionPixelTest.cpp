@@ -7,6 +7,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "SkinningPixelRig.h"
 
@@ -45,6 +46,7 @@ TEST(HiZOcclusionPixel, CallbackCullsNearCubeAndRevealsFarCube) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "HiZOcclusion", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -56,8 +58,6 @@ TEST(HiZOcclusionPixel, CallbackCullsNearCubeAndRevealsFarCube) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -188,8 +188,6 @@ TEST(HiZOcclusionPixel, CallbackCullsNearCubeAndRevealsFarCube) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &color);
     gl.DeleteRenderbuffers(1, &depth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

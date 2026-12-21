@@ -5,6 +5,7 @@
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include "TestGlfwWindow.h"
 
 #include "SkinningPixelRig.h"
 
@@ -42,6 +43,7 @@ TEST(FxaaPixelTest, FxaaSoftensAliasedEdges) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     GLFWwindow* window =
         glfwCreateWindow(kSize, kSize, "FxaaPixel", nullptr, nullptr);
+    Engine::Test::ScopedGlfwWindow windowGuard{window};
     if (!window) {
         glfwTerminate();
         GTEST_SKIP() << "GL 4.6 context unavailable; pixel test did not run";
@@ -53,8 +55,6 @@ TEST(FxaaPixelTest, FxaaSoftensAliasedEdges) {
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     glfwMakeContextCurrent(window);
@@ -187,8 +187,6 @@ TEST(FxaaPixelTest, FxaaSoftensAliasedEdges) {
     gl.DeleteFramebuffers(1, &dstFbo);
     gl.DeleteTextures(1, &dstColor);
     gl.DeleteRenderbuffers(1, &dstDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace

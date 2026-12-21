@@ -52,13 +52,22 @@ TEST(ExtractSceneProbePixelTest, ProbeBrightensExtractedPackets) {
     }
     glfwMakeContextCurrent(window);
 
+    // Destroy the GL context only after every GL-owning local (factory,
+    // context, shader, renderer) is gone: deleting VAOs/buffers through a
+    // destroyed context crashes inside the driver's dispatch table on Mesa.
+    struct WindowGuard {
+        GLFWwindow* window;
+        ~WindowGuard() {
+            glfwDestroyWindow(window);
+            glfwTerminate();
+        }
+    } windowGuard{window};
+
     std::unique_ptr<Engine::OpenGLGraphicsFactory> factory =
         std::make_unique<Engine::OpenGLGraphicsFactory>();
     std::unique_ptr<Engine::IRenderContext> context =
         factory->CreateRenderContext(static_cast<void*>(window));
     if (!context) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
         GTEST_SKIP() << "CreateRenderContext returned null; pixel test skipped";
     }
     // Factory ctor destroyed its own loader context; re-current ours, then
@@ -181,8 +190,6 @@ TEST(ExtractSceneProbePixelTest, ProbeBrightensExtractedPackets) {
     gl.DeleteFramebuffers(1, &fbo);
     gl.DeleteTextures(1, &fboColor);
     gl.DeleteRenderbuffers(1, &fboDepth);
-    glfwDestroyWindow(window);
-    glfwTerminate();
 }
 
 } // namespace
