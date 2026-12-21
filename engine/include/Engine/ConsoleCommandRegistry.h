@@ -138,11 +138,14 @@ namespace Engine {
         /// Register, restored by Unregister (e.g. EditorSession
         /// shadowing save/load/undo/redo stubs for its lifetime).
         std::unordered_map<std::string, ConsoleCommand> m_BuiltinSnapshot;
-        struct ShadowedBuiltin {
-            ConsoleCommand builtin;
-            int refCount = 0;
-        };
-        std::unordered_map<std::string, ShadowedBuiltin> m_ShadowedBuiltins;
+        /// Each external Register of a builtin name pushes the command it
+        /// displaced; Unregister pops the most recent one. A stack (not a
+        /// refcount) is required so nested sessions restore the outer
+        /// session's callback instead of leaving the destroyed inner
+        /// session's lambda (capturing a freed EditorSession) active until
+        /// the outer session also exits.
+        std::unordered_map<std::string, std::vector<ConsoleCommand>>
+            m_ShadowedBuiltins;
         bool m_RegisteringBuiltins = false;
     };
 
