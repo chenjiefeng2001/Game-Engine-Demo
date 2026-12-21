@@ -482,6 +482,18 @@ jobs:
           exit 1
         fi
         echo "using bakery: $BAKERY"
+        # The loader resolves msvcp140/vcruntime140 from System32 BEFORE PATH,
+        # and the runner's VC redist can be older than the toolchain the exe was
+        # built with: that is STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139,
+        # PowerShell -1073741511), not a missing file (ldd resolves the file).
+        # Copying them next to the exe puts them first in the search order.
+        if [[ -n "${ASAN_RUNTIME_DIR:-}" ]]; then
+          ASAN_DIR_POSIX="$(cygpath -u "$ASAN_RUNTIME_DIR" 2>/dev/null || echo "$ASAN_RUNTIME_DIR")"
+          cp "$ASAN_DIR_POSIX"/clang_rt.asan*.dll \
+             "$ASAN_DIR_POSIX"/msvcp140*.dll \
+             "$ASAN_DIR_POSIX"/vcruntime140*.dll \
+             "$(dirname "$BAKERY")/" 2>/dev/null || true
+        fi
         set +e
         "$BAKERY" --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene
         BAKERY_RC=$?
@@ -622,7 +634,18 @@ jobs:
         # 正好盖住最需要被发现的回归。现在任一平台拿不到后端都是**失败**。
         # 声明机制本身仍保留（它是 opt-in 的），只是当前没有平台再声明。
         if [[ -n "${ASAN_RUNTIME_DIR:-}" ]]; then
-          export PATH="$(cygpath -u "$ASAN_RUNTIME_DIR" 2>/dev/null || echo "$ASAN_RUNTIME_DIR"):$PATH"
+          ASAN_DIR_POSIX="$(cygpath -u "$ASAN_RUNTIME_DIR" 2>/dev/null || echo "$ASAN_RUNTIME_DIR")"
+          export PATH="$ASAN_DIR_POSIX:$PATH"
+          # Same entry-point mismatch as the fixture step: the runner's
+          # System32 CRT can be older than the toolchain. Put the matching
+          # runtime next to the test executables (first in search order).
+          TEST_EXE_DIR="$(dirname "$(find tests -maxdepth 3 -type f -name 'test_core.exe' 2>/dev/null | head -1)")"
+          if [[ -n "$TEST_EXE_DIR" && "$TEST_EXE_DIR" != "." ]]; then
+            cp "$ASAN_DIR_POSIX"/clang_rt.asan*.dll \
+               "$ASAN_DIR_POSIX"/msvcp140*.dll \
+               "$ASAN_DIR_POSIX"/vcruntime140*.dll \
+               "$TEST_EXE_DIR/" 2>/dev/null || true
+          fi
         fi
         if [[ "${{ runner.os }}" == "Linux" ]]; then
           xvfb-run -a -s "-screen 0 1280x800x24" \
