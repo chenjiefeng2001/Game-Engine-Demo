@@ -1624,7 +1624,8 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
-        if (props.IsRightButtonPressed) _rightMouseDown = true;
+        if (e.GetCurrentPoint(ViewportBorder).Properties.IsRightButtonPressed)
+            _rightMouseDown = true;
 
         // D-A2 修正：legacy 的鼠标转发用 viewport 局部坐标（legacy 自己的契约），
         // 与 pick 的 canonical 像素坐标**是两件事**，不得混用。
