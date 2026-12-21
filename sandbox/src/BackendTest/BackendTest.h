@@ -21,7 +21,9 @@
 #include <Engine/Core/RHI/IRHICommandList.h>
 #include <Engine/Core/RHI/PSOCache.h>
 #include <Engine/Core/RHI/GL46AZDODevice.h>
+#if defined(ENGINE_HAS_D3D12)
 #include <Engine/Core/RHI/D3D12IRHIDevice.h>
+#endif
 #include <Engine/Core/RHI/VulkanIRHIDevice.h>
 #include <Engine/Core/Log.h>
 #include <cstdio>

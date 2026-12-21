@@ -38,8 +38,10 @@
 
 #include "Engine/Core/RHI/IRHIDevice.h"
 #include "Engine/Core/RHI/VulkanIRHIDevice.h"
+#if defined(ENGINE_HAS_D3D12)
 #include "Engine/Core/RHI/D3D12IRHIDevice.h"
 #include "Engine/Core/RHI/D3D12ShaderRegistry.h"
+#endif
 #include "Engine/Core/RHI/PSODesc.h"
 #include "Engine/Vulkan/ShaderRegistry.h"
 
