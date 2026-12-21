@@ -324,6 +324,9 @@ TEST_F(FaultMatrixTest, V1_ImportPreCommitFailureRemovesCopy) {
 
 // V2/V4：提交后清理失败 → CommittedCleanupPending；冷启动仍看到新 revision/GUID。
 TEST_F(FaultMatrixTest, V2_RenameCleanupPendingColdStartKeepsNewRevisionAndGuid) {
+#if !defined(_WIN32)
+    GTEST_SKIP() << "the cleanup-failure injection needs a Windows share-mode handle";
+#endif
     Open();
     ASSERT_EQ(EditorSession_SaveProject(m_Session), 1)
         << SessionError(m_Session);
@@ -333,6 +336,7 @@ TEST_F(FaultMatrixTest, V2_RenameCleanupPendingColdStartKeepsNewRevisionAndGuid)
     const std::string guid = AssetGuid(m_Session, index);
     const fs::path oldAbs = m_RootPath / oldRel;
 
+#if defined(_WIN32)
     struct ScopedHandle {
         HANDLE h = INVALID_HANDLE_VALUE;
         ~ScopedHandle() {
@@ -343,6 +347,7 @@ TEST_F(FaultMatrixTest, V2_RenameCleanupPendingColdStartKeepsNewRevisionAndGuid)
                           FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                           FILE_ATTRIBUTE_NORMAL, nullptr);
     ASSERT_NE(guard.h, INVALID_HANDLE_VALUE);
+#endif
 
     std::vector<CapturedEvent> events;
     EditorSession_SetEventCallback(m_Session, &CaptureEvent, &events);
@@ -361,8 +366,10 @@ TEST_F(FaultMatrixTest, V2_RenameCleanupPendingColdStartKeepsNewRevisionAndGuid)
     const auto current = nlohmann::json::parse(ReadFile(CurrentPath()));
     EXPECT_EQ(current["revision"].get<int64_t>(), 2);
 
+#if defined(_WIN32)
     CloseHandle(guard.h);
     guard.h = INVALID_HANDLE_VALUE;
+#endif
     Reopen();
     const int32_t reopened =
         FindAsset(m_Session, "assets/gp01/tex/pad_pending.png");
