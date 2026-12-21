@@ -75,10 +75,6 @@ class EditorSession;
 
 class EngineHost {
 public:
-    /// EC-M2.1: forward declaration so the ring types can appear in the fetch
-    /// declarations before their private definition lower in this header.
-    struct AsyncReadbackSlot;
-    struct AsyncReadbackPool;
     EngineHost();
     ~EngineHost() noexcept;
 
@@ -530,6 +526,10 @@ private:
                                     RuntimeResult* result,
                                     bool topLeft = false);
     /// Moves any queued copy whose fence has signalled into the "ready" state.
+    // EC-M2.1: ring types are private; declared here so the fetch helpers can
+    // name them before their definition lower in this header.
+    struct AsyncReadbackSlot;
+    struct AsyncReadbackPool;
     void PromoteAsyncReadbackSlots(AsyncReadbackPool& pool, bool& failed);
     /// Queues a copy into the next free slot of `pool`.
     /// Returns 0 when the copy was queued (or when every slot is still busy)
