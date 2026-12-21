@@ -90,14 +90,18 @@ namespace Engine::Content {
         bool        ContainsPath(const std::string& path) const;
 
         void Unregister(const ResourceGUID& guid);
-        void Clear() { m_ByGuid.clear(); m_ByPath.clear(); }
+        void Clear() { m_ByGuid.clear(); m_ByPath.clear(); m_Order.clear(); }
         size_t Count() const { return m_ByGuid.size(); }
 
-        /// 遍历所有资产条目（Asset Browser 用）
+        /// 遍历所有资产条目（Asset Browser 用）。顺序为注册/清单顺序，
+        /// 跨标准库库确定（不能依赖 unordered_map 的迭代序）。
         std::vector<AssetEntry> GetAllEntries() const {
             std::vector<AssetEntry> result;
-            result.reserve(m_ByGuid.size());
-            for (const auto& [hex, e] : m_ByGuid) result.push_back(e);
+            result.reserve(m_Order.size());
+            for (const std::string& key : m_Order) {
+                auto it = m_ByGuid.find(key);
+                if (it != m_ByGuid.end()) result.push_back(it->second);
+            }
             return result;
         }
 
@@ -113,6 +117,9 @@ namespace Engine::Content {
     private:
         std::unordered_map<std::string, AssetEntry> m_ByGuid;   // key = guid.ToHex()
         std::unordered_map<std::string, ResourceGUID> m_ByPath; // key = path
+        /// 注册顺序（清单导入顺序）：资产索引/序列化/遍历必须稳定，
+        /// 不能受 unordered_map 迭代序影响（MSVC 与 libstdc++ 不同）。
+        std::vector<std::string> m_Order;
     };
 
 } // namespace Engine::Content
