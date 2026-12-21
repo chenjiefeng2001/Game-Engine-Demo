@@ -36,7 +36,13 @@ namespace Engine {
             const __m128 a = _mm_loadu_ps(dst + i);
             const __m128 b = _mm_loadu_ps(src + i);
             // 与标量 a + t*(b-a) 相同运算序列，结果逐位一致。
+#if defined(__FMA__)
+            // FMA 可用时两处都显式使用，否则编译器可能只融合其中一处
+            // （Jolt 把 -mfma 传播给整个 EngineCore；见 AnimationBlend::LERP）。
+            const __m128 r = _mm_fmadd_ps(vw, _mm_sub_ps(b, a), a);
+#else
             const __m128 r = _mm_add_ps(a, _mm_mul_ps(vw, _mm_sub_ps(b, a)));
+#endif
             _mm_storeu_ps(dst + i, r);
         }
 #endif

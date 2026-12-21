@@ -17,14 +17,34 @@
 #include "GL46ShaderSources.g.h"   // GENERATED — assets/shaders/*.comp.glsl 嵌入（Phase 1 单一真理源）
 #include <GLFW/glfw3.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <vector>
+#if defined(__linux__)
+#include <execinfo.h>
+#endif
 
 namespace Engine {
 namespace RHI {
 
 static Logger s_Log("GL46Device");
+
+static void APIENTRY GlDebugOutput(GLenum source, GLenum type, GLuint id,
+                                   GLenum severity, GLsizei length,
+                                   const GLchar* message,
+                                   const void* userParam) {
+    (void)source; (void)type; (void)id; (void)severity; (void)length;
+    (void)userParam;
+    std::fprintf(stderr, "[GL DEBUG] %s\n", message ? message : "(null)");
+#if defined(__linux__)
+    // Under ENGINE_GL_DEBUG the message alone rarely names the offending engine
+    // call, so print the stack of the GL call that raised it.
+    void* frames[24];
+    const int n = backtrace(frames, 24);
+    backtrace_symbols_fd(frames, n, 2);
+#endif
+}
 
 struct GL46Device::Impl { bool initialized{false}; };
 
@@ -135,6 +155,15 @@ bool GL46Device::InitializeWithGLContext(GladGLContext* glContext, uint32_t widt
        << ") — OpenGL " << (version ? version : "?");
     m_DeviceName = ss.str();
     s_Log.Info("[GL46] Device initialized: {}", m_DeviceName);
+
+    // Opt-in debug output (ENGINE_GL_DEBUG=1): Mesa then reports the precise
+    // reason for API errors (e.g. why glDrawElements raised
+    // GL_INVALID_OPERATION), which is otherwise just a bare error code.
+    if (std::getenv("ENGINE_GL_DEBUG") && m_GL->DebugMessageCallback) {
+        m_GL->Enable(GL_DEBUG_OUTPUT);
+        m_GL->Enable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        m_GL->DebugMessageCallback(&GlDebugOutput, nullptr);
+    }
 
     if (!CompileComputeShaders()) {
         s_Log.Error("Failed to compile compute shaders — stub fallback");
