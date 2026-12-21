@@ -90,8 +90,8 @@ add_library(EngineCore STATIC
 # FMA is available. Disable contraction for both animation TUs.
 if(NOT MSVC)
     set_source_files_properties(
-        src/Animation/AnimationBatch.cpp
-        src/Animation/AnimationBlend.cpp
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Animation/AnimationBatch.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Animation/AnimationBlend.cpp"
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 

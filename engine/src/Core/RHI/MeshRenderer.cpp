@@ -884,6 +884,11 @@ namespace Engine {
     }
 
     void MeshRenderer::ApplyShadowUniforms(Shader& shader) {
+        // Pin the shadow sampler to its own unit even when shadows are off:
+        // an unset sampler2DShadow defaults to unit 0 next to sampler2D
+        // uniforms, and Mesa rejects a draw where two sampler types share a
+        // unit (NVIDIA silently accepts it).
+        shader.SetInt("u_ShadowMap", 3);
         if (m_ShadowEnabled && m_ShadowMapper && m_ShadowMapper->IsValid()) {
             const uint32_t tex = m_ShadowMapper->GetGLTextureName();
             if (tex != 0) {
@@ -891,7 +896,6 @@ namespace Engine {
                     dynamic_cast<OpenGLGraphicsFactory*>(&m_Factory);
                 if (glFactory) {
                     glFactory->GetGLContext().BindTextureUnit(3, tex);
-                    shader.SetInt("u_ShadowMap", 3);
                 }
             }
             const auto& csmData = m_ShadowMapper->GetCSMData();

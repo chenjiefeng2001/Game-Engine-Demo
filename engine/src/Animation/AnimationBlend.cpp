@@ -22,7 +22,16 @@ namespace Engine {
     // ════════════════════════════════════════════
 
     float32 AnimationBlend::LERP(float32 a, float32 b, float32 t) {
+        // Jolt propagates -mavx2/-mfma to every consumer of its target on
+        // GCC/Clang x86 builds, and compilers fuse the SSE kernel's
+        // multiply+add into an FMA regardless of -ffp-contract. Mirror the
+        // FMA explicitly so the scalar reference and the SSE kernel stay
+        // bit-identical (SoAPoseBufferTest.BlendComponentMatchesScalarLerpBitExact).
+#if defined(__FMA__)
+        return std::fma(t, b - a, a);
+#else
         return a + t * (b - a);
+#endif
     }
 
     // ════════════════════════════════════════════

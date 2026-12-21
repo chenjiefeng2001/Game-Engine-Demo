@@ -260,53 +260,59 @@ namespace Engine {
     void OpenGLShader::Bind() const { m_GL.UseProgram(m_RendererID); }
     void OpenGLShader::Unbind() const { m_GL.UseProgram(0); }
 
+// Uniform setters use the DSA glProgramUniform* entry points: glUniform*
+// silently no-ops (GL_INVALID_OPERATION) when another program is bound, which
+// left sampler uniforms (e.g. u_ShadowMap) at unit 0 and made Mesa abort the
+// draw with two sampler types on one unit. Program-targeted setters are
+// independent of the currently bound program.
+
 void OpenGLShader::SetMat4(const std::string& name, const float* data) {
     GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
     if (location != -1)
-        m_GL.UniformMatrix4fv(location, 1, GL_FALSE, data);
+        m_GL.ProgramUniformMatrix4fv(m_RendererID, location, 1, GL_FALSE, data);
 }
 
 void OpenGLShader::SetMat4Array(const std::string& name, const float* data, int count) {
     if (count <= 0) return;
     GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
     if (location != -1)
-        m_GL.UniformMatrix4fv(location, count, GL_FALSE, data);
+        m_GL.ProgramUniformMatrix4fv(m_RendererID, location, count, GL_FALSE, data);
 }
 
     void OpenGLShader::SetVec2(const std::string& name, const float* data) {
         GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
         if (location != -1)
-            m_GL.Uniform2fv(location, 1, data);
+            m_GL.ProgramUniform2fv(m_RendererID, location, 1, data);
     }
 
     void OpenGLShader::SetVec3(const std::string& name, const float* data) {
         GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
         if (location != -1)
-            m_GL.Uniform3fv(location, 1, data);
+            m_GL.ProgramUniform3fv(m_RendererID, location, 1, data);
     }
 
     void OpenGLShader::SetVec4(const std::string& name, const float* data) {
         GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
         if (location != -1)
-            m_GL.Uniform4fv(location, 1, data);
+            m_GL.ProgramUniform4fv(m_RendererID, location, 1, data);
     }
 
     void OpenGLShader::SetMat3(const std::string& name, const float* data) {
         GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
         if (location != -1)
-            m_GL.UniformMatrix3fv(location, 1, GL_FALSE, data);
+            m_GL.ProgramUniformMatrix3fv(m_RendererID, location, 1, GL_FALSE, data);
     }
 
     void OpenGLShader::SetFloat(const std::string& name, float value) {
         GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
         if (location != -1)
-            m_GL.Uniform1f(location, value);
+            m_GL.ProgramUniform1f(m_RendererID, location, value);
     }
 
     void OpenGLShader::SetInt(const std::string& name, int value) {
         GLint location = m_GL.GetUniformLocation(m_RendererID, name.c_str());
         if (location != -1)
-            m_GL.Uniform1i(location, value);
+            m_GL.ProgramUniform1i(m_RendererID, location, value);
     }
 
     // ════════════════════════════════════════════════

@@ -48,6 +48,7 @@ bool TextRenderer::Initialize(IRenderContext& context) {
         "C:/Windows/Fonts/simhei.ttf",      // 黑体
         "C:/Windows/Fonts/arial.ttf",       // Arial (纯英文)
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", // Linux
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", // Linux (fonts-noto-cjk)
         "/System/Library/Fonts/PingFang.ttc", // macOS
     };
 
