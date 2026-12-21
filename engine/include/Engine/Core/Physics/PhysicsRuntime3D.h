@@ -49,8 +49,9 @@ namespace Engine {
             float32 gravityScale       = 1.0f;
         };
 
-        bool Start(Scene& scene, std::string* error = nullptr,
-                   const Config& config = Config{});
+        bool Start(Scene& scene, std::string* error = nullptr);
+        bool Start(Scene& scene, std::string* error,
+                   const Config& config);
         void Stop();
         bool Step(float32 realDt, std::string* error = nullptr);
 

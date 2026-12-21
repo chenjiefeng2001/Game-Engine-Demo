@@ -60,6 +60,10 @@ PhysicsRuntime2D::~PhysicsRuntime2D() {
     Stop();
 }
 
+bool PhysicsRuntime2D::Start(Scene& scene, std::string* error) {
+    return Start(scene, error, Config{});
+}
+
 bool PhysicsRuntime2D::Start(Scene& scene, std::string* error,
                              const Config& config) {
     Stop();
