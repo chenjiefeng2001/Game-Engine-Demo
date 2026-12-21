@@ -8,6 +8,7 @@
 #include "Engine/Core/Content/Utf8Path.h"
 #include "Engine/Core/Log.h"
 
+#include <algorithm>
 #include <fstream>
 #include <random>
 
@@ -29,6 +30,7 @@ ResourceGUID ContentRegistry::Import(const std::string& path, AssetType type) {
     AssetEntry e;
     e.guid = guid; e.path = path; e.type = type;
     m_ByGuid[guid.ToHex()] = e;
+    m_Order.push_back(guid.ToHex());
     m_ByPath[path] = guid;
     return guid;
 }
@@ -57,6 +59,7 @@ bool ContentRegistry::RegisterExplicit(const ResourceGUID& guid,
     AssetEntry e;
     e.guid = guid; e.path = path; e.type = type;
     m_ByGuid[guid.ToHex()] = e;
+    m_Order.push_back(guid.ToHex());
     m_ByPath[path] = guid;
     return true;
 }
@@ -80,10 +83,13 @@ bool ContentRegistry::ContainsPath(const std::string& path) const {
 }
 
 void ContentRegistry::Unregister(const ResourceGUID& guid) {
-    auto it = m_ByGuid.find(guid.ToHex());
+    const std::string key = guid.ToHex();
+    auto it = m_ByGuid.find(key);
     if (it != m_ByGuid.end()) {
         m_ByPath.erase(it->second.path);
         m_ByGuid.erase(it);
+        m_Order.erase(std::remove(m_Order.begin(), m_Order.end(), key),
+                      m_Order.end());
     }
 }
 
@@ -91,7 +97,10 @@ std::string ContentRegistry::SerializeManifest() const {
     nlohmann::json j;
     j["version"] = 1;
     j["assets"] = nlohmann::json::array();
-    for (const auto& [hex, e] : m_ByGuid) {
+    for (const std::string& hex : m_Order) {
+        auto it = m_ByGuid.find(hex);
+        if (it == m_ByGuid.end()) continue;
+        const AssetEntry& e = it->second;
         j["assets"].push_back({
             { "guid", hex },
             { "path", e.path },

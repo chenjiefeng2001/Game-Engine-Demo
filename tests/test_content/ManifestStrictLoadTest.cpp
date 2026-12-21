@@ -129,6 +129,31 @@ TEST_F(ManifestStrictLoadTest, AcceptsValidManifestAndCanonicalizesPaths) {
     EXPECT_EQ(reg.TypeOf(ResourceGUID::FromHex(kGuidB)), AssetType::Script);
 }
 
+TEST_F(ManifestStrictLoadTest, PreservesManifestOrderAcrossEnumerationAndSerialization) {
+    const char* kGuidC = "c1000000000000000000000000000001";
+    const std::string manifest = WriteJson(
+        "ordered.json",
+        Manifest({Entry(kGuidB, "assets/z_last.png"),
+                  Entry(kGuidA, "assets/m_mid.lua", "Script"),
+                  Entry(kGuidC, "assets/a_first.png")}));
+
+    ContentRegistry reg;
+    ASSERT_TRUE(reg.LoadManifest(manifest));
+    const std::vector<Engine::Content::AssetEntry> entries =
+        reg.GetAllEntries();
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_EQ(entries[0].guid, ResourceGUID::FromHex(kGuidB));
+    EXPECT_EQ(entries[1].guid, ResourceGUID::FromHex(kGuidA));
+    EXPECT_EQ(entries[2].guid, ResourceGUID::FromHex(kGuidC));
+
+    const nlohmann::json serialized =
+        nlohmann::json::parse(reg.SerializeManifest());
+    ASSERT_EQ(serialized["assets"].size(), 3u);
+    EXPECT_EQ(serialized["assets"][0]["path"], "assets/z_last.png");
+    EXPECT_EQ(serialized["assets"][1]["path"], "assets/m_mid.lua");
+    EXPECT_EQ(serialized["assets"][2]["path"], "assets/a_first.png");
+}
+
 // ── 损坏 / 截断 / 版本 / 字段 / 类型 ────────────────────────────
 
 TEST_F(ManifestStrictLoadTest, CorruptJsonLeavesRegistryUnchanged) {
