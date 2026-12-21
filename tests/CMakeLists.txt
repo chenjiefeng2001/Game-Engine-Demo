@@ -509,7 +509,7 @@ add_custom_command(TARGET test_assetimport_commit POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:EditorBridge> $<TARGET_FILE_DIR:test_assetimport_commit>)
 add_test(NAME test_assetimport_commit COMMAND test_assetimport_commit)
-set_tests_properties(test_assetimport_commit PROPERTIES TIMEOUT 300)
+set_tests_properties(test_assetimport_commit PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # P6-1B B5-G5: production render end-to-end pixel proof
 add_executable(test_mesh_pixel

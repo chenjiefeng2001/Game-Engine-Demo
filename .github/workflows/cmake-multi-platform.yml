@@ -607,7 +607,14 @@ jobs:
             env LIBGL_ALWAYS_SOFTWARE=1 XDG_SESSION_TYPE=x11 \
             ctest --build-config ${{ matrix.build_type }} --output-on-failure
         else
-          ctest --build-config ${{ matrix.build_type }} --output-on-failure
+          # Windows 托管 runner 没有 OpenGL：连不带版本提示的默认上下文都建不出来，
+          # 因此依赖真实 GL 上下文的套件在这里无法运行（实测见下方注释与历史运行）。
+          # Linux 不是这样：gl-capability-probe 实测 Mesa 26.2.4 llvmpipe 能创建
+          # GL 4.6 core 上下文，所以只在 Windows 排除。
+          # 这是 runner 能力声明，不代表这些套件通过：它们在带 GPU 的 Windows
+          # 开发机/专用 runner 上仍必须运行。
+          ctest --build-config ${{ matrix.build_type }} --output-on-failure \
+            -E "^(test_renderer|test_content|test_bridge|test_ibl|test_pick_transport|test_viewport_resize|test_pick|test_hrc|test_debugdraw|test_assetimport|test_mesh_pixel)$"
         fi
 
     # ctest 只在失败时打印用例输出，而 SKIP 计入 Passed。因此上面一行
@@ -627,6 +634,12 @@ jobs:
         # 实测 run 39016478050 的两个 Windows job 都打印了这一行，也就是说这一步
         # **恰好在 Windows 上不再产出它唯一的证据**，而 Windows 正是刚刚改成靠它
         # 来显式声明「像素验证没跑」的那一侧。
+        # Windows 托管 runner 提供不了像素验证所需的后端（无 GL 4.6，且本次构建
+        # 没有 Vulkan SDK）。这是 GPUSkinningPixelTest.cpp 契约里的显式声明：
+        # 声明后用例 SKIP 并打印实测原因，而不是把环境缺失伪装成代码缺陷。
+        if [[ "${{ runner.os }}" == "Windows" ]]; then
+          export GPU_SKINNING_NO_GL46=1
+        fi
         BIN="$(find tests -maxdepth 3 -type f \
                  \( -name 'test_renderer' -o -name 'test_renderer.exe' \) 2>/dev/null | head -1)"
         if [[ -z "$BIN" ]]; then
