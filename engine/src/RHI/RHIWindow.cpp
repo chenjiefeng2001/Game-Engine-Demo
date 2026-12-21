@@ -19,8 +19,10 @@
 #include <cstdio>
 #include <exception>
 
+#ifdef _WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#endif
 
 namespace Engine { namespace RHI {
 
@@ -54,7 +56,9 @@ RHIWindow::RHIWindow(int width, int height, const std::string& title, RHIBackend
         return;
     }
 
+#ifdef _WIN32
     m_HWND = glfwGetWin32Window(m_Window);
+#endif
 
     std::printf("  [RHIWindow] Created %dx%d window (backend=%d)\n",
                 width, height, static_cast<int>(backend));
