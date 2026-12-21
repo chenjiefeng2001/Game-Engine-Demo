@@ -635,6 +635,24 @@ jobs:
     # "test_renderer ... Passed" **不能**被读成 GPU 像素已验证。此处单独重跑
     # GPU 蒙皮用例并把 SKIP 原因打进日志，让"没验证"这件事在 CI 上显式可见，
     # 而不是藏在一个绿色对勾后面。
+    # A crashing test on Linux is otherwise only an exit code: CrashHandler is
+    # Windows-only. Re-run the crashing executables under gdb (batch) so the
+    # job log carries a stack for the next fix; never gates the build.
+    - name: Diagnose Linux test crashes under gdb
+      if: failure() && runner.os == 'Linux'
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ steps.strings.outputs.build-output-dir }}
+      run: |
+        command -v gdb > /dev/null || sudo apt-get install -y gdb || true
+        for t in tests/test_renderer tests/test_bridge; do
+          [[ -x "$t" ]] || continue
+          echo "===== gdb $t ====="
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            env LIBGL_ALWAYS_SOFTWARE=1 XDG_SESSION_TYPE=x11 \
+            gdb -batch -ex run -ex "bt 25" --args "$t" 2>&1 | tail -80 || true
+        done
+
     - name: Report GPU skinning verification status
       # 必须 always()：套件红的时候恰恰最需要知道 GPU 像素到底验没验，
       # 若跟随前置步骤失败而被跳过，这条证据就永远丢了。
@@ -718,7 +736,7 @@ jobs:
       with:
         name: Crash-Reports-${{ matrix.os }}-${{ matrix.c_compiler }}-${{ github.sha }}
         path: |
-          ${{ steps.strings.outputs.build-output-dir }}/crashes
+          ${{ steps.strings.outputs.build-output-dir }}/**/crashes
           ${{ github.workspace }}/crashes
         if-no-files-found: ignore
 
