@@ -93,7 +93,8 @@ jobs:
           libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
           libgl1-mesa-dev libgl1-mesa-dri libwayland-dev wayland-protocols \
           libxkbcommon-dev xvfb pkg-config \
-          libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
+          libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
+          fonts-noto-cjk
 
     - name: Set reusable strings
       id: strings
@@ -459,7 +460,12 @@ jobs:
       run: |
         set -euo pipefail
         if [[ -n "${ASAN_RUNTIME_DIR:-}" ]]; then
-          export PATH="$ASAN_RUNTIME_DIR:$PATH"
+          # Git Bash PATH entries must be POSIX paths: a raw Windows path
+          # ("C:\Program Files\...") contains a colon and is split into two
+          # broken entries, which is why exporting it verbatim did not stop
+          # the silent exit-127 from the ASan-instrumented AssetBakery.
+          ASAN_DIR_POSIX="$(cygpath -u "$ASAN_RUNTIME_DIR" 2>/dev/null || echo "$ASAN_RUNTIME_DIR")"
+          export PATH="$ASAN_DIR_POSIX:$PATH"
         fi
         # 不要把 ${{ steps.strings.outputs.build-output-dir }} 插进 bash 双引号里：
         # 该值在 Windows 上形如 D:\a\Game-Engine-Demo\Game-Engine-Demo\build，
@@ -600,7 +606,7 @@ jobs:
         # 正好盖住最需要被发现的回归。现在任一平台拿不到后端都是**失败**。
         # 声明机制本身仍保留（它是 opt-in 的），只是当前没有平台再声明。
         if [[ -n "${ASAN_RUNTIME_DIR:-}" ]]; then
-          export PATH="$ASAN_RUNTIME_DIR:$PATH"
+          export PATH="$(cygpath -u "$ASAN_RUNTIME_DIR" 2>/dev/null || echo "$ASAN_RUNTIME_DIR"):$PATH"
         fi
         if [[ "${{ runner.os }}" == "Linux" ]]; then
           xvfb-run -a -s "-screen 0 1280x800x24" \
@@ -693,6 +699,20 @@ jobs:
         name: HRC-Receipt-${{ matrix.os }}-${{ matrix.c_compiler }}-${{ github.sha }}
         path: ${{ steps.strings.outputs.build-output-dir }}/Testing/Temporary/LastTest.log
         if-no-files-found: warn
+
+    # Crashes (segfault/abort) are captured by the engine CrashHandler into a
+    # cwd-relative `crashes/` directory; without uploading it a crash in CI is
+    # just an exit code. Test cwds differ (build dir vs source dir), so both
+    # locations are collected.
+    - name: Upload crash reports
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Crash-Reports-${{ matrix.os }}-${{ matrix.c_compiler }}-${{ github.sha }}
+        path: |
+          ${{ steps.strings.outputs.build-output-dir }}/crashes
+          ${{ github.workspace }}/crashes
+        if-no-files-found: ignore
 
     # ═══════════════════════════════════════════════════════════════
     # 打包构建产物：收集可执行文件 + 依赖资源
