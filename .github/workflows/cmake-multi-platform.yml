@@ -482,7 +482,15 @@ jobs:
           exit 1
         fi
         echo "using bakery: $BAKERY"
-        "$BAKERY" --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene
+        if ! "$BAKERY" --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene; then
+          echo "AssetBakery failed; collecting loader diagnostics"
+          ls -la "$(dirname "$BAKERY")" || true
+          echo "PATH=$PATH"
+          # cmd prints the loader's missing-module message (Git Bash only
+          # maps it to a silent 127).
+          cmd //c "\"$(cygpath -w "$BAKERY")\"" 2>&1 | head -5 || true
+          exit 1
+        fi
         "$BAKERY" --dogfood-scenes assets/scenes
         # 立刻验证产物落在测试真正会去读的位置，而不是相信命令返回 0。
         for f in assets/gp01/Main.scene \
