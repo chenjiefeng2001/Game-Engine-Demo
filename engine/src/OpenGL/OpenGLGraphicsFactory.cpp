@@ -35,6 +35,15 @@ namespace {
         const char* value = std::getenv(name);
         return value && std::strcmp(value, "1") == 0;
     }
+
+    // Opt-in (ENGINE_GL_DEBUG=1) debug output for the whole test suite:
+    // Mesa then names the API error that made a draw fail instead of just
+    // discarding it. Installed on the factory's context, which every
+    // OpenGLContext created by the factory references.
+    void APIENTRY GlDebugCallback(GLenum, GLenum, GLuint, GLenum, GLsizei,
+                                  const GLchar* message, const void*) {
+        std::fprintf(stderr, "[GL DEBUG] %s\n", message ? message : "");
+    }
 }
 
 namespace Engine {
@@ -75,6 +84,12 @@ namespace Engine {
 			{
 				m_GladReady = true;
 				s_Log.Info("OpenGL {}.{} loaded", GLAD_VERSION_MAJOR(version), GLAD_VERSION_MINOR(version));
+			}
+			if (std::getenv("ENGINE_GL_DEBUG") && m_GL.DebugMessageCallback)
+			{
+				m_GL.Enable(GL_DEBUG_OUTPUT);
+				m_GL.Enable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+				m_GL.DebugMessageCallback(&GlDebugCallback, nullptr);
 			}
 			glfwMakeContextCurrent(nullptr);
 			glfwDestroyWindow(tempWindow);
