@@ -433,6 +433,11 @@ jobs:
         if (-not $dll) { throw "clang_rt.asan_dynamic-*.dll not found under $inst" }
         Write-Host "ASan runtime: $($dll.FullName)"
         "$($dll.Directory.FullName)" >> $env:GITHUB_PATH
+        # GITHUB_PATH only affects later steps; export the directory as a
+        # normal env var too so bash steps can prepend it to their own PATH
+        # explicitly (the fixture step's bare exec otherwise dies with the
+        # silent Git Bash 127 when the loader cannot find the ASan DLL).
+        "ASAN_RUNTIME_DIR=$($dll.Directory.FullName)" >> $env:GITHUB_ENV
         # 记录到构建目录，便于事后核对「产物依赖的 DLL 来自哪里」
         New-Item -ItemType Directory -Force -Path $env:GITHUB_WORKSPACE\build | Out-Null
         Copy-Item $dll.FullName -Destination $env:GITHUB_WORKSPACE\build -Force
@@ -453,6 +458,9 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
+        if [[ -n "${ASAN_RUNTIME_DIR:-}" ]]; then
+          export PATH="$ASAN_RUNTIME_DIR:$PATH"
+        fi
         # 不要把 ${{ steps.strings.outputs.build-output-dir }} 插进 bash 双引号里：
         # 该值在 Windows 上形如 D:\a\Game-Engine-Demo\Game-Engine-Demo\build，
         # 反斜杠会被 bash 当转义符吃掉，路径直接损坏（RelWithDebInfo job 就这样
@@ -591,6 +599,9 @@ jobs:
         # 撤掉声明是刻意的：留着会把「Vulkan 建不起来」变成一次静默跳过，
         # 正好盖住最需要被发现的回归。现在任一平台拿不到后端都是**失败**。
         # 声明机制本身仍保留（它是 opt-in 的），只是当前没有平台再声明。
+        if [[ -n "${ASAN_RUNTIME_DIR:-}" ]]; then
+          export PATH="$ASAN_RUNTIME_DIR:$PATH"
+        fi
         if [[ "${{ runner.os }}" == "Linux" ]]; then
           xvfb-run -a -s "-screen 0 1280x800x24" \
             env LIBGL_ALWAYS_SOFTWARE=1 XDG_SESSION_TYPE=x11 \
