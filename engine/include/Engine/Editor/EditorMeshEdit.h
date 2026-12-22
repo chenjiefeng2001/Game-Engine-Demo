@@ -640,6 +640,57 @@ namespace Engine {
         return true;
     }
 
+    /// Flips the winding of every selected face and negates the normal (and
+    /// tangent handedness) of vertices that are used ONLY by flipped faces:
+    /// shared vertices keep their average normal so neighbouring faces stay
+    /// lit consistently. Duplicate face indices are collapsed; invalid input
+    /// leaves the mesh untouched.
+    inline bool FlipMeshFaces(Mesh& mesh, const std::vector<uint32>& faces) {
+        if (faces.empty() || !ValidateMeshIndices(mesh)) return false;
+        std::vector<uint32> indices = mesh.GetIndices();
+        const size_t faceCount = indices.size() / 3;
+        std::vector<uint32> selected;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(selected.begin(), selected.end(), face) ==
+                selected.end())
+                selected.push_back(face);
+        }
+        std::sort(selected.begin(), selected.end());
+        for (uint32 face : selected) {
+            std::swap(indices[face * 3 + 1], indices[face * 3 + 2]);
+        }
+
+        // A vertex is exclusive when every face referencing it is flipped.
+        std::vector<bool> flipped(mesh.GetVertices().size(), true);
+        std::vector<bool> seen(mesh.GetVertices().size(), false);
+        size_t cursor = 0;
+        for (size_t face = 0; face < faceCount; ++face) {
+            const bool isFlipped =
+                cursor < selected.size() && selected[cursor] == face;
+            if (isFlipped) ++cursor;
+            for (size_t corner = 0; corner < 3; ++corner) {
+                const uint32 v = indices[face * 3 + corner];
+                if (v >= flipped.size()) continue;
+                seen[v] = true;
+                if (!isFlipped) flipped[v] = false;
+            }
+        }
+
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        for (size_t v = 0; v < vertices.size(); ++v) {
+            if (!seen[v] || !flipped[v]) continue;
+            vertices[v].normal.x = -vertices[v].normal.x;
+            vertices[v].normal.y = -vertices[v].normal.y;
+            vertices[v].normal.z = -vertices[v].normal.z;
+            vertices[v].tangent.w = -vertices[v].tangent.w;
+        }
+
+        mesh.SetVertices(std::move(vertices));
+        mesh.SetIndices(std::move(indices));
+        return true;
+    }
+
     /// Welds selected vertices that lie within @p threshold of each other
     /// ("merge by distance"): the first vertex of a cluster survives, every
     /// index is remapped, triangles that become degenerate (two equal
