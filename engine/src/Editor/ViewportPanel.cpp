@@ -1609,6 +1609,21 @@ bool ViewportPanel::AssignMaterialToSelectedMeshFaces(uint32 materialIndex) {
       true);
 }
 
+bool ViewportPanel::CollapseSelectedMeshEdges() {
+  if (m_SelectionMode != SelectionMode::Edge ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> edges;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Edge) continue;
+    if (std::find(edges.begin(), edges.end(), hit.index) == edges.end())
+      edges.push_back(hit.index);
+  }
+  if (edges.empty()) return false;
+  return ApplyMeshEdit([&](Mesh& m) { return CollapseMeshEdges(m, edges); },
+                       true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1939,6 +1954,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           LoopCutSelectedMeshEdge();
         if (ImGui::MenuItem("Split Edge", nullptr, false, canEdit))
           SplitSelectedMeshEdge();
+        if (ImGui::MenuItem("Collapse Edges", nullptr, false, canEdit))
+          CollapseSelectedMeshEdges();
         if (ImGui::MenuItem("Subdivide Faces", nullptr, false, canEdit))
           SubdivideSelectedMeshFaces();
         if (ImGui::MenuItem("Merge by Distance (0.01)", nullptr, false,

@@ -260,6 +260,8 @@ namespace Engine {
         bool FlipSelectedMeshFaces();
         /// Assigns a material slot to every selected face (face mode only).
         bool AssignMaterialToSelectedMeshFaces(uint32 materialIndex);
+        /// Collapses selected edges, welding their endpoints (edge mode).
+        bool CollapseSelectedMeshEdges();
         /// Splits the whole edge loop through the selected edge (edge mode).
         bool LoopCutSelectedMeshEdge();
 
