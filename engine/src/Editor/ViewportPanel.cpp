@@ -1577,6 +1577,20 @@ bool ViewportPanel::MergeSelectedMeshVerticesByDistance(float threshold) {
       true);
 }
 
+bool ViewportPanel::FlipSelectedMeshFaces() {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit([&](Mesh& m) { return FlipMeshFaces(m, faces); }, true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1912,6 +1926,8 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Merge by Distance (0.01)", nullptr, false,
                             canEdit))
           MergeSelectedMeshVerticesByDistance(0.01f);
+        if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
+          FlipSelectedMeshFaces();
       }
       ImGui::Separator();
       const bool canSaveAsset = CanSaveSelectedMeshAsset();

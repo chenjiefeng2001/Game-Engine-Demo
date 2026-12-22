@@ -2488,6 +2488,50 @@ TEST(ViewportPanelMeshEdit, MergeByDistanceWeldsAndDropsDegenerateFaces) {
     EXPECT_EQ(spanMesh.GetSpans()[0].nodeName, "Kept");
 }
 
+TEST(ViewportPanelMeshEdit, FlipFacesReversesWindingAndExclusiveNormals) {
+    const auto makeQuad = []() {
+        std::vector<Engine::Vertex3D> vertices(4);
+        vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+        for (auto& v : vertices) {
+            v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+            v.tangent = Engine::Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        }
+        return Engine::Mesh(vertices, {0, 1, 2, 1, 2, 3});
+    };
+
+    // Flipping one face reverses its winding; only the vertex exclusive to it
+    // gets a negated normal (shared vertices keep the neighbour's average).
+    Engine::Mesh one = makeQuad();
+    ASSERT_TRUE(Engine::FlipMeshFaces(one, {0}));
+    EXPECT_EQ(one.GetIndices()[0], 0u);
+    EXPECT_EQ(one.GetIndices()[1], 2u);
+    EXPECT_EQ(one.GetIndices()[2], 1u);
+    EXPECT_EQ(one.GetIndices()[3], 1u) << "the neighbour keeps its winding";
+    EXPECT_FLOAT_EQ(one.GetVertices()[0].normal.z, -1.0f);
+    EXPECT_FLOAT_EQ(one.GetVertices()[0].tangent.w, -1.0f);
+    EXPECT_FLOAT_EQ(one.GetVertices()[1].normal.z, 1.0f);
+    EXPECT_FLOAT_EQ(one.GetVertices()[2].normal.z, 1.0f);
+
+    // Flipping both makes every vertex exclusive: all normals flip.
+    Engine::Mesh all = makeQuad();
+    ASSERT_TRUE(Engine::FlipMeshFaces(all, {0, 1}));
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ(all.GetVertices()[i].normal.z, -1.0f) << i;
+
+    // Duplicate indices collapse; rejections leave the mesh untouched.
+    Engine::Mesh dup = makeQuad();
+    ASSERT_TRUE(Engine::FlipMeshFaces(dup, {0, 0}));
+    EXPECT_EQ(dup.GetIndices()[1], 2u);
+    Engine::Mesh rejected = makeQuad();
+    EXPECT_FALSE(Engine::FlipMeshFaces(rejected, {}));
+    EXPECT_FALSE(Engine::FlipMeshFaces(rejected, {4}));
+    EXPECT_EQ(rejected.GetIndices()[1], 1u);
+    EXPECT_FLOAT_EQ(rejected.GetVertices()[0].normal.z, 1.0f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
