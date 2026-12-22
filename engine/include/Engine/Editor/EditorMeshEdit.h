@@ -640,6 +640,34 @@ namespace Engine {
         return true;
     }
 
+    /// Assigns @p materialIndex to every selected face and rebuilds the spans
+    /// from the resulting per-face materials; span metadata (node name and
+    /// source transform) is inherited from the span that covered the face
+    /// before. Faces that were not covered gain a span. All-or-nothing.
+    inline bool AssignMeshFaceMaterial(Mesh& mesh,
+                                       const std::vector<uint32>& faces,
+                                       uint32 materialIndex) {
+        if (faces.empty() || !ValidateMeshIndices(mesh)) return false;
+        const size_t faceCount = mesh.GetIndices().size() / 3;
+        std::vector<uint32> selected;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(selected.begin(), selected.end(), face) ==
+                selected.end())
+                selected.push_back(face);
+        }
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        std::vector<MeshFaceMaterial> faceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        for (uint32 face : selected) {
+            faceMaterials[face].covered = true;
+            faceMaterials[face].materialIndex = materialIndex;
+        }
+        mesh.SetSpans(
+            RebuildMeshSpansFromFaceMaterials(faceMaterials, oldSpans));
+        return true;
+    }
+
     /// Flips the winding of every selected face and negates the normal (and
     /// tangent handedness) of vertices that are used ONLY by flipped faces:
     /// shared vertices keep their average normal so neighbouring faces stay
