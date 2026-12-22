@@ -60,12 +60,12 @@ foreach ($line in $importLines) {
     }
 }
 
-$missing = 0
+$missing = @()
 foreach ($dll in $imports.Keys) {
     $resolved = Resolve-Import $dll
     if (-not $resolved) {
         Write-Host "UNRESOLVED DLL: $dll"
-        $missing += $imports[$dll].Count
+        foreach ($entry in $imports[$dll]) { $missing += "$dll!$entry" }
         continue
     }
     $exports = @{}
@@ -79,11 +79,40 @@ foreach ($dll in $imports.Keys) {
     foreach ($entry in $imports[$dll]) {
         if (-not $exports.ContainsKey($entry)) {
             Write-Host "MISSING ENTRYPOINT: $dll!$entry  (resolved: $resolved)"
-            $missing++
+            $missing += "$dll!$entry"
         }
     }
 }
-if ($missing -eq 0) {
+if ($missing.Count -eq 0) {
     Write-Host "all imported entry points resolve"
+    exit 0
+}
+
+# A missing entry point usually means the wrong copy of a DLL won the search
+# order. Look for same-named DLLs elsewhere and report which ones export the
+# missing symbols, so the workflow can point the loader at the right one.
+$wanted = @{}
+foreach ($item in $missing) {
+    $parts = $item -split '!'
+    if (-not $wanted.ContainsKey($parts[0])) { $wanted[$parts[0]] = @() }
+    $wanted[$parts[0]] += $parts[1]
+}
+$roots = @("$env:ProgramFiles", ${env:ProgramFiles(x86)}, 'C:\vcpkg', 'C:\tools')
+foreach ($dllName in $wanted.Keys) {
+    foreach ($root in $roots) {
+        if (-not $root -or -not (Test-Path $root)) { continue }
+        Get-ChildItem -Path $root -Recurse -Filter $dllName -File -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                $exports = @{}
+                foreach ($line in (& $Dumpbin /exports $_.FullName)) {
+                    if ($line -match '^\s+\d+\s+[0-9A-Fa-f]+\s+(?:[0-9A-Fa-f]+\s+)?(\S+)') {
+                        $exports[$Matches[1]] = $true
+                    }
+                }
+                $provides = $wanted[$dllName] | Where-Object { $exports.ContainsKey($_) }
+                $version = $_.VersionInfo.FileVersion
+                Write-Host "CANDIDATE: $($_.FullName) version=$version provides=$($provides -join ',')"
+            }
+    }
 }
 exit 0
