@@ -223,6 +223,11 @@ EDITOR_BRIDGE_API int32_t EditorBridge_RegisterMainThread(void) {
 EDITOR_BRIDGE_API EditorSessionHandle EditorSession_Create(void) {
     if (!IsMainThread()) return nullptr;
     if (!Engine::RegisterGlfwOwnerThread()) return nullptr;
+    // A persistent EngineHost owns the GLFW platform; the legacy session cannot
+    // acquire it (AcquireGlfwLifetime refuses), so refuse instead of handing
+    // out a session whose graphics factory never initialized. This is the
+    // documented EngineHost/EditorSession exclusion, not a GL-availability gate.
+    if (Engine::GlfwPersistentUsers() > 0) return nullptr;
     try {
         auto* session = new (std::nothrow) EditorSession();
         if (!session) return nullptr;

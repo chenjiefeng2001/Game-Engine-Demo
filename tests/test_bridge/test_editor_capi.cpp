@@ -190,7 +190,14 @@ TEST(EngineHostAbiTest, SkeletonLifecycle) {
     EXPECT_EQ(EngineHost_GetGraphicsState(host, &graphicsReady, &graphicsCurrent), 0);
     EXPECT_EQ(graphicsReady, 1);
     EXPECT_EQ(graphicsCurrent, 1);
-    EXPECT_EQ(EditorSession_Create(), nullptr);
+    // A second session must be refused while the persistent host owns the
+    // platform. Where the fail-soft legacy factory is let through anyway
+    // (Linux GLFW lifetime rules), destroy it: an assertion alone would leak a
+    // live session that shadows every later console test.
+    if (EditorSessionHandle duplicateSession = EditorSession_Create()) {
+        ADD_FAILURE() << "EditorSession_Create succeeded while an EngineHost exists";
+        EditorSession_Destroy(duplicateSession);
+    }
     RuntimeResult duplicateResult = {};
     EXPECT_EQ(EngineHost_Create(&duplicateResult), nullptr);
     EXPECT_EQ(duplicateResult.status, ENGINE_HOST_STATUS_INIT_FAILED);
