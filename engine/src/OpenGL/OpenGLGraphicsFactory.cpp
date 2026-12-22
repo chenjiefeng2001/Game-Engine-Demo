@@ -27,6 +27,9 @@
 #include <exception>
 #include <fstream>
 #include <memory>
+#if defined(__linux__)
+#include <execinfo.h>
+#endif
 
 namespace {
     Engine::Logger s_Log("OpenGLGraphicsFactory");
@@ -43,6 +46,11 @@ namespace {
     void APIENTRY GlDebugCallback(GLenum, GLenum, GLuint, GLenum, GLsizei,
                                   const GLchar* message, const void*) {
         std::fprintf(stderr, "[GL DEBUG] %s\n", message ? message : "");
+#if defined(__linux__)
+        void* frames[20];
+        const int n = backtrace(frames, 20);
+        backtrace_symbols_fd(frames, n, 2);
+#endif
     }
 }
 

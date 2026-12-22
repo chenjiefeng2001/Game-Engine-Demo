@@ -924,8 +924,21 @@ namespace Engine {
         shader.SetInt("u_ShadowEnabled", 0);
     }
 
-    MeshRenderer::AxisMesh MeshRenderer::GenerateAxes(float length) {
-        AxisMesh mesh;
+    void MeshRenderer::PinSamplerUnits(Shader& shader) {
+        // Sampler uniforms that no code path sets would otherwise all
+        // default to unit 0. Mesa rejects a draw where two sampler types
+        // share one unit (an unset samplerCube next to sampler2D), while
+        // other drivers silently accept it. Units match the texture
+        // bindings used by the lit paths (shadow 3, IBL 5/6/7, probes 8/9).
+        shader.SetInt("u_ShadowMap", 3);
+        shader.SetInt("u_IrradianceMap", 5);
+        shader.SetInt("u_PrefilterMap", 6);
+        shader.SetInt("u_BRDFLUT", 7);
+        shader.SetInt("u_ProbeMap", 8);
+        shader.SetInt("u_ProbeMap2", 9);
+    }
+
+    MeshRenderer::AxisMesh MeshRenderer::GenerateAxes(float length) {        AxisMesh mesh;
 
         // 3 条线段: 从原点沿 X/Y/Z 正方向和负方向延伸
         //   X = 红色, Y = 绿色, Z = 蓝色
@@ -1003,6 +1016,7 @@ namespace Engine {
         }
         m_Shader->SetVec3("u_ViewPos",        &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
+        PinSamplerUnits(*m_Shader);
 
         // 收集所有网格到批处理器
         batch.Begin(PrimitiveType::Triangles);
@@ -1163,6 +1177,7 @@ namespace Engine {
         Vec3 viewPos = GetViewPosition();
         lightShader->SetVec3("u_ViewPos", &viewPos.x);
         lightShader->SetVec3("u_AmbientColor", &m_AmbientColor.x);
+        PinSamplerUnits(*lightShader);
         lightShader->SetMat4("u_View", viewMatrix.Data());
 
         // 光源
@@ -1598,6 +1613,7 @@ namespace Engine {
         }
         m_Shader->SetVec3("u_ViewPos",        &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
+        PinSamplerUnits(*m_Shader);
         ApplyShadowUniforms(*m_Shader);
         m_Shader->SetFloat("u_Exposure", m_Exposure);
 
@@ -2246,6 +2262,7 @@ namespace Engine {
         }
         m_Shader->SetVec3("u_ViewPos",        &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
+        PinSamplerUnits(*m_Shader);
 
         // ── IBL uniform（E2.3）──
         // Units 5/6/7 are disjoint from base color (0), normal (1), height (2)
@@ -2255,9 +2272,6 @@ namespace Engine {
         // The units are pinned even when no IBL is bound: an unset
         // samplerCube defaults to unit 0 next to sampler2D uniforms, and Mesa
         // rejects the draw when two sampler types share one unit.
-        m_Shader->SetInt("u_IrradianceMap", 5);
-        m_Shader->SetInt("u_PrefilterMap", 6);
-        m_Shader->SetInt("u_BRDFLUT", 7);
         if (m_IBL != nullptr && m_IBL->IsValid()) {
             m_IBL->irradianceMap->Bind(5);
             m_IBL->prefilteredMap->Bind(6);
@@ -3161,6 +3175,7 @@ namespace Engine {
         }
         m_Shader->SetVec3("u_ViewPos",        &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor",   &m_AmbientColor.x);
+        PinSamplerUnits(*m_Shader);
 
         // 阴影 uniform
         ApplyShadowUniforms(*m_Shader);
@@ -3573,6 +3588,7 @@ namespace Engine {
         Vec3 viewPos = GetViewPosition();
         m_Shader->SetVec3("u_ViewPos",      &viewPos.x);
         m_Shader->SetVec3("u_AmbientColor", &m_AmbientColor.x);
+        PinSamplerUnits(*m_Shader);
         m_Shader->SetInt("u_LightCount", (int)m_Lights.size());
         for (size_t li = 0; li < m_Lights.size() && li < 4; ++li) {
             auto& L = m_Lights[li];
