@@ -487,7 +487,13 @@ jobs:
           echo "using the ASan runtime that provides the imports: $DIR"
           echo "ASAN_RUNTIME_DIR=$DIR" >> "$GITHUB_ENV"
           echo "$(cygpath -u "$DIR")" >> "$GITHUB_PATH"
-          export PATH="$(cygpath -u "$DIR"):$PATH"
+          # PATH order is not enough: an older runtime earlier in PATH (or the
+          # System32 CRT) still wins for some processes. Put the runtime next
+          # to every executable instead - the exe directory is searched first.
+          DIR_POSIX="$(cygpath -u "$DIR")"
+          find . -name '*.exe' -type f | while read -r exe; do
+            cp "$DIR_POSIX"/clang_rt.asan_dynamic-x86_64.dll "$(dirname "$exe")/" 2>/dev/null || true
+          done
           probe
         fi
 
