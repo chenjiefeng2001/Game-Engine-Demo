@@ -251,6 +251,9 @@ namespace Engine {
                                     uint32 segments = 1u);
         /// Splits the selected edge at its midpoint (edge mode only).
         bool SplitSelectedMeshEdge();
+        /// Subdivides every selected face into four triangles through shared
+        /// edge midpoints (face mode only).
+        bool SubdivideSelectedMeshFaces();
         /// Splits the whole edge loop through the selected edge (edge mode).
         bool LoopCutSelectedMeshEdge();
 

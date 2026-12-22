@@ -1543,6 +1543,21 @@ bool ViewportPanel::BevelSelectedMeshFaces(float insetFraction, float depth,
       true);
 }
 
+bool ViewportPanel::SubdivideSelectedMeshFaces() {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return SubdivideMeshFaces(m, faces); }, true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1873,6 +1888,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           LoopCutSelectedMeshEdge();
         if (ImGui::MenuItem("Split Edge", nullptr, false, canEdit))
           SplitSelectedMeshEdge();
+        if (ImGui::MenuItem("Subdivide Faces", nullptr, false, canEdit))
+          SubdivideSelectedMeshFaces();
       }
       ImGui::Separator();
       const bool canSaveAsset = CanSaveSelectedMeshAsset();

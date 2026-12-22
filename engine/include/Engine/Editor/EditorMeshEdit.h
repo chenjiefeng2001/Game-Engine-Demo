@@ -530,6 +530,116 @@ namespace Engine {
         return ExtrudeMeshFaceList(mesh, uniqueFaces, offsets);
     }
 
+    /// Midpoint vertex for subdivision: every attribute is the average of the
+    /// two endpoints (tangent handedness keeps the first endpoint's sign).
+    inline Vertex3D MidpointMeshVertex(const Vertex3D& a, const Vertex3D& b) {
+        Vertex3D out = a;
+        out.position = Vec3((a.position.x + b.position.x) * 0.5f,
+                            (a.position.y + b.position.y) * 0.5f,
+                            (a.position.z + b.position.z) * 0.5f);
+        out.normal = Vec3((a.normal.x + b.normal.x) * 0.5f,
+                          (a.normal.y + b.normal.y) * 0.5f,
+                          (a.normal.z + b.normal.z) * 0.5f);
+        out.texCoord = Vec2((a.texCoord.x + b.texCoord.x) * 0.5f,
+                            (a.texCoord.y + b.texCoord.y) * 0.5f);
+        out.tangent = Vec4((a.tangent.x + b.tangent.x) * 0.5f,
+                           (a.tangent.y + b.tangent.y) * 0.5f,
+                           (a.tangent.z + b.tangent.z) * 0.5f, a.tangent.w);
+        out.color = Vec4((a.color.x + b.color.x) * 0.5f,
+                         (a.color.y + b.color.y) * 0.5f,
+                         (a.color.z + b.color.z) * 0.5f,
+                         (a.color.w + b.color.w) * 0.5f);
+        out.uv1 = Vec2((a.uv1.x + b.uv1.x) * 0.5f,
+                       (a.uv1.y + b.uv1.y) * 0.5f);
+        out.uv2 = Vec2((a.uv2.x + b.uv2.x) * 0.5f,
+                       (a.uv2.y + b.uv2.y) * 0.5f);
+        return out;
+    }
+
+    /// Face subdivision (standard editor "subdivide"): every selected triangle
+    /// becomes four triangles through its edge midpoints. Midpoints are shared
+    /// between selected faces that share an edge, so the selection stays
+    /// watertight and no duplicate vertices appear. Edges bordering an
+    /// unselected face are split on the selected side only: the neighbour
+    /// keeps its original edge (a T-junction by design, matching the minimal
+    /// non-destructive behaviour). Face materials are inherited by all four
+    /// children and spans are rebuilt from them. All-or-nothing.
+    inline bool SubdivideMeshFaces(Mesh& mesh, const std::vector<uint32>& faces) {
+        if (faces.empty() || !ValidateMeshIndices(mesh)) return false;
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3;
+        std::vector<uint32> selected;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(selected.begin(), selected.end(), face) ==
+                selected.end())
+                selected.push_back(face);
+        }
+        std::sort(selected.begin(), selected.end());
+
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::unordered_map<uint64, uint32> midpointCache;
+        const auto midpoint = [&](uint32 x, uint32 y) {
+            const uint64 key =
+                (static_cast<uint64>((std::min)(x, y)) << 32) |
+                static_cast<uint64>((std::max)(x, y));
+            const auto cached = midpointCache.find(key);
+            if (cached != midpointCache.end()) return cached->second;
+            const uint32 index = static_cast<uint32>(vertices.size());
+            vertices.push_back(MidpointMeshVertex(vertices[x], vertices[y]));
+            midpointCache.emplace(key, index);
+            return index;
+        };
+
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size() * 4);
+        std::vector<MeshFaceMaterial> faceMaterials;
+        faceMaterials.reserve(faceCount * 4);
+        size_t cursor = 0;
+        for (size_t face = 0; face < faceCount; ++face) {
+            const MeshFaceMaterial material = face < oldFaceMaterials.size()
+                                                  ? oldFaceMaterials[face]
+                                                  : MeshFaceMaterial{};
+            const bool isSelected =
+                cursor < selected.size() && selected[cursor] == face;
+            if (isSelected) ++cursor;
+            const uint32 a = oldIndices[face * 3];
+            const uint32 b = oldIndices[face * 3 + 1];
+            const uint32 c = oldIndices[face * 3 + 2];
+            if (!isSelected) {
+                indices.push_back(a);
+                indices.push_back(b);
+                indices.push_back(c);
+                faceMaterials.push_back(material);
+                continue;
+            }
+            const uint32 ab = midpoint(a, b);
+            const uint32 bc = midpoint(b, c);
+            const uint32 ca = midpoint(c, a);
+            // Winding matches the parent triangle for all four children.
+            const uint32 children[4][3] = {
+                {a, ab, ca}, {ab, b, bc}, {ca, bc, c}, {ab, bc, ca}};
+            for (const auto& child : children) {
+                indices.push_back(child[0]);
+                indices.push_back(child[1]);
+                indices.push_back(child[2]);
+                faceMaterials.push_back(material);
+            }
+        }
+
+        mesh.SetVertices(std::move(vertices));
+        mesh.SetIndices(std::move(indices));
+        mesh.SetSpans(hadSpans ? RebuildMeshSpansFromFaceMaterials(
+                                    faceMaterials, oldSpans)
+                              : std::vector<MeshSpan>{});
+        return true;
+    }
+
     /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
     /// cap plus three rim bands. Inner positions move toward the face centroid
     /// by @p insetFraction (strictly between 0 and 1) and offset along the
