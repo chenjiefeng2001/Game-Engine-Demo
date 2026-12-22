@@ -458,9 +458,10 @@ jobs:
         New-Item -ItemType Directory -Force -Path $env:GITHUB_WORKSPACE\build | Out-Null
         Copy-Item $dll.FullName -Destination $env:GITHUB_WORKSPACE\build -Force
 
-    # Decides whether ASan binaries can run on this runner at all: if even a
-    # trivial test executable cannot start, the fixture step is not the problem
-    # and the ASan job is an environment capability, not a code defect.
+    # Decides whether ASan binaries can run on this runner at all, and repairs
+    # the runtime directory when the DLL the loader finds does not export what
+    # the linked binaries import (multiple MSVC toolsets are installed; the
+    # linker may have used a newer import library than the one next to cl.exe).
     - name: Probe whether an ASan test binary can start
       if: runner.os == 'Windows' && matrix.enable_asan == 'ON'
       continue-on-error: true
@@ -468,13 +469,26 @@ jobs:
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
       run: |
         EXE="$(find tests -maxdepth 3 -type f -name 'test_core.exe' 2>/dev/null | head -1)"
+        [[ -n "$EXE" ]] || exit 0
         echo "probe exe: $EXE"
-        if [[ -n "$EXE" ]]; then
-          powershell -NoProfile -Command "& '$(cygpath -w "$EXE")' --gtest_list_tests | Select-Object -First 2; Write-Host \"probe exit: \$LASTEXITCODE\""
-          # Names the exact imported entry point that the loader cannot find.
-          powershell -NoProfile -ExecutionPolicy Bypass \
-            -File "$GITHUB_WORKSPACE/tools/check_pe_imports.ps1" \
-            -Exe "$(cygpath -w "$EXE")" || true
+        probe() {
+          powershell -NoProfile -Command "& '$(cygpath -w "$EXE")' --gtest_list_tests | Select-Object -First 2; Write-Host \"probe exit: \$LASTEXITCODE\"" || true
+        }
+        probe
+        # Names the exact imported entry point that the loader cannot find and
+        # lists same-named DLLs on disk that do export it.
+        REPORT="$(powershell -NoProfile -ExecutionPolicy Bypass \
+          -File "$GITHUB_WORKSPACE/tools/check_pe_imports.ps1" \
+          -Exe "$(cygpath -w "$EXE")" || true)"
+        echo "$REPORT"
+        PROVIDER="$(echo "$REPORT" | grep -F 'provides=__sanitizer' | head -1 | sed -e 's/^CANDIDATE: //' -e 's/ version=.*//')"
+        if [[ -n "$PROVIDER" ]]; then
+          DIR="$(dirname "$PROVIDER")"
+          echo "using the ASan runtime that provides the imports: $DIR"
+          echo "ASAN_RUNTIME_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "$(cygpath -u "$DIR")" >> "$GITHUB_PATH"
+          export PATH="$(cygpath -u "$DIR"):$PATH"
+          probe
         fi
 
     # .gitignore 排除了 *.scene 与 *.manifest.json，所以干净 checkout 里根本没有
