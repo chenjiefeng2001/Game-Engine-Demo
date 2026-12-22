@@ -719,50 +719,18 @@ namespace Engine {
         return true;
     }
 
-    /// Welds selected vertices that lie within @p threshold of each other
-    /// ("merge by distance"): the first vertex of a cluster survives, every
-    /// index is remapped, triangles that become degenerate (two equal
-    /// corners) are removed, unreferenced vertices are compacted away and
-    /// spans are rebuilt from the surviving face materials. Vertex flags
-    /// follow their vertices. All-or-nothing on invalid input.
-    inline bool MergeMeshVerticesByDistance(Mesh& mesh,
-                                            const std::vector<uint32>& vertices,
-                                            float threshold) {
-        if (vertices.empty() || !std::isfinite(threshold) ||
-            threshold <= 0.0f || !ValidateMeshIndices(mesh))
-            return false;
+    /// Applies a vertex remap to the whole mesh: indices are rewritten,
+    /// triangles that become degenerate are dropped, unreferenced vertices
+    /// are compacted away (vertex flags follow), and spans are rebuilt from
+    /// the surviving face materials.
+    inline void ApplyMeshVertexRemap(
+        Mesh& mesh, const std::unordered_map<uint32, uint32>& remap) {
         const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
-        for (uint32 v : vertices) {
-            if (v >= oldVertices.size()) return false;
-        }
-
         const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
         const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
         const bool hadSpans = !oldSpans.empty();
         const std::vector<MeshFaceMaterial> oldFaceMaterials =
             CaptureMeshFaceMaterials(mesh);
-
-        // Cluster the selected vertices: each maps to the first selected
-        // vertex within the threshold (order-independent for the survivor,
-        // which is the lowest selected index seen first in list order).
-        std::unordered_map<uint32, uint32> remap;
-        std::vector<uint32> representatives;
-        const float thresholdSq = threshold * threshold;
-        for (uint32 v : vertices) {
-            if (remap.count(v)) continue;
-            uint32 target = v;
-            for (uint32 rep : representatives) {
-                const float dx = oldVertices[v].position.x - oldVertices[rep].position.x;
-                const float dy = oldVertices[v].position.y - oldVertices[rep].position.y;
-                const float dz = oldVertices[v].position.z - oldVertices[rep].position.z;
-                if (dx * dx + dy * dy + dz * dz <= thresholdSq) {
-                    target = rep;
-                    break;
-                }
-            }
-            remap[v] = target;
-            if (target == v) representatives.push_back(v);
-        }
 
         const std::vector<uint32> oldIndices = mesh.GetIndices();
         std::vector<uint32> indices;
@@ -778,7 +746,7 @@ namespace Engine {
             }
             if (corner[0] == corner[1] || corner[1] == corner[2] ||
                 corner[0] == corner[2])
-                continue; // degenerate after the weld: drop the face
+                continue; // degenerate after the merge: drop the face
             indices.push_back(corner[0]);
             indices.push_back(corner[1]);
             indices.push_back(corner[2]);
@@ -813,6 +781,82 @@ namespace Engine {
         mesh.SetSpans(hadSpans ? RebuildMeshSpansFromFaceMaterials(
                                     faceMaterials, oldSpans)
                               : std::vector<MeshSpan>{});
+    }
+
+    /// Welds selected vertices that lie within @p threshold of each other
+    /// ("merge by distance"): the first vertex of a cluster survives, every
+    /// index is remapped, triangles that become degenerate (two equal
+    /// corners) are removed, unreferenced vertices are compacted away and
+    /// spans are rebuilt from the surviving face materials. Vertex flags
+    /// follow their vertices. All-or-nothing on invalid input.
+    inline bool MergeMeshVerticesByDistance(Mesh& mesh,
+                                            const std::vector<uint32>& vertices,
+                                            float threshold) {
+        if (vertices.empty() || !std::isfinite(threshold) ||
+            threshold <= 0.0f || !ValidateMeshIndices(mesh))
+            return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+        }
+
+        // Cluster the selected vertices: each maps to the first selected
+        // vertex within the threshold (order-independent for the survivor,
+        // which is the lowest selected index seen first in list order).
+        std::unordered_map<uint32, uint32> remap;
+        std::vector<uint32> representatives;
+        const float thresholdSq = threshold * threshold;
+        for (uint32 v : vertices) {
+            if (remap.count(v)) continue;
+            uint32 target = v;
+            for (uint32 rep : representatives) {
+                const float dx = oldVertices[v].position.x - oldVertices[rep].position.x;
+                const float dy = oldVertices[v].position.y - oldVertices[rep].position.y;
+                const float dz = oldVertices[v].position.z - oldVertices[rep].position.z;
+                if (dx * dx + dy * dy + dz * dz <= thresholdSq) {
+                    target = rep;
+                    break;
+                }
+            }
+            remap[v] = target;
+            if (target == v) representatives.push_back(v);
+        }
+
+        ApplyMeshVertexRemap(mesh, remap);
+        return true;
+    }
+
+    /// Collapses selected edges: both endpoints weld into the lower vertex
+    /// index, degenerate triangles are dropped, vertices are compacted and
+    /// spans rebuilt. Edge ids follow MeshEdgeEndpointsForElement
+    /// (triangle * 3 + edge). All-or-nothing on invalid input.
+    inline bool CollapseMeshEdges(Mesh& mesh, const std::vector<uint32>& edges) {
+        if (edges.empty() || !ValidateMeshIndices(mesh)) return false;
+        const size_t vertexCount = mesh.GetVertices().size();
+        std::vector<uint32> parent(vertexCount);
+        for (uint32 i = 0; i < vertexCount; ++i) parent[i] = i;
+        const auto find = [&parent](uint32 x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        };
+        for (uint32 edge : edges) {
+            uint32 a = 0, b = 0;
+            if (!MeshEdgeEndpointsForElement(mesh, edge, a, b)) return false;
+            const uint32 rootA = find(a);
+            const uint32 rootB = find(b);
+            if (rootA == rootB) continue;
+            if (rootA < rootB) parent[rootB] = rootA;
+            else parent[rootA] = rootB;
+        }
+        std::unordered_map<uint32, uint32> remap;
+        for (uint32 v = 0; v < vertexCount; ++v) {
+            const uint32 root = find(v);
+            if (root != v) remap[v] = root;
+        }
+        if (!remap.empty()) ApplyMeshVertexRemap(mesh, remap);
         return true;
     }
 

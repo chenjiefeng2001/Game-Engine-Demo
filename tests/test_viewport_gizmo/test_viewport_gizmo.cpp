@@ -2582,6 +2582,52 @@ TEST(ViewportPanelMeshEdit, AssignMaterialRebuildsAndMergesSpans) {
     EXPECT_EQ(rejected.GetSpans()[0].materialIndex, 0u);
 }
 
+TEST(ViewportPanelMeshEdit, CollapseEdgesWeldsEndpointsAndDropsDegenerateFaces) {
+    const auto makeMesh = []() {
+        std::vector<Engine::Vertex3D> vertices(5);
+        vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+        vertices[4].position = Engine::Vec3(2.0f, 2.0f, 0.0f);
+        for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+        return Engine::Mesh(vertices, {0, 1, 2, 1, 2, 3, 0, 3, 4});
+    };
+
+    // Edge id 1 is triangle 0's (1,2) edge. Both triangles sharing it become
+    // degenerate; the third survives and unused vertices are compacted.
+    Engine::Mesh mesh = makeMesh();
+    ASSERT_TRUE(Engine::CollapseMeshEdges(mesh, {1}));
+    EXPECT_EQ(mesh.GetIndexCount(), 3u);
+    EXPECT_EQ(mesh.GetVertexCount(), 3u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+
+    // Chained edges collapse into a single survivor.
+    Engine::Mesh chain = makeMesh();
+    ASSERT_TRUE(Engine::CollapseMeshEdges(chain, {0, 1}));
+    EXPECT_TRUE(Engine::ValidateMeshIndices(chain));
+
+    // Rejections leave the mesh untouched.
+    Engine::Mesh rejected = makeMesh();
+    EXPECT_FALSE(Engine::CollapseMeshEdges(rejected, {}));
+    EXPECT_FALSE(Engine::CollapseMeshEdges(rejected, {9999}));
+    EXPECT_EQ(rejected.GetIndexCount(), 9u);
+    EXPECT_EQ(rejected.GetVertexCount(), 5u);
+
+    // Spans survive: the kept face keeps its material.
+    Engine::Mesh spanMesh = makeMesh();
+    Engine::MeshSpan span;
+    span.firstIndex = 6;
+    span.indexCount = 3;
+    span.materialIndex = 3;
+    span.nodeName = "Third";
+    spanMesh.SetSpans({span});
+    ASSERT_TRUE(Engine::CollapseMeshEdges(spanMesh, {1}));
+    ASSERT_EQ(spanMesh.GetSpans().size(), 1u);
+    EXPECT_EQ(spanMesh.GetSpans()[0].materialIndex, 3u);
+    EXPECT_EQ(spanMesh.GetSpans()[0].nodeName, "Third");
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
