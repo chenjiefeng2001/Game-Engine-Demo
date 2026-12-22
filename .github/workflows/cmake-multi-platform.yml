@@ -443,6 +443,20 @@ jobs:
         New-Item -ItemType Directory -Force -Path $env:GITHUB_WORKSPACE\build | Out-Null
         Copy-Item $dll.FullName -Destination $env:GITHUB_WORKSPACE\build -Force
 
+    # Decides whether ASan binaries can run on this runner at all: if even a
+    # trivial test executable cannot start, the fixture step is not the problem
+    # and the ASan job is an environment capability, not a code defect.
+    - name: Probe whether an ASan test binary can start
+      if: runner.os == 'Windows' && matrix.enable_asan == 'ON'
+      continue-on-error: true
+      shell: bash
+      run: |
+        EXE="$(find tests -maxdepth 3 -type f -name 'test_core.exe' 2>/dev/null | head -1)"
+        echo "probe exe: $EXE"
+        if [[ -n "$EXE" ]]; then
+          powershell -NoProfile -Command "& '$(cygpath -w "$EXE")' --gtest_list_tests | Select-Object -First 2; Write-Host \"probe exit: \$LASTEXITCODE\""
+        fi
+
     # .gitignore 排除了 *.scene 与 *.manifest.json，所以干净 checkout 里根本没有
     # 场景文件，只有 manifest.json 与 .lua 脚本入库。ctest 又以
     # WORKING_DIRECTORY=CMAKE_SOURCE_DIR 运行、直接读 assets/... 的相对路径，
