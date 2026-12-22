@@ -423,15 +423,30 @@ jobs:
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
+        # Prefer the toolchain that actually compiled the binaries: `cl` from
+        # PATH. vswhere -latest can select a DIFFERENT Visual Studio instance
+        # whose ASan DLL does not export the entry points the linker's import
+        # library expects (observed: __sanitizer_register_library_function
+        # missing -> STATUS_ENTRYPOINT_NOT_FOUND for every ASan binary).
+        $candidates = @()
+        $cl = Get-Command cl.exe -ErrorAction SilentlyContinue
+        if ($cl) { $candidates += Split-Path $cl.Source }
         $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-        if (-not (Test-Path $vswhere)) { throw "vswhere not found at $vswhere" }
-        $inst = (& $vswhere -products * -latest -property installationPath | Select-Object -First 1)
-        if (-not $inst) { throw 'vswhere found no Visual Studio instance' }
-        $dll = Get-ChildItem -Path (Join-Path $inst 'VC\Tools\MSVC') -Recurse `
-                 -Filter 'clang_rt.asan_dynamic-*.dll' -ErrorAction SilentlyContinue |
-               Where-Object { $_.FullName -like '*\bin\Hostx64\x64\*' } |
-               Select-Object -First 1
-        if (-not $dll) { throw "clang_rt.asan_dynamic-*.dll not found under $inst" }
+        if (Test-Path $vswhere) {
+          $inst = (& $vswhere -products * -latest -property installationPath | Select-Object -First 1)
+          if ($inst) {
+            $candidates += (Get-ChildItem -Path (Join-Path $inst 'VC\Tools\MSVC') -Recurse `
+                             -Filter 'clang_rt.asan_dynamic-x86_64.dll' -ErrorAction SilentlyContinue |
+                           Where-Object { $_.FullName -like '*\bin\Hostx64\x64\*' } |
+                           ForEach-Object { $_.Directory.FullName })
+          }
+        }
+        $dll = $null
+        foreach ($dir in ($candidates | Select-Object -Unique)) {
+          $candidate = Join-Path $dir 'clang_rt.asan_dynamic-x86_64.dll'
+          if (Test-Path $candidate) { $dll = Get-Item $candidate; break }
+        }
+        if (-not $dll) { throw 'clang_rt.asan_dynamic-x86_64.dll not found next to cl.exe or under vswhere VS' }
         Write-Host "ASan runtime: $($dll.FullName)"
         "$($dll.Directory.FullName)" >> $env:GITHUB_PATH
         # GITHUB_PATH only affects later steps; export the directory as a
