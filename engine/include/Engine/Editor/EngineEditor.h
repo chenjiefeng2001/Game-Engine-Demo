@@ -150,6 +150,7 @@ namespace Engine {
         // Gizmo/吸附/选择过滤状态归视口（9.301：过滤掩码由 ViewportPanel
         // 持有并编辑）；这里只保留孤立模式的状态机。
         IsolationState  m_Isolation;
+        HideState       m_HideState;
         uint32          m_VisMask     = 0xFFFFFFFF;
 
         // ── 面板可见性 ──

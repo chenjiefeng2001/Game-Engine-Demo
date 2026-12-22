@@ -80,6 +80,23 @@ namespace Engine {
      */
     void RestoreIsolationFromScene(Scene& scene, IsolationState& isolation);
 
+    /**
+     * @brief 隐藏给定对象及其所有后代
+     *
+     * 首次隐藏时对 MeshComponent 可见性做快照（再次隐藏同一对象不会重复记录），
+     * 返回本次实际由可见变为隐藏的网格数。
+     */
+    uint32 HideObjectsInScene(Scene& scene,
+                              const std::vector<GameObject*>& targets,
+                              HideState& hide);
+
+    /**
+     * @brief 恢复所有被 HideObjectsInScene 隐藏的网格可见性
+     *
+     * 对象在隐藏期间被删除时跳过（快照按实体 ID 查找）；快照被清空。
+     */
+    void UnhideAllInScene(Scene& scene, HideState& hide);
+
     // ══════════════════════════════════════════════════════════════
     // 4. CPU 射线拾取辅助（测量/工具，9.335）
     // ══════════════════════════════════════════════════════════════

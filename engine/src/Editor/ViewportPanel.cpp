@@ -772,6 +772,14 @@ void ViewportPanel::OnImGui() {
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_I) &&
         m_SceneIsolateCallback)
       m_SceneIsolateCallback();
+    // H / Alt+H: hide the selection / show everything (mainstream editors).
+    if (ImGui::IsKeyPressed(ImGuiKey_H)) {
+      if (ImGui::GetIO().KeyAlt) {
+        if (m_SceneUnhideCallback) m_SceneUnhideCallback();
+      } else if (m_SceneHideCallback) {
+        m_SceneHideCallback();
+      }
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_G))
       m_Config.ShowGrid = !m_Config.ShowGrid;
     if (ImGui::IsKeyPressed(ImGuiKey_Tab))
@@ -1926,6 +1934,12 @@ void ViewportPanel::HandleViewportContextMenu() {
     }
     if (ImGui::MenuItem("Isolate Selection (Local View)", "Ctrl+I")) {
       if (m_SceneIsolateCallback) m_SceneIsolateCallback();
+    }
+    if (ImGui::MenuItem("Hide Selection", "H")) {
+      if (m_SceneHideCallback) m_SceneHideCallback();
+    }
+    if (ImGui::MenuItem("Show All", "Alt+H")) {
+      if (m_SceneUnhideCallback) m_SceneUnhideCallback();
     }
     drawCursorMenu();
     const bool canPaste =
