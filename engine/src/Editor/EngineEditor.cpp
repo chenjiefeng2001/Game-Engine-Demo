@@ -487,6 +487,32 @@ namespace Engine {
             ENGINE_LOG_INFO("Editor", "Isolation on: {} meshes hidden", hidden);
         });
 
+        // H / Alt+H / context menu: hide the selected subtrees, or restore
+        // every hidden mesh. The snapshot is per-object, so repeated hides
+        // never lose the original visibility.
+        m_Viewport.SetSceneHideCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            std::vector<GameObject*> targets;
+            for (const auto& weak : m_Viewport.GetSelection()) {
+                if (auto obj = weak.lock()) targets.push_back(obj.get());
+            }
+            if (targets.empty()) {
+                if (auto selected = m_SelectedObject.lock())
+                    targets.push_back(selected.get());
+            }
+            if (targets.empty()) return;
+            const uint32 hidden =
+                HideObjectsInScene(*scene, targets, m_HideState);
+            ENGINE_LOG_INFO("Editor", "Hide: {} meshes hidden", hidden);
+        });
+        m_Viewport.SetSceneUnhideCallback([this]() {
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return;
+            UnhideAllInScene(*scene, m_HideState);
+            ENGINE_LOG_INFO("Editor", "Show all: mesh visibility restored");
+        });
+
         // Ctrl+A / Alt+A / context menu: select all, deselect all, invert.
         // The viewport selection list is authoritative; sync drives the rest.
         m_Viewport.SetSceneSelectAllCallback([this]() {
@@ -731,6 +757,8 @@ namespace Engine {
                 // Isolation references entities of the old scene; nothing
                 // to restore there (9.300).
                 if (m_Isolation.active) m_Isolation = IsolationState{};
+                // Hidden meshes belong to the old scene as well.
+                m_HideState = HideState{};
             }
         );
 

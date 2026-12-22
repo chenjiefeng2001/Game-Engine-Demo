@@ -374,6 +374,7 @@ namespace Engine {
         using SceneDeleteCallback = std::function<void()>;
         using SceneDuplicateCallback = std::function<void()>;
         using SceneIsolateCallback = std::function<void()>; // Ctrl+I local view
+        using SceneHideCallback = std::function<void()>;    // H hide / Alt+H show all
         using SceneSelectionCallback = std::function<void()>; // select all/none/invert
         using SceneCopyPasteCallback = std::function<void()>; // Ctrl+C / Ctrl+V
         using ScenePasteAvailableCallback = std::function<bool()>;
@@ -382,6 +383,8 @@ namespace Engine {
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
         void SetSceneIsolateCallback(SceneIsolateCallback cb) { m_SceneIsolateCallback = std::move(cb); }
+        void SetSceneHideCallback(SceneHideCallback cb) { m_SceneHideCallback = std::move(cb); }
+        void SetSceneUnhideCallback(SceneHideCallback cb) { m_SceneUnhideCallback = std::move(cb); }
         void SetSceneSelectAllCallback(SceneSelectionCallback cb) { m_SceneSelectAllCallback = std::move(cb); }
         void SetSceneSelectNoneCallback(SceneSelectionCallback cb) { m_SceneSelectNoneCallback = std::move(cb); }
         void SetSceneSelectInvertCallback(SceneSelectionCallback cb) { m_SceneSelectInvertCallback = std::move(cb); }
@@ -464,6 +467,8 @@ namespace Engine {
         SceneDeleteCallback m_SceneDeleteCallback;
         SceneDuplicateCallback m_SceneDuplicateCallback;
         SceneIsolateCallback m_SceneIsolateCallback;
+        SceneHideCallback    m_SceneHideCallback;
+        SceneHideCallback    m_SceneUnhideCallback;
         SceneSelectionCallback m_SceneSelectAllCallback;
         SceneSelectionCallback m_SceneSelectNoneCallback;
         SceneSelectionCallback m_SceneSelectInvertCallback;

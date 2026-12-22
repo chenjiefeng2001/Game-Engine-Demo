@@ -112,4 +112,10 @@ namespace Engine {
         std::vector<std::pair<uint64, bool>> savedMeshVisibility;
     };
 
+    /// Hidden-object state ("Hide Selected" / "Show All"): the snapshot is
+    /// taken the first time an object is hidden and restored by Unhide All.
+    struct HideState {
+        std::vector<std::pair<uint64, bool>> savedMeshVisibility;
+    };
+
 } // namespace Engine

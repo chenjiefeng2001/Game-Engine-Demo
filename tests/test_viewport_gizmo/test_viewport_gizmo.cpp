@@ -482,6 +482,55 @@ TEST(ViewportPanelRectPick, UniqueEntityIdsFiltersAndDedupes) {
 }
 
 // 多选（9.273）：选择集为 weak_ptr 列表，主选中=最后点击。
+TEST(EditorHide, HidesSelectedSubtreeAndRestores) {
+    Engine::Scene scene;
+    auto a = std::make_shared<Engine::GameObject>("A");
+    auto b = std::make_shared<Engine::GameObject>("B");
+    scene.AddObject(a);
+    scene.AddObject(b);
+    auto child = std::make_shared<Engine::GameObject>("Child");
+    scene.AddObject(child);
+    ASSERT_TRUE(scene.SetEntityParent(child->GetSceneEntityId(),
+                                      a->GetSceneEntityId(),
+                                      Engine::ReparentMode::KeepLocal));
+
+    auto* aMesh = a->AddComponent<Engine::MeshComponent>();
+    auto* bMesh = b->AddComponent<Engine::MeshComponent>();
+    auto* childMesh = child->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(aMesh, nullptr);
+    ASSERT_NE(bMesh, nullptr);
+    ASSERT_NE(childMesh, nullptr);
+
+    Engine::HideState hide;
+    EXPECT_EQ(Engine::HideObjectsInScene(scene, {a.get()}, hide), 2u)
+        << "A and its descendant";
+    EXPECT_FALSE(aMesh->m_Visible);
+    EXPECT_FALSE(childMesh->m_Visible);
+    EXPECT_TRUE(bMesh->m_Visible);
+
+    // Hiding again records no second snapshot and hides nothing new.
+    EXPECT_EQ(Engine::HideObjectsInScene(scene, {a.get()}, hide), 0u);
+    EXPECT_EQ(hide.savedMeshVisibility.size(), 2u);
+
+    Engine::UnhideAllInScene(scene, hide);
+    EXPECT_TRUE(aMesh->m_Visible);
+    EXPECT_TRUE(childMesh->m_Visible);
+    EXPECT_TRUE(hide.savedMeshVisibility.empty());
+}
+
+TEST(EditorHide, DeletedObjectsAreSkippedOnUnhide) {
+    Engine::Scene scene;
+    auto object = std::make_shared<Engine::GameObject>("Obj");
+    scene.AddObject(object);
+    object->AddComponent<Engine::MeshComponent>();
+
+    Engine::HideState hide;
+    ASSERT_EQ(Engine::HideObjectsInScene(scene, {object.get()}, hide), 1u);
+    scene.RemoveObject(object.get());
+    Engine::UnhideAllInScene(scene, hide); // must not crash
+    EXPECT_TRUE(hide.savedMeshVisibility.empty());
+}
+
 TEST(ViewportPanelMultiSelect, SetReplacesAddDedupesRemoveFallsBack) {
     ViewportPanel vp("gizmo-test");
     auto a = std::make_shared<Engine::GameObject>("A");

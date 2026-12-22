@@ -181,6 +181,44 @@ namespace Engine {
         isolation.active = false;
     }
 
+    uint32 HideObjectsInScene(Scene& scene,
+                              const std::vector<GameObject*>& targets,
+                              HideState& hide) {
+        std::unordered_map<uint64, bool> snapshotted;
+        for (const auto& [id, visible] : hide.savedMeshVisibility)
+            snapshotted[id] = visible;
+
+        uint32 hidden = 0;
+        std::function<void(GameObject*)> visit = [&](GameObject* node) {
+            if (!node) return;
+            const uint64 id = node->GetSceneEntityId();
+            if (auto* meshComp = node->GetComponent<MeshComponent>()) {
+                if (snapshotted.find(id) == snapshotted.end()) {
+                    hide.savedMeshVisibility.push_back(
+                        {id, meshComp->m_Visible});
+                    snapshotted[id] = meshComp->m_Visible;
+                }
+                if (meshComp->m_Visible) {
+                    meshComp->m_Visible = false;
+                    ++hidden;
+                }
+            }
+            for (const auto& child : node->GetChildren()) visit(child.get());
+        };
+        for (GameObject* target : targets) visit(target);
+        return hidden;
+    }
+
+    void UnhideAllInScene(Scene& scene, HideState& hide) {
+        for (const auto& [id, visible] : hide.savedMeshVisibility) {
+            GameObject* obj = scene.FindByEntityId(id);
+            if (!obj) continue; // deleted while hidden
+            if (auto* meshComp = obj->GetComponent<MeshComponent>())
+                meshComp->m_Visible = visible;
+        }
+        hide.savedMeshVisibility.clear();
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 书签快捷键对外入口
     // ═══════════════════════════════════════════════════════════════
