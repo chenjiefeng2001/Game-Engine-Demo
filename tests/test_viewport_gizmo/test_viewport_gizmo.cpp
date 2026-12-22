@@ -2379,6 +2379,63 @@ TEST(ViewportPanelMeshEdit, LoopCutBevelAndPerFaceNormalExtrude) {
     EXPECT_EQ(extruded.GetIndexCount(), extIndicesBefore);
 }
 
+TEST(ViewportPanelMeshEdit, SubdivideSplitsFacesAndSharesMidpoints) {
+    const auto makeQuad = []() {
+        std::vector<Engine::Vertex3D> vertices(4);
+        vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+        for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+        return Engine::Mesh(vertices, {0, 1, 2, 1, 2, 3});
+    };
+
+    // Subdividing only the first face leaves the neighbour untouched.
+    Engine::Mesh one = makeQuad();
+    ASSERT_TRUE(Engine::SubdivideMeshFaces(one, {0}));
+    EXPECT_EQ(one.GetIndexCount(), 3u * 5u);  // four children + neighbour
+    EXPECT_EQ(one.GetVertexCount(), 4u + 3u); // three edge midpoints
+    EXPECT_TRUE(Engine::ValidateMeshIndices(one));
+
+    // Subdividing both faces shares the diagonal midpoint: five edges total.
+    Engine::Mesh both = makeQuad();
+    ASSERT_TRUE(Engine::SubdivideMeshFaces(both, {0, 1}));
+    EXPECT_EQ(both.GetIndexCount(), 3u * 8u);
+    EXPECT_EQ(both.GetVertexCount(), 4u + 5u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(both));
+    // Appended midpoints: (0,1), (1,2), (2,0), then (2,3), (3,1).
+    EXPECT_NEAR(both.GetVertices()[5].position.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(both.GetVertices()[5].position.y, 0.5f, 1e-5f);
+
+    // Rejections leave the mesh untouched (empty list, out-of-range face).
+    Engine::Mesh rejected = makeQuad();
+    EXPECT_FALSE(Engine::SubdivideMeshFaces(rejected, {}));
+    EXPECT_FALSE(Engine::SubdivideMeshFaces(rejected, {2}));
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+
+    // Children inherit the parent's material span.
+    Engine::Mesh spanMesh = makeQuad();
+    Engine::MeshSpan a;
+    a.firstIndex = 0;
+    a.indexCount = 3;
+    a.materialIndex = 0;
+    a.nodeName = "A";
+    Engine::MeshSpan b;
+    b.firstIndex = 3;
+    b.indexCount = 3;
+    b.materialIndex = 1;
+    b.nodeName = "B";
+    spanMesh.SetSpans({a, b});
+    ASSERT_TRUE(Engine::SubdivideMeshFaces(spanMesh, {1}));
+    ASSERT_EQ(spanMesh.GetSpans().size(), 2u);
+    EXPECT_EQ(spanMesh.GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(spanMesh.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(spanMesh.GetSpans()[1].materialIndex, 1u);
+    EXPECT_EQ(spanMesh.GetSpans()[1].indexCount, 12u);
+    EXPECT_EQ(spanMesh.GetSpans()[1].nodeName, "B");
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
