@@ -474,6 +474,8 @@ namespace AssetImport { struct MeshMaterialBinding; }
         // the 3d_lit shader; disables the branch when shadows are off or
         // no valid mapper/texture is attached.
         void ApplyShadowUniforms(class Shader& shader);
+        /// Pins sampler uniforms with no engine-set unit to distinct units.
+        void PinSamplerUnits(class Shader& shader);
 
         std::shared_ptr<const MeshGpuResource> GetOrCreateGpuMesh(
             const std::shared_ptr<Mesh>& mesh, uint64_t assetIdentity = 0);
