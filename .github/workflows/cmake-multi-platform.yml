@@ -456,6 +456,10 @@ jobs:
         echo "probe exe: $EXE"
         if [[ -n "$EXE" ]]; then
           powershell -NoProfile -Command "& '$(cygpath -w "$EXE")' --gtest_list_tests | Select-Object -First 2; Write-Host \"probe exit: \$LASTEXITCODE\""
+          # Names the exact imported entry point that the loader cannot find.
+          powershell -NoProfile -ExecutionPolicy Bypass \
+            -File "$GITHUB_WORKSPACE/tools/check_pe_imports.ps1" \
+            -Exe "$(cygpath -w "$EXE")" || true
         fi
 
     # .gitignore 排除了 *.scene 与 *.manifest.json，所以干净 checkout 里根本没有
