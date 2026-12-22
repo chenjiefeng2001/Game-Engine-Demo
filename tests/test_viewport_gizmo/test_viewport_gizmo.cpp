@@ -2532,6 +2532,56 @@ TEST(ViewportPanelMeshEdit, FlipFacesReversesWindingAndExclusiveNormals) {
     EXPECT_FLOAT_EQ(rejected.GetVertices()[0].normal.z, 1.0f);
 }
 
+TEST(ViewportPanelMeshEdit, AssignMaterialRebuildsAndMergesSpans) {
+    const auto makeQuad = []() {
+        std::vector<Engine::Vertex3D> vertices(4);
+        vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+        for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+        return Engine::Mesh(vertices, {0, 1, 2, 1, 2, 3});
+    };
+
+    Engine::Mesh mesh = makeQuad();
+    Engine::MeshSpan base;
+    base.firstIndex = 0;
+    base.indexCount = 6;
+    base.materialIndex = 0;
+    base.nodeName = "Base";
+    mesh.SetSpans({base});
+
+    // Splitting one face out into its own slot.
+    ASSERT_TRUE(Engine::AssignMeshFaceMaterial(mesh, {1}, 2));
+    ASSERT_EQ(mesh.GetSpans().size(), 2u);
+    EXPECT_EQ(mesh.GetSpans()[0].materialIndex, 0u);
+    EXPECT_EQ(mesh.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(mesh.GetSpans()[1].materialIndex, 2u);
+    EXPECT_EQ(mesh.GetSpans()[1].indexCount, 3u);
+    EXPECT_EQ(mesh.GetSpans()[1].nodeName, "Base") << "metadata is inherited";
+
+    // Assigning the original slot back merges the faces again.
+    ASSERT_TRUE(Engine::AssignMeshFaceMaterial(mesh, {1}, 0));
+    ASSERT_EQ(mesh.GetSpans().size(), 1u);
+    EXPECT_EQ(mesh.GetSpans()[0].indexCount, 6u);
+
+    // A face without span coverage gains one.
+    Engine::Mesh uncovered = makeQuad();
+    ASSERT_TRUE(Engine::AssignMeshFaceMaterial(uncovered, {1}, 5));
+    ASSERT_EQ(uncovered.GetSpans().size(), 1u);
+    EXPECT_EQ(uncovered.GetSpans()[0].firstIndex, 3u);
+    EXPECT_EQ(uncovered.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(uncovered.GetSpans()[0].materialIndex, 5u);
+
+    // Rejections leave the spans untouched.
+    Engine::Mesh rejected = makeQuad();
+    rejected.SetSpans({base});
+    EXPECT_FALSE(Engine::AssignMeshFaceMaterial(rejected, {}, 1));
+    EXPECT_FALSE(Engine::AssignMeshFaceMaterial(rejected, {7}, 1));
+    ASSERT_EQ(rejected.GetSpans().size(), 1u);
+    EXPECT_EQ(rejected.GetSpans()[0].materialIndex, 0u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

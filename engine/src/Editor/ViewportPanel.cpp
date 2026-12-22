@@ -1591,6 +1591,24 @@ bool ViewportPanel::FlipSelectedMeshFaces() {
   return ApplyMeshEdit([&](Mesh& m) { return FlipMeshFaces(m, faces); }, true);
 }
 
+bool ViewportPanel::AssignMaterialToSelectedMeshFaces(uint32 materialIndex) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return AssignMeshFaceMaterial(m, faces, materialIndex);
+      },
+      true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1928,6 +1946,16 @@ void ViewportPanel::HandleViewportContextMenu() {
           MergeSelectedMeshVerticesByDistance(0.01f);
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
           FlipSelectedMeshFaces();
+        // Bounded slot list: the method accepts any slot, the menu offers the
+        // first four (the usual material count in these scenes).
+        if (ImGui::BeginMenu("Assign Material", canEdit)) {
+          for (uint32 slot = 0; slot < 4; ++slot) {
+            const std::string label = "Slot " + std::to_string(slot);
+            if (ImGui::MenuItem(label.c_str()))
+              AssignMaterialToSelectedMeshFaces(slot);
+          }
+          ImGui::EndMenu();
+        }
       }
       ImGui::Separator();
       const bool canSaveAsset = CanSaveSelectedMeshAsset();

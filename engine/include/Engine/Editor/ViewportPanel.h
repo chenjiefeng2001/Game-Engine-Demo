@@ -258,6 +258,8 @@ namespace Engine {
         bool MergeSelectedMeshVerticesByDistance(float threshold);
         /// Reverses the winding of every selected face (face mode only).
         bool FlipSelectedMeshFaces();
+        /// Assigns a material slot to every selected face (face mode only).
+        bool AssignMaterialToSelectedMeshFaces(uint32 materialIndex);
         /// Splits the whole edge loop through the selected edge (edge mode).
         bool LoopCutSelectedMeshEdge();
 
