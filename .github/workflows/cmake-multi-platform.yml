@@ -493,6 +493,14 @@ jobs:
              "$ASAN_DIR_POSIX"/msvcp140*.dll \
              "$ASAN_DIR_POSIX"/vcruntime140*.dll \
              "$(dirname "$BAKERY")/" 2>/dev/null || true
+          # The api-ms-win-crt-* contracts resolve to the OS ucrtbase.dll; if
+          # the runner's copy predates the SDK the exe was built with, the
+          # loader reports STATUS_ENTRYPOINT_NOT_FOUND even though every file
+          # exists. The SDK redist is first in the search order once copied.
+          UCRT_DIR="$(find '/c/Program Files (x86)/Windows Kits/10/Redist' -maxdepth 5 -type d -path '*ucrt/DLLs/x64' 2>/dev/null | head -1)"
+          if [[ -n "$UCRT_DIR" ]]; then
+            cp "$UCRT_DIR"/*.dll "$(dirname "$BAKERY")/" 2>/dev/null || true
+          fi
         fi
         set +e
         "$BAKERY" --gp01-scene assets/gp01/manifest.json assets/gp01/Main.scene
