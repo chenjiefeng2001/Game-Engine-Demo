@@ -21,6 +21,21 @@ namespace {
 
 using nlohmann::json;
 
+/// Destroys an EngineHost on scope exit. A failed ASSERT returns from the
+/// test body, so a raw handle would leak the process-wide persistent host and
+/// every later EngineHost test would fail to create one ("failed to
+/// initialize GLFW").
+struct EngineHostGuard {
+    EngineHostHandle host = nullptr;
+    explicit EngineHostGuard(EngineHostHandle h) : host(h) {}
+    ~EngineHostGuard() {
+        if (host) EngineHost_Destroy(host);
+    }
+    EngineHostGuard(const EngineHostGuard&) = delete;
+    EngineHostGuard& operator=(const EngineHostGuard&) = delete;
+    operator EngineHostHandle() const { return host; }
+};
+
 struct ProjectionProject {
     std::filesystem::path root;
 
@@ -880,7 +895,8 @@ TEST(EngineHostSceneProjectionObservation, AsyncPresentationReadbackIsBoundedAnd
     ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
     ProjectionProject project;
     RuntimeResult result{};
-    EngineHostHandle host = EngineHost_Create(&result);
+    EngineHostGuard hostGuard(EngineHost_Create(&result));
+    EngineHostHandle host = hostGuard;
     ASSERT_NE(host, nullptr);
     ASSERT_EQ(EngineHost_OpenProjectRooted(host, project.root.string().c_str(),
                                            "assets/gp01/manifest.json",
@@ -916,8 +932,6 @@ TEST(EngineHostSceneProjectionObservation, AsyncPresentationReadbackIsBoundedAnd
     EXPECT_GT(height, 0);
     EXPECT_GT(frameId, 0u);
     EXPECT_EQ(completed, ENGINE_HOST_FRAME_PACKET_BYTES_FOR(width, height));
-
-    EngineHost_Destroy(host);
 }
 
 namespace {
