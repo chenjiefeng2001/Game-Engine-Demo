@@ -450,6 +450,7 @@ jobs:
       if: runner.os == 'Windows' && matrix.enable_asan == 'ON'
       continue-on-error: true
       shell: bash
+      working-directory: ${{ steps.strings.outputs.build-output-dir }}
       run: |
         EXE="$(find tests -maxdepth 3 -type f -name 'test_core.exe' 2>/dev/null | head -1)"
         echo "probe exe: $EXE"
