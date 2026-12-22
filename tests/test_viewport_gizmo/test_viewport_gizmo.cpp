@@ -2436,6 +2436,58 @@ TEST(ViewportPanelMeshEdit, SubdivideSplitsFacesAndSharesMidpoints) {
     EXPECT_EQ(spanMesh.GetSpans()[1].nodeName, "B");
 }
 
+TEST(ViewportPanelMeshEdit, MergeByDistanceWeldsAndDropsDegenerateFaces) {
+    const auto makeMesh = []() {
+        std::vector<Engine::Vertex3D> vertices(5);
+        vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(1.0f, 0.0f, 0.0f); // duplicate of 1
+        vertices[4].position = Engine::Vec3(0.0f, 1.0f, 0.0f); // duplicate of 2
+        for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+        return Engine::Mesh(vertices, {0, 1, 2, 1, 3, 4});
+    };
+
+    Engine::Mesh mesh = makeMesh();
+    // 3 welds into 1, making the second face (1,1,4) degenerate; 4 is then
+    // unreferenced and compacted away.
+    ASSERT_TRUE(Engine::MergeMeshVerticesByDistance(mesh, {1, 3, 4}, 0.001f));
+    EXPECT_EQ(mesh.GetIndexCount(), 3u);
+    EXPECT_EQ(mesh.GetVertexCount(), 3u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    EXPECT_EQ(mesh.GetIndices()[0], 0u);
+    EXPECT_EQ(mesh.GetIndices()[1], 1u);
+    EXPECT_EQ(mesh.GetIndices()[2], 2u);
+
+    // Threshold is strict: far apart vertices are left alone.
+    Engine::Mesh far = makeMesh();
+    ASSERT_TRUE(Engine::MergeMeshVerticesByDistance(far, {1, 3}, 0.0f) == false);
+    ASSERT_TRUE(Engine::MergeMeshVerticesByDistance(far, {0, 1}, 0.5f));
+    EXPECT_EQ(far.GetVertexCount(), 5u) << "0 and 1 are 1.0 apart";
+
+    // Rejections leave the mesh untouched.
+    Engine::Mesh rejected = makeMesh();
+    EXPECT_FALSE(Engine::MergeMeshVerticesByDistance(rejected, {}, 0.001f));
+    EXPECT_FALSE(Engine::MergeMeshVerticesByDistance(
+        rejected, {1}, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(Engine::MergeMeshVerticesByDistance(rejected, {99}, 0.001f));
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+    EXPECT_EQ(rejected.GetVertexCount(), 5u);
+
+    // Spans survive: the kept face inherits its material.
+    Engine::Mesh spanMesh = makeMesh();
+    Engine::MeshSpan span;
+    span.firstIndex = 0;
+    span.indexCount = 3;
+    span.materialIndex = 2;
+    span.nodeName = "Kept";
+    spanMesh.SetSpans({span});
+    ASSERT_TRUE(Engine::MergeMeshVerticesByDistance(spanMesh, {1, 3, 4}, 0.001f));
+    ASSERT_EQ(spanMesh.GetSpans().size(), 1u);
+    EXPECT_EQ(spanMesh.GetSpans()[0].materialIndex, 2u);
+    EXPECT_EQ(spanMesh.GetSpans()[0].nodeName, "Kept");
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

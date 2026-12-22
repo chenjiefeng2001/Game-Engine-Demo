@@ -640,6 +640,103 @@ namespace Engine {
         return true;
     }
 
+    /// Welds selected vertices that lie within @p threshold of each other
+    /// ("merge by distance"): the first vertex of a cluster survives, every
+    /// index is remapped, triangles that become degenerate (two equal
+    /// corners) are removed, unreferenced vertices are compacted away and
+    /// spans are rebuilt from the surviving face materials. Vertex flags
+    /// follow their vertices. All-or-nothing on invalid input.
+    inline bool MergeMeshVerticesByDistance(Mesh& mesh,
+                                            const std::vector<uint32>& vertices,
+                                            float threshold) {
+        if (vertices.empty() || !std::isfinite(threshold) ||
+            threshold <= 0.0f || !ValidateMeshIndices(mesh))
+            return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+        }
+
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+
+        // Cluster the selected vertices: each maps to the first selected
+        // vertex within the threshold (order-independent for the survivor,
+        // which is the lowest selected index seen first in list order).
+        std::unordered_map<uint32, uint32> remap;
+        std::vector<uint32> representatives;
+        const float thresholdSq = threshold * threshold;
+        for (uint32 v : vertices) {
+            if (remap.count(v)) continue;
+            uint32 target = v;
+            for (uint32 rep : representatives) {
+                const float dx = oldVertices[v].position.x - oldVertices[rep].position.x;
+                const float dy = oldVertices[v].position.y - oldVertices[rep].position.y;
+                const float dz = oldVertices[v].position.z - oldVertices[rep].position.z;
+                if (dx * dx + dy * dy + dz * dz <= thresholdSq) {
+                    target = rep;
+                    break;
+                }
+            }
+            remap[v] = target;
+            if (target == v) representatives.push_back(v);
+        }
+
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size());
+        std::vector<MeshFaceMaterial> faceMaterials;
+        const size_t faceCount = oldIndices.size() / 3;
+        for (size_t face = 0; face < faceCount; ++face) {
+            uint32 corner[3] = {oldIndices[face * 3], oldIndices[face * 3 + 1],
+                                oldIndices[face * 3 + 2]};
+            for (uint32& index : corner) {
+                const auto it = remap.find(index);
+                if (it != remap.end()) index = it->second;
+            }
+            if (corner[0] == corner[1] || corner[1] == corner[2] ||
+                corner[0] == corner[2])
+                continue; // degenerate after the weld: drop the face
+            indices.push_back(corner[0]);
+            indices.push_back(corner[1]);
+            indices.push_back(corner[2]);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+
+        // Compact: only vertices still referenced by an index survive.
+        std::unordered_map<uint32, uint32> compact;
+        std::vector<Vertex3D> newVertices;
+        std::vector<uint8_t> newFlags;
+        newVertices.reserve(indices.size());
+        for (uint32& index : indices) {
+            const auto it = compact.find(index);
+            if (it != compact.end()) {
+                index = it->second;
+                continue;
+            }
+            const uint32 next = static_cast<uint32>(newVertices.size());
+            compact.emplace(index, next);
+            newVertices.push_back(oldVertices[index]);
+            if (!oldFlags.empty()) {
+                newFlags.push_back(index < oldFlags.size() ? oldFlags[index] : 0u);
+            }
+            index = next;
+        }
+
+        mesh.SetVertices(std::move(newVertices));
+        mesh.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) mesh.SetVertexFlags(std::move(newFlags));
+        mesh.SetSpans(hadSpans ? RebuildMeshSpansFromFaceMaterials(
+                                    faceMaterials, oldSpans)
+                              : std::vector<MeshSpan>{});
+        return true;
+    }
+
     /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
     /// cap plus three rim bands. Inner positions move toward the face centroid
     /// by @p insetFraction (strictly between 0 and 1) and offset along the
