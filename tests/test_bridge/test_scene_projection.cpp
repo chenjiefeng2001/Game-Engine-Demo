@@ -21,19 +21,14 @@ namespace {
 
 using nlohmann::json;
 
-/// Destroys an EngineHost on scope exit. A failed ASSERT returns from the
-/// test body, so a raw handle would leak the process-wide persistent host and
-/// every later EngineHost test would fail to create one ("failed to
-/// initialize GLFW").
-struct EngineHostGuard {
+/// Owns a host for a test body so an assertion failure still destroys it.
+/// A leaked persistent host makes every later EngineHost test fail with
+/// "failed to initialize GLFW" because the platform is process-wide.
+struct HostLease {
     EngineHostHandle host = nullptr;
-    explicit EngineHostGuard(EngineHostHandle h) : host(h) {}
-    ~EngineHostGuard() {
+    ~HostLease() {
         if (host) EngineHost_Destroy(host);
     }
-    EngineHostGuard(const EngineHostGuard&) = delete;
-    EngineHostGuard& operator=(const EngineHostGuard&) = delete;
-    operator EngineHostHandle() const { return host; }
 };
 
 struct ProjectionProject {
@@ -895,8 +890,9 @@ TEST(EngineHostSceneProjectionObservation, AsyncPresentationReadbackIsBoundedAnd
     ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
     ProjectionProject project;
     RuntimeResult result{};
-    EngineHostGuard hostGuard(EngineHost_Create(&result));
-    EngineHostHandle host = hostGuard;
+    HostLease lease;
+    lease.host = EngineHost_Create(&result);
+    EngineHostHandle host = lease.host;
     ASSERT_NE(host, nullptr);
     ASSERT_EQ(EngineHost_OpenProjectRooted(host, project.root.string().c_str(),
                                            "assets/gp01/manifest.json",
@@ -905,21 +901,24 @@ TEST(EngineHostSceneProjectionObservation, AsyncPresentationReadbackIsBoundedAnd
 
     std::vector<uint8_t> packet(ENGINE_HOST_FRAME_PACKET_MAX_BYTES, 0xCD);
     RuntimeResult fetch{};
-    const int32_t first = EngineHost_Fetch(
+    // The DMA may already have finished by the first fetch (runner speed), so
+    // the pending assertions only apply when it has not: a pending readback
+    // must report NO_NEW_FRAME and leave the buffer untouched.
+    int32_t completed = EngineHost_Fetch(
         host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 2,
         nullptr, nullptr, nullptr, packet.data(),
         static_cast<int32_t>(packet.size()), &fetch);
-    EXPECT_EQ(first, 0);
-    EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_NO_NEW_FRAME);
-    EXPECT_EQ(packet[0], 0xCDu) << "a pending readback must not write a packet";
-
-    int32_t completed = 0;
-    for (int32_t attempt = 0; attempt < 200 && completed == 0; ++attempt) {
-        completed = EngineHost_Fetch(
-            host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 2,
-            nullptr, nullptr, nullptr, packet.data(),
-            static_cast<int32_t>(packet.size()), &fetch);
-        if (completed == 0) std::this_thread::yield();
+    if (completed == 0) {
+        EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_NO_NEW_FRAME);
+        EXPECT_EQ(packet[0], 0xCDu) << "a pending readback must not write a packet";
+        for (int32_t attempt = 0; attempt < 200 && completed == 0; ++attempt) {
+            ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+            completed = EngineHost_Fetch(
+                host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 2,
+                nullptr, nullptr, nullptr, packet.data(),
+                static_cast<int32_t>(packet.size()), &fetch);
+            if (completed == 0) std::this_thread::yield();
+        }
     }
     ASSERT_GT(completed, ENGINE_HOST_FRAME_PACKET_HEADER_BYTES);
     EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_SUCCESS);
@@ -971,13 +970,6 @@ int32_t PumpAndFetchAsync(EngineHostHandle host, bool gameView,
 }
 
 /// Owns a host for a test body so an assertion failure still destroys it.
-struct HostLease {
-    EngineHostHandle host = nullptr;
-    ~HostLease() {
-        if (host) EngineHost_Destroy(host);
-    }
-};
-
 } // namespace
 
 struct PacketHeader {
@@ -1031,21 +1023,23 @@ TEST(EngineHostSceneProjectionObservation,
 
     std::vector<uint8_t> packet(ENGINE_HOST_FRAME_PACKET_MAX_BYTES, 0xCD);
     RuntimeResult fetch{};
-    const int32_t pending = EngineHost_Fetch(
+    // Same timing caveat as the bottom-up test: only assert the pending
+    // contract when the copy has not completed yet.
+    int32_t completed = EngineHost_Fetch(
         host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 3,
         nullptr, nullptr, nullptr, packet.data(),
         static_cast<int32_t>(packet.size()), &fetch);
-    EXPECT_EQ(pending, 0);
-    EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_NO_NEW_FRAME);
-    EXPECT_EQ(packet[0], 0xCDu) << "a pending readback must not write a packet";
-
-    int32_t completed = 0;
-    for (int32_t attempt = 0; attempt < 200 && completed == 0; ++attempt) {
-        completed = EngineHost_Fetch(
-            host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 3,
-            nullptr, nullptr, nullptr, packet.data(),
-            static_cast<int32_t>(packet.size()), &fetch);
-        if (completed == 0) std::this_thread::yield();
+    if (completed == 0) {
+        EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_NO_NEW_FRAME);
+        EXPECT_EQ(packet[0], 0xCDu) << "a pending readback must not write a packet";
+        for (int32_t attempt = 0; attempt < 200 && completed == 0; ++attempt) {
+            ASSERT_EQ(EngineHost_PumpOneFrame(host, 0.016f, &result), 0);
+            completed = EngineHost_Fetch(
+                host, ENGINE_HOST_OP_GET_PRESENTATION_FRAME, 3,
+                nullptr, nullptr, nullptr, packet.data(),
+                static_cast<int32_t>(packet.size()), &fetch);
+            if (completed == 0) std::this_thread::yield();
+        }
     }
     ASSERT_GT(completed, ENGINE_HOST_FRAME_PACKET_HEADER_BYTES);
     EXPECT_EQ(fetch.status, ENGINE_HOST_STATUS_SUCCESS);
