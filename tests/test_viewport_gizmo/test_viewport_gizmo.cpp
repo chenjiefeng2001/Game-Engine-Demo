@@ -2938,6 +2938,33 @@ TEST(ViewportPanelMeshEdit, RecalculateNormalsFromIncidentFaces) {
     EXPECT_FALSE(Engine::RecalculateMeshNormals(invalid));
 }
 
+TEST(ViewportPanelMeshEdit, SnapVerticesToGridRoundsSelectionOnly) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.4f, -0.6f, 1.5f);
+    vertices[1].position = Engine::Vec3(2.4f, 0.1f, -1.4f);
+    vertices[2].position = Engine::Vec3(-0.2f, 0.2f, 0.2f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::SnapMeshVerticesToGrid(mesh, {0, 1}, 1.0f));
+    EXPECT_NEAR(mesh.GetVertices()[0].position.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.y, -1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.z, 2.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[1].position.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[1].position.z, -1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[2].position.x, -0.2f, 1e-5f)
+        << "unselected vertices are untouched";
+
+    // Sub-unit grid and rejections.
+    ASSERT_TRUE(Engine::SnapMeshVerticesToGrid(mesh, {2}, 0.5f));
+    EXPECT_NEAR(mesh.GetVertices()[2].position.x, 0.0f, 1e-5f);
+    Engine::Mesh rejected(vertices, {0, 1, 2});
+    EXPECT_FALSE(Engine::SnapMeshVerticesToGrid(rejected, {}, 1.0f));
+    EXPECT_FALSE(Engine::SnapMeshVerticesToGrid(rejected, {0}, 0.0f));
+    EXPECT_FALSE(Engine::SnapMeshVerticesToGrid(
+        rejected, {0}, std::numeric_limits<float>::infinity()));
+    EXPECT_FALSE(Engine::SnapMeshVerticesToGrid(rejected, {9}, 1.0f));
+    EXPECT_NEAR(rejected.GetVertices()[0].position.x, 0.4f, 1e-5f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

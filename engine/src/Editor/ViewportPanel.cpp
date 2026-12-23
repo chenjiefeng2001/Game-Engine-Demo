@@ -1669,6 +1669,20 @@ bool ViewportPanel::RecalculateSelectedMeshNormals() {
                        false);
 }
 
+bool ViewportPanel::SnapSelectedMeshVerticesToGrid(float grid) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return SnapMeshVerticesToGrid(m, vertices, grid); },
+      false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2046,6 +2060,12 @@ void ViewportPanel::HandleViewportContextMenu() {
           DuplicateSelectedMeshFaces();
         if (ImGui::MenuItem("Recalculate Normals", nullptr, false, canEdit))
           RecalculateSelectedMeshNormals();
+        if (ImGui::BeginMenu("Snap Vertices to Grid", canEdit)) {
+          if (ImGui::MenuItem("1.0")) SnapSelectedMeshVerticesToGrid(1.0f);
+          if (ImGui::MenuItem("0.5")) SnapSelectedMeshVerticesToGrid(0.5f);
+          if (ImGui::MenuItem("0.1")) SnapSelectedMeshVerticesToGrid(0.1f);
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit)) {
           Mat4 scale;
           scale.data[0] = scale.data[5] = scale.data[10] = 1.1f;
