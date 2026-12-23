@@ -2197,6 +2197,11 @@ bool ViewportPanel::SetSelectedMeshVertexColor(const Vec4& color) {
       [&](Mesh& m) { return SetMeshVertexColor(m, vertices, color); }, false);
 }
 
+bool ViewportPanel::FlipSelectedMeshUvs(bool horizontal) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return FlipMeshUvs(m, horizontal); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2720,6 +2725,11 @@ void ViewportPanel::HandleViewportContextMenu() {
             TransformSelectedMeshUvs(Vec2(0.0f, 0.0f), 2.0f);
           if (ImGui::MenuItem("Scale x0.5"))
             TransformSelectedMeshUvs(Vec2(0.0f, 0.0f), 0.5f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Flip UVs", canEdit)) {
+          if (ImGui::MenuItem("Horizontal")) FlipSelectedMeshUvs(true);
+          if (ImGui::MenuItem("Vertical")) FlipSelectedMeshUvs(false);
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Unwrap UVs", nullptr, false, canEdit))

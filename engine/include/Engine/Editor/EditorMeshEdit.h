@@ -2078,6 +2078,31 @@ namespace Engine {
         return true;
     }
 
+    /// Mirrors every referenced vertex UV around @p pivot on one axis (UV
+    /// editor "flip horizontal/vertical"). Shared vertices flip once;
+    /// non-finite pivots reject. All-or-nothing.
+    inline bool FlipMeshUvs(Mesh& mesh, bool horizontal,
+                            const Vec2& pivot = Vec2(0.5f, 0.5f)) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(pivot.x) ||
+            !std::isfinite(pivot.y))
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<bool> visited(vertices.size(), false);
+        for (uint32 index : indices) {
+            if (visited[index]) continue;
+            visited[index] = true;
+            Vec2& uv = vertices[index].texCoord;
+            if (horizontal)
+                uv.x = 2.0f * pivot.x - uv.x;
+            else
+                uv.y = 2.0f * pivot.y - uv.y;
+        }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
