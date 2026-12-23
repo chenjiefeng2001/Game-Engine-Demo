@@ -1887,4 +1887,50 @@ namespace Engine {
         return true;
     }
 
+    /// Ordered modifier list with bounds-checked editing, used by the
+    /// viewport's modifier stack UI. Apply is all-or-nothing through
+    /// ApplyMeshModifierStack.
+    struct MeshModifierStack {
+        std::vector<MeshModifier> modifiers;
+
+        bool Add(const MeshModifier& modifier) {
+            modifiers.push_back(modifier);
+            return true;
+        }
+        bool Remove(size_t index) {
+            if (index >= modifiers.size()) return false;
+            modifiers.erase(modifiers.begin() +
+                            static_cast<std::ptrdiff_t>(index));
+            return true;
+        }
+        bool Move(size_t from, size_t to) {
+            if (from >= modifiers.size() || to >= modifiers.size() ||
+                from == to)
+                return false;
+            const MeshModifier modifier = modifiers[from];
+            modifiers.erase(modifiers.begin() +
+                            static_cast<std::ptrdiff_t>(from));
+            modifiers.insert(modifiers.begin() +
+                                 static_cast<std::ptrdiff_t>(to),
+                             modifier);
+            return true;
+        }
+        bool SetEnabled(size_t index, bool enabled) {
+            if (index >= modifiers.size()) return false;
+            modifiers[index].enabled = enabled;
+            return true;
+        }
+        bool SetAmount(size_t index, float amount) {
+            if (index >= modifiers.size() || !std::isfinite(amount))
+                return false;
+            modifiers[index].amount = amount;
+            return true;
+        }
+        bool Apply(Mesh& mesh) const {
+            return ApplyMeshModifierStack(mesh, modifiers);
+        }
+        size_t Size() const { return modifiers.size(); }
+        bool Empty() const { return modifiers.empty(); }
+    };
+
 } // namespace Engine

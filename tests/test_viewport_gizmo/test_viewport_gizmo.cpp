@@ -3173,6 +3173,41 @@ TEST(ViewportPanelMeshEdit, UnwrapProjectsPerFaceAndPacksIntoUnitSquare) {
         rejected, std::numeric_limits<float>::quiet_NaN()));
 }
 
+TEST(ViewportPanelMeshEdit, ModifierStackEditsAreBoundsChecked) {
+    Engine::MeshModifierStack stack;
+    EXPECT_TRUE(stack.Empty());
+    EXPECT_TRUE(stack.Add({Engine::MeshModifierType::Subdivide, 0.0f, true}));
+    EXPECT_TRUE(
+        stack.Add({Engine::MeshModifierType::WeldByDistance, 0.05f, true}));
+    EXPECT_EQ(stack.Size(), 2u);
+
+    EXPECT_FALSE(stack.Move(0, 5));
+    EXPECT_TRUE(stack.Move(1, 0));
+    EXPECT_EQ(stack.modifiers[0].type, Engine::MeshModifierType::WeldByDistance);
+    EXPECT_TRUE(stack.SetEnabled(0, false));
+    EXPECT_FALSE(stack.SetEnabled(2, false));
+    EXPECT_FALSE(stack.SetAmount(0, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_TRUE(stack.SetAmount(0, 0.02f));
+    EXPECT_FALSE(stack.Remove(9));
+    EXPECT_TRUE(stack.Remove(0));
+    EXPECT_EQ(stack.Size(), 1u);
+
+    // Apply runs the remaining Subdivide modifier on a scratch copy.
+    Engine::Mesh mesh = Engine::Mesh::CreateCube(1.0f);
+    const size_t before = mesh.GetIndexCount();
+    EXPECT_TRUE(stack.Apply(mesh));
+    EXPECT_GT(mesh.GetIndexCount(), before);
+
+    // A failing modifier rolls the mesh back.
+    Engine::MeshModifierStack broken;
+    EXPECT_TRUE(
+        broken.Add({Engine::MeshModifierType::WeldByDistance, -1.0f, true}));
+    Engine::Mesh untouched = Engine::Mesh::CreateCube(1.0f);
+    const size_t untouchedCount = untouched.GetIndexCount();
+    EXPECT_FALSE(broken.Apply(untouched));
+    EXPECT_EQ(untouched.GetIndexCount(), untouchedCount);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

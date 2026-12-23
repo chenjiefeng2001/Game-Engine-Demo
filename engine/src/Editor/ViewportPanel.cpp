@@ -62,6 +62,18 @@ bool ViewportToolFromName(const std::string &name, Engine::ViewportTool &out) {
 
 namespace Engine {
 
+namespace {
+const char* ModifierLabel(MeshModifierType type) {
+  switch (type) {
+    case MeshModifierType::Subdivide: return "Subdivide";
+    case MeshModifierType::WeldByDistance: return "Weld";
+    case MeshModifierType::FlipFaces: return "Flip";
+    case MeshModifierType::BoxProjectUvs: return "Box UV";
+  }
+  return "?";
+}
+} // namespace
+
 ViewportPanel::ViewportPanel(const std::string &name) {
   m_Config.Name = name;
   m_Camera = std::make_unique<EditorCamera>();
@@ -1772,6 +1784,18 @@ bool ViewportPanel::UnwrapSelectedMeshUvs(float padding) {
       [&](Mesh& m) { return UnwrapMeshUvs(m, padding); }, true);
 }
 
+MeshModifierStack* ViewportPanel::SelectedModifierStack() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return nullptr;
+  return &m_ModifierStacks[static_cast<uint64>(selected->GetID())];
+}
+
+bool ViewportPanel::ApplySelectedModifierStack() {
+  MeshModifierStack* stack = SelectedModifierStack();
+  if (!stack || stack->Empty()) return false;
+  return ApplyMeshEdit([stack](Mesh& m) { return stack->Apply(m); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2184,6 +2208,49 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("X")) SymmetrizeSelectedMesh(0);
           if (ImGui::MenuItem("Y")) SymmetrizeSelectedMesh(1);
           if (ImGui::MenuItem("Z")) SymmetrizeSelectedMesh(2);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Modifier Stack", canEdit)) {
+          MeshModifierStack* stack = SelectedModifierStack();
+          if (stack) {
+            for (size_t i = 0; i < stack->modifiers.size(); ++i) {
+              MeshModifier& modifier = stack->modifiers[i];
+              ImGui::PushID(static_cast<int>(i));
+              ImGui::Checkbox("##on", &modifier.enabled);
+              ImGui::SameLine();
+              ImGui::Text("%s (%.3f)", ModifierLabel(modifier.type),
+                          modifier.amount);
+              ImGui::SameLine();
+              if (i > 0 && ImGui::SmallButton("^")) stack->Move(i, i - 1);
+              ImGui::SameLine();
+              if (i + 1 < stack->modifiers.size() && ImGui::SmallButton("v"))
+                stack->Move(i, i + 1);
+              ImGui::SameLine();
+              if (ImGui::SmallButton("x")) {
+                stack->Remove(i);
+                ImGui::PopID();
+                break;
+              }
+              ImGui::PopID();
+            }
+            if (ImGui::BeginMenu("Add")) {
+              if (ImGui::MenuItem("Subdivide"))
+                stack->Add({MeshModifierType::Subdivide, 0.0f, true});
+              if (ImGui::MenuItem("Weld 0.01"))
+                stack->Add({MeshModifierType::WeldByDistance, 0.01f, true});
+              if (ImGui::MenuItem("Flip Faces"))
+                stack->Add({MeshModifierType::FlipFaces, 0.0f, true});
+              if (ImGui::MenuItem("Box Project UVs"))
+                stack->Add({MeshModifierType::BoxProjectUvs, 1.0f, true});
+              ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("Apply Stack", nullptr, false,
+                                !stack->Empty()))
+              ApplySelectedModifierStack();
+            if (ImGui::MenuItem("Clear Stack", nullptr, false,
+                                !stack->Empty()))
+              stack->modifiers.clear();
+          }
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit))
