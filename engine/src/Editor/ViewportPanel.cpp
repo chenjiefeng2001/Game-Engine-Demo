@@ -2066,6 +2066,22 @@ bool ViewportPanel::ShrinkMeshSubElementSelection() {
   return true;
 }
 
+bool ViewportPanel::ConnectSelectedMeshVertices() {
+  if (m_SelectionMode != SelectionMode::Vertex ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> vertices;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Vertex) continue;
+    if (std::find(vertices.begin(), vertices.end(), hit.index) ==
+        vertices.end())
+      vertices.push_back(hit.index);
+  }
+  if (vertices.size() != 3) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return ConnectMeshVertices(m, vertices); }, true);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2479,6 +2495,9 @@ void ViewportPanel::HandleViewportContextMenu() {
           DissolveSelectedMeshVertices();
         if (ImGui::MenuItem("Merge at Center", nullptr, false, canEdit))
           MergeSelectedMeshVerticesAtCenter();
+        if (ImGui::MenuItem("Connect Vertices (Make Face)", nullptr, false,
+                            canEdit))
+          ConnectSelectedMeshVertices();
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))
