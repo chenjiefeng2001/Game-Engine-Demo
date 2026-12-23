@@ -818,6 +818,14 @@ void ViewportPanel::OnImGui() {
       m_Config.ShowGrid = !m_Config.ShowGrid;
     if (ImGui::IsKeyPressed(ImGuiKey_Tab))
       CycleGizmoTool();
+    // 1/2/3/4: vertex/edge/face/object mode (mainstream editor convention).
+    for (int digit = 1; digit <= 4; ++digit) {
+      const ImGuiKey key = digit == 1 ? ImGuiKey_1
+                           : digit == 2 ? ImGuiKey_2
+                           : digit == 3 ? ImGuiKey_3
+                                        : ImGuiKey_4;
+      if (ImGui::IsKeyPressed(key)) ApplySelectionModeShortcut(digit);
+    }
     if (m_Camera)
       HandleCameraBookmarkShortcuts(*m_Camera);
   }
@@ -2143,6 +2151,21 @@ bool ViewportPanel::SmoothSelectedMeshVertices(float factor) {
   return ApplyMeshEdit(
       [&](Mesh& m) { return SmoothMeshVertices(m, vertices, factor); },
       false);
+}
+
+bool ViewportPanel::ApplySelectionModeShortcut(int digit) {
+  SelectionMode mode = SelectionMode::Object;
+  switch (digit) {
+    case 1: mode = SelectionMode::Vertex; break;
+    case 2: mode = SelectionMode::Edge; break;
+    case 3: mode = SelectionMode::Face; break;
+    case 4: mode = SelectionMode::Object; break;
+    default: return false;
+  }
+  if (mode == m_SelectionMode) return false;
+  ClearSelectedSubElement();
+  SetSelectionMode(mode);
+  return true;
 }
 
 bool ViewportPanel::DuplicateSelectedMeshFaces() {

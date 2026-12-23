@@ -3476,6 +3476,22 @@ TEST(ViewportPanelMeshEdit, SmoothVerticesMovesTowardNeighbourAverage) {
     EXPECT_NEAR(rejected.GetVertices()[0].position.x, 0.0f, 1e-5f);
 }
 
+TEST(ViewportPanelMeshEdit, SelectionModeShortcutsMapDigits) {
+    Engine::ViewportPanel vp("shortcuts");
+    EXPECT_TRUE(vp.ApplySelectionModeShortcut(1));
+    EXPECT_EQ(vp.GetSelectionMode(), Engine::SelectionMode::Vertex);
+    EXPECT_FALSE(vp.ApplySelectionModeShortcut(1)) << "no change, no work";
+    EXPECT_TRUE(vp.ApplySelectionModeShortcut(2));
+    EXPECT_EQ(vp.GetSelectionMode(), Engine::SelectionMode::Edge);
+    EXPECT_TRUE(vp.ApplySelectionModeShortcut(3));
+    EXPECT_EQ(vp.GetSelectionMode(), Engine::SelectionMode::Face);
+    EXPECT_TRUE(vp.ApplySelectionModeShortcut(4));
+    EXPECT_EQ(vp.GetSelectionMode(), Engine::SelectionMode::Object);
+    EXPECT_FALSE(vp.ApplySelectionModeShortcut(0));
+    EXPECT_FALSE(vp.ApplySelectionModeShortcut(9));
+    EXPECT_EQ(vp.GetSelectionMode(), Engine::SelectionMode::Object);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
