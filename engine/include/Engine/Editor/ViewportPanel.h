@@ -397,6 +397,10 @@ namespace Engine {
 
         void SetSelectionMode(SelectionMode mode) { m_SelectionMode = mode; }
         SelectionMode GetSelectionMode() const { return m_SelectionMode; }
+        /// Maps the mainstream 1/2/3/4 shortcut to vertex/edge/face/object
+        /// mode, clearing the sub-element selection on a real change.
+        /// Returns false for other digits or when the mode did not change.
+        bool ApplySelectionModeShortcut(int digit);
         /// Category filter applied to viewport picks (context-menu
         /// editable; the pick owner queries it, 9.301).
         SelectionMask& GetSelectionMask() { return m_SelMask; }
