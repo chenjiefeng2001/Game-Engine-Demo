@@ -1891,6 +1891,181 @@ bool ViewportPanel::SelectMeshFacesByMaterial(uint32 materialIndex) {
   return !m_SubElementSelection.empty();
 }
 
+namespace {
+// Corner vertex indices of a sub-element hit (1 for a vertex, 2 for an edge,
+// 3 for a face).
+std::vector<uint32> SubElementCornerVertices(const Mesh& mesh,
+                                             const ViewportPanel::SubElementHit& hit) {
+  std::vector<uint32> out;
+  const auto& indices = mesh.GetIndices();
+  if (hit.mode == SelectionMode::Vertex) {
+    if (hit.index < mesh.GetVertexCount()) out.push_back(hit.index);
+  } else if (hit.mode == SelectionMode::Edge) {
+    const size_t face = hit.index / 3;
+    const size_t edge = hit.index % 3;
+    if (face < indices.size() / 3) {
+      out.push_back(indices[face * 3 + edge]);
+      out.push_back(indices[face * 3 + (edge + 1) % 3]);
+    }
+  } else if (hit.mode == SelectionMode::Face) {
+    const size_t face = hit.triangle;
+    if (face < indices.size() / 3) {
+      for (size_t corner = 0; corner < 3; ++corner)
+        out.push_back(indices[face * 3 + corner]);
+    }
+  }
+  return out;
+}
+
+// Number of shared corner vertices required for adjacency.
+size_t RequiredSharedVertices(SelectionMode mode) {
+  return mode == SelectionMode::Face ? 2u : 1u;
+}
+} // namespace
+
+bool ViewportPanel::GrowMeshSubElementSelection() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected || m_SubElementSelection.empty()) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto all = EnumerateSubElements(*mesh, m_SelectionMode);
+  if (all.empty()) return false;
+  const size_t required = RequiredSharedVertices(m_SelectionMode);
+
+  std::unordered_set<uint32> selectedVertices;
+  for (const auto& hit : m_SubElementSelection) {
+    for (uint32 v : SubElementCornerVertices(*mesh, hit))
+      selectedVertices.insert(v);
+  }
+  const auto isSelected = [this](const SubElementHit& hit) {
+    return std::any_of(m_SubElementSelection.begin(),
+                       m_SubElementSelection.end(),
+                       [&hit](const SubElementHit& s) {
+                         return s.mode == hit.mode && s.index == hit.index &&
+                                s.triangle == hit.triangle;
+                       });
+  };
+  std::vector<SubElementHit> added;
+  if (m_SelectionMode == SelectionMode::Vertex) {
+    // A vertex grows to the vertices connected to it by a mesh edge (a
+    // neighbour never shares the same corner index).
+    std::unordered_map<uint32, std::unordered_set<uint32>> adjacency;
+    const auto& indices = mesh->GetIndices();
+    for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+      for (int e = 0; e < 3; ++e) {
+        const uint32 a = indices[face + e];
+        const uint32 b = indices[face + (e + 1) % 3];
+        adjacency[a].insert(b);
+        adjacency[b].insert(a);
+      }
+    }
+    for (const auto& hit : all) {
+      if (isSelected(hit)) continue;
+      for (uint32 neighbour : adjacency[hit.index]) {
+        if (selectedVertices.count(neighbour)) {
+          added.push_back(hit);
+          break;
+        }
+      }
+    }
+    if (added.empty()) return false;
+    for (const auto& hit : added) AddSelectedSubElement(hit);
+    return true;
+  }
+  for (const auto& hit : all) {
+    if (isSelected(hit)) continue;
+    size_t shared = 0;
+    for (uint32 v : SubElementCornerVertices(*mesh, hit)) {
+      if (selectedVertices.count(v)) ++shared;
+    }
+    if (shared >= required) added.push_back(hit);
+  }
+  if (added.empty()) return false;
+  for (const auto& hit : added) AddSelectedSubElement(hit);
+  return true;
+}
+
+bool ViewportPanel::ShrinkMeshSubElementSelection() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected || m_SubElementSelection.empty()) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto all = EnumerateSubElements(*mesh, m_SelectionMode);
+  if (all.empty()) return false;
+  const auto& indices = mesh->GetIndices();
+  const auto isSelected = [this](const SubElementHit& hit) {
+    return std::any_of(m_SubElementSelection.begin(),
+                       m_SubElementSelection.end(),
+                       [&hit](const SubElementHit& s) {
+                         return s.mode == hit.mode && s.index == hit.index &&
+                                s.triangle == hit.triangle;
+                       });
+  };
+  const auto edgeKey = [](uint32 a, uint32 b) {
+    return (static_cast<uint64>((std::min)(a, b)) << 32) |
+           static_cast<uint64>((std::max)(a, b));
+  };
+
+  // Vertex adjacency from the triangle edges, plus the edges owned by
+  // unselected faces: a face is on the border when it shares an edge with an
+  // unselected face, a vertex/edge when it touches an unselected vertex.
+  std::unordered_map<uint32, std::unordered_set<uint32>> adjacency;
+  for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+    for (int e = 0; e < 3; ++e) {
+      const uint32 a = indices[face + e];
+      const uint32 b = indices[face + (e + 1) % 3];
+      adjacency[a].insert(b);
+      adjacency[b].insert(a);
+    }
+  }
+  std::unordered_set<uint32> selectedVertices;
+  for (const auto& hit : m_SubElementSelection) {
+    for (uint32 v : SubElementCornerVertices(*mesh, hit))
+      selectedVertices.insert(v);
+  }
+  std::unordered_set<uint64> unselectedFaceEdges;
+  if (m_SelectionMode == SelectionMode::Face) {
+    for (const auto& hit : all) {
+      if (isSelected(hit)) continue;
+      const size_t face = hit.triangle;
+      for (int e = 0; e < 3; ++e) {
+        unselectedFaceEdges.insert(
+            edgeKey(indices[face * 3 + e], indices[face * 3 + (e + 1) % 3]));
+      }
+    }
+  }
+
+  std::vector<SubElementHit> kept;
+  for (const auto& hit : m_SubElementSelection) {
+    const auto corners = SubElementCornerVertices(*mesh, hit);
+    bool boundary = false;
+    if (m_SelectionMode == SelectionMode::Face) {
+      for (size_t e = 0; e < corners.size() && !boundary; ++e) {
+        boundary = unselectedFaceEdges.count(
+                       edgeKey(corners[e], corners[(e + 1) % corners.size()])) >
+                   0;
+      }
+    } else {
+      for (uint32 v : corners) {
+        for (uint32 neighbour : adjacency[v]) {
+          if (!selectedVertices.count(neighbour)) {
+            boundary = true;
+            break;
+          }
+        }
+        if (boundary) break;
+      }
+    }
+    if (!boundary) kept.push_back(hit);
+  }
+  if (kept.size() == m_SubElementSelection.size()) return false;
+  ClearSelectedSubElement();
+  for (const auto& hit : kept) AddSelectedSubElement(hit);
+  return true;
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2283,6 +2458,12 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Invert Sub-Element Selection", nullptr, false,
                             canEdit))
           InvertMeshSubElementSelection();
+        if (ImGui::MenuItem("Grow Sub-Element Selection", nullptr, false,
+                            canEdit))
+          GrowMeshSubElementSelection();
+        if (ImGui::MenuItem("Shrink Sub-Element Selection", nullptr, false,
+                            canEdit))
+          ShrinkMeshSubElementSelection();
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
           for (uint32 slot = 0; slot < 4; ++slot) {
             const std::string label = "Slot " + std::to_string(slot);

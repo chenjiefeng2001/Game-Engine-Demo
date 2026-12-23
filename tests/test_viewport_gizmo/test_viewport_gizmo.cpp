@@ -3276,6 +3276,49 @@ TEST(ViewportPanelMeshEdit, SelectFacesByMaterialUsesSpanCoverage) {
     EXPECT_FALSE(vp.SelectMeshFacesByMaterial(0));
 }
 
+TEST(ViewportPanelMeshEdit, GrowAndShrinkSubElementSelection) {
+    auto makeGrid = []() {
+        Engine::Mesh mesh;
+        std::vector<Engine::Vertex3D> vertices;
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 3; ++x) {
+                Engine::Vertex3D v;
+                v.position = Engine::Vec3(static_cast<float>(x),
+                                          static_cast<float>(y), 0.0f);
+                v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+                vertices.push_back(v);
+            }
+        }
+        mesh.SetVertices(vertices);
+        mesh.SetIndices({0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4,
+                         3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7});
+        return mesh;
+    };
+    auto obj = std::make_shared<Engine::GameObject>("Grow");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(makeGrid()));
+    Engine::ViewportPanel vp("grow");
+    vp.SetSelectedObject(obj);
+
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.GrowMeshSubElementSelection());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 3u)
+        << "face 0 plus the two faces sharing one of its edges";
+    ASSERT_TRUE(vp.ShrinkMeshSubElementSelection());
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].triangle, 0u);
+
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Vertex, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.GrowMeshSubElementSelection());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 4u)
+        << "vertex 0 plus its edge neighbours 1, 3 and 4";
+    ASSERT_TRUE(vp.ShrinkMeshSubElementSelection());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
