@@ -3045,6 +3045,29 @@ TEST(ViewportPanelMeshEdit, TransformUvsAppliesScaleAndOffset) {
     EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.25f, 1e-6f);
 }
 
+TEST(ViewportPanelMeshEdit, InsetFacesKeepsRimAndRejectsInvalidFraction) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    const size_t vertexCount = mesh.GetVertexCount();
+
+    ASSERT_TRUE(Engine::InsetMeshFaces(mesh, {0}, 0.25f));
+    EXPECT_GT(mesh.GetVertexCount(), vertexCount)
+        << "the rim adds vertices next to the shrunk cap";
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+
+    Engine::Mesh rejected(vertices, {0, 1, 2});
+    EXPECT_FALSE(Engine::InsetMeshFaces(rejected, {0}, 0.0f));
+    EXPECT_FALSE(Engine::InsetMeshFaces(rejected, {0}, 1.0f));
+    EXPECT_FALSE(Engine::InsetMeshFaces(
+        rejected, {0}, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(Engine::InsetMeshFaces(rejected, {9}, 0.25f));
+    EXPECT_EQ(rejected.GetVertexCount(), 3u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

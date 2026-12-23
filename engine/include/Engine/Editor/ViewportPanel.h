@@ -249,6 +249,8 @@ namespace Engine {
         /// @p segments (1..16) subdivides the rim into curved-profile bands.
         bool BevelSelectedMeshFaces(float insetFraction, float depth,
                                     uint32 segments = 1u);
+        /// Insets every selected face by @p fraction (no depth offset).
+        bool InsetSelectedMeshFaces(float fraction);
         /// Splits the selected edge at its midpoint (edge mode only).
         bool SplitSelectedMeshEdge();
         /// Subdivides every selected face into four triangles through shared
