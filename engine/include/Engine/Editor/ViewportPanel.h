@@ -274,6 +274,8 @@ namespace Engine {
         bool RecalculateSelectedMeshNormals();
         /// Snaps the selected sub-element's vertices to a uniform grid.
         bool SnapSelectedMeshVerticesToGrid(float grid);
+        /// Merges the selected vertices into one at their centroid.
+        bool MergeSelectedMeshVerticesAtCenter();
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
