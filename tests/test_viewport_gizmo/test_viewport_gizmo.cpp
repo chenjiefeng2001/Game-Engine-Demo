@@ -2829,6 +2829,49 @@ TEST(ViewportPanelMeshEdit, DuplicateFacesAppendsDetachedCopies) {
     EXPECT_EQ(rejected.GetVertexCount(), 4u);
 }
 
+TEST(ViewportPanelMeshEdit, ModifierStackAppliesInOrderAndIsAllOrNothing) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    const auto makeMesh = [&]() { return Engine::Mesh(vertices, {0, 1, 2, 1, 2, 3}); };
+
+    // Empty stack is a successful no-op.
+    Engine::Mesh empty = makeMesh();
+    ASSERT_TRUE(Engine::ApplyMeshModifierStack(empty, {}));
+    EXPECT_EQ(empty.GetIndexCount(), 6u);
+
+    // Subdivide then weld: subdivide doubles the faces (8), weld folds the
+    // coincident midpoints back where edges are shared.
+    Engine::Mesh stacked = makeMesh();
+    std::vector<Engine::MeshModifier> stack;
+    stack.push_back({Engine::MeshModifierType::Subdivide, 0.0f, true});
+    stack.push_back({Engine::MeshModifierType::WeldByDistance, 0.01f, true});
+    ASSERT_TRUE(Engine::ApplyMeshModifierStack(stacked, stack));
+    EXPECT_TRUE(Engine::ValidateMeshIndices(stacked));
+    EXPECT_GT(stacked.GetIndexCount(), 6u);
+
+    // Disabled entries are skipped.
+    Engine::Mesh single = makeMesh();
+    std::vector<Engine::MeshModifier> onlySubdivide;
+    onlySubdivide.push_back({Engine::MeshModifierType::Subdivide, 0.0f, true});
+    onlySubdivide.push_back({Engine::MeshModifierType::FlipFaces, 0.0f, false});
+    ASSERT_TRUE(Engine::ApplyMeshModifierStack(single, onlySubdivide));
+    EXPECT_EQ(single.GetIndexCount(), 24u);
+
+    // A failing modifier leaves the mesh untouched (all-or-nothing).
+    Engine::Mesh rejected = makeMesh();
+    std::vector<Engine::MeshModifier> failing;
+    failing.push_back({Engine::MeshModifierType::Subdivide, 0.0f, true});
+    failing.push_back({Engine::MeshModifierType::WeldByDistance,
+                       std::numeric_limits<float>::quiet_NaN(), true});
+    EXPECT_FALSE(Engine::ApplyMeshModifierStack(rejected, failing));
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
