@@ -3546,6 +3546,28 @@ TEST(ViewportPanelMeshEdit, SetVertexColorTargetsSelectionOnly) {
     EXPECT_FLOAT_EQ(rejected.GetVertices()[0].color.y, 1.0f);
 }
 
+TEST(ViewportPanelMeshEdit, FlipUvsMirrorsAroundPivotOncePerVertex) {
+    std::vector<Engine::Vertex3D> vertices(2);
+    vertices[0].texCoord = Engine::Vec2(0.25f, 0.75f);
+    vertices[1].texCoord = Engine::Vec2(0.6f, 0.1f);
+    Engine::Mesh mesh(vertices, {0, 1, 0});
+
+    ASSERT_TRUE(Engine::FlipMeshUvs(mesh, true));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 0.75f, 1e-6f)
+        << "shared vertex flips exactly once";
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 0.75f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.x, 0.4f, 1e-6f);
+
+    ASSERT_TRUE(Engine::FlipMeshUvs(mesh, false));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 0.25f, 1e-6f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 0});
+    EXPECT_FALSE(Engine::FlipMeshUvs(
+        rejected, true,
+        Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.5f)));
+    EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.25f, 1e-6f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

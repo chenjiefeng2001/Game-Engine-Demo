@@ -355,6 +355,8 @@ namespace Engine {
         bool ExtrudeSelectedMeshEdges(float distance = 0.5f);
         /// Paints the selected sub-element's vertices with @p color.
         bool SetSelectedMeshVertexColor(const Vec4& color);
+        /// Mirrors the selected mesh's UVs on one axis.
+        bool FlipSelectedMeshUvs(bool horizontal);
         /// Deletes vertices no face references from the selected mesh.
         bool DeleteLooseSelectedMeshVertices();
         /// Selects every face covered by a span with @p materialIndex
