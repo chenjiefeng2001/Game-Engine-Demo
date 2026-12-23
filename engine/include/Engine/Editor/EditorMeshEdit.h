@@ -1416,6 +1416,45 @@ namespace Engine {
         return true;
     }
 
+    /// Recomputes every vertex normal from its incident faces
+    /// (area-weighted triangle normals, then normalised). Vertices without a
+    /// usable contribution keep their previous normal. All-or-nothing.
+    inline bool RecalculateMeshNormals(Mesh& mesh) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D> vertices = mesh.GetVertices();
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vec3> accumulated(vertices.size(), Vec3(0.0f, 0.0f, 0.0f));
+        for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+            const uint32 a = indices[face];
+            const uint32 b = indices[face + 1];
+            const uint32 c = indices[face + 2];
+            const Vec3& pa = vertices[a].position;
+            const Vec3& pb = vertices[b].position;
+            const Vec3& pc = vertices[c].position;
+            const float ux = pb.x - pa.x, uy = pb.y - pa.y, uz = pb.z - pa.z;
+            const float vx = pc.x - pa.x, vy = pc.y - pa.y, vz = pc.z - pa.z;
+            const Vec3 normal(uy * vz - uz * vy, uz * vx - ux * vz,
+                              ux * vy - uy * vx);
+            for (uint32 index : {a, b, c}) {
+                accumulated[index].x += normal.x;
+                accumulated[index].y += normal.y;
+                accumulated[index].z += normal.z;
+            }
+        }
+        std::vector<Vertex3D> updated = vertices;
+        for (size_t v = 0; v < updated.size(); ++v) {
+            const Vec3& sum = accumulated[v];
+            const float length =
+                std::sqrt(sum.x * sum.x + sum.y * sum.y + sum.z * sum.z);
+            if (length <= 1e-8f) continue; // keep the previous normal
+            updated[v].normal = Vec3(sum.x / length, sum.y / length,
+                                     sum.z / length);
+        }
+        mesh.SetVertices(std::move(updated));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

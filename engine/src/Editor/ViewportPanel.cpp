@@ -1664,6 +1664,11 @@ bool ViewportPanel::TransformSelectedMeshElement(const Mat4& transform) {
       false);
 }
 
+bool ViewportPanel::RecalculateSelectedMeshNormals() {
+  return ApplyMeshEdit([&](Mesh& m) { return RecalculateMeshNormals(m); },
+                       false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2039,6 +2044,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))
           DuplicateSelectedMeshFaces();
+        if (ImGui::MenuItem("Recalculate Normals", nullptr, false, canEdit))
+          RecalculateSelectedMeshNormals();
         if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit)) {
           Mat4 scale;
           scale.data[0] = scale.data[5] = scale.data[10] = 1.1f;

@@ -266,6 +266,8 @@ namespace Engine {
                                           float tileSize = 1.0f);
         /// Applies a 4x4 transform to the selected sub-element's vertices.
         bool TransformSelectedMeshElement(const Mat4& transform);
+        /// Recomputes the selected mesh's vertex normals from its faces.
+        bool RecalculateSelectedMeshNormals();
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
