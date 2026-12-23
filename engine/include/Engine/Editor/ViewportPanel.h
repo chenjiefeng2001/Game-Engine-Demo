@@ -268,6 +268,8 @@ namespace Engine {
         bool TransformSelectedMeshElement(const Mat4& transform);
         /// Recomputes the selected mesh's vertex normals from its faces.
         bool RecalculateSelectedMeshNormals();
+        /// Snaps the selected sub-element's vertices to a uniform grid.
+        bool SnapSelectedMeshVerticesToGrid(float grid);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).

@@ -1455,6 +1455,37 @@ namespace Engine {
         return true;
     }
 
+    /// Snaps the selected vertices to a uniform grid: each position component
+    /// is rounded to the nearest multiple of @p grid. Non-finite or
+    /// non-positive grid, empty selection or out-of-range indices reject.
+    /// All-or-nothing.
+    inline bool SnapMeshVerticesToGrid(Mesh& mesh,
+                                       const std::vector<uint32>& vertices,
+                                       float grid) {
+        if (vertices.empty() || !std::isfinite(grid) || grid <= 0.0f ||
+            !ValidateMeshIndices(mesh))
+            return false;
+        std::vector<Vertex3D> verticesOut = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= verticesOut.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        const auto snap = [grid](float value) {
+            return std::round(value / grid) * grid;
+        };
+        for (uint32 index : selected) {
+            Vertex3D& v = verticesOut[index];
+            v.position.x = snap(v.position.x);
+            v.position.y = snap(v.position.y);
+            v.position.z = snap(v.position.z);
+        }
+        mesh.SetVertices(std::move(verticesOut));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
