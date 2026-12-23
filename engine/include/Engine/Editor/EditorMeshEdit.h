@@ -2151,6 +2151,49 @@ namespace Engine {
         return true;
     }
 
+    /// Fits every referenced vertex UV into [0,1] (optionally inside a
+    /// @p padding border) by mapping the UV bounds per axis. Degenerate
+    /// ranges map to the padding edge. Shared vertices are mapped once.
+    /// All-or-nothing.
+    inline bool NormalizeMeshUvs(Mesh& mesh, float padding = 0.0f) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(padding) ||
+            padding < 0.0f || padding >= 0.5f)
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<bool> visited(vertices.size(), false);
+        float minX = 0.0f, maxX = 0.0f, minY = 0.0f, maxY = 0.0f;
+        bool first = true;
+        for (uint32 index : indices) {
+            if (visited[index]) continue;
+            visited[index] = true;
+            const Vec2& uv = vertices[index].texCoord;
+            if (first) {
+                minX = maxX = uv.x;
+                minY = maxY = uv.y;
+                first = false;
+            } else {
+                minX = (std::min)(minX, uv.x);
+                maxX = (std::max)(maxX, uv.x);
+                minY = (std::min)(minY, uv.y);
+                maxY = (std::max)(maxY, uv.y);
+            }
+        }
+        const float spanX = maxX - minX;
+        const float spanY = maxY - minY;
+        const float usable = 1.0f - 2.0f * padding;
+        for (uint32 index : indices) {
+            Vec2& uv = vertices[index].texCoord;
+            uv = Vec2(padding + (spanX > 1e-8f ? (uv.x - minX) / spanX * usable
+                                              : 0.0f),
+                      padding + (spanY > 1e-8f ? (uv.y - minY) / spanY * usable
+                                              : 0.0f));
+        }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

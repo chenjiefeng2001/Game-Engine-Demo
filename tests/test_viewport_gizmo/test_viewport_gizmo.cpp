@@ -3605,6 +3605,30 @@ TEST(ViewportPanelMeshEdit, SnapUvsToGridRoundsOncePerVertex) {
     EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.31f, 1e-6f);
 }
 
+TEST(ViewportPanelMeshEdit, NormalizeUvsFitsBoundsOncePerVertex) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].texCoord = Engine::Vec2(0.25f, 0.5f);
+    vertices[1].texCoord = Engine::Vec2(0.75f, 1.0f);
+    vertices[2].texCoord = Engine::Vec2(0.5f, 0.75f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::NormalizeMeshUvs(mesh));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 0.0f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.x, 1.0f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.y, 1.0f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[2].texCoord.x, 0.5f, 1e-6f);
+
+    Engine::Mesh padded(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::NormalizeMeshUvs(padded, 0.1f));
+    EXPECT_NEAR(padded.GetVertices()[0].texCoord.x, 0.1f, 1e-6f);
+    EXPECT_NEAR(padded.GetVertices()[1].texCoord.x, 0.9f, 1e-6f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 2});
+    EXPECT_FALSE(Engine::NormalizeMeshUvs(rejected, -0.1f));
+    EXPECT_FALSE(Engine::NormalizeMeshUvs(rejected, 0.5f));
+    EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.25f, 1e-6f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
