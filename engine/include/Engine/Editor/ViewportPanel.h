@@ -342,6 +342,9 @@ namespace Engine {
         bool SelectAllMeshSubElements();
         bool ClearMeshSubElementSelection();
         bool InvertMeshSubElementSelection();
+        /// Selects every face covered by a span with @p materialIndex
+        /// (face mode). Replaces the current sub-element selection.
+        bool SelectMeshFacesByMaterial(uint32 materialIndex);
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.

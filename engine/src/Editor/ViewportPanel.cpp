@@ -1864,6 +1864,33 @@ bool ViewportPanel::InvertMeshSubElementSelection() {
   return true;
 }
 
+bool ViewportPanel::SelectMeshFacesByMaterial(uint32 materialIndex) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected || m_SelectionMode != SelectionMode::Face) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const std::vector<MeshSpan> spans = mesh->GetSpans();
+  const size_t faceCount = mesh->GetIndices().size() / 3;
+  std::vector<uint32> faces;
+  for (const MeshSpan& span : spans) {
+    if (span.materialIndex != materialIndex) continue;
+    const uint64 end = static_cast<uint64>(span.firstIndex) + span.indexCount;
+    const uint64 indexLimit =
+        (std::min)(end, static_cast<uint64>(mesh->GetIndices().size()));
+    for (uint64 index = span.firstIndex; index + 2 < indexLimit; index += 3) {
+      faces.push_back(static_cast<uint32>(index / 3));
+    }
+  }
+  if (faces.empty()) return false;
+  ClearSelectedSubElement();
+  for (uint32 face : faces) {
+    if (face < faceCount)
+      AddSelectedSubElement({SelectionMode::Face, face, face, 0.0f});
+  }
+  return !m_SubElementSelection.empty();
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2256,6 +2283,14 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Invert Sub-Element Selection", nullptr, false,
                             canEdit))
           InvertMeshSubElementSelection();
+        if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
+          for (uint32 slot = 0; slot < 4; ++slot) {
+            const std::string label = "Slot " + std::to_string(slot);
+            if (ImGui::MenuItem(label.c_str()))
+              SelectMeshFacesByMaterial(slot);
+          }
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Merge by Distance (0.01)", nullptr, false,
                             canEdit))
           MergeSelectedMeshVerticesByDistance(0.01f);
