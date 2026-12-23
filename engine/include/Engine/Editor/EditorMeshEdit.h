@@ -2130,6 +2130,27 @@ namespace Engine {
         return true;
     }
 
+    /// Snaps every referenced vertex UV to a uniform grid of size @p grid
+    /// (UV editor "snap to grid"). Shared vertices snap once; non-finite or
+    /// non-positive grid rejects. All-or-nothing.
+    inline bool SnapMeshUvsToGrid(Mesh& mesh, float grid) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(grid) || grid <= 0.0f)
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<bool> visited(vertices.size(), false);
+        for (uint32 index : indices) {
+            if (visited[index]) continue;
+            visited[index] = true;
+            Vec2& uv = vertices[index].texCoord;
+            uv = Vec2(std::round(uv.x / grid) * grid,
+                      std::round(uv.y / grid) * grid);
+        }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
