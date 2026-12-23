@@ -2788,6 +2788,47 @@ TEST(ViewportPanelMeshEdit, PlanarProjectUvsAlongFixedAxis) {
     EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.0f, 1e-5f);
 }
 
+TEST(ViewportPanelMeshEdit, DuplicateFacesAppendsDetachedCopies) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 1, 2, 3});
+    Engine::MeshSpan span;
+    span.firstIndex = 0;
+    span.indexCount = 6;
+    span.materialIndex = 4;
+    span.nodeName = "Src";
+    mesh.SetSpans({span});
+
+    ASSERT_TRUE(Engine::DuplicateMeshFaces(mesh, {0}));
+    EXPECT_EQ(mesh.GetIndexCount(), 9u);
+    EXPECT_EQ(mesh.GetVertexCount(), 7u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    const auto& indices = mesh.GetIndices();
+    // The copy references the appended vertices with equal positions.
+    EXPECT_EQ(indices[6], 4u);
+    EXPECT_EQ(indices[7], 5u);
+    EXPECT_EQ(indices[8], 6u);
+    for (int corner = 0; corner < 3; ++corner) {
+        const auto& original = mesh.GetVertices()[indices[corner]].position;
+        const auto& copy = mesh.GetVertices()[indices[6 + corner]].position;
+        EXPECT_FLOAT_EQ(original.x, copy.x);
+        EXPECT_FLOAT_EQ(original.y, copy.y);
+    }
+    ASSERT_EQ(mesh.GetSpans().size(), 1u);
+    EXPECT_EQ(mesh.GetSpans()[0].materialIndex, 4u);
+    EXPECT_EQ(mesh.GetSpans()[0].nodeName, "Src");
+
+    Engine::Mesh rejected(vertices, {0, 1, 2, 1, 2, 3});
+    EXPECT_FALSE(Engine::DuplicateMeshFaces(rejected, {}));
+    EXPECT_FALSE(Engine::DuplicateMeshFaces(rejected, {5}));
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

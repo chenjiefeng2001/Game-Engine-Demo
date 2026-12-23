@@ -264,6 +264,8 @@ namespace Engine {
         /// Planar-projects the selected mesh's UVs along one axis.
         bool PlanarProjectSelectedMeshUvs(UvProjectionAxis axis,
                                           float tileSize = 1.0f);
+        /// Duplicates the selected faces (face mode only).
+        bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
         bool FlipSelectedMeshFaces();
         /// Assigns a material slot to every selected face (face mode only).

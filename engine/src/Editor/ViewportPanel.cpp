@@ -1648,6 +1648,21 @@ bool ViewportPanel::DissolveSelectedMeshVertices() {
       [&](Mesh& m) { return DissolveMeshVertices(m, vertices); }, true);
 }
 
+bool ViewportPanel::DuplicateSelectedMeshFaces() {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit([&](Mesh& m) { return DuplicateMeshFaces(m, faces); },
+                       true);
+}
+
 bool ViewportPanel::BoxProjectSelectedMeshUvs(float tileSize) {
   return ApplyMeshEdit(
       [&](Mesh& m) { return BoxProjectMeshUvs(m, tileSize); }, false);
@@ -2006,6 +2021,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           DissolveSelectedMeshVertices();
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
+        if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))
+          DuplicateSelectedMeshFaces();
         if (ImGui::BeginMenu("Planar Project UVs", canEdit)) {
           if (ImGui::MenuItem("X"))
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::X, 1.0f);
