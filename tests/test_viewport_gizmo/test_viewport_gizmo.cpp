@@ -2677,6 +2677,54 @@ TEST(ViewportPanelMeshEdit, CollapseEdgesWeldsEndpointsAndDropsDegenerateFaces) 
     EXPECT_EQ(spanMesh.GetSpans()[0].nodeName, "Third");
 }
 
+TEST(ViewportPanelMeshEdit, DissolveVertexFillsRingWithFan) {
+    const auto makeFan = []() {
+        std::vector<Engine::Vertex3D> vertices(5);
+        vertices[0].position = Engine::Vec3(0.7f, 0.7f, 0.0f);
+        vertices[1].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+        vertices[2].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+        vertices[3].position = Engine::Vec3(2.0f, 2.0f, 0.0f);
+        vertices[4].position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+        for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+        return Engine::Mesh(vertices, {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1});
+    };
+
+    Engine::Mesh mesh = makeFan();
+    Engine::MeshSpan span;
+    span.firstIndex = 0;
+    span.indexCount = 12;
+    span.materialIndex = 2;
+    span.nodeName = "Fan";
+    mesh.SetSpans({span});
+    ASSERT_TRUE(Engine::DissolveMeshVertices(mesh, {0}));
+    EXPECT_EQ(mesh.GetVertexCount(), 4u) << "the dissolved centre is compacted";
+    EXPECT_EQ(mesh.GetIndexCount(), 6u) << "ring filled with a 2-triangle fan";
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    ASSERT_EQ(mesh.GetSpans().size(), 1u);
+    EXPECT_EQ(mesh.GetSpans()[0].materialIndex, 2u);
+    EXPECT_EQ(mesh.GetSpans()[0].nodeName, "Fan");
+
+    // Non-manifold ring (two disjoint fans) rejects without mutating.
+    std::vector<Engine::Vertex3D> nv(5);
+    nv[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    nv[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    nv[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    nv[3].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    nv[4].position = Engine::Vec3(2.0f, 1.0f, 0.0f);
+    Engine::Mesh nonManifold(nv, {0, 1, 2, 0, 3, 4});
+    EXPECT_FALSE(Engine::DissolveMeshVertices(nonManifold, {0}));
+    EXPECT_EQ(nonManifold.GetIndexCount(), 6u);
+
+    // Adjacent selected vertices and invalid input reject untouched.
+    Engine::Mesh adjacent = makeFan();
+    EXPECT_FALSE(Engine::DissolveMeshVertices(adjacent, {0, 1}));
+    EXPECT_EQ(adjacent.GetIndexCount(), 12u);
+    Engine::Mesh rejected = makeFan();
+    EXPECT_FALSE(Engine::DissolveMeshVertices(rejected, {}));
+    EXPECT_FALSE(Engine::DissolveMeshVertices(rejected, {99}));
+    EXPECT_EQ(rejected.GetVertexCount(), 5u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

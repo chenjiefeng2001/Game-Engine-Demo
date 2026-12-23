@@ -860,6 +860,113 @@ namespace Engine {
         return true;
     }
 
+    /// Dissolves vertices: each selected vertex and its incident triangles
+    /// are removed and the ring hole is filled with a triangle fan. The ring
+    /// must be a single closed oriented loop (a manifold interior vertex);
+    /// non-manifold rings, faces containing two selected vertices or
+    /// out-of-range indices reject the whole edit. Fan faces inherit the
+    /// material of the first removed incident face. Unreferenced vertices are
+    /// compacted afterwards.
+    inline bool DissolveMeshVertices(Mesh& mesh,
+                                     const std::vector<uint32>& vertices) {
+        if (vertices.empty() || !ValidateMeshIndices(mesh)) return false;
+        const size_t vertexCount = mesh.GetVertices().size();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= vertexCount) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        std::sort(selected.begin(), selected.end());
+
+        // A face containing two selected vertices would invalidate the other
+        // vertex's ring while it is dissolved.
+        const std::vector<uint32> baseIndices = mesh.GetIndices();
+        for (size_t face = 0; face + 2 < baseIndices.size(); face += 3) {
+            int hits = 0;
+            for (int corner = 0; corner < 3; ++corner) {
+                if (std::binary_search(selected.begin(), selected.end(),
+                                       baseIndices[face + corner]))
+                    ++hits;
+            }
+            if (hits > 1) return false;
+        }
+
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        // Descending order keeps the still-to-process lower indices valid.
+        for (auto it = selected.rbegin(); it != selected.rend(); ++it) {
+            const uint32 v = *it;
+            const std::vector<uint32> indices = mesh.GetIndices();
+            const auto faceMaterials = CaptureMeshFaceMaterials(mesh);
+            std::vector<uint32> incident;
+            std::unordered_map<uint32, uint32> next;
+            std::unordered_set<uint32> targets;
+            for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+                const uint32 c0 = indices[face];
+                const uint32 c1 = indices[face + 1];
+                const uint32 c2 = indices[face + 2];
+                if (c0 != v && c1 != v && c2 != v) continue;
+                incident.push_back(static_cast<uint32>(face / 3));
+                uint32 from = 0, to = 0;
+                if (c0 == v) { from = c1; to = c2; }
+                else if (c1 == v) { from = c2; to = c0; }
+                else { from = c0; to = c1; }
+                if (!next.emplace(from, to).second) return false;
+                if (!targets.insert(to).second) return false;
+            }
+            if (incident.size() < 3 || next.size() != incident.size())
+                return false;
+            for (const auto& [from, to] : next) {
+                (void)to;
+                if (!targets.count(from)) return false;
+            }
+            // Walk the single loop; it must close on itself.
+            std::vector<uint32> ring;
+            uint32 cursor = next.begin()->first;
+            for (size_t i = 0; i < next.size(); ++i) {
+                ring.push_back(cursor);
+                const auto step = next.find(cursor);
+                if (step == next.end()) return false;
+                cursor = step->second;
+            }
+            if (cursor != ring.front()) return false;
+
+            MeshFaceMaterial fanMaterial{};
+            if (!incident.empty() && incident[0] < faceMaterials.size())
+                fanMaterial = faceMaterials[incident[0]];
+            std::unordered_set<uint32> incidentSet(incident.begin(),
+                                                   incident.end());
+            std::vector<uint32> newIndices;
+            std::vector<MeshFaceMaterial> newMaterials;
+            for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+                if (incidentSet.count(static_cast<uint32>(face / 3))) continue;
+                newIndices.push_back(indices[face]);
+                newIndices.push_back(indices[face + 1]);
+                newIndices.push_back(indices[face + 2]);
+                newMaterials.push_back(face / 3 < faceMaterials.size()
+                                           ? faceMaterials[face / 3]
+                                           : MeshFaceMaterial{});
+            }
+            for (size_t i = 1; i + 1 < ring.size(); ++i) {
+                newIndices.push_back(ring[0]);
+                newIndices.push_back(ring[i]);
+                newIndices.push_back(ring[i + 1]);
+                newMaterials.push_back(fanMaterial);
+            }
+            mesh.SetIndices(std::move(newIndices));
+            mesh.SetSpans(hadSpans
+                              ? RebuildMeshSpansFromFaceMaterials(newMaterials,
+                                                                 oldSpans)
+                              : std::vector<MeshSpan>{});
+        }
+        // The dissolved vertices are unreferenced now: the empty remap still
+        // compacts them away and keeps the spans consistent.
+        ApplyMeshVertexRemap(mesh, {});
+        return true;
+    }
+
     /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
     /// cap plus three rim bands. Inner positions move toward the face centroid
     /// by @p insetFraction (strictly between 0 and 1) and offset along the
