@@ -1775,6 +1775,21 @@ bool ViewportPanel::PlanarProjectSelectedMeshUvs(UvProjectionAxis axis,
       [&](Mesh& m) { return PlanarProjectMeshUvs(m, axis, tileSize); }, false);
 }
 
+bool ViewportPanel::InsetSelectedMeshFaces(float fraction) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return InsetMeshFaces(m, faces, fraction); }, true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -2105,6 +2120,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           ExtrudeSelectedMeshFaces(0.5f);
         if (ImGui::MenuItem("Bevel Face (Inset 25%)", nullptr, false, canEdit))
           BevelSelectedMeshFaces(0.25f, 0.0f);
+        if (ImGui::MenuItem("Inset Faces (25%)", nullptr, false, canEdit))
+          InsetSelectedMeshFaces(0.25f);
       }
       if (m_SelectionMode == SelectionMode::Edge) {
         if (ImGui::MenuItem("Loop Cut", nullptr, false, canEdit))

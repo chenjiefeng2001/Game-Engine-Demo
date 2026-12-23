@@ -1580,6 +1580,16 @@ namespace Engine {
         return true;
     }
 
+    /// Inset: shrinks every selected face toward its centroid by
+    /// @p fraction (strictly between 0 and 1), keeping the surrounding rim.
+    /// This is the depth-less bevel, exposed as its own named operation.
+    inline bool InsetMeshFaces(Mesh& mesh, const std::vector<uint32>& faces,
+                               float fraction) {
+        if (!std::isfinite(fraction) || fraction <= 0.0f || fraction >= 1.0f)
+            return false;
+        return BevelMeshFaces(mesh, faces, fraction, 0.0f, 1u);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
