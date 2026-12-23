@@ -280,6 +280,8 @@ namespace Engine {
         bool MergeSelectedMeshVerticesAtCenter();
         /// Scales/offsets the selected mesh's UVs.
         bool TransformSelectedMeshUvs(const Vec2& offset, float scale);
+        /// Mirrors the selected sub-element's vertices across one axis.
+        bool MirrorSelectedMeshVertices(int axis);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
