@@ -1868,6 +1868,19 @@ namespace Engine {
         return true;
     }
 
+    /// Removes vertices that no triangle references ("delete loose").
+    /// Returns false when nothing was loose or the mesh is invalid.
+    inline bool RemoveLooseMeshVertices(Mesh& mesh) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        std::vector<bool> used(mesh.GetVertices().size(), false);
+        for (uint32 index : mesh.GetIndices()) used[index] = true;
+        if (std::all_of(used.begin(), used.end(),
+                        [](bool value) { return value; }))
+            return false;
+        ApplyMeshVertexRemap(mesh, {});
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
