@@ -3002,6 +3002,31 @@ TEST(ViewportPanelMeshEdit, PivotMatricesRotateAndScaleAboutACenter) {
         2.0f, out));
 }
 
+TEST(ViewportPanelMeshEdit, MergeAtCenterCollapsesSelectedVertices) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(5.0f, 5.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 1, 2, 3});
+
+    ASSERT_TRUE(Engine::MergeMeshVerticesAtCenter(mesh, {0, 1}));
+    EXPECT_EQ(mesh.GetVertexCount(), 3u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    // The survivor sits at the centroid of 0 and 1.
+    EXPECT_NEAR(mesh.GetVertices()[0].position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.y, 0.0f, 1e-5f);
+
+    // Fewer than two distinct vertices, empty input or bad indices reject.
+    Engine::Mesh rejected(vertices, {0, 1, 2, 1, 2, 3});
+    EXPECT_FALSE(Engine::MergeMeshVerticesAtCenter(rejected, {}));
+    EXPECT_FALSE(Engine::MergeMeshVerticesAtCenter(rejected, {0}));
+    EXPECT_FALSE(Engine::MergeMeshVerticesAtCenter(rejected, {0, 0}));
+    EXPECT_FALSE(Engine::MergeMeshVerticesAtCenter(rejected, {0, 9}));
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

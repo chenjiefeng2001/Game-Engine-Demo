@@ -1731,6 +1731,19 @@ bool ViewportPanel::ScaleSelectedMeshElementAroundCentroid(float factor) {
   return TransformSelectedMeshElement(transform);
 }
 
+bool ViewportPanel::MergeSelectedMeshVerticesAtCenter() {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return MergeMeshVerticesAtCenter(m, vertices); }, true);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2102,6 +2115,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           MergeSelectedMeshVerticesByDistance(0.01f);
         if (ImGui::MenuItem("Dissolve Vertices", nullptr, false, canEdit))
           DissolveSelectedMeshVertices();
+        if (ImGui::MenuItem("Merge at Center", nullptr, false, canEdit))
+          MergeSelectedMeshVerticesAtCenter();
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))

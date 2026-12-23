@@ -1519,6 +1519,46 @@ namespace Engine {
         return true;
     }
 
+    /// Merges the selected vertices into one at their centroid ("merge at
+    /// center"): the first selected vertex survives with the averaged
+    /// position, every other selected vertex is remapped onto it, degenerate
+    /// triangles are dropped, vertices are compacted and spans rebuilt.
+    /// Requires at least two distinct valid vertices; all-or-nothing.
+    inline bool MergeMeshVerticesAtCenter(Mesh& mesh,
+                                          const std::vector<uint32>& vertices) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.size() < 2) return false;
+        Vec3 center(0.0f, 0.0f, 0.0f);
+        for (uint32 v : selected) {
+            center.x += oldVertices[v].position.x;
+            center.y += oldVertices[v].position.y;
+            center.z += oldVertices[v].position.z;
+        }
+        const float inv = 1.0f / static_cast<float>(selected.size());
+        center.x *= inv;
+        center.y *= inv;
+        center.z *= inv;
+
+        std::vector<Vertex3D> updated = oldVertices;
+        const uint32 survivor = selected.front();
+        updated[survivor].position = center;
+        std::unordered_map<uint32, uint32> remap;
+        for (size_t i = 1; i < selected.size(); ++i)
+            remap[selected[i]] = survivor;
+
+        mesh.SetVertices(std::move(updated));
+        ApplyMeshVertexRemap(mesh, remap);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
