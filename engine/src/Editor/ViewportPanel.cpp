@@ -1648,6 +1648,11 @@ bool ViewportPanel::DissolveSelectedMeshVertices() {
       [&](Mesh& m) { return DissolveMeshVertices(m, vertices); }, true);
 }
 
+bool ViewportPanel::BoxProjectSelectedMeshUvs(float tileSize) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return BoxProjectMeshUvs(m, tileSize); }, false);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1993,6 +1998,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           MergeSelectedMeshVerticesByDistance(0.01f);
         if (ImGui::MenuItem("Dissolve Vertices", nullptr, false, canEdit))
           DissolveSelectedMeshVertices();
+        if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
+          BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
           FlipSelectedMeshFaces();
         // Bounded slot list: the method accepts any slot, the menu offers the
