@@ -3208,6 +3208,39 @@ TEST(ViewportPanelMeshEdit, ModifierStackEditsAreBoundsChecked) {
     EXPECT_EQ(untouched.GetIndexCount(), untouchedCount);
 }
 
+TEST(ViewportPanelMeshEdit, SubElementSelectAllNoneInvert) {
+    auto obj = std::make_shared<Engine::GameObject>("SelectAll");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(Engine::Mesh::CreateCube(1.0f)));
+    Engine::ViewportPanel vp("sub-select");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    const uint32 faceCount =
+        static_cast<uint32>(mc->GetMesh()->GetIndices().size() / 3);
+
+    ASSERT_TRUE(vp.SelectAllMeshSubElements());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), faceCount);
+
+    vp.SetSelectedSubElement({Engine::SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.InvertMeshSubElementSelection());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), faceCount - 1);
+
+    ASSERT_TRUE(vp.ClearMeshSubElementSelection());
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    EXPECT_FALSE(vp.ClearMeshSubElementSelection());
+
+    // Edge mode enumerates three corner ids per face.
+    vp.SetSelectionMode(Engine::SelectionMode::Edge);
+    ASSERT_TRUE(vp.SelectAllMeshSubElements());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), faceCount * 3u);
+
+    // Object mode has no sub-element universe.
+    vp.SetSelectionMode(Engine::SelectionMode::Object);
+    EXPECT_FALSE(vp.SelectAllMeshSubElements());
+    EXPECT_FALSE(vp.InvertMeshSubElementSelection());
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
