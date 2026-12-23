@@ -264,6 +264,8 @@ namespace Engine {
         /// Planar-projects the selected mesh's UVs along one axis.
         bool PlanarProjectSelectedMeshUvs(UvProjectionAxis axis,
                                           float tileSize = 1.0f);
+        /// Applies a 4x4 transform to the selected sub-element's vertices.
+        bool TransformSelectedMeshElement(const Mat4& transform);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).

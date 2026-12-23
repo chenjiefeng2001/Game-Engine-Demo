@@ -1350,6 +1350,72 @@ namespace Engine {
         return SplitMeshEdges(mesh, loop);
     }
 
+    /// Applies a 4x4 transform to the selected vertices only: positions are
+    /// transformed, normals by the inverse-transpose (renormalised), tangent
+    /// xyz likewise. Non-finite matrices or indices reject. All-or-nothing.
+    inline bool TransformMeshVertices(Mesh& mesh,
+                                      const std::vector<uint32>& vertices,
+                                      const Mat4& transform) {
+        if (vertices.empty() || !ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        for (float value : transform.data) {
+            if (!std::isfinite(value)) return false;
+        }
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        std::vector<Vertex3D> verticesOut = oldVertices;
+        const auto& m = transform.data;
+        // Column-major: element (row, col) is data[col * 4 + row]. The 3x3
+        // linear part and its cofactor matrix (= det * inverse-transpose)
+        // transform positions and normals respectively.
+        const float a = m[0], b = m[4], c = m[8];
+        const float d = m[1], e = m[5], f = m[9];
+        const float g = m[2], h = m[6], i = m[10];
+        const float det = a * (e * i - f * h) - b * (d * i - f * g) +
+                          c * (d * h - e * g);
+        if (!std::isfinite(det) || std::fabs(det) < 1e-12f) return false;
+        const float c00 = e * i - f * h;
+        const float c01 = -(b * i - c * h);
+        const float c02 = b * f - c * e;
+        const float c10 = -(d * i - f * g);
+        const float c11 = a * i - c * g;
+        const float c12 = -(a * f - c * d);
+        const float c20 = d * h - e * g;
+        const float c21 = -(a * h - b * g);
+        const float c22 = a * e - b * d;
+        const float invDet = 1.0f / det;
+        for (uint32 index : selected) {
+            Vertex3D& v = verticesOut[index];
+            const float x = v.position.x, y = v.position.y, z = v.position.z;
+            v.position = Vec3(a * x + b * y + c * z + m[12],
+                              d * x + e * y + f * z + m[13],
+                              g * x + h * y + i * z + m[14]);
+            const float nx = v.normal.x, ny = v.normal.y, nz = v.normal.z;
+            v.normal = Vec3((c00 * nx + c01 * ny + c02 * nz) * invDet,
+                            (c10 * nx + c11 * ny + c12 * nz) * invDet,
+                            (c20 * nx + c21 * ny + c22 * nz) * invDet);
+            const float length = std::sqrt(v.normal.x * v.normal.x +
+                                          v.normal.y * v.normal.y +
+                                          v.normal.z * v.normal.z);
+            if (length > 1e-8f) {
+                v.normal.x /= length;
+                v.normal.y /= length;
+                v.normal.z /= length;
+            }
+            const float tx = v.tangent.x, ty = v.tangent.y, tz = v.tangent.z;
+            v.tangent.x = c00 * tx + c01 * ty + c02 * tz;
+            v.tangent.y = c10 * tx + c11 * ty + c12 * tz;
+            v.tangent.z = c20 * tx + c21 * ty + c22 * tz;
+        }
+        mesh.SetVertices(std::move(verticesOut));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

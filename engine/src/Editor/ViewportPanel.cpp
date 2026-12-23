@@ -1648,6 +1648,22 @@ bool ViewportPanel::DissolveSelectedMeshVertices() {
       [&](Mesh& m) { return DissolveMeshVertices(m, vertices); }, true);
 }
 
+bool ViewportPanel::TransformSelectedMeshElement(const Mat4& transform) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return TransformMeshVertices(m, vertices, transform);
+      },
+      false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2023,6 +2039,23 @@ void ViewportPanel::HandleViewportContextMenu() {
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))
           DuplicateSelectedMeshFaces();
+        if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit)) {
+          Mat4 scale;
+          scale.data[0] = scale.data[5] = scale.data[10] = 1.1f;
+          TransformSelectedMeshElement(scale);
+        }
+        if (ImGui::MenuItem("Rotate Selection 15 deg (Z)", nullptr, false,
+                            canEdit)) {
+          const float radians = 15.0f * 3.14159265358979323846f / 180.0f;
+          const float c = std::cos(radians);
+          const float s = std::sin(radians);
+          Mat4 rotate;
+          rotate.data[0] = c;
+          rotate.data[1] = s;
+          rotate.data[4] = -s;
+          rotate.data[5] = c;
+          TransformSelectedMeshElement(rotate);
+        }
         if (ImGui::BeginMenu("Planar Project UVs", canEdit)) {
           if (ImGui::MenuItem("X"))
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::X, 1.0f);
