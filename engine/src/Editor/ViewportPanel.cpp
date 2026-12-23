@@ -2082,6 +2082,11 @@ bool ViewportPanel::ConnectSelectedMeshVertices() {
       [&](Mesh& m) { return ConnectMeshVertices(m, vertices); }, true);
 }
 
+bool ViewportPanel::DeleteLooseSelectedMeshVertices() {
+  return ApplyMeshEdit([&](Mesh& m) { return RemoveLooseMeshVertices(m); },
+                       true);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2498,6 +2503,8 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Connect Vertices (Make Face)", nullptr, false,
                             canEdit))
           ConnectSelectedMeshVertices();
+        if (ImGui::MenuItem("Delete Loose Vertices", nullptr, false, canEdit))
+          DeleteLooseSelectedMeshVertices();
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))

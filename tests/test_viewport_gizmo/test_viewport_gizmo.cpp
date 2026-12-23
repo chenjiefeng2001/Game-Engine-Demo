@@ -3350,6 +3350,28 @@ TEST(ViewportPanelMeshEdit, ConnectVerticesCreatesFaceAndRejectsDuplicates) {
     EXPECT_EQ(mesh.GetIndexCount(), 6u);
 }
 
+TEST(ViewportPanelMeshEdit, DeleteLooseVerticesCompactsAndReports) {
+    std::vector<Engine::Vertex3D> vertices(5);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(9.0f, 9.0f, 9.0f); // loose
+    vertices[4].position = Engine::Vec3(8.0f, 8.0f, 8.0f); // loose
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::RemoveLooseMeshVertices(mesh));
+    EXPECT_EQ(mesh.GetVertexCount(), 3u);
+    EXPECT_EQ(mesh.GetIndexCount(), 3u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+
+    // Nothing loose: the second call reports no change.
+    EXPECT_FALSE(Engine::RemoveLooseMeshVertices(mesh));
+
+    // Invalid indices reject.
+    std::vector<Engine::Vertex3D> one(1);
+    Engine::Mesh invalid(one, {0, 1, 2});
+    EXPECT_FALSE(Engine::RemoveLooseMeshVertices(invalid));
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
