@@ -345,6 +345,12 @@ namespace Engine {
         /// Selects every face covered by a span with @p materialIndex
         /// (face mode). Replaces the current sub-element selection.
         bool SelectMeshFacesByMaterial(uint32 materialIndex);
+        /// Expands the sub-element selection to adjacent elements
+        /// (vertices: edge-connected; faces: sharing an edge; edges:
+        /// sharing a vertex).
+        bool GrowMeshSubElementSelection();
+        /// Removes selected elements that touch an unselected neighbour.
+        bool ShrinkMeshSubElementSelection();
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
