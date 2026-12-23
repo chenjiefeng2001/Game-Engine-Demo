@@ -344,6 +344,8 @@ namespace Engine {
         bool InvertMeshSubElementSelection();
         /// Connects three selected vertices into a new triangle (vertex mode).
         bool ConnectSelectedMeshVertices();
+        /// Adds every edge of the edge loop through the selected edge.
+        bool SelectMeshEdgeLoop();
         /// Selects every element connected (transitively) to the selection.
         bool SelectLinkedMeshSubElements();
         /// Deletes vertices no face references from the selected mesh.
