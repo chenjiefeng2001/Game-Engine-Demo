@@ -357,6 +357,8 @@ namespace Engine {
         bool SetSelectedMeshVertexColor(const Vec4& color);
         /// Mirrors the selected mesh's UVs on one axis.
         bool FlipSelectedMeshUvs(bool horizontal);
+        /// Rotates the selected mesh's UVs around their centre.
+        bool RotateSelectedMeshUvs(float degrees);
         /// Deletes vertices no face references from the selected mesh.
         bool DeleteLooseSelectedMeshVertices();
         /// Selects every face covered by a span with @p materialIndex
