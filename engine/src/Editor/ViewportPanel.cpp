@@ -2212,6 +2212,11 @@ bool ViewportPanel::SnapSelectedMeshUvsToGrid(float grid) {
                        false);
 }
 
+bool ViewportPanel::NormalizeSelectedMeshUvs(float padding) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return NormalizeMeshUvs(m, padding); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2750,6 +2755,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("0.05")) SnapSelectedMeshUvsToGrid(0.05f);
           ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Normalize UVs to 0-1", nullptr, false, canEdit))
+          NormalizeSelectedMeshUvs(0.0f);
         if (ImGui::MenuItem("Unwrap UVs", nullptr, false, canEdit))
           UnwrapSelectedMeshUvs(0.01f);
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))

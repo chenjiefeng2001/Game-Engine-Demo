@@ -361,6 +361,8 @@ namespace Engine {
         bool RotateSelectedMeshUvs(float degrees);
         /// Snaps the selected mesh's UVs to a uniform grid.
         bool SnapSelectedMeshUvsToGrid(float grid);
+        /// Fits the selected mesh's UVs into [0,1].
+        bool NormalizeSelectedMeshUvs(float padding = 0.0f);
         /// Deletes vertices no face references from the selected mesh.
         bool DeleteLooseSelectedMeshVertices();
         /// Selects every face covered by a span with @p materialIndex
