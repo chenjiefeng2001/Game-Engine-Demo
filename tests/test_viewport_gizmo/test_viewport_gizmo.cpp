@@ -2725,6 +2725,38 @@ TEST(ViewportPanelMeshEdit, DissolveVertexFillsRingWithFan) {
     EXPECT_EQ(rejected.GetVertexCount(), 5u);
 }
 
+TEST(ViewportPanelMeshEdit, BoxProjectUvsAlongDominantNormals) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(2.0f, 3.0f, 4.0f);
+    vertices[0].normal = Engine::Vec3(1.0f, 0.0f, 0.0f); // +X -> (z, y)
+    vertices[1].position = Engine::Vec3(2.0f, 3.0f, 4.0f);
+    vertices[1].normal = Engine::Vec3(0.0f, 1.0f, 0.0f); // +Y -> (x, z)
+    vertices[2].position = Engine::Vec3(2.0f, 3.0f, 4.0f);
+    vertices[2].normal = Engine::Vec3(0.0f, 0.0f, 1.0f); // +Z -> (x, y)
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::BoxProjectMeshUvs(mesh, 2.0f));
+    const auto& v = mesh.GetVertices();
+    EXPECT_NEAR(v[0].texCoord.x, 2.0f, 1e-5f) << "z / tileSize";
+    EXPECT_NEAR(v[0].texCoord.y, 1.5f, 1e-5f) << "y / tileSize";
+    EXPECT_NEAR(v[1].texCoord.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(v[1].texCoord.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(v[2].texCoord.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(v[2].texCoord.y, 1.5f, 1e-5f);
+
+    // Degenerate normal falls back to the Z projection; invalid tile rejects.
+    std::vector<Engine::Vertex3D> flat(3);
+    flat[0].position = Engine::Vec3(1.0f, 2.0f, 9.0f);
+    Engine::Mesh fallback(flat, {0, 1, 2});
+    ASSERT_TRUE(Engine::BoxProjectMeshUvs(fallback, 1.0f));
+    EXPECT_NEAR(fallback.GetVertices()[0].texCoord.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(fallback.GetVertices()[0].texCoord.y, 2.0f, 1e-5f);
+    Engine::Mesh rejected(flat, {0, 1, 2});
+    EXPECT_FALSE(Engine::BoxProjectMeshUvs(rejected, 0.0f));
+    EXPECT_FALSE(Engine::BoxProjectMeshUvs(
+        rejected, std::numeric_limits<float>::infinity()));
+    EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.0f, 1e-5f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

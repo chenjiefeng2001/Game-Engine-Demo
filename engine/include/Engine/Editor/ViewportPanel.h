@@ -259,6 +259,8 @@ namespace Engine {
         /// Dissolves selected vertices, filling each ring with a fan
         /// (vertex mode).
         bool DissolveSelectedMeshVertices();
+        /// Box-projects the selected mesh's UVs along the dominant normals.
+        bool BoxProjectSelectedMeshUvs(float tileSize = 1.0f);
         /// Reverses the winding of every selected face (face mode only).
         bool FlipSelectedMeshFaces();
         /// Assigns a material slot to every selected face (face mode only).

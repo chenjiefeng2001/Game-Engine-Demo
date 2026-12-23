@@ -967,6 +967,35 @@ namespace Engine {
         return true;
     }
 
+    /// Box/cube UV projection (standard editor "box mapping"): every
+    /// referenced vertex's UV comes from the two axes perpendicular to its
+    /// dominant normal axis, scaled by 1/@p tileSize (world units per UV
+    /// tile). Degenerate normals fall back to the Z projection; shared
+    /// vertices are projected once from their own normal. All-or-nothing.
+    inline bool BoxProjectMeshUvs(Mesh& mesh, float tileSize = 1.0f) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(tileSize) ||
+            tileSize <= 0.0f)
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        const float scale = 1.0f / tileSize;
+        for (uint32 index : indices) {
+            Vertex3D& v = vertices[index];
+            const float ax = std::fabs(v.normal.x);
+            const float ay = std::fabs(v.normal.y);
+            const float az = std::fabs(v.normal.z);
+            if (ax + ay + az > 0.0f && ax >= ay && ax >= az)
+                v.texCoord = Vec2(v.position.z * scale, v.position.y * scale);
+            else if (ax + ay + az > 0.0f && ay >= ax && ay >= az)
+                v.texCoord = Vec2(v.position.x * scale, v.position.z * scale);
+            else
+                v.texCoord = Vec2(v.position.x * scale, v.position.y * scale);
+        }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
     /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
     /// cap plus three rim bands. Inner positions move toward the face centroid
     /// by @p insetFraction (strictly between 0 and 1) and offset along the
