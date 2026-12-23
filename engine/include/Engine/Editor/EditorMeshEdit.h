@@ -1635,6 +1635,92 @@ namespace Engine {
         return true;
     }
 
+    /// Symmetrizes across the plane perpendicular to @p axis: faces fully on
+    /// the kept side survive, their vertices are mirrored and the mirrored
+    /// faces appended with reversed winding. Vertices within @p epsilon of
+    /// the plane snap to it and are shared, keeping both halves welded.
+    /// All-or-nothing.
+    inline bool SymmetrizeMesh(Mesh& mesh, int axis, bool keepPositive = true,
+                               float epsilon = 1e-4f) {
+        if (axis < 0 || axis > 2 || !std::isfinite(epsilon) || epsilon <= 0.0f ||
+            !ValidateMeshIndices(mesh))
+            return false;
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        if (oldIndices.empty()) return false;
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const auto coord = [axis](const Vertex3D& v) {
+            return axis == 0 ? v.position.x
+                             : (axis == 1 ? v.position.y : v.position.z);
+        };
+        const float sign = keepPositive ? 1.0f : -1.0f;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        for (Vertex3D& v : vertices) {
+            if (std::fabs(coord(v)) > epsilon) continue;
+            if (axis == 0) v.position.x = 0.0f;
+            else if (axis == 1) v.position.y = 0.0f;
+            else v.position.z = 0.0f;
+        }
+        std::vector<uint32> keptIndices;
+        std::vector<MeshFaceMaterial> keptMaterials;
+        for (size_t face = 0; face + 2 < oldIndices.size(); face += 3) {
+            bool keep = true;
+            for (int corner = 0; corner < 3; ++corner) {
+                if (coord(vertices[oldIndices[face + corner]]) * sign < -epsilon)
+                    keep = false;
+            }
+            if (!keep) continue;
+            keptIndices.push_back(oldIndices[face]);
+            keptIndices.push_back(oldIndices[face + 1]);
+            keptIndices.push_back(oldIndices[face + 2]);
+            keptMaterials.push_back(face / 3 < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face / 3]
+                                        : MeshFaceMaterial{});
+        }
+        if (keptIndices.empty()) return false;
+
+        std::unordered_map<uint32, uint32> mirror;
+        for (uint32 index : keptIndices) {
+            if (mirror.count(index)) continue;
+            Vertex3D v = vertices[index];
+            if (std::fabs(coord(v)) <= epsilon) {
+                mirror[index] = index; // on the plane: shared
+                continue;
+            }
+            if (axis == 0) {
+                v.position.x = -v.position.x;
+                v.normal.x = -v.normal.x;
+            } else if (axis == 1) {
+                v.position.y = -v.position.y;
+                v.normal.y = -v.normal.y;
+            } else {
+                v.position.z = -v.position.z;
+                v.normal.z = -v.normal.z;
+            }
+            mirror[index] = static_cast<uint32>(vertices.size());
+            vertices.push_back(v);
+        }
+
+        std::vector<uint32> indices = keptIndices;
+        std::vector<MeshFaceMaterial> faceMaterials = keptMaterials;
+        for (size_t face = 0; face + 2 < keptIndices.size(); face += 3) {
+            indices.push_back(mirror[keptIndices[face]]);
+            indices.push_back(mirror[keptIndices[face + 2]]);
+            indices.push_back(mirror[keptIndices[face + 1]]);
+            faceMaterials.push_back(keptMaterials[face / 3]);
+        }
+        mesh.SetVertices(std::move(vertices));
+        mesh.SetIndices(std::move(indices));
+        mesh.SetSpans(hadSpans ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                  oldSpans)
+                              : std::vector<MeshSpan>{});
+        // Drop the vertices of the discarded half (now unreferenced).
+        ApplyMeshVertexRemap(mesh, {});
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

@@ -1762,6 +1762,11 @@ bool ViewportPanel::MirrorSelectedMeshVertices(int axis) {
       [&](Mesh& m) { return MirrorMeshVertices(m, vertices, axis); }, false);
 }
 
+bool ViewportPanel::SymmetrizeSelectedMesh(int axis) {
+  return ApplyMeshEdit([&](Mesh& m) { return SymmetrizeMesh(m, axis); },
+                       true);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2168,6 +2173,12 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("X")) MirrorSelectedMeshVertices(0);
           if (ImGui::MenuItem("Y")) MirrorSelectedMeshVertices(1);
           if (ImGui::MenuItem("Z")) MirrorSelectedMeshVertices(2);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Symmetrize (+ side)", canEdit)) {
+          if (ImGui::MenuItem("X")) SymmetrizeSelectedMesh(0);
+          if (ImGui::MenuItem("Y")) SymmetrizeSelectedMesh(1);
+          if (ImGui::MenuItem("Z")) SymmetrizeSelectedMesh(2);
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit))

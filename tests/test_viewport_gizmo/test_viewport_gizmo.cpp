@@ -3103,6 +3103,46 @@ TEST(ViewportPanelMeshEdit, MirrorVerticesFlipsAxisAndWindingWhenFullySelected) 
     EXPECT_FLOAT_EQ(rejected.GetVertices()[0].position.x, 1.0f);
 }
 
+TEST(ViewportPanelMeshEdit, SymmetrizeKeepsOneSideAndMirrorsTheOther) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);  // on the plane
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);  // +X side
+    vertices[2].position = Engine::Vec3(2.0f, 1.0f, 0.0f);  // +X side
+    vertices[3].position = Engine::Vec3(-2.0f, 1.0f, 0.0f); // -X side (dropped)
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 0, 3, 2});
+
+    ASSERT_TRUE(Engine::SymmetrizeMesh(mesh, 0, true));
+    EXPECT_EQ(mesh.GetIndexCount(), 6u) << "kept face + its mirror";
+    EXPECT_EQ(mesh.GetVertexCount(), 5u)
+        << "the on-plane vertex is shared, the +X vertices get copies";
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    // The mirrored face has the same orientation as the kept one.
+    const auto signedArea = [&](size_t face) {
+        const auto& idx = mesh.GetIndices();
+        const auto& pos = mesh.GetVertices();
+        const float ax = pos[idx[face + 1]].position.x - pos[idx[face]].position.x;
+        const float ay = pos[idx[face + 1]].position.y - pos[idx[face]].position.y;
+        const float bx = pos[idx[face + 2]].position.x - pos[idx[face]].position.x;
+        const float by = pos[idx[face + 2]].position.y - pos[idx[face]].position.y;
+        return ax * by - ay * bx;
+    };
+    EXPECT_GT(signedArea(0), 0.0f);
+    EXPECT_GT(signedArea(3), 0.0f) << "mirrored winding stays outward";
+    EXPECT_EQ(mesh.GetIndices()[3], mesh.GetIndices()[0])
+        << "the on-plane vertex is shared";
+
+    // A mesh with no kept face rejects; bad axis rejects.
+    std::vector<Engine::Vertex3D> negativeOnly(3);
+    negativeOnly[0].position = Engine::Vec3(-1.0f, 0.0f, 0.0f);
+    negativeOnly[1].position = Engine::Vec3(-2.0f, 0.0f, 0.0f);
+    negativeOnly[2].position = Engine::Vec3(-1.0f, 1.0f, 0.0f);
+    Engine::Mesh rejected(negativeOnly, {0, 1, 2});
+    EXPECT_FALSE(Engine::SymmetrizeMesh(rejected, 0, true));
+    EXPECT_FALSE(Engine::SymmetrizeMesh(rejected, 3, true));
+    EXPECT_EQ(rejected.GetIndexCount(), 3u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

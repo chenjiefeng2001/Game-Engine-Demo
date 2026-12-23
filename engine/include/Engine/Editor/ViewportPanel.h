@@ -282,6 +282,8 @@ namespace Engine {
         bool TransformSelectedMeshUvs(const Vec2& offset, float scale);
         /// Mirrors the selected sub-element's vertices across one axis.
         bool MirrorSelectedMeshVertices(int axis);
+        /// Symmetrizes the selected mesh across one axis (keeps +side).
+        bool SymmetrizeSelectedMesh(int axis);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
