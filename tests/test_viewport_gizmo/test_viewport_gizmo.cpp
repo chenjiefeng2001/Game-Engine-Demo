@@ -32,6 +32,7 @@ extern "C" {
 }
 
 #include "Engine/Editor/EngineEditor.h"
+#include "Engine/Editor/EditorCanvas2D.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -3627,6 +3628,84 @@ TEST(ViewportPanelMeshEdit, NormalizeUvsFitsBoundsOncePerVertex) {
     EXPECT_FALSE(Engine::NormalizeMeshUvs(rejected, -0.1f));
     EXPECT_FALSE(Engine::NormalizeMeshUvs(rejected, 0.5f));
     EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.25f, 1e-6f);
+}
+
+TEST(EditorCanvas2D, MapsScreenAndWorldBothWays) {
+    Engine::Canvas2DView view;
+    ASSERT_TRUE(view.SetDpiScale(2.0f));
+    ASSERT_TRUE(view.SetZoom(1.5f));
+    ASSERT_TRUE(view.SetPan(Engine::Vec2(10.0f, -4.0f)));
+    EXPECT_FLOAT_EQ(view.ScreenScale(), 3.0f);
+    const Engine::Vec2 world(3.0f, -2.0f);
+    const Engine::Vec2 screen = view.WorldToScreen(world);
+    EXPECT_NEAR(screen.x, 19.0f, 1e-5f);
+    EXPECT_NEAR(screen.y, -10.0f, 1e-5f);
+    const Engine::Vec2 back = view.ScreenToWorld(screen);
+    EXPECT_NEAR(back.x, world.x, 1e-5f);
+    EXPECT_NEAR(back.y, world.y, 1e-5f);
+    ASSERT_TRUE(view.PanBy(Engine::Vec2(5.0f, 4.0f)));
+    EXPECT_FLOAT_EQ(view.GetPan().x, 15.0f);
+    EXPECT_FLOAT_EQ(view.GetPan().y, 0.0f);
+}
+
+TEST(EditorCanvas2D, ZoomAtKeepsTheCursorWorldPointFixed) {
+    Engine::Canvas2DView view;
+    ASSERT_TRUE(view.SetPan(Engine::Vec2(5.0f, 7.0f)));
+    const Engine::Vec2 pivot(100.0f, 50.0f);
+    const Engine::Vec2 before = view.ScreenToWorld(pivot);
+    ASSERT_TRUE(view.ZoomAt(pivot, 2.0f));
+    const Engine::Vec2 after = view.ScreenToWorld(pivot);
+    EXPECT_NEAR(after.x, before.x, 1e-4f);
+    EXPECT_NEAR(after.y, before.y, 1e-4f);
+
+    ASSERT_TRUE(view.ZoomAt(pivot, 1e9f));
+    EXPECT_FLOAT_EQ(view.GetZoom(), Engine::Canvas2DView::kMaxZoom);
+    EXPECT_FALSE(view.ZoomAt(pivot, 0.0f));
+    EXPECT_FALSE(view.ZoomAt(Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f), 2.0f));
+    EXPECT_FALSE(view.SetPan(Engine::Vec2(std::numeric_limits<float>::infinity(), 0.0f)));
+}
+
+TEST(EditorCanvas2D, GridSpacingAndLinesRespectThePixelBudget) {
+    Engine::Canvas2DView view;
+    ASSERT_TRUE(view.SetZoom(2.0f));
+    const float spacing = view.GridSpacing(12.0f);
+    EXPECT_NEAR(spacing, 10.0f, 1e-4f);
+    EXPECT_GE(spacing * view.ScreenScale(), 12.0f - 1e-4f);
+    const auto lines = view.GridLinesInWorld(-25.0f, 25.0f, 12.0f);
+    ASSERT_EQ(lines.size(), 5u);
+    EXPECT_NEAR(lines.front(), -20.0f, 1e-4f);
+    EXPECT_NEAR(lines.back(), 20.0f, 1e-4f);
+    EXPECT_TRUE(view.GridLinesInWorld(2.0f, -1.0f).empty());
+    EXPECT_TRUE(view.GridLinesInWorld(
+        std::numeric_limits<float>::quiet_NaN(), 1.0f).empty());
+}
+
+TEST(EditorCanvas2D, MarqueeNormalizesAndHitTestPicksTheNearest) {
+    const Engine::Canvas2DRect rect = Engine::Canvas2DView::Marquee(
+        Engine::Vec2(5.0f, -1.0f), Engine::Vec2(-2.0f, 3.0f));
+    EXPECT_FLOAT_EQ(rect.min.x, -2.0f);
+    EXPECT_FLOAT_EQ(rect.min.y, -1.0f);
+    EXPECT_FLOAT_EQ(rect.max.y, 3.0f);
+    EXPECT_FLOAT_EQ(rect.Width(), 7.0f);
+    EXPECT_FLOAT_EQ(rect.Height(), 4.0f);
+    EXPECT_TRUE(rect.Contains(Engine::Vec2(0.0f, 0.0f)));
+    EXPECT_FALSE(rect.Contains(Engine::Vec2(6.0f, 0.0f)));
+    EXPECT_TRUE(rect.IsFinite());
+
+    const std::vector<Engine::Vec2> points = {
+        {0.0f, 0.0f}, {10.0f, 0.0f}, {11.0f, 0.0f}};
+    EXPECT_EQ(Engine::Canvas2DView::HitTestNearest(
+                  points, Engine::Vec2(4.0f, 0.0f), 5.0f),
+              0);
+    EXPECT_EQ(Engine::Canvas2DView::HitTestNearest(
+                  points, Engine::Vec2(10.6f, 0.0f), 5.0f),
+              2);
+    EXPECT_EQ(Engine::Canvas2DView::HitTestNearest(
+                  points, Engine::Vec2(50.0f, 0.0f), 5.0f),
+              -1);
+    EXPECT_EQ(Engine::Canvas2DView::HitTestNearest(
+                  points, Engine::Vec2(0.0f, 0.0f), -1.0f),
+              -1);
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
