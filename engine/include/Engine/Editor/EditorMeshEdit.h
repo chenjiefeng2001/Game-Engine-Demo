@@ -1030,6 +1030,55 @@ namespace Engine {
         return true;
     }
 
+    /// Duplicates the selected faces: each selected triangle is appended with
+    /// its own copy of the three corners, so the copy is detached from the
+    /// original geometry (standard editor "duplicate faces"). Duplicates
+    /// inherit the parent's material; spans are rebuilt. All-or-nothing.
+    inline bool DuplicateMeshFaces(Mesh& mesh, const std::vector<uint32>& faces) {
+        if (faces.empty() || !ValidateMeshIndices(mesh)) return false;
+        std::vector<uint32> indices = mesh.GetIndices();
+        const size_t faceCount = indices.size() / 3;
+        std::vector<uint32> selected;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(selected.begin(), selected.end(), face) ==
+                selected.end())
+                selected.push_back(face);
+        }
+        std::sort(selected.begin(), selected.end());
+
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<MeshFaceMaterial> faceMaterials;
+        faceMaterials.reserve(faceCount + selected.size());
+        for (size_t face = 0; face < faceCount; ++face) {
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        for (uint32 face : selected) {
+            const uint32 base = static_cast<uint32>(vertices.size());
+            for (int corner = 0; corner < 3; ++corner)
+                vertices.push_back(vertices[indices[face * 3 + corner]]);
+            indices.push_back(base);
+            indices.push_back(base + 1);
+            indices.push_back(base + 2);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+
+        mesh.SetVertices(std::move(vertices));
+        mesh.SetIndices(std::move(indices));
+        mesh.SetSpans(oldSpans.empty()
+                          ? std::vector<MeshSpan>{}
+                          : RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                              oldSpans));
+        return true;
+    }
+
     /// Face bevel/chamfer: replaces each selected triangle with a shrunk inner
     /// cap plus three rim bands. Inner positions move toward the face centroid
     /// by @p insetFraction (strictly between 0 and 1) and offset along the
