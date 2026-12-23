@@ -3241,6 +3241,41 @@ TEST(ViewportPanelMeshEdit, SubElementSelectAllNoneInvert) {
     EXPECT_FALSE(vp.InvertMeshSubElementSelection());
 }
 
+TEST(ViewportPanelMeshEdit, SelectFacesByMaterialUsesSpanCoverage) {
+    auto obj = std::make_shared<Engine::GameObject>("ByMaterial");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto mesh = std::make_shared<Engine::Mesh>(Engine::Mesh::CreateCube(1.0f));
+    Engine::MeshSpan a;
+    a.firstIndex = 0;
+    a.indexCount = 6;
+    a.materialIndex = 0;
+    Engine::MeshSpan b;
+    b.firstIndex = 6;
+    b.indexCount = 3;
+    b.materialIndex = 1;
+    mesh->SetSpans({a, b});
+    mc->SetMesh(mesh);
+
+    Engine::ViewportPanel vp("select-by-material");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+
+    ASSERT_TRUE(vp.SelectMeshFacesByMaterial(1));
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].triangle, 2u);
+
+    ASSERT_TRUE(vp.SelectMeshFacesByMaterial(0));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+
+    EXPECT_FALSE(vp.SelectMeshFacesByMaterial(9));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u)
+        << "a rejected slot keeps the previous selection";
+
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    EXPECT_FALSE(vp.SelectMeshFacesByMaterial(0));
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
