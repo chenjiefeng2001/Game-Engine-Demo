@@ -1590,6 +1590,51 @@ namespace Engine {
         return BevelMeshFaces(mesh, faces, fraction, 0.0f, 1u);
     }
 
+    /// Mirrors the selected vertices across the origin plane perpendicular to
+    /// @p axis (0=X, 1=Y, 2=Z): the coordinate is negated together with the
+    /// matching normal component, and any face whose three corners are all
+    /// mirrored has its winding reversed so it keeps facing outward.
+    /// All-or-nothing.
+    inline bool MirrorMeshVertices(Mesh& mesh,
+                                   const std::vector<uint32>& vertices,
+                                   int axis) {
+        if (axis < 0 || axis > 2 || !ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        std::vector<Vertex3D> updated = oldVertices;
+        std::vector<bool> mirrored(updated.size(), false);
+        for (uint32 index : selected) {
+            mirrored[index] = true;
+            Vertex3D& v = updated[index];
+            if (axis == 0) {
+                v.position.x = -v.position.x;
+                v.normal.x = -v.normal.x;
+            } else if (axis == 1) {
+                v.position.y = -v.position.y;
+                v.normal.y = -v.normal.y;
+            } else {
+                v.position.z = -v.position.z;
+                v.normal.z = -v.normal.z;
+            }
+        }
+        std::vector<uint32> indices = mesh.GetIndices();
+        for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+            if (mirrored[indices[face]] && mirrored[indices[face + 1]] &&
+                mirrored[indices[face + 2]])
+                std::swap(indices[face + 1], indices[face + 2]);
+        }
+        mesh.SetVertices(std::move(updated));
+        mesh.SetIndices(std::move(indices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

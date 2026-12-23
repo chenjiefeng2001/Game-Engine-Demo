@@ -3068,6 +3068,41 @@ TEST(ViewportPanelMeshEdit, InsetFacesKeepsRimAndRejectsInvalidFraction) {
     EXPECT_EQ(rejected.GetVertexCount(), 3u);
 }
 
+TEST(ViewportPanelMeshEdit, MirrorVerticesFlipsAxisAndWindingWhenFullySelected) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 1.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(3.0f, 0.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(4.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 1, 2, 3});
+
+    // Partial selection: only the chosen vertices move, winding stays.
+    ASSERT_TRUE(Engine::MirrorMeshVertices(mesh, {0}, 0));
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[0].position.x, -1.0f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[0].normal.x, -1.0f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[1].position.x, 2.0f);
+    EXPECT_EQ(mesh.GetIndices()[1], 1u);
+
+    // Fully selected face: mirroring reverses its winding.
+    Engine::Mesh all(vertices, {0, 1, 2, 1, 2, 3});
+    ASSERT_TRUE(Engine::MirrorMeshVertices(all, {0, 1, 2}, 0));
+    EXPECT_EQ(all.GetIndices()[0], 0u);
+    EXPECT_EQ(all.GetIndices()[1], 2u);
+    EXPECT_EQ(all.GetIndices()[2], 1u);
+    EXPECT_EQ(all.GetIndices()[3], 1u) << "the other face is untouched";
+
+    // Y axis and rejections.
+    Engine::Mesh yMesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::MirrorMeshVertices(yMesh, {1}, 1));
+    EXPECT_FLOAT_EQ(yMesh.GetVertices()[1].position.y, -1.0f);
+    Engine::Mesh rejected(vertices, {0, 1, 2});
+    EXPECT_FALSE(Engine::MirrorMeshVertices(rejected, {0}, 3));
+    EXPECT_FALSE(Engine::MirrorMeshVertices(rejected, {}, 0));
+    EXPECT_FALSE(Engine::MirrorMeshVertices(rejected, {9}, 0));
+    EXPECT_FLOAT_EQ(rejected.GetVertices()[0].position.x, 1.0f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

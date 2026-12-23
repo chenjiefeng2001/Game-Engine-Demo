@@ -1749,6 +1749,19 @@ bool ViewportPanel::TransformSelectedMeshUvs(const Vec2& offset, float scale) {
       [&](Mesh& m) { return TransformMeshUvs(m, offset, scale); }, false);
 }
 
+bool ViewportPanel::MirrorSelectedMeshVertices(int axis) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return MirrorMeshVertices(m, vertices, axis); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2149,6 +2162,12 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("1.0")) SnapSelectedMeshVerticesToGrid(1.0f);
           if (ImGui::MenuItem("0.5")) SnapSelectedMeshVerticesToGrid(0.5f);
           if (ImGui::MenuItem("0.1")) SnapSelectedMeshVerticesToGrid(0.1f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Mirror Selection", canEdit)) {
+          if (ImGui::MenuItem("X")) MirrorSelectedMeshVertices(0);
+          if (ImGui::MenuItem("Y")) MirrorSelectedMeshVertices(1);
+          if (ImGui::MenuItem("Z")) MirrorSelectedMeshVertices(2);
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit))
