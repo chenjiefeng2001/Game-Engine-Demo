@@ -2094,6 +2094,43 @@ bool ViewportPanel::SelectLinkedMeshSubElements() {
   return changed;
 }
 
+bool ViewportPanel::SelectMeshEdgeLoop() {
+  if (m_SelectionMode != SelectionMode::Edge ||
+      m_SubElementSelection.empty())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  uint32 seedA = 0, seedB = 0;
+  if (!MeshEdgeEndpointsForElement(*mesh, m_SubElementSelection[0].index,
+                                   seedA, seedB))
+    return false;
+  const auto loop = FindMeshEdgeLoop(*mesh, seedA, seedB);
+  if (loop.empty()) return false;
+  const auto key = [](uint32 x, uint32 y) {
+    return (static_cast<uint64>((std::min)(x, y)) << 32) |
+           static_cast<uint64>((std::max)(x, y));
+  };
+  std::unordered_set<uint64> loopKeys;
+  for (const auto& [x, y] : loop) loopKeys.insert(key(x, y));
+  const auto& indices = mesh->GetIndices();
+  const uint32 faces = static_cast<uint32>(indices.size() / 3);
+  std::vector<SubElementHit> hits;
+  for (uint32 f = 0; f < faces; ++f) {
+    for (uint32 e = 0; e < 3; ++e) {
+      const uint32 a = indices[f * 3 + e];
+      const uint32 b = indices[f * 3 + (e + 1) % 3];
+      if (loopKeys.count(key(a, b)))
+        hits.push_back({SelectionMode::Edge, f * 3 + e, f, 0.0f});
+    }
+  }
+  if (hits.empty()) return false;
+  for (const auto& hit : hits) AddSelectedSubElement(hit);
+  return true;
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2494,6 +2531,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           ShrinkMeshSubElementSelection();
         if (ImGui::MenuItem("Select Linked", nullptr, false, canEdit))
           SelectLinkedMeshSubElements();
+        if (ImGui::MenuItem("Select Edge Loop", nullptr, false, canEdit))
+          SelectMeshEdgeLoop();
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
           for (uint32 slot = 0; slot < 4; ++slot) {
             const std::string label = "Slot " + std::to_string(slot);

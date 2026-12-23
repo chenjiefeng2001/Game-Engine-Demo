@@ -3395,6 +3395,58 @@ TEST(ViewportPanelMeshEdit, SelectLinkedReachesTheWholeComponent) {
         << "nothing more to grow once the component is complete";
 }
 
+TEST(ViewportPanelMeshEdit, EdgeLoopSelectionFollowsTheLoopFinder) {
+    auto makeGrid = []() {
+        Engine::Mesh mesh;
+        std::vector<Engine::Vertex3D> vertices;
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 3; ++x) {
+                Engine::Vertex3D v;
+                v.position = Engine::Vec3(static_cast<float>(x),
+                                          static_cast<float>(y), 0.0f);
+                v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+                vertices.push_back(v);
+            }
+        }
+        mesh.SetVertices(vertices);
+        mesh.SetIndices({0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4,
+                         3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7});
+        return mesh;
+    };
+    auto obj = std::make_shared<Engine::GameObject>("LoopSelect");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(makeGrid()));
+    Engine::ViewportPanel vp("loop-select");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(Engine::SelectionMode::Edge);
+    // Face 1 edge 1 = (4, 3).
+    vp.SetSelectedSubElement({Engine::SelectionMode::Edge, 4, 1, 0.0f});
+
+    const auto loop = Engine::FindMeshEdgeLoop(*mc->GetMesh(), 3, 4);
+    ASSERT_FALSE(loop.empty());
+    const auto key = [](uint32 x, uint32 y) {
+        return (static_cast<uint64>((std::min)(x, y)) << 32) |
+               static_cast<uint64>((std::max)(x, y));
+    };
+    std::unordered_set<uint64> loopKeys;
+    for (const auto& [x, y] : loop) loopKeys.insert(key(x, y));
+
+    ASSERT_TRUE(vp.SelectMeshEdgeLoop());
+    EXPECT_GT(vp.GetSelectedSubElements().size(), 1u);
+    for (const auto& hit : vp.GetSelectedSubElements()) {
+        uint32 a = 0, b = 0;
+        ASSERT_TRUE(Engine::MeshEdgeEndpointsForElement(*mc->GetMesh(),
+                                                        hit.index, a, b));
+        EXPECT_TRUE(loopKeys.count(key(a, b)))
+            << "selected edge " << a << "-" << b << " is not part of the loop";
+    }
+
+    // Modes without edges reject.
+    vp.SetSelectionMode(Engine::SelectionMode::Face);
+    EXPECT_FALSE(vp.SelectMeshEdgeLoop());
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
