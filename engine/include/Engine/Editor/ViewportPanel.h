@@ -15,6 +15,7 @@
 #include <cmath>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <mutex>
 #include <functional>
@@ -286,6 +287,12 @@ namespace Engine {
         bool SymmetrizeSelectedMesh(int axis);
         /// Per-face UV unwrap and pack of the selected mesh.
         bool UnwrapSelectedMeshUvs(float padding = 0.01f);
+
+        // ── Modifier stack (9.388) ──
+        /// Modifier stack of the selected object (created on first use).
+        MeshModifierStack* SelectedModifierStack();
+        /// Applies the selected object's modifier stack (undoable).
+        bool ApplySelectedModifierStack();
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
@@ -545,6 +552,9 @@ namespace Engine {
 
         // 9.335: native ruler/measurement session state + surface pick callback.
         MeasurementState m_Measurement;
+        /// Per-object modifier stacks (entity id -> ordered modifiers),
+        /// applied on demand from the viewport menu (9.388).
+        std::unordered_map<uint64, MeshModifierStack> m_ModifierStacks;
         MeasurePointCallback m_MeasurePointCallback;
 
         // 9.344: selected-mesh asset writeback host hook.
