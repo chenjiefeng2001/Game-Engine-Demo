@@ -3525,6 +3525,27 @@ TEST(ViewportPanelMeshEdit, ExtrudeBoundaryEdgesBuildsAConnectedStrip) {
     EXPECT_FALSE(Engine::ExtrudeMeshBoundaryEdges(quad, {999}, 0.5f));
 }
 
+TEST(ViewportPanelMeshEdit, SetVertexColorTargetsSelectionOnly) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(
+        Engine::SetMeshVertexColor(mesh, {0, 2}, Engine::Vec4(1, 0, 0, 1)));
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[0].color.y, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[1].color.y, 1.0f)
+        << "unselected vertices keep the default white";
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[2].color.y, 0.0f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 2});
+    EXPECT_FALSE(
+        Engine::SetMeshVertexColor(rejected, {}, Engine::Vec4(1, 0, 0, 1)));
+    EXPECT_FALSE(Engine::SetMeshVertexColor(
+        rejected, {0}, Engine::Vec4(std::numeric_limits<float>::quiet_NaN(),
+                                    0, 0, 1)));
+    EXPECT_FALSE(
+        Engine::SetMeshVertexColor(rejected, {9}, Engine::Vec4(1, 0, 0, 1)));
+    EXPECT_FLOAT_EQ(rejected.GetVertices()[0].color.y, 1.0f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

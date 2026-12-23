@@ -353,6 +353,8 @@ namespace Engine {
         /// Extrudes the selected boundary edges outward along the face
         /// normal (edge mode).
         bool ExtrudeSelectedMeshEdges(float distance = 0.5f);
+        /// Paints the selected sub-element's vertices with @p color.
+        bool SetSelectedMeshVertexColor(const Vec4& color);
         /// Deletes vertices no face references from the selected mesh.
         bool DeleteLooseSelectedMeshVertices();
         /// Selects every face covered by a span with @p materialIndex

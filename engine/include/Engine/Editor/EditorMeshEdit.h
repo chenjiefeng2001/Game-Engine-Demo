@@ -2054,6 +2054,30 @@ namespace Engine {
         return true;
     }
 
+    /// Sets the vertex colour of the selected vertices (editor "vertex
+    /// paint"). Non-finite colour components, empty selection or out-of-range
+    /// indices reject. All-or-nothing.
+    inline bool SetMeshVertexColor(Mesh& mesh,
+                                   const std::vector<uint32>& vertices,
+                                   const Vec4& color) {
+        if (!std::isfinite(color.x) || !std::isfinite(color.y) ||
+            !std::isfinite(color.z) || !std::isfinite(color.w) ||
+            !ValidateMeshIndices(mesh))
+            return false;
+        std::vector<Vertex3D> verticesOut = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= verticesOut.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        for (uint32 index : selected) verticesOut[index].color = color;
+        mesh.SetVertices(std::move(verticesOut));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

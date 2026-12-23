@@ -2184,6 +2184,19 @@ bool ViewportPanel::ExtrudeSelectedMeshEdges(float distance) {
       true);
 }
 
+bool ViewportPanel::SetSelectedMeshVertexColor(const Vec4& color) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return SetMeshVertexColor(m, vertices, color); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2592,6 +2605,13 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Extrude Edges (+0.5 Normal)", nullptr, false,
                             canEdit))
           ExtrudeSelectedMeshEdges(0.5f);
+        if (ImGui::BeginMenu("Set Vertex Color", canEdit)) {
+          if (ImGui::MenuItem("White")) SetSelectedMeshVertexColor(Vec4(1, 1, 1, 1));
+          if (ImGui::MenuItem("Red")) SetSelectedMeshVertexColor(Vec4(1, 0, 0, 1));
+          if (ImGui::MenuItem("Green")) SetSelectedMeshVertexColor(Vec4(0, 1, 0, 1));
+          if (ImGui::MenuItem("Blue")) SetSelectedMeshVertexColor(Vec4(0, 0, 1, 1));
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
           for (uint32 slot = 0; slot < 4; ++slot) {
             const std::string label = "Slot " + std::to_string(slot);
