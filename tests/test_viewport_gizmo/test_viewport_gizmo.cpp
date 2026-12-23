@@ -3319,6 +3319,37 @@ TEST(ViewportPanelMeshEdit, GrowAndShrinkSubElementSelection) {
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
 }
 
+TEST(ViewportPanelMeshEdit, ConnectVerticesCreatesFaceAndRejectsDuplicates) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+
+    // The existing face rejects in any corner order.
+    EXPECT_FALSE(Engine::ConnectMeshVertices(mesh, {2, 0, 1}));
+    EXPECT_EQ(mesh.GetIndexCount(), 3u);
+
+    ASSERT_TRUE(Engine::ConnectMeshVertices(mesh, {1, 2, 3}));
+    EXPECT_EQ(mesh.GetIndexCount(), 6u);
+    EXPECT_EQ(mesh.GetIndices()[3], 1u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+
+    // Duplicate, degenerate, duplicate corner and out-of-range rejections.
+    EXPECT_FALSE(Engine::ConnectMeshVertices(mesh, {1, 2, 3}));
+    std::vector<Engine::Vertex3D> collinear(3);
+    collinear[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    collinear[2].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    Engine::Mesh flat(collinear, {});
+    EXPECT_FALSE(Engine::ConnectMeshVertices(flat, {0, 1, 2}));
+    EXPECT_FALSE(Engine::ConnectMeshVertices(mesh, {0, 1}));
+    EXPECT_FALSE(Engine::ConnectMeshVertices(mesh, {0, 0, 1}));
+    EXPECT_FALSE(Engine::ConnectMeshVertices(mesh, {0, 1, 9}));
+    EXPECT_EQ(mesh.GetIndexCount(), 6u);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

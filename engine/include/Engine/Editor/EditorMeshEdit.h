@@ -1816,6 +1816,58 @@ namespace Engine {
         return true;
     }
 
+    /// Connects three selected vertices into a new triangle (the triangle-mesh
+    /// form of the editor's "make face"). Requires exactly three distinct valid
+    /// vertices; collinear vertices and an already existing identical face are
+    /// rejected. The new face carries no material span.
+    inline bool ConnectMeshVertices(Mesh& mesh,
+                                    const std::vector<uint32>& vertices) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        std::vector<uint32> unique;
+        for (uint32 v : vertices) {
+            if (v >= mesh.GetVertexCount()) return false;
+            if (std::find(unique.begin(), unique.end(), v) == unique.end())
+                unique.push_back(v);
+        }
+        if (unique.size() != 3) return false;
+        const auto& all = mesh.GetVertices();
+        const Vec3& a = all[unique[0]].position;
+        const Vec3& b = all[unique[1]].position;
+        const Vec3& c = all[unique[2]].position;
+        const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        const float vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        const float nx = uy * vz - uz * vy;
+        const float ny = uz * vx - ux * vz;
+        const float nz = ux * vy - uy * vx;
+        if (nx * nx + ny * ny + nz * nz <= 1e-12f) return false; // collinear
+
+        std::vector<uint32> indices = mesh.GetIndices();
+        const auto sameSet = [&unique](uint32 x, uint32 y, uint32 z) {
+            uint32 corners[3] = {x, y, z};
+            for (uint32 candidate : unique) {
+                bool found = false;
+                for (int i = 0; i < 3; ++i) {
+                    if (corners[i] == candidate) {
+                        corners[i] = 0xFFFFFFFFu;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+            }
+            return true;
+        };
+        for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+            if (sameSet(indices[face], indices[face + 1], indices[face + 2]))
+                return false; // face already exists
+        }
+        indices.push_back(unique[0]);
+        indices.push_back(unique[1]);
+        indices.push_back(unique[2]);
+        mesh.SetIndices(std::move(indices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
