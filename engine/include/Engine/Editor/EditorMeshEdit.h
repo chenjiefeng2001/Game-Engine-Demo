@@ -1559,6 +1559,27 @@ namespace Engine {
         return true;
     }
 
+    /// Applies a UV-space transform to every referenced vertex: uv' = uv *
+    /// @p scale + @p offset. Non-finite values or a zero/negative scale
+    /// reject; empty index lists reject. All-or-nothing.
+    inline bool TransformMeshUvs(Mesh& mesh, const Vec2& offset, float scale) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(offset.x) ||
+            !std::isfinite(offset.y) || !std::isfinite(scale) || scale <= 0.0f)
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<bool> visited(vertices.size(), false);
+        for (uint32 index : indices) {
+            if (visited[index]) continue; // shared vertices transform once
+            visited[index] = true;
+            Vec2& uv = vertices[index].texCoord;
+            uv = Vec2(uv.x * scale + offset.x, uv.y * scale + offset.y);
+        }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

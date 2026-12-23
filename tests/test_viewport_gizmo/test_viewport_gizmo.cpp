@@ -3027,6 +3027,24 @@ TEST(ViewportPanelMeshEdit, MergeAtCenterCollapsesSelectedVertices) {
     EXPECT_EQ(rejected.GetVertexCount(), 4u);
 }
 
+TEST(ViewportPanelMeshEdit, TransformUvsAppliesScaleAndOffset) {
+    std::vector<Engine::Vertex3D> vertices(2);
+    vertices[0].texCoord = Engine::Vec2(0.25f, 0.5f);
+    vertices[1].texCoord = Engine::Vec2(1.0f, 0.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 0});
+    ASSERT_TRUE(Engine::TransformMeshUvs(mesh, Engine::Vec2(0.1f, -0.1f), 2.0f));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 0.6f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 0.9f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.x, 2.1f, 1e-6f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 0});
+    EXPECT_FALSE(Engine::TransformMeshUvs(rejected, Engine::Vec2(0.0f, 0.0f), 0.0f));
+    EXPECT_FALSE(Engine::TransformMeshUvs(
+        rejected, Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f),
+        1.0f));
+    EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.25f, 1e-6f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

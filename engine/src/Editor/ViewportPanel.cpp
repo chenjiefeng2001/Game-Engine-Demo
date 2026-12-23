@@ -1744,6 +1744,11 @@ bool ViewportPanel::MergeSelectedMeshVerticesAtCenter() {
       [&](Mesh& m) { return MergeMeshVerticesAtCenter(m, vertices); }, true);
 }
 
+bool ViewportPanel::TransformSelectedMeshUvs(const Vec2& offset, float scale) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return TransformMeshUvs(m, offset, scale); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2141,6 +2146,15 @@ void ViewportPanel::HandleViewportContextMenu() {
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::Y, 1.0f);
           if (ImGui::MenuItem("Z"))
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::Z, 1.0f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Transform UVs", canEdit)) {
+          if (ImGui::MenuItem("Offset +0.1"))
+            TransformSelectedMeshUvs(Vec2(0.1f, 0.1f), 1.0f);
+          if (ImGui::MenuItem("Scale x2"))
+            TransformSelectedMeshUvs(Vec2(0.0f, 0.0f), 2.0f);
+          if (ImGui::MenuItem("Scale x0.5"))
+            TransformSelectedMeshUvs(Vec2(0.0f, 0.0f), 0.5f);
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
