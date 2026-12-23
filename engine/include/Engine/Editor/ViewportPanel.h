@@ -276,6 +276,8 @@ namespace Engine {
         bool SnapSelectedMeshVerticesToGrid(float grid);
         /// Merges the selected vertices into one at their centroid.
         bool MergeSelectedMeshVerticesAtCenter();
+        /// Scales/offsets the selected mesh's UVs.
+        bool TransformSelectedMeshUvs(const Vec2& offset, float scale);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
