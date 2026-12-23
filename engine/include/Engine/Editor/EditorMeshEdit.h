@@ -967,6 +967,19 @@ namespace Engine {
         return true;
     }
 
+    /// UV projection axis for PlanarProjectMeshUvs.
+    enum class UvProjectionAxis : uint8 { X = 0, Y = 1, Z = 2 };
+
+    /// UV of a world-space position on the plane perpendicular to @p axis
+    /// (0/X -> (z,y), 1/Y -> (x,z), 2/Z -> (x,y)), scaled by @p scale.
+    inline Vec2 UvFromPosition(const Vec3& position, int axis, float scale) {
+        switch (axis) {
+            case 0: return Vec2(position.z * scale, position.y * scale);
+            case 1: return Vec2(position.x * scale, position.z * scale);
+            default: return Vec2(position.x * scale, position.y * scale);
+        }
+    }
+
     /// Box/cube UV projection (standard editor "box mapping"): every
     /// referenced vertex's UV comes from the two axes perpendicular to its
     /// dominant normal axis, scaled by 1/@p tileSize (world units per UV
@@ -985,13 +998,34 @@ namespace Engine {
             const float ax = std::fabs(v.normal.x);
             const float ay = std::fabs(v.normal.y);
             const float az = std::fabs(v.normal.z);
+            int axis = 2;
             if (ax + ay + az > 0.0f && ax >= ay && ax >= az)
-                v.texCoord = Vec2(v.position.z * scale, v.position.y * scale);
+                axis = 0;
             else if (ax + ay + az > 0.0f && ay >= ax && ay >= az)
-                v.texCoord = Vec2(v.position.x * scale, v.position.z * scale);
-            else
-                v.texCoord = Vec2(v.position.x * scale, v.position.y * scale);
+                axis = 1;
+            v.texCoord = UvFromPosition(v.position, axis, scale);
         }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
+    /// Planar UV projection along a fixed axis: every referenced vertex is
+    /// projected onto the plane perpendicular to @p axis and scaled by
+    /// 1/@p tileSize. Complements BoxProjectMeshUvs for flat surfaces.
+    inline bool PlanarProjectMeshUvs(Mesh& mesh, UvProjectionAxis axis,
+                                     float tileSize = 1.0f) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(tileSize) ||
+            tileSize <= 0.0f)
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        const float scale = 1.0f / tileSize;
+        const int axisIndex = static_cast<int>(axis);
+        if (axisIndex < 0 || axisIndex > 2) return false;
+        for (uint32 index : indices)
+            vertices[index].texCoord =
+                UvFromPosition(vertices[index].position, axisIndex, scale);
         mesh.SetVertices(std::move(vertices));
         return true;
     }
