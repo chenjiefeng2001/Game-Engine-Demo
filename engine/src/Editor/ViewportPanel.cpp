@@ -2131,6 +2131,20 @@ bool ViewportPanel::SelectMeshEdgeLoop() {
   return true;
 }
 
+bool ViewportPanel::SmoothSelectedMeshVertices(float factor) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return SmoothMeshVertices(m, vertices, factor); },
+      false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2533,6 +2547,9 @@ void ViewportPanel::HandleViewportContextMenu() {
           SelectLinkedMeshSubElements();
         if (ImGui::MenuItem("Select Edge Loop", nullptr, false, canEdit))
           SelectMeshEdgeLoop();
+        if (ImGui::MenuItem("Smooth Selected Vertices (0.5)", nullptr, false,
+                            canEdit))
+          SmoothSelectedMeshVertices(0.5f);
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
           for (uint32 slot = 0; slot < 4; ++slot) {
             const std::string label = "Slot " + std::to_string(slot);

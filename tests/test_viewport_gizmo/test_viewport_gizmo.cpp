@@ -3447,6 +3447,35 @@ TEST(ViewportPanelMeshEdit, EdgeLoopSelectionFollowsTheLoopFinder) {
     EXPECT_FALSE(vp.SelectMeshEdgeLoop());
 }
 
+TEST(ViewportPanelMeshEdit, SmoothVerticesMovesTowardNeighbourAverage) {
+    std::vector<Engine::Vertex3D> vertices(5);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(2.0f, 2.0f, 0.0f);
+    vertices[4].position = Engine::Vec3(9.0f, 9.0f, 9.0f); // isolated
+    Engine::Mesh mesh(vertices, {0, 1, 2, 1, 3, 2});
+
+    // Vertex 0 has neighbours 1 and 2: with factor 1 it lands on their mean.
+    ASSERT_TRUE(Engine::SmoothMeshVertices(mesh, {0}, 1.0f));
+    EXPECT_NEAR(mesh.GetVertices()[0].position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.y, 1.0f, 1e-5f);
+    // Half factor moves halfway.
+    Engine::Mesh half(vertices, {0, 1, 2, 1, 3, 2});
+    ASSERT_TRUE(Engine::SmoothMeshVertices(half, {0}, 0.5f));
+    EXPECT_NEAR(half.GetVertices()[0].position.x, 0.5f, 1e-5f);
+    // The isolated vertex has no neighbours and stays put.
+    ASSERT_TRUE(Engine::SmoothMeshVertices(half, {4}, 1.0f));
+    EXPECT_NEAR(half.GetVertices()[4].position.x, 9.0f, 1e-5f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 2, 1, 3, 2});
+    EXPECT_FALSE(Engine::SmoothMeshVertices(rejected, {}, 0.5f));
+    EXPECT_FALSE(Engine::SmoothMeshVertices(rejected, {0}, 0.0f));
+    EXPECT_FALSE(Engine::SmoothMeshVertices(rejected, {0}, 1.5f));
+    EXPECT_FALSE(Engine::SmoothMeshVertices(rejected, {9}, 0.5f));
+    EXPECT_NEAR(rejected.GetVertices()[0].position.x, 0.0f, 1e-5f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

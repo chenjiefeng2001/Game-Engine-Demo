@@ -1881,6 +1881,61 @@ namespace Engine {
         return true;
     }
 
+    /// Laplacian smoothing of the selected vertices: each moves toward the
+    /// average position of its edge neighbours by @p factor (0,1]. Vertices
+    /// without neighbours (isolated) stay put, and every vertex is computed
+    /// from the pre-smoothing positions. All-or-nothing.
+    inline bool SmoothMeshVertices(Mesh& mesh,
+                                   const std::vector<uint32>& vertices,
+                                   float factor = 0.5f) {
+        if (!std::isfinite(factor) || factor <= 0.0f || factor > 1.0f ||
+            !ValidateMeshIndices(mesh))
+            return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+
+        std::unordered_map<uint32, std::unordered_set<uint32>> adjacency;
+        const auto& indices = mesh.GetIndices();
+        for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = indices[face + e];
+                const uint32 b = indices[face + (e + 1) % 3];
+                adjacency[a].insert(b);
+                adjacency[b].insert(a);
+            }
+        }
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            const auto it = adjacency.find(v);
+            if (it == adjacency.end() || it->second.empty()) continue;
+            Vec3 average(0.0f, 0.0f, 0.0f);
+            for (uint32 neighbour : it->second) {
+                average.x += oldVertices[neighbour].position.x;
+                average.y += oldVertices[neighbour].position.y;
+                average.z += oldVertices[neighbour].position.z;
+            }
+            const float inv = 1.0f / static_cast<float>(it->second.size());
+            average.x *= inv;
+            average.y *= inv;
+            average.z *= inv;
+            updated[v].position.x +=
+                (average.x - oldVertices[v].position.x) * factor;
+            updated[v].position.y +=
+                (average.y - oldVertices[v].position.y) * factor;
+            updated[v].position.z +=
+                (average.z - oldVertices[v].position.z) * factor;
+        }
+        mesh.SetVertices(std::move(updated));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
