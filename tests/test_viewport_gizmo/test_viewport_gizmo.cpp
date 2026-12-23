@@ -2872,6 +2872,40 @@ TEST(ViewportPanelMeshEdit, ModifierStackAppliesInOrderAndIsAllOrNothing) {
     EXPECT_EQ(rejected.GetVertexCount(), 4u);
 }
 
+TEST(ViewportPanelMeshEdit, TransformVerticesAppliesMat4ToSelectionOnly) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(3.0f, 0.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+
+    Engine::Mat4 translate;
+    translate.data[12] = 5.0f;
+    ASSERT_TRUE(Engine::TransformMeshVertices(mesh, {1}, translate));
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[0].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[1].position.x, 7.0f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[2].position.x, 3.0f);
+    // Translation leaves normals untouched (and normalised).
+    EXPECT_NEAR(mesh.GetVertices()[1].normal.x, 1.0f, 1e-5f);
+
+    Engine::Mat4 scale;
+    scale.data[0] = 2.0f;
+    scale.data[5] = 2.0f;
+    scale.data[10] = 2.0f;
+    ASSERT_TRUE(Engine::TransformMeshVertices(mesh, {0, 2}, scale));
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[0].position.x, 2.0f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[2].position.x, 6.0f);
+
+    // Singular matrices and bad indices reject without mutating.
+    Engine::Mesh rejected(vertices, {0, 1, 2});
+    Engine::Mat4 singular = Engine::Mat4::Zero();
+    EXPECT_FALSE(Engine::TransformMeshVertices(rejected, {0}, singular));
+    EXPECT_FALSE(Engine::TransformMeshVertices(rejected, {9}, translate));
+    EXPECT_FALSE(Engine::TransformMeshVertices(rejected, {}, translate));
+    EXPECT_FLOAT_EQ(rejected.GetVertices()[0].position.x, 1.0f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
