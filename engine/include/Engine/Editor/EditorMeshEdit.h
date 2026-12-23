@@ -1486,6 +1486,39 @@ namespace Engine {
         return true;
     }
 
+    /// Rotation about the Z axis through @p center (column-major Mat4).
+    /// Rejects non-finite angles/centers.
+    inline bool MakeRotationAroundZ(const Vec3& center, float degrees,
+                                    Mat4& out) {
+        if (!std::isfinite(degrees) || !IsFiniteVec3(center)) return false;
+        const float radians = degrees * 3.14159265358979323846f / 180.0f;
+        const float c = std::cos(radians);
+        const float s = std::sin(radians);
+        out = Mat4{};
+        out.data[0] = c;
+        out.data[1] = s;
+        out.data[4] = -s;
+        out.data[5] = c;
+        out.data[12] = center.x - c * center.x + s * center.y;
+        out.data[13] = center.y - s * center.x - c * center.y;
+        return true;
+    }
+
+    /// Uniform scale by @p factor about @p center (column-major Mat4).
+    /// Rejects non-finite factors/centers and a non-positive factor.
+    inline bool MakeScaleAbout(const Vec3& center, float factor, Mat4& out) {
+        if (!std::isfinite(factor) || factor <= 0.0f || !IsFiniteVec3(center))
+            return false;
+        out = Mat4{};
+        out.data[0] = factor;
+        out.data[5] = factor;
+        out.data[10] = factor;
+        out.data[12] = center.x * (1.0f - factor);
+        out.data[13] = center.y * (1.0f - factor);
+        out.data[14] = center.z * (1.0f - factor);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
