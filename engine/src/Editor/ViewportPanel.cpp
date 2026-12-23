@@ -1767,6 +1767,11 @@ bool ViewportPanel::SymmetrizeSelectedMesh(int axis) {
                        true);
 }
 
+bool ViewportPanel::UnwrapSelectedMeshUvs(float padding) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return UnwrapMeshUvs(m, padding); }, true);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2204,6 +2209,8 @@ void ViewportPanel::HandleViewportContextMenu() {
             TransformSelectedMeshUvs(Vec2(0.0f, 0.0f), 0.5f);
           ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Unwrap UVs", nullptr, false, canEdit))
+          UnwrapSelectedMeshUvs(0.01f);
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
           FlipSelectedMeshFaces();
         // Bounded slot list: the method accepts any slot, the menu offers the

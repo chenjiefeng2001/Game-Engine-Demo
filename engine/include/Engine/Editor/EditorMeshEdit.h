@@ -1721,6 +1721,101 @@ namespace Engine {
         return true;
     }
 
+    /// Per-face UV unwrap with packing: every face is projected onto the
+    /// plane perpendicular to its dominant normal axis, normalised into its
+    /// own unit square, and packed into a ceil(sqrt(faceCount)) grid with
+    /// @p padding (fraction of a cell, 0..<0.5). Each face receives its own
+    /// three vertices, so no UVs are shared across seams; all UVs land in
+    /// [0,1]. Face materials are preserved through rebuilt spans.
+    /// All-or-nothing.
+    inline bool UnwrapMeshUvs(Mesh& mesh, float padding = 0.01f) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(padding) ||
+            padding < 0.0f || padding >= 0.5f)
+            return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        if (oldIndices.empty()) return false;
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+
+        const size_t faceCount = oldIndices.size() / 3;
+        const size_t columns = static_cast<size_t>(std::ceil(
+            std::sqrt(static_cast<double>(faceCount))));
+        const size_t rows = (faceCount + columns - 1) / columns;
+        const float cellWidth = 1.0f / static_cast<float>(columns);
+        const float cellHeight = 1.0f / static_cast<float>(rows);
+
+        std::vector<Vertex3D> vertices;
+        std::vector<uint32> indices;
+        std::vector<MeshFaceMaterial> faceMaterials;
+        vertices.reserve(faceCount * 3);
+        indices.reserve(faceCount * 3);
+        faceMaterials.reserve(faceCount);
+        for (size_t face = 0; face < faceCount; ++face) {
+            const Vertex3D* corners[3] = {
+                &oldVertices[oldIndices[face * 3]],
+                &oldVertices[oldIndices[face * 3 + 1]],
+                &oldVertices[oldIndices[face * 3 + 2]]};
+            const Vec3& pa = corners[0]->position;
+            const Vec3& pb = corners[1]->position;
+            const Vec3& pc = corners[2]->position;
+            const float ux = pb.x - pa.x, uy = pb.y - pa.y, uz = pb.z - pa.z;
+            const float vx = pc.x - pa.x, vy = pc.y - pa.y, vz = pc.z - pa.z;
+            const float nx = uy * vz - uz * vy;
+            const float ny = uz * vx - ux * vz;
+            const float nz = ux * vy - uy * vx;
+            const float ax = std::fabs(nx), ay = std::fabs(ny),
+                        az = std::fabs(nz);
+            int axis = 2;
+            if (ax >= ay && ax >= az) axis = 0;
+            else if (ay >= ax && ay >= az) axis = 1;
+            const auto project = [axis](const Vec3& p) {
+                return axis == 0 ? Vec2(p.z, p.y)
+                                 : (axis == 1 ? Vec2(p.x, p.z) : Vec2(p.x, p.y));
+            };
+            Vec2 projected[3] = {project(pa), project(pb), project(pc)};
+            float minX = projected[0].x, maxX = projected[0].x;
+            float minY = projected[0].y, maxY = projected[0].y;
+            for (int i = 1; i < 3; ++i) {
+                minX = (std::min)(minX, projected[i].x);
+                maxX = (std::max)(maxX, projected[i].x);
+                minY = (std::min)(minY, projected[i].y);
+                maxY = (std::max)(maxY, projected[i].y);
+            }
+            const float spanX = (std::max)(maxX - minX, 1e-6f);
+            const float spanY = (std::max)(maxY - minY, 1e-6f);
+            const size_t column = face % columns;
+            const size_t row = face / columns;
+            const float originU =
+                static_cast<float>(column) * cellWidth + padding * cellWidth;
+            const float originV =
+                static_cast<float>(row) * cellHeight + padding * cellHeight;
+            const float usableW = cellWidth * (1.0f - 2.0f * padding);
+            const float usableH = cellHeight * (1.0f - 2.0f * padding);
+            for (int i = 0; i < 3; ++i) {
+                Vertex3D v = *corners[i];
+                v.texCoord =
+                    Vec2(originU + (projected[i].x - minX) / spanX * usableW,
+                         originV + (projected[i].y - minY) / spanY * usableH);
+                indices.push_back(static_cast<uint32>(vertices.size()));
+                vertices.push_back(v);
+            }
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+
+        mesh.SetVertices(std::move(vertices));
+        mesh.SetIndices(std::move(indices));
+        mesh.SetVertexFlags({});
+        mesh.SetSpans(hadSpans ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                  oldSpans)
+                              : std::vector<MeshSpan>{});
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
