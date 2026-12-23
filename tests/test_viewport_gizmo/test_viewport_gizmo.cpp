@@ -3587,6 +3587,24 @@ TEST(ViewportPanelMeshEdit, RotateUvsAroundPivotOncePerVertex) {
     EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.75f, 1e-6f);
 }
 
+TEST(ViewportPanelMeshEdit, SnapUvsToGridRoundsOncePerVertex) {
+    std::vector<Engine::Vertex3D> vertices(2);
+    vertices[0].texCoord = Engine::Vec2(0.31f, 0.62f);
+    vertices[1].texCoord = Engine::Vec2(0.24f, 0.05f);
+    Engine::Mesh mesh(vertices, {0, 1, 0});
+    ASSERT_TRUE(Engine::SnapMeshUvsToGrid(mesh, 0.25f));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 0.25f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 0.5f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.x, 0.25f, 1e-6f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.y, 0.0f, 1e-6f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 0});
+    EXPECT_FALSE(Engine::SnapMeshUvsToGrid(rejected, 0.0f));
+    EXPECT_FALSE(Engine::SnapMeshUvsToGrid(
+        rejected, std::numeric_limits<float>::infinity()));
+    EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.31f, 1e-6f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

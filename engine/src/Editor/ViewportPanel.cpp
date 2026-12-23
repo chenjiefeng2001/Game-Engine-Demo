@@ -2207,6 +2207,11 @@ bool ViewportPanel::RotateSelectedMeshUvs(float degrees) {
       [&](Mesh& m) { return RotateMeshUvs(m, degrees); }, false);
 }
 
+bool ViewportPanel::SnapSelectedMeshUvsToGrid(float grid) {
+  return ApplyMeshEdit([&](Mesh& m) { return SnapMeshUvsToGrid(m, grid); },
+                       false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2739,6 +2744,12 @@ void ViewportPanel::HandleViewportContextMenu() {
         }
         if (ImGui::MenuItem("Rotate UVs 90 deg", nullptr, false, canEdit))
           RotateSelectedMeshUvs(90.0f);
+        if (ImGui::BeginMenu("Snap UVs to Grid", canEdit)) {
+          if (ImGui::MenuItem("0.25")) SnapSelectedMeshUvsToGrid(0.25f);
+          if (ImGui::MenuItem("0.1")) SnapSelectedMeshUvsToGrid(0.1f);
+          if (ImGui::MenuItem("0.05")) SnapSelectedMeshUvsToGrid(0.05f);
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Unwrap UVs", nullptr, false, canEdit))
           UnwrapSelectedMeshUvs(0.01f);
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
