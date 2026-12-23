@@ -350,6 +350,9 @@ namespace Engine {
         bool SelectLinkedMeshSubElements();
         /// Laplacian-smooths the selected sub-element's vertices.
         bool SmoothSelectedMeshVertices(float factor = 0.5f);
+        /// Extrudes the selected boundary edges outward along the face
+        /// normal (edge mode).
+        bool ExtrudeSelectedMeshEdges(float distance = 0.5f);
         /// Deletes vertices no face references from the selected mesh.
         bool DeleteLooseSelectedMeshVertices();
         /// Selects every face covered by a span with @p materialIndex

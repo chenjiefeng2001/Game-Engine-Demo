@@ -1936,6 +1936,124 @@ namespace Engine {
         return true;
     }
 
+    /// Extrudes selected boundary edges: each selected edge must be used by
+    /// exactly one triangle; a quad strip is added going out by @p distance
+    /// along the adjacent face normal. Selected edges meeting at a vertex
+    /// share one new vertex (offsets averaged), so chains stay connected. New
+    /// faces inherit the adjacent face's material. All-or-nothing.
+    inline bool ExtrudeMeshBoundaryEdges(Mesh& mesh,
+                                         const std::vector<uint32>& edgeIds,
+                                         float distance) {
+        if (edgeIds.empty() || !std::isfinite(distance) ||
+            !ValidateMeshIndices(mesh))
+            return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3;
+        if (faceCount == 0) return false;
+        const auto key = [](uint32 x, uint32 y) {
+            return (static_cast<uint64>((std::min)(x, y)) << 32) |
+                   static_cast<uint64>((std::max)(x, y));
+        };
+        std::unordered_map<uint64, uint32> edgeFaceCount;
+        std::unordered_map<uint64, uint32> edgeOwner;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = oldIndices[face * 3 + e];
+                const uint32 b = oldIndices[face * 3 + (e + 1) % 3];
+                ++edgeFaceCount[key(a, b)];
+                edgeOwner[key(a, b)] = static_cast<uint32>(face);
+            }
+        }
+        std::vector<std::pair<uint32, uint32>> edges; // face winding direction
+        for (uint32 id : edgeIds) {
+            if (id >= faceCount * 3) return false;
+            const uint32 face = id / 3;
+            const uint32 e = id % 3;
+            const uint32 a = oldIndices[face * 3 + e];
+            const uint32 b = oldIndices[face * 3 + (e + 1) % 3];
+            const auto count = edgeFaceCount.find(key(a, b));
+            if (count == edgeFaceCount.end() || count->second != 1)
+                return false; // only boundary edges extrude
+            if (std::find(edges.begin(), edges.end(),
+                          std::make_pair((std::min)(a, b), (std::max)(a, b))) !=
+                edges.end())
+                continue; // duplicate edge id
+            edges.emplace_back(a, b);
+        }
+        if (edges.empty()) return false;
+
+        std::unordered_map<uint32, Vec3> offsetSum;
+        std::unordered_map<uint32, uint32> offsetCount;
+        for (const auto& [a, b] : edges) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, edgeOwner[key(a, b)], normal))
+                return false;
+            for (uint32 v : {a, b}) {
+                Vec3& sum = offsetSum[v];
+                sum.x += normal.x;
+                sum.y += normal.y;
+                sum.z += normal.z;
+                ++offsetCount[v];
+            }
+        }
+
+        std::vector<Vertex3D> verticesOut = oldVertices;
+        std::unordered_map<uint32, uint32> extruded;
+        for (const auto& [v, sum] : offsetSum) {
+            const float inv = 1.0f / static_cast<float>(offsetCount[v]);
+            float nx = sum.x * inv, ny = sum.y * inv, nz = sum.z * inv;
+            const float length =
+                std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (length <= 1e-8f) continue;
+            nx /= length;
+            ny /= length;
+            nz /= length;
+            Vertex3D created = oldVertices[v];
+            created.position.x += nx * distance;
+            created.position.y += ny * distance;
+            created.position.z += nz * distance;
+            extruded[v] = static_cast<uint32>(verticesOut.size());
+            verticesOut.push_back(created);
+        }
+
+        std::vector<uint32> indicesOut = oldIndices;
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        std::vector<MeshFaceMaterial> faceMaterials;
+        for (size_t face = 0; face < faceCount; ++face) {
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        for (const auto& [a, b] : edges) {
+            const auto aIt = extruded.find(a);
+            const auto bIt = extruded.find(b);
+            if (aIt == extruded.end() || bIt == extruded.end()) return false;
+            const uint32 a2 = aIt->second;
+            const uint32 b2 = bIt->second;
+            // The source face traverses (a,b); the new strip must traverse
+            // (b,a) to keep the shared edge manifold.
+            indicesOut.insert(indicesOut.end(), {b, a, a2});
+            indicesOut.insert(indicesOut.end(), {b, a2, b2});
+            const uint32 owner = edgeOwner[key(a, b)];
+            const MeshFaceMaterial material =
+                owner < oldFaceMaterials.size() ? oldFaceMaterials[owner]
+                                                : MeshFaceMaterial{};
+            faceMaterials.push_back(material);
+            faceMaterials.push_back(material);
+        }
+
+        mesh.SetVertices(std::move(verticesOut));
+        mesh.SetIndices(std::move(indicesOut));
+        mesh.SetSpans(hadSpans ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                  oldSpans)
+                              : std::vector<MeshSpan>{});
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

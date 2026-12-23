@@ -3492,6 +3492,39 @@ TEST(ViewportPanelMeshEdit, SelectionModeShortcutsMapDigits) {
     EXPECT_EQ(vp.GetSelectionMode(), Engine::SelectionMode::Object);
 }
 
+TEST(ViewportPanelMeshEdit, ExtrudeBoundaryEdgesBuildsAConnectedStrip) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+
+    // Edge ids 0 and 1 are (0,1) and (1,2): a chain sharing vertex 1.
+    ASSERT_TRUE(Engine::ExtrudeMeshBoundaryEdges(mesh, {0, 1}, 0.5f));
+    EXPECT_EQ(mesh.GetIndexCount(), 15u) << "1 original + 2 strips of 2 faces";
+    EXPECT_EQ(mesh.GetVertexCount(), 6u) << "one shared copy per chain vertex";
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    for (uint32 v = 3; v < 6; ++v)
+        EXPECT_NEAR(mesh.GetVertices()[v].position.z, 0.5f, 1e-5f);
+    // The first strip traverses the shared edge opposite to the source face.
+    EXPECT_EQ(mesh.GetIndices()[3], 1u);
+    EXPECT_EQ(mesh.GetIndices()[4], 0u);
+
+    // Interior (two-face) edges reject: the quad's diagonal is id 1.
+    std::vector<Engine::Vertex3D> quadVertices(4);
+    quadVertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    quadVertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    quadVertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    Engine::Mesh quad(quadVertices, {0, 1, 2, 1, 2, 3});
+    EXPECT_FALSE(Engine::ExtrudeMeshBoundaryEdges(quad, {1}, 0.5f));
+    EXPECT_EQ(quad.GetIndexCount(), 6u);
+    EXPECT_FALSE(Engine::ExtrudeMeshBoundaryEdges(
+        quad, {0}, std::numeric_limits<float>::infinity()));
+    EXPECT_FALSE(Engine::ExtrudeMeshBoundaryEdges(quad, {}, 0.5f));
+    EXPECT_FALSE(Engine::ExtrudeMeshBoundaryEdges(quad, {999}, 0.5f));
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

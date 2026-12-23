@@ -2168,6 +2168,22 @@ bool ViewportPanel::ApplySelectionModeShortcut(int digit) {
   return true;
 }
 
+bool ViewportPanel::ExtrudeSelectedMeshEdges(float distance) {
+  if (m_SelectionMode != SelectionMode::Edge ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> edges;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Edge) continue;
+    if (std::find(edges.begin(), edges.end(), hit.index) == edges.end())
+      edges.push_back(hit.index);
+  }
+  if (edges.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return ExtrudeMeshBoundaryEdges(m, edges, distance); },
+      true);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2573,6 +2589,9 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Smooth Selected Vertices (0.5)", nullptr, false,
                             canEdit))
           SmoothSelectedMeshVertices(0.5f);
+        if (ImGui::MenuItem("Extrude Edges (+0.5 Normal)", nullptr, false,
+                            canEdit))
+          ExtrudeSelectedMeshEdges(0.5f);
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
           for (uint32 slot = 0; slot < 4; ++slot) {
             const std::string label = "Slot " + std::to_string(slot);
