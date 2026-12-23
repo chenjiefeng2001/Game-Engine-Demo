@@ -2906,6 +2906,38 @@ TEST(ViewportPanelMeshEdit, TransformVerticesAppliesMat4ToSelectionOnly) {
     EXPECT_FLOAT_EQ(rejected.GetVertices()[0].position.x, 1.0f);
 }
 
+TEST(ViewportPanelMeshEdit, RecalculateNormalsFromIncidentFaces) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(9.0f, 9.0f, 9.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    ASSERT_TRUE(Engine::RecalculateMeshNormals(mesh));
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_NEAR(mesh.GetVertices()[i].normal.x, 0.0f, 1e-5f) << i;
+        EXPECT_NEAR(mesh.GetVertices()[i].normal.y, 0.0f, 1e-5f) << i;
+        EXPECT_NEAR(mesh.GetVertices()[i].normal.z, 1.0f, 1e-5f) << i;
+    }
+
+    // Reversed winding gives the opposite normal.
+    Engine::Mesh reversed(vertices, {0, 2, 1});
+    ASSERT_TRUE(Engine::RecalculateMeshNormals(reversed));
+    EXPECT_NEAR(reversed.GetVertices()[0].normal.z, -1.0f, 1e-5f);
+
+    // Degenerate faces keep the previous normal.
+    std::vector<Engine::Vertex3D> flat(3);
+    flat[0].normal = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    Engine::Mesh degenerate(flat, {0, 1, 2});
+    ASSERT_TRUE(Engine::RecalculateMeshNormals(degenerate));
+    EXPECT_NEAR(degenerate.GetVertices()[0].normal.y, 1.0f, 1e-5f);
+
+    // Invalid indices reject without mutating.
+    std::vector<Engine::Vertex3D> one(1);
+    Engine::Mesh invalid(one, {0, 1, 1});
+    EXPECT_FALSE(Engine::RecalculateMeshNormals(invalid));
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
