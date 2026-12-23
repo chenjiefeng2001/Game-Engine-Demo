@@ -2087,6 +2087,13 @@ bool ViewportPanel::DeleteLooseSelectedMeshVertices() {
                        true);
 }
 
+bool ViewportPanel::SelectLinkedMeshSubElements() {
+  if (m_SubElementSelection.empty()) return false;
+  bool changed = false;
+  while (GrowMeshSubElementSelection()) changed = true;
+  return changed;
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2485,6 +2492,8 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Shrink Sub-Element Selection", nullptr, false,
                             canEdit))
           ShrinkMeshSubElementSelection();
+        if (ImGui::MenuItem("Select Linked", nullptr, false, canEdit))
+          SelectLinkedMeshSubElements();
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
           for (uint32 slot = 0; slot < 4; ++slot) {
             const std::string label = "Slot " + std::to_string(slot);

@@ -3372,6 +3372,29 @@ TEST(ViewportPanelMeshEdit, DeleteLooseVerticesCompactsAndReports) {
     EXPECT_FALSE(Engine::RemoveLooseMeshVertices(invalid));
 }
 
+TEST(ViewportPanelMeshEdit, SelectLinkedReachesTheWholeComponent) {
+    auto makeTwoIslands = []() {
+        std::vector<Engine::Vertex3D> vertices(6);
+        for (int i = 0; i < 6; ++i)
+            vertices[i].position = Engine::Vec3(static_cast<float>(i), 0.0f, 0.0f);
+        // Two disconnected triangles: {0,1,2} and {3,4,5}.
+        return Engine::Mesh(vertices, {0, 1, 2, 3, 4, 5});
+    };
+    auto obj = std::make_shared<Engine::GameObject>("Linked");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(makeTwoIslands()));
+    Engine::ViewportPanel vp("linked");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Vertex, 1, 0, 0.0f});
+    ASSERT_TRUE(vp.SelectLinkedMeshSubElements());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 3u)
+        << "the triangle around vertex 1 is one component";
+    EXPECT_FALSE(vp.SelectLinkedMeshSubElements())
+        << "nothing more to grow once the component is complete";
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;
