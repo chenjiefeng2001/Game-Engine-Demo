@@ -266,6 +266,10 @@ namespace Engine {
                                           float tileSize = 1.0f);
         /// Applies a 4x4 transform to the selected sub-element's vertices.
         bool TransformSelectedMeshElement(const Mat4& transform);
+        /// Rotates the selected sub-element's vertices around their centroid.
+        bool RotateSelectedMeshElementAroundCentroid(float degrees);
+        /// Scales the selected sub-element's vertices around their centroid.
+        bool ScaleSelectedMeshElementAroundCentroid(float factor);
         /// Recomputes the selected mesh's vertex normals from its faces.
         bool RecalculateSelectedMeshNormals();
         /// Snaps the selected sub-element's vertices to a uniform grid.

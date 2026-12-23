@@ -2965,6 +2965,43 @@ TEST(ViewportPanelMeshEdit, SnapVerticesToGridRoundsSelectionOnly) {
     EXPECT_NEAR(rejected.GetVertices()[0].position.x, 0.4f, 1e-5f);
 }
 
+TEST(ViewportPanelMeshEdit, PivotMatricesRotateAndScaleAboutACenter) {
+    const Engine::Vec3 center(1.0f, 2.0f, 3.0f);
+    Engine::Mat4 rotate;
+    ASSERT_TRUE(Engine::MakeRotationAroundZ(center, 90.0f, rotate));
+    // A point one unit right of the centre maps to one unit above it.
+    const float x = center.x + 1.0f, y = center.y;
+    const float rx = rotate.data[0] * x + rotate.data[4] * y + rotate.data[12];
+    const float ry = rotate.data[1] * x + rotate.data[5] * y + rotate.data[13];
+    EXPECT_NEAR(rx, center.x, 1e-4f);
+    EXPECT_NEAR(ry, center.y + 1.0f, 1e-4f);
+    // The centre itself is invariant.
+    const float cx = rotate.data[0] * center.x + rotate.data[4] * center.y +
+                     rotate.data[12];
+    const float cy = rotate.data[1] * center.x + rotate.data[5] * center.y +
+                     rotate.data[13];
+    EXPECT_NEAR(cx, center.x, 1e-4f);
+    EXPECT_NEAR(cy, center.y, 1e-4f);
+
+    Engine::Mat4 scale;
+    ASSERT_TRUE(Engine::MakeScaleAbout(center, 2.0f, scale));
+    const float sx = scale.data[0] * x + scale.data[12];
+    const float sy = scale.data[5] * y + scale.data[13];
+    EXPECT_NEAR(sx, center.x + 2.0f, 1e-4f);
+    EXPECT_NEAR(sy, center.y, 1e-4f);
+    EXPECT_NEAR(scale.data[10] * center.z + scale.data[14], center.z, 1e-4f);
+
+    // Rejections.
+    Engine::Mat4 out;
+    EXPECT_FALSE(Engine::MakeRotationAroundZ(center,
+                                             std::numeric_limits<float>::quiet_NaN(),
+                                             out));
+    EXPECT_FALSE(Engine::MakeScaleAbout(center, 0.0f, out));
+    EXPECT_FALSE(Engine::MakeScaleAbout(
+        Engine::Vec3(std::numeric_limits<float>::infinity(), 0.0f, 0.0f),
+        2.0f, out));
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

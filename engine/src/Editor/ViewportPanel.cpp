@@ -1683,6 +1683,54 @@ bool ViewportPanel::SnapSelectedMeshVerticesToGrid(float grid) {
       false);
 }
 
+bool ViewportPanel::RotateSelectedMeshElementAroundCentroid(float degrees) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected || !CanEditSelectedMeshElement()) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  Mat4 transform;
+  if (!MakeRotationAroundZ(center, degrees, transform)) return false;
+  return TransformSelectedMeshElement(transform);
+}
+
+bool ViewportPanel::ScaleSelectedMeshElementAroundCentroid(float factor) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected || !CanEditSelectedMeshElement()) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  Mat4 transform;
+  if (!MakeScaleAbout(center, factor, transform)) return false;
+  return TransformSelectedMeshElement(transform);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2066,23 +2114,11 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("0.1")) SnapSelectedMeshVerticesToGrid(0.1f);
           ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit)) {
-          Mat4 scale;
-          scale.data[0] = scale.data[5] = scale.data[10] = 1.1f;
-          TransformSelectedMeshElement(scale);
-        }
+        if (ImGui::MenuItem("Scale Selection x1.1", nullptr, false, canEdit))
+          ScaleSelectedMeshElementAroundCentroid(1.1f);
         if (ImGui::MenuItem("Rotate Selection 15 deg (Z)", nullptr, false,
-                            canEdit)) {
-          const float radians = 15.0f * 3.14159265358979323846f / 180.0f;
-          const float c = std::cos(radians);
-          const float s = std::sin(radians);
-          Mat4 rotate;
-          rotate.data[0] = c;
-          rotate.data[1] = s;
-          rotate.data[4] = -s;
-          rotate.data[5] = c;
-          TransformSelectedMeshElement(rotate);
-        }
+                            canEdit))
+          RotateSelectedMeshElementAroundCentroid(15.0f);
         if (ImGui::BeginMenu("Planar Project UVs", canEdit)) {
           if (ImGui::MenuItem("X"))
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::X, 1.0f);
