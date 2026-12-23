@@ -2757,6 +2757,37 @@ TEST(ViewportPanelMeshEdit, BoxProjectUvsAlongDominantNormals) {
     EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.0f, 1e-5f);
 }
 
+TEST(ViewportPanelMeshEdit, PlanarProjectUvsAlongFixedAxis) {
+    std::vector<Engine::Vertex3D> vertices(2);
+    vertices[0].position = Engine::Vec3(2.0f, 3.0f, 4.0f);
+    vertices[1].position = Engine::Vec3(-1.0f, 5.0f, 0.5f);
+    Engine::Mesh mesh(vertices, {0, 1, 0});
+    ASSERT_TRUE(Engine::PlanarProjectMeshUvs(
+        mesh, Engine::UvProjectionAxis::X, 2.0f));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 2.0f, 1e-5f) << "z / 2";
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 1.5f, 1e-5f) << "y / 2";
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.x, 0.25f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[1].texCoord.y, 2.5f, 1e-5f);
+
+    ASSERT_TRUE(Engine::PlanarProjectMeshUvs(
+        mesh, Engine::UvProjectionAxis::Y, 1.0f));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 2.0f, 1e-5f) << "x";
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 4.0f, 1e-5f) << "z";
+
+    ASSERT_TRUE(Engine::PlanarProjectMeshUvs(
+        mesh, Engine::UvProjectionAxis::Z, 1.0f));
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].texCoord.y, 3.0f, 1e-5f);
+
+    Engine::Mesh rejected(vertices, {0, 1, 0});
+    EXPECT_FALSE(Engine::PlanarProjectMeshUvs(
+        rejected, Engine::UvProjectionAxis::Z, -1.0f));
+    EXPECT_FALSE(Engine::PlanarProjectMeshUvs(
+        rejected, Engine::UvProjectionAxis::Z,
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_NEAR(rejected.GetVertices()[0].texCoord.x, 0.0f, 1e-5f);
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

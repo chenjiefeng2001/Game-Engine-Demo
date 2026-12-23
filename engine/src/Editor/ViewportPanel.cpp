@@ -1653,6 +1653,12 @@ bool ViewportPanel::BoxProjectSelectedMeshUvs(float tileSize) {
       [&](Mesh& m) { return BoxProjectMeshUvs(m, tileSize); }, false);
 }
 
+bool ViewportPanel::PlanarProjectSelectedMeshUvs(UvProjectionAxis axis,
+                                                 float tileSize) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return PlanarProjectMeshUvs(m, axis, tileSize); }, false);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -2000,6 +2006,15 @@ void ViewportPanel::HandleViewportContextMenu() {
           DissolveSelectedMeshVertices();
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
+        if (ImGui::BeginMenu("Planar Project UVs", canEdit)) {
+          if (ImGui::MenuItem("X"))
+            PlanarProjectSelectedMeshUvs(UvProjectionAxis::X, 1.0f);
+          if (ImGui::MenuItem("Y"))
+            PlanarProjectSelectedMeshUvs(UvProjectionAxis::Y, 1.0f);
+          if (ImGui::MenuItem("Z"))
+            PlanarProjectSelectedMeshUvs(UvProjectionAxis::Z, 1.0f);
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
           FlipSelectedMeshFaces();
         // Bounded slot list: the method accepts any slot, the menu offers the
