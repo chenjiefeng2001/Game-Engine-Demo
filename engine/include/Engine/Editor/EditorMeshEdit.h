@@ -1350,4 +1350,75 @@ namespace Engine {
         return SplitMeshEdges(mesh, loop);
     }
 
+    // ═══════════════════════════════════════════════════════════════
+    // 修改器栈（Modifier Stack）
+    // ═══════════════════════════════════════════════════════════════
+
+    /// One entry of an ordered, non-destructive modifier stack. The stack is
+    /// evaluated on demand (ApplyMeshModifierStack); disabled entries are
+    /// skipped.
+    enum class MeshModifierType : uint8 {
+        Subdivide = 0,     ///< Subdivide every face
+        WeldByDistance,    ///< Merge vertices closer than `amount`
+        FlipFaces,         ///< Reverse every face's winding
+        BoxProjectUvs,     ///< Box UV projection with `amount` as tile size
+    };
+
+    struct MeshModifier {
+        MeshModifierType type = MeshModifierType::Subdivide;
+        /// Weld distance / UV tile size, depending on the type.
+        float amount = 0.01f;
+        bool enabled = true;
+    };
+
+    /// Applies the enabled modifiers in order to a scratch copy and commits
+    /// only when every one succeeds (all-or-nothing): a failing modifier
+    /// leaves @p mesh exactly as it was.
+    inline bool ApplyMeshModifierStack(Mesh& mesh,
+                                       const std::vector<MeshModifier>& stack) {
+        Mesh working = mesh;
+        for (const MeshModifier& modifier : stack) {
+            if (!modifier.enabled) continue;
+            bool ok = false;
+            switch (modifier.type) {
+                case MeshModifierType::Subdivide: {
+                    std::vector<uint32> faces;
+                    const size_t faceCount = working.GetIndices().size() / 3;
+                    faces.reserve(faceCount);
+                    for (size_t face = 0; face < faceCount; ++face)
+                        faces.push_back(static_cast<uint32>(face));
+                    ok = !faces.empty() && SubdivideMeshFaces(working, faces);
+                    break;
+                }
+                case MeshModifierType::WeldByDistance: {
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    ok = !vertices.empty() &&
+                         MergeMeshVerticesByDistance(working, vertices,
+                                                     modifier.amount);
+                    break;
+                }
+                case MeshModifierType::FlipFaces: {
+                    std::vector<uint32> faces;
+                    const size_t faceCount = working.GetIndices().size() / 3;
+                    faces.reserve(faceCount);
+                    for (size_t face = 0; face < faceCount; ++face)
+                        faces.push_back(static_cast<uint32>(face));
+                    ok = !faces.empty() && FlipMeshFaces(working, faces);
+                    break;
+                }
+                case MeshModifierType::BoxProjectUvs:
+                    ok = BoxProjectMeshUvs(working, modifier.amount);
+                    break;
+            }
+            if (!ok) return false;
+        }
+        mesh = std::move(working);
+        return true;
+    }
+
 } // namespace Engine
