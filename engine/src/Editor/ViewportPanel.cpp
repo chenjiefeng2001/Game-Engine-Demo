@@ -1632,6 +1632,22 @@ bool ViewportPanel::CollapseSelectedMeshEdges() {
                        true);
 }
 
+bool ViewportPanel::DissolveSelectedMeshVertices() {
+  if (m_SelectionMode != SelectionMode::Vertex ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> vertices;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Vertex) continue;
+    if (std::find(vertices.begin(), vertices.end(), hit.index) ==
+        vertices.end())
+      vertices.push_back(hit.index);
+  }
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return DissolveMeshVertices(m, vertices); }, true);
+}
+
 bool ViewportPanel::SplitSelectedMeshEdge() {
   if (m_SelectionMode != SelectionMode::Edge ||
       !CanEditSelectedMeshElement())
@@ -1975,6 +1991,8 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Merge by Distance (0.01)", nullptr, false,
                             canEdit))
           MergeSelectedMeshVerticesByDistance(0.01f);
+        if (ImGui::MenuItem("Dissolve Vertices", nullptr, false, canEdit))
+          DissolveSelectedMeshVertices();
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))
           FlipSelectedMeshFaces();
         // Bounded slot list: the method accepts any slot, the menu offers the

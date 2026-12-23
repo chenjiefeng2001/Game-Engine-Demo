@@ -256,6 +256,9 @@ namespace Engine {
         bool SubdivideSelectedMeshFaces();
         /// Welds selected vertices closer than @p threshold (vertex mode).
         bool MergeSelectedMeshVerticesByDistance(float threshold);
+        /// Dissolves selected vertices, filling each ring with a fan
+        /// (vertex mode).
+        bool DissolveSelectedMeshVertices();
         /// Reverses the winding of every selected face (face mode only).
         bool FlipSelectedMeshFaces();
         /// Assigns a material slot to every selected face (face mode only).
