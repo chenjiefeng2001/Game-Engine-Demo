@@ -3143,6 +3143,36 @@ TEST(ViewportPanelMeshEdit, SymmetrizeKeepsOneSideAndMirrorsTheOther) {
     EXPECT_EQ(rejected.GetIndexCount(), 3u);
 }
 
+TEST(ViewportPanelMeshEdit, UnwrapProjectsPerFaceAndPacksIntoUnitSquare) {
+    Engine::Mesh mesh = Engine::Mesh::CreateCube(1.0f);
+    const size_t faceCount = mesh.GetIndexCount() / 3;
+    ASSERT_GE(faceCount, 2u);
+    Engine::MeshSpan span;
+    span.firstIndex = 0;
+    span.indexCount = 3;
+    span.materialIndex = 1;
+    span.nodeName = "Slot";
+    mesh.SetSpans({span});
+
+    ASSERT_TRUE(Engine::UnwrapMeshUvs(mesh, 0.05f));
+    EXPECT_EQ(mesh.GetIndexCount(), faceCount * 3);
+    EXPECT_EQ(mesh.GetVertexCount(), faceCount * 3) << "no shared UV vertices";
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    for (const auto& v : mesh.GetVertices()) {
+        EXPECT_GE(v.texCoord.x, 0.0f);
+        EXPECT_LE(v.texCoord.x, 1.0f);
+        EXPECT_GE(v.texCoord.y, 0.0f);
+        EXPECT_LE(v.texCoord.y, 1.0f);
+    }
+    EXPECT_FALSE(mesh.GetSpans().empty()) << "materials survive the unwrap";
+
+    Engine::Mesh rejected = Engine::Mesh::CreateCube(1.0f);
+    EXPECT_FALSE(Engine::UnwrapMeshUvs(rejected, -0.1f));
+    EXPECT_FALSE(Engine::UnwrapMeshUvs(rejected, 0.5f));
+    EXPECT_FALSE(Engine::UnwrapMeshUvs(
+        rejected, std::numeric_limits<float>::quiet_NaN()));
+}
+
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
     auto makeGrid = []() {
         Engine::Mesh mesh;

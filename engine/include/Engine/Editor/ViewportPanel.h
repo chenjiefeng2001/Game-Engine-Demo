@@ -284,6 +284,8 @@ namespace Engine {
         bool MirrorSelectedMeshVertices(int axis);
         /// Symmetrizes the selected mesh across one axis (keeps +side).
         bool SymmetrizeSelectedMesh(int axis);
+        /// Per-face UV unwrap and pack of the selected mesh.
+        bool UnwrapSelectedMeshUvs(float padding = 0.01f);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
