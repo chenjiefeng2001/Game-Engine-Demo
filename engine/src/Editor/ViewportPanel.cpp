@@ -2202,6 +2202,11 @@ bool ViewportPanel::FlipSelectedMeshUvs(bool horizontal) {
       [&](Mesh& m) { return FlipMeshUvs(m, horizontal); }, false);
 }
 
+bool ViewportPanel::RotateSelectedMeshUvs(float degrees) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return RotateMeshUvs(m, degrees); }, false);
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2732,6 +2737,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("Vertical")) FlipSelectedMeshUvs(false);
           ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Rotate UVs 90 deg", nullptr, false, canEdit))
+          RotateSelectedMeshUvs(90.0f);
         if (ImGui::MenuItem("Unwrap UVs", nullptr, false, canEdit))
           UnwrapSelectedMeshUvs(0.01f);
         if (ImGui::MenuItem("Flip Faces", nullptr, false, canEdit))

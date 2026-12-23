@@ -2103,6 +2103,33 @@ namespace Engine {
         return true;
     }
 
+    /// Rotates every referenced vertex UV around @p pivot by @p degrees (UV
+    /// editor rotate). Shared vertices rotate once; non-finite input rejects.
+    /// All-or-nothing.
+    inline bool RotateMeshUvs(Mesh& mesh, float degrees,
+                              const Vec2& pivot = Vec2(0.5f, 0.5f)) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(degrees) ||
+            !std::isfinite(pivot.x) || !std::isfinite(pivot.y))
+            return false;
+        const std::vector<uint32> indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        const float radians = degrees * 3.14159265358979323846f / 180.0f;
+        const float c = std::cos(radians);
+        const float s = std::sin(radians);
+        std::vector<Vertex3D> vertices = mesh.GetVertices();
+        std::vector<bool> visited(vertices.size(), false);
+        for (uint32 index : indices) {
+            if (visited[index]) continue;
+            visited[index] = true;
+            Vec2& uv = vertices[index].texCoord;
+            const float dx = uv.x - pivot.x;
+            const float dy = uv.y - pivot.y;
+            uv = Vec2(pivot.x + c * dx - s * dy, pivot.y + s * dx + c * dy);
+        }
+        mesh.SetVertices(std::move(vertices));
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
