@@ -335,6 +335,13 @@ namespace Engine {
             m_SubSelection = SubElementHit{};
             m_SubElementSelection.clear();
         }
+        // ── Mesh sub-element selection helpers (9.389) ──
+        // Edit-mode "select all / none / invert" over the current selection
+        // mode; they operate on the selected object's mesh and clear the
+        // selection when no mesh element exists.
+        bool SelectAllMeshSubElements();
+        bool ClearMeshSubElementSelection();
+        bool InvertMeshSubElementSelection();
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.

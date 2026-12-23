@@ -72,6 +72,28 @@ const char* ModifierLabel(MeshModifierType type) {
   }
   return "?";
 }
+
+std::vector<ViewportPanel::SubElementHit> EnumerateSubElements(
+    const Mesh& mesh, SelectionMode mode) {
+  std::vector<ViewportPanel::SubElementHit> hits;
+  const uint32 faces = static_cast<uint32>(mesh.GetIndices().size() / 3);
+  if (mode == SelectionMode::Vertex) {
+    hits.reserve(mesh.GetVertexCount());
+    for (uint32 v = 0; v < static_cast<uint32>(mesh.GetVertexCount()); ++v)
+      hits.push_back({SelectionMode::Vertex, v, 0, 0.0f});
+  } else if (mode == SelectionMode::Edge) {
+    hits.reserve(faces * 3);
+    for (uint32 f = 0; f < faces; ++f) {
+      for (uint32 e = 0; e < 3; ++e)
+        hits.push_back({SelectionMode::Edge, f * 3 + e, f, 0.0f});
+    }
+  } else if (mode == SelectionMode::Face) {
+    hits.reserve(faces);
+    for (uint32 f = 0; f < faces; ++f)
+      hits.push_back({SelectionMode::Face, f, f, 0.0f});
+  }
+  return hits;
+}
 } // namespace
 
 ViewportPanel::ViewportPanel(const std::string &name) {
@@ -1796,6 +1818,52 @@ bool ViewportPanel::ApplySelectedModifierStack() {
   return ApplyMeshEdit([stack](Mesh& m) { return stack->Apply(m); }, false);
 }
 
+bool ViewportPanel::SelectAllMeshSubElements() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto hits = EnumerateSubElements(*mesh, m_SelectionMode);
+  if (hits.empty()) return false;
+  ClearSelectedSubElement();
+  for (const auto& hit : hits) AddSelectedSubElement(hit);
+  return true;
+}
+
+bool ViewportPanel::ClearMeshSubElementSelection() {
+  const bool hadSelection =
+      !m_SubElementSelection.empty() ||
+      m_SubSelection.mode != SelectionMode::Object;
+  ClearSelectedSubElement();
+  return hadSelection;
+}
+
+bool ViewportPanel::InvertMeshSubElementSelection() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto all = EnumerateSubElements(*mesh, m_SelectionMode);
+  if (all.empty()) return false;
+  const auto wasSelected = [this](const SubElementHit& hit) {
+    return std::any_of(m_SubElementSelection.begin(),
+                       m_SubElementSelection.end(),
+                       [&hit](const SubElementHit& s) {
+                         return s.mode == hit.mode && s.index == hit.index &&
+                                s.triangle == hit.triangle;
+                       });
+  };
+  std::vector<SubElementHit> inverted;
+  for (const auto& hit : all) {
+    if (!wasSelected(hit)) inverted.push_back(hit);
+  }
+  ClearSelectedSubElement();
+  for (const auto& hit : inverted) AddSelectedSubElement(hit);
+  return true;
+}
+
 bool ViewportPanel::DuplicateSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -2179,6 +2247,15 @@ void ViewportPanel::HandleViewportContextMenu() {
           CollapseSelectedMeshEdges();
         if (ImGui::MenuItem("Subdivide Faces", nullptr, false, canEdit))
           SubdivideSelectedMeshFaces();
+        if (ImGui::MenuItem("Select All Sub-Elements", nullptr, false,
+                            canEdit))
+          SelectAllMeshSubElements();
+        if (ImGui::MenuItem("Select None Sub-Elements", nullptr, false,
+                            canEdit))
+          ClearMeshSubElementSelection();
+        if (ImGui::MenuItem("Invert Sub-Element Selection", nullptr, false,
+                            canEdit))
+          InvertMeshSubElementSelection();
         if (ImGui::MenuItem("Merge by Distance (0.01)", nullptr, false,
                             canEdit))
           MergeSelectedMeshVerticesByDistance(0.01f);
