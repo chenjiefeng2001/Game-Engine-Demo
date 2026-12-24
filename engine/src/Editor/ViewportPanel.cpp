@@ -1776,6 +1776,22 @@ bool ViewportPanel::SpinSelectedMeshFaces(float angleDegrees, int32 axis,
       true);
 }
 
+bool ViewportPanel::InsetSelectedMeshFaceRegion(float fraction) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return InsetMeshFaceRegion(m, faces, fraction); },
+      true);
+}
+
 bool ViewportPanel::ExtrudeSelectedMeshFaces(float distance) {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement() || !std::isfinite(distance))
@@ -3527,6 +3543,8 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Extrude Region (+0.5 Z)", nullptr, false,
                             canEdit))
           ExtrudeSelectedMeshFaceRegion(Vec3(0.0f, 0.0f, 0.5f));
+        if (ImGui::MenuItem("Inset Region 25%", nullptr, false, canEdit))
+          InsetSelectedMeshFaceRegion(0.25f);
         if (ImGui::BeginMenu("Spin Faces", canEdit)) {
           if (ImGui::MenuItem("Z 90 deg x4"))
             SpinSelectedMeshFaces(90.0f, 2, 4u);

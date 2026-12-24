@@ -8653,6 +8653,51 @@ TEST(EditorMeshTopologyOps, FlipMeshEdgeRotatesTriangulation) {
     EXPECT_FALSE(vp.FlipSelectedMeshEdge());
 }
 
+TEST(EditorMeshTopologyOps, InsetFaceRegionTowardCentroid) {
+    using namespace Engine;
+    Mesh inset = MakeUnitOpenQuad();
+    ASSERT_TRUE(InsetMeshFaceRegion(inset, {0, 1}, 0.25f));
+    EXPECT_EQ(inset.GetVertexCount(), 8u);
+    EXPECT_EQ(inset.GetIndexCount(), 30u);
+    ASSERT_TRUE(ValidateMeshIndices(inset));
+    bool hasInnerA = false;
+    bool hasInnerB = false;
+    for (const Vertex3D& v : inset.GetVertices()) {
+        if (std::fabs(v.position.x - 0.125f) < 1e-4f &&
+            std::fabs(v.position.y - 0.125f) < 1e-4f)
+            hasInnerA = true;
+        if (std::fabs(v.position.x - 0.875f) < 1e-4f &&
+            std::fabs(v.position.y - 0.875f) < 1e-4f)
+            hasInnerB = true;
+    }
+    EXPECT_TRUE(hasInnerA);
+    EXPECT_TRUE(hasInnerB);
+
+    Mesh reject = MakeUnitOpenQuad();
+    EXPECT_FALSE(InsetMeshFaceRegion(reject, {0, 1}, 0.0f));
+    EXPECT_FALSE(InsetMeshFaceRegion(reject, {0, 1}, 1.0f));
+    EXPECT_FALSE(InsetMeshFaceRegion(
+        reject, {0, 1}, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(InsetMeshFaceRegion(reject, {}, 0.25f));
+    EXPECT_FALSE(InsetMeshFaceRegion(reject, {99u}, 0.25f));
+    EXPECT_EQ(reject.GetVertexCount(), 4u);
+    EXPECT_EQ(reject.GetIndexCount(), 6u);
+
+    auto obj = std::make_shared<GameObject>("InsetRegionObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("inset-region");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_TRUE(vp.InsetSelectedMeshFaceRegion(0.25f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 8u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 30u);
+    EXPECT_FALSE(vp.InsetSelectedMeshFaceRegion(0.25f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

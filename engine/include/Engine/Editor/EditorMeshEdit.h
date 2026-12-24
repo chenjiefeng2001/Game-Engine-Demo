@@ -4067,6 +4067,49 @@ namespace Engine {
         return true;
     }
 
+    /// Inset Face Region: scales the selected connected region toward its
+    /// vertex centroid by (1 - @p fraction) using the region-extrusion
+    /// topology, producing an inner cap and a boundary strip without
+    /// duplicating interior vertices. @p fraction must be finite in (0,1);
+    /// invalid mesh/selection rejects untouched.
+    inline bool InsetMeshFaceRegion(Mesh& mesh,
+                                    const std::vector<uint32>& faces,
+                                    float fraction) {
+        if (!ValidateMeshIndices(mesh) || faces.empty() ||
+            !std::isfinite(fraction) || fraction <= 0.0f ||
+            fraction >= 1.0f)
+            return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t faceCount = indices.size() / 3u;
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        std::vector<uint32> uniqueVertices;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 v = indices[face * 3u + e];
+                if (std::find(uniqueVertices.begin(), uniqueVertices.end(),
+                              v) == uniqueVertices.end()) {
+                    if (!IsFiniteVec3(vertices[v].position)) return false;
+                    uniqueVertices.push_back(v);
+                }
+            }
+        }
+        if (uniqueVertices.empty()) return false;
+        Vec3 center(0.0f, 0.0f, 0.0f);
+        for (uint32 v : uniqueVertices) {
+            center.x += vertices[v].position.x;
+            center.y += vertices[v].position.y;
+            center.z += vertices[v].position.z;
+        }
+        const float inv = 1.0f / static_cast<float>(uniqueVertices.size());
+        center.x *= inv;
+        center.y *= inv;
+        center.z *= inv;
+        Mat4 scale;
+        if (!MakeScaleAbout(center, 1.0f - fraction, scale)) return false;
+        return ExtrudeMeshFaceRegionTransformed(mesh, faces, scale, nullptr);
+    }
+
     /// Spins a selected face region around @p pivot/@p axis in @p steps
     /// segments covering @p angleDegrees: each segment transforms the
     /// current cap and bridges its boundary to the previous ring, producing

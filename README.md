@@ -45,7 +45,7 @@
 - **Bare2D** 纯 CPU 2D 物理引擎（自制，1302 行完整物理管线）
 - **动画系统**（骨骼蒙皮、混合树、IK、动画状态机、重定向）
 - **glTF/FBX 资产管线**（蒙皮/动画/morph/顶点色/双 UV 集；PBR 材质覆盖 KHR_texture_transform、specular、ior、emissive_strength、clearcoat、sheen、anisotropy、iridescence、transmission+volume、pbrSpecGloss、unlit、doubleSided；FBX 逐键插值与内嵌媒体）
-- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑：元素选择、拖拽/轴向手柄、拓扑删除/逐面挤出/面区域共享顶点挤出/旋转成型 Spin/顶点撕裂分割 Rip/Split/边分裂/翻转三角边/平滑与平直着色/倒角/内插/环切/补洞/桥接/Poke/实体化/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形框选子元素、网格清理（焊接/退化面/重复面/孤立点/聚类减面）、Twist/Taper/Bend 变形、网格比例编辑、对象落地/场景表面落地/网格吸附、修改器栈参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
+- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑：元素选择、拖拽/轴向手柄、拓扑删除/逐面挤出/面区域共享顶点挤出/面区域内插 Inset Region/旋转成型 Spin/顶点撕裂分割 Rip/Split/边分裂/翻转三角边/平滑与平直着色/倒角/内插/环切/补洞/桥接/Poke/实体化/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形框选子元素、网格清理（焊接/退化面/重复面/孤立点/聚类减面）、Twist/Taper/Bend 变形、网格比例编辑、对象落地/场景表面落地/网格吸附、修改器栈参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
 - **DCC 3D 创作工具链**（9.404–9.443，纯引擎层逻辑 + 可停靠 ImGui 面板）：
   - 共享基础：`EditorCanvas2D` 平移/缩放/网格/框选/命中、`EditorIncrementalTransaction` 稀疏增量事务、`EditorSurfaceBrush` 射线表面笔刷
   - UV 编辑器：投影/展开/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.467）
+#### 网格编辑增强（9.445–9.468）
 
 | 组件 | 说明 |
 |------|------|
@@ -448,10 +448,11 @@ cmake --build build --target AudioPhysicsSandbox
 | `RipMeshVertices` | 顶点撕裂/分割：选中顶点按相邻面数量复制（首面保留原点，其余副本按 `ripOffset` 平移），保持面索引/材质/Span/顶点标志；无可分割多面顶点、非法索引或非有限偏移 Fail-Closed 且不改网格 |
 | `ShadeMeshFlat` / `ShadeMeshSmooth` | 平直着色按三角面拆分为独立顶点并写入面法线（保持面顺序/材质 Span/标志）；平滑着色按 1e-4 位置分组共享归一化邻面法线并去重共面三角贡献，不改拓扑；空/退化网格 Fail-Closed |
 | `FlipMeshEdge` | 翻转流形边三角剖分对角线：将 (a,b,c)/(b,a,d) 替换为 (a,d,c)/(d,b,c)；拒绝边界/非流形边、绕序不一致、对边已存在、退化结果与非法索引且不改网格 |
+| `InsetMeshFaceRegion` | 面区域整体内插：围绕选中区域顶点质心按 (1-fraction) 缩放并复用区域挤出拓扑生成内端盖与边界环带（内部顶点不重复）；fraction 需在 (0,1)，非法网格/选择/参数 Fail-Closed 且不改网格 |
 | `RandomizeMeshVertices` / `ShearMeshVertices` / `InflateMeshVertices` | 确定性种子扰动、双轴剪切、按面积加权顶点法线膨胀；全部 all-or-nothing |
 | `EditorMeshProportional.h` | 网格编辑模式比例编辑（软选择）：按到最近选中顶点的距离与共享衰减曲线计算每顶点权重，支持加权平移与加权矩阵变换并重算法线；选中顶点权重恒为 1 |
 | `MeshModifierType` 扩展 | 修改器栈新增 `Mirror`/`Array`/`RadialArray`/`Bevel`/`Smooth`/`Inflate`/`FillHoles`/`Poke`/`Solidify`/`Twist`/`Taper`/`Bend`/`Decimate`，带 `axis`/`count`/`segments` 校验 setter |
-| `ViewportPanel` 网格 API | 新增补洞/桥接/Poke/实体化/平面切割/镜像/阵列/扰动/剪切/膨胀方法（统一经 `ApplyMeshEdit` 入撤销栈）；新增 `SelectMeshBoundary`/`SelectMeshNonManifold`/`SelectMeshLooseVertices`/`SelectMeshSharpEdges`/`SelectMeshFacesByNormal`/`SelectMeshFacesByArea` 选择过滤（Select Advanced 子菜单新增 Sharp Edges 30°/60°/90°）；新增 `SelectMeshLinkedFlatFaces(5/15/30/45°)` 与 Linked Flat Faces 子菜单；新增枢轴感知 `RotateSelectedMeshElement(degrees, axis)` / `ScaleSelectedMeshElement(factor, axis)`（Median/Active/Bounds/Cursor 枢轴）、`ToSphereSelectedMeshVertices`、`SnapSelectedMeshVerticesToCursor`；网格移动/变换在开启比例编辑时自动套用软选择权重；上下文菜单（含 Clip Plane/Bisect Plane 原点预设、Select Advanced、Rotate/Scale Around Pivot、To Sphere）与 Modifier Stack 菜单同步提供入口；新增 `BisectSelectedMeshByPlane`；Modifier Stack 菜单支持逐项编辑 amount/axis/count/segments 与保存/加载 JSON，视口新增 `SaveSelectedModifierStackToFile`/`LoadSelectedModifierStackFromFile`；新增 `SelectMeshSubElementsInScreenRect` 并在编辑模式拖拽框选时优先按顶点/边/面模式执行屏幕矩形框选（支持 Ctrl/Shift 追加）；新增 `SnapCursorToSelectedMeshSurface`/`SnapCursorToSelectedMeshSurfaceAt`/`SnapCursorToSelectedMeshClosestPoint`/`SnapCursorToSelectedMeshVertex` 点击/射线/最近点/最近顶点吸附游标，3D Cursor 菜单新增 under-mouse 表面吸附入口；新增 `CleanupSelectedMesh`/`RemoveSelectedMeshDegenerateFaces`/`RemoveSelectedMeshDuplicateFaces` 与 `Mesh Cleanup` 子菜单（全清理/退化面/重复面/按距离焊接）；新增 `TwistSelectedMeshVertices`/`TaperSelectedMeshVertices` 及 Twist/Taper Selection 上下文菜单与修改器入口；新增 `RadialArraySelectedMeshGeometry` 与 `Radial Array (Origin)` 上下文菜单/修改器入口；新增 `ExtrudeSelectedMeshFaceRegion` 与 `Extrude Region (+0.5 Z)` 上下文菜单入口；新增 `SpinSelectedMeshFaces` 与 `Spin Faces` 上下文菜单（Z 90°×4 / Z 360°×8 / X/Y 90°×4）；新增 `BendSelectedMeshVertices` 与 `Bend Selection` 上下文菜单及 Bend 修改器入口；新增 `DecimateSelectedMesh` 与 Mesh Cleanup 菜单 Decimate 0.25 及 Decimate 修改器入口；新增 `RipSelectedMeshVertices` 与 `Rip/Split Vertices` 上下文菜单（Split Only / ±轴 0.2 撕裂）；新增 `ShadeSelectedMeshFlat`/`ShadeSelectedMeshSmooth` 与 Shading 上下文菜单；新增 `FlipSelectedMeshEdge` 与 Flip Edge 上下文菜单入口 |
+| `ViewportPanel` 网格 API | 新增补洞/桥接/Poke/实体化/平面切割/镜像/阵列/扰动/剪切/膨胀方法（统一经 `ApplyMeshEdit` 入撤销栈）；新增 `SelectMeshBoundary`/`SelectMeshNonManifold`/`SelectMeshLooseVertices`/`SelectMeshSharpEdges`/`SelectMeshFacesByNormal`/`SelectMeshFacesByArea` 选择过滤（Select Advanced 子菜单新增 Sharp Edges 30°/60°/90°）；新增 `SelectMeshLinkedFlatFaces(5/15/30/45°)` 与 Linked Flat Faces 子菜单；新增枢轴感知 `RotateSelectedMeshElement(degrees, axis)` / `ScaleSelectedMeshElement(factor, axis)`（Median/Active/Bounds/Cursor 枢轴）、`ToSphereSelectedMeshVertices`、`SnapSelectedMeshVerticesToCursor`；网格移动/变换在开启比例编辑时自动套用软选择权重；上下文菜单（含 Clip Plane/Bisect Plane 原点预设、Select Advanced、Rotate/Scale Around Pivot、To Sphere）与 Modifier Stack 菜单同步提供入口；新增 `BisectSelectedMeshByPlane`；Modifier Stack 菜单支持逐项编辑 amount/axis/count/segments 与保存/加载 JSON，视口新增 `SaveSelectedModifierStackToFile`/`LoadSelectedModifierStackFromFile`；新增 `SelectMeshSubElementsInScreenRect` 并在编辑模式拖拽框选时优先按顶点/边/面模式执行屏幕矩形框选（支持 Ctrl/Shift 追加）；新增 `SnapCursorToSelectedMeshSurface`/`SnapCursorToSelectedMeshSurfaceAt`/`SnapCursorToSelectedMeshClosestPoint`/`SnapCursorToSelectedMeshVertex` 点击/射线/最近点/最近顶点吸附游标，3D Cursor 菜单新增 under-mouse 表面吸附入口；新增 `CleanupSelectedMesh`/`RemoveSelectedMeshDegenerateFaces`/`RemoveSelectedMeshDuplicateFaces` 与 `Mesh Cleanup` 子菜单（全清理/退化面/重复面/按距离焊接）；新增 `TwistSelectedMeshVertices`/`TaperSelectedMeshVertices` 及 Twist/Taper Selection 上下文菜单与修改器入口；新增 `RadialArraySelectedMeshGeometry` 与 `Radial Array (Origin)` 上下文菜单/修改器入口；新增 `ExtrudeSelectedMeshFaceRegion` 与 `Extrude Region (+0.5 Z)` 上下文菜单入口；新增 `SpinSelectedMeshFaces` 与 `Spin Faces` 上下文菜单（Z 90°×4 / Z 360°×8 / X/Y 90°×4）；新增 `BendSelectedMeshVertices` 与 `Bend Selection` 上下文菜单及 Bend 修改器入口；新增 `DecimateSelectedMesh` 与 Mesh Cleanup 菜单 Decimate 0.25 及 Decimate 修改器入口；新增 `RipSelectedMeshVertices` 与 `Rip/Split Vertices` 上下文菜单（Split Only / ±轴 0.2 撕裂）；新增 `ShadeSelectedMeshFlat`/`ShadeSelectedMeshSmooth` 与 Shading 上下文菜单；新增 `FlipSelectedMeshEdge` 与 Flip Edge 上下文菜单入口；新增 `InsetSelectedMeshFaceRegion` 与 `Inset Region 25%` 上下文菜单入口 |
 
 #### 对象级对齐与吸附（9.456–9.464）
 
@@ -713,13 +714,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.467）
+### Native / DCC 编辑器验证（本地 Debug，9.468）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **200/200** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮、雕刻、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面、Twist/Taper/Bend/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **201/201** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮、雕刻、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面、Twist/Taper/Bend/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |
