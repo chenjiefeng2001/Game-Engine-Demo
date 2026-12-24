@@ -7404,6 +7404,125 @@ TEST(ViewportPanelMeshEdit, MeshProportionalEditingAndPokeSolidifyWrappers) {
         EXPECT_GE(v.position.x, 0.5f - 1e-4f);
 }
 
+TEST(EditorMeshTopologyOps, PivotTransformsAndToSphere) {
+    using namespace Engine;
+    auto transformPoint = [](const Mat4& m, const Vec3& p) {
+        return Vec3(m.data[0] * p.x + m.data[4] * p.y + m.data[8] * p.z +
+                        m.data[12],
+                    m.data[1] * p.x + m.data[5] * p.y + m.data[9] * p.z +
+                        m.data[13],
+                    m.data[2] * p.x + m.data[6] * p.y + m.data[10] * p.z +
+                        m.data[14]);
+    };
+    Mat4 rotation;
+    ASSERT_TRUE(MakeRotationAroundAxis(Vec3(0.5f, 0.0f, 0.0f), 2, 90.0f,
+                                       rotation));
+    const Vec3 rz = transformPoint(rotation, Vec3(1.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(rz.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(rz.y, 0.5f, 1e-5f);
+    ASSERT_TRUE(MakeRotationAroundAxis(Vec3(0, 0, 0), 0, 90.0f, rotation));
+    const Vec3 rx = transformPoint(rotation, Vec3(0.0f, 1.0f, 0.0f));
+    EXPECT_NEAR(rx.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(rx.z, 1.0f, 1e-5f);
+    ASSERT_TRUE(MakeRotationAroundAxis(Vec3(0, 0, 0), 1, 90.0f, rotation));
+    const Vec3 ry = transformPoint(rotation, Vec3(1.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(ry.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(ry.z, -1.0f, 1e-5f);
+    EXPECT_FALSE(MakeRotationAroundAxis(Vec3(0, 0, 0), 3, 90.0f, rotation));
+
+    Mat4 scale;
+    ASSERT_TRUE(MakeScaleAboutAxis(Vec3(1.0f, 0.0f, 0.0f), 2.0f, 0, scale));
+    const Vec3 sx = transformPoint(scale, Vec3(2.0f, 1.0f, 0.0f));
+    EXPECT_NEAR(sx.x, 3.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(sx.y, 1.0f);
+    EXPECT_FALSE(MakeScaleAboutAxis(Vec3(0, 0, 0), 0.0f, 0, scale));
+    EXPECT_FALSE(MakeScaleAboutAxis(Vec3(0, 0, 0), 1.0f, 3, scale));
+
+    Mesh sphere = MakeUnitOpenQuad();
+    ASSERT_TRUE(ToSphereMeshVertices(sphere, {0, 1, 2, 3}, 1.0f));
+    Vec3 center(0, 0, 0);
+    for (const Vertex3D& v : sphere.GetVertices()) {
+        center.x += v.position.x;
+        center.y += v.position.y;
+        center.z += v.position.z;
+    }
+    center.x *= 0.25f;
+    center.y *= 0.25f;
+    center.z *= 0.25f;
+    float maxRadius = 0.0f;
+    for (const Vertex3D& v : sphere.GetVertices())
+        maxRadius = (std::max)(maxRadius, Vec3::Length(v.position - center));
+    for (const Vertex3D& v : sphere.GetVertices())
+        EXPECT_NEAR(Vec3::Length(v.position - center), maxRadius, 1e-5f);
+    Mesh unchanged = MakeUnitOpenQuad();
+    EXPECT_FALSE(ToSphereMeshVertices(unchanged, {0, 1, 2, 3}, 0.0f));
+    EXPECT_FALSE(ToSphereMeshVertices(unchanged, {0, 1, 2, 3}, 1.5f));
+    EXPECT_FLOAT_EQ(unchanged.GetVertices()[1].position.x, 1.0f);
+}
+
+TEST(ViewportPanelMeshEdit, PivotAwareMeshTransformsAndSnap) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("PivotObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto reset = [&]() { mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad())); };
+    reset();
+    ViewportPanel vp("pivot-mesh-edit");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetPivotMode(ViewportPanel::PivotMode::Median);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 2, 0, 0.0f});
+    ASSERT_TRUE(vp.RotateSelectedMeshElement(90.0f, 2));
+    const auto& rotated = mc->GetMesh()->GetVertices();
+    EXPECT_NEAR(rotated[0].position.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(rotated[0].position.y, 0.0f, 1e-4f);
+    EXPECT_NEAR(rotated[2].position.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(rotated[2].position.y, 1.0f, 1e-4f);
+    EXPECT_FALSE(vp.RotateSelectedMeshElement(90.0f, 3));
+
+    reset();
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 1, 0, 0.0f});
+    vp.SetPivotMode(ViewportPanel::PivotMode::Cursor);
+    vp.SetCursorPosition(Vec3(0.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(vp.RotateSelectedMeshElement(90.0f, 2));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[1].position.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[1].position.y, 1.0f, 1e-4f);
+    reset();
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 1, 0, 0.0f});
+    ASSERT_TRUE(vp.ScaleSelectedMeshElement(2.0f, -1));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[1].position.x, 2.0f, 1e-4f);
+    EXPECT_FALSE(vp.ScaleSelectedMeshElement(0.0f, -1));
+
+    reset();
+    vp.SetPivotMode(ViewportPanel::PivotMode::Median);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 1, 0, 0.0f});
+    vp.SetCursorPosition(Vec3(0.0f, 0.0f, 3.0f));
+    ASSERT_TRUE(vp.SnapSelectedMeshVerticesToCursor());
+    const auto& snapped = mc->GetMesh()->GetVertices();
+    EXPECT_NEAR((snapped[0].position.x + snapped[1].position.x) * 0.5f,
+                0.0f, 1e-4f);
+    EXPECT_NEAR((snapped[0].position.y + snapped[1].position.y) * 0.5f,
+                0.0f, 1e-4f);
+    EXPECT_NEAR((snapped[0].position.z + snapped[1].position.z) * 0.5f,
+                3.0f, 1e-4f);
+
+    reset();
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 1, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 2, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 3, 0, 0.0f});
+    ASSERT_TRUE(vp.ToSphereSelectedMeshVertices(1.0f));
+    Vec3 center(0.5f, 0.5f, 0.0f);
+    float maxRadius = 0.0f;
+    for (const Vertex3D& v : mc->GetMesh()->GetVertices())
+        maxRadius = (std::max)(maxRadius,
+                               Vec3::Length(v.position - center));
+    for (const Vertex3D& v : mc->GetMesh()->GetVertices())
+        EXPECT_NEAR(Vec3::Length(v.position - center), maxRadius, 1e-4f);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

@@ -1520,6 +1520,119 @@ namespace Engine {
         return true;
     }
 
+    /// Rotation around X (0), Y (1) or Z (2) through @p pivot. Rejects
+    /// non-finite values and invalid axes.
+    inline bool MakeRotationAroundAxis(const Vec3& pivot, int axis,
+                                       float degrees, Mat4& out) {
+        if (!std::isfinite(degrees) || !IsFiniteVec3(pivot) || axis < 0 ||
+            axis > 2)
+            return false;
+        const float radians = degrees * 3.14159265358979323846f / 180.0f;
+        const float c = std::cos(radians);
+        const float s = std::sin(radians);
+        out = Mat4{};
+        if (axis == 0) {
+            out.data[5] = c;
+            out.data[6] = s;
+            out.data[9] = -s;
+            out.data[10] = c;
+            out.data[13] = pivot.y - c * pivot.y + s * pivot.z;
+            out.data[14] = pivot.z - s * pivot.y - c * pivot.z;
+        } else if (axis == 1) {
+            out.data[0] = c;
+            out.data[2] = -s;
+            out.data[8] = s;
+            out.data[10] = c;
+            out.data[12] = pivot.x - c * pivot.x - s * pivot.z;
+            out.data[14] = pivot.z + s * pivot.x - c * pivot.z;
+        } else {
+            out.data[0] = c;
+            out.data[1] = s;
+            out.data[4] = -s;
+            out.data[5] = c;
+            out.data[12] = pivot.x - c * pivot.x + s * pivot.y;
+            out.data[13] = pivot.y - s * pivot.x - c * pivot.y;
+        }
+        return true;
+    }
+
+    /// Uniform scale (@p axis == -1) or single-axis scale (0=X,1=Y,2=Z)
+    /// about @p pivot. Rejects non-positive/non-finite factors or axes.
+    inline bool MakeScaleAboutAxis(const Vec3& pivot, float factor, int axis,
+                                   Mat4& out) {
+        if (!std::isfinite(factor) || factor <= 0.0f || !IsFiniteVec3(pivot) ||
+            axis < -1 || axis > 2)
+            return false;
+        if (axis == -1) return MakeScaleAbout(pivot, factor, out);
+        out = Mat4{};
+        out.data[axis * 5] = factor;
+        if (axis == 0) out.data[12] = pivot.x * (1.0f - factor);
+        if (axis == 1) out.data[13] = pivot.y * (1.0f - factor);
+        if (axis == 2) out.data[14] = pivot.z * (1.0f - factor);
+        return true;
+    }
+
+    /// Pulls selected vertices toward a sphere centered at their centroid
+    /// with radius equal to the maximum selected distance. @p factor is in
+    /// (0,1]; 1 places every vertex on the sphere, smaller values blend
+    /// smoothly. All-or-nothing.
+    inline bool ToSphereMeshVertices(Mesh& mesh,
+                                     const std::vector<uint32>& vertices,
+                                     float factor) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() ||
+            !std::isfinite(factor) || factor <= 0.0f || factor > 1.0f)
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        Vec3 center(0.0f, 0.0f, 0.0f);
+        for (uint32 v : selected) {
+            center.x += oldVertices[v].position.x;
+            center.y += oldVertices[v].position.y;
+            center.z += oldVertices[v].position.z;
+        }
+        const float inv = 1.0f / static_cast<float>(selected.size());
+        center.x *= inv;
+        center.y *= inv;
+        center.z *= inv;
+        float maxDistance = 0.0f;
+        for (uint32 v : selected) {
+            const Vec3 delta(oldVertices[v].position.x - center.x,
+                             oldVertices[v].position.y - center.y,
+                             oldVertices[v].position.z - center.z);
+            maxDistance = (std::max)(maxDistance, Vec3::Length(delta));
+        }
+        if (!std::isfinite(maxDistance) || maxDistance <= 1e-8f) return false;
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            Vec3 delta(updated[v].position.x - center.x,
+                       updated[v].position.y - center.y,
+                       updated[v].position.z - center.z);
+            const float distance = Vec3::Length(delta);
+            Vec3 direction(0.0f, 1.0f, 0.0f);
+            if (distance > 1e-8f)
+                direction = Vec3(delta.x / distance, delta.y / distance,
+                                 delta.z / distance);
+            const float targetDistance =
+                distance + (maxDistance - distance) * factor;
+            updated[v].position.x = center.x + direction.x * targetDistance;
+            updated[v].position.y = center.y + direction.y * targetDistance;
+            updated[v].position.z = center.z + direction.z * targetDistance;
+            if (!IsFiniteVec3(updated[v].position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
     /// Merges the selected vertices into one at their centroid ("merge at
     /// center"): the first selected vertex survives with the averaged
     /// position, every other selected vertex is remapped onto it, degenerate
