@@ -35,6 +35,7 @@ namespace Engine {
         bool animationEditor = false; // 动画编辑器
         bool uvEditor       = false;  // UV editor (9.411)
         bool materialGraph  = false;  // Material graph editor (9.419)
+        bool animationTimeline = false; // Animation timeline editor (9.426)
 
         // ── 场景面板 ──
         bool sceneManager    = true;

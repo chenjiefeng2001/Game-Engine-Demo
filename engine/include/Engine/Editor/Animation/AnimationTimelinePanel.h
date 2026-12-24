@@ -1,0 +1,51 @@
+#pragma once
+
+/**
+ * @file AnimationTimelinePanel.h
+ * @brief Dockable animation timeline editor panel (9.426).
+ */
+
+#include "Engine/Types.h"
+#include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
+#include "Engine/Editor/Animation/EditorAnimationTimelineSerialization.h"
+
+#include <imgui.h>
+#include <string>
+
+namespace Engine {
+namespace Animation {
+
+    class AnimationTimelinePanel {
+    public:
+        AnimationTimelinePanel();
+        ~AnimationTimelinePanel() = default;
+        AnimationTimelinePanel(const AnimationTimelinePanel&) = delete;
+        AnimationTimelinePanel& operator=(const AnimationTimelinePanel&) = delete;
+
+        void OnImGui();
+        void SetVisible(bool visible) { m_Visible = visible; }
+        bool IsVisible() const { return m_Visible; }
+
+        EditorAnimationTimelineState& State() { return m_State; }
+        const EditorAnimationTimelineState& State() const { return m_State; }
+
+    private:
+        void DrawToolbar();
+        void DrawTrackList();
+        void DrawTimeline();
+        void SetStatus(bool ok, const char* okText, const char* failText);
+
+        bool m_Visible = false;
+        EditorAnimationTimelineState m_State;
+        char m_FilePath[260] = "animation_timeline.json";
+        char m_TrackName[64] = "Track";
+        char m_MarkerName[64] = "Marker";
+        float m_Playhead = 0.0f;
+        float m_NewKeyTime = 0.0f;
+        float m_NewKeyValue = 0.0f;
+        bool m_StatusOk = true;
+        std::string m_Status = "Animation timeline ready.";
+    };
+
+} // namespace Animation
+} // namespace Engine

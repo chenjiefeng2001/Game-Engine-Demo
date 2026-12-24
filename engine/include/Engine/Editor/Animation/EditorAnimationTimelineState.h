@@ -1,0 +1,280 @@
+#pragma once
+
+/**
+ * @file EditorAnimationTimelineState.h
+ * @brief Undoable animation timeline editor controller (9.421).
+ */
+
+#include "Engine/Editor/Animation/EditorAnimationTimeline.h"
+#include "Engine/Types.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <vector>
+
+namespace Engine {
+namespace Animation {
+
+    class EditorAnimationTimelineState {
+    public:
+        EditorAnimationTimelineState() = default;
+
+        const EditorAnimationTimeline& Timeline() const { return m_Timeline; }
+        EditorAnimationTimeline& Timeline() { return m_Timeline; }
+
+        bool SetTimeline(const EditorAnimationTimeline& timeline) {
+            if (!timeline.IsValid()) return false;
+            m_Timeline = timeline;
+            m_Selection.Clear();
+            m_Undo.clear();
+            m_Redo.clear();
+            return true;
+        }
+
+        // ── Selection ──
+        struct Selection {
+            uint32 trackId = 0;
+            uint32 keyframeId = 0;
+            uint32 markerId = 0;
+            uint32 rangeId = 0;
+            uint32 eventId = 0;
+            void Clear() { trackId = keyframeId = markerId = rangeId = eventId = 0; }
+        };
+        const Selection& GetSelection() const { return m_Selection; }
+        Selection& GetSelection() { return m_Selection; }
+        void ClearSelection() { m_Selection.Clear(); }
+        bool SelectTrack(uint32 trackId) {
+            if (!FindEditorAnimationTrack(m_Timeline, trackId)) return false;
+            m_Selection.Clear();
+            m_Selection.trackId = trackId;
+            return true;
+        }
+        bool SelectKeyframe(uint32 trackId, uint32 keyframeId) {
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track || !FindEditorAnimationKeyframe(*track, keyframeId)) return false;
+            m_Selection.Clear();
+            m_Selection.trackId = trackId;
+            m_Selection.keyframeId = keyframeId;
+            return true;
+        }
+
+        // ── Undo / Redo ──
+        bool CanUndo() const { return !m_Undo.empty(); }
+        bool CanRedo() const { return !m_Redo.empty(); }
+        size_t UndoDepth() const { return m_Undo.size(); }
+        size_t RedoDepth() const { return m_Redo.size(); }
+
+        bool Undo() {
+            if (m_Undo.empty()) return false;
+            m_Redo.push_back(m_Timeline);
+            m_Timeline = m_Undo.back();
+            m_Undo.pop_back();
+            return true;
+        }
+        bool Redo() {
+            if (m_Redo.empty()) return false;
+            m_Undo.push_back(m_Timeline);
+            m_Timeline = m_Redo.back();
+            m_Redo.pop_back();
+            return true;
+        }
+
+        // ── Track commands ──
+        uint32 AddTrack(const std::string& name, AnimationPropertyType type) {
+            EditorAnimationTimeline before = m_Timeline;
+            const uint32 id = AddEditorAnimationTrack(m_Timeline, name, type);
+            if (id == 0) { m_Timeline = before; return 0; }
+            PushUndo(before);
+            m_Redo.clear();
+            return id;
+        }
+        bool RemoveTrack(uint32 trackId) {
+            EditorAnimationTimeline before = m_Timeline;
+            if (!RemoveEditorAnimationTrack(m_Timeline, trackId)) return false;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            if (m_Selection.trackId == trackId) m_Selection.Clear();
+            return true;
+        }
+        bool RenameTrack(uint32 trackId, const std::string& name) {
+            if (name.empty()) return false;
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            track->name = name;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetTrackInterpolation(uint32 trackId, AnimationInterpolation mode) {
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            track->interpolation = mode;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+
+        // ── Keyframe commands ──
+        uint32 AddKeyframe(uint32 trackId, float32 time,
+                           const std::array<float32, 4>& value) {
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track || !std::isfinite(time)) return 0;
+            const uint8 dim = track->Dimension();
+            EditorAnimationKeyframe key;
+            key.id = m_Timeline.nextKeyframeId++;
+            key.time = time;
+            key.value = value;
+            key.dimension = dim;
+            EditorAnimationTimeline before = m_Timeline;
+            track->keyframes.push_back(key);
+            SortEditorAnimationTrackKeyframes(*track);
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return 0;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return key.id;
+        }
+
+        bool RemoveKeyframe(uint32 trackId, uint32 keyframeId) {
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            for (size_t i = 0; i < track->keyframes.size(); ++i) {
+                if (track->keyframes[i].id == keyframeId) {
+                    track->keyframes.erase(track->keyframes.begin() +
+                                          static_cast<std::ptrdiff_t>(i));
+                    if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+                    PushUndo(before);
+                    m_Redo.clear();
+                    if (m_Selection.keyframeId == keyframeId) m_Selection.keyframeId = 0;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool MoveKeyframe(uint32 trackId, uint32 keyframeId, float32 newTime) {
+            if (!std::isfinite(newTime)) return false;
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track) return false;
+            EditorAnimationKeyframe* key = FindEditorAnimationKeyframe(*track, keyframeId);
+            if (!key) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            key->time = newTime;
+            SortEditorAnimationTrackKeyframes(*track);
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+
+        bool SetKeyframeValue(uint32 trackId, uint32 keyframeId,
+                              const std::array<float32, 4>& value) {
+            EditorAnimationTrack* track = FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track) return false;
+            EditorAnimationKeyframe* key = FindEditorAnimationKeyframe(*track, keyframeId);
+            if (!key) return false;
+            for (uint8 i = 0; i < key->dimension; ++i)
+                if (!std::isfinite(value[i])) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            key->value = value;
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+
+        // ── Marker / range / event commands ──
+        uint32 AddMarker(float32 time, const std::string& name) {
+            if (!std::isfinite(time) || name.empty()) return 0;
+            EditorAnimationTimeline before = m_Timeline;
+            EditorAnimationMarker marker;
+            marker.id = m_Timeline.nextMarkerId++;
+            marker.time = time;
+            marker.name = name;
+            m_Timeline.markers.push_back(marker);
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return 0; }
+            PushUndo(before);
+            m_Redo.clear();
+            return marker.id;
+        }
+        bool RemoveMarker(uint32 id) {
+            EditorAnimationTimeline before = m_Timeline;
+            for (size_t i = 0; i < m_Timeline.markers.size(); ++i) {
+                if (m_Timeline.markers[i].id == id) {
+                    m_Timeline.markers.erase(m_Timeline.markers.begin() +
+                                            static_cast<std::ptrdiff_t>(i));
+                    if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+                    PushUndo(before);
+                    m_Redo.clear();
+                    return true;
+                }
+            }
+            return false;
+        }
+        uint32 AddRange(float32 start, float32 end, const std::string& name) {
+            if (!std::isfinite(start) || !std::isfinite(end) || start > end ||
+                name.empty())
+                return 0;
+            EditorAnimationTimeline before = m_Timeline;
+            EditorAnimationRange range;
+            range.id = m_Timeline.nextRangeId++;
+            range.startTime = start;
+            range.endTime = end;
+            range.name = name;
+            m_Timeline.ranges.push_back(range);
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return 0; }
+            PushUndo(before);
+            m_Redo.clear();
+            return range.id;
+        }
+        uint32 AddEvent(float32 time, const std::string& name,
+                        const std::string& payload = {}) {
+            if (!std::isfinite(time) || name.empty()) return 0;
+            EditorAnimationTimeline before = m_Timeline;
+            EditorAnimationEvent event;
+            event.id = m_Timeline.nextEventId++;
+            event.time = time;
+            event.name = name;
+            event.payload = payload;
+            m_Timeline.events.push_back(event);
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return 0; }
+            PushUndo(before);
+            m_Redo.clear();
+            return event.id;
+        }
+
+        // ── Duration ──
+        float32 RecalculateDuration() {
+            EditorAnimationTimeline before = m_Timeline;
+            const float32 value = RecalculateEditorAnimationDuration(m_Timeline);
+            if (!m_Timeline.IsValid()) { m_Timeline = before; return before.duration; }
+            PushUndo(before);
+            m_Redo.clear();
+            return value;
+        }
+
+    private:
+        void PushUndo(const EditorAnimationTimeline& snapshot) {
+            m_Undo.push_back(snapshot);
+            const size_t limit = 128;
+            if (m_Undo.size() > limit) m_Undo.pop_front();
+        }
+
+        EditorAnimationTimeline m_Timeline;
+        Selection m_Selection;
+        std::deque<EditorAnimationTimeline> m_Undo;
+        std::deque<EditorAnimationTimeline> m_Redo;
+    };
+
+} // namespace Animation
+} // namespace Engine

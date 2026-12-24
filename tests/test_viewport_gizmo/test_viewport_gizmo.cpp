@@ -48,6 +48,13 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraphPreview.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphLayout.h"
 #include "Engine/Editor/MaterialGraphPanel.h"
+#include "Engine/Editor/Animation/EditorAnimationTimeline.h"
+#include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
+#include "Engine/Editor/Animation/EditorAnimationSampling.h"
+#include "Engine/Editor/Animation/EditorAnimationMarkers.h"
+#include "Engine/Editor/Animation/EditorAnimationRetiming.h"
+#include "Engine/Editor/Animation/EditorAnimationPoseSampler.h"
+#include "Engine/Editor/Animation/AnimationTimelinePanel.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -6412,6 +6419,299 @@ TEST(MaterialGraphPanel, InitializesValidEditableGraphWithoutGlContext) {
     EXPECT_TRUE(panel.State().SetNodeName(color->id, "Base Color"));
     EXPECT_EQ(MG::FindMaterialNode(panel.State().Graph(), color->id)->name,
               "Base Color");
+}
+
+TEST(EditorAnimationTimeline, ModelValidatesSortsAndRecalculatesDuration) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    timeline.name = "Walk";
+    const uint32 trackId =
+        A::AddEditorAnimationTrack(timeline, "RootX",
+                                   Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    A::EditorAnimationTrack* track = A::FindEditorAnimationTrack(timeline, trackId);
+    ASSERT_NE(track, nullptr);
+    A::EditorAnimationKeyframe later;
+    later.id = 10;
+    later.time = 2.0f;
+    later.value = {5.0f, 0, 0, 1};
+    later.dimension = 1;
+    A::EditorAnimationKeyframe earlier;
+    earlier.id = 11;
+    earlier.time = 0.5f;
+    earlier.value = {1.0f, 0, 0, 1};
+    earlier.dimension = 1;
+    track->keyframes = {later, earlier};
+    A::SortEditorAnimationTrackKeyframes(*track);
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 0.5f);
+    EXPECT_FLOAT_EQ(track->keyframes[1].time, 2.0f);
+    A::EditorAnimationMarker marker;
+    marker.id = 20;
+    marker.time = 1.25f;
+    marker.name = "Footstep";
+    timeline.markers.push_back(marker);
+    const float duration = A::RecalculateEditorAnimationDuration(timeline);
+    EXPECT_FLOAT_EQ(duration, 2.0f);
+    EXPECT_TRUE(A::ValidateEditorAnimationTimeline(timeline));
+    // Duplicate ids fail closed.
+    A::EditorAnimationMarker duplicate = marker;
+    duplicate.id = 20;
+    timeline.markers.push_back(duplicate);
+    EXPECT_FALSE(A::ValidateEditorAnimationTimeline(timeline));
+}
+
+TEST(EditorAnimationTimelineState, KeyframeUndoRedoAndValidation) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("RootX", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    const uint32 keyId =
+        state.AddKeyframe(trackId, 1.0f, {3.0f, 0, 0, 1});
+    ASSERT_NE(keyId, 0u);
+    EXPECT_EQ(state.Timeline().tracks[0].keyframes.size(), 1u);
+    std::array<float, 4> values{7.0f, 0, 0, 1};
+    EXPECT_TRUE(state.SetKeyframeValue(trackId, keyId, values));
+    EXPECT_FLOAT_EQ(state.Timeline().tracks[0].keyframes[0].value[0], 7.0f);
+    EXPECT_TRUE(state.MoveKeyframe(trackId, keyId, 2.0f));
+    EXPECT_FLOAT_EQ(state.Timeline().tracks[0].keyframes[0].time, 2.0f);
+    // Invalid edit is rejected and does not enter history.
+    const size_t depthBefore = state.UndoDepth();
+    EXPECT_FALSE(state.MoveKeyframe(trackId, keyId,
+                                   std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(state.UndoDepth(), depthBefore);
+    EXPECT_TRUE(state.Undo());
+    EXPECT_FLOAT_EQ(state.Timeline().tracks[0].keyframes[0].time, 1.0f);
+    EXPECT_TRUE(state.Redo());
+    EXPECT_FLOAT_EQ(state.Timeline().tracks[0].keyframes[0].time, 2.0f);
+    EXPECT_TRUE(state.RemoveKeyframe(trackId, keyId));
+    EXPECT_TRUE(state.Timeline().tracks[0].keyframes.empty());
+    EXPECT_TRUE(state.Undo());
+    EXPECT_EQ(state.Timeline().tracks[0].keyframes.size(), 1u);
+}
+
+TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    const uint32 trackId = A::AddEditorAnimationTrack(
+        timeline, "X", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    A::EditorAnimationTrack* track = A::FindEditorAnimationTrack(timeline, trackId);
+    ASSERT_NE(track, nullptr);
+    track->interpolation = Engine::AnimationInterpolation::Linear;
+    A::EditorAnimationKeyframe a;
+    a.id = 1;
+    a.time = 0.0f;
+    a.value = {0.0f, 0, 0, 1};
+    a.dimension = 1;
+    A::EditorAnimationKeyframe b;
+    b.id = 2;
+    b.time = 2.0f;
+    b.value = {10.0f, 0, 0, 1};
+    b.dimension = 1;
+    track->keyframes = {a, b};
+    A::SortEditorAnimationTrackKeyframes(*track);
+    float value = 0.0f;
+    ASSERT_TRUE(A::SampleEditorAnimationTrack(*track, 1.0f, value));
+    EXPECT_FLOAT_EQ(value, 5.0f);
+    ASSERT_TRUE(A::SampleEditorAnimationTrack(*track, -1.0f, value));
+    EXPECT_FLOAT_EQ(value, 0.0f);
+    ASSERT_TRUE(A::SampleEditorAnimationTrack(*track, 10.0f, value));
+    EXPECT_FLOAT_EQ(value, 10.0f);
+    EXPECT_FLOAT_EQ(A::WrapEditorAnimationTime(2.5f, 2.0f,
+                                             Engine::AnimationLoopMode::Loop),
+                    0.5f);
+    EXPECT_FLOAT_EQ(A::WrapEditorAnimationTime(3.0f, 2.0f,
+                                             Engine::AnimationLoopMode::PingPong),
+                    1.0f);
+    A::EditorAnimationTrack empty;
+    EXPECT_FALSE(A::SampleEditorAnimationTrack(empty, 0.0f, value));
+}
+
+TEST(EditorAnimationMarkers, TrimSplitMarkersAndEvents) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    const uint32 trackId = A::AddEditorAnimationTrack(
+        timeline, "X", Engine::AnimationPropertyType::Float);
+    A::EditorAnimationTrack* track = A::FindEditorAnimationTrack(timeline, trackId);
+    ASSERT_NE(track, nullptr);
+    for (float t : {0.0f, 1.0f, 2.0f, 3.0f}) {
+        A::EditorAnimationKeyframe key;
+        key.id = static_cast<uint32>(t * 10 + 1);
+        key.time = t;
+        key.value = {t, 0, 0, 1};
+        key.dimension = 1;
+        track->keyframes.push_back(key);
+    }
+    A::SortEditorAnimationTrackKeyframes(*track);
+    EXPECT_TRUE(A::TrimEditorAnimationTrack(*track, 1.0f, 2.0f));
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 1.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[1].time, 2.0f);
+
+    A::EditorAnimationTrack left, right;
+    ASSERT_TRUE(A::SplitEditorAnimationTrack(*track, 1.5f, left, right));
+    EXPECT_EQ(left.keyframes.size(), 1u);
+    EXPECT_EQ(right.keyframes.size(), 1u);
+
+    const uint32 markerId = timeline.nextMarkerId++;
+    A::EditorAnimationMarker marker;
+    marker.id = markerId;
+    marker.time = 1.5f;
+    marker.name = "Mid";
+    timeline.markers.push_back(marker);
+    A::SortEditorAnimationMarkers(timeline.markers);
+    EXPECT_TRUE(A::RemoveMarkersInRange(timeline.markers, 1.0f, 2.0f));
+    EXPECT_TRUE(timeline.markers.empty());
+
+    const uint32 eventId = timeline.nextEventId++;
+    A::EditorAnimationEvent event;
+    event.id = eventId;
+    event.time = 1.25f;
+    event.name = "Hit";
+    timeline.events.push_back(event);
+    const auto events = A::EventsAtTime(timeline.events, 1.25f);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].name, "Hit");
+}
+
+TEST(EditorAnimationRetiming, RetimeReverseQuantizeAndReduce) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    const uint32 trackId = A::AddEditorAnimationTrack(
+        timeline, "X", Engine::AnimationPropertyType::Float);
+    A::EditorAnimationTrack* track = A::FindEditorAnimationTrack(timeline, trackId);
+    ASSERT_NE(track, nullptr);
+    track->interpolation = Engine::AnimationInterpolation::Linear;
+    for (float t : {0.0f, 1.0f, 2.0f}) {
+        A::EditorAnimationKeyframe key;
+        key.id = static_cast<uint32>(t * 10 + 1);
+        key.time = t;
+        key.value = {t * 2.0f, 0, 0, 1};
+        key.dimension = 1;
+        track->keyframes.push_back(key);
+    }
+    A::SortEditorAnimationTrackKeyframes(*track);
+    EXPECT_TRUE(A::RetimeEditorAnimationTrack(*track, 2.0f, 1.0f));
+    ASSERT_EQ(track->keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 1.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[2].time, 5.0f);
+
+    EXPECT_TRUE(A::ReverseEditorAnimationTrack(*track, 6.0f));
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 1.0f);
+
+    EXPECT_TRUE(A::QuantizeEditorAnimationTrack(*track, 0.5f));
+    for (const A::EditorAnimationKeyframe& key : track->keyframes)
+        EXPECT_FLOAT_EQ(std::fmod(key.time, 0.5f), 0.0f);
+
+    const size_t before = track->keyframes.size();
+    EXPECT_TRUE(A::ReduceEditorAnimationTrack(*track, 100.0f));
+    EXPECT_LE(track->keyframes.size(), before);
+    EXPECT_GE(track->keyframes.size(), 2u);
+
+    EXPECT_FALSE(A::RetimeEditorAnimationTrack(*track, 0.0f, 0.0f));
+    EXPECT_FALSE(A::QuantizeEditorAnimationTrack(*track, 0.0f));
+}
+
+TEST(EditorAnimationPoseSampler, SamplesAndBlendsLayers) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    timeline.loopMode = Engine::AnimationLoopMode::Once;
+    timeline.duration = 2.0f;
+    const uint32 posTrack = A::AddEditorAnimationTrack(
+        timeline, "Position", Engine::AnimationPropertyType::Vec3);
+    const uint32 rotTrack = A::AddEditorAnimationTrack(
+        timeline, "Rotation", Engine::AnimationPropertyType::Vec3);
+    A::EditorAnimationTrack* pos = A::FindEditorAnimationTrack(timeline, posTrack);
+    A::EditorAnimationTrack* rot = A::FindEditorAnimationTrack(timeline, rotTrack);
+    ASSERT_NE(pos, nullptr);
+    ASSERT_NE(rot, nullptr);
+    pos->property = "position";
+    pos->targetPath = "Root";
+    rot->property = "rotation";
+    rot->targetPath = "Root";
+    pos->interpolation = Engine::AnimationInterpolation::Linear;
+    rot->interpolation = Engine::AnimationInterpolation::Linear;
+    {
+        A::EditorAnimationKeyframe k0, k1;
+        k0.id = 1; k0.time = 0.0f; k0.value = {0, 0, 0, 1}; k0.dimension = 3;
+        k1.id = 2; k1.time = 2.0f; k1.value = {10, 0, 0, 1}; k1.dimension = 3;
+        pos->keyframes = {k0, k1};
+    }
+    {
+        A::EditorAnimationKeyframe k0;
+        k0.id = 3; k0.time = 0.0f; k0.value = {0, 90, 0, 1}; k0.dimension = 3;
+        rot->keyframes = {k0};
+    }
+    A::EditorAnimationPose pose;
+    ASSERT_TRUE(A::SampleEditorAnimationPose(timeline, "Root", 1.0f, pose));
+    EXPECT_TRUE(pose.hasPosition);
+    EXPECT_TRUE(pose.hasRotation);
+    EXPECT_NEAR(pose.position.x, 5.0f, 1e-4f);
+    EXPECT_FLOAT_EQ(pose.rotation.y, 90.0f);
+
+    A::EditorAnimationTimeline second = timeline;
+    A::EditorAnimationPoseLayer l1{&timeline, "Root", 1.0f, false};
+    A::EditorAnimationPoseLayer l2{&second, "Root", 1.0f, false};
+    A::EditorAnimationPose blended;
+    ASSERT_TRUE(A::BlendEditorAnimationPoseLayers({l1, l2}, 1.0f, blended));
+    EXPECT_NEAR(blended.position.x, 5.0f, 1e-4f);
+}
+
+TEST(EditorAnimationTimelineSerialization, RoundTripsTimeline) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimeline timeline;
+    timeline.name = "Walk";
+    timeline.duration = 2.0f;
+    timeline.frameRate = 60.0f;
+    const uint32 trackId = A::AddEditorAnimationTrack(
+        timeline, "RootX", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    A::EditorAnimationTrack* track = A::FindEditorAnimationTrack(timeline, trackId);
+    ASSERT_NE(track, nullptr);
+    A::EditorAnimationTimelineState state;
+    state.SetTimeline(timeline);
+    const uint32 realTrack = state.Timeline().tracks.front().id;
+    ASSERT_NE(state.AddKeyframe(realTrack, 1.0f, {3.0f, 0, 0, 1}), 0u);
+    ASSERT_TRUE(state.AddMarker(0.5f, "Step"));
+    ASSERT_NE(state.AddRange(0.0f, 1.0f, "Intro"), 0u);
+    ASSERT_NE(state.AddEvent(1.0f, "Hit", "payload"), 0u);
+    timeline = state.Timeline();
+
+    nlohmann::json json;
+    ASSERT_TRUE(A::SerializeEditorAnimationTimelineToJson(timeline, json));
+    A::EditorAnimationTimeline loaded;
+    ASSERT_TRUE(A::DeserializeEditorAnimationTimelineFromJson(json, loaded));
+    EXPECT_EQ(loaded.name, "Walk");
+    EXPECT_FLOAT_EQ(loaded.duration, 2.0f);
+    EXPECT_EQ(loaded.tracks.size(), 1u);
+    EXPECT_EQ(loaded.tracks[0].keyframes.size(), 1u);
+    EXPECT_FLOAT_EQ(loaded.tracks[0].keyframes[0].value[0], 3.0f);
+    EXPECT_EQ(loaded.markers.size(), 1u);
+    EXPECT_EQ(loaded.ranges.size(), 1u);
+    EXPECT_EQ(loaded.events.size(), 1u);
+    EXPECT_EQ(loaded.events[0].payload, "payload");
+
+    const std::string path = "build/anim_timeline_roundtrip.json";
+    ASSERT_TRUE(A::SaveEditorAnimationTimelineToFile(timeline, path));
+    A::EditorAnimationTimeline fileLoaded;
+    ASSERT_TRUE(A::LoadEditorAnimationTimelineFromFile(path, fileLoaded));
+    EXPECT_EQ(fileLoaded.tracks[0].keyframes.size(), 1u);
+
+    nlohmann::json bad = json;
+    bad["tracks"][0]["keyframes"][0]["dimension"] = 9;
+    A::EditorAnimationTimeline rejected;
+    EXPECT_FALSE(A::DeserializeEditorAnimationTimelineFromJson(bad, rejected));
+}
+
+TEST(AnimationTimelinePanel, InitializesAndHidesByDefault) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    EXPECT_FALSE(panel.IsVisible());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_FALSE(panel.State().Timeline().tracks.empty());
 }
 
 }  // namespace

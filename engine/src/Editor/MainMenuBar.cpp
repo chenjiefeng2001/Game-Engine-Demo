@@ -225,6 +225,7 @@ namespace Engine {
                 ImGui::MenuItem("Animation Editor",    nullptr, &m_Visibility->animationEditor);
                 ImGui::MenuItem("UV Editor",           nullptr, &m_Visibility->uvEditor);
                 ImGui::MenuItem("Material Graph",      nullptr, &m_Visibility->materialGraph);
+                ImGui::MenuItem("Animation Timeline",  nullptr, &m_Visibility->animationTimeline);
             }
 
             ImGui::Separator();
