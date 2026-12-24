@@ -8616,6 +8616,43 @@ TEST(EditorMeshTopologyOps, FlatAndSmoothShadingNormals) {
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 36u);
 }
 
+TEST(EditorMeshTopologyOps, FlipMeshEdgeRotatesTriangulation) {
+    using namespace Engine;
+    Mesh quad = MakeUnitOpenQuad();
+    ASSERT_TRUE(FlipMeshEdge(quad, 2u));
+    ASSERT_EQ(quad.GetIndexCount(), 6u);
+    EXPECT_EQ(quad.GetIndices()[0], 2u);
+    EXPECT_EQ(quad.GetIndices()[1], 3u);
+    EXPECT_EQ(quad.GetIndices()[2], 1u);
+    EXPECT_EQ(quad.GetIndices()[3], 3u);
+    EXPECT_EQ(quad.GetIndices()[4], 0u);
+    EXPECT_EQ(quad.GetIndices()[5], 1u);
+    EXPECT_TRUE(ValidateMeshIndices(quad));
+    for (uint32 face = 0; face < 2u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(quad, face, normal));
+        EXPECT_NEAR(normal.z, 1.0f, 1e-5f);
+    }
+
+    Mesh reject = MakeUnitOpenQuad();
+    EXPECT_FALSE(FlipMeshEdge(reject, 0u)); // boundary edge
+    EXPECT_FALSE(FlipMeshEdge(reject, 99u));
+    EXPECT_EQ(reject.GetIndexCount(), 6u);
+    EXPECT_EQ(reject.GetVertexCount(), 4u);
+
+    auto obj = std::make_shared<GameObject>("FlipEdgeObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("flip-edge");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Edge);
+    vp.SetSelectedSubElement({SelectionMode::Edge, 2, 0, 0.0f});
+    ASSERT_TRUE(vp.FlipSelectedMeshEdge());
+    EXPECT_EQ(mc->GetMesh()->GetIndices()[0], 2u);
+    EXPECT_FALSE(vp.FlipSelectedMeshEdge());
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
