@@ -8047,6 +8047,65 @@ TEST(ViewportPanelMeshEdit, TwistAndTaperWrappers) {
     EXPECT_FALSE(vp.TaperSelectedMeshVertices(2, 1.0f));
 }
 
+TEST(SelectionAlignment, DropToFloorAndSnapToGridPlans) {
+    using namespace Engine;
+    auto makeCubeObject = [](const char* name, float x, float y, float z) {
+        auto obj = std::make_shared<GameObject>(name);
+        auto* mc = obj->AddComponent<MeshComponent>();
+        mc->SetMesh(std::make_shared<Mesh>(Mesh::CreateCube(1.0f)));
+        obj->GetTransform().SetPosition(x, y, z);
+        return obj;
+    };
+    auto a = makeCubeObject("A", 0, 2, 0);
+    auto b = makeCubeObject("B", 0, 4, 0);
+    const auto drop = PlanSelectionDropToFloor({a.get(), b.get()}, 0.0f);
+    ASSERT_EQ(drop.size(), 2u);
+    EXPECT_NEAR(drop[0].worldDelta.data[13], -1.5f, 1e-4f);
+    EXPECT_NEAR(drop[1].worldDelta.data[13], -1.5f, 1e-4f);
+    auto grounded = makeCubeObject("Grounded", 0, 0.5f, 0);
+    EXPECT_TRUE(PlanSelectionDropToFloor({grounded.get()}, 0.0f).empty());
+    EXPECT_TRUE(PlanSelectionDropToFloor(
+                    {a.get()},
+                    std::numeric_limits<float>::quiet_NaN())
+                    .empty());
+
+    auto offGrid = makeCubeObject("OffGrid", 0.3f, 1.7f, -0.2f);
+    const auto snap = PlanSelectionSnapToGrid({offGrid.get()}, 1.0f);
+    ASSERT_EQ(snap.size(), 1u);
+    EXPECT_NEAR(snap[0].worldDelta.data[12], -0.3f, 1e-4f);
+    EXPECT_NEAR(snap[0].worldDelta.data[13], 0.3f, 1e-4f);
+    EXPECT_NEAR(snap[0].worldDelta.data[14], 0.2f, 1e-4f);
+    auto onGrid = makeCubeObject("OnGrid", 1, 2, 3);
+    EXPECT_TRUE(PlanSelectionSnapToGrid({onGrid.get()}, 1.0f).empty());
+    EXPECT_TRUE(PlanSelectionSnapToGrid({onGrid.get()}, 0.0f).empty());
+    EXPECT_TRUE(PlanSelectionSnapToGrid(
+                    {onGrid.get()},
+                    std::numeric_limits<float>::quiet_NaN())
+                    .empty());
+}
+
+TEST(ViewportPanelMeshEdit, DropToFloorAndSnapToGridWrappers) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("PlacementObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(Mesh::CreateCube(1.0f)));
+    obj->GetTransform().SetPosition(0.0f, 2.0f, 0.0f);
+    ViewportPanel vp("placement-wrapper");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.DropSelectedObjectsToFloor(0.0f));
+    EXPECT_NEAR(obj->GetTransform().GetPosition().y, 0.5f, 1e-4f);
+    EXPECT_FALSE(vp.DropSelectedObjectsToFloor(0.0f));
+
+    obj->GetTransform().SetPosition(0.3f, 1.7f, -0.2f);
+    ASSERT_TRUE(vp.SnapSelectedObjectsToGrid(1.0f));
+    EXPECT_NEAR(obj->GetTransform().GetPosition().x, 0.0f, 1e-4f);
+    EXPECT_NEAR(obj->GetTransform().GetPosition().y, 2.0f, 1e-4f);
+    EXPECT_NEAR(obj->GetTransform().GetPosition().z, 0.0f, 1e-4f);
+    EXPECT_FALSE(vp.SnapSelectedObjectsToGrid(1.0f));
+    EXPECT_FALSE(vp.SnapSelectedObjectsToGrid(0.0f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

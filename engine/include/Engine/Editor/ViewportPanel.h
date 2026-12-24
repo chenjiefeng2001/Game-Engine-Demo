@@ -201,6 +201,8 @@ namespace Engine {
         bool AlignSelectionRotationToActive();
         bool DistributeSelection(SelectionAlignAxis axis,
                                  SelectionDistributeMode mode);
+        bool DropSelectedObjectsToFloor(float floorY = 0.0f);
+        bool SnapSelectedObjectsToGrid(float gridSize);
 
         // ── Phase 7-C: gizmo 状态对外入口 ──
         // 此前 m_GizmoLocal / m_SnapEnabled / m_SnapValue 只能由本类的 ImGui

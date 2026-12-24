@@ -485,4 +485,64 @@ bool BuildProportionalNeighborDelta(const Mat4& dragDelta,
     return true;
 }
 
+    std::vector<AlignmentUpdate> PlanSelectionDropToFloor(
+        const std::vector<GameObject*>& objects, float floorY) {
+        std::vector<AlignmentUpdate> updates;
+        if (objects.empty() || !std::isfinite(floorY)) return updates;
+        std::unordered_set<GameObject*> seen;
+        std::vector<GameObject*> unique;
+        for (GameObject* object : objects) {
+            if (!object || !seen.insert(object).second) continue;
+            unique.push_back(object);
+        }
+        if (unique.empty()) return updates;
+        WorldBounds bounds;
+        if (!ComputeSelectionWorldBounds(unique, bounds)) return updates;
+        const float deltaY = floorY - bounds.min.y;
+        if (!std::isfinite(deltaY) || std::fabs(deltaY) <= 1e-6f)
+            return updates;
+        Mat4 delta;
+        delta.data[13] = deltaY;
+        updates.reserve(unique.size());
+        for (GameObject* object : unique)
+            updates.push_back({object, delta});
+        return updates;
+    }
+
+    std::vector<AlignmentUpdate> PlanSelectionSnapToGrid(
+        const std::vector<GameObject*>& objects, float gridSize) {
+        std::vector<AlignmentUpdate> updates;
+        if (objects.empty() || !std::isfinite(gridSize) || gridSize <= 0.0f)
+            return updates;
+        std::unordered_set<GameObject*> seen;
+        for (GameObject* object : objects) {
+            if (!object || !seen.insert(object).second) continue;
+            const Mat4& world = object->GetTransform().GetWorldMatrix();
+            for (float value : world.data) {
+                if (!std::isfinite(value)) return {};
+            }
+            const float originX = world.data[12];
+            const float originY = world.data[13];
+            const float originZ = world.data[14];
+            const float snappedX = std::round(originX / gridSize) * gridSize;
+            const float snappedY = std::round(originY / gridSize) * gridSize;
+            const float snappedZ = std::round(originZ / gridSize) * gridSize;
+            const float dx = snappedX - originX;
+            const float dy = snappedY - originY;
+            const float dz = snappedZ - originZ;
+            if (!std::isfinite(dx) || !std::isfinite(dy) ||
+                !std::isfinite(dz))
+                return {};
+            if (std::fabs(dx) <= 1e-6f && std::fabs(dy) <= 1e-6f &&
+                std::fabs(dz) <= 1e-6f)
+                continue;
+            Mat4 delta;
+            delta.data[12] = dx;
+            delta.data[13] = dy;
+            delta.data[14] = dz;
+            updates.push_back({object, delta});
+        }
+        return updates;
+    }
+
 } // namespace Engine
