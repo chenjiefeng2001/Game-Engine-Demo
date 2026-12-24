@@ -95,6 +95,16 @@ namespace Engine {
     std::vector<AlignmentUpdate> PlanSelectionSnapToGrid(
         const std::vector<GameObject*>& objects, float gridSize);
 
+    /// Plans per-object downward drops onto the first mesh surface found
+    /// below each object's world-bounds center among @p surfaceObjects
+    /// (selected roots and their descendants are excluded as targets).
+    /// Objects already touching a surface or without a hit are omitted.
+    /// Invalid maxDistance/empty input returns an empty plan.
+    std::vector<AlignmentUpdate> PlanSelectionDropToSurface(
+        const std::vector<GameObject*>& objects,
+        const std::vector<GameObject*>& surfaceObjects,
+        float maxDistance = 1000.0f);
+
     // ── Object-mode proportional editing (9.334) ──
     enum class ProportionalFalloff : uint8 {
         Constant = 0,

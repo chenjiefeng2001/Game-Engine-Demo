@@ -1,4 +1,5 @@
 #include "Engine/Editor/SelectionAlignment.h"
+#include "Engine/Editor/EditorMeshSnap.h"
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/MeshComponent.h"
 #include "Engine/Core/GameObject/ColliderComponent.h"
@@ -540,6 +541,74 @@ bool BuildProportionalNeighborDelta(const Mat4& dragDelta,
             delta.data[12] = dx;
             delta.data[13] = dy;
             delta.data[14] = dz;
+            updates.push_back({object, delta});
+        }
+        return updates;
+    }
+
+    std::vector<AlignmentUpdate> PlanSelectionDropToSurface(
+        const std::vector<GameObject*>& objects,
+        const std::vector<GameObject*>& surfaceObjects, float maxDistance) {
+        std::vector<AlignmentUpdate> updates;
+        if (objects.empty() || surfaceObjects.empty() ||
+            !std::isfinite(maxDistance) || maxDistance <= 0.0f)
+            return updates;
+        std::unordered_set<GameObject*> excluded;
+        std::vector<GameObject*> selected;
+        std::function<void(GameObject*)> addDescendants = [&](GameObject* node) {
+            if (!node) return;
+            excluded.insert(node);
+            for (const auto& child : node->GetChildren())
+                addDescendants(child.get());
+        };
+        for (GameObject* object : objects) {
+            if (!object || !excluded.insert(object).second) continue;
+            selected.push_back(object);
+            for (const auto& child : object->GetChildren())
+                addDescendants(child.get());
+        }
+        if (selected.empty()) return updates;
+        std::vector<GameObject*> targets;
+        std::unordered_set<GameObject*> seenTargets;
+        for (GameObject* target : surfaceObjects) {
+            if (!target || !seenTargets.insert(target).second) continue;
+            if (excluded.count(target) != 0) continue;
+            if (!target->IsActiveInHierarchy()) continue;
+            if (!target->GetComponent<MeshComponent>()) continue;
+            targets.push_back(target);
+        }
+        if (targets.empty()) return updates;
+        for (GameObject* object : selected) {
+            if (!object) continue;
+            WorldBounds bounds = ComputeObjectWorldBounds(*object);
+            if (!bounds.valid) continue;
+            const Vec3 center = bounds.Center();
+            const Vec3 rayOrigin(center.x, bounds.min.y, center.z);
+            const Vec3 rayDirection(0.0f, -1.0f, 0.0f);
+            bool found = false;
+            float bestDistance = maxDistance;
+            Vec3 bestPoint(0.0f, 0.0f, 0.0f);
+            for (GameObject* target : targets) {
+                auto* mc = target->GetComponent<MeshComponent>();
+                if (!mc || !mc->HasMesh()) continue;
+                const auto mesh = mc->GetMesh();
+                if (!mesh || !mesh->IsValid()) continue;
+                MeshSnapHit hit;
+                if (!RaycastMesh(*mesh, target->GetTransform().GetWorldMatrix(),
+                                 rayOrigin, rayDirection, hit, maxDistance))
+                    continue;
+                if (!found || hit.distance < bestDistance) {
+                    found = true;
+                    bestDistance = hit.distance;
+                    bestPoint = hit.point;
+                }
+            }
+            if (!found) continue;
+            const float deltaY = bestPoint.y - bounds.min.y;
+            if (!std::isfinite(deltaY) || std::fabs(deltaY) <= 1e-6f)
+                continue;
+            Mat4 delta;
+            delta.data[13] = deltaY;
             updates.push_back({object, delta});
         }
         return updates;

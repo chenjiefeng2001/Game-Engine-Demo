@@ -1498,6 +1498,19 @@ bool ViewportPanel::SnapSelectedObjectsToGrid(float gridSize) {
   return ApplyAlignmentUpdates(updates);
 }
 
+bool ViewportPanel::DropSelectedObjectsToSceneSurface(float maxDistance) {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.empty() || !m_SceneObjectsProvider) return false;
+  const auto sharedObjects = m_SceneObjectsProvider();
+  std::vector<GameObject*> sceneObjects;
+  sceneObjects.reserve(sharedObjects.size());
+  for (const auto& object : sharedObjects)
+    if (object) sceneObjects.push_back(object.get());
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionDropToSurface(roots, sceneObjects, maxDistance);
+  return ApplyAlignmentUpdates(updates);
+}
+
 namespace {
 bool SameSubElement(const ViewportPanel::SubElementHit& a,
                     const ViewportPanel::SubElementHit& b) {
@@ -3426,6 +3439,9 @@ void ViewportPanel::HandleViewportContextMenu() {
     }
     if (ImGui::MenuItem("Snap to Grid (1.0)")) {
       SnapSelectedObjectsToGrid(1.0f);
+    }
+    if (ImGui::MenuItem("Drop to Scene Surface")) {
+      DropSelectedObjectsToSceneSurface();
     }
     if (ImGui::MenuItem("Isolate Selection (Local View)", "Ctrl+I")) {
       if (m_SceneIsolateCallback) m_SceneIsolateCallback();

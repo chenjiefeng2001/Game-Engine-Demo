@@ -203,6 +203,7 @@ namespace Engine {
                                  SelectionDistributeMode mode);
         bool DropSelectedObjectsToFloor(float floorY = 0.0f);
         bool SnapSelectedObjectsToGrid(float gridSize);
+        bool DropSelectedObjectsToSceneSurface(float maxDistance = 1000.0f);
 
         // ── Phase 7-C: gizmo 状态对外入口 ──
         // 此前 m_GizmoLocal / m_SnapEnabled / m_SnapValue 只能由本类的 ImGui

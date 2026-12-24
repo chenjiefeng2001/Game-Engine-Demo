@@ -8452,6 +8452,62 @@ TEST(EditorMeshSelectionTools, SelectsLinkedFlatFaceRegions) {
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
 }
 
+TEST(SelectionAlignment, DropToSceneSurfaceAndViewportIntegration) {
+    using namespace Engine;
+    auto makeFloor = [](float y) {
+        auto obj = std::make_shared<GameObject>("Floor");
+        auto* mc = obj->AddComponent<MeshComponent>();
+        std::vector<Vertex3D> vertices(4);
+        vertices[0].position = Vec3(-5, 0, -5);
+        vertices[1].position = Vec3(5, 0, -5);
+        vertices[2].position = Vec3(5, 0, 5);
+        vertices[3].position = Vec3(-5, 0, 5);
+        mc->SetMesh(std::make_shared<Mesh>(
+            vertices, std::vector<uint32>{0, 1, 2, 0, 2, 3}));
+        obj->GetTransform().SetPosition(0, y, 0);
+        return obj;
+    };
+    auto makeCube = [](const char* name, float x, float y, float z) {
+        auto obj = std::make_shared<GameObject>(name);
+        auto* mc = obj->AddComponent<MeshComponent>();
+        mc->SetMesh(std::make_shared<Mesh>(Mesh::CreateCube(1.0f)));
+        obj->GetTransform().SetPosition(x, y, z);
+        return obj;
+    };
+    auto floorObj = makeFloor(0.0f);
+    auto a = makeCube("A", 0, 2, 0);
+    auto b = makeCube("B", 0, 4, 0);
+    auto outside = makeCube("Outside", 10, 2, 0);
+    const auto plan = PlanSelectionDropToSurface(
+        {a.get(), b.get(), outside.get()}, {floorObj.get()}, 100.0f);
+    ASSERT_EQ(plan.size(), 2u);
+    EXPECT_NEAR(plan[0].worldDelta.data[13], -1.5f, 1e-4f);
+    EXPECT_NEAR(plan[1].worldDelta.data[13], -3.5f, 1e-4f);
+    EXPECT_TRUE(PlanSelectionDropToSurface(
+                    {a.get()}, {a.get()}, 100.0f)
+                    .empty());
+    EXPECT_TRUE(PlanSelectionDropToSurface(
+                    {a.get()}, {floorObj.get()}, 0.0f)
+                    .empty());
+    EXPECT_TRUE(PlanSelectionDropToSurface(
+                    {a.get()}, {floorObj.get()},
+                    std::numeric_limits<float>::quiet_NaN())
+                    .empty());
+
+    ViewportPanel vp("drop-surface");
+    vp.SetSelectedObject(a);
+    vp.SetSceneObjectsProvider([&]() {
+        return std::vector<std::shared_ptr<GameObject>>{floorObj, a};
+    });
+    ASSERT_TRUE(vp.DropSelectedObjectsToSceneSurface(100.0f));
+    EXPECT_NEAR(a->GetTransform().GetPosition().y, 0.5f, 1e-4f);
+    EXPECT_FALSE(vp.DropSelectedObjectsToSceneSurface(100.0f));
+    EXPECT_FALSE(vp.DropSelectedObjectsToSceneSurface(0.0f));
+    ViewportPanel vpNoProvider("drop-surface-no-provider");
+    vpNoProvider.SetSelectedObject(b);
+    EXPECT_FALSE(vpNoProvider.DropSelectedObjectsToSceneSurface(100.0f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

@@ -45,7 +45,7 @@
 - **Bare2D** 纯 CPU 2D 物理引擎（自制，1302 行完整物理管线）
 - **动画系统**（骨骼蒙皮、混合树、IK、动画状态机、重定向）
 - **glTF/FBX 资产管线**（蒙皮/动画/morph/顶点色/双 UV 集；PBR 材质覆盖 KHR_texture_transform、specular、ior、emissive_strength、clearcoat、sheen、anisotropy、iridescence、transmission+volume、pbrSpecGloss、unlit、doubleSided；FBX 逐键插值与内嵌媒体）
-- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑：元素选择、拖拽/轴向手柄、拓扑删除/逐面挤出/面区域共享顶点挤出/旋转成型 Spin/边分裂/倒角/内插/环切/补洞/桥接/Poke/实体化/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形框选子元素、网格清理（焊接/退化面/重复面/孤立点/聚类减面）、Twist/Taper/Bend 变形、网格比例编辑、对象落地/网格吸附、修改器栈参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
+- **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑：元素选择、拖拽/轴向手柄、拓扑删除/逐面挤出/面区域共享顶点挤出/旋转成型 Spin/边分裂/倒角/内插/环切/补洞/桥接/Poke/实体化/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形框选子元素、网格清理（焊接/退化面/重复面/孤立点/聚类减面）、Twist/Taper/Bend 变形、网格比例编辑、对象落地/场景表面落地/网格吸附、修改器栈参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
 - **DCC 3D 创作工具链**（9.404–9.443，纯引擎层逻辑 + 可停靠 ImGui 面板）：
   - 共享基础：`EditorCanvas2D` 平移/缩放/网格/框选/命中、`EditorIncrementalTransaction` 稀疏增量事务、`EditorSurfaceBrush` 射线表面笔刷
   - UV 编辑器：投影/展开/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
@@ -450,11 +450,12 @@ cmake --build build --target AudioPhysicsSandbox
 | `MeshModifierType` 扩展 | 修改器栈新增 `Mirror`/`Array`/`RadialArray`/`Bevel`/`Smooth`/`Inflate`/`FillHoles`/`Poke`/`Solidify`/`Twist`/`Taper`/`Bend`/`Decimate`，带 `axis`/`count`/`segments` 校验 setter |
 | `ViewportPanel` 网格 API | 新增补洞/桥接/Poke/实体化/平面切割/镜像/阵列/扰动/剪切/膨胀方法（统一经 `ApplyMeshEdit` 入撤销栈）；新增 `SelectMeshBoundary`/`SelectMeshNonManifold`/`SelectMeshLooseVertices`/`SelectMeshSharpEdges`/`SelectMeshFacesByNormal`/`SelectMeshFacesByArea` 选择过滤（Select Advanced 子菜单新增 Sharp Edges 30°/60°/90°）；新增 `SelectMeshLinkedFlatFaces(5/15/30/45°)` 与 Linked Flat Faces 子菜单；新增枢轴感知 `RotateSelectedMeshElement(degrees, axis)` / `ScaleSelectedMeshElement(factor, axis)`（Median/Active/Bounds/Cursor 枢轴）、`ToSphereSelectedMeshVertices`、`SnapSelectedMeshVerticesToCursor`；网格移动/变换在开启比例编辑时自动套用软选择权重；上下文菜单（含 Clip Plane/Bisect Plane 原点预设、Select Advanced、Rotate/Scale Around Pivot、To Sphere）与 Modifier Stack 菜单同步提供入口；新增 `BisectSelectedMeshByPlane`；Modifier Stack 菜单支持逐项编辑 amount/axis/count/segments 与保存/加载 JSON，视口新增 `SaveSelectedModifierStackToFile`/`LoadSelectedModifierStackFromFile`；新增 `SelectMeshSubElementsInScreenRect` 并在编辑模式拖拽框选时优先按顶点/边/面模式执行屏幕矩形框选（支持 Ctrl/Shift 追加）；新增 `SnapCursorToSelectedMeshSurface`/`SnapCursorToSelectedMeshSurfaceAt`/`SnapCursorToSelectedMeshClosestPoint`/`SnapCursorToSelectedMeshVertex` 点击/射线/最近点/最近顶点吸附游标，3D Cursor 菜单新增 under-mouse 表面吸附入口；新增 `CleanupSelectedMesh`/`RemoveSelectedMeshDegenerateFaces`/`RemoveSelectedMeshDuplicateFaces` 与 `Mesh Cleanup` 子菜单（全清理/退化面/重复面/按距离焊接）；新增 `TwistSelectedMeshVertices`/`TaperSelectedMeshVertices` 及 Twist/Taper Selection 上下文菜单与修改器入口；新增 `RadialArraySelectedMeshGeometry` 与 `Radial Array (Origin)` 上下文菜单/修改器入口；新增 `ExtrudeSelectedMeshFaceRegion` 与 `Extrude Region (+0.5 Z)` 上下文菜单入口；新增 `SpinSelectedMeshFaces` 与 `Spin Faces` 上下文菜单（Z 90°×4 / Z 360°×8 / X/Y 90°×4）；新增 `BendSelectedMeshVertices` 与 `Bend Selection` 上下文菜单及 Bend 修改器入口；新增 `DecimateSelectedMesh` 与 Mesh Cleanup 菜单 Decimate 0.25 及 Decimate 修改器入口 |
 
-#### 对象级对齐与吸附（9.456）
+#### 对象级对齐与吸附（9.456–9.464）
 
 | 组件 | 说明 |
 |------|------|
 | `PlanSelectionDropToFloor` / `SnapSelectedObjectsToGrid` | 对象模式多选落地计划（世界 AABB 最小 Y 对齐地面，已在地面/无效输入返回空计划）与逐对象世界原点网格吸附计划（有限正网格、已对齐对象省略）；`ViewportPanel` 提供 `DropSelectedObjectsToFloor`/`SnapSelectedObjectsToGrid` 走统一 `ApplyAlignmentUpdates` 撤销，上下文菜单新增 Drop to Floor / Snap to Grid 入口 |
+| `PlanSelectionDropToSurface` | 逐对象世界包围盒中心向下射线命中场景角色网格表面（排除选中根及其后代），按最近目标命中计算 Y 落地增量；无命中/已贴合/非法 maxDistance/空输入返回空计划；`ViewportPanel::DropSelectedObjectsToSceneSurface` 经 SceneObjectsProvider 取目标并统一入撤销栈，上下文菜单新增 Drop to Scene Surface |
 
 #### 共享基础层（Phase F，9.404–9.406）
 
@@ -709,13 +710,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.463）
+### Native / DCC 编辑器验证（本地 Debug，9.464）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **196/196** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮、雕刻、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/Spin、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面、Twist/Taper/Bend/径向阵列变形、对象落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **197/197** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮、雕刻、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/Spin、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面、Twist/Taper/Bend/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |
