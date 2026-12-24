@@ -8698,6 +8698,47 @@ TEST(EditorMeshTopologyOps, InsetFaceRegionTowardCentroid) {
     EXPECT_FALSE(vp.InsetSelectedMeshFaceRegion(0.25f));
 }
 
+TEST(EditorMeshTopologyOps, LoopSubdivisionSmoothsAndQuadruplesFaces) {
+    using namespace Engine;
+    Mesh quad = MakeUnitOpenQuad();
+    ASSERT_TRUE(LoopSubdivideMesh(quad));
+    EXPECT_EQ(quad.GetVertexCount(), 9u);
+    EXPECT_EQ(quad.GetIndexCount(), 24u);
+    EXPECT_TRUE(ValidateMeshIndices(quad));
+    EXPECT_NEAR(quad.GetVertices()[0].position.x, 0.125f, 1e-4f);
+    EXPECT_NEAR(quad.GetVertices()[0].position.y, 0.125f, 1e-4f);
+    const auto openLoops = FindMeshBoundaryLoops(quad);
+    ASSERT_EQ(openLoops.size(), 1u);
+    EXPECT_EQ(openLoops[0].vertices.size(), 8u);
+    for (const Vertex3D& v : quad.GetVertices())
+        EXPECT_NEAR(Vec3::Length(v.normal), 1.0f, 1e-4f);
+
+    Mesh cube = MakeWeldedBox();
+    ASSERT_TRUE(LoopSubdivideMesh(cube));
+    EXPECT_EQ(cube.GetVertexCount(), 26u);
+    EXPECT_EQ(cube.GetIndexCount(), 144u);
+    EXPECT_TRUE(ValidateMeshIndices(cube));
+    EXPECT_TRUE(FindMeshBoundaryLoops(cube).empty());
+    for (const Vertex3D& v : cube.GetVertices())
+        EXPECT_NEAR(Vec3::Length(v.normal), 1.0f, 1e-4f);
+
+    Mesh empty;
+    EXPECT_FALSE(LoopSubdivideMesh(empty));
+    Mesh invalid = MakeUnitOpenQuad();
+    invalid.SetIndices({0, 1, 2, 0, 2, 99});
+    EXPECT_FALSE(LoopSubdivideMesh(invalid));
+
+    auto obj = std::make_shared<GameObject>("LoopSubdivObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("loop-subdivide");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.LoopSubdivideSelectedMesh());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 9u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 24u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

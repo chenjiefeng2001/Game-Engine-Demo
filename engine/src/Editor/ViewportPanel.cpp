@@ -1844,6 +1844,10 @@ bool ViewportPanel::SubdivideSelectedMeshFaces() {
       [&](Mesh& m) { return SubdivideMeshFaces(m, faces); }, true);
 }
 
+bool ViewportPanel::LoopSubdivideSelectedMesh() {
+  return ApplyMeshEdit([](Mesh& m) { return LoopSubdivideMesh(m); }, true);
+}
+
 bool ViewportPanel::MergeSelectedMeshVerticesByDistance(float threshold) {
   if (m_SelectionMode != SelectionMode::Vertex ||
       !CanEditSelectedMeshElement())
@@ -3572,6 +3576,9 @@ void ViewportPanel::HandleViewportContextMenu() {
           CollapseSelectedMeshEdges();
         if (ImGui::MenuItem("Subdivide Faces", nullptr, false, canEdit))
           SubdivideSelectedMeshFaces();
+        if (ImGui::MenuItem("Loop Subdivide (Smooth)", nullptr, false,
+                            canEdit))
+          LoopSubdivideSelectedMesh();
         if (ImGui::MenuItem("Select All Sub-Elements", nullptr, false,
                             canEdit))
           SelectAllMeshSubElements();
