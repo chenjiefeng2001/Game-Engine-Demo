@@ -25,6 +25,7 @@
     #include "Engine/Editor/VFXGraph/VFXGraphCore.h"
 #include "Engine/Editor/VFXGraph/VFXNodeFactory.h"
 #include "Engine/Editor/Animation/AnimationEditorPanel.h"
+#include "Engine/Editor/Animation/AnimationTimelinePanel.h"
 #include "Engine/Editor/UvEditorPanel.h"
 #include "Engine/Editor/MaterialGraphPanel.h"
 #include "Engine/Core/EventBus.h"
@@ -147,6 +148,7 @@ namespace Engine {
 
         // ── 动画编辑器 ──
         Animation::AnimationEditorPanel m_AnimationEditorPanel;
+        Animation::AnimationTimelinePanel m_AnimationTimelinePanel;
         UvEditorPanel m_UvEditorPanel;
         MaterialGraphPanel m_MaterialGraphPanel;
 

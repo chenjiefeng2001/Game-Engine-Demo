@@ -1,0 +1,204 @@
+#include "Engine/Editor/Animation/AnimationTimelinePanel.h"
+
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace Engine {
+namespace Animation {
+
+    AnimationTimelinePanel::AnimationTimelinePanel() {
+        m_State.AddTrack("Position", Engine::AnimationPropertyType::Vec3);
+    }
+
+    void AnimationTimelinePanel::SetStatus(bool ok, const char* okText,
+                                          const char* failText) {
+        m_StatusOk = ok;
+        const char* text = ok ? okText : failText;
+        m_Status = (text && text[0]) ? text : (ok ? "Done." : "Operation failed.");
+    }
+
+    void AnimationTimelinePanel::DrawToolbar() {
+        if (ImGui::Button("New")) {
+            EditorAnimationTimeline timeline;
+            timeline.name = "Timeline";
+            if (m_State.SetTimeline(timeline)) {
+                m_State.AddTrack("Position", Engine::AnimationPropertyType::Vec3);
+                SetStatus(true, "New timeline.", "");
+            } else {
+                SetStatus(false, "", "New timeline failed.");
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Save")) {
+            if (SaveEditorAnimationTimelineToFile(m_State.Timeline(), m_FilePath))
+                SetStatus(true, "Timeline saved.", "");
+            else
+                SetStatus(false, "", "Save failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load")) {
+            EditorAnimationTimeline loaded;
+            if (LoadEditorAnimationTimelineFromFile(m_FilePath, loaded) &&
+                m_State.SetTimeline(loaded)) {
+                SetStatus(true, "Timeline loaded.", "");
+            } else {
+                SetStatus(false, "", "Load failed.");
+            }
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(180.0f);
+        ImGui::InputText("##TimelineFile", m_FilePath, sizeof(m_FilePath));
+        ImGui::SameLine();
+        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!m_State.CanUndo());
+        if (ImGui::Button("Undo")) {
+            if (m_State.Undo()) SetStatus(true, "Undo applied.", "");
+            else SetStatus(false, "", "Undo failed.");
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!m_State.CanRedo());
+        if (ImGui::Button("Redo")) {
+            if (m_State.Redo()) SetStatus(true, "Redo applied.", "");
+            else SetStatus(false, "", "Redo failed.");
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80.0f);
+        ImGui::InputFloat("Playhead", &m_Playhead, 0.05f, 0.0f, "%.2f");
+        if (!std::isfinite(m_Playhead) || m_Playhead < 0.0f) m_Playhead = 0.0f;
+    }
+
+    void AnimationTimelinePanel::DrawTrackList() {
+        ImGui::BeginChild("##TimelineTracks", ImVec2(0.0f, 0.0f), true);
+        ImGui::Text("Tracks: %zu", m_State.Timeline().tracks.size());
+        ImGui::Separator();
+        for (const EditorAnimationTrack& track : m_State.Timeline().tracks) {
+            ImGui::PushID(static_cast<int>(track.id));
+            ImGui::Text("%s (%s) keys:%zu", track.name.c_str(),
+                        AnimationPropertyTypeName(track.type),
+                        track.keyframes.size());
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        ImGui::InputText("Track Name", m_TrackName, sizeof(m_TrackName));
+        if (ImGui::Button("Add Track")) {
+            if (m_State.AddTrack(m_TrackName,
+                                 Engine::AnimationPropertyType::Float) != 0)
+                SetStatus(true, "Track added.", "");
+            else
+                SetStatus(false, "", "Add track failed.");
+        }
+        ImGui::SameLine();
+        ImGui::InputFloat("Key Time", &m_NewKeyTime, 0.1f, 0.0f, "%.2f");
+        ImGui::SameLine();
+        ImGui::InputFloat("Key Value", &m_NewKeyValue, 0.1f, 0.0f, "%.2f");
+        if (ImGui::Button("Add Key To First Track")) {
+            if (!m_State.Timeline().tracks.empty()) {
+                const uint32 trackId = m_State.Timeline().tracks.front().id;
+                std::array<float, 4> values{m_NewKeyValue, 0, 0, 1};
+                if (m_State.AddKeyframe(trackId, m_NewKeyTime, values) != 0)
+                    SetStatus(true, "Key added.", "");
+                else
+                    SetStatus(false, "", "Add key failed.");
+            } else {
+                SetStatus(false, "", "No track available.");
+            }
+        }
+        ImGui::InputText("Marker Name", m_MarkerName, sizeof(m_MarkerName));
+        if (ImGui::Button("Add Marker")) {
+            if (m_State.AddMarker(m_Playhead, m_MarkerName) != 0)
+                SetStatus(true, "Marker added.", "");
+            else
+                SetStatus(false, "", "Add marker failed.");
+        }
+        ImGui::EndChild();
+    }
+
+    void AnimationTimelinePanel::DrawTimeline() {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        if (avail.x < 32.0f || avail.y < 32.0f) {
+            ImGui::TextDisabled("Timeline too small.");
+            return;
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float width = avail.x;
+        const float height = avail.y;
+        dl->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height),
+                          IM_COL32(24, 26, 31, 255));
+        const float duration = (std::max)(0.01f, m_State.Timeline().duration);
+        // Time ticks
+        const int ticks = 10;
+        for (int i = 0; i <= ticks; ++i) {
+            const float t = duration * static_cast<float>(i) / static_cast<float>(ticks);
+            const float x = origin.x + width * (t / duration);
+            dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height),
+                        IM_COL32(45, 49, 58, 255));
+            char label[32];
+            std::snprintf(label, sizeof(label), "%.1f", t);
+            dl->AddText(ImVec2(x + 2.0f, origin.y + 2.0f),
+                        IM_COL32(150, 155, 165, 255), label);
+        }
+        // Keyframes
+        float row = 0.0f;
+        const float rowHeight = 18.0f;
+        for (const EditorAnimationTrack& track : m_State.Timeline().tracks) {
+            for (const EditorAnimationKeyframe& key : track.keyframes) {
+                const float x = origin.x + width * (key.time / duration);
+                const float y = origin.y + 24.0f + row;
+                dl->AddCircleFilled(ImVec2(x, y), 4.0f,
+                                    IM_COL32(120, 180, 255, 255));
+            }
+            row += rowHeight;
+        }
+        // Markers
+        for (const EditorAnimationMarker& marker : m_State.Timeline().markers) {
+            const float x = origin.x + width * (marker.time / duration);
+            dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height),
+                        IM_COL32(255, 210, 90, 255), 2.0f);
+        }
+        // Playhead
+        const float px = origin.x + width * (m_Playhead / duration);
+        dl->AddLine(ImVec2(px, origin.y), ImVec2(px, origin.y + height),
+                    IM_COL32(255, 80, 80, 255), 2.0f);
+        ImGui::Dummy(ImVec2(width, height));
+    }
+
+    void AnimationTimelinePanel::OnImGui() {
+        if (!m_Visible) return;
+        ImGui::SetNextWindowSize(ImVec2(1100.0f, 520.0f), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin("Animation Timeline", &m_Visible)) {
+            ImGui::End();
+            return;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              m_StatusOk ? ImVec4(0.55f, 0.85f, 0.55f, 1.0f)
+                                         : ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+        ImGui::TextWrapped("%s", m_Status.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+        if (ImGui::BeginTable("##AnimationTimelineWorkspace", 2,
+                              ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Tracks", ImGuiTableColumnFlags_WidthFixed,
+                                    300.0f);
+            ImGui::TableSetupColumn("Timeline", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawTrackList();
+            ImGui::TableSetColumnIndex(1);
+            DrawTimeline();
+            ImGui::EndTable();
+        }
+        ImGui::End();
+    }
+
+} // namespace Animation
+} // namespace Engine

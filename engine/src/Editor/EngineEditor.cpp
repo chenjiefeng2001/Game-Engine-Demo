@@ -1306,6 +1306,15 @@ namespace Engine {
                 });
         }
 
+        // Animation Timeline (9.426): dockable animation timeline editor.
+        {
+            SyncPanelVisibility(m_Visibility.animationTimeline,
+                                &m_AnimationTimelinePanel,
+                [&](Animation::AnimationTimelinePanel* p) {
+                    p->OnImGui();
+                });
+        }
+
         if (m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_ShowDockingDemo);
 
         ImGui::End(); // EditorRootWindow
