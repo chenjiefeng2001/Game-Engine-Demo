@@ -7946,6 +7946,38 @@ TEST(EditorSculptBrush, ScrapeAndMaskBrushes) {
     EXPECT_FLOAT_EQ(mask.vertices[4].mask, 1.0f);
 }
 
+TEST(EditorSculptBrush, CreaseBrushPullsInwardAndRespectsLockMask) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(0, 0, 3), Engine::Vec3(0, 0, 1), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        true},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 0, 1), 1.0f,
+                        false}};
+    S::SculptBrushParams params;
+    params.type = S::SculptBrushType::Crease;
+    params.center = Engine::Vec3(0, 0, 0);
+    params.radius = 2.0f;
+    params.strength = 0.5f;
+    params.falloff = 1.0f;
+    S::ApplySculptBrush(mesh, params);
+    EXPECT_NEAR(mesh.vertices[0].position.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[0].position.z, -0.05f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[1].position.x, 0.9375f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[1].position.z, -0.025f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[2].position.z, 3.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[3].position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[3].position.z, 0.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[4].position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[4].position.z, 0.0f, 1e-5f);
+}
+
 TEST(EditorSculptSerialization, RoundTripsMesh) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;
