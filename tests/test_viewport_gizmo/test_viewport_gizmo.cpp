@@ -8166,6 +8166,60 @@ TEST(EditorMeshTopologyOps, RadialArrayGeometryModifierAndWrapper) {
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 16u);
 }
 
+TEST(EditorMeshTopologyOps, ExtrudeFaceRegionSharesVerticesAndWalls) {
+    using namespace Engine;
+    Mesh quad = MakeUnitOpenQuad();
+    ASSERT_TRUE(ExtrudeMeshFaceRegion(quad, {0, 1}, Vec3(0, 0, 1)));
+    EXPECT_EQ(quad.GetVertexCount(), 8u);
+    EXPECT_EQ(quad.GetIndexCount(), 30u);
+    ASSERT_TRUE(ValidateMeshIndices(quad));
+    auto loops = FindMeshBoundaryLoops(quad);
+    ASSERT_EQ(loops.size(), 1u);
+    EXPECT_EQ(loops[0].vertices.size(), 4u);
+    bool hasTopCap = false;
+    for (uint32 face = 0; face < quad.GetIndexCount() / 3u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(quad, face, normal));
+        const uint32 i0 = quad.GetIndices()[face * 3];
+        const uint32 i1 = quad.GetIndices()[face * 3 + 1];
+        const uint32 i2 = quad.GetIndices()[face * 3 + 2];
+        if (normal.z > 0.99f &&
+            std::fabs(quad.GetVertices()[i0].position.z - 1.0f) < 1e-5f &&
+            std::fabs(quad.GetVertices()[i1].position.z - 1.0f) < 1e-5f &&
+            std::fabs(quad.GetVertices()[i2].position.z - 1.0f) < 1e-5f)
+            hasTopCap = true;
+    }
+    EXPECT_TRUE(hasTopCap);
+
+    Mesh single = MakeUnitOpenQuad();
+    ASSERT_TRUE(ExtrudeMeshFaceRegion(single, {0}, Vec3(0, 0, 1)));
+    EXPECT_EQ(single.GetVertexCount(), 7u);
+    EXPECT_EQ(single.GetIndexCount(), 24u);
+    EXPECT_TRUE(ValidateMeshIndices(single));
+
+    Mesh reject = MakeUnitOpenQuad();
+    EXPECT_FALSE(ExtrudeMeshFaceRegion(reject, {0, 1}, Vec3(0, 0, 0)));
+    EXPECT_FALSE(ExtrudeMeshFaceRegion(
+        reject, {0, 1}, Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    EXPECT_FALSE(ExtrudeMeshFaceRegion(reject, {99u}, Vec3(0, 0, 1)));
+    EXPECT_EQ(reject.GetVertexCount(), 4u);
+    EXPECT_EQ(reject.GetIndexCount(), 6u);
+
+    auto obj = std::make_shared<GameObject>("ExtrudeRegionObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("extrude-region");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_TRUE(vp.ExtrudeSelectedMeshFaceRegion(Vec3(0, 0, 1)));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 8u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 30u);
+    EXPECT_FALSE(vp.ExtrudeSelectedMeshFaceRegion(Vec3(0, 0, 1)));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

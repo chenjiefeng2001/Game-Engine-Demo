@@ -253,6 +253,8 @@ namespace Engine {
         bool DeleteSelectedMeshElements();
         /// Extrudes the selected face by @p localOffset (face mode only).
         bool ExtrudeSelectedMeshFace(const Vec3& localOffset);
+        /// Extrudes all selected faces as one connected region (face mode).
+        bool ExtrudeSelectedMeshFaceRegion(const Vec3& localOffset);
         /// Extrudes every selected face along its own face normal by
         /// @p distance (face mode only, per-face direction for multi-select).
         bool ExtrudeSelectedMeshFaces(float distance);
