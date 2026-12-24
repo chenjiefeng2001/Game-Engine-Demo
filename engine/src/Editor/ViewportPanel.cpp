@@ -90,6 +90,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::SubdivisionSurface: return "Subdiv Surface";
     case MeshModifierType::Cast: return "Cast";
     case MeshModifierType::Shear: return "Shear";
+    case MeshModifierType::Displace: return "Displace";
   }
   return "?";
 }
@@ -2457,6 +2458,23 @@ bool ViewportPanel::InflateSelectedMeshVertices(float amount) {
       false);
 }
 
+bool ViewportPanel::DisplaceSelectedMeshVertices(float amplitude,
+                                                 float frequency) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return DisplaceMeshVertices(m, vertices, amplitude, frequency);
+      },
+      false);
+}
+
 bool ViewportPanel::PokeSelectedMeshFaces() {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -3751,6 +3769,15 @@ void ViewportPanel::HandleViewportContextMenu() {
             BisectSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 0, 1));
           ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Displace Selection", canEdit)) {
+          if (ImGui::MenuItem("Amp 0.1 Freq 2"))
+            DisplaceSelectedMeshVertices(0.1f, 2.0f);
+          if (ImGui::MenuItem("Amp 0.25 Freq 3"))
+            DisplaceSelectedMeshVertices(0.25f, 3.0f);
+          if (ImGui::MenuItem("Amp -0.1 Freq 2"))
+            DisplaceSelectedMeshVertices(-0.1f, 2.0f);
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Randomize", canEdit)) {
           if (ImGui::MenuItem("Strength 0.05"))
             RandomizeSelectedMeshVertices(0.05f, 1u);
@@ -3873,6 +3900,15 @@ void ViewportPanel::HandleViewportContextMenu() {
                     modifier.count = static_cast<uint32>(count);
                 }
               }
+              if (modifier.type == MeshModifierType::Displace) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(70.0f);
+                float frequency = modifier.frequency;
+                if (ImGui::DragFloat("##freq", &frequency, 0.05f, 0.01f,
+                                     100.0f, "%.2f") &&
+                    std::isfinite(frequency) && frequency > 0.0f)
+                  modifier.frequency = frequency;
+              }
               if (modifier.type == MeshModifierType::Bevel ||
                   modifier.type == MeshModifierType::Smooth ||
                   modifier.type == MeshModifierType::SubdivisionSurface) {
@@ -3950,6 +3986,9 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::Cast, 0.5f, true});
               if (ImGui::MenuItem("Shear X into Y 0.5"))
                 stack->Add({MeshModifierType::Shear, 0.5f, true, 0});
+              if (ImGui::MenuItem("Displace 0.1 (Freq 2)"))
+                stack->Add({MeshModifierType::Displace, 0.1f, true, 0, 1u,
+                            1u, 2.0f});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
