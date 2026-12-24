@@ -6513,6 +6513,62 @@ TEST(EditorAnimationTimelineState, KeyframeUndoRedoAndValidation) {
     EXPECT_EQ(state.Timeline().tracks[0].keyframes.size(), 1u);
 }
 
+TEST(EditorAnimationTimelineState, KeyframeClipboardDuplicateAndUndo) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("X", Engine::AnimationPropertyType::Float);
+    const uint32 vecTrack =
+        state.AddTrack("V", Engine::AnimationPropertyType::Vec3);
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(vecTrack, 0u);
+    const uint32 keyId =
+        state.AddKeyframe(trackId, 1.0f, {3.0f, 0, 0, 1});
+    ASSERT_NE(keyId, 0u);
+    EXPECT_FALSE(state.CopySelectedKeyframe());
+    EXPECT_TRUE(state.SelectKeyframe(trackId, keyId));
+    EXPECT_TRUE(state.CopySelectedKeyframe());
+    EXPECT_TRUE(state.HasKeyframeClipboard());
+    EXPECT_FALSE(state.PasteKeyframeAt(vecTrack, 0.0f));
+    EXPECT_FALSE(state.PasteKeyframeAt(
+        trackId, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_TRUE(state.PasteKeyframeAt(trackId, 2.0f));
+    const uint32 pastedId = state.GetSelection().keyframeId;
+    EXPECT_NE(pastedId, 0u);
+    const A::EditorAnimationTrack* track =
+        A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_NE(track, nullptr);
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(track->keyframes[1].time, 2.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[1].value[0], 3.0f);
+
+    ASSERT_TRUE(state.SetKeyframeValue(trackId, pastedId, {7.0f, 0, 0, 1}));
+    ASSERT_TRUE(state.CopySelectedKeyframe());
+    ASSERT_TRUE(state.PasteKeyframeAt(trackId, 2.0f));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(track->keyframes[1].value[0], 7.0f);
+
+    EXPECT_FALSE(state.DuplicateSelectedKeyframe(0.0f));
+    ASSERT_TRUE(state.DuplicateSelectedKeyframe(0.5f));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_EQ(track->keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(track->keyframes[2].time, 2.5f);
+    EXPECT_FLOAT_EQ(track->keyframes[2].value[0], 7.0f);
+    EXPECT_TRUE(state.Undo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_EQ(track->keyframes.size(), 2u);
+    EXPECT_TRUE(state.Redo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_EQ(track->keyframes.size(), 3u);
+    EXPECT_TRUE(state.DeleteSelectedKeyframe());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_EQ(track->keyframes.size(), 2u);
+    EXPECT_TRUE(state.Undo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_EQ(track->keyframes.size(), 3u);
+}
+
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
