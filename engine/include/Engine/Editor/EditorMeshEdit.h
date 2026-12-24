@@ -4304,6 +4304,137 @@ namespace Engine {
         return true;
     }
 
+    /// Converts to flat shading: splits every face corner into a fresh
+    /// vertex carrying the face geometric normal (vertex count becomes
+    /// triangle corners; face count/order, material spans and flags are
+    /// preserved). Invalid/empty/degenerate faces reject untouched.
+    inline bool ShadeMeshFlat(Mesh& mesh) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3u;
+        if (faceCount == 0u) return false;
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        std::vector<Vertex3D> newVertices;
+        newVertices.reserve(faceCount * 3u);
+        std::vector<uint8_t> newFlags;
+        if (!oldFlags.empty()) newFlags.reserve(faceCount * 3u);
+        std::vector<uint32> newIndices;
+        newIndices.reserve(faceCount * 3u);
+        for (size_t face = 0; face < faceCount; ++face) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, static_cast<uint32>(face),
+                                       normal))
+                return false;
+            for (uint32 corner = 0; corner < 3u; ++corner) {
+                const uint32 src = oldIndices[face * 3u + corner];
+                Vertex3D created = oldVertices[src];
+                created.normal = normal;
+                newVertices.push_back(created);
+                if (!oldFlags.empty())
+                    newFlags.push_back(src < oldFlags.size() ? oldFlags[src]
+                                                             : 0u);
+                newIndices.push_back(
+                    static_cast<uint32>(newVertices.size() - 1u));
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(newVertices));
+        result.SetIndices(std::move(newIndices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(newFlags));
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Converts to smooth shading without changing topology: vertices at
+    /// coincident positions (within 1e-4 units) share the normalized sum of
+    /// adjacent face normals. Degenerate faces are skipped; if no valid face
+    /// normal exists the mesh is left untouched.
+    inline bool ShadeMeshSmooth(Mesh& mesh) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3u;
+        if (oldVertices.size() == 0u || faceCount == 0u) return false;
+        const float tolerance = 1e-4f;
+        struct PositionKey {
+            int64 x;
+            int64 y;
+            int64 z;
+            bool operator<(const PositionKey& other) const {
+                if (x != other.x) return x < other.x;
+                if (y != other.y) return y < other.y;
+                return z < other.z;
+            }
+        };
+        std::map<PositionKey, uint32> groups;
+        std::vector<uint32> vertexGroup(oldVertices.size(), 0u);
+        for (size_t i = 0; i < oldVertices.size(); ++i) {
+            const Vec3& p = oldVertices[i].position;
+            if (!IsFiniteVec3(p)) return false;
+            const PositionKey key{
+                static_cast<int64>(std::llround(p.x / tolerance)),
+                static_cast<int64>(std::llround(p.y / tolerance)),
+                static_cast<int64>(std::llround(p.z / tolerance))};
+            const auto it = groups.find(key);
+            if (it == groups.end()) {
+                const uint32 group = static_cast<uint32>(groups.size());
+                groups.emplace(key, group);
+                vertexGroup[i] = group;
+            } else {
+                vertexGroup[i] = it->second;
+            }
+        }
+        std::vector<Vec3> sums(groups.size(), Vec3(0.0f, 0.0f, 0.0f));
+        std::vector<uint8> used(groups.size(), 0u);
+        std::vector<std::vector<Vec3>> groupFaceNormals(groups.size());
+        for (size_t face = 0; face < faceCount; ++face) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, static_cast<uint32>(face),
+                                       normal))
+                continue;
+            for (uint32 corner = 0; corner < 3u; ++corner) {
+                const uint32 vertex = oldIndices[face * 3u + corner];
+                const uint32 group = vertexGroup[vertex];
+                bool duplicateNormal = false;
+                for (const Vec3& existing : groupFaceNormals[group]) {
+                    if (Vec3::Dot(existing, normal) > 1.0f - 1e-5f) {
+                        duplicateNormal = true;
+                        break;
+                    }
+                }
+                if (duplicateNormal) continue;
+                groupFaceNormals[group].push_back(normal);
+                sums[group] += normal;
+                used[group] = 1u;
+            }
+        }
+        std::vector<Vec3> groupNormals(groups.size(),
+                                       Vec3(0.0f, 0.0f, 0.0f));
+        bool anyValid = false;
+        for (size_t g = 0; g < groups.size(); ++g) {
+            if (used[g] == 0u) continue;
+            const float length = Vec3::Length(sums[g]);
+            if (!std::isfinite(length) || length <= 1e-8f) continue;
+            groupNormals[g] =
+                Vec3(sums[g].x / length, sums[g].y / length,
+                     sums[g].z / length);
+            anyValid = true;
+        }
+        if (!anyValid) return false;
+        std::vector<Vertex3D> updated = oldVertices;
+        for (size_t i = 0; i < updated.size(); ++i) {
+            const uint32 group = vertexGroup[i];
+            if (used[group] != 0u &&
+                Vec3::Length(groupNormals[group]) > 1e-8f)
+                updated[i].normal = groupNormals[group];
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

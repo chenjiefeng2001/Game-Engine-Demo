@@ -1940,6 +1940,14 @@ bool ViewportPanel::RecalculateSelectedMeshNormals() {
                        false);
 }
 
+bool ViewportPanel::ShadeSelectedMeshFlat() {
+  return ApplyMeshEdit([](Mesh& m) { return ShadeMeshFlat(m); }, true);
+}
+
+bool ViewportPanel::ShadeSelectedMeshSmooth() {
+  return ApplyMeshEdit([](Mesh& m) { return ShadeMeshSmooth(m); }, false);
+}
+
 bool ViewportPanel::SnapSelectedMeshVerticesToGrid(float grid) {
   if (!CanEditSelectedMeshElement()) return false;
   auto selected = m_SelectedObject.lock();
@@ -3752,6 +3760,13 @@ void ViewportPanel::HandleViewportContextMenu() {
           DuplicateSelectedMeshFaces();
         if (ImGui::MenuItem("Recalculate Normals", nullptr, false, canEdit))
           RecalculateSelectedMeshNormals();
+        if (ImGui::BeginMenu("Shading", canEdit)) {
+          if (ImGui::MenuItem("Shade Smooth"))
+            ShadeSelectedMeshSmooth();
+          if (ImGui::MenuItem("Shade Flat"))
+            ShadeSelectedMeshFlat();
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Snap Vertices to Grid", canEdit)) {
           if (ImGui::MenuItem("1.0")) SnapSelectedMeshVerticesToGrid(1.0f);
           if (ImGui::MenuItem("0.5")) SnapSelectedMeshVerticesToGrid(0.5f);
