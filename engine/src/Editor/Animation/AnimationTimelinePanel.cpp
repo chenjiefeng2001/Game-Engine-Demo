@@ -90,33 +90,51 @@ namespace Animation {
         if (!std::isfinite(m_Playhead) || m_Playhead < 0.0f) m_Playhead = 0.0f;
         ImGui::SameLine();
         if (ImGui::Button("Auto Tangents")) {
-            bool applied = false;
-            bool failed = false;
-            for (EditorAnimationTrack& track : m_State.Timeline().tracks) {
-                if (track.keyframes.size() < 2u) continue;
-                if (ComputeAutoAnimationTangents(track))
-                    applied = true;
-                else
-                    failed = true;
-            }
-            if (applied && !failed)
+            if (m_State.ApplyTangentPresetToAllTracks(
+                    EditorAnimationTangentMode::Auto))
                 SetStatus(true, "Auto tangents computed.", "");
             else
                 SetStatus(false, "", "Auto tangents unavailable or failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Linear Tangents")) {
-            bool applied = false;
-            for (EditorAnimationTrack& track : m_State.Timeline().tracks) {
-                if (track.keyframes.empty()) continue;
-                if (ApplyAnimationTangentPreset(
-                        track, EditorAnimationTangentMode::Linear))
-                    applied = true;
-            }
-            if (applied)
+            if (m_State.ApplyTangentPresetToAllTracks(
+                    EditorAnimationTangentMode::Linear))
                 SetStatus(true, "Linear tangents applied.", "");
             else
                 SetStatus(false, "", "No tracks with keyframes.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Key Auto")) {
+            if (m_State.SetSelectedKeyframeTangentMode(
+                    EditorAnimationTangentMode::Auto))
+                SetStatus(true, "Key tangents set to Auto.", "");
+            else
+                SetStatus(false, "", "Key Auto failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Key Linear")) {
+            if (m_State.SetSelectedKeyframeTangentMode(
+                    EditorAnimationTangentMode::Linear))
+                SetStatus(true, "Key tangents set to Linear.", "");
+            else
+                SetStatus(false, "", "Key Linear failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Key Stepped")) {
+            if (m_State.SetSelectedKeyframeTangentMode(
+                    EditorAnimationTangentMode::Stepped))
+                SetStatus(true, "Key tangents set to Stepped.", "");
+            else
+                SetStatus(false, "", "Key Stepped failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Key Free")) {
+            if (m_State.SetSelectedKeyframeTangentMode(
+                    EditorAnimationTangentMode::Free))
+                SetStatus(true, "Key tangents set to Free.", "");
+            else
+                SetStatus(false, "", "Key Free failed.");
         }
         if (ImGui::Button("Copy Key")) {
             if (m_State.CopySelectedKeyframe())
@@ -274,6 +292,22 @@ namespace Animation {
                 SetStatus(true, "Track reduced.", "");
             else
                 SetStatus(false, "", "Reduce failed.");
+        }
+        ImGui::Separator();
+        ImGui::InputFloat4("In Tangent", m_InTangent, "%.3f");
+        ImGui::InputFloat4("Out Tangent", m_OutTangent, "%.3f");
+        if (ImGui::Button("Apply Free Tangents")) {
+            std::array<float, 4> inTangent{};
+            std::array<float, 4> outTangent{};
+            for (int i = 0; i < 4; ++i) {
+                inTangent[i] = m_InTangent[i];
+                outTangent[i] = m_OutTangent[i];
+            }
+            if (m_State.SetSelectedKeyframeTangentHandles(inTangent,
+                                                          outTangent))
+                SetStatus(true, "Free tangents applied.", "");
+            else
+                SetStatus(false, "", "Free tangents failed.");
         }
         ImGui::InputText("Event Name", m_EventName, sizeof(m_EventName));
         ImGui::InputText("Event Payload", m_EventPayload,

@@ -83,6 +83,7 @@ namespace Animation {
     inline bool ApplyAnimationTangentPreset(
         EditorAnimationTrack& track, EditorAnimationTangentMode mode) {
         if (!track.IsValid() || track.keyframes.empty()) return false;
+        const EditorAnimationTrack before = track;
         for (EditorAnimationKeyframe& key : track.keyframes) {
             key.inMode = mode;
             key.outMode = mode;
@@ -93,8 +94,76 @@ namespace Animation {
                 key.outTangent = {0.0f, 0.0f, 0.0f, 0.0f};
             }
         }
-        if (mode == EditorAnimationTangentMode::Auto)
-            return ComputeAutoAnimationTangents(track);
+        if (mode == EditorAnimationTangentMode::Auto &&
+            !ComputeAutoAnimationTangents(track)) {
+            track = before;
+            return false;
+        }
+        if (!track.IsValid()) {
+            track = before;
+            return false;
+        }
+        return true;
+    }
+
+    /// Sets one keyframe's in/out tangent modes. Linear/Stepped/Constant
+    /// zeroes both numeric tangents; Auto recomputes automatic tangents for
+    /// the whole track (requires at least two keyframes); Free keeps the
+    /// existing numeric tangents. Fail-closed: restores @p track on failure.
+    inline bool SetAnimationKeyTangentMode(
+        EditorAnimationTrack& track, uint32 keyframeId,
+        EditorAnimationTangentMode mode) {
+        if (!track.IsValid()) return false;
+        EditorAnimationKeyframe* key =
+            FindEditorAnimationKeyframe(track, keyframeId);
+        if (!key) return false;
+        const EditorAnimationTrack before = track;
+        key->inMode = mode;
+        key->outMode = mode;
+        if (mode == EditorAnimationTangentMode::Linear ||
+            mode == EditorAnimationTangentMode::Stepped ||
+            mode == EditorAnimationTangentMode::Constant) {
+            key->inTangent = {0.0f, 0.0f, 0.0f, 0.0f};
+            key->outTangent = {0.0f, 0.0f, 0.0f, 0.0f};
+        }
+        if (mode == EditorAnimationTangentMode::Auto &&
+            !ComputeAutoAnimationTangents(track)) {
+            track = before;
+            return false;
+        }
+        if (!track.IsValid()) {
+            track = before;
+            return false;
+        }
+        return true;
+    }
+
+    /// Sets explicit free in/out tangent handles for one keyframe and marks
+    /// both modes Free. Rejects invalid track/key or non-finite values in
+    /// the track's dimension; restores @p track on failure.
+    inline bool SetAnimationKeyTangentHandles(
+        EditorAnimationTrack& track, uint32 keyframeId,
+        const std::array<float32, 4>& inTangent,
+        const std::array<float32, 4>& outTangent) {
+        if (!track.IsValid()) return false;
+        EditorAnimationKeyframe* key =
+            FindEditorAnimationKeyframe(track, keyframeId);
+        if (!key) return false;
+        const uint8 dimension = track.Dimension();
+        for (uint8 d = 0; d < dimension; ++d) {
+            if (!std::isfinite(inTangent[d]) ||
+                !std::isfinite(outTangent[d]))
+                return false;
+        }
+        const EditorAnimationTrack before = track;
+        key->inTangent = inTangent;
+        key->outTangent = outTangent;
+        key->inMode = EditorAnimationTangentMode::Free;
+        key->outMode = EditorAnimationTangentMode::Free;
+        if (!track.IsValid()) {
+            track = before;
+            return false;
+        }
         return true;
     }
 
