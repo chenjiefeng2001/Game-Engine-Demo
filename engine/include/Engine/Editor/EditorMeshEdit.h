@@ -4108,6 +4108,100 @@ namespace Engine {
         return true;
     }
 
+    /// Bends selected vertices around an axis line: the coordinate along
+    /// @p bendAxis maps to an arc in the (bendAxis, offsetAxis) plane with
+    /// total sweep @p angleDegrees (0 at the minimum bend-axis coordinate,
+    /// full angle at the maximum); vertices offset along
+    /// @p offsetAxis follow the concentric arc around @p pivot[offsetAxis].
+    /// Normals/tangents rotate by the local arc angle. Rejects equal/invalid
+    /// axes, zero/non-finite angle, degenerate extent and invalid vertices;
+    /// all-or-nothing.
+    inline bool BendMeshVertices(Mesh& mesh,
+                                 const std::vector<uint32>& vertices,
+                                 int bendAxis, int offsetAxis,
+                                 float angleDegrees, const Vec3& pivot) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() || bendAxis < 0 ||
+            bendAxis > 2 || offsetAxis < 0 || offsetAxis > 2 ||
+            bendAxis == offsetAxis || !std::isfinite(angleDegrees) ||
+            angleDegrees == 0.0f || !IsFiniteVec3(pivot))
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        float minCoord = oldVertices[selected.front()].position[bendAxis];
+        float maxCoord = minCoord;
+        for (uint32 v : selected) {
+            const float c = oldVertices[v].position[bendAxis];
+            minCoord = (std::min)(minCoord, c);
+            maxCoord = (std::max)(maxCoord, c);
+        }
+        const float length = maxCoord - minCoord;
+        if (!std::isfinite(length) || length <= 1e-8f) return false;
+        const float totalAngle =
+            angleDegrees * 3.14159265358979323846f / 180.0f;
+        if (!std::isfinite(totalAngle) || std::fabs(totalAngle) <= 1e-8f)
+            return false;
+        const float radius = length / totalAngle;
+        if (!std::isfinite(radius) || std::fabs(radius) <= 1e-8f)
+            return false;
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            const Vertex3D& src = oldVertices[v];
+            const float x =
+                (src.position[bendAxis] - minCoord) / length;
+            const float theta = totalAngle * x;
+            const float sinTheta = std::sin(theta);
+            const float cosTheta = std::cos(theta);
+            const float y = src.position[offsetAxis] - pivot[offsetAxis];
+            const float radial = radius - y;
+            Vertex3D& dst = updated[v];
+            dst.position[bendAxis] =
+                minCoord + radial * sinTheta;
+            dst.position[offsetAxis] =
+                pivot[offsetAxis] + radius - radial * cosTheta;
+            auto rotateVector = [&](float& vb, float& vo) {
+                const float oldB = vb;
+                const float oldO = vo;
+                vb = cosTheta * oldB - sinTheta * oldO;
+                vo = sinTheta * oldB + cosTheta * oldO;
+            };
+            Vec3 normal = src.normal;
+            float nb = normal[bendAxis];
+            float no = normal[offsetAxis];
+            rotateVector(nb, no);
+            normal[bendAxis] = nb;
+            normal[offsetAxis] = no;
+            const float nLen = Vec3::Length(normal);
+            if (nLen > 1e-8f)
+                dst.normal = Vec3(normal.x / nLen, normal.y / nLen,
+                                  normal.z / nLen);
+            Vec3 tangent(src.tangent.x, src.tangent.y, src.tangent.z);
+            float tb = tangent[bendAxis];
+            float to = tangent[offsetAxis];
+            rotateVector(tb, to);
+            tangent[bendAxis] = tb;
+            tangent[offsetAxis] = to;
+            const float tLen = Vec3::Length(tangent);
+            if (tLen > 1e-8f)
+                tangent = Vec3(tangent.x / tLen, tangent.y / tLen,
+                               tangent.z / tLen);
+            dst.tangent = Vec4(tangent.x, tangent.y, tangent.z,
+                               src.tangent.w);
+            if (!IsFiniteVec3(dst.position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
@@ -4131,6 +4225,7 @@ namespace Engine {
         Twist,             ///< Twist around `axis` by `amount` degrees
         Taper,             ///< Taper along `axis` to `amount` factor
         RadialArray,       ///< `count` copies around `axis`, `amount` step degrees
+        Bend,              ///< Bend along `axis` into `(axis+1)%3` by `amount` degrees
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -4150,6 +4245,7 @@ namespace Engine {
             case MeshModifierType::Twist:
             case MeshModifierType::Taper:
             case MeshModifierType::RadialArray:
+            case MeshModifierType::Bend:
                 return true;
         }
         return false;
@@ -4337,6 +4433,36 @@ namespace Engine {
                          RadialArrayMeshGeometry(working, modifier.axis, center,
                                                  modifier.count,
                                                  modifier.amount);
+                    break;
+                }
+                case MeshModifierType::Bend: {
+                    Vec3 center(0.0f, 0.0f, 0.0f);
+                    if (!working.GetVertices().empty()) {
+                        Vec3 minP = working.GetVertices().front().position;
+                        Vec3 maxP = minP;
+                        for (const Vertex3D& vertex : working.GetVertices()) {
+                            minP.x = (std::min)(minP.x, vertex.position.x);
+                            minP.y = (std::min)(minP.y, vertex.position.y);
+                            minP.z = (std::min)(minP.z, vertex.position.z);
+                            maxP.x = (std::max)(maxP.x, vertex.position.x);
+                            maxP.y = (std::max)(maxP.y, vertex.position.y);
+                            maxP.z = (std::max)(maxP.z, vertex.position.z);
+                        }
+                        center = Vec3((minP.x + maxP.x) * 0.5f,
+                                      (minP.y + maxP.y) * 0.5f,
+                                      (minP.z + maxP.z) * 0.5f);
+                    }
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    const int bendAxis = modifier.axis;
+                    const int offsetAxis = (modifier.axis + 1) % 3;
+                    ok = modifier.amount != 0.0f && !vertices.empty() &&
+                         BendMeshVertices(working, vertices, bendAxis,
+                                          offsetAxis, modifier.amount, center);
                     break;
                 }
             }

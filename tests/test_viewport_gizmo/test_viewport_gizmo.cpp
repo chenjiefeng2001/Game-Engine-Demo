@@ -8267,6 +8267,70 @@ TEST(EditorMeshTopologyOps, SpinFaceRegionSweepsBridgedSegments) {
     EXPECT_FALSE(vp.SpinSelectedMeshFaces(90.0f, 2, 4u));
 }
 
+TEST(EditorMeshTopologyOps, BendDeformerModifierAndWrapper) {
+    using namespace Engine;
+    auto makeStrip = []() {
+        std::vector<Vertex3D> vertices(3);
+        vertices[0].position = Vec3(0, 0, 0);
+        vertices[1].position = Vec3(2, 0, 0);
+        vertices[2].position = Vec3(1, 1, 0);
+        for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+        return Mesh(vertices, std::vector<uint32>{0, 1, 2});
+    };
+    const float radius = 4.0f / 3.14159265f;
+    Mesh bent = makeStrip();
+    ASSERT_TRUE(BendMeshVertices(bent, {0, 1, 2}, 0, 1, 90.0f,
+                                 Vec3(0, 0, 0)));
+    EXPECT_NEAR(bent.GetVertices()[0].position.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(bent.GetVertices()[0].position.y, 0.0f, 1e-4f);
+    EXPECT_NEAR(bent.GetVertices()[1].position.x, radius, 1e-4f);
+    EXPECT_NEAR(bent.GetVertices()[1].position.y, radius, 1e-4f);
+    EXPECT_TRUE(std::isfinite(bent.GetVertices()[2].position.x));
+    EXPECT_TRUE(std::isfinite(bent.GetVertices()[2].position.y));
+    Mesh unchanged = makeStrip();
+    EXPECT_FALSE(BendMeshVertices(unchanged, {0, 1, 2}, 0, 0, 90.0f,
+                                  Vec3(0, 0, 0)));
+    EXPECT_FALSE(BendMeshVertices(unchanged, {0, 1, 2}, 0, 1, 0.0f,
+                                  Vec3(0, 0, 0)));
+    EXPECT_FALSE(BendMeshVertices(
+        unchanged, {0, 1, 2}, 0, 1,
+        std::numeric_limits<float>::quiet_NaN(), Vec3(0, 0, 0)));
+    EXPECT_FALSE(BendMeshVertices(unchanged, {1}, 0, 1, 90.0f,
+                                  Vec3(0, 0, 0)));
+    EXPECT_FLOAT_EQ(unchanged.GetVertices()[1].position.x, 2.0f);
+
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::Bend, 90.0f, true, 0}};
+    Mesh modifierBend = makeStrip();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierBend, mods));
+    EXPECT_TRUE(ValidateMeshIndices(modifierBend));
+    EXPECT_NE(modifierBend.GetVertices()[1].position.x, 2.0f);
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(), "Bend");
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::Bend);
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Bend, 0.0f, true, 0}));
+
+    auto obj = std::make_shared<GameObject>("BendObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(makeStrip()));
+    ViewportPanel vp("bend-wrapper");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 1, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 2, 0, 0.0f});
+    ASSERT_TRUE(vp.BendSelectedMeshVertices(0, 1, 90.0f));
+    EXPECT_TRUE(std::isfinite(mc->GetMesh()->GetVertices()[1].position.x));
+    EXPECT_NE(mc->GetMesh()->GetVertices()[1].position.x, 2.0f);
+    EXPECT_FALSE(vp.BendSelectedMeshVertices(0, 0, 90.0f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
