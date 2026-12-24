@@ -37,6 +37,7 @@ extern "C" {
 #include "Engine/Editor/EditorSurfaceBrush.h"
 #include "Engine/Editor/EditorUvDocument.h"
 #include "Engine/Editor/EditorUvSelection.h"
+#include "Engine/Editor/EditorUvUnwrap.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -4358,6 +4359,201 @@ TEST(EditorUvSelection, SyncsWithMeshSelectionBothWays) {
     ASSERT_TRUE(controller.SyncToMeshSelection(meshVertices, meshFaces));
     EXPECT_EQ(meshFaces, (std::vector<uint32>{0, 1}))
         << "failed sync must not mutate selection";
+}
+
+TEST(EditorUvUnwrap, PlanarBoxAndCylindricalProjections) {
+    std::vector<Engine::Vertex3D> vertices = {
+        Engine::Vertex3D(), Engine::Vertex3D(), Engine::Vertex3D()};
+    vertices[0].position = Engine::Vec3(1.0f, 2.0f, 3.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 0.0f, 4.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 4.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    Engine::UvDocument doc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(mesh, 0, doc));
+
+    ASSERT_TRUE(Engine::ProjectPlanarUvDocument(
+        mesh, doc, Engine::UvProjectionAxis::Z, 2.0f,
+        Engine::Vec2(0.5f, 0.25f)));
+    EXPECT_NEAR(doc.uvs[0].x, 1.0f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[0].y, 1.25f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[1].x, 1.5f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[2].y, 2.25f, 1e-6f);
+    ASSERT_TRUE(Engine::ProjectPlanarUvDocument(
+        mesh, doc, Engine::UvProjectionAxis::X, 2.0f,
+        Engine::Vec2(0.5f, 0.25f)));
+    EXPECT_NEAR(doc.uvs[0].x, 2.0f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[0].y, 1.25f, 1e-6f);
+
+    const auto backup = doc.uvs;
+    EXPECT_FALSE(Engine::ProjectPlanarUvDocument(
+        mesh, doc, Engine::UvProjectionAxis::Z, 0.0f));
+    EXPECT_FALSE(Engine::ProjectPlanarUvDocument(
+        mesh, doc, Engine::UvProjectionAxis::Z, 1.0f,
+        Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f)));
+    EXPECT_EQ(doc.uvs, backup);
+
+    // Three disconnected axis-aligned triangles -> +Z, +X and -Y dominant.
+    std::vector<Engine::Vertex3D> boxVerts(9);
+    const Engine::Vec3 boxPositions[9] = {
+        {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        {2.0f, 4.0f, 5.0f}, {2.0f, 5.0f, 5.0f}, {2.0f, 4.0f, 6.0f},
+        {7.0f, 8.0f, 9.0f}, {8.0f, 8.0f, 9.0f}, {7.0f, 8.0f, 10.0f}};
+    for (int i = 0; i < 9; ++i) boxVerts[i].position = boxPositions[i];
+    Engine::Mesh boxMesh(boxVerts, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    Engine::UvDocument boxDoc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(boxMesh, 0, boxDoc));
+    ASSERT_TRUE(Engine::ProjectBoxUvDocument(boxMesh, boxDoc));
+    EXPECT_EQ(boxDoc.uvs[1], Engine::Vec2(1.0f, 0.0f));
+    EXPECT_EQ(boxDoc.uvs[2], Engine::Vec2(0.0f, 1.0f));
+    EXPECT_EQ(boxDoc.uvs[3], Engine::Vec2(5.0f, 4.0f));
+    EXPECT_EQ(boxDoc.uvs[4], Engine::Vec2(5.0f, 5.0f));
+    EXPECT_EQ(boxDoc.uvs[5], Engine::Vec2(6.0f, 4.0f));
+    EXPECT_EQ(boxDoc.uvs[6], Engine::Vec2(7.0f, 9.0f));
+    EXPECT_EQ(boxDoc.uvs[7], Engine::Vec2(8.0f, 9.0f));
+    EXPECT_EQ(boxDoc.uvs[8], Engine::Vec2(7.0f, 10.0f));
+
+    std::vector<Engine::Vertex3D> cylVerts(3);
+    cylVerts[0].position = Engine::Vec3(1.0f, 0.0f, 2.0f);
+    cylVerts[1].position = Engine::Vec3(0.0f, 1.0f, 4.0f);
+    cylVerts[2].position = Engine::Vec3(0.0f, -1.0f, 6.0f);
+    Engine::Mesh cylMesh(cylVerts, {0, 1, 2});
+    Engine::UvDocument cylDoc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(cylMesh, 0, cylDoc));
+    ASSERT_TRUE(Engine::ProjectCylindricalUvDocument(
+        cylMesh, cylDoc, Engine::UvProjectionAxis::Z, 2.0f, 0.5f));
+    EXPECT_NEAR(cylDoc.uvs[0].x, 0.5f, 1e-5f);
+    EXPECT_NEAR(cylDoc.uvs[0].y, 1.5f, 1e-5f);
+    EXPECT_NEAR(cylDoc.uvs[1].x, 0.75f, 1e-5f);
+    EXPECT_NEAR(cylDoc.uvs[1].y, 2.5f, 1e-5f);
+    EXPECT_NEAR(cylDoc.uvs[2].x, 0.25f, 1e-5f);
+    EXPECT_NEAR(cylDoc.uvs[2].y, 3.5f, 1e-5f);
+    EXPECT_FALSE(Engine::ProjectCylindricalUvDocument(
+        cylMesh, cylDoc, Engine::UvProjectionAxis::Z, -1.0f));
+    EXPECT_TRUE(Engine::ValidateUvDocumentForMesh(cylMesh, cylDoc));
+}
+
+TEST(EditorUvUnwrap, UnfoldPreservesEdgeLengthsAndAngles) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 1, 3, 2});
+    Engine::UvDocument doc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(mesh, 0, doc));
+    std::vector<Engine::UvIsland> islands;
+    ASSERT_TRUE(Engine::UnfoldUvIslands(mesh, doc, &islands));
+    ASSERT_EQ(islands.size(), 1u);
+    EXPECT_NEAR(islands[0].uvArea, 1.0f, 1e-5f);
+
+    EXPECT_NEAR(doc.uvs[0].x, 0.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[0].y, 0.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[1].x, 1.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].x, 0.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].y, 1.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].x, 1.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[3].y, 1.0f, 1e-5f);
+
+    // Every UV edge length matches its 3D counterpart.
+    for (size_t t = 0; t < doc.triangles.size() / 3; ++t) {
+        for (int e = 0; e < 3; ++e) {
+            const uint32 a = doc.triangles[t * 3 + e];
+            const uint32 b = doc.triangles[t * 3 + (e + 1) % 3];
+            EXPECT_NEAR(Engine::Vec2::Distance(doc.uvs[a], doc.uvs[b]),
+                        Engine::Vec3::Length(vertices[a].position -
+                                             vertices[b].position),
+                        1e-4f);
+        }
+    }
+
+    std::vector<Engine::Vertex3D> degenerate(3);
+    degenerate[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    degenerate[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    degenerate[2].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    Engine::Mesh badMesh(degenerate, {0, 1, 2});
+    Engine::UvDocument badDoc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(badMesh, 0, badDoc));
+    badDoc.uvs[0] = Engine::Vec2(0.25f, 0.75f);
+    const auto badBefore = badDoc.uvs;
+    EXPECT_FALSE(Engine::UnfoldUvIslands(badMesh, badDoc));
+    EXPECT_EQ(badDoc.uvs, badBefore);
+}
+
+TEST(EditorUvUnwrap, PackEqualizesDensityPadsAndAvoidsOverlap) {
+    std::vector<Engine::Vertex3D> vertices(6);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(10.0f, 0.0f, 0.0f);
+    vertices[4].position = Engine::Vec3(12.0f, 0.0f, 0.0f);
+    vertices[5].position = Engine::Vec3(10.0f, 2.0f, 0.0f);
+    for (int i = 0; i < 3; ++i)
+        vertices[i].texCoord =
+            (i == 0 ? Engine::Vec2(0.0f, 0.0f)
+                    : (i == 1 ? Engine::Vec2(1.0f, 0.0f)
+                              : Engine::Vec2(0.0f, 1.0f)));
+    vertices[3].texCoord = Engine::Vec2(0.0f, 0.0f);
+    vertices[4].texCoord = Engine::Vec2(1.0f, 0.0f);
+    vertices[5].texCoord = Engine::Vec2(0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 3, 4, 5});
+    Engine::UvDocument doc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(mesh, 0, doc));
+    const auto originalUvs = doc.uvs;
+    const float padding = 0.05f;
+
+    std::vector<Engine::UvIsland> islands;
+    ASSERT_TRUE(Engine::PackUvIslands(mesh, doc, padding, &islands));
+    ASSERT_EQ(islands.size(), 2u);
+    for (const Engine::Vec2& uv : doc.uvs) {
+        EXPECT_GE(uv.x, padding - 1e-5f);
+        EXPECT_GE(uv.y, padding - 1e-5f);
+        EXPECT_LE(uv.x, 1.0f - padding + 1e-5f);
+        EXPECT_LE(uv.y, 1.0f - padding + 1e-5f);
+    }
+
+    Engine::UvDocumentMetrics metrics;
+    ASSERT_TRUE(Engine::ComputeUvDocumentMetrics(mesh, doc, metrics));
+    EXPECT_EQ(metrics.overlappingPairs, 0u);
+    EXPECT_NEAR(metrics.overlappingUvArea, 0.0f, 1e-6f);
+
+    const float area3D0 = 0.5f;
+    const float area3D1 = 2.0f;
+    const float density0 = islands[0].uvArea / area3D0;
+    const float density1 = islands[1].uvArea / area3D1;
+    EXPECT_NEAR(density0, density1, 1e-4f) << "equal texel density";
+    EXPECT_NEAR(islands[1].uvArea, islands[0].uvArea * 4.0f, 1e-4f);
+
+    const Engine::UvIsland& a = islands[0];
+    const Engine::UvIsland& b = islands[1];
+    const float gapX = (std::max)(a.boundsMin.x - b.boundsMax.x,
+                                  b.boundsMin.x - a.boundsMax.x);
+    const float gapY = (std::max)(a.boundsMin.y - b.boundsMax.y,
+                                  b.boundsMin.y - a.boundsMax.y);
+    EXPECT_GE((std::max)(gapX, gapY), padding - 1e-5f);
+
+    Engine::UvDocument second;
+    ASSERT_TRUE(Engine::ExtractUvDocument(mesh, 0, second));
+    ASSERT_TRUE(Engine::PackUvIslands(mesh, second, padding));
+    for (size_t i = 0; i < doc.uvs.size(); ++i) {
+        EXPECT_NEAR(doc.uvs[i].x, second.uvs[i].x, 1e-5f);
+        EXPECT_NEAR(doc.uvs[i].y, second.uvs[i].y, 1e-5f);
+    }
+
+    Engine::UvDocument rejected;
+    rejected.channel = 0;
+    rejected.uvs = originalUvs;
+    rejected.triangles = doc.triangles;
+    const auto rejectedBefore = rejected.uvs;
+    EXPECT_FALSE(Engine::PackUvIslands(mesh, rejected, -0.1f));
+    EXPECT_FALSE(Engine::PackUvIslands(mesh, rejected, 0.5f));
+    EXPECT_EQ(rejected.uvs, rejectedBefore);
+
+    Engine::UvDocument degenerate = rejected;
+    for (auto& uv : degenerate.uvs) uv = Engine::Vec2(0.0f, 0.0f);
+    const auto degenerateBefore = degenerate.uvs;
+    EXPECT_FALSE(Engine::PackUvIslands(mesh, degenerate, padding));
+    EXPECT_EQ(degenerate.uvs, degenerateBefore);
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
