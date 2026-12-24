@@ -427,6 +427,12 @@ namespace Engine {
                                      float maxAngleDegrees);
         /// Selects faces with triangle area in [minArea, maxArea] (face mode).
         bool SelectMeshFacesByArea(float minArea, float maxArea);
+        /// Selects mesh sub-elements inside a screen-space rectangle of the
+        /// current selection mode (touch by default, or fully-inside).
+        bool SelectMeshSubElementsInScreenRect(
+            const Mat4& viewProjection, float viewportWidth,
+            float viewportHeight, float minX, float minY, float maxX,
+            float maxY, bool additive = false, bool fullyInside = false);
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
