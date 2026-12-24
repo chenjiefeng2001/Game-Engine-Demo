@@ -1,0 +1,257 @@
+#pragma once
+
+/**
+ * @file EditorMeshSelectionTools.h
+ * @brief Mainstream mesh edit selection predicates (9.448).
+ *
+ * Pure topology helpers for boundary, non-manifold, loose geometry and
+ * face filters by normal/area. All functions validate input and return
+ * deterministic sorted element ids without mutating the mesh.
+ */
+
+#include "Engine/Editor/EditorMeshEdit.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace Engine {
+
+    struct MeshSelectionElements {
+        std::vector<uint32> vertices;
+        std::vector<uint32> edges;
+        std::vector<uint32> faces;
+
+        const std::vector<uint32>& ForMode(SelectionMode mode) const {
+            if (mode == SelectionMode::Vertex) return vertices;
+            if (mode == SelectionMode::Edge) return edges;
+            if (mode == SelectionMode::Face) return faces;
+            static const std::vector<uint32> empty;
+            return empty;
+        }
+    };
+
+    namespace MeshSelectionDetail {
+        inline uint64 EdgeKey(uint32 a, uint32 b) {
+            return (static_cast<uint64>((std::min)(a, b)) << 32) |
+                   static_cast<uint64>((std::max)(a, b));
+        }
+
+        inline void SortUnique(std::vector<uint32>& values) {
+            std::sort(values.begin(), values.end());
+            values.erase(std::unique(values.begin(), values.end()),
+                         values.end());
+        }
+
+        struct EdgeUse {
+            uint32 count = 0;
+            uint32 firstEdgeId = 0;
+            uint32 firstFace = 0;
+        };
+    } // namespace MeshSelectionDetail
+
+    /// Selects boundary elements: edges used by exactly one triangle, their
+    /// endpoint vertices and adjacent faces. Returns false on invalid mesh or
+    /// when the mesh has no boundary.
+    inline bool FindMeshBoundarySelection(const Mesh& mesh,
+                                           MeshSelectionElements& out) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        std::map<uint64, MeshSelectionDetail::EdgeUse> edges;
+        const size_t faceCount = indices.size() / 3u;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3 + e];
+                const uint32 b = indices[face * 3 + (e + 1) % 3];
+                if (a == b) return false;
+                const uint64 key = MeshSelectionDetail::EdgeKey(a, b);
+                auto it = edges.find(key);
+                if (it == edges.end()) {
+                    MeshSelectionDetail::EdgeUse use;
+                    use.count = 1;
+                    use.firstEdgeId =
+                        static_cast<uint32>(face * 3 + e);
+                    use.firstFace = static_cast<uint32>(face);
+                    edges.emplace(key, use);
+                } else {
+                    ++it->second.count;
+                }
+            }
+        }
+        MeshSelectionElements result;
+        for (const auto& entry : edges) {
+            const MeshSelectionDetail::EdgeUse& use = entry.second;
+            if (use.count != 1u) continue;
+            const uint32 a = static_cast<uint32>(entry.first >> 32);
+            const uint32 b = static_cast<uint32>(entry.first & 0xFFFFFFFFu);
+            result.edges.push_back(use.firstEdgeId);
+            result.vertices.push_back(a);
+            result.vertices.push_back(b);
+            result.faces.push_back(use.firstFace);
+        }
+        MeshSelectionDetail::SortUnique(result.vertices);
+        MeshSelectionDetail::SortUnique(result.edges);
+        MeshSelectionDetail::SortUnique(result.faces);
+        if (result.vertices.empty() && result.edges.empty() &&
+            result.faces.empty())
+            return false;
+        out = std::move(result);
+        return true;
+    }
+
+    /// Selects non-manifold elements: edges shared by more than two
+    /// triangles, their endpoint vertices, incident faces and loose (face
+    /// unreferenced) vertices. Boundary edges are handled separately by
+    /// SelectMeshBoundaryElements. Returns false when none are found.
+    inline bool FindMeshNonManifoldSelection(const Mesh& mesh,
+                                              MeshSelectionElements& out) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t vertexCount = mesh.GetVertices().size();
+        if (indices.empty()) return false;
+        std::map<uint64, MeshSelectionDetail::EdgeUse> edges;
+        const size_t faceCount = indices.size() / 3u;
+        std::vector<bool> referenced(vertexCount, false);
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3 + e];
+                const uint32 b = indices[face * 3 + (e + 1) % 3];
+                referenced[a] = true;
+                referenced[b] = true;
+                const uint64 key = MeshSelectionDetail::EdgeKey(a, b);
+                auto it = edges.find(key);
+                if (it == edges.end()) {
+                    MeshSelectionDetail::EdgeUse use;
+                    use.count = 1;
+                    use.firstEdgeId = static_cast<uint32>(face * 3 + e);
+                    use.firstFace = static_cast<uint32>(face);
+                    edges.emplace(key, use);
+                } else {
+                    ++it->second.count;
+                }
+            }
+        }
+        MeshSelectionElements result;
+        for (const auto& entry : edges) {
+            const MeshSelectionDetail::EdgeUse& use = entry.second;
+            if (use.count <= 2u) continue;
+            const uint32 a = static_cast<uint32>(entry.first >> 32);
+            const uint32 b = static_cast<uint32>(entry.first & 0xFFFFFFFFu);
+            result.edges.push_back(use.firstEdgeId);
+            result.vertices.push_back(a);
+            result.vertices.push_back(b);
+        }
+        for (size_t face = 0; face < faceCount; ++face) {
+            bool incidentToNonManifold = false;
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3 + e];
+                const uint32 b = indices[face * 3 + (e + 1) % 3];
+                const auto it = edges.find(
+                    MeshSelectionDetail::EdgeKey(a, b));
+                if (it != edges.end() && it->second.count > 2u) {
+                    incidentToNonManifold = true;
+                    break;
+                }
+            }
+            if (incidentToNonManifold)
+                result.faces.push_back(static_cast<uint32>(face));
+        }
+        for (size_t v = 0; v < vertexCount; ++v) {
+            if (!referenced[v]) result.vertices.push_back(static_cast<uint32>(v));
+        }
+        MeshSelectionDetail::SortUnique(result.vertices);
+        MeshSelectionDetail::SortUnique(result.edges);
+        MeshSelectionDetail::SortUnique(result.faces);
+        if (result.vertices.empty() && result.edges.empty() &&
+            result.faces.empty())
+            return false;
+        out = std::move(result);
+        return true;
+    }
+
+    /// Selects vertices not referenced by any triangle. Faces/edge lists are
+    /// empty because this mesh representation stores only triangle faces.
+    inline bool FindMeshLooseSelection(const Mesh& mesh,
+                                        MeshSelectionElements& out) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const size_t vertexCount = mesh.GetVertices().size();
+        if (vertexCount == 0) return false;
+        std::vector<bool> referenced(vertexCount, false);
+        for (uint32 index : mesh.GetIndices()) referenced[index] = true;
+        MeshSelectionElements result;
+        for (size_t v = 0; v < vertexCount; ++v) {
+            if (!referenced[v]) result.vertices.push_back(static_cast<uint32>(v));
+        }
+        if (result.vertices.empty()) return false;
+        out = std::move(result);
+        return true;
+    }
+
+    /// Selects faces whose geometric normal lies within @p maxAngleDegrees
+    /// of @p referenceNormal. Invalid mesh/normal/angle returns false.
+    inline bool FindMeshFacesByNormal(const Mesh& mesh,
+                                        const Vec3& referenceNormal,
+                                        float maxAngleDegrees,
+                                        std::vector<uint32>& outFaces) {
+        if (!ValidateMeshIndices(mesh) || !IsFiniteVec3(referenceNormal) ||
+            !std::isfinite(maxAngleDegrees) || maxAngleDegrees < 0.0f ||
+            maxAngleDegrees > 180.0f)
+            return false;
+        const float refLength = Vec3::Length(referenceNormal);
+        if (refLength <= 1e-8f) return false;
+        const Vec3 reference(referenceNormal.x / refLength,
+                             referenceNormal.y / refLength,
+                             referenceNormal.z / refLength);
+        const float threshold = std::cos(maxAngleDegrees *
+                                         3.14159265358979323846f / 180.0f);
+        std::vector<uint32> faces;
+        const size_t faceCount = mesh.GetIndices().size() / 3u;
+        for (size_t face = 0; face < faceCount; ++face) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, static_cast<uint32>(face),
+                                       normal))
+                continue;
+            const float dot = Vec3::Dot(normal, reference);
+            if (dot >= threshold - 1e-6f)
+                faces.push_back(static_cast<uint32>(face));
+        }
+        if (faces.empty()) return false;
+        outFaces = std::move(faces);
+        return true;
+    }
+
+    /// Selects faces with triangle area in the inclusive range
+    /// [@p minArea, @p maxArea]. Invalid bounds/mesh returns false.
+    inline bool FindMeshFacesByArea(const Mesh& mesh, float minArea,
+                                      float maxArea,
+                                      std::vector<uint32>& outFaces) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(minArea) ||
+            !std::isfinite(maxArea) || minArea < 0.0f || maxArea < minArea)
+            return false;
+        std::vector<uint32> faces;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        const size_t faceCount = indices.size() / 3u;
+        for (size_t face = 0; face < faceCount; ++face) {
+            const Vec3& p0 = vertices[indices[face * 3]].position;
+            const Vec3& p1 = vertices[indices[face * 3 + 1]].position;
+            const Vec3& p2 = vertices[indices[face * 3 + 2]].position;
+            const Vec3 cross =
+                Vec3::Cross(Vec3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z),
+                            Vec3(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z));
+            const float area = 0.5f * Vec3::Length(cross);
+            if (!std::isfinite(area)) continue;
+            if (area >= minArea - 1e-6f && area <= maxArea + 1e-6f)
+                faces.push_back(static_cast<uint32>(face));
+        }
+        if (faces.empty()) return false;
+        outFaces = std::move(faces);
+        return true;
+    }
+
+} // namespace Engine

@@ -1,5 +1,6 @@
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/EditorMeshProportional.h"
+#include "Engine/Editor/EditorMeshSelectionTools.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -2041,6 +2042,100 @@ bool ViewportPanel::SelectMeshFacesByMaterial(uint32 materialIndex) {
   return !m_SubElementSelection.empty();
 }
 
+bool ViewportPanel::SelectMeshBoundary() {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  MeshSelectionElements elements;
+  if (!FindMeshBoundarySelection(*mesh, elements)) return false;
+  const std::vector<uint32>& ids = elements.ForMode(m_SelectionMode);
+  if (ids.empty()) return false;
+  ClearSelectedSubElement();
+  for (uint32 id : ids) {
+    if (m_SelectionMode == SelectionMode::Vertex)
+      AddSelectedSubElement({SelectionMode::Vertex, id, 0, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Edge)
+      AddSelectedSubElement({SelectionMode::Edge, id, id / 3u, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Face)
+      AddSelectedSubElement({SelectionMode::Face, id, id, 0.0f});
+  }
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshNonManifold() {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  MeshSelectionElements elements;
+  if (!FindMeshNonManifoldSelection(*mesh, elements)) return false;
+  const std::vector<uint32>& ids = elements.ForMode(m_SelectionMode);
+  if (ids.empty()) return false;
+  ClearSelectedSubElement();
+  for (uint32 id : ids) {
+    if (m_SelectionMode == SelectionMode::Vertex)
+      AddSelectedSubElement({SelectionMode::Vertex, id, 0, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Edge)
+      AddSelectedSubElement({SelectionMode::Edge, id, id / 3u, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Face)
+      AddSelectedSubElement({SelectionMode::Face, id, id, 0.0f});
+  }
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshLooseVertices() {
+  if (m_SelectionMode != SelectionMode::Vertex) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  MeshSelectionElements elements;
+  if (!FindMeshLooseSelection(*mesh, elements) || elements.vertices.empty())
+    return false;
+  ClearSelectedSubElement();
+  for (uint32 v : elements.vertices)
+    AddSelectedSubElement({SelectionMode::Vertex, v, 0, 0.0f});
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshFacesByNormal(const Vec3& referenceNormal,
+                                            float maxAngleDegrees) {
+  if (m_SelectionMode != SelectionMode::Face) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> faces;
+  if (!FindMeshFacesByNormal(*mesh, referenceNormal, maxAngleDegrees, faces))
+    return false;
+  ClearSelectedSubElement();
+  for (uint32 face : faces)
+    AddSelectedSubElement({SelectionMode::Face, face, face, 0.0f});
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshFacesByArea(float minArea, float maxArea) {
+  if (m_SelectionMode != SelectionMode::Face) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> faces;
+  if (!FindMeshFacesByArea(*mesh, minArea, maxArea, faces)) return false;
+  ClearSelectedSubElement();
+  for (uint32 face : faces)
+    AddSelectedSubElement({SelectionMode::Face, face, face, 0.0f});
+  return !m_SubElementSelection.empty();
+}
+
 namespace {
 // Corner vertex indices of a sub-element hit (1 for a vertex, 2 for an edge,
 // 3 for a face).
@@ -2761,6 +2856,39 @@ void ViewportPanel::HandleViewportContextMenu() {
           SelectLinkedMeshSubElements();
         if (ImGui::MenuItem("Select Edge Loop", nullptr, false, canEdit))
           SelectMeshEdgeLoop();
+        if (ImGui::BeginMenu("Select Advanced", canEdit)) {
+          if (ImGui::MenuItem("Boundary"))
+            SelectMeshBoundary();
+          if (ImGui::MenuItem("Non-Manifold"))
+            SelectMeshNonManifold();
+          if (ImGui::MenuItem("Loose Vertices"))
+            SelectMeshLooseVertices();
+          if (ImGui::BeginMenu("Faces by Normal")) {
+            if (ImGui::MenuItem("+X"))
+              SelectMeshFacesByNormal(Vec3(1, 0, 0), 5.0f);
+            if (ImGui::MenuItem("-X"))
+              SelectMeshFacesByNormal(Vec3(-1, 0, 0), 5.0f);
+            if (ImGui::MenuItem("+Y"))
+              SelectMeshFacesByNormal(Vec3(0, 1, 0), 5.0f);
+            if (ImGui::MenuItem("-Y"))
+              SelectMeshFacesByNormal(Vec3(0, -1, 0), 5.0f);
+            if (ImGui::MenuItem("+Z"))
+              SelectMeshFacesByNormal(Vec3(0, 0, 1), 5.0f);
+            if (ImGui::MenuItem("-Z"))
+              SelectMeshFacesByNormal(Vec3(0, 0, -1), 5.0f);
+            ImGui::EndMenu();
+          }
+          if (ImGui::BeginMenu("Faces by Area")) {
+            if (ImGui::MenuItem("Small (0 - 0.25)"))
+              SelectMeshFacesByArea(0.0f, 0.25f);
+            if (ImGui::MenuItem("Medium (0.25 - 1)"))
+              SelectMeshFacesByArea(0.25f, 1.0f);
+            if (ImGui::MenuItem("Large (>= 1)"))
+              SelectMeshFacesByArea(1.0f, 1e9f);
+            ImGui::EndMenu();
+          }
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Smooth Selected Vertices (0.5)", nullptr, false,
                             canEdit))
           SmoothSelectedMeshVertices(0.5f);

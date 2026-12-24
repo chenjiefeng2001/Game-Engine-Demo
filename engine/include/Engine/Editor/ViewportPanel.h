@@ -402,6 +402,18 @@ namespace Engine {
         bool GrowMeshSubElementSelection();
         /// Removes selected elements that touch an unselected neighbour.
         bool ShrinkMeshSubElementSelection();
+        // ── Mainstream mesh selection filters (9.448) ──
+        /// Selects boundary vertices/edges/faces for the current mode.
+        bool SelectMeshBoundary();
+        /// Selects non-manifold vertices/edges/faces and loose vertices.
+        bool SelectMeshNonManifold();
+        /// Selects vertices not referenced by any face (vertex mode).
+        bool SelectMeshLooseVertices();
+        /// Selects faces within an angle of a reference normal (face mode).
+        bool SelectMeshFacesByNormal(const Vec3& referenceNormal,
+                                     float maxAngleDegrees);
+        /// Selects faces with triangle area in [minArea, maxArea] (face mode).
+        bool SelectMeshFacesByArea(float minArea, float maxArea);
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
