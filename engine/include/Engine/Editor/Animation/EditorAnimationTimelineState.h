@@ -7,6 +7,7 @@
 
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationMarkers.h"
+#include "Engine/Editor/Animation/EditorAnimationRetiming.h"
 #include "Engine/Types.h"
 
 #include <algorithm>
@@ -259,6 +260,91 @@ namespace Animation {
             m_Redo.clear();
             m_Selection.Clear();
             m_Selection.trackId = rightId;
+            return true;
+        }
+
+        // ── Track retime / reverse / quantize / reduce (9.481) ──
+        bool RetimeSelectedTrack(float32 scale, float32 offset) {
+            if (m_Selection.trackId == 0 || !std::isfinite(scale) ||
+                !std::isfinite(offset) || scale <= 0.0f ||
+                (scale == 1.0f && offset == 0.0f))
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!RetimeEditorAnimationTrack(*track, scale, offset)) return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            if (FindEditorAnimationKeyframe(*track, m_Selection.keyframeId) ==
+                nullptr)
+                m_Selection.keyframeId = 0;
+            return true;
+        }
+        bool ReverseSelectedTrack(float32 duration) {
+            if (m_Selection.trackId == 0 || !std::isfinite(duration) ||
+                duration < 0.0f)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track || track->keyframes.size() < 2u) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!ReverseEditorAnimationTrack(*track, duration)) return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool QuantizeSelectedTrack(float32 step) {
+            if (m_Selection.trackId == 0 || !std::isfinite(step) ||
+                step <= 0.0f)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!QuantizeEditorAnimationTrack(*track, step)) return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            if (FindEditorAnimationKeyframe(*track, m_Selection.keyframeId) ==
+                nullptr)
+                m_Selection.keyframeId = 0;
+            return true;
+        }
+        bool ReduceSelectedTrack(float32 tolerance) {
+            if (m_Selection.trackId == 0 || !std::isfinite(tolerance) ||
+                tolerance < 0.0f)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            const size_t beforeCount = track->keyframes.size();
+            EditorAnimationTimeline before = m_Timeline;
+            if (!ReduceEditorAnimationTrack(*track, tolerance)) return false;
+            if (track->keyframes.size() >= beforeCount) {
+                m_Timeline = before;
+                return false;
+            }
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            if (FindEditorAnimationKeyframe(*track, m_Selection.keyframeId) ==
+                nullptr)
+                m_Selection.keyframeId = 0;
             return true;
         }
 

@@ -241,6 +241,40 @@ namespace Animation {
             else
                 SetStatus(false, "", "Split failed.");
         }
+        ImGui::InputFloat("Retime Scale", &m_RetimeScale, 0.1f, 0.0f,
+                          "%.2f");
+        ImGui::InputFloat("Retime Offset", &m_RetimeOffset, 0.1f, 0.0f,
+                          "%.2f");
+        if (ImGui::Button("Retime Track")) {
+            if (m_State.RetimeSelectedTrack(m_RetimeScale, m_RetimeOffset))
+                SetStatus(true, "Track retimed.", "");
+            else
+                SetStatus(false, "", "Retime failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reverse @ Duration")) {
+            if (m_State.ReverseSelectedTrack(m_State.Timeline().duration))
+                SetStatus(true, "Track reversed.", "");
+            else
+                SetStatus(false, "", "Reverse failed.");
+        }
+        ImGui::InputFloat("Quantize Step", &m_QuantizeStep, 0.05f, 0.0f,
+                          "%.2f");
+        if (ImGui::Button("Quantize Track")) {
+            if (m_State.QuantizeSelectedTrack(m_QuantizeStep))
+                SetStatus(true, "Track quantized.", "");
+            else
+                SetStatus(false, "", "Quantize failed.");
+        }
+        ImGui::SameLine();
+        ImGui::InputFloat("Reduce Tol", &m_ReduceTolerance, 0.01f, 0.0f,
+                          "%.3f");
+        if (ImGui::Button("Reduce Track")) {
+            if (m_State.ReduceSelectedTrack(m_ReduceTolerance))
+                SetStatus(true, "Track reduced.", "");
+            else
+                SetStatus(false, "", "Reduce failed.");
+        }
         ImGui::InputText("Event Name", m_EventName, sizeof(m_EventName));
         ImGui::InputText("Event Payload", m_EventPayload,
                          sizeof(m_EventPayload));

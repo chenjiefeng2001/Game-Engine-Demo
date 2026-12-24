@@ -6692,6 +6692,100 @@ TEST(EditorAnimationTimelineState, TrimSplitAndRangeEventCommands) {
     EXPECT_EQ(state.Timeline().events.size(), 1u);
 }
 
+TEST(EditorAnimationTimelineState, RetimeReverseQuantizeReduceAndUndo) {
+    namespace A = Engine::Animation;
+    auto addTrack = [](A::EditorAnimationTimelineState& state) {
+        const uint32 id =
+            state.AddTrack("X", Engine::AnimationPropertyType::Float);
+        state.SelectTrack(id);
+        return id;
+    };
+    A::EditorAnimationTimelineState retime;
+    const uint32 retimeTrack = addTrack(retime);
+    for (float t : {0.0f, 1.0f, 2.0f})
+        ASSERT_NE(retime.AddKeyframe(retimeTrack, t, {t, 0, 0, 1}), 0u);
+    EXPECT_FALSE(retime.RetimeSelectedTrack(0.0f, 0.0f));
+    EXPECT_FALSE(retime.RetimeSelectedTrack(1.0f, 0.0f));
+    EXPECT_FALSE(retime.RetimeSelectedTrack(
+        2.0f, std::numeric_limits<float>::quiet_NaN()));
+    ASSERT_TRUE(retime.RetimeSelectedTrack(2.0f, 0.5f));
+    const A::EditorAnimationTrack* rt =
+        A::FindEditorAnimationTrack(retime.Timeline(), retimeTrack);
+    ASSERT_NE(rt, nullptr);
+    ASSERT_EQ(rt->keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(rt->keyframes[0].time, 0.5f);
+    EXPECT_FLOAT_EQ(rt->keyframes[1].time, 2.5f);
+    EXPECT_FLOAT_EQ(rt->keyframes[2].time, 4.5f);
+    ASSERT_TRUE(retime.Undo());
+    rt = A::FindEditorAnimationTrack(retime.Timeline(), retimeTrack);
+    EXPECT_FLOAT_EQ(rt->keyframes[0].time, 0.0f);
+    ASSERT_TRUE(retime.Redo());
+    rt = A::FindEditorAnimationTrack(retime.Timeline(), retimeTrack);
+    EXPECT_FLOAT_EQ(rt->keyframes[2].time, 4.5f);
+
+    A::EditorAnimationTimelineState reverse;
+    const uint32 reverseTrack = addTrack(reverse);
+    for (float t : {0.0f, 1.0f, 3.0f})
+        ASSERT_NE(reverse.AddKeyframe(reverseTrack, t, {t, 0, 0, 1}), 0u);
+    EXPECT_FALSE(reverse.ReverseSelectedTrack(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(reverse.ReverseSelectedTrack(-1.0f));
+    ASSERT_TRUE(reverse.ReverseSelectedTrack(3.0f));
+    const A::EditorAnimationTrack* rev =
+        A::FindEditorAnimationTrack(reverse.Timeline(), reverseTrack);
+    ASSERT_NE(rev, nullptr);
+    EXPECT_FLOAT_EQ(rev->keyframes[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(rev->keyframes[1].time, 2.0f);
+    EXPECT_FLOAT_EQ(rev->keyframes[2].time, 3.0f);
+    EXPECT_FLOAT_EQ(rev->keyframes[0].value[0], 3.0f);
+    EXPECT_TRUE(reverse.Undo());
+    rev = A::FindEditorAnimationTrack(reverse.Timeline(), reverseTrack);
+    EXPECT_FLOAT_EQ(rev->keyframes[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(rev->keyframes[2].time, 3.0f);
+    EXPECT_FLOAT_EQ(rev->keyframes[0].value[0], 0.0f);
+
+    A::EditorAnimationTimelineState quantize;
+    const uint32 quantizeTrack = addTrack(quantize);
+    for (float t : {0.1f, 1.2f, 2.4f})
+        ASSERT_NE(quantize.AddKeyframe(quantizeTrack, t, {t, 0, 0, 1}), 0u);
+    EXPECT_FALSE(quantize.QuantizeSelectedTrack(0.0f));
+    ASSERT_TRUE(quantize.QuantizeSelectedTrack(0.5f));
+    const A::EditorAnimationTrack* qt =
+        A::FindEditorAnimationTrack(quantize.Timeline(), quantizeTrack);
+    ASSERT_NE(qt, nullptr);
+    ASSERT_EQ(qt->keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(qt->keyframes[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(qt->keyframes[1].time, 1.0f);
+    EXPECT_FLOAT_EQ(qt->keyframes[2].time, 2.5f);
+    EXPECT_TRUE(quantize.Undo());
+
+    A::EditorAnimationTimelineState reduce;
+    const uint32 reduceTrack = addTrack(reduce);
+    for (float t : {0.0f, 1.0f, 2.0f})
+        ASSERT_NE(reduce.AddKeyframe(reduceTrack, t, {t, 0, 0, 1}), 0u);
+    EXPECT_FALSE(reduce.ReduceSelectedTrack(-1.0f));
+    ASSERT_TRUE(reduce.ReduceSelectedTrack(0.01f));
+    const A::EditorAnimationTrack* red =
+        A::FindEditorAnimationTrack(reduce.Timeline(), reduceTrack);
+    ASSERT_NE(red, nullptr);
+    EXPECT_EQ(red->keyframes.size(), 2u);
+    EXPECT_TRUE(reduce.Undo());
+    red = A::FindEditorAnimationTrack(reduce.Timeline(), reduceTrack);
+    EXPECT_EQ(red->keyframes.size(), 3u);
+
+    A::EditorAnimationTimelineState noReduce;
+    const uint32 noReduceTrack = addTrack(noReduce);
+    for (float t : {0.0f, 1.0f, 2.0f})
+        ASSERT_NE(noReduce.AddKeyframe(
+                      noReduceTrack, t,
+                      {t == 1.0f ? 100.0f : 0.0f, 0, 0, 1}),
+                  0u);
+    EXPECT_FALSE(noReduce.ReduceSelectedTrack(0.01f));
+    EXPECT_EQ(A::FindEditorAnimationTrack(noReduce.Timeline(), noReduceTrack)
+                  ->keyframes.size(),
+              3u);
+}
+
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
