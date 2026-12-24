@@ -1479,6 +1479,22 @@ bool ViewportPanel::DistributeSelection(SelectionAlignAxis axis,
   return ApplyAlignmentUpdates(updates);
 }
 
+bool ViewportPanel::DropSelectedObjectsToFloor(float floorY) {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.empty()) return false;
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionDropToFloor(roots, floorY);
+  return ApplyAlignmentUpdates(updates);
+}
+
+bool ViewportPanel::SnapSelectedObjectsToGrid(float gridSize) {
+  const std::vector<GameObject*> roots = SelectedRootObjects();
+  if (roots.empty()) return false;
+  const std::vector<AlignmentUpdate> updates =
+      PlanSelectionSnapToGrid(roots, gridSize);
+  return ApplyAlignmentUpdates(updates);
+}
+
 namespace {
 bool SameSubElement(const ViewportPanel::SubElementHit& a,
                     const ViewportPanel::SubElementHit& b) {
@@ -3237,6 +3253,12 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (axis < 2) ImGui::Separator();
       }
       ImGui::EndMenu();
+    }
+    if (ImGui::MenuItem("Drop to Floor (Y=0)")) {
+      DropSelectedObjectsToFloor(0.0f);
+    }
+    if (ImGui::MenuItem("Snap to Grid (1.0)")) {
+      SnapSelectedObjectsToGrid(1.0f);
     }
     if (ImGui::MenuItem("Isolate Selection (Local View)", "Ctrl+I")) {
       if (m_SceneIsolateCallback) m_SceneIsolateCallback();

@@ -83,6 +83,18 @@ namespace Engine {
     /// positive step; invalid step returns the input unchanged).
     Vec3 SnapCursorToGrid(const Vec3& cursor, float gridCellSize);
 
+    /// Plans one translation per object so the combined selection AABB
+    /// minimum lands on @p floorY (object-mode drop to floor). Returns an
+    /// empty plan for invalid/empty input or when already on the floor.
+    std::vector<AlignmentUpdate> PlanSelectionDropToFloor(
+        const std::vector<GameObject*>& objects, float floorY);
+
+    /// Plans per-object translations snapping each world origin to the
+    /// nearest grid intersection (finite positive @p gridSize). Objects
+    /// already on the grid are omitted.
+    std::vector<AlignmentUpdate> PlanSelectionSnapToGrid(
+        const std::vector<GameObject*>& objects, float gridSize);
+
     // ── Object-mode proportional editing (9.334) ──
     enum class ProportionalFalloff : uint8 {
         Constant = 0,
