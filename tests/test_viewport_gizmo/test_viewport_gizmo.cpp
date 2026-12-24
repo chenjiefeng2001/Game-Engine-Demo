@@ -45,6 +45,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraphCompiler.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphSerialization.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphEditorState.h"
+#include "Engine/Editor/MaterialGraph/MaterialGraphPreview.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -5844,6 +5845,253 @@ TEST(MaterialGraphEditorState, ClipboardDuplicateAndDeleteSelection) {
     EXPECT_TRUE(editor.Undo());
     EXPECT_TRUE(editor.CopySelection());
     EXPECT_TRUE(editor.HasClipboard());
+}
+
+TEST(MaterialGraphPreview, RendersDeterministicCheckerAndRedSphere) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(200, 0));
+    const uint32 color = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                         Engine::Vec2(0, 0));
+    const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, color, red));
+    ASSERT_NE(AddMaterialLink(graph, color, 0, out, 0), 0u);
+
+    MaterialPreviewSettings settings;
+    settings.width = 64;
+    settings.height = 64;
+    settings.lightDirection = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    MaterialPreviewImage image;
+    ASSERT_TRUE(RenderMaterialGraphPreview(graph, settings, nullptr, image));
+    ASSERT_TRUE(image.Valid());
+    EXPECT_EQ(image.width, 64u);
+    EXPECT_EQ(image.height, 64u);
+    EXPECT_EQ(image.rgba.size(), 64u * 64u * 4u);
+
+    // Checkerboard corners: cell 0 dark, adjacent cell light.
+    const uint8* topLeft = image.Pixel(0, 0);
+    ASSERT_NE(topLeft, nullptr);
+    EXPECT_EQ(topLeft[0], 110u);
+    EXPECT_EQ(topLeft[1], 110u);
+    EXPECT_EQ(topLeft[2], 110u);
+    EXPECT_EQ(topLeft[3], 255u);
+    const uint8* nextCell = image.Pixel(settings.backgroundCellSize, 0);
+    ASSERT_NE(nextCell, nullptr);
+    EXPECT_EQ(nextCell[0], 138u);
+    EXPECT_EQ(nextCell[3], 255u);
+
+    // Center of sphere is pure red-dominant and lit.
+    const uint8* center = image.Pixel(32, 32);
+    ASSERT_NE(center, nullptr);
+    EXPECT_GT(center[0], 180u);
+    EXPECT_LT(center[1], 40u);
+    EXPECT_LT(center[2], 40u);
+    EXPECT_EQ(center[3], 255u);
+
+    // Determinism.
+    MaterialPreviewImage second;
+    ASSERT_TRUE(RenderMaterialGraphPreview(graph, settings, nullptr, second));
+    EXPECT_EQ(image.rgba, second.rgba);
+
+    // Sphere coverage with transparent background.
+    settings.showBackground = false;
+    MaterialPreviewImage onlySphere;
+    ASSERT_TRUE(RenderMaterialGraphPreview(graph, settings, nullptr,
+                                           onlySphere));
+    ASSERT_NE(onlySphere.Pixel(0, 0), nullptr);
+    EXPECT_EQ(onlySphere.Pixel(0, 0)[3], 0u);
+    uint32 covered = 0;
+    for (uint32 y = 0; y < onlySphere.height; ++y) {
+        for (uint32 x = 0; x < onlySphere.width; ++x) {
+            if (onlySphere.Pixel(x, y)[3] == 255u) ++covered;
+        }
+    }
+    // Expected area: pi * (0.82 * 32)^2 ~= 2164 pixels.
+    EXPECT_GT(covered, 2000u);
+    EXPECT_LT(covered, 2350u);
+    EXPECT_EQ(image.Pixel(0, 0)[0], 110u)
+        << "failed-free settings must not mutate earlier image";
+
+    // On failure the previous image is preserved untouched.
+    MaterialPreviewSettings bad = settings;
+    bad.width = 0;
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, bad, nullptr, image));
+    EXPECT_EQ(image.width, 64u);
+    EXPECT_EQ(image.rgba, second.rgba);
+    bad = settings;
+    bad.lightDirection = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, bad, nullptr, image));
+    bad = settings;
+    bad.sphereRadius = 0.0f;
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, bad, nullptr, image));
+    bad = settings;
+    bad.width = 4096;
+    bad.height = 4096;
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, bad, nullptr, image));
+    EXPECT_EQ(image.rgba, second.rgba);
+}
+
+TEST(MaterialGraphPreview, LightingRespondsToRoughnessTimeAndEmissive) {
+    using namespace Engine::MaterialGraph;
+    MaterialPreviewSettings settings;
+    settings.width = 32;
+    settings.height = 32;
+    settings.lightDirection = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    settings.showBackground = false;
+
+    const auto renderCenter = [&](const MaterialGraph& g,
+                                  const MaterialPreviewSettings& s,
+                                  uint8 outPixel[4]) {
+        MaterialPreviewImage image;
+        if (!RenderMaterialGraphPreview(g, s, nullptr, image)) return false;
+        const uint8* p = image.Pixel(16, 16);
+        if (!p) return false;
+        for (int i = 0; i < 4; ++i) outPixel[i] = p[i];
+        return true;
+    };
+
+    const auto makeRoughnessGraph = [](float32 roughness,
+                                       float32 metallic) {
+        MaterialGraph graph;
+        const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                           Engine::Vec2(300, 0));
+        const uint32 color = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                             Engine::Vec2(0, 0));
+        const uint32 rough = AddMaterialNode(
+            graph, MaterialNodeKind::ConstantFloat, Engine::Vec2(0, 100));
+        const uint32 metal = AddMaterialNode(
+            graph, MaterialNodeKind::ConstantFloat, Engine::Vec2(0, 200));
+        const float white[4] = {0.8f, 0.2f, 0.2f, 1.0f};
+        SetMaterialNodeValues(graph, color, white);
+        SetMaterialNodeValue(graph, rough, 0, roughness);
+        SetMaterialNodeValue(graph, metal, 0, metallic);
+        AddMaterialLink(graph, color, 0, out, 0);
+        AddMaterialLink(graph, rough, 0, out, 2);
+        AddMaterialLink(graph, metal, 0, out, 1);
+        return graph;
+    };
+
+    uint8 smooth[4] = {0, 0, 0, 0};
+    uint8 rough[4] = {0, 0, 0, 0};
+    uint8 metal[4] = {0, 0, 0, 0};
+    ASSERT_TRUE(renderCenter(makeRoughnessGraph(0.0f, 0.0f), settings, smooth));
+    ASSERT_TRUE(renderCenter(makeRoughnessGraph(1.0f, 0.0f), settings, rough));
+    ASSERT_TRUE(renderCenter(makeRoughnessGraph(0.0f, 1.0f), settings, metal));
+    EXPECT_GT(smooth[0], rough[0])
+        << "smooth surface must show a stronger center specular highlight";
+    EXPECT_NE(smooth[0], metal[0])
+        << "metallic response must differ from dielectric response";
+
+    // Time node into emissive: t = 0 is dark, t = 0.5 lights up red channel.
+    MaterialGraph timed;
+    const uint32 out = AddMaterialNode(timed, MaterialNodeKind::Output,
+                                       Engine::Vec2(200, 0));
+    const uint32 time = AddMaterialNode(timed, MaterialNodeKind::Time,
+                                        Engine::Vec2(0, 0));
+    const uint32 black = AddMaterialNode(timed, MaterialNodeKind::Color,
+                                         Engine::Vec2(0, 100));
+    const float blackValues[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(timed, black, blackValues));
+    ASSERT_NE(AddMaterialLink(timed, black, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(timed, time, 0, out, 4), 0u);
+    MaterialPreviewSettings darkSettings = settings;
+    darkSettings.time = 0.0f;
+    MaterialPreviewSettings brightSettings = settings;
+    brightSettings.time = 0.5f;
+    uint8 darkPixel[4] = {0, 0, 0, 0};
+    uint8 brightPixel[4] = {0, 0, 0, 0};
+    ASSERT_TRUE(renderCenter(timed, darkSettings, darkPixel));
+    ASSERT_TRUE(renderCenter(timed, brightSettings, brightPixel));
+    EXPECT_GT(brightPixel[0], darkPixel[0]);
+}
+
+TEST(MaterialGraphPreview, SamplesTexturesAndFailsClosedOnErrors) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(300, 0));
+    const uint32 uv = AddMaterialNode(graph, MaterialNodeKind::UV,
+                                      Engine::Vec2(-100, 0));
+    const uint32 tex = AddMaterialNode(graph, MaterialNodeKind::TextureSample,
+                                       Engine::Vec2(100, 0));
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, tex, "textures/preview.png"));
+    ASSERT_NE(AddMaterialLink(graph, uv, 0, tex, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 0, out, 0), 0u);
+
+    MaterialPreviewSettings settings;
+    settings.width = 32;
+    settings.height = 32;
+    settings.lightDirection = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    settings.showBackground = false;
+
+    std::string requestedPath;
+    Engine::Vec2 centerUv(9.0f, 9.0f);
+    float32 bestCenterDistance = 1e9f;
+    auto provider = [&](const std::string& path, const Engine::Vec2& uvSample,
+                        Engine::Vec4& rgba) {
+        requestedPath = path;
+        const float32 dx = uvSample.x - 0.5f;
+        const float32 dy = uvSample.y - 0.5f;
+        const float32 distance = dx * dx + dy * dy;
+        if (distance < bestCenterDistance) {
+            bestCenterDistance = distance;
+            centerUv = uvSample;
+        }
+        rgba = Engine::Vec4(0.1f, 0.8f, 0.2f, 1.0f);
+        return true;
+    };
+    MaterialPreviewImage image;
+    ASSERT_TRUE(RenderMaterialGraphPreview(graph, settings, provider, image));
+    EXPECT_EQ(requestedPath, std::string("textures/preview.png"));
+    EXPECT_NEAR(centerUv.x, 0.5f, 0.02f);
+    EXPECT_NEAR(centerUv.y, 0.5f, 0.02f);
+    const uint8* center = image.Pixel(16, 16);
+    ASSERT_NE(center, nullptr);
+    EXPECT_GT(center[1], center[0] + 40)
+        << "green texture sample must dominate center color";
+    EXPECT_EQ(center[3], 255u);
+
+    // Missing provider fails closed and preserves previous image.
+    MaterialPreviewImage sentinel = image;
+    std::vector<MaterialGraphIssue> issues;
+    EXPECT_FALSE(RenderMaterialGraphPreview(
+        graph, settings, nullptr, image, &issues));
+    EXPECT_EQ(image.rgba, sentinel.rgba);
+    EXPECT_EQ(image.width, sentinel.width);
+
+    // Provider failure fails closed.
+    auto failingProvider = [](const std::string&, const Engine::Vec2&,
+                              Engine::Vec4&) { return false; };
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, settings, failingProvider,
+                                            image));
+    EXPECT_EQ(image.rgba, sentinel.rgba);
+
+    // Provider returning non-finite data fails closed.
+    auto nanProvider = [](const std::string&, const Engine::Vec2&,
+                          Engine::Vec4& rgba) {
+        rgba = Engine::Vec4(std::numeric_limits<float>::quiet_NaN(), 0.0f,
+                            0.0f, 1.0f);
+        return true;
+    };
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, settings, nanProvider,
+                                            image));
+    EXPECT_EQ(image.rgba, sentinel.rgba);
+
+    // Missing texture path fails closed.
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, tex, ""));
+    EXPECT_FALSE(RenderMaterialGraphPreview(graph, settings, provider, image));
+    EXPECT_EQ(image.rgba, sentinel.rgba);
+
+    // Invalid graph fails closed.
+    MaterialGraph invalid;
+    const uint32 color = AddMaterialNode(invalid, MaterialNodeKind::Color,
+                                         Engine::Vec2(0, 0));
+    invalid.links.push_back({1, color, 0, color, 0});
+    EXPECT_FALSE(RenderMaterialGraphPreview(invalid, settings, provider,
+                                            image, &issues));
+    EXPECT_TRUE(HasMaterialGraphErrors(issues));
+    EXPECT_EQ(image.rgba, sentinel.rgba);
 }
 
 }  // namespace
