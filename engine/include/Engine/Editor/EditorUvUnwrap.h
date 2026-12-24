@@ -343,6 +343,79 @@ namespace Engine {
     /// in deterministic height-descending order with one global shrink factor.
     /// Fail-closed: invalid document, degenerate islands or impossible padding
     /// leave @p doc untouched.
+    /// Average Islands Scale: scales every UV island about its UV bounds
+    /// center so all islands share the scene's area-weighted texel density
+    /// (total UV area / total 3D surface area). Rejects invalid doc/mesh,
+    /// empty islands, degenerate 3D/UV areas or non-finite values; doc and
+    /// @p outIslands are untouched on failure.
+    inline bool AverageUvIslandScale(
+        const Mesh& mesh, UvDocument& doc,
+        std::vector<UvIsland>* outIslands = nullptr) {
+        if (!ValidateUvDocumentForMesh(mesh, doc)) return false;
+        const auto& vertices = mesh.GetVertices();
+        for (const Vertex3D& vertex : vertices) {
+            if (!IsFinite(vertex.position)) return false;
+        }
+        std::vector<UvIsland> islands;
+        if (!ExtractUvIslands(doc, islands)) return false;
+        if (islands.empty()) return false;
+        std::vector<float32> surfaceAreas(islands.size(), 0.0f);
+        double totalSurface = 0.0;
+        double totalUv = 0.0;
+        for (size_t i = 0; i < islands.size(); ++i) {
+            const UvIsland& island = islands[i];
+            float32 surfaceArea = 0.0f;
+            for (uint32 t : island.triangles) {
+                const Vec3& p0 = vertices[doc.triangles[t * 3u + 0u]].position;
+                const Vec3& p1 = vertices[doc.triangles[t * 3u + 1u]].position;
+                const Vec3& p2 = vertices[doc.triangles[t * 3u + 2u]].position;
+                surfaceArea +=
+                    0.5f * Vec3::Length(Vec3::Cross(p1 - p0, p2 - p0));
+            }
+            if (!std::isfinite(surfaceArea) || surfaceArea <= 1e-10f ||
+                !std::isfinite(island.uvArea) || island.uvArea <= 1e-12f)
+                return false;
+            surfaceAreas[i] = surfaceArea;
+            totalSurface += surfaceArea;
+            totalUv += island.uvArea;
+        }
+        if (!std::isfinite(totalSurface) || !std::isfinite(totalUv) ||
+            totalSurface <= 1e-12 || totalUv <= 1e-12)
+            return false;
+        const double averageDensity = totalUv / totalSurface;
+        if (!std::isfinite(averageDensity) || averageDensity <= 0.0)
+            return false;
+        std::vector<Vec2> uvs = doc.uvs;
+        for (size_t i = 0; i < islands.size(); ++i) {
+            const UvIsland& island = islands[i];
+            const double targetUvArea =
+                static_cast<double>(surfaceAreas[i]) * averageDensity;
+            const double scaleSq = targetUvArea / island.uvArea;
+            if (!std::isfinite(scaleSq) || scaleSq <= 0.0) return false;
+            const float32 scale = static_cast<float32>(std::sqrt(scaleSq));
+            if (!std::isfinite(scale) || scale <= 0.0f) return false;
+            const Vec2 center((island.boundsMin.x + island.boundsMax.x) * 0.5f,
+                              (island.boundsMin.y + island.boundsMax.y) * 0.5f);
+            for (uint32 v : island.vertices) {
+                if (v >= uvs.size()) return false;
+                const Vec2 d(uvs[v].x - center.x, uvs[v].y - center.y);
+                uvs[v] = Vec2(center.x + d.x * scale,
+                              center.y + d.y * scale);
+                if (!IsFiniteUv(uvs[v])) return false;
+            }
+        }
+        UvDocument result = doc;
+        result.uvs = std::move(uvs);
+        if (!ValidateUvDocument(result)) return false;
+        std::vector<UvIsland> updatedIslands;
+        if (outIslands) {
+            if (!ExtractUvIslands(result, updatedIslands)) return false;
+        }
+        doc.uvs = std::move(result.uvs);
+        if (outIslands) *outIslands = std::move(updatedIslands);
+        return true;
+    }
+
     inline bool PackUvIslands(const Mesh& mesh, UvDocument& doc,
                               float32 padding = 0.01f,
                               std::vector<UvIsland>* outIslands = nullptr) {

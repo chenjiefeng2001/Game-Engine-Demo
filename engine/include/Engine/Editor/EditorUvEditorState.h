@@ -206,6 +206,12 @@ namespace Engine {
             });
         }
 
+        bool AverageIslandScale() {
+            return ApplyWholeDocument([&](UvDocument& document) {
+                return AverageUvIslandScale(*m_TargetMesh, document);
+            });
+        }
+
         bool Pack(float32 padding = 0.01f) {
             return ApplyWholeDocument([&](UvDocument& document) {
                 return PackUvIslands(*m_TargetMesh, document, padding);
