@@ -1315,6 +1315,14 @@ namespace Engine {
                 });
         }
 
+        // Rig and Skin (9.433): dockable rig and skin weight editor.
+        {
+            SyncPanelVisibility(m_Visibility.rigSkin, &m_RigSkinPanel,
+                [&](Rig::RigSkinPanel* p) {
+                    p->OnImGui();
+                });
+        }
+
         if (m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_ShowDockingDemo);
 
         ImGui::End(); // EditorRootWindow

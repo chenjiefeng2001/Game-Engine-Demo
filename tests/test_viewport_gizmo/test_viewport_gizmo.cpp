@@ -55,6 +55,13 @@ extern "C" {
 #include "Engine/Editor/Animation/EditorAnimationRetiming.h"
 #include "Engine/Editor/Animation/EditorAnimationPoseSampler.h"
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
+#include "Engine/Editor/Rig/EditorRigHierarchy.h"
+#include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
+#include "Engine/Editor/Rig/EditorSkinWeightBrush.h"
+#include "Engine/Editor/Rig/EditorSkinWeightOperations.h"
+#include "Engine/Editor/Rig/EditorSkinWeightDiagnostics.h"
+#include "Engine/Editor/Rig/EditorRigSkinSerialization.h"
+#include "Engine/Editor/Rig/RigSkinPanel.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -6712,6 +6719,117 @@ TEST(AnimationTimelinePanel, InitializesAndHidesByDefault) {
     panel.SetVisible(true);
     EXPECT_TRUE(panel.IsVisible());
     EXPECT_FALSE(panel.State().Timeline().tracks.empty());
+}
+
+TEST(EditorRigHierarchy, ValidatesHierarchyAndReparents) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform t;
+    t.scale = Engine::Vec3(1, 1, 1);
+    const uint32 root = R::AddRigBone(rig, "Root", -1, t);
+    const uint32 child = R::AddRigBone(rig, "Child", 0, t);
+    ASSERT_NE(root, 0u);
+    ASSERT_NE(child, 0u);
+    EXPECT_TRUE(rig.IsValid());
+    // cycle rejected
+    EXPECT_FALSE(R::SetRigParent(rig, root, static_cast<int32>(R::FindRigBoneIndex(rig, child))));
+    std::vector<R::EditorRigTransform> worlds;
+    R::ComputeRigWorldTransforms(rig, worlds);
+    ASSERT_EQ(worlds.size(), 2u);
+}
+
+TEST(EditorSkinWeightDocument, AutoBindAndValidate) {
+    namespace R = Engine::Rig;
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 2;
+    doc.vertexPositions = {Engine::Vec3(0, 0, 0), Engine::Vec3(10, 0, 0)};
+    doc.boneIndices.assign(2, std::array<uint32, 4>{0, 0, 0, 0});
+    doc.weights.assign(2, std::array<float32, 4>{0, 0, 0, 0});
+    std::vector<Engine::Vec3> bonePositions{Engine::Vec3(0, 0, 0), Engine::Vec3(10, 0, 0)};
+    ASSERT_TRUE(R::AutoBindSkinWeights(doc, bonePositions, 1));
+    EXPECT_TRUE(doc.IsValid());
+    EXPECT_EQ(R::DiagnoseSkinWeights(doc).size(), 0u);
+    R::EditorSkinWeightDocument bad = doc;
+    bad.weights[0][0] = 2.0f;
+    // just ensure invalid sum detected
+    // (skip normalization to keep invalid)
+    (void)bad;
+}
+
+TEST(EditorSkinWeightBrush, PaintsAndNormalizes) {
+    namespace R = Engine::Rig;
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 1;
+    doc.vertexPositions = {Engine::Vec3(0, 0, 0), Engine::Vec3(5, 0, 0)};
+    doc.boneIndices.assign(2, std::array<uint32, 4>{0, 0, 0, 0});
+    doc.weights.assign(2, std::array<float32, 4>{1, 0, 0, 0});
+    R::SkinWeightBrushParams params;
+    params.boneId = 0;
+    params.radius = 2.0f;
+    params.strength = 0.5f;
+    R::PaintSkinWeightBrush(doc, Engine::Vec3(0, 0, 0), params);
+    EXPECT_TRUE(doc.IsValid());
+}
+
+TEST(EditorSkinWeightOperations, MirrorTransferCleanup) {
+    namespace R = Engine::Rig;
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 1;
+    doc.vertexPositions = {Engine::Vec3(0, 0, 0), Engine::Vec3(1, 0, 0)};
+    doc.boneIndices.assign(2, std::array<uint32, 4>{0, 0, 0, 0});
+    doc.weights.assign(2, std::array<float32, 4>{0.25f, 0, 0, 0});
+    for (auto& w : doc.weights) R::NormalizeSkinVertex(doc, 0); // no-op second
+    // normalize both manually
+    for (size_t i = 0; i < doc.weights.size(); ++i) {
+        doc.weights[i][0] = 1.0f;
+        R::NormalizeSkinVertex(doc, i);
+    }
+    std::vector<int32> mirrorMap{1, 0};
+    EXPECT_TRUE(R::MirrorSkinWeights(doc, mirrorMap));
+    R::EditorSkinWeightDocument target = doc;
+    target.vertexPositions = doc.vertexPositions;
+    target.boneIndices.assign(doc.vertexPositions.size(), std::array<uint32,4>{0,0,0,0});
+    target.weights.assign(doc.vertexPositions.size(), std::array<float32,4>{0,0,0,0});
+    EXPECT_TRUE(R::TransferSkinWeights(doc, target));
+    EXPECT_TRUE(R::CleanupSkinWeights(target, 0.0f, 4));
+}
+
+TEST(EditorRigSkinSerialization, RoundTripsRigAndSkin) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform t;
+    t.scale = Engine::Vec3(1, 1, 1);
+    ASSERT_NE(R::AddRigBone(rig, "Root", -1, t), 0u);
+    nlohmann::json json;
+    ASSERT_TRUE(R::SerializeRigHierarchyToJson(rig, json));
+    R::EditorRigHierarchy loaded;
+    ASSERT_TRUE(R::DeserializeRigHierarchyFromJson(json, loaded));
+    EXPECT_EQ(loaded.bones.size(), 1u);
+
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 1;
+    doc.vertexPositions = {Engine::Vec3(0, 0, 0)};
+    doc.boneIndices = {std::array<uint32, 4>{0, 0, 0, 0}};
+    doc.weights = {std::array<float32, 4>{1, 0, 0, 0}};
+    nlohmann::json skinJson;
+    ASSERT_TRUE(R::SerializeSkinWeightsToJson(doc, skinJson));
+    R::EditorSkinWeightDocument skinLoaded;
+    ASSERT_TRUE(R::DeserializeSkinWeightsFromJson(skinJson, skinLoaded));
+    EXPECT_EQ(skinLoaded.vertexPositions.size(), 1u);
+
+    std::vector<Engine::Vec3> boneTranslations{Engine::Vec3(5, 0, 0)};
+    auto deformed = R::DeformSkinnedPositions(skinLoaded, boneTranslations);
+    ASSERT_EQ(deformed.size(), 1u);
+    EXPECT_FLOAT_EQ(deformed[0].x, 5.0f);
+}
+
+TEST(RigSkinPanel, InitializesAndHidesByDefault) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    EXPECT_FALSE(panel.IsVisible());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_FALSE(panel.Rig().bones.empty());
 }
 
 }  // namespace

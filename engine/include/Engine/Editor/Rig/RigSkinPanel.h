@@ -1,0 +1,50 @@
+#pragma once
+
+/**
+ * @file RigSkinPanel.h
+ * @brief Dockable rig and skin weight editor panel (9.433).
+ */
+
+#include "Engine/Types.h"
+#include "Engine/Editor/Rig/EditorRigHierarchy.h"
+#include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
+
+#include <imgui.h>
+#include <string>
+
+namespace Engine {
+namespace Rig {
+
+    class RigSkinPanel {
+    public:
+        RigSkinPanel();
+        ~RigSkinPanel() = default;
+        RigSkinPanel(const RigSkinPanel&) = delete;
+        RigSkinPanel& operator=(const RigSkinPanel&) = delete;
+
+        void OnImGui();
+        void SetVisible(bool visible) { m_Visible = visible; }
+        bool IsVisible() const { return m_Visible; }
+
+        EditorRigHierarchy& Rig() { return m_Rig; }
+        const EditorRigHierarchy& Rig() const { return m_Rig; }
+        EditorSkinWeightDocument& Skin() { return m_Skin; }
+        const EditorSkinWeightDocument& Skin() const { return m_Skin; }
+
+    private:
+        void DrawToolbar();
+        void DrawRig();
+        void DrawSkin();
+        void SetStatus(bool ok, const char* okText, const char* failText);
+
+        bool m_Visible = false;
+        EditorRigHierarchy m_Rig;
+        EditorSkinWeightDocument m_Skin;
+        char m_BoneName[64] = "Bone";
+        char m_FilePath[260] = "rig_skin.json";
+        bool m_StatusOk = true;
+        std::string m_Status = "Rig and skin ready.";
+    };
+
+} // namespace Rig
+} // namespace Engine
