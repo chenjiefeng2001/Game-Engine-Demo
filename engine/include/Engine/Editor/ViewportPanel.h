@@ -322,6 +322,7 @@ namespace Engine {
         bool RecalculateSelectedMeshNormals();
         bool ShadeSelectedMeshFlat();
         bool ShadeSelectedMeshSmooth();
+        bool EdgeSplitSelectedMesh(float thresholdDegrees);
         /// Snaps the selected sub-element's vertices to a uniform grid.
         bool SnapSelectedMeshVerticesToGrid(float grid);
         /// Merges the selected vertices into one at their centroid.
