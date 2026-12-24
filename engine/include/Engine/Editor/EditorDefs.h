@@ -34,6 +34,7 @@ namespace Engine {
         bool vfxEditor      = false;  // VFX 编辑器
         bool animationEditor = false; // 动画编辑器
         bool uvEditor       = false;  // UV editor (9.411)
+        bool materialGraph  = false;  // Material graph editor (9.419)
 
         // ── 场景面板 ──
         bool sceneManager    = true;

@@ -1298,6 +1298,14 @@ namespace Engine {
                 });
         }
 
+        // Material Graph (9.419): dockable PBR material node editor.
+        {
+            SyncPanelVisibility(m_Visibility.materialGraph, &m_MaterialGraphPanel,
+                [&](MaterialGraphPanel* p) {
+                    p->OnImGui();
+                });
+        }
+
         if (m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_ShowDockingDemo);
 
         ImGui::End(); // EditorRootWindow
