@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -172,6 +173,39 @@ namespace MaterialGraph {
             if (!SetMaterialNodePosition(m_Graph, nodeId, position)) {
                 m_Graph = std::move(backup);
                 return false;
+            }
+            CommitSnapshot(std::move(backup));
+            m_LastError.clear();
+            return true;
+        }
+
+        /// Applies multiple node positions as a single atomic undo step.
+        /// Any missing node, non-finite position or no-op fails closed.
+        bool ApplyNodePositions(
+            const std::unordered_map<uint32, Vec2>& positions) {
+            if (!CanMutate() || positions.empty()) return false;
+            for (const auto& entry : positions) {
+                const MaterialNode* node = FindMaterialNode(m_Graph, entry.first);
+                if (!node || !std::isfinite(entry.second.x) ||
+                    !std::isfinite(entry.second.y))
+                    return false;
+            }
+            bool changed = false;
+            for (const auto& entry : positions) {
+                const MaterialNode* node = FindMaterialNode(m_Graph, entry.first);
+                if (!(node->position == entry.second)) {
+                    changed = true;
+                    break;
+                }
+            }
+            if (!changed) return false;
+            MaterialGraph backup = m_Graph;
+            for (const auto& entry : positions) {
+                if (!SetMaterialNodePosition(m_Graph, entry.first,
+                                             entry.second)) {
+                    m_Graph = std::move(backup);
+                    return false;
+                }
             }
             CommitSnapshot(std::move(backup));
             m_LastError.clear();
