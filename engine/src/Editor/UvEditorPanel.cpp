@@ -360,6 +360,12 @@ void UvEditorPanel::DrawToolbar() {
                     "Unfold failed.");
     }
     ImGui::SameLine();
+    if (ImGui::Button("Avg Scale")) {
+        reportWhole(m_State.AverageIslandScale(),
+                    "Island scales averaged.",
+                    "Average island scale failed.");
+    }
+    ImGui::SameLine();
     ImGui::TextUnformatted("Pad");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(64.0f);

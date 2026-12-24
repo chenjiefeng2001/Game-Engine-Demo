@@ -4927,6 +4927,66 @@ TEST(ViewportPanelMeshEdit, SaveMeshAssetCallbackRequiresSelectedMesh) {
     EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
 }
 
+TEST(EditorUvUnwrap, AverageIslandScaleEqualizesDensity) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(6);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(0, 1, 0);
+    vertices[3].position = Vec3(0, 0, 0);
+    vertices[4].position = Vec3(2, 0, 0);
+    vertices[5].position = Vec3(0, 2, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    vertices[0].texCoord = Vec2(0, 0);
+    vertices[1].texCoord = Vec2(1, 0);
+    vertices[2].texCoord = Vec2(0, 1);
+    vertices[3].texCoord = Vec2(0, 0);
+    vertices[4].texCoord = Vec2(1, 0);
+    vertices[5].texCoord = Vec2(0, 1);
+    Mesh mesh(vertices, {0, 1, 2, 3, 4, 5});
+    UvDocument doc;
+    ASSERT_TRUE(ExtractUvDocument(mesh, 0, doc));
+    std::vector<UvIsland> outIslands;
+    ASSERT_TRUE(AverageUvIslandScale(mesh, doc, &outIslands));
+    ASSERT_EQ(outIslands.size(), 2u);
+    EXPECT_NEAR(outIslands[0].uvArea, 0.2f, 1e-4f);
+    EXPECT_NEAR(outIslands[1].uvArea, 0.8f, 1e-4f);
+    EXPECT_NEAR((outIslands[0].boundsMin.x + outIslands[0].boundsMax.x) * 0.5f,
+                0.5f, 1e-5f);
+    EXPECT_NEAR((outIslands[1].boundsMin.y + outIslands[1].boundsMax.y) * 0.5f,
+                0.5f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[0].x, 0.1837722f, 1e-4f);
+    EXPECT_NEAR(doc.uvs[3].x, -0.1324555f, 1e-4f);
+    EXPECT_NEAR(doc.uvs[4].x, 1.1324555f, 1e-4f);
+
+    UvDocument zeroDoc = doc;
+    for (Vec2& uv : zeroDoc.uvs) uv = Vec2(0, 0);
+    EXPECT_FALSE(AverageUvIslandScale(mesh, zeroDoc));
+    for (const Vec2& uv : zeroDoc.uvs) EXPECT_FLOAT_EQ(uv.x, 0.0f);
+    UvDocument badDoc = doc;
+    badDoc.triangles.pop_back();
+    const Vec2 beforeUv = doc.uvs[0];
+    EXPECT_FALSE(AverageUvIslandScale(mesh, badDoc));
+    EXPECT_FLOAT_EQ(doc.uvs[0].x, beforeUv.x);
+    std::vector<UvIsland> sentinel(1u);
+    EXPECT_FALSE(AverageUvIslandScale(mesh, zeroDoc, &sentinel));
+    EXPECT_EQ(sentinel.size(), 1u);
+    std::vector<Vertex3D> degenerate = vertices;
+    for (Vertex3D& v : degenerate) v.position = Vec3(0, 0, 0);
+    Mesh degenerateMesh(degenerate, {0, 1, 2, 3, 4, 5});
+    UvDocument degenerateDoc = doc;
+    EXPECT_FALSE(AverageUvIslandScale(degenerateMesh, degenerateDoc));
+    EXPECT_FLOAT_EQ(degenerateDoc.uvs[0].x, beforeUv.x);
+
+    auto meshPtr = std::make_shared<Mesh>(mesh);
+    UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(meshPtr, "AverageUv", 0));
+    ASSERT_TRUE(state.AverageIslandScale());
+    EXPECT_NEAR(meshPtr->GetVertices()[0].texCoord.x, 0.1837722f, 1e-4f);
+    UvEditorState empty;
+    EXPECT_FALSE(empty.AverageIslandScale());
+}
+
 TEST(EditorUvEditorState, BindsEditsUndoesAndWritesThroughMesh) {
     auto mesh = std::make_shared<Engine::Mesh>(
         Engine::Mesh::CreateCube(1.0f));
