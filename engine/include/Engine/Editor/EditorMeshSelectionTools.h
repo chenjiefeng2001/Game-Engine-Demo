@@ -192,6 +192,90 @@ namespace Engine {
         return true;
     }
 
+    /// Selects sharp edges: boundary edges (when @p includeBoundary) and
+    /// edges whose adjacent triangle normals differ by at least
+    /// @p thresholdDegrees (dihedral angle). Outputs edge ids (first
+    /// incident triangle * 3 + edge), endpoint vertices and incident faces.
+    /// Invalid mesh/threshold returns false.
+    inline bool FindMeshSharpEdges(const Mesh& mesh, float thresholdDegrees,
+                                   MeshSelectionElements& out,
+                                   bool includeBoundary = true) {
+        if (!ValidateMeshIndices(mesh) ||
+            !std::isfinite(thresholdDegrees) || thresholdDegrees < 0.0f ||
+            thresholdDegrees > 180.0f)
+            return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        struct EdgeFaces {
+            uint32 a = 0;
+            uint32 b = 0;
+            uint32 firstEdgeId = 0;
+            std::vector<uint32> faces;
+        };
+        std::map<uint64, EdgeFaces> edges;
+        const size_t faceCount = indices.size() / 3u;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3 + e];
+                const uint32 b = indices[face * 3 + (e + 1) % 3];
+                if (a == b) return false;
+                const uint64 key = MeshSelectionDetail::EdgeKey(a, b);
+                auto it = edges.find(key);
+                if (it == edges.end()) {
+                    EdgeFaces entry;
+                    entry.a = a;
+                    entry.b = b;
+                    entry.firstEdgeId =
+                        static_cast<uint32>(face * 3 + e);
+                    entry.faces.push_back(static_cast<uint32>(face));
+                    edges.emplace(key, std::move(entry));
+                } else if (it->second.faces.size() < 4u) {
+                    it->second.faces.push_back(static_cast<uint32>(face));
+                }
+            }
+        }
+        MeshSelectionElements result;
+        for (const auto& entry : edges) {
+            const EdgeFaces& edge = entry.second;
+            bool sharp = false;
+            if (edge.faces.size() == 1u) {
+                sharp = includeBoundary;
+            } else if (edge.faces.size() >= 2u) {
+                Vec3 firstNormal;
+                if (!ComputeMeshFaceNormal(mesh, edge.faces[0], firstNormal))
+                    continue;
+                const float thresholdCos =
+                    std::cos(thresholdDegrees * 3.14159265358979323846f /
+                             180.0f);
+                for (size_t i = 1; i < edge.faces.size(); ++i) {
+                    Vec3 normal;
+                    if (!ComputeMeshFaceNormal(mesh, edge.faces[i], normal))
+                        continue;
+                    const float dot =
+                        (std::max)(-1.0f, (std::min)(1.0f,
+                                                     Vec3::Dot(firstNormal,
+                                                               normal)));
+                    // Angle >= threshold <=> cos(angle) <= cos(threshold).
+                    if (dot <= thresholdCos + 1e-5f) {
+                        sharp = true;
+                        break;
+                    }
+                }
+            }
+            if (!sharp) continue;
+            result.edges.push_back(edge.firstEdgeId);
+            result.vertices.push_back(edge.a);
+            result.vertices.push_back(edge.b);
+            for (uint32 face : edge.faces) result.faces.push_back(face);
+        }
+        MeshSelectionDetail::SortUnique(result.vertices);
+        MeshSelectionDetail::SortUnique(result.edges);
+        MeshSelectionDetail::SortUnique(result.faces);
+        if (result.edges.empty()) return false;
+        out = std::move(result);
+        return true;
+    }
+
     /// Selects faces whose geometric normal lies within @p maxAngleDegrees
     /// of @p referenceNormal. Invalid mesh/normal/angle returns false.
     inline bool FindMeshFacesByNormal(const Mesh& mesh,

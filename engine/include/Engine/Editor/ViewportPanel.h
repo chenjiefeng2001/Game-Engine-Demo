@@ -457,6 +457,10 @@ namespace Engine {
                                      float maxAngleDegrees);
         /// Selects faces with triangle area in [minArea, maxArea] (face mode).
         bool SelectMeshFacesByArea(float minArea, float maxArea);
+        /// Selects sharp edges (dihedral angle threshold) and their
+        /// incident vertices/faces for the current selection mode.
+        bool SelectMeshSharpEdges(float thresholdDegrees,
+                                  bool includeBoundary = true);
         /// Selects mesh sub-elements inside a screen-space rectangle of the
         /// current selection mode (touch by default, or fully-inside).
         bool SelectMeshSubElementsInScreenRect(
