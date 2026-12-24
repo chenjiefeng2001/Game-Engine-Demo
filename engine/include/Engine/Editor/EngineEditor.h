@@ -25,6 +25,7 @@
     #include "Engine/Editor/VFXGraph/VFXGraphCore.h"
 #include "Engine/Editor/VFXGraph/VFXNodeFactory.h"
 #include "Engine/Editor/Animation/AnimationEditorPanel.h"
+#include "Engine/Editor/UvEditorPanel.h"
 #include "Engine/Core/EventBus.h"
     #include <glm/glm.hpp>
     #include <glm/gtc/type_ptr.hpp>
@@ -145,6 +146,7 @@ namespace Engine {
 
         // ── 动画编辑器 ──
         Animation::AnimationEditorPanel m_AnimationEditorPanel;
+        UvEditorPanel m_UvEditorPanel;
 
         // ── 编辑器工具状态 ──
         // Gizmo/吸附/选择过滤状态归视口（9.301：过滤掩码由 ViewportPanel

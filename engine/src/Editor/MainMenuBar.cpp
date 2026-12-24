@@ -223,6 +223,7 @@ namespace Engine {
                 ImGui::MenuItem("Shader Graph Editor", nullptr, &m_Visibility->shaderGraph);
                 ImGui::MenuItem("VFX Editor",          nullptr, &m_Visibility->vfxEditor);
                 ImGui::MenuItem("Animation Editor",    nullptr, &m_Visibility->animationEditor);
+                ImGui::MenuItem("UV Editor",           nullptr, &m_Visibility->uvEditor);
             }
 
             ImGui::Separator();
