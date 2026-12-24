@@ -875,6 +875,83 @@ void UvEditorPanel::DrawSidePanel() {
         }
     }
 
+    if (ImGui::CollapsingHeader("Layout",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        const auto layoutButton = [this](const char* label, bool ok,
+                                         const char* success,
+                                         const char* failure) {
+            if (!ok) {
+                SetStatus(false, "", failure);
+                return;
+            }
+            MarkDocumentEdited();
+            SetStatus(true, success, "");
+        };
+        ImGui::TextUnformatted("Align U");
+        ImGui::SameLine();
+        if (ImGui::Button("Min##AlignUMin"))
+            layoutButton("", m_State.AlignSelectionUv(
+                                 UvAlignAxis::U, UvAlignMode::Min),
+                         "Aligned U to min.", "Align requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Center##AlignUCenter"))
+            layoutButton("", m_State.AlignSelectionUv(
+                                 UvAlignAxis::U, UvAlignMode::Center),
+                         "Aligned U to center.", "Align requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Max##AlignUMax"))
+            layoutButton("", m_State.AlignSelectionUv(
+                                 UvAlignAxis::U, UvAlignMode::Max),
+                         "Aligned U to max.", "Align requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Align V Min"))
+            layoutButton("", m_State.AlignSelectionUv(
+                                 UvAlignAxis::V, UvAlignMode::Min),
+                         "Aligned V to min.", "Align requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Center##AlignVCenter"))
+            layoutButton("", m_State.AlignSelectionUv(
+                                 UvAlignAxis::V, UvAlignMode::Center),
+                         "Aligned V to center.", "Align requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Max##AlignVMax"))
+            layoutButton("", m_State.AlignSelectionUv(
+                                 UvAlignAxis::V, UvAlignMode::Max),
+                         "Aligned V to max.", "Align requires an unpinned selection.");
+
+        if (ImGui::Button("Distribute U"))
+            layoutButton("", m_State.DistributeSelectionUv(UvAlignAxis::U),
+                         "Distributed U.", "Distribute needs at least 3 unpinned vertices.");
+        ImGui::SameLine();
+        if (ImGui::Button("Distribute V"))
+            layoutButton("", m_State.DistributeSelectionUv(UvAlignAxis::V),
+                         "Distributed V.", "Distribute needs at least 3 unpinned vertices.");
+        ImGui::SameLine();
+        if (ImGui::Button("Straighten U"))
+            layoutButton("", m_State.StraightenSelectionUv(UvAlignAxis::U),
+                         "Straightened U.", "Straighten needs at least 2 unpinned vertices.");
+        ImGui::SameLine();
+        if (ImGui::Button("Straighten V"))
+            layoutButton("", m_State.StraightenSelectionUv(UvAlignAxis::V),
+                         "Straightened V.", "Straighten needs at least 2 unpinned vertices.");
+
+        if (ImGui::Button("Flip Horizontal"))
+            layoutButton("", m_State.FlipSelectionUv(true),
+                         "Flipped selection horizontally.", "Flip requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Flip Vertical"))
+            layoutButton("", m_State.FlipSelectionUv(false),
+                         "Flipped selection vertically.", "Flip requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Rotate 90"))
+            layoutButton("", m_State.RotateSelection90(1),
+                         "Rotated selection 90 degrees.", "Rotate requires an unpinned selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Rotate -90"))
+            layoutButton("", m_State.RotateSelection90(-1),
+                         "Rotated selection -90 degrees.", "Rotate requires an unpinned selection.");
+    }
+
     if (ImGui::CollapsingHeader("Metrics",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
         if (m_HasMetrics) {

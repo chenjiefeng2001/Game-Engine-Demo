@@ -317,6 +317,54 @@ namespace Engine {
         // ── Pin / unpin ───────────────────────────────────────────────
 
         /// Pins every vertex affected by the current selection.
+        /// Collects the sorted unique vertex indices affected by the current
+        /// selection mode. Fail-closed on an invalid document.
+        bool CollectAffectedVertices(std::vector<uint32>& out) const {
+            return AffectedVertices(out);
+        }
+
+        /// Applies an index-aware finite transform to unpinned affected
+        /// vertices as one sparse undo step. Returns false when nothing
+        /// changes or any result is non-finite (no document mutation).
+        template <typename Fn>
+        bool ApplyTransformVertices(const Fn& transform) {
+            if (!HasValidDocument()) return false;
+            std::vector<uint32> affected;
+            if (!AffectedVertices(affected) || affected.empty()) return false;
+            std::vector<std::pair<uint32, Vec2>> changes;
+            for (uint32 index : affected) {
+                if (std::binary_search(m_Pinned.begin(), m_Pinned.end(),
+                                       index))
+                    continue;
+                const Vec2 next = transform(index, m_Document->uvs[index]);
+                if (!IsFiniteUv(next)) return false;
+                if (next != m_Document->uvs[index])
+                    changes.emplace_back(index, next);
+            }
+            if (changes.empty()) return false;
+            SparseDeltaBuffer<Vec2> buffer;
+            if (!buffer.Begin(m_Document->uvs)) return false;
+            for (const auto& change : changes) {
+                if (!buffer.Set(m_Document->uvs, change.first,
+                                change.second)) {
+                    buffer.Cancel(m_Document->uvs);
+                    return false;
+                }
+            }
+            SparseDelta<Vec2> delta;
+            if (!buffer.Commit(m_Document->uvs, delta)) return false;
+            m_History.Push(std::move(delta));
+            return true;
+        }
+
+        /// Applies a value-only finite transform to unpinned affected
+        /// vertices as one sparse undo step.
+        template <typename Fn>
+        bool ApplyTransform(const Fn& transform) {
+            return ApplyTransformVertices(
+                [&](uint32, const Vec2& uv) { return transform(uv); });
+        }
+
         bool PinSelectedVertices() {
             if (!HasValidDocument()) return false;
             std::vector<uint32> affected;
