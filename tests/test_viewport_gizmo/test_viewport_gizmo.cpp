@@ -68,6 +68,7 @@ extern "C" {
 #include "Engine/Editor/Rig/EditorSkinWeightDiagnostics.h"
 #include "Engine/Editor/Rig/EditorRigSkinSerialization.h"
 #include "Engine/Editor/Rig/RigSkinPanel.h"
+#include "Engine/Editor/Rig/EditorRigPose.h"
 #include "Engine/Editor/Sculpt/EditorSculptMesh.h"
 #include "Engine/Editor/Sculpt/EditorSculptBrush.h"
 #include "Engine/Editor/Sculpt/EditorSculptStroke.h"
@@ -6731,6 +6732,88 @@ TEST(AnimationTimelinePanel, InitializesAndHidesByDefault) {
     panel.SetVisible(true);
     EXPECT_TRUE(panel.IsVisible());
     EXPECT_FALSE(panel.State().Timeline().tracks.empty());
+}
+
+TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
+    using Engine::Vec3;
+    using Engine::Mat4;
+    namespace R = Engine::Rig;
+    auto pointOf = [](const Mat4& m, const Vec3& p) {
+        return Vec3(m.data[0] * p.x + m.data[4] * p.y + m.data[8] * p.z +
+                        m.data[12],
+                    m.data[1] * p.x + m.data[5] * p.y + m.data[9] * p.z +
+                        m.data[13],
+                    m.data[2] * p.x + m.data[6] * p.y + m.data[10] * p.z +
+                        m.data[14]);
+    };
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform rootTransform;
+    rootTransform.translation = Vec3(1, 0, 0);
+    rootTransform.scale = Vec3(1, 1, 1);
+    ASSERT_NE(R::AddRigBone(rig, "Root", -1, rootTransform), 0u);
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Vec3(2, 0, 0);
+    childTransform.scale = Vec3(1, 1, 1);
+    ASSERT_NE(R::AddRigBone(rig, "Child", 0, childTransform), 0u);
+
+    std::vector<Mat4> world;
+    std::vector<Mat4> skinning;
+    ASSERT_TRUE(R::ComputeRigPoseMatrices(rig, world, skinning));
+    ASSERT_EQ(world.size(), 2u);
+    ASSERT_EQ(skinning.size(), 2u);
+    EXPECT_NEAR(pointOf(world[0], Vec3(0, 0, 0)).x, 1.0f, 1e-5f);
+    EXPECT_NEAR(pointOf(world[1], Vec3(0, 0, 0)).x, 3.0f, 1e-5f);
+    for (const Mat4& matrix : skinning) {
+        const Vec3 transformed = pointOf(matrix, Vec3(2, 3, 4));
+        EXPECT_NEAR(transformed.x, 2.0f, 1e-5f);
+        EXPECT_NEAR(transformed.y, 3.0f, 1e-5f);
+        EXPECT_NEAR(transformed.z, 4.0f, 1e-5f);
+    }
+
+    R::FindRigBone(rig, 1)->localPose.translation = Vec3(5, 0, 0);
+    ASSERT_TRUE(R::ComputeRigPoseMatrices(rig, world, skinning));
+    EXPECT_NEAR(pointOf(world[0], Vec3(0, 0, 0)).x, 5.0f, 1e-5f);
+    EXPECT_NEAR(pointOf(world[1], Vec3(0, 0, 0)).x, 7.0f, 1e-5f);
+    EXPECT_NEAR(pointOf(skinning[0], Vec3(1, 0, 0)).x, 5.0f, 1e-5f);
+    EXPECT_NEAR(pointOf(skinning[1], Vec3(3, 0, 0)).x, 7.0f, 1e-5f);
+
+    R::EditorRigHierarchy rotated;
+    R::EditorRigTransform bind;
+    bind.scale = Vec3(1, 1, 1);
+    const uint32 rootId = R::AddRigBone(rotated, "Root", -1, bind);
+    ASSERT_NE(rootId, 0u);
+    R::FindRigBone(rotated, rootId)->localPose.rotation =
+        Vec3(0, 0, 3.14159265358979323846f * 0.5f);
+    ASSERT_TRUE(R::ComputeRigPoseMatrices(rotated, world, skinning));
+    const Vec3 spun = pointOf(skinning[0], Vec3(1, 0, 0));
+    EXPECT_NEAR(spun.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(spun.y, 1.0f, 1e-4f);
+
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 2;
+    doc.vertexPositions = {Vec3(0, 0, 0), Vec3(1, 0, 0)};
+    doc.boneIndices = {std::array<uint32, 4>{0, 0, 0, 0},
+                       std::array<uint32, 4>{1, 0, 0, 0}};
+    doc.weights = {std::array<float, 4>{1.0f, 0, 0, 0},
+                   std::array<float, 4>{1.0f, 0, 0, 0}};
+    Mat4 translateA;
+    translateA.data[12] = 4.0f;
+    Mat4 translateB;
+    translateB.data[12] = -2.0f;
+    std::vector<Vec3> deformed;
+    ASSERT_TRUE(R::DeformSkinnedPositionsWithMatrices(
+        doc, {translateA, translateB}, deformed));
+    ASSERT_EQ(deformed.size(), 2u);
+    EXPECT_NEAR(deformed[0].x, 4.0f, 1e-5f);
+    EXPECT_NEAR(deformed[1].x, -1.0f, 1e-5f);
+    const std::vector<Vec3> before = deformed;
+    EXPECT_FALSE(R::DeformSkinnedPositionsWithMatrices(
+        doc, {translateA}, deformed));
+    EXPECT_EQ(deformed.size(), before.size());
+    EXPECT_NEAR(deformed[0].x, before[0].x, 1e-6f);
+
+    R::EditorRigHierarchy emptyRig;
+    EXPECT_FALSE(R::ComputeRigPoseMatrices(emptyRig, world, skinning));
 }
 
 TEST(EditorRigHierarchy, ValidatesHierarchyAndReparents) {
