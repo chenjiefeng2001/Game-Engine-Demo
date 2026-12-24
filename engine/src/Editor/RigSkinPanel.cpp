@@ -95,6 +95,21 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::SmoothWeights(uint32 iterations, float32 factor) {
+        if (!m_SelectedMesh || !m_SelectedMesh->IsValid()) return false;
+        if (m_Skin.vertexPositions.size() !=
+            m_SelectedMesh->GetVertexCount())
+            return false;
+        EditorSkinWeightDocument smoothed = m_Skin;
+        if (!SmoothSkinWeights(smoothed, m_SelectedMesh->GetIndices(),
+                               iterations, factor))
+            return false;
+        m_Skin = std::move(smoothed);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::EvaluatePoseSkinning() {
         std::vector<Mat4> world;
         std::vector<Mat4> skinning;
@@ -166,6 +181,13 @@ namespace Rig {
                 SetStatus(true, "Weights cleaned.", "");
             else
                 SetStatus(false, "", "Cleanup failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Smooth Weights")) {
+            if (SmoothWeights())
+                SetStatus(true, "Weights smoothed.", "");
+            else
+                SetStatus(false, "", "Smooth weights failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Load Selected Mesh")) {
