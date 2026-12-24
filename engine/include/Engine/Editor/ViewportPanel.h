@@ -290,6 +290,10 @@ namespace Engine {
         bool ScaleSelectedMeshElement(float factor, int32 axis = -1);
         /// Pulls selected vertices toward a sphere around their centroid.
         bool ToSphereSelectedMeshVertices(float factor);
+        /// Twists selected vertices around an axis line.
+        bool TwistSelectedMeshVertices(int32 axis, float degrees);
+        /// Tapers selected vertices along an axis.
+        bool TaperSelectedMeshVertices(int32 axis, float factor);
         /// Moves the selection so its centroid lands on the 3D cursor.
         bool SnapSelectedMeshVerticesToCursor();
         /// Recomputes the selected mesh's vertex normals from its faces.

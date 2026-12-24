@@ -3544,6 +3544,156 @@ namespace Engine {
         return true;
     }
 
+    /// Twists selected vertices around an axis line through @p pivot:
+    /// the rotation angle is 0 at the minimum axis coordinate and
+    /// @p angleDegrees at the maximum axis coordinate (linear along the
+    /// axis). Positions, normals and tangents rotate coherently. Rejects
+    /// degenerate extents, zero/non-finite angles and invalid axes/vertices.
+    /// All-or-nothing.
+    inline bool TwistMeshVertices(Mesh& mesh,
+                                  const std::vector<uint32>& vertices,
+                                  int axis, float angleDegrees,
+                                  const Vec3& pivot) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() || axis < 0 ||
+            axis > 2 || !std::isfinite(angleDegrees) || angleDegrees == 0.0f ||
+            !IsFiniteVec3(pivot))
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        float minCoord = oldVertices[selected.front()].position[axis];
+        float maxCoord = minCoord;
+        for (uint32 v : selected) {
+            const float c = oldVertices[v].position[axis];
+            minCoord = (std::min)(minCoord, c);
+            maxCoord = (std::max)(maxCoord, c);
+        }
+        const float extent = maxCoord - minCoord;
+        if (!std::isfinite(extent) || extent <= 1e-8f) return false;
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            const float t =
+                (oldVertices[v].position[axis] - minCoord) / extent;
+            Mat4 rotation;
+            if (!MakeRotationAroundAxis(pivot, axis, angleDegrees * t,
+                                        rotation))
+                return false;
+            const float* m = rotation.data;
+            const Vertex3D& src = oldVertices[v];
+            Vertex3D& dst = updated[v];
+            dst.position = Vec3(
+                m[0] * src.position.x + m[4] * src.position.y +
+                    m[8] * src.position.z + m[12],
+                m[1] * src.position.x + m[5] * src.position.y +
+                    m[9] * src.position.z + m[13],
+                m[2] * src.position.x + m[6] * src.position.y +
+                    m[10] * src.position.z + m[14]);
+            Vec3 n(m[0] * src.normal.x + m[4] * src.normal.y +
+                       m[8] * src.normal.z,
+                   m[1] * src.normal.x + m[5] * src.normal.y +
+                       m[9] * src.normal.z,
+                   m[2] * src.normal.x + m[6] * src.normal.y +
+                       m[10] * src.normal.z);
+            const float nLen = Vec3::Length(n);
+            if (nLen > 1e-8f)
+                dst.normal = Vec3(n.x / nLen, n.y / nLen, n.z / nLen);
+            Vec3 tangent(m[0] * src.tangent.x + m[4] * src.tangent.y +
+                             m[8] * src.tangent.z,
+                         m[1] * src.tangent.x + m[5] * src.tangent.y +
+                             m[9] * src.tangent.z,
+                         m[2] * src.tangent.x + m[6] * src.tangent.y +
+                             m[10] * src.tangent.z);
+            const float tLen = Vec3::Length(tangent);
+            if (tLen > 1e-8f)
+                tangent = Vec3(tangent.x / tLen, tangent.y / tLen,
+                               tangent.z / tLen);
+            dst.tangent = Vec4(tangent.x, tangent.y, tangent.z,
+                               src.tangent.w);
+            if (!IsFiniteVec3(dst.position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Tapers selected vertices perpendicular to an axis line through
+    /// @p pivot: perpendicular scale is 1 at the minimum axis coordinate and
+    /// @p factor at the maximum (linear along the axis). Normals/tangents
+    /// receive the inverse perpendicular scale. factor must be finite,
+    /// positive and not 1; degenerate extents reject. All-or-nothing.
+    inline bool TaperMeshVertices(Mesh& mesh,
+                                  const std::vector<uint32>& vertices,
+                                  int axis, float factor,
+                                  const Vec3& pivot) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() || axis < 0 ||
+            axis > 2 || !std::isfinite(factor) || factor <= 0.0f ||
+            factor == 1.0f || !IsFiniteVec3(pivot))
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        float minCoord = oldVertices[selected.front()].position[axis];
+        float maxCoord = minCoord;
+        for (uint32 v : selected) {
+            const float c = oldVertices[v].position[axis];
+            minCoord = (std::min)(minCoord, c);
+            maxCoord = (std::max)(maxCoord, c);
+        }
+        const float extent = maxCoord - minCoord;
+        if (!std::isfinite(extent) || extent <= 1e-8f) return false;
+        const int a0 = (axis + 1) % 3;
+        const int a1 = (axis + 2) % 3;
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            const float t =
+                (oldVertices[v].position[axis] - minCoord) / extent;
+            const float scale = 1.0f + (factor - 1.0f) * t;
+            if (!std::isfinite(scale) || scale <= 1e-8f) return false;
+            Vertex3D& dst = updated[v];
+            const Vertex3D& src = oldVertices[v];
+            dst.position[a0] =
+                pivot[a0] + (src.position[a0] - pivot[a0]) * scale;
+            dst.position[a1] =
+                pivot[a1] + (src.position[a1] - pivot[a1]) * scale;
+            const float inv = 1.0f / scale;
+            Vec3 n = src.normal;
+            n[a0] *= inv;
+            n[a1] *= inv;
+            const float nLen = Vec3::Length(n);
+            if (nLen > 1e-8f)
+                dst.normal = Vec3(n.x / nLen, n.y / nLen, n.z / nLen);
+            Vec3 tangent(src.tangent.x, src.tangent.y, src.tangent.z);
+            tangent[a0] *= inv;
+            tangent[a1] *= inv;
+            const float tLen = Vec3::Length(tangent);
+            if (tLen > 1e-8f)
+                tangent = Vec3(tangent.x / tLen, tangent.y / tLen,
+                               tangent.z / tLen);
+            dst.tangent = Vec4(tangent.x, tangent.y, tangent.z,
+                               src.tangent.w);
+            if (!IsFiniteVec3(dst.position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
@@ -3564,6 +3714,8 @@ namespace Engine {
         FillHoles,         ///< Fill closed boundary loops with triangle fans
         Poke,              ///< Poke every face around its centroid
         Solidify,          ///< Solidify into a shell of `amount` thickness
+        Twist,             ///< Twist around `axis` by `amount` degrees
+        Taper,             ///< Taper along `axis` to `amount` factor
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -3580,6 +3732,8 @@ namespace Engine {
             case MeshModifierType::FillHoles:
             case MeshModifierType::Poke:
             case MeshModifierType::Solidify:
+            case MeshModifierType::Twist:
+            case MeshModifierType::Taper:
                 return true;
         }
         return false;
@@ -3710,6 +3864,42 @@ namespace Engine {
                 case MeshModifierType::Solidify:
                     ok = SolidifyMesh(working, modifier.amount);
                     break;
+                case MeshModifierType::Twist:
+                case MeshModifierType::Taper: {
+                    std::vector<uint32> vertices;
+                    Vec3 center(0.0f, 0.0f, 0.0f);
+                    if (!working.GetVertices().empty()) {
+                        Vec3 minP = working.GetVertices().front().position;
+                        Vec3 maxP = minP;
+                        for (const Vertex3D& vertex : working.GetVertices()) {
+                            minP.x = (std::min)(minP.x, vertex.position.x);
+                            minP.y = (std::min)(minP.y, vertex.position.y);
+                            minP.z = (std::min)(minP.z, vertex.position.z);
+                            maxP.x = (std::max)(maxP.x, vertex.position.x);
+                            maxP.y = (std::max)(maxP.y, vertex.position.y);
+                            maxP.z = (std::max)(maxP.z, vertex.position.z);
+                        }
+                        center = Vec3((minP.x + maxP.x) * 0.5f,
+                                      (minP.y + maxP.y) * 0.5f,
+                                      (minP.z + maxP.z) * 0.5f);
+                    }
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    if (modifier.type == MeshModifierType::Twist)
+                        ok = !vertices.empty() &&
+                             TwistMeshVertices(working, vertices,
+                                               modifier.axis, modifier.amount,
+                                               center);
+                    else
+                        ok = !vertices.empty() &&
+                             TaperMeshVertices(working, vertices,
+                                               modifier.axis, modifier.amount,
+                                               center);
+                    break;
+                }
             }
             if (!ok) return false;
         }

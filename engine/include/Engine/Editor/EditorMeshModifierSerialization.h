@@ -36,13 +36,15 @@ namespace Engine {
             case MeshModifierType::FillHoles: return "FillHoles";
             case MeshModifierType::Poke: return "Poke";
             case MeshModifierType::Solidify: return "Solidify";
+            case MeshModifierType::Twist: return "Twist";
+            case MeshModifierType::Taper: return "Taper";
         }
         return "";
     }
 
     inline bool ParseMeshModifierType(const std::string& name,
                                       MeshModifierType& outType) {
-        for (uint32 i = 0; i <= static_cast<uint32>(MeshModifierType::Solidify);
+        for (uint32 i = 0; i <= static_cast<uint32>(MeshModifierType::Taper);
              ++i) {
             const MeshModifierType type = static_cast<MeshModifierType>(i);
             if (name == MeshModifierTypeName(type)) {
@@ -74,6 +76,10 @@ namespace Engine {
                 return modifier.amount != 0.0f;
             case MeshModifierType::Solidify:
                 return modifier.amount > 0.0f;
+            case MeshModifierType::Twist:
+                return modifier.amount != 0.0f;
+            case MeshModifierType::Taper:
+                return modifier.amount > 0.0f && modifier.amount != 1.0f;
             case MeshModifierType::Subdivide:
             case MeshModifierType::FlipFaces:
             case MeshModifierType::Array:
