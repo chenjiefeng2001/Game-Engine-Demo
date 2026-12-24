@@ -60,6 +60,7 @@ extern "C" {
 #include "Engine/Editor/Animation/EditorAnimationMarkers.h"
 #include "Engine/Editor/Animation/EditorAnimationRetiming.h"
 #include "Engine/Editor/Animation/EditorAnimationPoseSampler.h"
+#include "Engine/Editor/Animation/EditorAnimationTangents.h"
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
 #include "Engine/Editor/Rig/EditorRigHierarchy.h"
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
@@ -6724,6 +6725,53 @@ TEST(EditorAnimationTimelineSerialization, RoundTripsTimeline) {
     bad["tracks"][0]["keyframes"][0]["dimension"] = 9;
     A::EditorAnimationTimeline rejected;
     EXPECT_FALSE(A::DeserializeEditorAnimationTimelineFromJson(bad, rejected));
+}
+
+TEST(EditorAnimationTangents, AutoTangentsAndHermiteSampling) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("X", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 0.0f, {0, 0, 0, 1}), 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 1.0f, {2, 0, 0, 1}), 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 2.0f, {0, 0, 0, 1}), 0u);
+    A::EditorAnimationTrack* track =
+        A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_NE(track, nullptr);
+    track->interpolation = Engine::AnimationInterpolation::Smooth;
+    ASSERT_TRUE(A::ComputeAutoAnimationTangents(*track));
+    ASSERT_EQ(track->keyframes.size(), 3u);
+    EXPECT_FLOAT_EQ(track->keyframes[0].outTangent[0], 2.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[1].inTangent[0], 0.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[1].outTangent[0], 0.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[2].inTangent[0], -2.0f);
+    float value = 0.0f;
+    ASSERT_TRUE(A::SampleEditorAnimationTrack(*track, 0.5f, value));
+    EXPECT_NEAR(value, 1.25f, 1e-5f);
+    ASSERT_TRUE(A::SampleEditorAnimationTrack(*track, 1.5f, value));
+    EXPECT_NEAR(value, 1.25f, 1e-5f);
+
+    track->keyframes[0].outMode = A::EditorAnimationTangentMode::Free;
+    track->keyframes[0].outTangent[0] = 7.0f;
+    ASSERT_TRUE(A::ComputeAutoAnimationTangents(*track));
+    EXPECT_FLOAT_EQ(track->keyframes[0].outTangent[0], 7.0f);
+
+    ASSERT_TRUE(A::ApplyAnimationTangentPreset(
+        *track, A::EditorAnimationTangentMode::Linear));
+    EXPECT_FLOAT_EQ(track->keyframes[0].outTangent[0], 0.0f);
+    EXPECT_EQ(track->keyframes[0].outMode,
+              A::EditorAnimationTangentMode::Linear);
+    ASSERT_TRUE(A::ApplyAnimationTangentPreset(
+        *track, A::EditorAnimationTangentMode::Auto));
+    EXPECT_NEAR(track->keyframes[0].outTangent[0], 2.0f, 1e-5f);
+
+    A::EditorAnimationTrack single;
+    single.id = 7u;
+    single.name = "Single";
+    EXPECT_FALSE(A::ComputeAutoAnimationTangents(single));
+    EXPECT_FALSE(A::ApplyAnimationTangentPreset(
+        single, A::EditorAnimationTangentMode::Linear));
 }
 
 TEST(AnimationTimelinePanel, InitializesAndHidesByDefault) {
