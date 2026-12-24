@@ -149,6 +149,34 @@ namespace Animation {
             else
                 SetStatus(false, "", "Delete failed.");
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Copy Track")) {
+            if (m_State.CopySelectedTrack())
+                SetStatus(true, "Track copied.", "");
+            else
+                SetStatus(false, "", "No selected track to copy.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Paste Track")) {
+            if (m_State.PasteTrackAt(0.0f))
+                SetStatus(true, "Track pasted.", "");
+            else
+                SetStatus(false, "", "Paste track failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Duplicate Track")) {
+            if (m_State.DuplicateSelectedTrack(0.5f))
+                SetStatus(true, "Track duplicated.", "");
+            else
+                SetStatus(false, "", "Duplicate track failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Delete Track")) {
+            if (m_State.DeleteSelectedTrack())
+                SetStatus(true, "Track deleted.", "");
+            else
+                SetStatus(false, "", "Delete track failed.");
+        }
     }
 
     void AnimationTimelinePanel::DrawTrackList() {
@@ -157,9 +185,12 @@ namespace Animation {
         ImGui::Separator();
         for (const EditorAnimationTrack& track : m_State.Timeline().tracks) {
             ImGui::PushID(static_cast<int>(track.id));
-            ImGui::Text("%s (%s) keys:%zu", track.name.c_str(),
-                        AnimationPropertyTypeName(track.type),
-                        track.keyframes.size());
+            const std::string label =
+                track.name + " (" + AnimationPropertyTypeName(track.type) +
+                ") keys:" + std::to_string(track.keyframes.size());
+            if (ImGui::Selectable(label.c_str(),
+                                  m_State.GetSelection().trackId == track.id))
+                m_State.SelectTrack(track.id);
             ImGui::PopID();
         }
         ImGui::Separator();

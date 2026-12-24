@@ -6569,6 +6569,52 @@ TEST(EditorAnimationTimelineState, KeyframeClipboardDuplicateAndUndo) {
     EXPECT_EQ(track->keyframes.size(), 3u);
 }
 
+TEST(EditorAnimationTimelineState, TrackClipboardDuplicateAndDelete) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("Move", Engine::AnimationPropertyType::Vec3);
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 0.0f, {1, 2, 3, 1}), 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 1.0f, {4, 5, 6, 1}), 0u);
+    EXPECT_FALSE(state.CopySelectedTrack());
+    ASSERT_TRUE(state.SelectTrack(trackId));
+    ASSERT_TRUE(state.CopySelectedTrack());
+    EXPECT_TRUE(state.HasTrackClipboard());
+    EXPECT_FALSE(state.PasteTrackAt(
+        std::numeric_limits<float>::quiet_NaN()));
+    ASSERT_TRUE(state.PasteTrackAt(0.25f));
+    ASSERT_EQ(state.Timeline().tracks.size(), 2u);
+    uint32 pastedTrackId = state.GetSelection().trackId;
+    const A::EditorAnimationTrack* pasted =
+        A::FindEditorAnimationTrack(state.Timeline(), pastedTrackId);
+    ASSERT_NE(pasted, nullptr);
+    EXPECT_EQ(pasted->name, "Move Copy");
+    EXPECT_EQ(pasted->type, Engine::AnimationPropertyType::Vec3);
+    ASSERT_EQ(pasted->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(pasted->keyframes[0].time, 0.25f);
+    EXPECT_FLOAT_EQ(pasted->keyframes[1].time, 1.25f);
+    EXPECT_FLOAT_EQ(pasted->keyframes[1].value[1], 5.0f);
+    EXPECT_NE(pasted->id, trackId);
+
+    ASSERT_TRUE(state.DuplicateSelectedTrack(0.5f));
+    ASSERT_EQ(state.Timeline().tracks.size(), 3u);
+    pastedTrackId = state.GetSelection().trackId;
+    pasted = A::FindEditorAnimationTrack(state.Timeline(), pastedTrackId);
+    ASSERT_NE(pasted, nullptr);
+    ASSERT_EQ(pasted->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(pasted->keyframes[0].time, 0.75f);
+    EXPECT_FLOAT_EQ(pasted->keyframes[1].time, 1.75f);
+    EXPECT_EQ(pasted->name, "Move Copy 2");
+
+    ASSERT_TRUE(state.DeleteSelectedTrack());
+    EXPECT_EQ(state.Timeline().tracks.size(), 2u);
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(state.Timeline().tracks.size(), 3u);
+    ASSERT_TRUE(state.Redo());
+    EXPECT_EQ(state.Timeline().tracks.size(), 2u);
+}
+
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
