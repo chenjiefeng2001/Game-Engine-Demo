@@ -9014,6 +9014,44 @@ TEST(EditorMeshSelectionTools, SelectsLinkedFlatFaceRegions) {
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
 }
 
+TEST(SelectionAlignment, PlanAndApplyScaleAlignToActive) {
+    using namespace Engine;
+    auto makeObject = [](const char* name, const Vec3& pos, const Vec3& scale) {
+        auto obj = std::make_shared<GameObject>(name);
+        obj->GetTransform().SetPosition(pos.x, pos.y, pos.z);
+        obj->GetTransform().SetScale(scale);
+        return obj;
+    };
+    auto reference = makeObject("Ref", Vec3(0, 0, 0), Vec3(2, 1, 0.5f));
+    auto target = makeObject("Target", Vec3(3, 0, 0), Vec3(1, 1, 1));
+    const auto plan = PlanSelectionScaleAlign(
+        {reference.get(), target.get()}, *reference);
+    ASSERT_EQ(plan.size(), 2u);
+    ViewportPanel::ApplyWorldDeltaToTransform(
+        target->GetTransform(), plan[1].worldDelta);
+    EXPECT_NEAR(target->GetTransform().GetScale().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(target->GetTransform().GetScale().y, 1.0f, 1e-4f);
+    EXPECT_NEAR(target->GetTransform().GetScale().z, 0.5f, 1e-4f);
+    EXPECT_NEAR(target->GetTransform().GetPosition().x, 3.0f, 1e-4f);
+
+    const auto missingRef = PlanSelectionScaleAlign({target.get()}, *reference);
+    EXPECT_TRUE(missingRef.empty());
+    auto zeroRef = makeObject("Zero", Vec3(0, 0, 0), Vec3(0, 1, 1));
+    EXPECT_TRUE(PlanSelectionScaleAlign(
+                    {zeroRef.get(), target.get()}, *zeroRef)
+                    .empty());
+
+    auto target2 = makeObject("Target2", Vec3(-2, 1, 0), Vec3(1, 1, 1));
+    ViewportPanel vp("scale-align");
+    vp.SetSelectedObject(target2);
+    vp.AddToSelection(reference);
+    ASSERT_TRUE(vp.AlignSelectionScaleToActive());
+    EXPECT_NEAR(target2->GetTransform().GetScale().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(target2->GetTransform().GetScale().z, 0.5f, 1e-4f);
+    EXPECT_NEAR(target2->GetTransform().GetPosition().x, -2.0f, 1e-4f);
+    EXPECT_FALSE(vp.AlignSelectionScaleToActive());
+}
+
 TEST(SelectionAlignment, DropToSceneSurfaceAndViewportIntegration) {
     using namespace Engine;
     auto makeFloor = [](float y) {

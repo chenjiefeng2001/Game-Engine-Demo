@@ -200,6 +200,7 @@ namespace Engine {
         bool AlignSelection(SelectionAlignAxis axis, SelectionAlignMode mode,
                             bool relativeToActive = false);
         bool AlignSelectionRotationToActive();
+        bool AlignSelectionScaleToActive();
         bool DistributeSelection(SelectionAlignAxis axis,
                                  SelectionDistributeMode mode);
         bool DropSelectedObjectsToFloor(float floorY = 0.0f);
