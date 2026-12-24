@@ -48,6 +48,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraphPreview.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphLayout.h"
 #include "Engine/Editor/MaterialGraphPanel.h"
+#include "Engine/Editor/EditorMeshProportional.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
@@ -7094,6 +7095,157 @@ TEST(EditorMeshTopologyOps, ModifierStackSupportsMainstreamModifiers) {
     EXPECT_FALSE(stack.SetSegments(0, 17u));
     EXPECT_TRUE(stack.SetSegments(0, 2u));
     EXPECT_EQ(stack.modifiers[0].segments, 2u);
+}
+
+TEST(EditorMeshTopologyOps, PokeAndSolidifyMaintainManifoldTopology) {
+    using namespace Engine;
+    Mesh poked = MakeUnitOpenQuad();
+    ASSERT_TRUE(PokeMeshFaces(poked, {0}));
+    EXPECT_EQ(poked.GetVertexCount(), 5u);
+    EXPECT_EQ(poked.GetIndexCount(), 12u);
+    for (uint32 face = 0; face < 4u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(poked, face, normal));
+        EXPECT_NEAR(normal.z, 1.0f, 1e-5f);
+    }
+    const Mesh unchanged = MakeUnitOpenQuad();
+    EXPECT_FALSE(PokeMeshFaces(poked, {}));
+    Mesh badFace = unchanged;
+    EXPECT_FALSE(PokeMeshFaces(badFace, {99u}));
+    EXPECT_EQ(badFace.GetIndexCount(), unchanged.GetIndexCount());
+    EXPECT_EQ(badFace.GetVertexCount(), unchanged.GetVertexCount());
+
+    Mesh solidified = MakeUnitOpenQuad();
+    ASSERT_TRUE(SolidifyMesh(solidified, 0.1f));
+    EXPECT_EQ(solidified.GetVertexCount(), 8u);
+    EXPECT_EQ(solidified.GetIndexCount(), 36u);
+    EXPECT_TRUE(FindMeshBoundaryLoops(solidified).empty());
+    for (uint32 face = 0; face < 12u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(solidified, face, normal));
+        if (face < 2u)
+            EXPECT_NEAR(normal.z, 1.0f, 1e-5f);
+        else if (face < 4u)
+            EXPECT_NEAR(normal.z, -1.0f, 1e-5f);
+        else
+            EXPECT_NEAR(normal.z, 0.0f, 1e-5f);
+    }
+    Engine::Mesh rejectSolid = unchanged;
+    EXPECT_FALSE(SolidifyMesh(rejectSolid, 0.0f));
+    EXPECT_FALSE(SolidifyMesh(rejectSolid, -1.0f));
+    EXPECT_FALSE(SolidifyMesh(
+        rejectSolid, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(rejectSolid.GetIndexCount(), unchanged.GetIndexCount());
+
+    Mesh modifierPoked = MakeUnitOpenQuad();
+    std::vector<MeshModifier> mods;
+    mods.push_back({MeshModifierType::Poke, 0.0f, true});
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierPoked, mods));
+    EXPECT_EQ(modifierPoked.GetIndexCount(), 18u);
+    Mesh modifierSolid = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Solidify, 0.1f, true});
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierSolid, mods));
+    EXPECT_EQ(modifierSolid.GetIndexCount(), 36u);
+    Mesh modifierReject = unchanged;
+    mods.clear();
+    mods.push_back({MeshModifierType::Poke, 0.0f, true});
+    mods.push_back({MeshModifierType::Solidify, 0.0f, true});
+    EXPECT_FALSE(ApplyMeshModifierStack(modifierReject, mods));
+    EXPECT_EQ(modifierReject.GetIndexCount(), unchanged.GetIndexCount());
+    EXPECT_EQ(modifierReject.GetVertexCount(), unchanged.GetVertexCount());
+}
+
+TEST(EditorMeshProportional, ComputesWeightsAndAppliesSoftTransforms) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(4);
+    vertices[0].position = Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Vec3(2.0f, 0.0f, 0.0f);
+    vertices[3].position = Vec3(0.0f, 1.0f, 0.0f);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0.0f, 0.0f, 1.0f);
+    auto makeMesh = [&]() {
+        return Mesh(vertices, {0, 1, 3, 1, 2, 3});
+    };
+    Mesh mesh = makeMesh();
+    std::vector<float32> weights;
+    ASSERT_TRUE(ComputeMeshProportionalWeights(mesh, {0}, 1.5f,
+                                               ProportionalFalloff::Linear,
+                                               weights));
+    ASSERT_EQ(weights.size(), 4u);
+    EXPECT_FLOAT_EQ(weights[0], 1.0f);
+    EXPECT_NEAR(weights[1], 1.0f / 3.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(weights[2], 0.0f);
+    EXPECT_NEAR(weights[3], 1.0f / 3.0f, 1e-5f);
+    EXPECT_FALSE(ComputeMeshProportionalWeights(
+        mesh, {0}, 0.0f, ProportionalFalloff::Linear, weights));
+    EXPECT_FALSE(ComputeMeshProportionalWeights(
+        mesh, {99u}, 1.0f, ProportionalFalloff::Linear, weights));
+    EXPECT_FALSE(ComputeMeshProportionalWeights(
+        mesh, {}, 1.0f, ProportionalFalloff::Linear, weights));
+
+    ASSERT_TRUE(ApplyMeshProportionalTranslation(
+        mesh, {0}, Vec3(0.0f, 0.0f, 1.0f), 1.5f,
+        ProportionalFalloff::Linear));
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[0].position.z, 1.0f);
+    EXPECT_NEAR(mesh.GetVertices()[1].position.z, 1.0f / 3.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(mesh.GetVertices()[2].position.z, 0.0f);
+    EXPECT_NEAR(mesh.GetVertices()[3].position.z, 1.0f / 3.0f, 1e-5f);
+    Mesh reject = makeMesh();
+    EXPECT_FALSE(ApplyMeshProportionalTranslation(
+        reject, {0}, Vec3(0.0f, 0.0f, 0.0f), 1.5f,
+        ProportionalFalloff::Linear));
+    EXPECT_FALSE(ApplyMeshProportionalTranslation(
+        reject, {0}, Vec3(0.0f, 0.0f, 1.0f), 0.0f,
+        ProportionalFalloff::Linear));
+
+    Mat4 translate;
+    translate.data[14] = 2.0f;
+    Mesh transformed = makeMesh();
+    ASSERT_TRUE(ApplyMeshProportionalTransform(
+        transformed, {0}, translate, 1.5f, ProportionalFalloff::Linear));
+    EXPECT_FLOAT_EQ(transformed.GetVertices()[0].position.z, 2.0f);
+    EXPECT_NEAR(transformed.GetVertices()[1].position.z, 2.0f / 3.0f,
+                1e-5f);
+    EXPECT_FLOAT_EQ(transformed.GetVertices()[2].position.z, 0.0f);
+    EXPECT_TRUE(ValidateMeshIndices(transformed));
+}
+
+TEST(ViewportPanelMeshEdit, MeshProportionalEditingAndPokeSolidifyWrappers) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("ProportionalObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto reset = [&]() {
+        mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    };
+    reset();
+    ViewportPanel vp("proportional-mesh-edit");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.SetProportionalEditingEnabled(true);
+    vp.SetProportionalRadius(2.0f);
+    vp.SetProportionalFalloff(ProportionalFalloff::Linear);
+    ASSERT_TRUE(vp.MoveSelectedMeshElement(Vec3(0.0f, 0.0f, 1.0f)));
+    const auto& moved = mc->GetMesh()->GetVertices();
+    EXPECT_FLOAT_EQ(moved[0].position.z, 1.0f);
+    EXPECT_NEAR(moved[1].position.z, 0.5f, 1e-4f);
+    EXPECT_NEAR(moved[3].position.z, 0.5f, 1e-4f);
+    EXPECT_NEAR(moved[2].position.z, 1.0f - 1.41421356f / 2.0f, 1e-4f);
+
+    reset();
+    vp.SetProportionalEditingEnabled(false);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.PokeSelectedMeshFaces());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 5u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 12u);
+
+    reset();
+    ASSERT_TRUE(vp.SolidifySelectedMesh(0.1f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 8u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
 }
 
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {

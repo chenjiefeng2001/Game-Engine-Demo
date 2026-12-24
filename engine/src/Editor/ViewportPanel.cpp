@@ -1,4 +1,5 @@
 #include "Engine/Editor/ViewportPanel.h"
+#include "Engine/Editor/EditorMeshProportional.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -75,6 +76,8 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Smooth: return "Smooth";
     case MeshModifierType::Inflate: return "Inflate";
     case MeshModifierType::FillHoles: return "Fill Holes";
+    case MeshModifierType::Poke: return "Poke";
+    case MeshModifierType::Solidify: return "Solidify";
   }
   return "?";
 }
@@ -1506,6 +1509,15 @@ bool ViewportPanel::MoveSelectedMeshElement(const Vec3& localDelta) {
   if (!mesh) return false;
   const auto vertices = SelectedVertexIndices(*mesh);
   if (vertices.empty()) return false;
+  if (m_ProportionalEditingEnabled) {
+    return ApplyMeshEdit(
+        [&](Mesh& m) {
+          return ApplyMeshProportionalTranslation(
+              m, vertices, localDelta, m_ProportionalRadius,
+              m_ProportionalFalloff);
+        },
+        false);
+  }
   return ApplyMeshEdit(
       [&](Mesh& m) { return MoveMeshVertices(m, vertices, localDelta); },
       false);
@@ -1705,6 +1717,15 @@ bool ViewportPanel::TransformSelectedMeshElement(const Mat4& transform) {
   if (!mesh) return false;
   const auto vertices = SelectedVertexIndices(*mesh);
   if (vertices.empty()) return false;
+  if (m_ProportionalEditingEnabled) {
+    return ApplyMeshEdit(
+        [&](Mesh& m) {
+          return ApplyMeshProportionalTransform(
+              m, vertices, transform, m_ProportionalRadius,
+              m_ProportionalFalloff);
+        },
+        false);
+  }
   return ApplyMeshEdit(
       [&](Mesh& m) {
         return TransformMeshVertices(m, vertices, transform);
@@ -1903,6 +1924,25 @@ bool ViewportPanel::InflateSelectedMeshVertices(float amount) {
   return ApplyMeshEdit(
       [&](Mesh& m) { return InflateMeshVertices(m, vertices, amount); },
       false);
+}
+
+bool ViewportPanel::PokeSelectedMeshFaces() {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit([&](Mesh& m) { return PokeMeshFaces(m, faces); }, true);
+}
+
+bool ViewportPanel::SolidifySelectedMesh(float thickness) {
+  return ApplyMeshEdit([&](Mesh& m) { return SolidifyMesh(m, thickness); },
+                       true);
 }
 
 MeshModifierStack* ViewportPanel::SelectedModifierStack() {
@@ -2747,6 +2787,10 @@ void ViewportPanel::HandleViewportContextMenu() {
           FillSelectedMeshHoles();
         if (ImGui::MenuItem("Bridge Holes", nullptr, false, canEdit))
           BridgeSelectedMeshHoles();
+        if (ImGui::MenuItem("Poke Faces", nullptr, false, canEdit))
+          PokeSelectedMeshFaces();
+        if (ImGui::MenuItem("Solidify 0.1", nullptr, false, canEdit))
+          SolidifySelectedMesh(0.1f);
         if (ImGui::BeginMenu("Randomize", canEdit)) {
           if (ImGui::MenuItem("Strength 0.05"))
             RandomizeSelectedMeshVertices(0.05f, 1u);
@@ -2868,6 +2912,10 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::Inflate, 0.05f, true});
               if (ImGui::MenuItem("Fill Holes"))
                 stack->Add({MeshModifierType::FillHoles, 0.0f, true});
+              if (ImGui::MenuItem("Poke"))
+                stack->Add({MeshModifierType::Poke, 0.0f, true});
+              if (ImGui::MenuItem("Solidify 0.1"))
+                stack->Add({MeshModifierType::Solidify, 0.1f, true});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
