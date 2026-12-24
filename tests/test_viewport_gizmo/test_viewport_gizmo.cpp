@@ -51,6 +51,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshProportional.h"
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
+#include "Engine/Editor/EditorMeshBoxSelect.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
@@ -7643,6 +7644,80 @@ TEST(ViewportPanelMeshEdit, ModifierStackSaveLoadAndFailurePreserve) {
     EXPECT_FALSE(vp.LoadSelectedModifierStackFromFile("missing_stack.json"));
     EXPECT_EQ(stack->Size(), before);
     std::filesystem::remove(path);
+}
+
+TEST(EditorMeshBoxSelect, SelectsSubElementsInScreenRect) {
+    using namespace Engine;
+    const Mesh quad = MakeUnitOpenQuad();
+    const Mat4 world;
+    const Mat4 viewProjection;
+    std::vector<uint32> ids;
+    ASSERT_TRUE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 100.0f, 100.0f, 40.0f, 40.0f, 60.0f,
+        60.0f, SelectionMode::Vertex, ids));
+    ASSERT_EQ(ids.size(), 1u);
+    EXPECT_EQ(ids[0], 0u);
+    EXPECT_FALSE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 0.0f, 100.0f, 40.0f, 40.0f, 60.0f,
+        60.0f, SelectionMode::Vertex, ids));
+    EXPECT_EQ(ids.size(), 1u);
+
+    ASSERT_TRUE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 100.0f, 100.0f, 70.0f, 45.0f, 80.0f,
+        55.0f, SelectionMode::Edge, ids));
+    ASSERT_FALSE(ids.empty());
+    EXPECT_EQ(ids[0], 0u);
+    ASSERT_TRUE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 100.0f, 100.0f, 40.0f, 40.0f, 60.0f,
+        60.0f, SelectionMode::Face, ids));
+    EXPECT_EQ(ids.size(), 2u);
+
+    ASSERT_TRUE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f,
+        100.0f, SelectionMode::Edge, ids, true));
+    EXPECT_EQ(ids.size(), 6u);
+    ASSERT_TRUE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f,
+        100.0f, SelectionMode::Face, ids, true));
+    EXPECT_EQ(ids.size(), 2u);
+    EXPECT_FALSE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 0.0f, 100.0f, 0.0f, 0.0f, 100.0f,
+        100.0f, SelectionMode::Face, ids));
+    Mat4 nanMatrix = viewProjection;
+    nanMatrix.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(SelectMeshSubElementsInScreenRect(
+        quad, world, nanMatrix, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenRect(
+        quad, world, viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f,
+        100.0f, SelectionMode::Object, ids));
+}
+
+TEST(ViewportPanelMeshEdit, BoxSelectIntegratesWithSubElements) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("BoxSelectObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("box-select");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    const Mat4 viewProjection;
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenRect(
+        viewProjection, 100.0f, 100.0f, 40.0f, 40.0f, 60.0f, 60.0f));
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].index, 0u);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenRect(
+        viewProjection, 100.0f, 100.0f, 90.0f, 0.0f, 100.0f, 10.0f, true));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    EXPECT_FALSE(vp.SelectMeshSubElementsInScreenRect(
+        viewProjection, 0.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    vp.SetSelectionMode(SelectionMode::Face);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenRect(
+        viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f, false,
+        true));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
 }
 
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {

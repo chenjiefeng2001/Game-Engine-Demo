@@ -2,6 +2,7 @@
 #include "Engine/Editor/EditorMeshProportional.h"
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
+#include "Engine/Editor/EditorMeshBoxSelect.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -673,8 +674,46 @@ void ViewportPanel::OnImGui() {
         HandleMeasurePicking((int)(release.x - m_ViewportBounds[0].x),
                              (int)(release.y - m_ViewportBounds[0].y));
     } else if (m_Hovered && m_CurrentTool == ViewportTool::Select &&
-               isDrag && m_MultiPickCallback) {
-      HandleRectPicking(m_LeftPressPos, release);
+               isDrag) {
+      bool handledSubElementSelect = false;
+      const bool additive =
+          ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift;
+      if (m_SelectionMode != SelectionMode::Object &&
+          m_SelectedObject.lock() && m_Camera) {
+        const float scaleX =
+            m_DisplayWidth > 0
+                ? static_cast<float>(m_Width) /
+                      static_cast<float>(m_DisplayWidth)
+                : 1.0f;
+        const float scaleY =
+            m_DisplayHeight > 0
+                ? static_cast<float>(m_Height) /
+                      static_cast<float>(m_DisplayHeight)
+                : 1.0f;
+        const float x0 =
+            (m_LeftPressPos.x - m_ViewportBounds[0].x) * scaleX;
+        const float y0 =
+            (m_LeftPressPos.y - m_ViewportBounds[0].y) * scaleY;
+        const float x1 = (release.x - m_ViewportBounds[0].x) * scaleX;
+        const float y1 = (release.y - m_ViewportBounds[0].y) * scaleY;
+        const float minX = (std::max)(0.0f, (std::min)(x0, x1));
+        const float minY = (std::max)(0.0f, (std::min)(y0, y1));
+        const float maxX =
+            (std::min)(static_cast<float>(m_Width), (std::max)(x0, x1));
+        const float maxY =
+            (std::min)(static_cast<float>(m_Height), (std::max)(y0, y1));
+        const Mat4 viewProjection = *reinterpret_cast<const Mat4*>(
+            m_Camera->GetViewProjectionMatrixPtr());
+        handledSubElementSelect = SelectMeshSubElementsInScreenRect(
+            viewProjection, static_cast<float>(m_Width),
+            static_cast<float>(m_Height), minX, minY, maxX, maxY, additive,
+            false);
+        if (!handledSubElementSelect && !additive)
+          ClearSelectedSubElement();
+      }
+      if (!handledSubElementSelect && m_MultiPickCallback &&
+          m_SelectionMode == SelectionMode::Object)
+        HandleRectPicking(m_LeftPressPos, release);
     } else if (m_Hovered && !ImGuizmo::IsOver()) {
       HandleMousePicking((int)(release.x - m_ViewportBounds[0].x),
                          (int)(release.y - m_ViewportBounds[0].y));
@@ -2356,6 +2395,34 @@ bool ViewportPanel::SelectMeshFacesByArea(float minArea, float maxArea) {
   ClearSelectedSubElement();
   for (uint32 face : faces)
     AddSelectedSubElement({SelectionMode::Face, face, face, 0.0f});
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshSubElementsInScreenRect(
+    const Mat4& viewProjection, float viewportWidth, float viewportHeight,
+    float minX, float minY, float maxX, float maxY, bool additive,
+    bool fullyInside) {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> ids;
+  if (!Engine::SelectMeshSubElementsInScreenRect(
+          *mesh, selected->GetTransform().GetWorldMatrix(), viewProjection,
+          viewportWidth, viewportHeight, minX, minY, maxX, maxY,
+          m_SelectionMode, ids, fullyInside))
+    return false;
+  if (!additive) ClearSelectedSubElement();
+  for (uint32 id : ids) {
+    if (m_SelectionMode == SelectionMode::Vertex)
+      AddSelectedSubElement({SelectionMode::Vertex, id, 0, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Edge)
+      AddSelectedSubElement({SelectionMode::Edge, id, id / 3u, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Face)
+      AddSelectedSubElement({SelectionMode::Face, id, id, 0.0f});
+  }
   return !m_SubElementSelection.empty();
 }
 
