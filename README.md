@@ -50,7 +50,7 @@
   - 共享基础：`EditorCanvas2D` 平移/缩放/网格/框选/命中、`EditorIncrementalTransaction` 稀疏增量事务、`EditorSurfaceBrush` 射线表面笔刷
   - UV 编辑器：投影/展开/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
   - 材质节点图：19 类节点、类型端口、环检测/校验、CPU 与 GLSL 330 编译、球体预览、JSON/剪贴板序列化、有界撤销、目录搜索、DAG 自动布局、对齐分布、可停靠面板
-  - 动画时间线：多轨关键帧、选择与有界撤销、关键帧剪贴板/复制/粘贴/删除、插值采样、自动切线/切线预设、标记/范围/事件/裁剪/拆分、重定时/反转/量化/精简、姿势与分层混合、JSON 序列化、可停靠面板
+  - 动画时间线：多轨关键帧、选择与有界撤销、关键帧/轨道剪贴板复制粘贴与复制/删除、插值采样、自动切线/切线预设、标记/范围/事件/裁剪/拆分、重定时/反转/量化/精简、姿势与分层混合、JSON 序列化、可停靠面板
   - 绑定与蒙皮：骨骼层级与重父校验、权重文档与自动绑定、权重笔刷、镜像/传递/清理、诊断与热力图、序列化与姿势变形、矩阵 TRS/绑定/姿势/蒙皮矩阵求值与加权 LBS 变形、运行时 Skeleton 桥接、可停靠面板
   - 雕刻：雕刻网格与法线/边界、Draw/Inflate/Smooth/Pinch/Flatten/Grab/Clay 笔刷、多轴镜像对称、笔触/遮罩（含反向/模糊）、合成与平滑、诊断/序列化、可停靠面板
 - **OpenAL Soft** 3D 空间音频
@@ -501,14 +501,14 @@ cmake --build build --target AudioPhysicsSandbox
 | 组件 | 说明 |
 |------|------|
 | `Animation/EditorAnimationTimeline.h` | 多轨时间线模型：关键帧/切线模式/标记/范围/事件、排序、ID 唯一性与结构校验、时长重算 |
-| `Animation/EditorAnimationTimelineState.h` | 轨道/关键帧/标记/范围/事件命令与有界撤销/重做、选择状态、关键帧剪贴板 `CopySelectedKeyframe`/`PasteKeyframeAt`（同时间覆盖）/`DuplicateSelectedKeyframe`/`DeleteSelectedKeyframe`、维度不匹配/非有限参数拒绝且不写历史 |
+| `Animation/EditorAnimationTimelineState.h` | 轨道/关键帧/标记/范围/事件命令与有界撤销/重做、选择状态、关键帧剪贴板 `CopySelectedKeyframe`/`PasteKeyframeAt`（同时间覆盖）/`DuplicateSelectedKeyframe`/`DeleteSelectedKeyframe`、轨道剪贴板 `CopySelectedTrack`/`PasteTrackAt`/`DuplicateSelectedTrack`/`DeleteSelectedTrack`（唯一 Copy 命名、关键帧 ID 重映射与时间偏移）、维度不匹配/非有限参数拒绝且不写历史 |
 | `Animation/EditorAnimationSampling.h` | 轨道采样与插值（Step/Linear/Smooth）、时间环绕（Once/Loop/PingPong） |
 | `Animation/EditorAnimationMarkers.h` | 标记/事件排序、裁剪、拆分（含边界去重）、范围删除与按时间查事件 |
 | `Animation/EditorAnimationRetiming.h` | 批量重定时、反转、量化、关键帧精简与整条时间线重定时 |
 | `Animation/EditorAnimationPoseSampler.h` | 按目标路径采样姿势、多时间线分层混合 |
 | `Animation/EditorAnimationTangents.h` | 自动切线：按归一化段参数 Hermite 约定计算 Catmull-Rom 中心差分 in/outTangent（按相邻段时长缩放，Auto 模式更新、Free/Linear/Stepped/Constant 保留）；`ApplyAnimationTangentPreset` 批量设置切线模式（Linear/Stepped/Constant 清零，Auto 重算）；非法/单关键帧轨道拒绝 |
 | `Animation/EditorAnimationTimelineSerialization.h` | Schema v1 JSON/文件读写，枚举/类型/维度严格校验 |
-| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、Auto Tangents/Linear Tangents、Copy/Paste/Duplicate/Delete Key 按钮、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
+| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、Auto Tangents/Linear Tangents、Copy/Paste/Duplicate/Delete Key 与 Copy/Paste/Duplicate/Delete Track 按钮、轨道列表可选中、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
 
 #### 绑定与蒙皮（M4，9.427–9.433）
 
@@ -720,13 +720,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.478）
+### Native / DCC 编辑器验证（本地 Debug，9.479）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **211/211** 通过（覆盖共享基础层、UV、材质图、时间线含自动切线/采样/关键帧剪贴板复制粘贴、绑定蒙皮/矩阵姿势求值/面板姿势与文件往返/运行时 Skeleton 桥接、雕刻含 Clay/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **212/212** 通过（覆盖共享基础层、UV、材质图、时间线含自动切线/采样/关键帧与轨道剪贴板复制粘贴、绑定蒙皮/矩阵姿势求值/面板姿势与文件往返/运行时 Skeleton 桥接、雕刻含 Clay/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

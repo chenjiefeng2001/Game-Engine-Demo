@@ -345,6 +345,83 @@ namespace Animation {
             return RemoveKeyframe(m_Selection.trackId, m_Selection.keyframeId);
         }
 
+        // ── Track clipboard / duplicate (9.479) ──
+        bool HasTrackClipboard() const { return m_HasTrackClipboard; }
+        bool CopySelectedTrack() {
+            if (m_Selection.trackId == 0) return false;
+            const EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track || !track->IsValid()) return false;
+            m_TrackClipboard = *track;
+            m_HasTrackClipboard = true;
+            return true;
+        }
+        bool PasteTrackAt(float32 timeOffset) {
+            if (!m_HasTrackClipboard || !std::isfinite(timeOffset))
+                return false;
+            EditorAnimationTimeline before = m_Timeline;
+            EditorAnimationTrack created = m_TrackClipboard;
+            created.id = m_Timeline.nextTrackId++;
+            created.name = MakeUniqueTrackName(m_Timeline,
+                                               m_TrackClipboard.name);
+            for (EditorAnimationKeyframe& key : created.keyframes) {
+                key.id = m_Timeline.nextKeyframeId++;
+                key.time += timeOffset;
+                key.selected = false;
+                if (!std::isfinite(key.time)) {
+                    m_Timeline = before;
+                    return false;
+                }
+            }
+            SortEditorAnimationTrackKeyframes(created);
+            m_Timeline.tracks.push_back(std::move(created));
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            m_Selection.Clear();
+            m_Selection.trackId = m_Timeline.tracks.back().id;
+            return true;
+        }
+        bool DuplicateSelectedTrack(float32 timeOffset) {
+            if (!std::isfinite(timeOffset) || m_Selection.trackId == 0)
+                return false;
+            const EditorAnimationTrack* source =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!source || !source->IsValid()) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            EditorAnimationTrack created = *source;
+            created.id = m_Timeline.nextTrackId++;
+            created.name = MakeUniqueTrackName(m_Timeline, source->name);
+            for (EditorAnimationKeyframe& key : created.keyframes) {
+                key.id = m_Timeline.nextKeyframeId++;
+                key.time += timeOffset;
+                key.selected = false;
+                if (!std::isfinite(key.time)) {
+                    m_Timeline = before;
+                    return false;
+                }
+            }
+            SortEditorAnimationTrackKeyframes(created);
+            const uint32 newTrackId = created.id;
+            m_Timeline.tracks.push_back(std::move(created));
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            m_Selection.Clear();
+            m_Selection.trackId = newTrackId;
+            return true;
+        }
+        bool DeleteSelectedTrack() {
+            if (m_Selection.trackId == 0) return false;
+            return RemoveTrack(m_Selection.trackId);
+        }
+
         // ── Duration ──
         float32 RecalculateDuration() {
             EditorAnimationTimeline before = m_Timeline;
@@ -356,6 +433,31 @@ namespace Animation {
         }
 
     private:
+        static std::string MakeUniqueTrackName(
+            const EditorAnimationTimeline& timeline,
+            const std::string& base) {
+            std::string normalized = base;
+            const std::string copySuffix = " Copy";
+            if (normalized.size() > copySuffix.size() &&
+                normalized.compare(normalized.size() - copySuffix.size(),
+                                   copySuffix.size(), copySuffix) == 0) {
+                normalized.resize(normalized.size() - copySuffix.size());
+            }
+            std::string candidate = normalized + " Copy";
+            int suffix = 2;
+            while (true) {
+                bool exists = false;
+                for (const EditorAnimationTrack& track : timeline.tracks) {
+                    if (track.name == candidate) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) return candidate;
+                candidate = normalized + " Copy " + std::to_string(suffix++);
+            }
+        }
+
         void PushUndo(const EditorAnimationTimeline& snapshot) {
             m_Undo.push_back(snapshot);
             const size_t limit = 128;
@@ -366,6 +468,8 @@ namespace Animation {
         Selection m_Selection;
         bool m_HasKeyframeClipboard = false;
         EditorAnimationKeyframe m_KeyframeClipboard;
+        bool m_HasTrackClipboard = false;
+        EditorAnimationTrack m_TrackClipboard;
         std::deque<EditorAnimationTimeline> m_Undo;
         std::deque<EditorAnimationTimeline> m_Redo;
     };
