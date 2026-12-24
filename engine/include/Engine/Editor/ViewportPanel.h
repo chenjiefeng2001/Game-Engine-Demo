@@ -273,6 +273,16 @@ namespace Engine {
         bool RotateSelectedMeshElementAroundCentroid(float degrees);
         /// Scales the selected sub-element's vertices around their centroid.
         bool ScaleSelectedMeshElementAroundCentroid(float factor);
+        /// Rotates selected vertices around the configured pivot mode
+        /// (Median/Active/Bounds/Cursor) on one axis (0=X,1=Y,2=Z).
+        bool RotateSelectedMeshElement(float degrees, int32 axis);
+        /// Scales selected vertices around the configured pivot mode; axis
+        /// -1 is uniform, 0/1/2 is single-axis.
+        bool ScaleSelectedMeshElement(float factor, int32 axis = -1);
+        /// Pulls selected vertices toward a sphere around their centroid.
+        bool ToSphereSelectedMeshVertices(float factor);
+        /// Moves the selection so its centroid lands on the 3D cursor.
+        bool SnapSelectedMeshVerticesToCursor();
         /// Recomputes the selected mesh's vertex normals from its faces.
         bool RecalculateSelectedMeshNormals();
         /// Snaps the selected sub-element's vertices to a uniform grid.

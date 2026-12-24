@@ -1801,6 +1801,206 @@ bool ViewportPanel::ScaleSelectedMeshElementAroundCentroid(float factor) {
   return TransformSelectedMeshElement(transform);
 }
 
+bool ViewportPanel::RotateSelectedMeshElement(float degrees, int32 axis) {
+  if (!CanEditSelectedMeshElement() || !std::isfinite(degrees) || axis < 0 ||
+      axis > 2)
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  const auto& all = mesh->GetVertices();
+  Vec3 centroid(0.0f, 0.0f, 0.0f);
+  for (uint32 v : vertices) {
+    centroid.x += all[v].position.x;
+    centroid.y += all[v].position.y;
+    centroid.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  centroid.x *= inv;
+  centroid.y *= inv;
+  centroid.z *= inv;
+  const auto computePivot = [&]() -> Vec3 {
+    if (m_PivotMode == PivotMode::Cursor)
+      return selected->GetTransform().WorldToLocal(m_CursorPosition);
+    if (m_PivotMode == PivotMode::Bounds) {
+      Vec3 minP = all[vertices.front()].position;
+      Vec3 maxP = minP;
+      for (uint32 v : vertices) {
+        const Vec3& p = all[v].position;
+        minP.x = (std::min)(minP.x, p.x);
+        minP.y = (std::min)(minP.y, p.y);
+        minP.z = (std::min)(minP.z, p.z);
+        maxP.x = (std::max)(maxP.x, p.x);
+        maxP.y = (std::max)(maxP.y, p.y);
+        maxP.z = (std::max)(maxP.z, p.z);
+      }
+      return Vec3((minP.x + maxP.x) * 0.5f, (minP.y + maxP.y) * 0.5f,
+                  (minP.z + maxP.z) * 0.5f);
+    }
+    if (m_PivotMode == PivotMode::Active) {
+      const SubElementHit* active = nullptr;
+      if (m_SubSelection.mode != SelectionMode::Object)
+        active = &m_SubSelection;
+      else if (!m_SubElementSelection.empty())
+        active = &m_SubElementSelection.back();
+      if (active) {
+        if (active->mode == SelectionMode::Vertex &&
+            active->index < all.size())
+          return all[active->index].position;
+        if (active->mode == SelectionMode::Edge) {
+          uint32 a = 0, b = 0;
+          if (MeshEdgeEndpointsForElement(*mesh, active->index, a, b))
+            return Vec3((all[a].position.x + all[b].position.x) * 0.5f,
+                        (all[a].position.y + all[b].position.y) * 0.5f,
+                        (all[a].position.z + all[b].position.z) * 0.5f);
+        }
+        if (active->mode == SelectionMode::Face) {
+          const auto& indices = mesh->GetIndices();
+          const size_t base = static_cast<size_t>(active->triangle) * 3u;
+          if (base + 2u < indices.size()) {
+            const Vec3& p0 = all[indices[base]].position;
+            const Vec3& p1 = all[indices[base + 1]].position;
+            const Vec3& p2 = all[indices[base + 2]].position;
+            return Vec3((p0.x + p1.x + p2.x) / 3.0f,
+                        (p0.y + p1.y + p2.y) / 3.0f,
+                        (p0.z + p1.z + p2.z) / 3.0f);
+          }
+        }
+      }
+      return centroid;
+    }
+    return centroid;
+  };
+  const Vec3 pivot = computePivot();
+  Mat4 transform;
+  if (!MakeRotationAroundAxis(pivot, axis, degrees, transform)) return false;
+  return TransformSelectedMeshElement(transform);
+}
+
+bool ViewportPanel::ScaleSelectedMeshElement(float factor, int32 axis) {
+  if (!CanEditSelectedMeshElement() || !std::isfinite(factor) ||
+      factor <= 0.0f || axis < -1 || axis > 2)
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  const auto& all = mesh->GetVertices();
+  Vec3 centroid(0.0f, 0.0f, 0.0f);
+  for (uint32 v : vertices) {
+    centroid.x += all[v].position.x;
+    centroid.y += all[v].position.y;
+    centroid.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  centroid.x *= inv;
+  centroid.y *= inv;
+  centroid.z *= inv;
+  const auto computePivot = [&]() -> Vec3 {
+    if (m_PivotMode == PivotMode::Cursor)
+      return selected->GetTransform().WorldToLocal(m_CursorPosition);
+    if (m_PivotMode == PivotMode::Bounds) {
+      Vec3 minP = all[vertices.front()].position;
+      Vec3 maxP = minP;
+      for (uint32 v : vertices) {
+        const Vec3& p = all[v].position;
+        minP.x = (std::min)(minP.x, p.x);
+        minP.y = (std::min)(minP.y, p.y);
+        minP.z = (std::min)(minP.z, p.z);
+        maxP.x = (std::max)(maxP.x, p.x);
+        maxP.y = (std::max)(maxP.y, p.y);
+        maxP.z = (std::max)(maxP.z, p.z);
+      }
+      return Vec3((minP.x + maxP.x) * 0.5f, (minP.y + maxP.y) * 0.5f,
+                  (minP.z + maxP.z) * 0.5f);
+    }
+    if (m_PivotMode == PivotMode::Active) {
+      const SubElementHit* active = nullptr;
+      if (m_SubSelection.mode != SelectionMode::Object)
+        active = &m_SubSelection;
+      else if (!m_SubElementSelection.empty())
+        active = &m_SubElementSelection.back();
+      if (active) {
+        if (active->mode == SelectionMode::Vertex &&
+            active->index < all.size())
+          return all[active->index].position;
+        if (active->mode == SelectionMode::Edge) {
+          uint32 a = 0, b = 0;
+          if (MeshEdgeEndpointsForElement(*mesh, active->index, a, b))
+            return Vec3((all[a].position.x + all[b].position.x) * 0.5f,
+                        (all[a].position.y + all[b].position.y) * 0.5f,
+                        (all[a].position.z + all[b].position.z) * 0.5f);
+        }
+        if (active->mode == SelectionMode::Face) {
+          const auto& indices = mesh->GetIndices();
+          const size_t base = static_cast<size_t>(active->triangle) * 3u;
+          if (base + 2u < indices.size()) {
+            const Vec3& p0 = all[indices[base]].position;
+            const Vec3& p1 = all[indices[base + 1]].position;
+            const Vec3& p2 = all[indices[base + 2]].position;
+            return Vec3((p0.x + p1.x + p2.x) / 3.0f,
+                        (p0.y + p1.y + p2.y) / 3.0f,
+                        (p0.z + p1.z + p2.z) / 3.0f);
+          }
+        }
+      }
+      return centroid;
+    }
+    return centroid;
+  };
+  const Vec3 pivot = computePivot();
+  Mat4 transform;
+  if (!MakeScaleAboutAxis(pivot, factor, axis, transform)) return false;
+  return TransformSelectedMeshElement(transform);
+}
+
+bool ViewportPanel::ToSphereSelectedMeshVertices(float factor) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return ToSphereMeshVertices(m, vertices, factor); },
+      false);
+}
+
+bool ViewportPanel::SnapSelectedMeshVerticesToCursor() {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  const auto& all = mesh->GetVertices();
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  const Vec3 localCursor =
+      selected->GetTransform().WorldToLocal(m_CursorPosition);
+  if (!IsFiniteVec3(localCursor)) return false;
+  return MoveSelectedMeshElement(localCursor - center);
+}
+
 bool ViewportPanel::MergeSelectedMeshVerticesAtCenter() {
   if (!CanEditSelectedMeshElement()) return false;
   auto selected = m_SelectedObject.lock();
@@ -3086,6 +3286,44 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Rotate Selection 15 deg (Z)", nullptr, false,
                             canEdit))
           RotateSelectedMeshElementAroundCentroid(15.0f);
+        if (ImGui::BeginMenu("Rotate Around Pivot", canEdit)) {
+          if (ImGui::MenuItem("X 15 deg"))
+            RotateSelectedMeshElement(15.0f, 0);
+          if (ImGui::MenuItem("Y 15 deg"))
+            RotateSelectedMeshElement(15.0f, 1);
+          if (ImGui::MenuItem("Z 15 deg"))
+            RotateSelectedMeshElement(15.0f, 2);
+          if (ImGui::MenuItem("X 90 deg"))
+            RotateSelectedMeshElement(90.0f, 0);
+          if (ImGui::MenuItem("Y 90 deg"))
+            RotateSelectedMeshElement(90.0f, 1);
+          if (ImGui::MenuItem("Z 90 deg"))
+            RotateSelectedMeshElement(90.0f, 2);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Scale Around Pivot", canEdit)) {
+          if (ImGui::MenuItem("Uniform x1.1"))
+            ScaleSelectedMeshElement(1.1f, -1);
+          if (ImGui::MenuItem("Uniform x0.5"))
+            ScaleSelectedMeshElement(0.5f, -1);
+          if (ImGui::MenuItem("X x0.9"))
+            ScaleSelectedMeshElement(0.9f, 0);
+          if (ImGui::MenuItem("Y x0.9"))
+            ScaleSelectedMeshElement(0.9f, 1);
+          if (ImGui::MenuItem("Z x0.9"))
+            ScaleSelectedMeshElement(0.9f, 2);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("To Sphere", canEdit)) {
+          if (ImGui::MenuItem("Factor 0.5"))
+            ToSphereSelectedMeshVertices(0.5f);
+          if (ImGui::MenuItem("Factor 1.0"))
+            ToSphereSelectedMeshVertices(1.0f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Snap Selection to 3D Cursor", nullptr, false,
+                            canEdit))
+          SnapSelectedMeshVerticesToCursor();
         if (ImGui::BeginMenu("Planar Project UVs", canEdit)) {
           if (ImGui::MenuItem("X"))
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::X, 1.0f);
