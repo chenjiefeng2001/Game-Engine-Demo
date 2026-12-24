@@ -8381,6 +8381,40 @@ TEST(EditorMeshTopologyOps, DecimateMeshByClusteringModifierAndWrapper) {
     EXPECT_FALSE(vp.DecimateSelectedMesh(0.0f));
 }
 
+TEST(EditorMeshSelectionTools, SelectsSharpEdgesByDihedralAngle) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    MeshSelectionElements elements;
+    ASSERT_TRUE(FindMeshSharpEdges(box, 60.0f, elements));
+    EXPECT_EQ(elements.edges.size(), 12u);
+    EXPECT_EQ(elements.vertices.size(), 8u);
+    EXPECT_EQ(elements.faces.size(), 12u);
+    EXPECT_FALSE(FindMeshSharpEdges(box, 90.1f, elements));
+    EXPECT_FALSE(FindMeshSharpEdges(
+        box, std::numeric_limits<float>::quiet_NaN(), elements));
+    EXPECT_FALSE(FindMeshSharpEdges(box, -1.0f, elements));
+    EXPECT_FALSE(FindMeshSharpEdges(box, 181.0f, elements));
+
+    Mesh open = MakeUnitOpenQuad();
+    ASSERT_TRUE(FindMeshSharpEdges(open, 30.0f, elements, true));
+    EXPECT_EQ(elements.edges.size(), 4u);
+    EXPECT_EQ(elements.vertices.size(), 4u);
+    EXPECT_EQ(elements.faces.size(), 2u);
+    EXPECT_FALSE(FindMeshSharpEdges(open, 30.0f, elements, false));
+
+    auto obj = std::make_shared<GameObject>("SharpObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ViewportPanel vp("sharp-select");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Edge);
+    ASSERT_TRUE(vp.SelectMeshSharpEdges(60.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
+    EXPECT_FALSE(vp.SelectMeshSharpEdges(120.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
