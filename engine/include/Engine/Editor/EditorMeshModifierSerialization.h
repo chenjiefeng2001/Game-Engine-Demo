@@ -40,6 +40,7 @@ namespace Engine {
             case MeshModifierType::Taper: return "Taper";
             case MeshModifierType::RadialArray: return "RadialArray";
             case MeshModifierType::Bend: return "Bend";
+            case MeshModifierType::Decimate: return "Decimate";
         }
         return "";
     }
@@ -47,7 +48,7 @@ namespace Engine {
     inline bool ParseMeshModifierType(const std::string& name,
                                       MeshModifierType& outType) {
         for (uint32 i = 0;
-             i <= static_cast<uint32>(MeshModifierType::Bend); ++i) {
+             i <= static_cast<uint32>(MeshModifierType::Decimate); ++i) {
             const MeshModifierType type = static_cast<MeshModifierType>(i);
             if (name == MeshModifierTypeName(type)) {
                 outType = type;
@@ -86,6 +87,8 @@ namespace Engine {
                 return modifier.amount != 0.0f;
             case MeshModifierType::Bend:
                 return modifier.amount != 0.0f;
+            case MeshModifierType::Decimate:
+                return modifier.amount > 0.0f;
             case MeshModifierType::Subdivide:
             case MeshModifierType::FlipFaces:
             case MeshModifierType::Array:

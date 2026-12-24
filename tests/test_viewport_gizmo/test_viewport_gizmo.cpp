@@ -8331,6 +8331,56 @@ TEST(EditorMeshTopologyOps, BendDeformerModifierAndWrapper) {
     EXPECT_FALSE(vp.BendSelectedMeshVertices(0, 0, 90.0f));
 }
 
+TEST(EditorMeshTopologyOps, DecimateMeshByClusteringModifierAndWrapper) {
+    using namespace Engine;
+    Mesh cube = Mesh::CreateCube(1.0f);
+    ASSERT_TRUE(DecimateMeshByClustering(cube, 0.6f));
+    EXPECT_EQ(cube.GetVertexCount(), 8u);
+    EXPECT_EQ(cube.GetIndexCount(), 36u);
+    EXPECT_TRUE(ValidateMeshIndices(cube));
+    EXPECT_TRUE(FindMeshBoundaryLoops(cube).empty());
+
+    Mesh uniqueQuad = MakeUnitOpenQuad();
+    ASSERT_TRUE(DecimateMeshByClustering(uniqueQuad, 0.1f));
+    EXPECT_EQ(uniqueQuad.GetVertexCount(), 4u);
+    EXPECT_EQ(uniqueQuad.GetIndexCount(), 6u);
+
+    Mesh collapse = MakeUnitOpenQuad();
+    EXPECT_FALSE(DecimateMeshByClustering(collapse, 2.0f));
+    EXPECT_EQ(collapse.GetVertexCount(), 4u);
+    EXPECT_EQ(collapse.GetIndexCount(), 6u);
+    Mesh reject = MakeUnitOpenQuad();
+    EXPECT_FALSE(DecimateMeshByClustering(reject, 0.0f));
+    EXPECT_FALSE(DecimateMeshByClustering(
+        reject, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(reject.GetVertexCount(), 4u);
+
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::Decimate, 0.6f, true}};
+    Mesh modifierCube = Mesh::CreateCube(1.0f);
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierCube, mods));
+    EXPECT_EQ(modifierCube.GetVertexCount(), 8u);
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(), "Decimate");
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::Decimate);
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Decimate, 0.0f, true}));
+
+    auto obj = std::make_shared<GameObject>("DecimateObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(Mesh::CreateCube(1.0f)));
+    ViewportPanel vp("decimate");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.DecimateSelectedMesh(0.6f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 8u);
+    EXPECT_FALSE(vp.DecimateSelectedMesh(0.0f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

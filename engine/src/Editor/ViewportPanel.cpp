@@ -86,6 +86,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Taper: return "Taper";
     case MeshModifierType::RadialArray: return "Radial Array";
     case MeshModifierType::Bend: return "Bend";
+    case MeshModifierType::Decimate: return "Decimate";
   }
   return "?";
 }
@@ -2665,6 +2666,11 @@ bool ViewportPanel::CleanupSelectedMesh(const MeshCleanupOptions& options) {
                        true);
 }
 
+bool ViewportPanel::DecimateSelectedMesh(float cellSize) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return DecimateMeshByClustering(m, cellSize); }, true);
+}
+
 bool ViewportPanel::SelectMeshSubElementsInScreenRect(
     const Mat4& viewProjection, float viewportWidth, float viewportHeight,
     float minX, float minY, float maxX, float maxY, bool additive,
@@ -3522,6 +3528,7 @@ void ViewportPanel::HandleViewportContextMenu() {
             options.removeLooseVertices = false;
             CleanupSelectedMesh(options);
           }
+          if (ImGui::MenuItem("Decimate 0.25")) DecimateSelectedMesh(0.25f);
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Fill Holes", nullptr, false, canEdit))
@@ -3737,6 +3744,8 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::Bend, 45.0f, true, 0});
               if (ImGui::MenuItem("Bend 45 deg (Z->X)"))
                 stack->Add({MeshModifierType::Bend, 45.0f, true, 2});
+              if (ImGui::MenuItem("Decimate 0.1"))
+                stack->Add({MeshModifierType::Decimate, 0.1f, true});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
