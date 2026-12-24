@@ -482,6 +482,14 @@ namespace Engine {
                                      float maxAngleDegrees);
         /// Selects faces with triangle area in [minArea, maxArea] (face mode).
         bool SelectMeshFacesByArea(float minArea, float maxArea);
+        /// Selects the geometric shortest vertex path between two vertices
+        /// (vertex mode); replaces the selection unless @p additive is true.
+        bool SelectMeshShortestVertexPath(uint32 startVertex,
+                                          uint32 endVertex,
+                                          bool additive = false);
+        /// Selects the shortest vertex path from the first other selected
+        /// vertex to the active selected vertex (vertex mode).
+        bool SelectMeshShortestPathBetweenSelected();
         /// Splits/rips selected vertices per incident face (vertex mode).
         bool RipSelectedMeshVertices(const Vec3& ripOffset = Vec3(0, 0, 0));
         /// Welds selected vertices into the active vertex (vertex mode).

@@ -2723,6 +2723,42 @@ bool ViewportPanel::SelectMeshFacesByArea(float minArea, float maxArea) {
   return !m_SubElementSelection.empty();
 }
 
+bool ViewportPanel::SelectMeshShortestVertexPath(uint32 startVertex,
+                                                 uint32 endVertex,
+                                                 bool additive) {
+  if (m_SelectionMode != SelectionMode::Vertex) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> path;
+  if (!FindMeshShortestVertexPath(*mesh, startVertex, endVertex, path))
+    return false;
+  if (!additive) ClearSelectedSubElement();
+  for (uint32 vertex : path)
+    AddSelectedSubElement(
+        {SelectionMode::Vertex, vertex, vertex, 0.0f});
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshShortestPathBetweenSelected() {
+  if (m_SelectionMode != SelectionMode::Vertex) return false;
+  if (m_SubSelection.mode != SelectionMode::Vertex) return false;
+  const uint32 active = m_SubSelection.index;
+  bool hasStart = false;
+  uint32 start = 0;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Vertex) continue;
+    if (hit.index == active) continue;
+    start = hit.index;
+    hasStart = true;
+    break;
+  }
+  if (!hasStart) return false;
+  return SelectMeshShortestVertexPath(start, active, false);
+}
+
 bool ViewportPanel::RemoveSelectedMeshDegenerateFaces() {
   return ApplyMeshEdit(
       [](Mesh& m) { return RemoveDegenerateMeshFaces(m); }, true);
@@ -3800,6 +3836,9 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Merge at Active Vertex", nullptr, false,
                             canEdit))
           MergeSelectedMeshVerticesToActive();
+        if (ImGui::MenuItem("Shortest Path (Selected)", nullptr, false,
+                            canEdit))
+          SelectMeshShortestPathBetweenSelected();
         if (ImGui::MenuItem("Connect Vertices (Make Face)", nullptr, false,
                             canEdit))
           ConnectSelectedMeshVertices();

@@ -14,9 +14,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
+#include <queue>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Engine {
@@ -414,6 +417,101 @@ namespace Engine {
         }
         if (faces.empty()) return false;
         outFaces = std::move(faces);
+        return true;
+    }
+
+    /// Finds the geometrically shortest edge path between two vertices
+    /// (weighted by Euclidean edge length) using deterministic Dijkstra.
+    /// Returns false for invalid mesh/indices, non-finite vertex positions,
+    /// or disconnected vertices; @p outPath is untouched on failure.
+    inline bool FindMeshShortestVertexPath(const Mesh& mesh,
+                                           uint32 startVertex,
+                                           uint32 endVertex,
+                                           std::vector<uint32>& outPath) {
+        if (!ValidateMeshIndices(mesh) || mesh.GetVertices().empty())
+            return false;
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        if (startVertex >= vertices.size() || endVertex >= vertices.size())
+            return false;
+        for (const Vertex3D& vertex : vertices) {
+            if (!std::isfinite(vertex.position.x) ||
+                !std::isfinite(vertex.position.y) ||
+                !std::isfinite(vertex.position.z))
+                return false;
+        }
+        if (startVertex == endVertex) {
+            outPath.assign(1u, startVertex);
+            return true;
+        }
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t vertexCount = vertices.size();
+        std::vector<std::vector<uint32>> adjacency(vertexCount);
+        const size_t faceCount = indices.size() / 3u;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 edge = 0; edge < 3u; ++edge) {
+                const uint32 a = indices[face * 3u + edge];
+                const uint32 b = indices[face * 3u + (edge + 1u) % 3u];
+                if (a == b) continue;
+                adjacency[a].push_back(b);
+                adjacency[b].push_back(a);
+            }
+        }
+        for (std::vector<uint32>& neighbors : adjacency) {
+            std::sort(neighbors.begin(), neighbors.end());
+            neighbors.erase(std::unique(neighbors.begin(), neighbors.end()),
+                            neighbors.end());
+        }
+        const float kInf = std::numeric_limits<float>::infinity();
+        std::vector<float> distance(vertexCount, kInf);
+        std::vector<uint32> previous(vertexCount, 0xFFFFFFFFu);
+        using QueueEntry = std::pair<float, uint32>;
+        std::priority_queue<QueueEntry, std::vector<QueueEntry>,
+                            std::greater<QueueEntry>>
+            open;
+        distance[startVertex] = 0.0f;
+        open.push({0.0f, startVertex});
+        while (!open.empty()) {
+            const QueueEntry top = open.top();
+            open.pop();
+            const float d = top.first;
+            const uint32 u = top.second;
+            if (d > distance[u] + 1e-6f) continue;
+            for (uint32 v : adjacency[u]) {
+                const Vec3& pu = vertices[u].position;
+                const Vec3& pv = vertices[v].position;
+                const float dx = pv.x - pu.x;
+                const float dy = pv.y - pu.y;
+                const float dz = pv.z - pu.z;
+                const float weight = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (!std::isfinite(weight)) return false;
+                const float candidate = d + weight;
+                const bool better = candidate < distance[v] - 1e-6f;
+                const bool tieBetter =
+                    std::fabs(candidate - distance[v]) <= 1e-6f &&
+                    u < previous[v];
+                if (better || tieBetter) {
+                    distance[v] = candidate;
+                    previous[v] = u;
+                    open.push({candidate, v});
+                }
+            }
+        }
+        if (!std::isfinite(distance[endVertex]) ||
+            previous[endVertex] == 0xFFFFFFFFu)
+            return false;
+        std::vector<uint32> path;
+        uint32 cursor = endVertex;
+        while (true) {
+            path.push_back(cursor);
+            if (cursor == startVertex) break;
+            cursor = previous[cursor];
+            if (cursor == 0xFFFFFFFFu ||
+                path.size() > vertexCount)
+                return false;
+        }
+        if (path.back() != startVertex) return false;
+        std::reverse(path.begin(), path.end());
+        outPath = std::move(path);
         return true;
     }
 
