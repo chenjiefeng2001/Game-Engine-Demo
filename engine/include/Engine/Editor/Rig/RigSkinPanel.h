@@ -29,6 +29,7 @@ namespace Rig {
 
         bool SyncTarget(const std::shared_ptr<Mesh>& mesh,
                         const std::string& name);
+        const std::string& SelectedName() const { return m_SelectedName; }
 
         EditorRigHierarchy& Rig() { return m_Rig; }
         const EditorRigHierarchy& Rig() const { return m_Rig; }

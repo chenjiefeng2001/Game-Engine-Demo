@@ -6929,6 +6929,26 @@ TEST(SculptPanel, InitializesAndHidesByDefault) {
     panel.SetVisible(true);
     EXPECT_TRUE(panel.IsVisible());
     EXPECT_FALSE(panel.Mesh().vertices.empty());
+    EXPECT_TRUE(panel.SelectedName().empty());
+}
+
+TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
+    using Engine::Mesh;
+    Engine::MaterialGraphPanel materialPanel;
+    EXPECT_TRUE(materialPanel.SelectedName().empty());
+    auto mesh = std::make_shared<Mesh>();
+    mesh->SetVertices({Engine::Vertex3D{Engine::Vec3(0,0,0), Engine::Vec3(0,1,0), Engine::Vec2(0,0)},
+                       Engine::Vertex3D{Engine::Vec3(1,0,0), Engine::Vec3(0,1,0), Engine::Vec2(1,0)},
+                       Engine::Vertex3D{Engine::Vec3(0,1,0), Engine::Vec3(0,1,0), Engine::Vec2(0,1)}});
+    mesh->SetIndices({0,1,2});
+    EXPECT_TRUE(materialPanel.SyncTarget(mesh, "Cube"));
+    EXPECT_EQ(materialPanel.SelectedName(), "Cube");
+    Engine::Sculpt::SculptPanel sculptPanel;
+    EXPECT_TRUE(sculptPanel.SyncTarget(mesh, "Sculpted"));
+    EXPECT_EQ(sculptPanel.SelectedName(), "Sculpted");
+    Engine::Rig::RigSkinPanel rigPanel;
+    EXPECT_TRUE(rigPanel.SyncTarget(mesh, "Rigged"));
+    EXPECT_EQ(rigPanel.SelectedName(), "Rigged");
 }
 
 }  // namespace
