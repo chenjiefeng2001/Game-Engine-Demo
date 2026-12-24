@@ -84,6 +84,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Solidify: return "Solidify";
     case MeshModifierType::Twist: return "Twist";
     case MeshModifierType::Taper: return "Taper";
+    case MeshModifierType::RadialArray: return "Radial Array";
   }
   return "?";
 }
@@ -2248,6 +2249,18 @@ bool ViewportPanel::ArraySelectedMeshGeometry(int32 axis, uint32 count,
       true);
 }
 
+bool ViewportPanel::RadialArraySelectedMeshGeometry(int32 axis,
+                                                    const Vec3& pivot,
+                                                    uint32 count,
+                                                    float stepAngleDegrees) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return RadialArrayMeshGeometry(m, axis, pivot, count,
+                                       stepAngleDegrees);
+      },
+      true);
+}
+
 bool ViewportPanel::RandomizeSelectedMeshVertices(float strength,
                                                   uint32 seed) {
   if (!CanEditSelectedMeshElement()) return false;
@@ -3484,6 +3497,17 @@ void ViewportPanel::HandleViewportContextMenu() {
             ArraySelectedMeshGeometry(2, 3u, 1.0f);
           ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Radial Array (Origin)", canEdit)) {
+          if (ImGui::MenuItem("Z x4 @ 90 deg"))
+            RadialArraySelectedMeshGeometry(2, Vec3(0, 0, 0), 4u, 90.0f);
+          if (ImGui::MenuItem("Z x6 @ 60 deg"))
+            RadialArraySelectedMeshGeometry(2, Vec3(0, 0, 0), 6u, 60.0f);
+          if (ImGui::MenuItem("X x4 @ 90 deg"))
+            RadialArraySelectedMeshGeometry(0, Vec3(0, 0, 0), 4u, 90.0f);
+          if (ImGui::MenuItem("Y x4 @ 90 deg"))
+            RadialArraySelectedMeshGeometry(1, Vec3(0, 0, 0), 4u, 90.0f);
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))
@@ -3602,6 +3626,9 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::Twist, 45.0f, true, 2});
               if (ImGui::MenuItem("Taper 0.5 (Z)"))
                 stack->Add({MeshModifierType::Taper, 0.5f, true, 2});
+              if (ImGui::MenuItem("Radial Array Z 6 @ 60 deg"))
+                stack->Add({MeshModifierType::RadialArray, 60.0f, true, 2,
+                            6u});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
