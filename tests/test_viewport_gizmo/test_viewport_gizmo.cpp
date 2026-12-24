@@ -10329,6 +10329,81 @@ TEST(EditorMeshModifierSerialization, ScrewModifierEvaluationAndPersistence) {
     EXPECT_FALSE(SerializeMeshModifierStackToJson(badStack, untouched));
 }
 
+TEST(EditorMeshModifierSerialization, EdgeSplitModifierAndViewport) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    box.SetVertexFlags({1, 2, 3, 4, 5, 6, 7, 8});
+    ASSERT_TRUE(SplitMeshBySharpEdges(box, 45.0f));
+    EXPECT_EQ(box.GetVertexCount(), 24u);
+    EXPECT_EQ(box.GetIndexCount(), 36u);
+    EXPECT_TRUE(ValidateMeshIndices(box));
+    EXPECT_EQ(box.GetVertexFlags().size(), 24u);
+    for (uint32 flag : box.GetVertexFlags())
+        EXPECT_GE(flag, 1u);
+    Mesh unchanged = MakeWeldedBox();
+    ASSERT_TRUE(SplitMeshBySharpEdges(unchanged, 100.0f));
+    EXPECT_EQ(unchanged.GetVertexCount(), 8u);
+    EXPECT_EQ(unchanged.GetIndexCount(), 36u);
+    Mesh rejected = MakeWeldedBox();
+    EXPECT_FALSE(SplitMeshBySharpEdges(
+        rejected, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(SplitMeshBySharpEdges(rejected, -1.0f));
+    EXPECT_FALSE(SplitMeshBySharpEdges(rejected, 181.0f));
+    EXPECT_EQ(rejected.GetVertexCount(), 8u);
+    std::vector<Vertex3D> flatVerts(3);
+    flatVerts[0].position = Vec3(0, 0, 0);
+    flatVerts[1].position = Vec3(0, 0, 0);
+    flatVerts[2].position = Vec3(0, 0, 0);
+    Mesh degenerate(flatVerts, {0, 1, 2});
+    EXPECT_FALSE(SplitMeshBySharpEdges(degenerate, 45.0f));
+    Mesh emptyFaces;
+    EXPECT_FALSE(SplitMeshBySharpEdges(emptyFaces, 45.0f));
+
+    EXPECT_STREQ(MeshModifierTypeName(MeshModifierType::EdgeSplit),
+                 "EdgeSplit");
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::EdgeSplit, 45.0f, true}};
+    ASSERT_TRUE(ValidateMeshModifier(mods[0]));
+    Mesh modifierMesh = MakeWeldedBox();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierMesh, mods));
+    EXPECT_EQ(modifierMesh.GetVertexCount(), 24u);
+    EXPECT_EQ(modifierMesh.GetIndexCount(), 36u);
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(), "EdgeSplit");
+    EXPECT_FLOAT_EQ(json["modifiers"][0]["amount"].get<float>(), 45.0f);
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::EdgeSplit);
+    EXPECT_FLOAT_EQ(loaded[0].amount, 45.0f);
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::EdgeSplit, 200.0f, true}));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::EdgeSplit, -1.0f, true}));
+    Mesh noOpMesh = MakeWeldedBox();
+    ASSERT_TRUE(ApplyMeshModifierStack(
+        noOpMesh, {{MeshModifierType::EdgeSplit, 100.0f, true}}));
+    EXPECT_EQ(noOpMesh.GetVertexCount(), 8u);
+
+    auto obj = std::make_shared<GameObject>("EdgeSplitObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ViewportPanel vp("edge-split");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.EdgeSplitSelectedMesh(45.0f));
+    ASSERT_NE(mc->GetMesh(), nullptr);
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    EXPECT_FALSE(vp.EdgeSplitSelectedMesh(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
+}
+
 TEST(EditorMeshComponents, SplitRemoveSmallAndKeepLargest) {
     using namespace Engine;
     auto makeTwoParts = []() {

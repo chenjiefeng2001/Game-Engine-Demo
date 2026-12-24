@@ -4563,6 +4563,132 @@ namespace Engine {
         return true;
     }
 
+    /// Edge Split by angle: splits shared manifold edges whose face-normal
+    /// dihedral angle exceeds @p thresholdDegrees (0..180), duplicating
+    /// vertices per resulting smoothing fan while preserving face order,
+    /// vertex attributes/flags, materials and spans. Valid input with no
+    /// sharp edges is a successful no-op; degenerate faces, invalid
+    /// mesh/threshold or non-finite values fail closed without mutating.
+    inline bool SplitMeshBySharpEdges(Mesh& mesh, float thresholdDegrees) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(thresholdDegrees) ||
+            thresholdDegrees < 0.0f || thresholdDegrees > 180.0f)
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3u;
+        if (oldVertices.empty() || faceCount == 0u) return false;
+        std::vector<Vec3> faceNormals(faceCount);
+        for (size_t face = 0; face < faceCount; ++face) {
+            if (!ComputeMeshFaceNormal(mesh, static_cast<uint32>(face),
+                                       faceNormals[face]))
+                return false;
+        }
+        struct CornerRef {
+            uint32 face = 0;
+            uint32 loCorner = 0;
+            uint32 hiCorner = 0;
+        };
+        std::map<uint64, std::vector<CornerRef>> edges;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = oldIndices[face * 3u + e];
+                const uint32 b = oldIndices[face * 3u + (e + 1u) % 3u];
+                if (a == b) return false;
+                const uint32 lo = (std::min)(a, b);
+                const uint32 hi = (std::max)(a, b);
+                CornerRef ref;
+                ref.face = static_cast<uint32>(face);
+                if (a == lo) {
+                    ref.loCorner = e;
+                    ref.hiCorner = (e + 1u) % 3u;
+                } else {
+                    ref.loCorner = (e + 1u) % 3u;
+                    ref.hiCorner = e;
+                }
+                const uint64 key = (static_cast<uint64>(lo) << 32) | hi;
+                edges[key].push_back(ref);
+            }
+        }
+        const size_t nodeCount = faceCount * 3u;
+        std::vector<uint32> parent(nodeCount);
+        for (uint32 i = 0; i < static_cast<uint32>(nodeCount); ++i)
+            parent[i] = i;
+        auto findRoot = [&](uint32 x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        };
+        auto unite = [&](uint32 a, uint32 b) {
+            uint32 ra = findRoot(a);
+            uint32 rb = findRoot(b);
+            if (ra == rb) return;
+            if (ra < rb)
+                parent[rb] = ra;
+            else
+                parent[ra] = rb;
+        };
+        constexpr float kPi = 3.14159265358979323846f;
+        bool anySharp = false;
+        for (const auto& entry : edges) {
+            const std::vector<CornerRef>& refs = entry.second;
+            if (refs.size() != 2u) continue;
+            const Vec3& n0 = faceNormals[refs[0].face];
+            const Vec3& n1 = faceNormals[refs[1].face];
+            float dot = Vec3::Dot(n0, n1);
+            dot = (std::max)(-1.0f, (std::min)(1.0f, dot));
+            const float angleDegrees = std::acos(dot) * 180.0f / kPi;
+            if (!std::isfinite(angleDegrees)) return false;
+            if (angleDegrees > thresholdDegrees + 1e-4f) {
+                anySharp = true;
+            } else {
+                unite(refs[0].face * 3u + refs[0].loCorner,
+                      refs[1].face * 3u + refs[1].loCorner);
+                unite(refs[0].face * 3u + refs[0].hiCorner,
+                      refs[1].face * 3u + refs[1].hiCorner);
+            }
+        }
+        if (!anySharp) return true;
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        std::vector<Vertex3D> newVertices;
+        std::vector<uint8_t> newFlags;
+        std::vector<uint32> newIndices;
+        newVertices.reserve(nodeCount);
+        newIndices.reserve(nodeCount);
+        if (!oldFlags.empty()) newFlags.reserve(nodeCount);
+        std::map<uint32, uint32> rootToVertex;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 corner = 0; corner < 3u; ++corner) {
+                const uint32 sourceVertex = oldIndices[face * 3u + corner];
+                const uint32 root =
+                    findRoot(static_cast<uint32>(face * 3u + corner));
+                auto found = rootToVertex.find(root);
+                uint32 newId = 0;
+                if (found == rootToVertex.end()) {
+                    newId = static_cast<uint32>(newVertices.size());
+                    rootToVertex.emplace(root, newId);
+                    newVertices.push_back(oldVertices[sourceVertex]);
+                    if (!oldFlags.empty())
+                        newFlags.push_back(
+                            sourceVertex < oldFlags.size()
+                                ? oldFlags[sourceVertex]
+                                : static_cast<uint8_t>(0));
+                } else {
+                    newId = found->second;
+                }
+                newIndices.push_back(newId);
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(newVertices));
+        result.SetIndices(std::move(newIndices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(newFlags));
+        if (!ValidateMeshIndices(result)) return false;
+        mesh = std::move(result);
+        return true;
+    }
+
     /// Rotates the triangulation diagonal of a manifold edge (edge id =
     /// triangle * 3 + edge): the two incident triangles (a,b,c) and (b,a,d)
     /// are replaced by (a,d,c) and (d,b,c). Rejects boundary/non-manifold
@@ -4906,6 +5032,7 @@ namespace Engine {
         Shear,             ///< Shear `axis` toward `(axis+1)%3` by `amount`
         Displace,          ///< Procedural normal displacement by `amount`/frequency
         Screw,             ///< Revolve/translate all faces by amount deg / screwOffset
+        EdgeSplit,         ///< Split sharp edges above `amount` degree threshold
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -4932,6 +5059,7 @@ namespace Engine {
             case MeshModifierType::Shear:
             case MeshModifierType::Displace:
             case MeshModifierType::Screw:
+            case MeshModifierType::EdgeSplit:
                 return true;
         }
         return false;
@@ -5252,6 +5380,9 @@ namespace Engine {
                                              modifier.screwOffset);
                     break;
                 }
+                case MeshModifierType::EdgeSplit:
+                    ok = SplitMeshBySharpEdges(working, modifier.amount);
+                    break;
             }
             if (!ok) return false;
         }

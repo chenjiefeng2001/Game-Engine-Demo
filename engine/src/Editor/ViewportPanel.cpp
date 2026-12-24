@@ -94,6 +94,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Shear: return "Shear";
     case MeshModifierType::Displace: return "Displace";
     case MeshModifierType::Screw: return "Screw";
+    case MeshModifierType::EdgeSplit: return "Edge Split";
   }
   return "?";
 }
@@ -2050,6 +2051,12 @@ bool ViewportPanel::ShadeSelectedMeshFlat() {
 
 bool ViewportPanel::ShadeSelectedMeshSmooth() {
   return ApplyMeshEdit([](Mesh& m) { return ShadeMeshSmooth(m); }, false);
+}
+
+bool ViewportPanel::EdgeSplitSelectedMesh(float thresholdDegrees) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return SplitMeshBySharpEdges(m, thresholdDegrees); },
+      true);
 }
 
 bool ViewportPanel::SnapSelectedMeshVerticesToGrid(float grid) {
@@ -4294,6 +4301,8 @@ void ViewportPanel::HandleViewportContextMenu() {
             ShadeSelectedMeshSmooth();
           if (ImGui::MenuItem("Shade Flat"))
             ShadeSelectedMeshFlat();
+          if (ImGui::MenuItem("Edge Split 45 deg"))
+            EdgeSplitSelectedMesh(45.0f);
           ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Snap Vertices to Grid", canEdit)) {
@@ -4327,9 +4336,15 @@ void ViewportPanel::HandleViewportContextMenu() {
               ImGui::SetNextItemWidth(70.0f);
               float amount = modifier.amount;
               const float amountMin =
-                  modifier.type == MeshModifierType::Screw ? -720.0f : -10.0f;
+                  modifier.type == MeshModifierType::Screw
+                      ? -720.0f
+                      : (modifier.type == MeshModifierType::EdgeSplit ? 0.0f
+                                                                     : -10.0f);
               const float amountMax =
-                  modifier.type == MeshModifierType::Screw ? 720.0f : 10.0f;
+                  modifier.type == MeshModifierType::Screw
+                      ? 720.0f
+                      : (modifier.type == MeshModifierType::EdgeSplit ? 180.0f
+                                                                     : 10.0f);
               if (ImGui::DragFloat("##amount", &amount, 0.01f, amountMin,
                                    amountMax, "%.3f") &&
                   std::isfinite(amount))
@@ -4456,6 +4471,8 @@ void ViewportPanel::HandleViewportContextMenu() {
               if (ImGui::MenuItem("Screw Z 360 deg x8 (+1.0)"))
                 stack->Add({MeshModifierType::Screw, 360.0f, true, 2, 1u, 8u,
                             1.0f, 1.0f});
+              if (ImGui::MenuItem("Edge Split 45 deg"))
+                stack->Add({MeshModifierType::EdgeSplit, 45.0f, true});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
