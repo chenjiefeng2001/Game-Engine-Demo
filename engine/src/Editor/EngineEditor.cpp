@@ -1281,6 +1281,23 @@ namespace Engine {
             m_AnimationEditorPanel.OnImGui();
         }
 
+        // UV Editor (9.411): dockable tool panel bound to the viewport selection.
+        {
+            std::shared_ptr<Mesh> uvMesh;
+            std::string uvTargetName;
+            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+                if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
+                    uvMesh = mc->GetMesh();
+                    uvTargetName = selected->GetName();
+                }
+            }
+            SyncPanelVisibility(m_Visibility.uvEditor, &m_UvEditorPanel,
+                [&](UvEditorPanel* p) {
+                    p->SyncTarget(uvMesh, uvTargetName);
+                    p->OnImGui();
+                });
+        }
+
         if (m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_ShowDockingDemo);
 
         ImGui::End(); // EditorRootWindow

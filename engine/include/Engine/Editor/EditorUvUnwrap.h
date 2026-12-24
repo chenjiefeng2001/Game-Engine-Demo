@@ -17,6 +17,7 @@
 #include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/EditorMeshEdit.h"
 #include "Engine/Editor/EditorUvDocument.h"
+#include "Engine/Editor/EditorSurfaceBrush.h"
 
 #include <algorithm>
 #include <cmath>

@@ -33,6 +33,7 @@ namespace Engine {
         bool shaderGraph    = false;  // 着色器图编辑器
         bool vfxEditor      = false;  // VFX 编辑器
         bool animationEditor = false; // 动画编辑器
+        bool uvEditor       = false;  // UV editor (9.411)
 
         // ── 场景面板 ──
         bool sceneManager    = true;

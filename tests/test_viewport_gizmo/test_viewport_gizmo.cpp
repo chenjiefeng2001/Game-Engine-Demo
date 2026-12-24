@@ -39,6 +39,7 @@ extern "C" {
 #include "Engine/Editor/EditorUvDiagnostics.h"
 #include "Engine/Editor/EditorUvSelection.h"
 #include "Engine/Editor/EditorUvUnwrap.h"
+#include "Engine/Editor/EditorUvEditorState.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -4838,6 +4839,152 @@ TEST(ViewportPanelMeshEdit, SaveMeshAssetCallbackRequiresSelectedMesh) {
     vp.SetSaveMeshAssetCallback({});
     vp.SetSelectedObject(meshObj);
     EXPECT_FALSE(vp.CanSaveSelectedMeshAsset());
+}
+
+TEST(EditorUvEditorState, BindsEditsUndoesAndWritesThroughMesh) {
+    auto mesh = std::make_shared<Engine::Mesh>(
+        Engine::Mesh::CreateCube(1.0f));
+    Engine::UvEditorState state;
+    EXPECT_FALSE(state.HasTarget());
+    EXPECT_FALSE(state.BindTarget(mesh, "Cube", 3));
+    EXPECT_FALSE(state.HasTarget());
+
+    ASSERT_TRUE(state.BindTarget(mesh, "Cube", 0));
+    ASSERT_TRUE(state.HasDocument());
+    EXPECT_EQ(state.TargetName(), std::string("Cube"));
+    EXPECT_EQ(state.Document().uvs.size(), mesh->GetVertexCount());
+
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Vertex));
+    const Engine::Vec2 firstUv = state.Document().uvs[0];
+    ASSERT_TRUE(state.PickElement(firstUv, 0.05f, false));
+    ASSERT_EQ(state.Controller().SelectedVertices().size(), 1u);
+    ASSERT_TRUE(state.MoveSelection(Engine::Vec2(0.25f, -0.5f)));
+    EXPECT_NEAR(state.Document().uvs[0].x, firstUv.x + 0.25f, 1e-5f);
+    EXPECT_NEAR(mesh->GetVertices()[0].texCoord.x,
+                firstUv.x + 0.25f, 1e-5f);
+
+    ASSERT_TRUE(state.CanUndo());
+    ASSERT_TRUE(state.Undo());
+    EXPECT_NEAR(mesh->GetVertices()[0].texCoord.x, firstUv.x, 1e-5f);
+    ASSERT_TRUE(state.CanRedo());
+    ASSERT_TRUE(state.Redo());
+    EXPECT_NEAR(state.Document().uvs[0].x, firstUv.x + 0.25f, 1e-5f);
+
+    ASSERT_TRUE(state.PinSelection());
+    EXPECT_FALSE(state.MoveSelection(Engine::Vec2(1.0f, 1.0f)));
+    ASSERT_TRUE(state.UnpinSelection());
+    EXPECT_TRUE(state.MoveSelection(Engine::Vec2(0.1f, 0.1f)));
+
+    Engine::UvDocumentMetrics metrics;
+    EXPECT_TRUE(state.ComputeMetrics(metrics));
+    Engine::UvDiagnostics diagnostics;
+    EXPECT_TRUE(state.ComputeDiagnostics(diagnostics));
+
+    std::vector<uint32> selectedVerts;
+    std::vector<uint32> selectedFaces;
+    EXPECT_TRUE(state.CollectSelectionForSync(selectedVerts, selectedFaces));
+    EXPECT_FALSE(selectedVerts.empty());
+}
+
+TEST(EditorUvEditorState, ChannelProjectionAndFailClosedOperations) {
+    std::vector<Engine::Vertex3D> vertices(6);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(10.0f, 0.0f, 0.0f);
+    vertices[4].position = Engine::Vec3(12.0f, 0.0f, 0.0f);
+    vertices[5].position = Engine::Vec3(10.0f, 2.0f, 0.0f);
+    auto mesh = std::make_shared<Engine::Mesh>(
+        vertices, std::vector<uint32>{0, 1, 2, 3, 4, 5});
+    Engine::UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(mesh, "Tris", 0));
+    ASSERT_TRUE(state.ProjectPlanar(Engine::UvProjectionAxis::Z, 1.0f));
+    const auto meshVerts = mesh->GetVertices();
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        EXPECT_NEAR(meshVerts[i].texCoord.x, state.Document().uvs[i].x,
+                    1e-5f);
+        EXPECT_NEAR(meshVerts[i].texCoord.y, state.Document().uvs[i].y,
+                    1e-5f);
+    }
+
+    ASSERT_TRUE(state.SetChannel(1));
+    EXPECT_EQ(state.Channel(), 1u);
+    EXPECT_EQ(state.Document().channel, 1u);
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.SelectAll());
+    ASSERT_TRUE(state.MoveSelection(Engine::Vec2(0.5f, 0.25f)));
+    const auto afterWrite = mesh->GetVertices();
+    EXPECT_NEAR(afterWrite[0].uv1.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(afterWrite[0].uv1.y, 0.25f, 1e-5f);
+    EXPECT_FLOAT_EQ(afterWrite[0].texCoord.x, meshVerts[0].texCoord.x)
+        << "editing UV1 must not touch UV0";
+
+    EXPECT_FALSE(state.SetChannel(5));
+    EXPECT_EQ(state.Channel(), 1u);
+    const auto beforeUvs = state.Document().uvs;
+    EXPECT_FALSE(state.ProjectPlanar(Engine::UvProjectionAxis::X, 0.0f));
+    EXPECT_EQ(state.Document().uvs, beforeUvs);
+    EXPECT_TRUE(state.Unfold());
+    EXPECT_TRUE(state.Pack(0.02f));
+    Engine::UvDocumentMetrics metrics;
+    ASSERT_TRUE(state.ComputeMetrics(metrics));
+    EXPECT_EQ(metrics.overlappingPairs, 0u);
+}
+
+TEST(EditorUvEditorState, SyncTargetReloadsAndPickingCoversModes) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Engine::Vec2(0.0f, 0.0f);
+    vertices[1].texCoord = Engine::Vec2(1.0f, 0.0f);
+    vertices[2].texCoord = Engine::Vec2(0.0f, 1.0f);
+    vertices[3].texCoord = Engine::Vec2(1.0f, 1.0f);
+    auto mesh = std::make_shared<Engine::Mesh>(
+        vertices, std::vector<uint32>{0, 1, 2, 1, 2, 3});
+    Engine::UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(mesh, "Quad", 0));
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.PickElement(Engine::Vec2(0.0f, 0.0f), 0.05f, false));
+    EXPECT_EQ(state.Controller().SelectedVertices().size(), 1u);
+
+    ASSERT_TRUE(state.SyncTarget(mesh, "Quad"));
+    EXPECT_EQ(state.Controller().SelectedVertices().size(), 1u)
+        << "unchanged target keeps live selection";
+
+    auto changed = vertices;
+    changed[0].texCoord = Engine::Vec2(0.2f, 0.3f);
+    mesh->SetVertices(changed);
+    ASSERT_TRUE(state.SyncTarget(mesh, "Quad"));
+    EXPECT_NEAR(state.Document().uvs[0].x, 0.2f, 1e-5f);
+    EXPECT_TRUE(state.Controller().SelectedVertices().empty());
+
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.SelectMarquee(Engine::Vec2(-0.1f, -0.1f),
+                                    Engine::Vec2(0.6f, 0.6f), false));
+    EXPECT_EQ(state.Controller().SelectedVertices().size(), 1u);
+
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Edge));
+    EXPECT_TRUE(state.PickElement(Engine::Vec2(0.1f, 0.65f), 0.05f, false));
+    EXPECT_FALSE(state.Controller().SelectedEdges().empty());
+
+    const Engine::UvDocument& doc = state.Document();
+    const Engine::Vec2 centroid(
+        (doc.uvs[0].x + doc.uvs[1].x + doc.uvs[2].x) / 3.0f,
+        (doc.uvs[0].y + doc.uvs[1].y + doc.uvs[2].y) / 3.0f);
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Face));
+    EXPECT_TRUE(state.PickElement(centroid, 0.05f, false));
+    EXPECT_EQ(state.Controller().SelectedFaces(),
+              std::vector<uint32>{0});
+
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Island));
+    EXPECT_TRUE(state.PickElement(centroid, 0.05f, false));
+    EXPECT_FALSE(state.Controller().SelectedIslands().empty());
+
+    EXPECT_FALSE(state.SyncTarget(nullptr, ""));
+    EXPECT_FALSE(state.HasTarget());
+    EXPECT_FALSE(state.HasDocument());
 }
 
 }  // namespace
