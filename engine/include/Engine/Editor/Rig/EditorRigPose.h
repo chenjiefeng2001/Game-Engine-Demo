@@ -239,5 +239,78 @@ namespace Rig {
         return true;
     }
 
+    /// Clipboard snapshot of all local pose transforms keyed by bone id.
+    struct EditorRigPoseSnapshot {
+        bool valid = false;
+        std::vector<uint32> boneIds;
+        std::vector<EditorRigTransform> localPoses;
+
+        bool IsValid() const {
+            if (!valid || boneIds.empty() ||
+                boneIds.size() != localPoses.size())
+                return false;
+            for (size_t i = 0; i < boneIds.size(); ++i) {
+                if (!localPoses[i].IsValid()) return false;
+                for (size_t j = 0; j < i; ++j)
+                    if (boneIds[j] == boneIds[i]) return false;
+            }
+            return true;
+        }
+    };
+
+    /// Captures the current local pose transforms of a valid, non-empty rig.
+    /// Fail-closed: @p outSnapshot is untouched on failure.
+    inline bool CaptureRigPose(const EditorRigHierarchy& rig,
+                               EditorRigPoseSnapshot& outSnapshot) {
+        if (!rig.IsValid() || rig.bones.empty()) return false;
+        EditorRigPoseSnapshot snapshot;
+        snapshot.valid = true;
+        snapshot.boneIds.reserve(rig.bones.size());
+        snapshot.localPoses.reserve(rig.bones.size());
+        for (const EditorRigBone& bone : rig.bones) {
+            snapshot.boneIds.push_back(bone.id);
+            snapshot.localPoses.push_back(bone.localPose);
+        }
+        if (!snapshot.IsValid()) return false;
+        outSnapshot = std::move(snapshot);
+        return true;
+    }
+
+    /// Applies a pose snapshot to matching bone ids. Every snapshot bone id
+    /// must exist in @p rig; @p rig is untouched on failure.
+    inline bool ApplyRigPoseSnapshot(EditorRigHierarchy& rig,
+                                     const EditorRigPoseSnapshot& snapshot) {
+        if (!rig.IsValid() || !snapshot.IsValid()) return false;
+        EditorRigHierarchy working = rig;
+        for (size_t i = 0; i < snapshot.boneIds.size(); ++i) {
+            EditorRigBone* bone =
+                FindRigBone(working, snapshot.boneIds[i]);
+            if (!bone) return false;
+            bone->localPose = snapshot.localPoses[i];
+            if (!bone->localPose.IsValid()) return false;
+        }
+        if (!working.IsValid()) return false;
+        rig = std::move(working);
+        return true;
+    }
+
+    /// Mirrors every bone's local pose across X=0 (YZ plane): translation.x
+    /// and Euler rotation y/z are negated, rotation.x and scale unchanged
+    /// (reflection conjugation for Rz*Ry*Rx). Rejects invalid/empty rigs
+    /// without modifying them.
+    inline bool MirrorRigPoseX(EditorRigHierarchy& rig) {
+        if (!rig.IsValid() || rig.bones.empty()) return false;
+        EditorRigHierarchy working = rig;
+        for (EditorRigBone& bone : working.bones) {
+            bone.localPose.translation.x = -bone.localPose.translation.x;
+            bone.localPose.rotation.y = -bone.localPose.rotation.y;
+            bone.localPose.rotation.z = -bone.localPose.rotation.z;
+            if (!bone.localPose.IsValid()) return false;
+        }
+        if (!working.IsValid()) return false;
+        rig = std::move(working);
+        return true;
+    }
+
 } // namespace Rig
 } // namespace Engine

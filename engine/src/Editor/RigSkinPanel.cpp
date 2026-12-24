@@ -73,6 +73,28 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::CopyPose() {
+        EditorRigPoseSnapshot snapshot;
+        if (!CaptureRigPose(m_Rig, snapshot)) return false;
+        m_PoseClipboard = std::move(snapshot);
+        return true;
+    }
+
+    bool RigSkinPanel::PastePose() {
+        if (!m_PoseClipboard.IsValid()) return false;
+        if (!ApplyRigPoseSnapshot(m_Rig, m_PoseClipboard)) return false;
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::MirrorPoseX() {
+        if (!MirrorRigPoseX(m_Rig)) return false;
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::EvaluatePoseSkinning() {
         std::vector<Mat4> world;
         std::vector<Mat4> skinning;
@@ -205,6 +227,27 @@ namespace Rig {
                 SetStatus(true, "Pose and skinning evaluated.", "");
             else
                 SetStatus(false, "", "Evaluate failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Copy Pose")) {
+            if (CopyPose())
+                SetStatus(true, "Pose copied.", "");
+            else
+                SetStatus(false, "", "Copy pose failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Paste Pose")) {
+            if (PastePose())
+                SetStatus(true, "Pose pasted.", "");
+            else
+                SetStatus(false, "", "Paste pose failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror Pose X")) {
+            if (MirrorPoseX())
+                SetStatus(true, "Pose mirrored on X.", "");
+            else
+                SetStatus(false, "", "Mirror pose failed.");
         }
     }
 
