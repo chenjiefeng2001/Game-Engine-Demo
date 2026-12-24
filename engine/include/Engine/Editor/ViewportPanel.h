@@ -12,6 +12,7 @@
 #include "Engine/Editor/EditorMeshComponents.h"
 #include "Engine/Editor/EditorMeshSeparation.h"
 #include "Engine/Editor/EditorMeshAnalysis.h"
+#include "Engine/Editor/EditorMeshJoin.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -608,6 +609,7 @@ namespace Engine {
         using SceneCreateCallback = std::function<void(const std::string&)>;
         using SceneDeleteCallback = std::function<void()>;
         using SceneDuplicateCallback = std::function<void()>;
+        using SceneJoinCallback = std::function<bool()>;
         using SceneIsolateCallback = std::function<void()>; // Ctrl+I local view
         using SceneHideCallback = std::function<void()>;    // H hide / Alt+H show all
         using SceneSelectionCallback = std::function<void()>; // select all/none/invert
@@ -617,6 +619,14 @@ namespace Engine {
         void SetSceneCreateCallback(SceneCreateCallback cb) { m_SceneCreateCallback = std::move(cb); }
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
+        void SetSceneJoinCallback(SceneJoinCallback cb) { m_SceneJoinCallback = std::move(cb); }
+        /// True when at least two unique selected objects have valid meshes,
+        /// the active object is among them, and non-active sources have no
+        /// children (so deletion cannot discard hierarchy).
+        bool CanJoinSelectedMeshObjects() const;
+        /// Joins selected mesh objects into the active object via the host
+        /// callback (absent/invalid selection returns false).
+        bool JoinSelectedMeshObjects();
         void SetSceneIsolateCallback(SceneIsolateCallback cb) { m_SceneIsolateCallback = std::move(cb); }
         void SetSceneHideCallback(SceneHideCallback cb) { m_SceneHideCallback = std::move(cb); }
         void SetSceneUnhideCallback(SceneHideCallback cb) { m_SceneUnhideCallback = std::move(cb); }
@@ -760,6 +770,8 @@ namespace Engine {
         SeparateMeshCallback m_SeparateMeshCallback;
         // 9.487: separated-loose-parts object creation host hook.
         SeparateLoosePartsCallback m_SeparateLoosePartsCallback;
+        // 9.488: join selected mesh objects host hook.
+        SceneJoinCallback m_SceneJoinCallback;
 
         // 9.336: sub-element translate drag (single undo snapshot on release).
         bool m_SubElementWasUsing = false;

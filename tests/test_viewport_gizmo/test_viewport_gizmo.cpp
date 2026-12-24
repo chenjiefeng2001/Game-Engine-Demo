@@ -9968,6 +9968,118 @@ TEST(EditorMeshComponents, SeparateLoosePartsAndViewportCallback) {
     EXPECT_FALSE(vp.SeparateSelectedMeshLooseParts());
 }
 
+TEST(EditorMeshJoin, JoinTransformsSpansFlagsAndViewportCallback) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(3);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    Mesh target(vertices, {0, 1, 2});
+    target.SetVertexFlags({1, 2, 4});
+    ASSERT_TRUE(AssignMeshFaceMaterial(target, {0}, 1u));
+    std::vector<Vertex3D> sourceVerts = vertices;
+    for (Vertex3D& v : sourceVerts) v.normal = Vec3(1, 1, 0);
+    Mesh source(sourceVerts, {0, 1, 2});
+    source.SetVertexFlags({8, 16, 32});
+    ASSERT_TRUE(AssignMeshFaceMaterial(source, {0}, 5u));
+
+    Mat4 translate;
+    translate.data[12] = 10.0f;
+    ASSERT_TRUE(JoinMeshInto(target, source, translate));
+    EXPECT_EQ(target.GetVertexCount(), 6u);
+    EXPECT_EQ(target.GetIndexCount(), 6u);
+    EXPECT_TRUE(ValidateMeshIndices(target));
+    EXPECT_EQ(target.GetIndices(), (std::vector<uint32>{0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(target.GetVertexFlags(),
+              (std::vector<uint8_t>{1, 2, 4, 8, 16, 32}));
+    ASSERT_EQ(target.GetSpans().size(), 2u);
+    EXPECT_EQ(target.GetSpans()[0].materialIndex, 1u);
+    EXPECT_EQ(target.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(target.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(target.GetSpans()[1].materialIndex, 5u);
+    EXPECT_EQ(target.GetSpans()[1].firstIndex, 3u);
+    EXPECT_EQ(target.GetSpans()[1].indexCount, 3u);
+    EXPECT_NEAR(target.GetVertices()[3].position.x, 10.0f, 1e-5f);
+    EXPECT_NEAR(target.GetVertices()[4].position.x, 11.0f, 1e-5f);
+    EXPECT_NEAR(target.GetVertices()[3].normal.x, 0.7071068f, 1e-4f);
+    EXPECT_NEAR(target.GetVertices()[3].normal.y, 0.7071068f, 1e-4f);
+    EXPECT_EQ(source.GetVertexCount(), 3u);
+    EXPECT_EQ(source.GetIndexCount(), 3u);
+
+    Mesh scaledTarget(vertices, {0, 1, 2});
+    Mesh scaledSource(sourceVerts, {0, 1, 2});
+    Mat4 scaleX;
+    scaleX.data[0] = 2.0f;
+    ASSERT_TRUE(JoinMeshInto(scaledTarget, scaledSource, scaleX));
+    ASSERT_EQ(scaledTarget.GetVertexCount(), 6u);
+    EXPECT_NEAR(scaledTarget.GetVertices()[4].position.x, 2.0f, 1e-5f);
+    const Vec3 scaledNormal = scaledTarget.GetVertices()[3].normal;
+    EXPECT_NEAR(scaledNormal.x, 0.4472136f, 1e-4f);
+    EXPECT_NEAR(scaledNormal.y, 0.8944272f, 1e-4f);
+    EXPECT_NEAR(Vec3::Length(scaledNormal), 1.0f, 1e-4f);
+
+    Mesh failTarget(vertices, {0, 1, 2});
+    Mesh emptySource;
+    EXPECT_FALSE(JoinMeshInto(failTarget, emptySource, Mat4()));
+    Mesh invalidSource(sourceVerts, {0, 1, 9});
+    EXPECT_FALSE(JoinMeshInto(failTarget, invalidSource, translate));
+    Mat4 singular;
+    singular.data[0] = 0.0f;
+    singular.data[5] = 0.0f;
+    singular.data[10] = 0.0f;
+    EXPECT_FALSE(JoinMeshInto(failTarget, source, singular));
+    Mat4 nanTransform = translate;
+    nanTransform.data[12] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(JoinMeshInto(failTarget, source, nanTransform));
+    std::vector<Vertex3D> badSourceVerts = sourceVerts;
+    badSourceVerts[0].normal.x = std::numeric_limits<float>::quiet_NaN();
+    Mesh badSource(badSourceVerts, {0, 1, 2});
+    EXPECT_FALSE(JoinMeshInto(failTarget, badSource, Mat4()));
+    EXPECT_EQ(failTarget.GetVertexCount(), 3u);
+    EXPECT_EQ(failTarget.GetIndexCount(), 3u);
+
+    auto objA = std::make_shared<GameObject>("A");
+    auto* mcA = objA->AddComponent<MeshComponent>();
+    ASSERT_NE(mcA, nullptr);
+    mcA->SetMesh(std::make_shared<Mesh>(vertices, std::vector<uint32>{0, 1, 2}));
+    auto objB = std::make_shared<GameObject>("B");
+    auto* mcB = objB->AddComponent<MeshComponent>();
+    ASSERT_NE(mcB, nullptr);
+    mcB->SetMesh(std::make_shared<Mesh>(vertices, std::vector<uint32>{0, 1, 2}));
+    ViewportPanel vp("join");
+    vp.SetSelectedObject(objA);
+    vp.AddToSelection(objB);
+    EXPECT_TRUE(vp.CanJoinSelectedMeshObjects());
+    int calls = 0;
+    vp.SetSceneJoinCallback([&]() {
+        ++calls;
+        return true;
+    });
+    EXPECT_TRUE(vp.JoinSelectedMeshObjects());
+    EXPECT_EQ(calls, 1);
+    vp.SetSceneJoinCallback([&]() {
+        ++calls;
+        return false;
+    });
+    EXPECT_FALSE(vp.JoinSelectedMeshObjects());
+    EXPECT_EQ(calls, 2);
+    vp.SetSceneJoinCallback(nullptr);
+    EXPECT_FALSE(vp.JoinSelectedMeshObjects());
+    EXPECT_EQ(calls, 2);
+    vp.SetSelectedObject(objA);
+    EXPECT_FALSE(vp.CanJoinSelectedMeshObjects());
+    EXPECT_FALSE(vp.JoinSelectedMeshObjects());
+    auto objC = std::make_shared<GameObject>("C");
+    vp.AddToSelection(objC);
+    EXPECT_FALSE(vp.CanJoinSelectedMeshObjects());
+    auto child = std::make_shared<GameObject>("Child");
+    objA->AddChild(child);
+    vp.SetSelectedObject(objA);
+    vp.AddToSelection(objB);
+    EXPECT_FALSE(vp.CanJoinSelectedMeshObjects());
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

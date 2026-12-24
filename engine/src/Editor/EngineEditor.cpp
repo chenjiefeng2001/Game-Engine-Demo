@@ -30,6 +30,8 @@
 #include <imgui_internal.h>
 #include "Engine/Editor/IconsFontAwesome6.h"
 #include <glm/gtx/matrix_decompose.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <unordered_map>
@@ -422,6 +424,71 @@ namespace Engine {
                 SyncSelectionFromViewport();
                 return true;
             });
+
+        // 9.488: join selected mesh objects into the active object. Source
+        // meshes are transformed into the active object's local space and
+        // removed; deletion and geometry changes are undoable.
+        m_Viewport.SetSceneJoinCallback([this]() -> bool {
+            if (!m_Viewport.CanJoinSelectedMeshObjects()) return false;
+            Scene* scene = m_SceneManager.GetScene();
+            if (!scene) return false;
+            auto target = m_Viewport.GetSelectedObject();
+            if (!target) return false;
+            auto* targetMc = target->GetComponent<MeshComponent>();
+            auto targetMesh = targetMc ? targetMc->GetMesh() : nullptr;
+            if (!targetMesh || !targetMc->HasMesh()) return false;
+
+            std::vector<std::shared_ptr<GameObject>> objects;
+            for (const auto& weak : m_Viewport.GetSelection()) {
+                auto obj = weak.lock();
+                if (!obj) continue;
+                if (std::find(objects.begin(), objects.end(), obj) ==
+                    objects.end())
+                    objects.push_back(obj);
+            }
+            if (objects.size() < 2u) return false;
+            if (std::find(objects.begin(), objects.end(), target) ==
+                objects.end())
+                return false;
+
+            Mesh joined = *targetMesh;
+            const glm::mat4 targetWorld = glm::make_mat4(
+                target->GetTransform().GetWorldMatrix().Data());
+            const glm::mat4 targetInverse = glm::inverse(targetWorld);
+            for (const auto& obj : objects) {
+                if (obj.get() == target.get()) continue;
+                if (!obj->GetChildren().empty()) return false;
+                auto* mc = obj->GetComponent<MeshComponent>();
+                auto mesh = mc ? mc->GetMesh() : nullptr;
+                if (!mc || !mc->HasMesh() || !mesh) return false;
+                const glm::mat4 sourceWorld = glm::make_mat4(
+                    obj->GetTransform().GetWorldMatrix().Data());
+                const glm::mat4 relative = targetInverse * sourceWorld;
+                Mat4 sourceToTarget;
+                Mat4Copy(glm::value_ptr(relative), sourceToTarget);
+                if (!JoinMeshInto(joined, *mesh, sourceToTarget))
+                    return false;
+            }
+
+            MeshGeometryData before = CaptureMeshGeometry(*targetMesh);
+            *targetMesh = std::move(joined);
+            MeshGeometryData after = CaptureMeshGeometry(*targetMesh);
+            auto& stack = UndoManager::Get().GetGlobalStack();
+            for (const auto& obj : objects) {
+                if (obj.get() == target.get()) continue;
+                auto command =
+                    std::make_unique<DeleteGameObjectCommand>(scene,
+                                                              obj.get());
+                command->Execute();
+                stack.PushCommand(std::move(command));
+            }
+            stack.PushCommand(std::make_unique<MeshGeometryChangeCommand>(
+                static_cast<uint64>(target->GetID()), target->GetName(),
+                std::move(before), std::move(after)));
+            m_Viewport.SetSelectedObject(target);
+            SyncSelectionFromViewport();
+            return true;
+        });
 
         // Ctrl+C / Ctrl+V: self-contained subtree snapshot clipboard.
         // Copy collapses selected descendants into subtree roots; paste
