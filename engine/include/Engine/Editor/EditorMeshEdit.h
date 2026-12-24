@@ -3001,6 +3001,260 @@ namespace Engine {
         return true;
     }
 
+    /// Clips the whole mesh against an infinite plane, keeping the positive
+    /// (or negative) half-space and optionally capping the cut boundary with
+    /// a triangle fan. Triangles crossing the plane are split with linearly
+    /// interpolated vertex attributes and deduplicated edge intersections;
+    /// materials/spans are preserved. Rejects degenerate planes, meshes with
+    /// no clipping result or non-finite data without mutating the mesh.
+    inline bool ClipMeshByPlane(Mesh& mesh, const Vec3& planePoint,
+                                const Vec3& planeNormal, bool keepPositive = true,
+                                bool fillCap = true) {
+        if (!ValidateMeshIndices(mesh) || !IsFiniteVec3(planePoint) ||
+            !IsFiniteVec3(planeNormal))
+            return false;
+        const float normalLength = Vec3::Length(planeNormal);
+        if (!std::isfinite(normalLength) || normalLength <= 1e-8f)
+            return false;
+        const Vec3 normal(planeNormal.x / normalLength,
+                          planeNormal.y / normalLength,
+                          planeNormal.z / normalLength);
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        if (oldVertices.empty() || oldIndices.empty()) return false;
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const float eps = 1e-6f;
+        const auto signedDistance = [&](const Vec3& p) {
+            return (p.x - planePoint.x) * normal.x +
+                   (p.y - planePoint.y) * normal.y +
+                   (p.z - planePoint.z) * normal.z;
+        };
+        const auto isInside = [&](float d) {
+            return keepPositive ? d >= -eps : d <= eps;
+        };
+        const auto lerpFloat = [](float a, float b, float t) {
+            return a + (b - a) * t;
+        };
+        const auto lerpVertex = [&](const Vertex3D& a, const Vertex3D& b,
+                                    float t) {
+            Vertex3D out = a;
+            out.position.x = lerpFloat(a.position.x, b.position.x, t);
+            out.position.y = lerpFloat(a.position.y, b.position.y, t);
+            out.position.z = lerpFloat(a.position.z, b.position.z, t);
+            out.normal.x = lerpFloat(a.normal.x, b.normal.x, t);
+            out.normal.y = lerpFloat(a.normal.y, b.normal.y, t);
+            out.normal.z = lerpFloat(a.normal.z, b.normal.z, t);
+            const float nLen = Vec3::Length(out.normal);
+            if (nLen > 1e-8f)
+                out.normal = Vec3(out.normal.x / nLen, out.normal.y / nLen,
+                                  out.normal.z / nLen);
+            else
+                out.normal = a.normal;
+            out.texCoord.x = lerpFloat(a.texCoord.x, b.texCoord.x, t);
+            out.texCoord.y = lerpFloat(a.texCoord.y, b.texCoord.y, t);
+            for (int c = 0; c < 4; ++c) {
+                out.tangent[c] = lerpFloat(a.tangent[c], b.tangent[c], t);
+                out.color[c] = lerpFloat(a.color[c], b.color[c], t);
+            }
+            out.uv1.x = lerpFloat(a.uv1.x, b.uv1.x, t);
+            out.uv1.y = lerpFloat(a.uv1.y, b.uv1.y, t);
+            out.uv2.x = lerpFloat(a.uv2.x, b.uv2.x, t);
+            out.uv2.y = lerpFloat(a.uv2.y, b.uv2.y, t);
+            return out;
+        };
+
+        std::vector<Vertex3D> vertices = oldVertices;
+        std::vector<uint8_t> flags = oldFlags;
+        std::vector<uint32> indices;
+        std::vector<MeshFaceMaterial> faceMaterials;
+        std::map<uint64, uint32> intersectionCache;
+        bool droppedAny = false;
+        const size_t faceCount = oldIndices.size() / 3u;
+        for (size_t face = 0; face < faceCount; ++face) {
+            uint32 corners[3] = {oldIndices[face * 3],
+                                 oldIndices[face * 3 + 1],
+                                 oldIndices[face * 3 + 2]};
+            float distances[3];
+            bool inside[3];
+            bool anyInside = false;
+            bool allInside = true;
+            for (int i = 0; i < 3; ++i) {
+                if (!IsFiniteVec3(oldVertices[corners[i]].position))
+                    return false;
+                distances[i] =
+                    signedDistance(oldVertices[corners[i]].position);
+                inside[i] = isInside(distances[i]);
+                anyInside = anyInside || inside[i];
+                allInside = allInside && inside[i];
+            }
+            const MeshFaceMaterial material =
+                face < oldFaceMaterials.size() ? oldFaceMaterials[face]
+                                               : MeshFaceMaterial{};
+            if (allInside) {
+                indices.push_back(corners[0]);
+                indices.push_back(corners[1]);
+                indices.push_back(corners[2]);
+                faceMaterials.push_back(material);
+                continue;
+            }
+            droppedAny = true;
+            if (!anyInside) continue;
+            std::vector<uint32> polygon;
+            polygon.reserve(4);
+            for (int i = 0; i < 3; ++i) {
+                const int j = (i + 1) % 3;
+                if (inside[i] &&
+                    (polygon.empty() || polygon.back() != corners[i]))
+                    polygon.push_back(corners[i]);
+                if (inside[i] == inside[j]) continue;
+                const uint32 a = corners[i];
+                const uint32 b = corners[j];
+                const float da = distances[i];
+                const float db = distances[j];
+                const bool aOnPlane = std::fabs(da) <= eps;
+                const bool bOnPlane = std::fabs(db) <= eps;
+                uint32 intersection = 0;
+                if (aOnPlane) {
+                    intersection = a;
+                } else if (bOnPlane) {
+                    intersection = b;
+                } else {
+                    const uint64 key = MeshDirectedEdgeKey(
+                        (std::min)(a, b), (std::max)(a, b));
+                    auto it = intersectionCache.find(key);
+                    if (it != intersectionCache.end()) {
+                        intersection = it->second;
+                    } else {
+                        const float denom = da - db;
+                        if (std::fabs(denom) <= 1e-12f) return false;
+                        const float t = (std::max)(
+                            0.0f, (std::min)(1.0f, da / denom));
+                        Vertex3D created =
+                            lerpVertex(oldVertices[a], oldVertices[b], t);
+                        if (!IsFiniteVec3(created.position)) return false;
+                        intersection =
+                            static_cast<uint32>(vertices.size());
+                        vertices.push_back(created);
+                        if (!oldFlags.empty()) flags.push_back(0u);
+                        intersectionCache.emplace(key, intersection);
+                    }
+                }
+                if (polygon.empty() || polygon.back() != intersection)
+                    polygon.push_back(intersection);
+            }
+            if (polygon.size() >= 2 && polygon.front() == polygon.back())
+                polygon.pop_back();
+            if (polygon.size() < 3u) continue;
+            for (size_t i = 1; i + 1 < polygon.size(); ++i) {
+                if (polygon[0] == polygon[i] ||
+                    polygon[i] == polygon[i + 1] ||
+                    polygon[0] == polygon[i + 1])
+                    continue;
+                indices.push_back(polygon[0]);
+                indices.push_back(polygon[i]);
+                indices.push_back(polygon[i + 1]);
+                faceMaterials.push_back(material);
+            }
+        }
+        if (!droppedAny || indices.empty()) return false;
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        // Drop vertices that were only used by removed triangles so the
+        // clipped mesh does not retain stale geometry outside the half-space.
+        ApplyMeshVertexRemap(result, {});
+        if (fillCap) {
+            const std::vector<MeshBoundaryLoop> loops =
+                FindMeshBoundaryLoops(result);
+            const std::vector<Vertex3D> capVertices = result.GetVertices();
+            const std::vector<uint32> capIndices = result.GetIndices();
+            const std::vector<MeshFaceMaterial> capFaceMaterials =
+                CaptureMeshFaceMaterials(result);
+            std::vector<Vertex3D> capOut = capVertices;
+            std::vector<uint8_t> capFlags = result.GetVertexFlags();
+            const bool capHadFlags = !capFlags.empty();
+            std::vector<uint32> capIndexOut = capIndices;
+            std::vector<MeshFaceMaterial> capMaterials = capFaceMaterials;
+            bool addedCap = false;
+            const float capEps = 1e-4f;
+            for (const MeshBoundaryLoop& loop : loops) {
+                if (loop.vertices.size() < 3u) continue;
+                bool allOnPlane = true;
+                for (uint32 v : loop.vertices) {
+                    if (std::fabs(
+                            signedDistance(capVertices[v].position)) >
+                        capEps) {
+                        allOnPlane = false;
+                        break;
+                    }
+                }
+                if (!allOnPlane) continue;
+                Vec3 center(0.0f, 0.0f, 0.0f);
+                Vec2 uvSum(0.0f, 0.0f);
+                for (uint32 v : loop.vertices) {
+                    center.x += capVertices[v].position.x;
+                    center.y += capVertices[v].position.y;
+                    center.z += capVertices[v].position.z;
+                    uvSum.x += capVertices[v].texCoord.x;
+                    uvSum.y += capVertices[v].texCoord.y;
+                }
+                const float inv =
+                    1.0f / static_cast<float>(loop.vertices.size());
+                center.x *= inv;
+                center.y *= inv;
+                center.z *= inv;
+                uvSum.x *= inv;
+                uvSum.y *= inv;
+                Vertex3D created = capVertices[loop.vertices.front()];
+                created.position = center;
+                created.texCoord = uvSum;
+                created.normal = keepPositive
+                                     ? Vec3(-normal.x, -normal.y, -normal.z)
+                                     : normal;
+                const uint32 centerIndex =
+                    static_cast<uint32>(capOut.size());
+                capOut.push_back(created);
+                if (capHadFlags) capFlags.push_back(0u);
+                for (size_t i = 0; i < loop.vertices.size(); ++i) {
+                    const uint32 v0 = loop.vertices[i];
+                    const uint32 v1 =
+                        loop.vertices[(i + 1) % loop.vertices.size()];
+                    uint32 ownerFace = 0;
+                    MeshFaceMaterial material;
+                    if (MeshEditDetail::FindDirectedFace(capIndices, v0, v1,
+                                                         ownerFace) &&
+                        ownerFace < capFaceMaterials.size())
+                        material = capFaceMaterials[ownerFace];
+                    capIndexOut.push_back(centerIndex);
+                    capIndexOut.push_back(v1);
+                    capIndexOut.push_back(v0);
+                    capMaterials.push_back(material);
+                }
+                addedCap = true;
+            }
+            if (addedCap) {
+                result.SetVertices(std::move(capOut));
+                result.SetIndices(std::move(capIndexOut));
+                if (capHadFlags) result.SetVertexFlags(std::move(capFlags));
+                result.SetSpans(hadSpans
+                                    ? RebuildMeshSpansFromFaceMaterials(
+                                          capMaterials, oldSpans)
+                                    : std::vector<MeshSpan>{});
+            }
+        }
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
