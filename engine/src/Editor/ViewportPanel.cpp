@@ -2893,6 +2893,29 @@ bool ViewportPanel::SeparateSelectedMeshLooseParts() {
   return true;
 }
 
+bool ViewportPanel::SeparateSelectedMeshByMaterial() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh || !m_SeparateLoosePartsCallback) return false;
+  Mesh base;
+  std::vector<Mesh> parts;
+  if (!SeparateMeshByMaterial(*mesh, base, parts)) return false;
+  const std::string suggestedBaseName = selected->GetName() + " Mat";
+  if (!m_SeparateLoosePartsCallback(parts, suggestedBaseName)) return false;
+
+  MeshGeometryData before = CaptureMeshGeometry(*mesh);
+  *mesh = std::move(base);
+  MeshGeometryData after = CaptureMeshGeometry(*mesh);
+  UndoManager::Get().GetGlobalStack().PushCommand(
+      std::make_unique<MeshGeometryChangeCommand>(
+          static_cast<uint64>(selected->GetID()), selected->GetName(),
+          std::move(before), std::move(after)));
+  if (m_SelectedObject.lock() == selected) ClearSelectedSubElement();
+  return true;
+}
+
 bool ViewportPanel::CanJoinSelectedMeshObjects() const {
   std::vector<GameObject*> unique;
   for (const auto& weak : m_Selection) {
@@ -4159,6 +4182,8 @@ void ViewportPanel::HandleViewportContextMenu() {
             KeepLargestSelectedMeshComponent();
           if (ImGui::MenuItem("Separate Loose Parts"))
             SeparateSelectedMeshLooseParts();
+          if (ImGui::MenuItem("Separate By Material"))
+            SeparateSelectedMeshByMaterial();
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Fill Holes", nullptr, false, canEdit))

@@ -10463,6 +10463,91 @@ TEST(EditorMeshSeparation, SeparateFacesPreservesAttributesAndViewport) {
     EXPECT_FALSE(vp.SeparateSelectedMeshFaces());
 }
 
+TEST(EditorMeshSeparation, SeparateByMaterialAndViewportCallback) {
+    using namespace Engine;
+    Mesh source = MakeUnitOpenQuad();
+    source.SetVertexFlags({1, 2, 3, 4});
+    ASSERT_TRUE(AssignMeshFaceMaterial(source, {0}, 2u));
+    ASSERT_TRUE(AssignMeshFaceMaterial(source, {1}, 5u));
+    Mesh base;
+    std::vector<Mesh> parts;
+    ASSERT_TRUE(SeparateMeshByMaterial(source, base, parts));
+    EXPECT_EQ(source.GetVertexCount(), 4u);
+    EXPECT_EQ(source.GetIndexCount(), 6u);
+    ASSERT_EQ(base.GetVertexCount(), 3u);
+    ASSERT_EQ(base.GetIndexCount(), 3u);
+    EXPECT_TRUE(ValidateMeshIndices(base));
+    EXPECT_EQ(base.GetVertexFlags(), (std::vector<uint8_t>{1, 2, 3}));
+    ASSERT_EQ(base.GetSpans().size(), 1u);
+    EXPECT_EQ(base.GetSpans()[0].materialIndex, 2u);
+    EXPECT_EQ(base.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(base.GetSpans()[0].indexCount, 3u);
+    ASSERT_EQ(parts.size(), 1u);
+    ASSERT_EQ(parts[0].GetVertexCount(), 3u);
+    ASSERT_EQ(parts[0].GetIndexCount(), 3u);
+    EXPECT_TRUE(ValidateMeshIndices(parts[0]));
+    EXPECT_EQ(parts[0].GetVertexFlags(), (std::vector<uint8_t>{1, 3, 4}));
+    ASSERT_EQ(parts[0].GetSpans().size(), 1u);
+    EXPECT_EQ(parts[0].GetSpans()[0].materialIndex, 5u);
+    EXPECT_EQ(parts[0].GetSpans()[0].indexCount, 3u);
+
+    Mesh sentinelBase = MakeUnitOpenQuad();
+    std::vector<Mesh> sentinelParts{MakeUnitOpenQuad()};
+    Mesh single = MakeUnitOpenQuad();
+    EXPECT_FALSE(SeparateMeshByMaterial(single, sentinelBase, sentinelParts));
+    ASSERT_TRUE(AssignMeshFaceMaterial(single, {0, 1}, 3u));
+    EXPECT_FALSE(SeparateMeshByMaterial(single, sentinelBase, sentinelParts));
+    EXPECT_EQ(sentinelBase.GetVertexCount(), 4u);
+    ASSERT_EQ(sentinelParts.size(), 1u);
+    EXPECT_EQ(sentinelParts[0].GetIndexCount(), 6u);
+    Mesh invalid(source.GetVertices(), {0, 1, 9});
+    EXPECT_FALSE(SeparateMeshByMaterial(invalid, sentinelBase, sentinelParts));
+    EXPECT_EQ(sentinelBase.GetVertexCount(), 4u);
+    ASSERT_EQ(sentinelParts.size(), 1u);
+
+    auto obj = std::make_shared<GameObject>("MatObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(source));
+    ViewportPanel vp("separate-by-material");
+    vp.SetSelectedObject(obj);
+    std::vector<Mesh> capturedParts;
+    std::string capturedName;
+    int calls = 0;
+    vp.SetSeparateLoosePartsCallback(
+        [&](const std::vector<Mesh>& separatedParts,
+            const std::string& suggestedName) {
+            capturedParts = separatedParts;
+            capturedName = suggestedName;
+            ++calls;
+            return true;
+        });
+    ASSERT_TRUE(vp.SeparateSelectedMeshByMaterial());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(capturedName, "MatObject Mat");
+    ASSERT_EQ(capturedParts.size(), 1u);
+    EXPECT_EQ(capturedParts[0].GetVertexCount(), 3u);
+    ASSERT_NE(mc->GetMesh(), nullptr);
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 3u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 3u);
+    EXPECT_EQ(mc->GetMesh()->GetVertexFlags(),
+              (std::vector<uint8_t>{1, 2, 3}));
+    ASSERT_EQ(mc->GetMesh()->GetSpans().size(), 1u);
+    EXPECT_EQ(mc->GetMesh()->GetSpans()[0].materialIndex, 2u);
+    EXPECT_FALSE(vp.SeparateSelectedMeshByMaterial());
+    EXPECT_EQ(calls, 1);
+
+    mc->SetMesh(std::make_shared<Mesh>(source));
+    vp.SetSeparateLoosePartsCallback(
+        [&](const std::vector<Mesh>&, const std::string&) { return false; });
+    EXPECT_FALSE(vp.SeparateSelectedMeshByMaterial());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
+    vp.SetSeparateLoosePartsCallback(nullptr);
+    EXPECT_FALSE(vp.SeparateSelectedMeshByMaterial());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+}
+
 TEST(EditorMeshSelectionTools, ShortestVertexPathAndViewportSelection) {
     using namespace Engine;
     std::vector<Vertex3D> vertices(6);

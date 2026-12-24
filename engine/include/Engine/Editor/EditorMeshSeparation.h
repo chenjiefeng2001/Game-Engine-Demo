@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <unordered_set>
 #include <vector>
 
@@ -81,6 +82,74 @@ namespace Engine {
             return false;
         outSeparated = std::move(separated);
         outRemaining = std::move(remaining);
+        return true;
+    }
+
+    /// Separates faces by material slot: the largest material group (by face
+    /// count; ties use lowest material index) remains in @p outBase, while
+    /// every other material group is emitted in ascending material-index
+    /// order into @p outParts. Uncovered faces belong to material 0.
+    /// Attributes/flags/materials/spans are preserved; requires at least two
+    /// material groups and leaves outputs untouched on failure.
+    inline bool SeparateMeshByMaterial(const Mesh& source, Mesh& outBase,
+                                       std::vector<Mesh>& outParts) {
+        if (!ValidateMeshIndices(source) || source.GetVertices().empty() ||
+            source.GetIndices().empty())
+            return false;
+        const std::vector<uint32>& indices = source.GetIndices();
+        const size_t faceCount = indices.size() / 3u;
+        const std::vector<MeshFaceMaterial> faceMaterials =
+            CaptureMeshFaceMaterials(source);
+        std::map<uint32, std::vector<uint32>> groups;
+        for (size_t face = 0; face < faceCount; ++face) {
+            const MeshFaceMaterial material =
+                face < faceMaterials.size()
+                    ? faceMaterials[face]
+                    : MeshFaceMaterial{};
+            const uint32 materialIndex =
+                material.covered ? material.materialIndex : 0u;
+            groups[materialIndex].push_back(static_cast<uint32>(face));
+        }
+        if (groups.size() < 2u) return false;
+        std::vector<std::pair<uint32, std::vector<uint32>>> ordered;
+        ordered.reserve(groups.size());
+        for (auto& entry : groups)
+            ordered.push_back({entry.first, std::move(entry.second)});
+        size_t baseIndex = 0u;
+        for (size_t i = 1u; i < ordered.size(); ++i) {
+            if (ordered[i].second.size() > ordered[baseIndex].second.size())
+                baseIndex = i;
+        }
+        auto buildGroup = [&](const std::vector<uint32>& faces,
+                              Mesh& outMesh) -> bool {
+            std::unordered_set<uint32> usedVertices;
+            for (uint32 face : faces) {
+                for (uint32 corner = 0; corner < 3u; ++corner)
+                    usedVertices.insert(indices[face * 3u + corner]);
+            }
+            std::vector<uint32> vertices(usedVertices.begin(),
+                                         usedVertices.end());
+            std::sort(vertices.begin(), vertices.end());
+            Mesh part;
+            MeshComponentDetail::BuildSubMesh(source, vertices, faces, part);
+            if (part.GetIndices().empty() || !ValidateMeshIndices(part))
+                return false;
+            outMesh = std::move(part);
+            return true;
+        };
+        Mesh base;
+        if (!buildGroup(ordered[baseIndex].second, base)) return false;
+        std::vector<Mesh> parts;
+        parts.reserve(ordered.size() - 1u);
+        for (size_t i = 0; i < ordered.size(); ++i) {
+            if (i == baseIndex) continue;
+            Mesh part;
+            if (!buildGroup(ordered[i].second, part)) return false;
+            parts.push_back(std::move(part));
+        }
+        if (parts.empty()) return false;
+        outBase = std::move(base);
+        outParts = std::move(parts);
         return true;
     }
 
