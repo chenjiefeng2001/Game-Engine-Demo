@@ -310,6 +310,11 @@ namespace Engine {
         bool PokeSelectedMeshFaces();
         /// Solidifies the whole selected mesh by @p thickness inward.
         bool SolidifySelectedMesh(float thickness);
+        /// Clips the whole selected mesh by a world/local plane.
+        bool ClipSelectedMeshByPlane(const Vec3& planePoint,
+                                     const Vec3& planeNormal,
+                                     bool keepPositive = true,
+                                     bool fillCap = true);
 
         // ── Modifier stack (9.388) ──
         /// Modifier stack of the selected object (created on first use).

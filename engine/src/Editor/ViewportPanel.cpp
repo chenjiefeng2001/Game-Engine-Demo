@@ -1945,6 +1945,17 @@ bool ViewportPanel::SolidifySelectedMesh(float thickness) {
                        true);
 }
 
+bool ViewportPanel::ClipSelectedMeshByPlane(const Vec3& planePoint,
+                                            const Vec3& planeNormal,
+                                            bool keepPositive, bool fillCap) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return ClipMeshByPlane(m, planePoint, planeNormal, keepPositive,
+                               fillCap);
+      },
+      true);
+}
+
 MeshModifierStack* ViewportPanel::SelectedModifierStack() {
   auto selected = m_SelectedObject.lock();
   if (!selected) return nullptr;
@@ -2791,6 +2802,21 @@ void ViewportPanel::HandleViewportContextMenu() {
           PokeSelectedMeshFaces();
         if (ImGui::MenuItem("Solidify 0.1", nullptr, false, canEdit))
           SolidifySelectedMesh(0.1f);
+        if (ImGui::BeginMenu("Clip Plane (Origin)", canEdit)) {
+          if (ImGui::MenuItem("+X"))
+            ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(1, 0, 0), true, true);
+          if (ImGui::MenuItem("-X"))
+            ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(1, 0, 0), false, true);
+          if (ImGui::MenuItem("+Y"))
+            ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 1, 0), true, true);
+          if (ImGui::MenuItem("-Y"))
+            ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 1, 0), false, true);
+          if (ImGui::MenuItem("+Z"))
+            ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 0, 1), true, true);
+          if (ImGui::MenuItem("-Z"))
+            ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 0, 1), false, true);
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Randomize", canEdit)) {
           if (ImGui::MenuItem("Strength 0.05"))
             RandomizeSelectedMeshVertices(0.05f, 1u);

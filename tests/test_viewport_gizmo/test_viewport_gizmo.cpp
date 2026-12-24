@@ -6940,6 +6940,29 @@ Engine::Mesh MakeUnitOpenQuad(float xOffset = 0.0f, bool reversed = false) {
                  : std::vector<uint32>{0, 1, 2, 0, 2, 3};
     return Engine::Mesh(vertices, indices);
 }
+
+Engine::Mesh MakeWeldedBox() {
+    std::vector<Engine::Vertex3D> vertices(8);
+    vertices[0].position = Engine::Vec3(-1, -1, -1);
+    vertices[1].position = Engine::Vec3(1, -1, -1);
+    vertices[2].position = Engine::Vec3(1, 1, -1);
+    vertices[3].position = Engine::Vec3(-1, 1, -1);
+    vertices[4].position = Engine::Vec3(-1, -1, 1);
+    vertices[5].position = Engine::Vec3(1, -1, 1);
+    vertices[6].position = Engine::Vec3(1, 1, 1);
+    vertices[7].position = Engine::Vec3(-1, 1, 1);
+    for (int i = 0; i < 8; ++i)
+        vertices[i].normal = Engine::Vec3(0, 1, 0);
+    std::vector<uint32> indices = {
+        0, 2, 1, 0, 3, 2, // -Z
+        4, 5, 6, 4, 6, 7, // +Z
+        0, 1, 5, 0, 5, 4, // -Y
+        3, 6, 2, 3, 7, 6, // +Y
+        0, 7, 3, 0, 4, 7, // -X
+        1, 2, 6, 1, 6, 5  // +X
+    };
+    return Engine::Mesh(vertices, indices);
+}
 } // namespace
 
 TEST(EditorMeshTopologyOps, FindsFillsAndBridgesBoundaryLoops) {
@@ -7156,6 +7179,56 @@ TEST(EditorMeshTopologyOps, PokeAndSolidifyMaintainManifoldTopology) {
     EXPECT_EQ(modifierReject.GetVertexCount(), unchanged.GetVertexCount());
 }
 
+TEST(EditorMeshTopologyOps, ClipsMeshByPlaneAndCapsCut) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    ASSERT_TRUE(ValidateMeshIndices(box));
+    EXPECT_TRUE(FindMeshBoundaryLoops(box).empty());
+    const Mesh before = box;
+    EXPECT_FALSE(ClipMeshByPlane(box, Vec3(0, 0, 0), Vec3(0, 0, 0)));
+    EXPECT_FALSE(ClipMeshByPlane(
+        box, Vec3(0, 0, 0), Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    EXPECT_EQ(box.GetIndexCount(), before.GetIndexCount());
+    EXPECT_EQ(box.GetVertexCount(), before.GetVertexCount());
+
+    ASSERT_TRUE(ClipMeshByPlane(box, Vec3(0.5f, 0.0f, 0.0f),
+                                Vec3(1.0f, 0.0f, 0.0f), true, true));
+    ASSERT_TRUE(ValidateMeshIndices(box));
+    EXPECT_TRUE(FindMeshBoundaryLoops(box).empty());
+    for (const Vertex3D& v : box.GetVertices())
+        EXPECT_GE(v.position.x, 0.5f - 1e-4f);
+    bool hasCap = false;
+    for (uint32 face = 0; face < box.GetIndexCount() / 3u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(box, face, normal));
+        if (normal.x < -0.99f) hasCap = true;
+    }
+    EXPECT_TRUE(hasCap);
+
+    Mesh lower = MakeWeldedBox();
+    ASSERT_TRUE(ClipMeshByPlane(lower, Vec3(0.0f, 0.0f, 0.0f),
+                                Vec3(0.0f, 0.0f, 1.0f), false, true));
+    EXPECT_TRUE(FindMeshBoundaryLoops(lower).empty());
+    for (const Vertex3D& v : lower.GetVertices())
+        EXPECT_LE(v.position.z, 1e-4f);
+
+    Mesh keepAll = MakeWeldedBox();
+    EXPECT_FALSE(ClipMeshByPlane(keepAll, Vec3(-10.0f, 0.0f, 0.0f),
+                                 Vec3(1.0f, 0.0f, 0.0f), true, true));
+    EXPECT_EQ(keepAll.GetVertexCount(), 8u);
+    Mesh removeAll = MakeWeldedBox();
+    EXPECT_FALSE(ClipMeshByPlane(removeAll, Vec3(10.0f, 0.0f, 0.0f),
+                                 Vec3(1.0f, 0.0f, 0.0f), true, true));
+    EXPECT_EQ(removeAll.GetVertexCount(), 8u);
+    EXPECT_EQ(removeAll.GetIndexCount(), 36u);
+
+    // Without fillCap the cut boundary remains open.
+    Mesh uncapped = MakeWeldedBox();
+    ASSERT_TRUE(ClipMeshByPlane(uncapped, Vec3(0.5f, 0.0f, 0.0f),
+                                Vec3(1.0f, 0.0f, 0.0f), true, false));
+    EXPECT_FALSE(FindMeshBoundaryLoops(uncapped).empty());
+}
+
 TEST(EditorMeshProportional, ComputesWeightsAndAppliesSoftTransforms) {
     using namespace Engine;
     std::vector<Vertex3D> vertices(4);
@@ -7246,6 +7319,14 @@ TEST(ViewportPanelMeshEdit, MeshProportionalEditingAndPokeSolidifyWrappers) {
     ASSERT_TRUE(vp.SolidifySelectedMesh(0.1f));
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 8u);
     EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 36u);
+
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ASSERT_TRUE(vp.ClipSelectedMeshByPlane(Vec3(0.5f, 0.0f, 0.0f),
+                                           Vec3(1.0f, 0.0f, 0.0f), true,
+                                           true));
+    EXPECT_TRUE(FindMeshBoundaryLoops(*mc->GetMesh()).empty());
+    for (const Vertex3D& v : mc->GetMesh()->GetVertices())
+        EXPECT_GE(v.position.x, 0.5f - 1e-4f);
 }
 
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
