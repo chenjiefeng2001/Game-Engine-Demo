@@ -324,6 +324,10 @@ namespace Engine {
         /// Duplicates the whole selected mesh along an axis.
         bool ArraySelectedMeshGeometry(int32 axis, uint32 count,
                                        float spacing);
+        /// Radial array copies around an axis line through @p pivot.
+        bool RadialArraySelectedMeshGeometry(int32 axis, const Vec3& pivot,
+                                             uint32 count,
+                                             float stepAngleDegrees);
         /// Deterministically jitters selected vertices.
         bool RandomizeSelectedMeshVertices(float strength, uint32 seed = 1u);
         /// Applies a shear transform to selected vertices.

@@ -2774,6 +2774,98 @@ namespace Engine {
         return true;
     }
 
+    /// Radial array: appends @p count - 1 rotated copies of the whole mesh
+    /// around an axis line through @p pivot, each copy rotated by
+    /// @p stepAngleDegrees * copy index (count 1 is an accepted no-op).
+    /// Materials/spans/vertex flags are preserved; non-finite transforms or
+    /// invalid axis/count/angle reject without touching the mesh.
+    inline bool RadialArrayMeshGeometry(Mesh& mesh, int axis, const Vec3& pivot,
+                                        uint32 count,
+                                        float stepAngleDegrees) {
+        if (!ValidateMeshIndices(mesh) || axis < 0 || axis > 2 ||
+            !IsFiniteVec3(pivot) || count == 0u || count > 256u ||
+            !std::isfinite(stepAngleDegrees))
+            return false;
+        if (count == 1u) return true;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        if (oldVertices.empty() || oldIndices.empty()) return false;
+        for (const Vertex3D& vertex : oldVertices) {
+            if (!IsFiniteVec3(vertex.position)) return false;
+        }
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const size_t oldVertexCount = oldVertices.size();
+        const size_t oldFaceCount = oldIndices.size() / 3u;
+        std::vector<Vertex3D> vertices = oldVertices;
+        vertices.reserve(oldVertexCount * count);
+        std::vector<uint8_t> flags = oldFlags;
+        if (!oldFlags.empty()) flags.reserve(oldFlags.size() * count);
+        std::vector<uint32> indices = oldIndices;
+        indices.reserve(oldIndices.size() * count);
+        std::vector<MeshFaceMaterial> faceMaterials = oldFaceMaterials;
+        faceMaterials.reserve(oldFaceCount * count);
+        for (uint32 copy = 1u; copy < count; ++copy) {
+            const float angle = stepAngleDegrees * static_cast<float>(copy);
+            Mat4 rotation;
+            if (!MakeRotationAroundAxis(pivot, axis, angle, rotation))
+                return false;
+            const float* m = rotation.data;
+            const uint32 vertexBase =
+                static_cast<uint32>(copy * oldVertexCount);
+            for (const Vertex3D& vertex : oldVertices) {
+                Vertex3D rotated = vertex;
+                const Vec3& p = vertex.position;
+                rotated.position = Vec3(
+                    m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
+                    m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+                    m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]);
+                const Vec3& n = vertex.normal;
+                Vec3 rn(m[0] * n.x + m[4] * n.y + m[8] * n.z,
+                        m[1] * n.x + m[5] * n.y + m[9] * n.z,
+                        m[2] * n.x + m[6] * n.y + m[10] * n.z);
+                const float nLen = Vec3::Length(rn);
+                if (nLen > 1e-8f)
+                    rotated.normal =
+                        Vec3(rn.x / nLen, rn.y / nLen, rn.z / nLen);
+                const Vec3& t = Vec3(vertex.tangent.x, vertex.tangent.y,
+                                     vertex.tangent.z);
+                Vec3 rt(m[0] * t.x + m[4] * t.y + m[8] * t.z,
+                        m[1] * t.x + m[5] * t.y + m[9] * t.z,
+                        m[2] * t.x + m[6] * t.y + m[10] * t.z);
+                const float tLen = Vec3::Length(rt);
+                if (tLen > 1e-8f)
+                    rt = Vec3(rt.x / tLen, rt.y / tLen, rt.z / tLen);
+                rotated.tangent =
+                    Vec4(rt.x, rt.y, rt.z, vertex.tangent.w);
+                if (!IsFiniteVec3(rotated.position)) return false;
+                vertices.push_back(rotated);
+                if (!oldFlags.empty()) flags.push_back(0u);
+            }
+            for (size_t face = 0; face < oldFaceCount; ++face) {
+                indices.push_back(vertexBase + oldIndices[face * 3]);
+                indices.push_back(vertexBase + oldIndices[face * 3 + 1]);
+                indices.push_back(vertexBase + oldIndices[face * 3 + 2]);
+                faceMaterials.push_back(face < oldFaceMaterials.size()
+                                            ? oldFaceMaterials[face]
+                                            : MeshFaceMaterial{});
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        mesh = std::move(result);
+        return true;
+    }
+
     /// Deterministic pseudo-random vertex jitter in [-strength, strength] on
     /// each axis (seeded LCG-style hash; same seed + vertex id = same offset).
     /// Strength must be finite and positive; valid selected vertices are
@@ -3716,6 +3808,7 @@ namespace Engine {
         Solidify,          ///< Solidify into a shell of `amount` thickness
         Twist,             ///< Twist around `axis` by `amount` degrees
         Taper,             ///< Taper along `axis` to `amount` factor
+        RadialArray,       ///< `count` copies around `axis`, `amount` step degrees
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -3734,6 +3827,7 @@ namespace Engine {
             case MeshModifierType::Solidify:
             case MeshModifierType::Twist:
             case MeshModifierType::Taper:
+            case MeshModifierType::RadialArray:
                 return true;
         }
         return false;
@@ -3898,6 +3992,29 @@ namespace Engine {
                              TaperMeshVertices(working, vertices,
                                                modifier.axis, modifier.amount,
                                                center);
+                    break;
+                }
+                case MeshModifierType::RadialArray: {
+                    Vec3 center(0.0f, 0.0f, 0.0f);
+                    if (!working.GetVertices().empty()) {
+                        Vec3 minP = working.GetVertices().front().position;
+                        Vec3 maxP = minP;
+                        for (const Vertex3D& vertex : working.GetVertices()) {
+                            minP.x = (std::min)(minP.x, vertex.position.x);
+                            minP.y = (std::min)(minP.y, vertex.position.y);
+                            minP.z = (std::min)(minP.z, vertex.position.z);
+                            maxP.x = (std::max)(maxP.x, vertex.position.x);
+                            maxP.y = (std::max)(maxP.y, vertex.position.y);
+                            maxP.z = (std::max)(maxP.z, vertex.position.z);
+                        }
+                        center = Vec3((minP.x + maxP.x) * 0.5f,
+                                      (minP.y + maxP.y) * 0.5f,
+                                      (minP.z + maxP.z) * 0.5f);
+                    }
+                    ok = modifier.amount != 0.0f &&
+                         RadialArrayMeshGeometry(working, modifier.axis, center,
+                                                 modifier.count,
+                                                 modifier.amount);
                     break;
                 }
             }

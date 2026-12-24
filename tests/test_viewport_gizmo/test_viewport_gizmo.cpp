@@ -8106,6 +8106,66 @@ TEST(ViewportPanelMeshEdit, DropToFloorAndSnapToGridWrappers) {
     EXPECT_FALSE(vp.SnapSelectedObjectsToGrid(0.0f));
 }
 
+TEST(EditorMeshTopologyOps, RadialArrayGeometryModifierAndWrapper) {
+    using namespace Engine;
+    Mesh radial = MakeUnitOpenQuad();
+    ASSERT_TRUE(RadialArrayMeshGeometry(radial, 2, Vec3(0, 0, 0), 4u,
+                                        90.0f));
+    EXPECT_EQ(radial.GetVertexCount(), 16u);
+    EXPECT_EQ(radial.GetIndexCount(), 24u);
+    EXPECT_NEAR(radial.GetVertices()[5].position.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(radial.GetVertices()[5].position.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(radial.GetVertices()[9].position.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(radial.GetVertices()[13].position.y, -1.0f, 1e-5f);
+    EXPECT_TRUE(ValidateMeshIndices(radial));
+    Mesh radialReject = MakeUnitOpenQuad();
+    EXPECT_FALSE(RadialArrayMeshGeometry(radialReject, 3, Vec3(0, 0, 0), 4u,
+                                         90.0f));
+    EXPECT_FALSE(RadialArrayMeshGeometry(radialReject, 2, Vec3(0, 0, 0), 0u,
+                                         90.0f));
+    EXPECT_FALSE(RadialArrayMeshGeometry(
+        radialReject, 2, Vec3(0, 0, 0), 4u,
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(radialReject.GetVertexCount(), 4u);
+    EXPECT_TRUE(RadialArrayMeshGeometry(radialReject, 2, Vec3(0, 0, 0), 1u,
+                                        90.0f));
+    EXPECT_EQ(radialReject.GetVertexCount(), 4u);
+
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::RadialArray, 60.0f, true, 2, 6u}};
+    Mesh modifierRadial = MakeUnitOpenQuad();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierRadial, mods));
+    EXPECT_EQ(modifierRadial.GetVertexCount(), 24u);
+    EXPECT_EQ(modifierRadial.GetIndexCount(), 36u);
+    EXPECT_TRUE(ValidateMeshIndices(modifierRadial));
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(),
+              "RadialArray");
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::RadialArray);
+    EXPECT_FLOAT_EQ(loaded[0].amount, 60.0f);
+    EXPECT_EQ(loaded[0].count, 6u);
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::RadialArray, 0.0f, true, 2, 6u}));
+
+    auto obj = std::make_shared<GameObject>("RadialObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("radial-array");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.RadialArraySelectedMeshGeometry(2, Vec3(0, 0, 0), 4u,
+                                                   90.0f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 16u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 24u);
+    EXPECT_FALSE(vp.RadialArraySelectedMeshGeometry(2, Vec3(0, 0, 0), 0u,
+                                                    90.0f));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 16u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
