@@ -36,6 +36,7 @@ extern "C" {
 #include "Engine/Editor/EditorIncrementalTransaction.h"
 #include "Engine/Editor/EditorSurfaceBrush.h"
 #include "Engine/Editor/EditorUvDocument.h"
+#include "Engine/Editor/EditorUvDiagnostics.h"
 #include "Engine/Editor/EditorUvSelection.h"
 #include "Engine/Editor/EditorUvUnwrap.h"
 #include "Engine/Editor/ViewportPanel.h"
@@ -4554,6 +4555,162 @@ TEST(EditorUvUnwrap, PackEqualizesDensityPadsAndAvoidsOverlap) {
     const auto degenerateBefore = degenerate.uvs;
     EXPECT_FALSE(Engine::PackUvIslands(mesh, degenerate, padding));
     EXPECT_EQ(degenerate.uvs, degenerateBefore);
+}
+
+TEST(EditorUvDiagnostics, ReportsAreaAngleOverlapAndHeatColors) {
+    std::vector<Engine::Vertex3D> vertices(6);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(10.0f, 0.0f, 0.0f);
+    vertices[4].position = Engine::Vec3(12.0f, 0.0f, 0.0f);
+    vertices[5].position = Engine::Vec3(10.0f, 2.0f, 0.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2, 3, 4, 5});
+    Engine::UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {
+        Engine::Vec2(0.0f, 0.0f), Engine::Vec2(2.0f, 0.0f),
+        Engine::Vec2(0.0f, 2.0f), Engine::Vec2(0.0f, 0.0f),
+        Engine::Vec2(4.0f, 0.0f), Engine::Vec2(0.0f, 1.0f)};
+    doc.triangles = {0, 1, 2, 3, 4, 5};
+    ASSERT_TRUE(Engine::ValidateUvDocumentForMesh(mesh, doc));
+
+    Engine::UvDiagnostics diagnostics;
+    ASSERT_TRUE(Engine::ComputeUvDiagnostics(mesh, doc, diagnostics));
+    ASSERT_EQ(diagnostics.faces.size(), 2u);
+    EXPECT_FALSE(diagnostics.faces[0].degenerate);
+    EXPECT_NEAR(diagnostics.faces[0].areaScale, 4.0f, 1e-5f);
+    EXPECT_NEAR(diagnostics.faces[0].areaDistortion, 2.0f, 1e-5f);
+    EXPECT_NEAR(diagnostics.faces[0].angleDistortionDegrees, 0.0f, 1e-4f);
+    EXPECT_NEAR(diagnostics.faces[1].areaScale, 1.0f, 1e-5f);
+    EXPECT_NEAR(diagnostics.faces[1].areaDistortion, 0.0f, 1e-5f);
+    const float expectedAngle =
+        (45.0f - std::atan(0.25f) * 180.0f / 3.14159265358979323846f);
+    EXPECT_NEAR(diagnostics.faces[1].angleDistortionDegrees,
+                expectedAngle, 1e-2f);
+    EXPECT_TRUE(diagnostics.faces[0].overlapping);
+    EXPECT_TRUE(diagnostics.faces[1].overlapping);
+    EXPECT_EQ(diagnostics.overlappingFaces, 2u);
+    EXPECT_GT(diagnostics.faces[0].overlapFraction, 0.0f);
+    EXPECT_NEAR(diagnostics.maxAreaDistortion, 2.0f, 1e-5f);
+    EXPECT_NEAR(diagnostics.maxAngleDistortionDegrees, expectedAngle, 1e-2f);
+    EXPECT_GT(diagnostics.maxOverlapFraction, 0.0f);
+
+    EXPECT_NEAR(Engine::EvaluateUvDiagnosticHeat(
+                    diagnostics.faces[0], Engine::UvDiagnosticMode::Area),
+                1.0f, 1e-6f);
+    EXPECT_NEAR(Engine::EvaluateUvDiagnosticHeat(
+                    diagnostics.faces[0], Engine::UvDiagnosticMode::Angle),
+                0.0f, 1e-6f);
+    EXPECT_GT(Engine::EvaluateUvDiagnosticHeat(
+                  diagnostics.faces[1], Engine::UvDiagnosticMode::Angle),
+              0.5f);
+
+    const Engine::Vec3 low = Engine::EvaluateUvHeatColor(0.0f);
+    const Engine::Vec3 mid = Engine::EvaluateUvHeatColor(0.5f);
+    const Engine::Vec3 high = Engine::EvaluateUvHeatColor(1.0f);
+    EXPECT_GT(low.z, low.x);
+    EXPECT_GT(mid.y, mid.x);
+    EXPECT_GT(mid.y, mid.z);
+    EXPECT_GT(high.x, high.y);
+    const Engine::Vec3 nanColor = Engine::EvaluateUvHeatColor(
+        std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(nanColor.x, low.x);
+
+    std::vector<Engine::Vertex3D> flat(3);
+    flat[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    flat[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    flat[2].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    Engine::Mesh flatMesh(flat, {0, 1, 2});
+    Engine::UvDocument flatDoc;
+    flatDoc.channel = 0;
+    flatDoc.uvs = {Engine::Vec2(0.0f, 0.0f), Engine::Vec2(1.0f, 0.0f),
+                   Engine::Vec2(0.0f, 1.0f)};
+    flatDoc.triangles = {0, 1, 2};
+    Engine::UvDiagnostics flatDiag;
+    ASSERT_TRUE(Engine::ComputeUvDiagnostics(flatMesh, flatDoc, flatDiag));
+    ASSERT_EQ(flatDiag.degenerateFaces, 1u);
+    EXPECT_TRUE(flatDiag.faces[0].degenerate);
+    EXPECT_NEAR(Engine::EvaluateUvDiagnosticHeat(
+                    flatDiag.faces[0], Engine::UvDiagnosticMode::Area),
+                1.0f, 1e-6f);
+    EXPECT_NEAR(Engine::EvaluateUvDiagnosticHeat(
+                    flatDiag.faces[0], Engine::UvDiagnosticMode::Angle),
+                1.0f, 1e-6f);
+
+    Engine::UvDocument bad = doc;
+    bad.uvs[0].x = std::numeric_limits<float>::quiet_NaN();
+    Engine::UvDiagnostics sentinel;
+    sentinel.degenerateFaces = 77;
+    EXPECT_FALSE(Engine::ComputeUvDiagnostics(mesh, bad, sentinel));
+    EXPECT_EQ(sentinel.degenerateFaces, 77u);
+}
+
+TEST(EditorUvDiagnostics, CheckerTextureHasDigitsGridAndDeterminism) {
+    Engine::UvCheckerTexture texture;
+    ASSERT_TRUE(Engine::GenerateUvCheckerTexture(texture, 256, 256, 8, 8));
+    EXPECT_EQ(texture.width, 256u);
+    EXPECT_EQ(texture.height, 256u);
+    EXPECT_EQ(texture.cellsX, 8u);
+    EXPECT_EQ(texture.cellsY, 8u);
+    ASSERT_EQ(texture.rgba.size(), 256u * 256u * 4u);
+
+    uint8 pixel[4] = {0, 0, 0, 0};
+    ASSERT_TRUE(Engine::SampleUvCheckerTexel(texture, 5, 5, pixel));
+    EXPECT_EQ(pixel[0], 209);
+    EXPECT_EQ(pixel[1], 209);
+    EXPECT_EQ(pixel[2], 209);
+    EXPECT_EQ(pixel[3], 255);
+    ASSERT_TRUE(Engine::SampleUvCheckerTexel(texture, 37, 5, pixel));
+    EXPECT_EQ(pixel[0], 71);
+    EXPECT_EQ(pixel[1], 77);
+    EXPECT_EQ(pixel[2], 87);
+    EXPECT_EQ(pixel[3], 255);
+
+    ASSERT_TRUE(Engine::SampleUvCheckerTexel(texture, 0, 10, pixel));
+    EXPECT_EQ(pixel[0], 15);
+    EXPECT_EQ(pixel[1], 15);
+    EXPECT_EQ(pixel[2], 18);
+    EXPECT_EQ(pixel[3], 255);
+
+    bool foundDigitInk = false;
+    bool foundUnexpected = false;
+    for (uint32 y = 0; y < 32; ++y) {
+        for (uint32 x = 0; x < 32; ++x) {
+            uint8 px[4];
+            ASSERT_TRUE(Engine::SampleUvCheckerTexel(texture, x, y, px));
+            const bool isGrid = px[0] == 15 && px[1] == 15 && px[2] == 18;
+            const bool isCell = px[0] == 209 && px[1] == 209 && px[2] == 209;
+            if (!isGrid && !isCell) {
+                if (px[0] == 13 && px[1] == 13 && px[2] == 13)
+                    foundDigitInk = true;
+                else
+                    foundUnexpected = true;
+            }
+        }
+    }
+    EXPECT_TRUE(foundDigitInk) << "cell 0 must draw its coordinate digit";
+    EXPECT_FALSE(foundUnexpected);
+
+    Engine::UvCheckerTexture second;
+    ASSERT_TRUE(Engine::GenerateUvCheckerTexture(second, 256, 256, 8, 8));
+    EXPECT_EQ(texture.rgba, second.rgba);
+    Engine::UvCheckerTexture different;
+    ASSERT_TRUE(Engine::GenerateUvCheckerTexture(different, 256, 256, 4, 4));
+    EXPECT_NE(texture.rgba, different.rgba);
+
+    Engine::UvCheckerTexture sentinel;
+    sentinel.width = 999;
+    EXPECT_FALSE(Engine::GenerateUvCheckerTexture(sentinel, 0, 256, 8, 8));
+    EXPECT_FALSE(Engine::GenerateUvCheckerTexture(sentinel, 256, 256, 0, 8));
+    EXPECT_FALSE(Engine::GenerateUvCheckerTexture(sentinel, 8, 8, 16, 1));
+    EXPECT_FALSE(Engine::GenerateUvCheckerTexture(sentinel, 8, 8, 2, 2, 4));
+    EXPECT_FALSE(Engine::GenerateUvCheckerTexture(
+        sentinel, 64, 64, 4, 4, 1,
+        Engine::Vec4(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f,
+                     1.0f)));
+    EXPECT_EQ(sentinel.width, 999u);
+    EXPECT_TRUE(sentinel.rgba.empty());
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
