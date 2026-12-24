@@ -346,6 +346,38 @@ namespace Engine {
             SyncSelectionFromViewport();
         });
 
+        // 9.484: separate selected faces into a new sibling object while
+        // keeping its local transform and parent hierarchy.
+        m_Viewport.SetSeparateMeshCallback(
+            [this](const Mesh& separatedMesh,
+                   const std::string& suggestedName) -> bool {
+                Scene* scene = m_SceneManager.GetScene();
+                if (!scene) return false;
+                auto source = m_Viewport.GetSelectedObject();
+                if (!source) return false;
+                std::string name = suggestedName;
+                int suffix = 2;
+                while (scene->FindObject(name) != nullptr)
+                    name = suggestedName + " " + std::to_string(suffix++);
+                auto obj = std::make_shared<GameObject>(name);
+                obj->GetTransform().SetPosition(
+                    source->GetTransform().GetPosition());
+                obj->GetTransform().SetRotationQuat(
+                    source->GetTransform().GetRotationQuat());
+                obj->GetTransform().SetScale(
+                    source->GetTransform().GetScale());
+                if (source->GetParent() != nullptr)
+                    obj->SetParent(source->GetParent());
+                auto* mc = obj->AddComponent<MeshComponent>();
+                if (!mc) return false;
+                mc->SetMesh(std::make_shared<Mesh>(separatedMesh));
+                scene->AddObject(obj);
+                UndoManager::Get().GetGlobalStack().PushCommand(
+                    std::make_unique<CreateGameObjectCommand>(scene, obj));
+                OnSelectionChanged(obj.get());
+                return true;
+            });
+
         // Ctrl+C / Ctrl+V: self-contained subtree snapshot clipboard.
         // Copy collapses selected descendants into subtree roots; paste
         // creates fresh Scene IDs after the active entity, pushes undo

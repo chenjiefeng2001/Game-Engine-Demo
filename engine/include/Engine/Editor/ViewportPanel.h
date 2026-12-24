@@ -10,6 +10,7 @@
 #include "Engine/Editor/EditorMeshEdit.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/EditorMeshComponents.h"
+#include "Engine/Editor/EditorMeshSeparation.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -377,6 +378,8 @@ namespace Engine {
         bool LoadSelectedModifierStackFromFile(const std::string& path);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
+        /// Separates selected faces into a new mesh/object (face mode only).
+        bool SeparateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
         bool FlipSelectedMeshFaces();
         /// Assigns a material slot to every selected face (face mode only).
@@ -394,6 +397,15 @@ namespace Engine {
         using SaveMeshAssetCallback = std::function<bool(GameObject&)>;
         void SetSaveMeshAssetCallback(SaveMeshAssetCallback cb) {
             m_SaveMeshAssetCallback = std::move(cb);
+        }
+        /// Host hook invoked by SeparateSelectedMeshFaces to create the new
+        /// object holding the separated mesh. Returning false aborts the
+        /// operation without modifying the source mesh.
+        using SeparateMeshCallback =
+            std::function<bool(const Mesh& separatedMesh,
+                               const std::string& suggestedName)>;
+        void SetSeparateMeshCallback(SeparateMeshCallback cb) {
+            m_SeparateMeshCallback = std::move(cb);
         }
         bool CanSaveSelectedMeshAsset() const;
         bool SaveSelectedMeshAsset();
@@ -722,6 +734,8 @@ namespace Engine {
 
         // 9.344: selected-mesh asset writeback host hook.
         SaveMeshAssetCallback m_SaveMeshAssetCallback;
+        // 9.484: separated-face object creation host hook.
+        SeparateMeshCallback m_SeparateMeshCallback;
 
         // 9.336: sub-element translate drag (single undo snapshot on release).
         bool m_SubElementWasUsing = false;

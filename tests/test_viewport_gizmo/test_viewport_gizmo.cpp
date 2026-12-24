@@ -9577,6 +9577,110 @@ TEST(EditorMeshComponents, SplitRemoveSmallAndKeepLargest) {
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
 }
 
+TEST(EditorMeshSeparation, SeparateFacesPreservesAttributesAndViewport) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(5);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(1, 1, 0);
+    vertices[3].position = Vec3(0, 1, 0);
+    vertices[4].position = Vec3(9, 9, 9);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    const std::vector<uint32> indices{0, 2, 1, 0, 3, 2};
+    Mesh source(vertices, indices);
+    source.SetVertexFlags({1, 2, 4, 8, 16});
+    ASSERT_TRUE(AssignMeshFaceMaterial(source, {0}, 3u));
+    ASSERT_TRUE(AssignMeshFaceMaterial(source, {1}, 7u));
+
+    Mesh separated;
+    Mesh remaining;
+    ASSERT_TRUE(SeparateMeshFaces(source, {0}, separated, remaining));
+    EXPECT_EQ(source.GetVertexCount(), 5u);
+    EXPECT_EQ(source.GetIndexCount(), 6u);
+    ASSERT_EQ(separated.GetVertexCount(), 3u);
+    ASSERT_EQ(separated.GetIndexCount(), 3u);
+    EXPECT_TRUE(ValidateMeshIndices(separated));
+    EXPECT_EQ(separated.GetVertexFlags(), (std::vector<uint8_t>{1, 2, 4}));
+    ASSERT_EQ(separated.GetSpans().size(), 1u);
+    EXPECT_EQ(separated.GetSpans()[0].materialIndex, 3u);
+    EXPECT_EQ(separated.GetSpans()[0].indexCount, 3u);
+
+    ASSERT_EQ(remaining.GetVertexCount(), 4u);
+    ASSERT_EQ(remaining.GetIndexCount(), 3u);
+    EXPECT_TRUE(ValidateMeshIndices(remaining));
+    EXPECT_EQ(remaining.GetVertexFlags(), (std::vector<uint8_t>{1, 4, 8, 16}));
+    ASSERT_EQ(remaining.GetSpans().size(), 1u);
+    EXPECT_EQ(remaining.GetSpans()[0].materialIndex, 7u);
+    EXPECT_EQ(remaining.GetSpans()[0].indexCount, 3u);
+    EXPECT_NEAR(remaining.GetVertices()[3].position.x, 9.0f, 1e-5f);
+    for (int i = 0; i < 3; ++i)
+        EXPECT_LT(remaining.GetVertices()[i].position.x, 2.0f);
+
+    Mesh sentinelSeparated = MakeUnitOpenQuad();
+    Mesh sentinelRemaining = MakeUnitOpenQuad();
+    EXPECT_FALSE(SeparateMeshFaces(source, {}, sentinelSeparated,
+                                   sentinelRemaining));
+    EXPECT_FALSE(SeparateMeshFaces(source, {2}, sentinelSeparated,
+                                   sentinelRemaining));
+    EXPECT_FALSE(SeparateMeshFaces(source, {0, 0, 1}, sentinelSeparated,
+                                   sentinelRemaining));
+    EXPECT_FALSE(SeparateMeshFaces(source, {0, 1}, sentinelSeparated,
+                                   sentinelRemaining));
+    Mesh invalid(vertices, {0, 1, 9});
+    EXPECT_FALSE(SeparateMeshFaces(invalid, {0}, sentinelSeparated,
+                                   sentinelRemaining));
+    EXPECT_EQ(sentinelSeparated.GetVertexCount(), 4u);
+    EXPECT_EQ(sentinelSeparated.GetIndexCount(), 6u);
+    EXPECT_EQ(sentinelRemaining.GetVertexCount(), 4u);
+    EXPECT_EQ(sentinelRemaining.GetIndexCount(), 6u);
+
+    auto obj = std::make_shared<GameObject>("Body");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    Mesh viewportSource(vertices, indices);
+    ASSERT_TRUE(AssignMeshFaceMaterial(viewportSource, {0}, 3u));
+    mc->SetMesh(std::make_shared<Mesh>(viewportSource));
+    ViewportPanel vp("separate");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    Mesh captured;
+    std::string capturedName;
+    int calls = 0;
+    vp.SetSeparateMeshCallback(
+        [&](const Mesh& mesh, const std::string& name) {
+            captured = mesh;
+            capturedName = name;
+            ++calls;
+            return true;
+        });
+    ASSERT_TRUE(vp.SeparateSelectedMeshFaces());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(capturedName, "Body Separated");
+    EXPECT_EQ(captured.GetVertexCount(), 3u);
+    EXPECT_EQ(captured.GetIndexCount(), 3u);
+    ASSERT_NE(mc->GetMesh(), nullptr);
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 3u);
+    EXPECT_TRUE(ValidateMeshIndices(*mc->GetMesh()));
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    EXPECT_FALSE(vp.SeparateSelectedMeshFaces());
+
+    mc->SetMesh(std::make_shared<Mesh>(viewportSource));
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    vp.SetSeparateMeshCallback(
+        [&](const Mesh&, const std::string&) { return false; });
+    EXPECT_FALSE(vp.SeparateSelectedMeshFaces());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 5u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    vp.SetSeparateMeshCallback(nullptr);
+    EXPECT_FALSE(vp.SeparateSelectedMeshFaces());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 5u);
+    vp.SetSelectionMode(SelectionMode::Object);
+    EXPECT_FALSE(vp.SeparateSelectedMeshFaces());
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
