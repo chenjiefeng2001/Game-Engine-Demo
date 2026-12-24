@@ -7612,6 +7612,95 @@ TEST(EditorRigPose, PoseClipboardMirrorAndPanelIntegration) {
     EXPECT_FALSE(fresh.PastePose());
 }
 
+TEST(EditorSkinWeightOperations, SmoothWeightsAndPanelIntegration) {
+    namespace R = Engine::Rig;
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 2;
+    doc.vertexPositions = {Engine::Vec3(0, 0, 0), Engine::Vec3(1, 0, 0),
+                           Engine::Vec3(0, 1, 0), Engine::Vec3(5, 5, 5)};
+    doc.boneIndices = {
+        std::array<uint32, 4>{0, 0, 0, 0},
+        std::array<uint32, 4>{1, 0, 0, 0},
+        std::array<uint32, 4>{1, 0, 0, 0},
+        std::array<uint32, 4>{0, 0, 0, 0}};
+    doc.weights = {
+        std::array<float, 4>{1, 0, 0, 0},
+        std::array<float, 4>{1, 0, 0, 0},
+        std::array<float, 4>{1, 0, 0, 0},
+        std::array<float, 4>{1, 0, 0, 0}};
+    ASSERT_TRUE(doc.IsValid());
+    auto weightOf = [](const R::EditorSkinWeightDocument& document,
+                       size_t vertex, uint32 bone) {
+        float total = 0.0f;
+        for (int s = 0; s < 4; ++s)
+            if (document.boneIndices[vertex][s] == bone)
+                total += document.weights[vertex][s];
+        return total;
+    };
+
+    ASSERT_TRUE(R::SmoothSkinWeights(doc, {0, 1, 2}, 1u, 0.5f));
+    EXPECT_TRUE(doc.IsValid());
+    EXPECT_NEAR(weightOf(doc, 0, 0), 0.5f, 1e-4f);
+    EXPECT_NEAR(weightOf(doc, 0, 1), 0.5f, 1e-4f);
+    EXPECT_NEAR(weightOf(doc, 1, 0), 0.25f, 1e-4f);
+    EXPECT_NEAR(weightOf(doc, 1, 1), 0.75f, 1e-4f);
+    EXPECT_NEAR(weightOf(doc, 2, 0), 0.25f, 1e-4f);
+    EXPECT_NEAR(weightOf(doc, 2, 1), 0.75f, 1e-4f);
+    EXPECT_FLOAT_EQ(weightOf(doc, 3, 0), 1.0f);
+    EXPECT_FLOAT_EQ(weightOf(doc, 3, 1), 0.0f);
+
+    R::EditorSkinWeightDocument full = doc;
+    full.vertexPositions = doc.vertexPositions;
+    full.boneCount = 2;
+    full.boneIndices = {
+        std::array<uint32, 4>{0, 0, 0, 0},
+        std::array<uint32, 4>{1, 0, 0, 0},
+        std::array<uint32, 4>{1, 0, 0, 0}};
+    full.weights = {
+        std::array<float, 4>{1, 0, 0, 0},
+        std::array<float, 4>{1, 0, 0, 0},
+        std::array<float, 4>{1, 0, 0, 0}};
+    full.vertexPositions.resize(3);
+    ASSERT_TRUE(R::SmoothSkinWeights(full, {0, 1, 2}, 1u, 1.0f));
+    EXPECT_TRUE(full.IsValid());
+    EXPECT_NEAR(weightOf(full, 0, 1), 1.0f, 1e-4f);
+    EXPECT_NEAR(weightOf(full, 0, 0), 0.0f, 1e-4f);
+
+    EXPECT_FALSE(R::SmoothSkinWeights(doc, {0, 1, 2}, 1u, 0.0f));
+    EXPECT_FALSE(R::SmoothSkinWeights(doc, {0, 1, 2}, 1u, 1.5f));
+    EXPECT_FALSE(R::SmoothSkinWeights(
+        doc, {0, 1, 2}, 1u, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(R::SmoothSkinWeights(doc, {0, 1, 2}, 0u, 0.5f));
+    EXPECT_FALSE(R::SmoothSkinWeights(doc, {0, 1, 2}, 65u, 0.5f));
+    EXPECT_FALSE(R::SmoothSkinWeights(doc, {0, 1, 9}, 1u, 0.5f));
+    EXPECT_FALSE(R::SmoothSkinWeights(doc, {}, 1u, 0.5f));
+    EXPECT_NEAR(weightOf(doc, 0, 0), 0.5f, 1e-4f);
+    R::EditorSkinWeightDocument invalid = doc;
+    invalid.weights[0] = {0.5f, 0, 0, 0};
+    ASSERT_FALSE(invalid.IsValid());
+    EXPECT_FALSE(R::SmoothSkinWeights(invalid, {0, 1, 2}, 1u, 0.5f));
+
+    R::RigSkinPanel panel;
+    EXPECT_FALSE(panel.SmoothWeights());
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0, 0, 0);
+    vertices[1].position = Engine::Vec3(1, 0, 0);
+    vertices[2].position = Engine::Vec3(0, 1, 0);
+    for (Engine::Vertex3D& v : vertices) v.normal = Engine::Vec3(0, 0, 1);
+    panel.SyncTarget(std::make_shared<Engine::Mesh>(
+                         vertices, std::vector<uint32>{0, 1, 2}),
+                     "SmoothMesh");
+    EXPECT_FALSE(panel.SmoothWeights());
+    panel.Skin().vertexPositions = {Engine::Vec3(0, 0, 0),
+                                    Engine::Vec3(1, 0, 0),
+                                    Engine::Vec3(0, 1, 0)};
+    panel.Skin().boneIndices.assign(3, std::array<uint32, 4>{0, 0, 0, 0});
+    panel.Skin().weights.assign(3, std::array<float, 4>{1, 0, 0, 0});
+    ASSERT_TRUE(panel.SmoothWeights());
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_FALSE(panel.SmoothWeights(0u, 0.5f));
+}
+
 TEST(RigSkinPanel, InitializesAndHidesByDefault) {
     namespace R = Engine::Rig;
     R::RigSkinPanel panel;

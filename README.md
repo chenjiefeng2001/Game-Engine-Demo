@@ -51,7 +51,7 @@
   - UV 编辑器：投影/展开/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
   - 材质节点图：19 类节点、类型端口、环检测/校验、CPU 与 GLSL 330 编译、球体预览、JSON/剪贴板序列化、有界撤销、目录搜索、DAG 自动布局、对齐分布、可停靠面板
   - 动画时间线：多轨关键帧、选择与有界撤销、关键帧/轨道剪贴板复制粘贴与复制/删除、插值采样、自动/线性/阶梯/自由切线、逐关键帧切线模式与自由切线手柄、可撤销全轨切线预设、标记/范围/事件编辑与撤销、轨道裁剪/拆分与重定时/反转/量化/精简命令、姿势与分层混合、JSON 序列化、可停靠面板
-  - 绑定与蒙皮：骨骼层级与重父校验、权重文档与自动绑定、权重笔刷、镜像/传递/清理、诊断与热力图、序列化与姿势变形、矩阵 TRS/绑定/姿势/蒙皮矩阵求值与加权 LBS 变形、姿势复制/粘贴/镜像、运行时 Skeleton 桥接、可停靠面板
+  - 绑定与蒙皮：骨骼层级与重父校验、权重文档与自动绑定、权重笔刷、镜像/传递/清理/平滑、诊断与热力图、序列化与姿势变形、矩阵 TRS/绑定/姿势/蒙皮矩阵求值与加权 LBS 变形、姿势复制/粘贴/镜像、运行时 Skeleton 桥接、可停靠面板
   - 雕刻：雕刻网格与法线/边界、Draw/Inflate/Smooth/Pinch/Flatten/Grab/Clay/Scrape/Mask 笔刷、多轴镜像对称、笔触/遮罩（含反向/模糊）、合成与平滑、诊断/序列化、可停靠面板
 - **OpenAL Soft** 3D 空间音频
 - **Dear ImGui + ImGuizmo** 编辑器界面
@@ -524,12 +524,12 @@ cmake --build build --target AudioPhysicsSandbox
 | `Rig/EditorRigHierarchy.h` | 骨骼层级：名称唯一、父索引/无环校验、增删/重父（含环拒绝与级联删除）、子节点查询、世界姿势计算 |
 | `Rig/EditorSkinWeightDocument.h` | 每顶点最多 4 影响、权重和校验/归一化、按槽设置、最近骨骼自动绑定与反距离权重 |
 | `Rig/EditorSkinWeightBrush.h` | 权重笔刷：半径/强度/衰减指数、镜像轴、影响槽复用/最小权重替换、绘制后归一化 |
-| `Rig/EditorSkinWeightOperations.h` | 顶点映射镜像、权重文档传递、按最小权重/最大影响数清理并归一化 |
+| `Rig/EditorSkinWeightOperations.h` | 顶点映射镜像、权重文档传递、按最小权重/最大影响数清理并归一化、`SmoothSkinWeights(doc, triangles, iterations, factor)` 按三角网格唯一邻接迭代平滑权重（当前值×(1-factor)+邻居均值×factor，保留最强 4 骨并按权重降序/骨 ID 升序打破平局，孤立顶点保持，失败不改文档） |
 | `Rig/EditorSkinWeightDiagnostics.h` | 未加权、权重和偏差、超限影响、非法骨骼索引诊断；按骨骼/总权重生成 0..1 热力图 |
 | `Rig/EditorRigSkinSerialization.h` | 骨骼层级与蒙皮权重 schema v1 JSON/文件读写（新增 `SaveSkinWeightsToFile`/`LoadSkinWeightsFromFile`）；基于骨骼世界平移与顶点权重的线性混合姿势变形 |
 | `Rig/EditorRigPose.h` | 骨骼 TRS（弧度欧拉）合成列主序本地矩阵；沿层级递归计算 bind/current-pose 世界矩阵、4x4 高斯消元求逆绑定矩阵、`worldPose * inverseBind` 蒙皮矩阵；`DeformSkinnedPositionsWithMatrices` 以最多 4 权重线性混合变换顶点；`EditorRigPoseSnapshot` + `CaptureRigPose`/`ApplyRigPoseSnapshot`（按骨 ID 校验完整匹配、无效骨架/缺失骨/非有限值/重复 ID Fail-Closed 且不改输出）、`MirrorRigPoseX`（X 反射共轭：translation.x 与 Euler y/z 取反，x/scale 保持）；非法骨架/奇异绑定/矩阵数量不匹配 Fail-Closed |
 | `Rig/EditorRigSkeletonBridge.h` | `BuildEngineSkeletonFromRig`：按父先于子遍历使用 bind 世界矩阵与姿势本地矩阵构建运行时 `Skeleton`，校验绑定矩阵可逆、无重复名称，调用 `UpdateWorldPoses` 生成与编辑器一致的蒙皮矩阵；失败不改输出 Skeleton |
-| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、自动绑定、权重清理、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、Copy/Paste Pose 与 Mirror Pose X（清理旧变形求值状态）、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表、诊断与选中网格导入 |
+| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、自动绑定、权重清理、Smooth Weights（需选中网格顶点数与 Skin 顶点数一致）、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、Copy/Paste Pose 与 Mirror Pose X（清理旧变形求值状态）、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表、诊断与选中网格导入 |
 
 #### 雕刻（M5，9.434–9.439）
 
@@ -727,13 +727,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.494）
+### Native / DCC 编辑器验证（本地 Debug，9.495）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **227/227** 通过（覆盖共享基础层、UV、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离、网格统计/流形/绕序分析、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace/Screw 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **228/228** 通过（覆盖共享基础层、UV、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离、网格统计/流形/绕序分析、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace/Screw 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

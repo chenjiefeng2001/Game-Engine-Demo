@@ -42,6 +42,7 @@ namespace Rig {
         bool CopyPose();
         bool PastePose();
         bool MirrorPoseX();
+        bool SmoothWeights(uint32 iterations = 1u, float32 factor = 0.5f);
         bool HasPoseClipboard() const { return m_PoseClipboard.IsValid(); }
         bool EvaluatePoseSkinning();
         bool HasPoseEvaluation() const { return m_HasPoseEvaluation; }
