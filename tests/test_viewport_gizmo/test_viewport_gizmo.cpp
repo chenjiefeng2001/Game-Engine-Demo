@@ -46,6 +46,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraphSerialization.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphEditorState.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphPreview.h"
+#include "Engine/Editor/MaterialGraph/MaterialGraphLayout.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -6092,6 +6093,293 @@ TEST(MaterialGraphPreview, SamplesTexturesAndFailsClosedOnErrors) {
                                             image, &issues));
     EXPECT_TRUE(HasMaterialGraphErrors(issues));
     EXPECT_EQ(image.rgba, sentinel.rgba);
+}
+
+TEST(MaterialGraphLayout, CatalogSearchIsCaseInsensitiveAndDeterministic) {
+    using namespace Engine::MaterialGraph;
+    const auto& catalog = MaterialNodeCatalog();
+    EXPECT_EQ(catalog.size(),
+              static_cast<size_t>(MaterialNodeKind::Count));
+    EXPECT_EQ(catalog.front().kind, MaterialNodeKind::Output);
+    EXPECT_STREQ(catalog.front().name.c_str(), "Material Output");
+    EXPECT_STREQ(catalog.front().category.c_str(), "Output");
+
+    const auto sample = SearchMaterialNodeCatalog("sample");
+    ASSERT_EQ(sample.size(), 1u);
+    EXPECT_EQ(sample[0].kind, MaterialNodeKind::TextureSample);
+
+    const auto math = SearchMaterialNodeCatalog("MATH");
+    EXPECT_EQ(math.size(), 11u)
+        << "Add/Subtract/Multiply/Divide/Lerp/Clamp/OneMinus/Power/Sine/Dot/"
+           "Normalize";
+
+    const auto inputCategory = SearchMaterialNodeCatalog("", "input");
+    EXPECT_EQ(inputCategory.size(), 5u);
+    for (const auto& entry : inputCategory)
+        EXPECT_EQ(MaterialAsciiLower(entry.category), std::string("input"));
+
+    const auto vectorParam = SearchMaterialNodeCatalog("vector parameter");
+    ASSERT_EQ(vectorParam.size(), 1u);
+    EXPECT_EQ(vectorParam[0].kind, MaterialNodeKind::VectorParameter);
+
+    const auto empty = SearchMaterialNodeCatalog("   ");
+    EXPECT_EQ(empty.size(), catalog.size());
+    EXPECT_TRUE(SearchMaterialNodeCatalog("not-a-real-node").empty());
+    EXPECT_TRUE(SearchMaterialNodeCatalog("sample", "math").empty());
+
+    const auto repeated = SearchMaterialNodeCatalog("MATH");
+    ASSERT_EQ(repeated.size(), math.size());
+    for (size_t i = 0; i < math.size(); ++i)
+        EXPECT_EQ(repeated[i].kind, math[i].kind);
+
+    const Engine::Vec2 colorSize =
+        GetMaterialNodeSize(MaterialNodeKind::Color);
+    const Engine::Vec2 outputSize =
+        GetMaterialNodeSize(MaterialNodeKind::Output);
+    EXPECT_FLOAT_EQ(colorSize.x, 220.0f);
+    EXPECT_LT(colorSize.y, outputSize.y)
+        << "Output with 7 pins must be taller than a one-pin Color node";
+}
+
+TEST(MaterialGraphLayout, AutoLayoutLayersBarycenterAndFailClosed) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(999, 999));
+    const uint32 color = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                         Engine::Vec2(-50, 70));
+    const uint32 half = AddMaterialNode(graph, MaterialNodeKind::ConstantFloat,
+                                        Engine::Vec2(33, -20));
+    const uint32 rough = AddMaterialNode(graph, MaterialNodeKind::ConstantFloat,
+                                         Engine::Vec2(88, 12));
+    const uint32 mult = AddMaterialNode(graph, MaterialNodeKind::Multiply,
+                                        Engine::Vec2(5, 5));
+    ASSERT_NE(AddMaterialLink(graph, color, 0, mult, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, half, 0, mult, 1), 0u);
+    ASSERT_NE(AddMaterialLink(graph, mult, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, rough, 0, out, 2), 0u);
+
+    MaterialGraphLayoutOptions options;
+    options.originX = 10.0f;
+    options.originY = 20.0f;
+    options.columnSpacing = 60.0f;
+    options.rowSpacing = 36.0f;
+    std::unordered_map<uint32, Engine::Vec2> positions;
+    ASSERT_TRUE(ComputeMaterialGraphAutoLayout(graph, options, positions));
+    ASSERT_EQ(positions.size(), 5u);
+    EXPECT_FLOAT_EQ(positions[out].x, 10.0f + 2.0f * (220.0f + 60.0f));
+    EXPECT_FLOAT_EQ(positions[mult].x, 10.0f + 1.0f * (220.0f + 60.0f));
+    EXPECT_FLOAT_EQ(positions[color].x, 10.0f);
+    EXPECT_FLOAT_EQ(positions[half].x, 10.0f);
+    EXPECT_FLOAT_EQ(positions[rough].x, 10.0f);
+    const float32 yColor = positions[color].y;
+    const float32 yHalf = positions[half].y;
+    const float32 yRough = positions[rough].y;
+    EXPECT_LT(yColor, yHalf);
+    EXPECT_LT(yHalf, yRough);
+    EXPECT_GE(yColor, options.originY);
+    const float32 layer0Height =
+        GetMaterialNodeSize(MaterialNodeKind::Color).y +
+        GetMaterialNodeSize(MaterialNodeKind::ConstantFloat).y +
+        GetMaterialNodeSize(MaterialNodeKind::ConstantFloat).y + 72.0f;
+    const float32 outHeight = GetMaterialNodeSize(MaterialNodeKind::Output).y;
+    // Output layer is centered relative to the tallest layer.
+    const float32 expectedCenteredY =
+        options.originY + (layer0Height - outHeight) * 0.5f;
+    EXPECT_NEAR(positions[out].y, expectedCenteredY, 1e-4f);
+
+    std::unordered_map<uint32, Engine::Vec2> positions2;
+    ASSERT_TRUE(ComputeMaterialGraphAutoLayout(graph, options, positions2));
+    ASSERT_EQ(positions.size(), positions2.size());
+    for (const auto& entry : positions)
+        EXPECT_TRUE(positions2[entry.first] == entry.second);
+
+    ASSERT_TRUE(AutoLayoutMaterialGraph(graph, options));
+    for (const auto& entry : positions)
+        EXPECT_TRUE(FindMaterialNode(graph, entry.first)->position ==
+                    entry.second);
+
+    // Barycenter sweep order: c2 above c1 because its parent p1 is earlier.
+    MaterialGraph twoChains;
+    const uint32 p1 = AddMaterialNode(twoChains, MaterialNodeKind::Color,
+                                      Engine::Vec2(0, 0));
+    const uint32 p2 = AddMaterialNode(twoChains, MaterialNodeKind::Color,
+                                      Engine::Vec2(0, 0));
+    const uint32 c1 = AddMaterialNode(twoChains, MaterialNodeKind::Add,
+                                      Engine::Vec2(0, 0));
+    const uint32 c2 = AddMaterialNode(twoChains, MaterialNodeKind::Add,
+                                      Engine::Vec2(0, 0));
+    ASSERT_NE(AddMaterialLink(twoChains, p2, 0, c1, 0), 0u);
+    ASSERT_NE(AddMaterialLink(twoChains, p1, 0, c2, 0), 0u);
+    std::unordered_map<uint32, Engine::Vec2> swept;
+    ASSERT_TRUE(ComputeMaterialGraphAutoLayout(twoChains, options, swept));
+    EXPECT_LT(swept[c2].y, swept[c1].y);
+    options.barycenterIterations = 0;
+    std::unordered_map<uint32, Engine::Vec2> unswept;
+    ASSERT_TRUE(ComputeMaterialGraphAutoLayout(twoChains, options, unswept));
+    EXPECT_LT(unswept[c1].y, unswept[c2].y);
+    options.barycenterIterations = 2;
+
+    // Invalid options and invalid graphs do not modify positions.
+    const MaterialGraph before = graph;
+    MaterialGraphLayoutOptions bad = options;
+    bad.columnSpacing = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ComputeMaterialGraphAutoLayout(graph, bad, positions2));
+    EXPECT_FALSE(AutoLayoutMaterialGraph(graph, bad));
+    bad = options;
+    bad.rowSpacing = -1.0f;
+    EXPECT_FALSE(AutoLayoutMaterialGraph(graph, bad));
+    bad = options;
+    bad.barycenterIterations = 5;
+    EXPECT_FALSE(AutoLayoutMaterialGraph(graph, bad));
+    bad = options;
+    bad.metrics.width = 0.0f;
+    EXPECT_FALSE(AutoLayoutMaterialGraph(graph, bad));
+    for (size_t i = 0; i < before.nodes.size(); ++i)
+        EXPECT_TRUE(graph.nodes[i].position == before.nodes[i].position);
+
+    MaterialGraph cyclic = twoChains;
+    cyclic.links.push_back({999, c1, 0, p1, 1});
+    EXPECT_FALSE(ComputeMaterialGraphAutoLayout(cyclic, options, positions2));
+    EXPECT_FALSE(AutoLayoutMaterialGraph(cyclic, options));
+}
+
+TEST(MaterialGraphLayout, AlignAndDistributeRespectBoundsAndSpacing) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 a = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                     Engine::Vec2(10, 40));
+    const uint32 b = AddMaterialNode(graph, MaterialNodeKind::Multiply,
+                                     Engine::Vec2(300, 120));
+    const uint32 c = AddMaterialNode(graph, MaterialNodeKind::Add,
+                                     Engine::Vec2(90, -30));
+    const std::vector<uint32> ids{a, b, c};
+    const Engine::Vec2 sizeA = GetMaterialNodeSize(MaterialNodeKind::Color);
+    const Engine::Vec2 sizeB = GetMaterialNodeSize(MaterialNodeKind::Multiply);
+    const Engine::Vec2 sizeC = GetMaterialNodeSize(MaterialNodeKind::Add);
+    ASSERT_GT(sizeB.y, sizeA.y);
+    EXPECT_EQ(sizeB, sizeC);
+
+    std::unordered_map<uint32, Engine::Vec2> positions;
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(graph, ids,
+                                             MaterialNodeAlignMode::Left, 0.0f,
+                                             positions));
+    for (uint32 id : ids) EXPECT_FLOAT_EQ(positions[id].x, 10.0f);
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(graph, ids,
+                                             MaterialNodeAlignMode::Right, 0.0f,
+                                             positions));
+    for (uint32 id : ids)
+        EXPECT_FLOAT_EQ(positions[id].x + GetMaterialNodeSize(
+                              FindMaterialNode(graph, id)->kind).x,
+                        300.0f + sizeB.x);
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(graph, ids,
+                                             MaterialNodeAlignMode::Top, 0.0f,
+                                             positions));
+    for (uint32 id : ids) EXPECT_FLOAT_EQ(positions[id].y, -30.0f);
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(graph, ids,
+                                             MaterialNodeAlignMode::Bottom, 0.0f,
+                                             positions));
+    for (uint32 id : ids)
+        EXPECT_FLOAT_EQ(positions[id].y + GetMaterialNodeSize(
+                              FindMaterialNode(graph, id)->kind).y,
+                        120.0f + sizeB.y);
+    const float32 midX = 10.0f + ((300.0f + sizeB.x) - 10.0f) * 0.5f;
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(graph, ids,
+                                             MaterialNodeAlignMode::CenterX,
+                                             0.0f, positions));
+    for (uint32 id : ids)
+        EXPECT_NEAR(positions[id].x +
+                        GetMaterialNodeSize(FindMaterialNode(graph, id)->kind).x *
+                            0.5f,
+                    midX, 1e-4f);
+    const float32 midY = -30.0f + ((120.0f + sizeB.y) - (-30.0f)) * 0.5f;
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(graph, ids,
+                                             MaterialNodeAlignMode::CenterY,
+                                             0.0f, positions));
+    for (uint32 id : ids)
+        EXPECT_NEAR(positions[id].y +
+                        GetMaterialNodeSize(FindMaterialNode(graph, id)->kind).y *
+                            0.5f,
+                    midY, 1e-4f);
+
+    // Horizontal distribute of three equal-width Color nodes.
+    MaterialGraph row;
+    const uint32 r0 = AddMaterialNode(row, MaterialNodeKind::Color,
+                                      Engine::Vec2(0, 0));
+    const uint32 r1 = AddMaterialNode(row, MaterialNodeKind::Color,
+                                      Engine::Vec2(100, 50));
+    const uint32 r2 = AddMaterialNode(row, MaterialNodeKind::Color,
+                                      Engine::Vec2(500, 20));
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(
+        row, {r0, r1, r2}, MaterialNodeAlignMode::DistributeHorizontal, 30.0f,
+        positions));
+    EXPECT_FLOAT_EQ(positions[r0].x, 0.0f);
+    EXPECT_FLOAT_EQ(positions[r1].x, 250.0f);
+    EXPECT_FLOAT_EQ(positions[r2].x, 500.0f);
+    EXPECT_FLOAT_EQ(positions[r1].y, 50.0f);
+    EXPECT_FALSE(ComputeMaterialNodeAlignment(
+        row, {r0, r1, r2}, MaterialNodeAlignMode::DistributeHorizontal, 30.01f,
+        positions));
+    EXPECT_TRUE(AlignMaterialNodes(
+        row, {r0, r1, r2}, MaterialNodeAlignMode::DistributeHorizontal, 30.0f));
+    EXPECT_FLOAT_EQ(FindMaterialNode(row, r1)->position.x, 250.0f);
+
+    // Vertical distribute preserves endpoints and even gaps.
+    MaterialGraph column;
+    const uint32 v0 = AddMaterialNode(column, MaterialNodeKind::Color,
+                                      Engine::Vec2(0, 0));
+    const uint32 v1 = AddMaterialNode(column, MaterialNodeKind::Color,
+                                      Engine::Vec2(10, 50));
+    const uint32 v2 = AddMaterialNode(column, MaterialNodeKind::Color,
+                                      Engine::Vec2(20, 300));
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(
+        column, {v0, v1, v2}, MaterialNodeAlignMode::DistributeVertical, 0.0f,
+        positions));
+    const float32 h = sizeA.y;
+    const float32 expectedGap = (300.0f + h - 0.0f - 3.0f * h) / 2.0f;
+    EXPECT_FLOAT_EQ(positions[v0].y, 0.0f);
+    EXPECT_NEAR(positions[v1].y, h + expectedGap, 1e-4f);
+    EXPECT_FLOAT_EQ(positions[v2].y, 300.0f);
+
+    // Failure cases leave the graph untouched.
+    const MaterialGraph before = row;
+    EXPECT_FALSE(AlignMaterialNodes(row, {r0}, MaterialNodeAlignMode::Left));
+    EXPECT_FALSE(AlignMaterialNodes(row, {r0, r0}, MaterialNodeAlignMode::Left));
+    EXPECT_FALSE(AlignMaterialNodes(row, {r0, 999}, MaterialNodeAlignMode::Left));
+    EXPECT_FALSE(AlignMaterialNodes(row, {r0, r1},
+                                    MaterialNodeAlignMode::DistributeHorizontal));
+    EXPECT_FALSE(AlignMaterialNodes(
+        row, {r0, r1, r2}, MaterialNodeAlignMode::Left,
+        std::numeric_limits<float>::quiet_NaN()));
+    for (size_t i = 0; i < before.nodes.size(); ++i)
+        EXPECT_TRUE(row.nodes[i].position == before.nodes[i].position);
+
+    // Alignment through the undoable editor state is one transaction.
+    MaterialGraphEditorState editor;
+    const uint32 e0 = editor.AddNode(MaterialNodeKind::Color,
+                                     Engine::Vec2(0, 0));
+    const uint32 e1 = editor.AddNode(MaterialNodeKind::Color,
+                                     Engine::Vec2(100, 80));
+    ASSERT_NE(e0, 0u);
+    ASSERT_NE(e1, 0u);
+    std::unordered_map<uint32, Engine::Vec2> aligned;
+    ASSERT_TRUE(ComputeMaterialNodeAlignment(
+        editor.Graph(), {e0, e1}, MaterialNodeAlignMode::Top, 0.0f, aligned));
+    const size_t depthBefore = editor.UndoDepth();
+    ASSERT_TRUE(editor.ApplyNodePositions(aligned));
+    EXPECT_EQ(editor.UndoDepth(), depthBefore + 1u);
+    EXPECT_FLOAT_EQ(FindMaterialNode(editor.Graph(), e1)->position.y, 0.0f);
+    EXPECT_FALSE(editor.ApplyNodePositions(aligned))
+        << "no-op alignment must not record history";
+    std::unordered_map<uint32, Engine::Vec2> invalidPositions;
+    invalidPositions[999] = Engine::Vec2(0, 0);
+    EXPECT_FALSE(editor.ApplyNodePositions(invalidPositions));
+    std::unordered_map<uint32, Engine::Vec2> nanPositions;
+    nanPositions[e0] = Engine::Vec2(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f);
+    EXPECT_FALSE(editor.ApplyNodePositions(nanPositions));
+    EXPECT_TRUE(editor.Undo());
+    EXPECT_FLOAT_EQ(FindMaterialNode(editor.Graph(), e1)->position.y, 80.0f);
 }
 
 }  // namespace
