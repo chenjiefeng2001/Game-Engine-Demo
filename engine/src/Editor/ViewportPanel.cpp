@@ -2733,6 +2733,17 @@ bool ViewportPanel::DecimateSelectedMesh(float cellSize) {
       [&](Mesh& m) { return DecimateMeshByClustering(m, cellSize); }, true);
 }
 
+bool ViewportPanel::RemoveSmallSelectedMeshComponents(uint32 minVertices) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return RemoveSmallMeshComponents(m, minVertices); },
+      true);
+}
+
+bool ViewportPanel::KeepLargestSelectedMeshComponent() {
+  return ApplyMeshEdit(
+      [](Mesh& m) { return KeepLargestMeshComponent(m); }, true);
+}
+
 bool ViewportPanel::SelectMeshSharpEdges(float thresholdDegrees,
                                          bool includeBoundary) {
   if (m_SelectionMode == SelectionMode::Object) return false;
@@ -3735,6 +3746,10 @@ void ViewportPanel::HandleViewportContextMenu() {
             CleanupSelectedMesh(options);
           }
           if (ImGui::MenuItem("Decimate 0.25")) DecimateSelectedMesh(0.25f);
+          if (ImGui::MenuItem("Delete Small Loose Parts (Min 4 Verts)"))
+            RemoveSmallSelectedMeshComponents(4u);
+          if (ImGui::MenuItem("Keep Largest Loose Part"))
+            KeepLargestSelectedMeshComponent();
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Fill Holes", nullptr, false, canEdit))

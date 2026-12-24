@@ -9,6 +9,7 @@
 #include "Engine/Editor/ViewportMeasurement.h"
 #include "Engine/Editor/EditorMeshEdit.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
+#include "Engine/Editor/EditorMeshComponents.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -487,6 +488,8 @@ namespace Engine {
         bool RemoveSelectedMeshDuplicateFaces();
         bool CleanupSelectedMesh(const MeshCleanupOptions& options);
         bool DecimateSelectedMesh(float cellSize);
+        bool RemoveSmallSelectedMeshComponents(uint32 minVertices);
+        bool KeepLargestSelectedMeshComponent();
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
