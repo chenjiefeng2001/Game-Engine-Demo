@@ -4757,6 +4757,9 @@ namespace Engine {
         RadialArray,       ///< `count` copies around `axis`, `amount` step degrees
         Bend,              ///< Bend along `axis` into `(axis+1)%3` by `amount` degrees
         Decimate,          ///< Vertex clustering decimation with cell `amount`
+        SubdivisionSurface,///< Loop subdivision iterations in `segments`
+        Cast,              ///< Pull vertices toward sphere by `amount` factor
+        Shear,             ///< Shear `axis` toward `(axis+1)%3` by `amount`
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -4778,6 +4781,9 @@ namespace Engine {
             case MeshModifierType::RadialArray:
             case MeshModifierType::Bend:
             case MeshModifierType::Decimate:
+            case MeshModifierType::SubdivisionSurface:
+            case MeshModifierType::Cast:
+            case MeshModifierType::Shear:
                 return true;
         }
         return false;
@@ -5000,6 +5006,58 @@ namespace Engine {
                 case MeshModifierType::Decimate:
                     ok = DecimateMeshByClustering(working, modifier.amount);
                     break;
+                case MeshModifierType::SubdivisionSurface: {
+                    if (modifier.segments == 0u || modifier.segments > 4u) {
+                        ok = false;
+                        break;
+                    }
+                    ok = true;
+                    for (uint32 i = 0; ok && i < modifier.segments; ++i)
+                        ok = LoopSubdivideMesh(working);
+                    break;
+                }
+                case MeshModifierType::Cast: {
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    ok = !vertices.empty() &&
+                         ToSphereMeshVertices(working, vertices,
+                                              modifier.amount);
+                    break;
+                }
+                case MeshModifierType::Shear: {
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    Vec3 center(0.0f, 0.0f, 0.0f);
+                    if (!working.GetVertices().empty()) {
+                        Vec3 minP = working.GetVertices().front().position;
+                        Vec3 maxP = minP;
+                        for (const Vertex3D& vertex : working.GetVertices()) {
+                            minP.x = (std::min)(minP.x, vertex.position.x);
+                            minP.y = (std::min)(minP.y, vertex.position.y);
+                            minP.z = (std::min)(minP.z, vertex.position.z);
+                            maxP.x = (std::max)(maxP.x, vertex.position.x);
+                            maxP.y = (std::max)(maxP.y, vertex.position.y);
+                            maxP.z = (std::max)(maxP.z, vertex.position.z);
+                        }
+                        center = Vec3((minP.x + maxP.x) * 0.5f,
+                                      (minP.y + maxP.y) * 0.5f,
+                                      (minP.z + maxP.z) * 0.5f);
+                    }
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    const int displacementAxis = modifier.axis;
+                    const int alongAxis = (modifier.axis + 1) % 3;
+                    ok = modifier.amount != 0.0f && !vertices.empty() &&
+                         ShearMeshVertices(working, vertices, displacementAxis,
+                                           alongAxis, modifier.amount, center);
+                    break;
+                }
             }
             if (!ok) return false;
         }

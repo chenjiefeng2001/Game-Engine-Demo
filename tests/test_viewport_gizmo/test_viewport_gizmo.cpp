@@ -8739,6 +8739,65 @@ TEST(EditorMeshTopologyOps, LoopSubdivisionSmoothsAndQuadruplesFaces) {
     EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 24u);
 }
 
+TEST(EditorMeshModifierSerialization, SubdivisionCastAndShearModifiers) {
+    using namespace Engine;
+    Mesh subdivided = MakeUnitOpenQuad();
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::SubdivisionSurface, 0.0f, true, 0, 1u, 1u}};
+    ASSERT_TRUE(ApplyMeshModifierStack(subdivided, mods));
+    EXPECT_EQ(subdivided.GetVertexCount(), 9u);
+    EXPECT_EQ(subdivided.GetIndexCount(), 24u);
+
+    std::vector<Vertex3D> triVerts(3);
+    triVerts[0].position = Vec3(0, 0, 0);
+    triVerts[1].position = Vec3(2, 0, 0);
+    triVerts[2].position = Vec3(0, 1, 0);
+    Mesh casted(triVerts, std::vector<uint32>{0, 1, 2});
+    mods.clear();
+    mods.push_back({MeshModifierType::Cast, 1.0f, true});
+    ASSERT_TRUE(ApplyMeshModifierStack(casted, mods));
+    const Vec3 centroid(2.0f / 3.0f, 1.0f / 3.0f, 0.0f);
+    const float expectedRadius = Vec3::Length(Vec3(2.0f, 0.0f, 0.0f) -
+                                              centroid);
+    for (const Vertex3D& v : casted.GetVertices())
+        EXPECT_NEAR(Vec3::Length(v.position - centroid), expectedRadius,
+                    1e-4f);
+
+    Mesh sheared = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Shear, 1.0f, true, 0});
+    ASSERT_TRUE(ApplyMeshModifierStack(sheared, mods));
+    EXPECT_NEAR(sheared.GetVertices()[1].position.x, 0.5f, 1e-4f);
+    EXPECT_TRUE(ValidateMeshIndices(sheared));
+
+    mods.clear();
+    mods.push_back({MeshModifierType::SubdivisionSurface, 0.0f, true, 0,
+                    1u, 1u});
+    mods.push_back({MeshModifierType::Cast, 0.5f, true});
+    mods.push_back({MeshModifierType::Shear, 0.5f, true, 0});
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    ASSERT_EQ(json["modifiers"].size(), 3u);
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(),
+              "SubdivisionSurface");
+    EXPECT_EQ(json["modifiers"][1]["type"].get<std::string>(), "Cast");
+    EXPECT_EQ(json["modifiers"][2]["type"].get<std::string>(), "Shear");
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 3u);
+    EXPECT_EQ(loaded[0].segments, 1u);
+    EXPECT_FLOAT_EQ(loaded[1].amount, 0.5f);
+    EXPECT_EQ(loaded[2].axis, 0);
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::SubdivisionSurface, 0.0f, true, 0, 1u, 5u}));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Cast, 0.0f, true}));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Cast, 1.5f, true}));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Shear, 0.0f, true, 0}));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

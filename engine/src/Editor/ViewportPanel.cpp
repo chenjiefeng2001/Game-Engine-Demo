@@ -87,6 +87,9 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::RadialArray: return "Radial Array";
     case MeshModifierType::Bend: return "Bend";
     case MeshModifierType::Decimate: return "Decimate";
+    case MeshModifierType::SubdivisionSurface: return "Subdiv Surface";
+    case MeshModifierType::Cast: return "Cast";
+    case MeshModifierType::Shear: return "Shear";
   }
   return "?";
 }
@@ -3852,7 +3855,8 @@ void ViewportPanel::HandleViewportContextMenu() {
                   std::isfinite(amount))
                 modifier.amount = amount;
               if (modifier.type == MeshModifierType::Mirror ||
-                  modifier.type == MeshModifierType::Array) {
+                  modifier.type == MeshModifierType::Array ||
+                  modifier.type == MeshModifierType::Shear) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(55.0f);
                 int axis = modifier.axis;
@@ -3870,7 +3874,8 @@ void ViewportPanel::HandleViewportContextMenu() {
                 }
               }
               if (modifier.type == MeshModifierType::Bevel ||
-                  modifier.type == MeshModifierType::Smooth) {
+                  modifier.type == MeshModifierType::Smooth ||
+                  modifier.type == MeshModifierType::SubdivisionSurface) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(55.0f);
                 int segments = static_cast<int>(modifier.segments);
@@ -3938,6 +3943,13 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::Bend, 45.0f, true, 2});
               if (ImGui::MenuItem("Decimate 0.1"))
                 stack->Add({MeshModifierType::Decimate, 0.1f, true});
+              if (ImGui::MenuItem("Subdiv Surface 1 iteration"))
+                stack->Add({MeshModifierType::SubdivisionSurface, 0.0f, true,
+                            0, 1u, 1u});
+              if (ImGui::MenuItem("Cast To Sphere 0.5"))
+                stack->Add({MeshModifierType::Cast, 0.5f, true});
+              if (ImGui::MenuItem("Shear X into Y 0.5"))
+                stack->Add({MeshModifierType::Shear, 0.5f, true, 0});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
