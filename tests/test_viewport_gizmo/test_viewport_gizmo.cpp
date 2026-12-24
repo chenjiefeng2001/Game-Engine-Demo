@@ -7514,6 +7514,57 @@ TEST(EditorSculptBrush, ClayMirrorSymmetryAndMaskRespect) {
     EXPECT_FALSE(S::BlurSculptMask(maskMesh, 0));
 }
 
+TEST(EditorSculptBrush, ScrapeAndMaskBrushes) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh scrape;
+    scrape.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 1, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(0, -1, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(0, 5, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false}};
+    S::SculptBrushParams scrapeParams;
+    scrapeParams.type = S::SculptBrushType::Scrape;
+    scrapeParams.center = Engine::Vec3(0, 0, 0);
+    scrapeParams.radius = 2.0f;
+    scrapeParams.strength = 1.0f;
+    scrapeParams.falloff = 1.0f;
+    S::ApplySculptBrush(scrape, scrapeParams);
+    EXPECT_NEAR(scrape.vertices[0].position.y, 0.5f, 1e-5f);
+    EXPECT_NEAR(scrape.vertices[1].position.y, -1.0f, 1e-5f);
+    EXPECT_NEAR(scrape.vertices[2].position.y, 5.0f, 1e-5f);
+
+    S::EditorSculptMesh mask;
+    mask.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        true},
+        S::SculptVertex{Engine::Vec3(3, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.75f,
+                        false}};
+    S::SculptBrushParams maskParams;
+    maskParams.type = S::SculptBrushType::Mask;
+    maskParams.center = Engine::Vec3(0, 0, 0);
+    maskParams.radius = 1.5f;
+    maskParams.strength = 0.5f;
+    maskParams.falloff = 1.0f;
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_NEAR(mask.vertices[0].mask, 0.5f, 1e-5f);
+    EXPECT_NEAR(mask.vertices[1].mask, 1.0f / 6.0f, 1e-4f);
+    EXPECT_FLOAT_EQ(mask.vertices[2].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mask.vertices[3].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mask.vertices[4].mask, 1.0f);
+    S::ApplySculptBrush(mask, maskParams);
+    EXPECT_FLOAT_EQ(mask.vertices[0].mask, 1.0f);
+    EXPECT_NEAR(mask.vertices[1].mask, 1.0f / 3.0f, 1e-4f);
+    EXPECT_FLOAT_EQ(mask.vertices[4].mask, 1.0f);
+}
+
 TEST(EditorSculptSerialization, RoundTripsMesh) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;

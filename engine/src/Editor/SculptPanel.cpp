@@ -41,8 +41,8 @@ namespace Sculpt {
     }
 
     void SculptPanel::DrawToolbar() {
-        const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch", "Flatten",
-                               "Grab", "Clay"};
+        const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch",
+                               "Flatten", "Grab", "Clay", "Scrape", "Mask"};
         int typeIndex = static_cast<int>(m_Brush.type);
         ImGui::Combo("Brush", &typeIndex, types, IM_ARRAYSIZE(types));
         m_Brush.type = static_cast<SculptBrushType>(typeIndex);

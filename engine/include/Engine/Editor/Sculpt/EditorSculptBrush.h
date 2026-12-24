@@ -22,7 +22,9 @@ namespace Sculpt {
         Pinch,
         Flatten,
         Grab,
-        Clay
+        Clay,
+        Scrape,
+        Mask
     };
 
     struct SculptBrushParams {
@@ -68,7 +70,8 @@ namespace Sculpt {
             const Vec3& center = centers[c];
             Vec3 flatNormal = params.flattenNormal;
             if (params.type == SculptBrushType::Flatten ||
-                params.type == SculptBrushType::Clay) {
+                params.type == SculptBrushType::Clay ||
+                params.type == SculptBrushType::Scrape) {
                 Vec3 sum{0, 0, 0};
                 int count = 0;
                 for (const SculptVertex& v : mesh.vertices) {
@@ -86,6 +89,14 @@ namespace Sculpt {
                 const float32 f =
                     SculptBrushFalloff(dist, params.radius, params.falloff);
                 if (f <= 0.0f) continue;
+                if (params.type == SculptBrushType::Mask) {
+                    const float32 maskAmount = params.strength * f;
+                    if (maskAmount <= 0.0f) continue;
+                    v.mask = (std::max)(
+                        0.0f,
+                        (std::min)(1.0f, v.mask + maskAmount));
+                    continue;
+                }
                 const float32 maskFactor =
                     1.0f - (std::max)(0.0f, (std::min)(1.0f, v.mask));
                 const float32 amount = params.strength * f * maskFactor;
@@ -121,6 +132,16 @@ namespace Sculpt {
                         v.position += flatNormal * (amount * 0.15f);
                         break;
                     }
+                    case SculptBrushType::Scrape: {
+                        const float32 signedDist =
+                            Vec3::Dot(v.position - center, flatNormal);
+                        if (signedDist > 0.0f)
+                            v.position -=
+                                flatNormal * (signedDist * amount);
+                        break;
+                    }
+                    case SculptBrushType::Mask:
+                        break;
                 }
             }
         }
