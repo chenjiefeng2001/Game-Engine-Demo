@@ -220,6 +220,21 @@ void MaterialGraphPanel::AddPaletteNode(
     SetStatus(true, "Node added.", "");
 }
 
+bool MaterialGraphPanel::SyncTarget(const std::shared_ptr<Mesh>& mesh,
+                                    const std::string& name) {
+    const bool changed = (m_SelectedMesh.get() != mesh.get()) ||
+                         (m_SelectedName != name);
+    m_SelectedMesh = mesh;
+    m_SelectedName = name;
+    if (changed) {
+        if (mesh && mesh->IsValid())
+            SetStatus(true, "Selected mesh bound for material authoring.", "");
+        else
+            SetStatus(true, "No mesh selected.", "");
+    }
+    return true;
+}
+
 void MaterialGraphPanel::OnImGui() {
     if (!m_Visible) return;
     ImGui::SetNextWindowSize(ImVec2(1280.0f, 780.0f), ImGuiCond_FirstUseEver);
@@ -763,6 +778,8 @@ void MaterialGraphPanel::DrawSidePanel() {
                                      : ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
     ImGui::TextWrapped("%s", m_Status.c_str());
     ImGui::PopStyleColor();
+    if (!m_SelectedName.empty())
+        ImGui::TextDisabled("Selected mesh: %s", m_SelectedName.c_str());
     ImGui::Separator();
 
     DrawPreview();
