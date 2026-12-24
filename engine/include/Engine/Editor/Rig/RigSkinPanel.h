@@ -9,6 +9,7 @@
 #include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/Rig/EditorRigHierarchy.h"
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
+#include "Engine/Editor/Rig/EditorRigPose.h"
 
 #include <imgui.h>
 #include <string>
@@ -36,6 +37,18 @@ namespace Rig {
         EditorSkinWeightDocument& Skin() { return m_Skin; }
         const EditorSkinWeightDocument& Skin() const { return m_Skin; }
 
+        bool ResetPoseToBind();
+        bool OffsetBonePose(uint32 boneId, const Vec3& translationDelta);
+        bool EvaluatePoseSkinning();
+        bool HasPoseEvaluation() const { return m_HasPoseEvaluation; }
+        const std::vector<Vec3>& DeformedPositions() const {
+            return m_DeformedPositions;
+        }
+        bool SaveRigFile(const std::string& path) const;
+        bool LoadRigFile(const std::string& path);
+        bool SaveSkinFile(const std::string& path) const;
+        bool LoadSkinFile(const std::string& path);
+
     private:
         void DrawToolbar();
         void DrawRig();
@@ -47,8 +60,11 @@ namespace Rig {
         EditorSkinWeightDocument m_Skin;
         std::shared_ptr<Mesh> m_SelectedMesh;
         std::string m_SelectedName;
+        std::vector<Vec3> m_DeformedPositions;
+        bool m_HasPoseEvaluation = false;
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
+        char m_SkinFilePath[260] = "rig_skin_weights.json";
         bool m_StatusOk = true;
         std::string m_Status = "Rig and skin ready.";
     };

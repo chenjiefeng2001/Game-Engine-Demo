@@ -517,9 +517,9 @@ cmake --build build --target AudioPhysicsSandbox
 | `Rig/EditorSkinWeightBrush.h` | 权重笔刷：半径/强度/衰减指数、镜像轴、影响槽复用/最小权重替换、绘制后归一化 |
 | `Rig/EditorSkinWeightOperations.h` | 顶点映射镜像、权重文档传递、按最小权重/最大影响数清理并归一化 |
 | `Rig/EditorSkinWeightDiagnostics.h` | 未加权、权重和偏差、超限影响、非法骨骼索引诊断；按骨骼/总权重生成 0..1 热力图 |
-| `Rig/EditorRigSkinSerialization.h` | 骨骼层级/蒙皮权重 schema v1 JSON/文件读写；基于骨骼世界平移与顶点权重的线性混合姿势变形 |
+| `Rig/EditorRigSkinSerialization.h` | 骨骼层级与蒙皮权重 schema v1 JSON/文件读写（新增 `SaveSkinWeightsToFile`/`LoadSkinWeightsFromFile`）；基于骨骼世界平移与顶点权重的线性混合姿势变形 |
 | `Rig/EditorRigPose.h` | 骨骼 TRS（弧度欧拉）合成列主序本地矩阵；沿层级递归计算 bind/current-pose 世界矩阵、4x4 高斯消元求逆绑定矩阵、`worldPose * inverseBind` 蒙皮矩阵；`DeformSkinnedPositionsWithMatrices` 以最多 4 权重线性混合变换顶点；非法骨架/奇异绑定/矩阵数量不匹配 Fail-Closed |
-| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、自动绑定、权重清理、保存/加载、层级列表、诊断与选中网格导入 |
+| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、自动绑定、权重清理、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表、诊断与选中网格导入 |
 
 #### 雕刻（M5，9.434–9.439）
 
@@ -717,13 +717,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.472）
+### Native / DCC 编辑器验证（本地 Debug，9.473）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **205/205** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮/矩阵姿势求值、雕刻、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **206/206** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮/矩阵姿势求值/面板姿势与文件往返、雕刻、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

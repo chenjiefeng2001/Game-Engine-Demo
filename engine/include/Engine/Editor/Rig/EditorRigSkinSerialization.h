@@ -205,6 +205,32 @@ namespace Rig {
         return true;
     }
 
+    inline bool SaveSkinWeightsToFile(const EditorSkinWeightDocument& doc,
+                                      const std::string& path) {
+        nlohmann::json json;
+        if (!SerializeSkinWeightsToJson(doc, json)) return false;
+        std::ofstream output(path, std::ios::trunc);
+        if (!output) return false;
+        output << json.dump(2);
+        return output.good();
+    }
+
+    inline bool LoadSkinWeightsFromFile(const std::string& path,
+                                        EditorSkinWeightDocument& outDoc) {
+        std::ifstream input(path);
+        if (!input) return false;
+        nlohmann::json json;
+        try {
+            input >> json;
+        } catch (...) {
+            return false;
+        }
+        EditorSkinWeightDocument doc;
+        if (!DeserializeSkinWeightsFromJson(json, doc)) return false;
+        outDoc = doc;
+        return true;
+    }
+
     inline std::vector<Vec3> DeformSkinnedPositions(
         const EditorSkinWeightDocument& doc,
         const std::vector<Vec3>& boneWorldTranslations) {

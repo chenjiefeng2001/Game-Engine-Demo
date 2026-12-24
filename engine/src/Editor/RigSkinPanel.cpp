@@ -42,6 +42,76 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::ResetPoseToBind() {
+        EditorRigHierarchy copy = m_Rig;
+        for (EditorRigBone& bone : copy.bones) bone.localPose = bone.bindLocal;
+        if (!copy.IsValid() && !copy.bones.empty()) return false;
+        m_Rig = std::move(copy);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::OffsetBonePose(uint32 boneId,
+                                      const Vec3& translationDelta) {
+        if (!std::isfinite(translationDelta.x) ||
+            !std::isfinite(translationDelta.y) ||
+            !std::isfinite(translationDelta.z))
+            return false;
+        EditorRigBone* bone = FindRigBone(m_Rig, boneId);
+        if (!bone) return false;
+        EditorRigHierarchy before = m_Rig;
+        bone->localPose.translation.x += translationDelta.x;
+        bone->localPose.translation.y += translationDelta.y;
+        bone->localPose.translation.z += translationDelta.z;
+        if (!bone->localPose.IsValid() || !m_Rig.IsValid()) {
+            m_Rig = std::move(before);
+            return false;
+        }
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::EvaluatePoseSkinning() {
+        std::vector<Mat4> world;
+        std::vector<Mat4> skinning;
+        if (!ComputeRigPoseMatrices(m_Rig, world, skinning)) return false;
+        std::vector<Vec3> deformed;
+        if (!m_Skin.IsValid() || m_Skin.boneCount == 0) return false;
+        if (!DeformSkinnedPositionsWithMatrices(m_Skin, skinning, deformed))
+            return false;
+        m_DeformedPositions = std::move(deformed);
+        m_HasPoseEvaluation = true;
+        return true;
+    }
+
+    bool RigSkinPanel::SaveRigFile(const std::string& path) const {
+        return SaveRigHierarchyToFile(m_Rig, path);
+    }
+
+    bool RigSkinPanel::LoadRigFile(const std::string& path) {
+        EditorRigHierarchy loaded;
+        if (!LoadRigHierarchyFromFile(path, loaded)) return false;
+        m_Rig = std::move(loaded);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::SaveSkinFile(const std::string& path) const {
+        return SaveSkinWeightsToFile(m_Skin, path);
+    }
+
+    bool RigSkinPanel::LoadSkinFile(const std::string& path) {
+        EditorSkinWeightDocument loaded;
+        if (!LoadSkinWeightsFromFile(path, loaded)) return false;
+        m_Skin = std::move(loaded);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     void RigSkinPanel::DrawToolbar() {
         ImGui::InputText("Bone Name", m_BoneName, sizeof(m_BoneName));
         ImGui::SameLine();
@@ -100,11 +170,41 @@ namespace Rig {
         ImGui::SameLine();
         ImGui::InputText("File", m_FilePath, sizeof(m_FilePath));
         ImGui::SameLine();
-        if (ImGui::Button("Save")) {
-            if (SaveRigHierarchyToFile(m_Rig, m_FilePath))
+        if (ImGui::Button("Save Rig")) {
+            if (SaveRigFile(m_FilePath))
                 SetStatus(true, "Rig saved.", "");
             else
                 SetStatus(false, "", "Save failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load Rig")) {
+            if (LoadRigFile(m_FilePath))
+                SetStatus(true, "Rig loaded.", "");
+            else
+                SetStatus(false, "", "Load failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Pose")) {
+            if (ResetPoseToBind())
+                SetStatus(true, "Pose reset to bind.", "");
+            else
+                SetStatus(false, "", "Reset pose failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Pose Root +X")) {
+            const uint32 rootId =
+                m_Rig.bones.empty() ? 0u : m_Rig.bones.front().id;
+            if (rootId != 0 && OffsetBonePose(rootId, Vec3(0.25f, 0, 0)))
+                SetStatus(true, "Pose translated.", "");
+            else
+                SetStatus(false, "", "Pose update failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Evaluate Skin")) {
+            if (EvaluatePoseSkinning())
+                SetStatus(true, "Pose and skinning evaluated.", "");
+            else
+                SetStatus(false, "", "Evaluate failed.");
         }
     }
 
@@ -120,10 +220,30 @@ namespace Rig {
 
     void RigSkinPanel::DrawSkin() {
         ImGui::BeginChild("##SkinList", ImVec2(0, 0), true);
+        ImGui::InputText("Skin File", m_SkinFilePath,
+                         sizeof(m_SkinFilePath));
+        if (ImGui::Button("Save Skin")) {
+            if (SaveSkinFile(m_SkinFilePath))
+                SetStatus(true, "Skin saved.", "");
+            else
+                SetStatus(false, "", "Save skin failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load Skin")) {
+            if (LoadSkinFile(m_SkinFilePath))
+                SetStatus(true, "Skin loaded.", "");
+            else
+                SetStatus(false, "", "Load skin failed.");
+        }
+        ImGui::Separator();
         if (!m_SelectedName.empty())
             ImGui::Text("Selected Mesh: %s", m_SelectedName.c_str());
         ImGui::Text("Vertices: %zu  Bones: %u", m_Skin.vertexPositions.size(),
                     m_Skin.boneCount);
+        if (m_HasPoseEvaluation)
+            ImGui::Text("Deformed Vertices: %zu", m_DeformedPositions.size());
+        else
+            ImGui::TextDisabled("Pose not evaluated.");
         const auto issues = DiagnoseSkinWeights(m_Skin);
         if (issues.empty())
             ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.55f, 1.0f),
