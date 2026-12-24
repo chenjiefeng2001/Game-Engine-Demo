@@ -309,6 +309,8 @@ namespace Engine {
         bool SnapSelectedMeshVerticesToCursor();
         /// Recomputes the selected mesh's vertex normals from its faces.
         bool RecalculateSelectedMeshNormals();
+        bool ShadeSelectedMeshFlat();
+        bool ShadeSelectedMeshSmooth();
         /// Snaps the selected sub-element's vertices to a uniform grid.
         bool SnapSelectedMeshVerticesToGrid(float grid);
         /// Merges the selected vertices into one at their centroid.

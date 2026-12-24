@@ -8556,6 +8556,66 @@ TEST(EditorMeshTopologyOps, RipAndSplitVerticesPerFace) {
     EXPECT_FALSE(vp.RipSelectedMeshVertices(Vec3(0, 0, 0)));
 }
 
+TEST(EditorMeshTopologyOps, FlatAndSmoothShadingNormals) {
+    using namespace Engine;
+    Mesh smoothQuad = MakeUnitOpenQuad();
+    ASSERT_TRUE(ShadeMeshSmooth(smoothQuad));
+    EXPECT_EQ(smoothQuad.GetVertexCount(), 4u);
+    EXPECT_EQ(smoothQuad.GetIndexCount(), 6u);
+    for (const Vertex3D& v : smoothQuad.GetVertices()) {
+        EXPECT_NEAR(Vec3::Length(v.normal), 1.0f, 1e-5f);
+        EXPECT_NEAR(v.normal.z, 1.0f, 1e-5f);
+    }
+    Mesh flatQuad = MakeUnitOpenQuad();
+    ASSERT_TRUE(ShadeMeshFlat(flatQuad));
+    EXPECT_EQ(flatQuad.GetVertexCount(), 6u);
+    EXPECT_EQ(flatQuad.GetIndexCount(), 6u);
+    EXPECT_TRUE(ValidateMeshIndices(flatQuad));
+    for (const Vertex3D& v : flatQuad.GetVertices())
+        EXPECT_NEAR(v.normal.z, 1.0f, 1e-5f);
+
+    Mesh smoothCube = Mesh::CreateCube(1.0f);
+    ASSERT_TRUE(ShadeMeshSmooth(smoothCube));
+    EXPECT_EQ(smoothCube.GetVertexCount(), 24u);
+    EXPECT_EQ(smoothCube.GetIndexCount(), 36u);
+    for (const Vertex3D& v : smoothCube.GetVertices())
+        EXPECT_NEAR(Vec3::Length(v.normal), 1.0f, 1e-5f);
+    EXPECT_NEAR(std::fabs(smoothCube.GetVertices()[0].normal.x),
+                0.57735026f, 1e-4f);
+    EXPECT_NEAR(std::fabs(smoothCube.GetVertices()[0].normal.y),
+                0.57735026f, 1e-4f);
+    EXPECT_NEAR(std::fabs(smoothCube.GetVertices()[0].normal.z),
+                0.57735026f, 1e-4f);
+
+    Mesh flatCube = Mesh::CreateCube(1.0f);
+    ASSERT_TRUE(ShadeMeshFlat(flatCube));
+    EXPECT_EQ(flatCube.GetVertexCount(), 36u);
+    EXPECT_EQ(flatCube.GetIndexCount(), 36u);
+    EXPECT_TRUE(ValidateMeshIndices(flatCube));
+    Vec3 faceNormal;
+    ASSERT_TRUE(ComputeMeshFaceNormal(flatCube, 0, faceNormal));
+    for (uint32 i = 0; i < 3u; ++i)
+        EXPECT_NEAR(Vec3::Dot(flatCube.GetVertices()[i].normal, faceNormal),
+                    1.0f, 1e-5f);
+
+    Mesh empty;
+    EXPECT_FALSE(ShadeMeshFlat(empty));
+    EXPECT_FALSE(ShadeMeshSmooth(empty));
+
+    auto obj = std::make_shared<GameObject>("ShadingObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(Mesh::CreateCube(1.0f)));
+    ViewportPanel vp("shading");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.ShadeSelectedMeshSmooth());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 24u);
+    EXPECT_NEAR(std::fabs(mc->GetMesh()->GetVertices()[0].normal.x),
+                0.57735026f, 1e-4f);
+    ASSERT_TRUE(vp.ShadeSelectedMeshFlat());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 36u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
