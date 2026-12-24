@@ -82,6 +82,8 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::FillHoles: return "Fill Holes";
     case MeshModifierType::Poke: return "Poke";
     case MeshModifierType::Solidify: return "Solidify";
+    case MeshModifierType::Twist: return "Twist";
+    case MeshModifierType::Taper: return "Taper";
   }
   return "?";
 }
@@ -2085,6 +2087,60 @@ bool ViewportPanel::ToSphereSelectedMeshVertices(float factor) {
       false);
 }
 
+bool ViewportPanel::TwistSelectedMeshVertices(int32 axis, float degrees) {
+  if (!CanEditSelectedMeshElement() || axis < 0 || axis > 2) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return TwistMeshVertices(m, vertices, axis, degrees, center);
+      },
+      false);
+}
+
+bool ViewportPanel::TaperSelectedMeshVertices(int32 axis, float factor) {
+  if (!CanEditSelectedMeshElement() || axis < 0 || axis > 2) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return TaperMeshVertices(m, vertices, axis, factor, center);
+      },
+      false);
+}
+
 bool ViewportPanel::SnapSelectedMeshVerticesToCursor() {
   if (!CanEditSelectedMeshElement()) return false;
   auto selected = m_SelectedObject.lock();
@@ -3520,6 +3576,10 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::Poke, 0.0f, true});
               if (ImGui::MenuItem("Solidify 0.1"))
                 stack->Add({MeshModifierType::Solidify, 0.1f, true});
+              if (ImGui::MenuItem("Twist 45 deg (Z)"))
+                stack->Add({MeshModifierType::Twist, 45.0f, true, 2});
+              if (ImGui::MenuItem("Taper 0.5 (Z)"))
+                stack->Add({MeshModifierType::Taper, 0.5f, true, 2});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
@@ -3578,6 +3638,28 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Snap Selection to 3D Cursor", nullptr, false,
                             canEdit))
           SnapSelectedMeshVerticesToCursor();
+        if (ImGui::BeginMenu("Twist Selection", canEdit)) {
+          if (ImGui::MenuItem("Z 45 deg"))
+            TwistSelectedMeshVertices(2, 45.0f);
+          if (ImGui::MenuItem("Z 90 deg"))
+            TwistSelectedMeshVertices(2, 90.0f);
+          if (ImGui::MenuItem("X 45 deg"))
+            TwistSelectedMeshVertices(0, 45.0f);
+          if (ImGui::MenuItem("Y 45 deg"))
+            TwistSelectedMeshVertices(1, 45.0f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Taper Selection", canEdit)) {
+          if (ImGui::MenuItem("Z 0.5"))
+            TaperSelectedMeshVertices(2, 0.5f);
+          if (ImGui::MenuItem("Z 2.0"))
+            TaperSelectedMeshVertices(2, 2.0f);
+          if (ImGui::MenuItem("X 0.5"))
+            TaperSelectedMeshVertices(0, 0.5f);
+          if (ImGui::MenuItem("Y 0.5"))
+            TaperSelectedMeshVertices(1, 0.5f);
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Planar Project UVs", canEdit)) {
           if (ImGui::MenuItem("X"))
             PlanarProjectSelectedMeshUvs(UvProjectionAxis::X, 1.0f);

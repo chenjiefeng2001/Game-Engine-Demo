@@ -7937,6 +7937,116 @@ TEST(ViewportPanelMeshEdit, MeshCleanupWrappersUpdateSelectedObject) {
     EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
 }
 
+TEST(EditorMeshTopologyOps, TwistAndTaperDeformers) {
+    using namespace Engine;
+    auto twoLayer = []() {
+        std::vector<Vertex3D> vertices(6);
+        vertices[0].position = Vec3(1, 0, 0);
+        vertices[1].position = Vec3(0, 1, 0);
+        vertices[2].position = Vec3(-1, 0, 0);
+        vertices[3].position = Vec3(1, 0, 1);
+        vertices[4].position = Vec3(0, 1, 1);
+        vertices[5].position = Vec3(-1, 0, 1);
+        for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+        return Mesh(vertices, {0, 1, 2, 3, 4, 5});
+    };
+    Mesh twisted = twoLayer();
+    ASSERT_TRUE(TwistMeshVertices(twisted, {0, 1, 2, 3, 4, 5}, 2, 90.0f,
+                                  Vec3(0, 0, 0)));
+    EXPECT_NEAR(twisted.GetVertices()[0].position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(twisted.GetVertices()[0].position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(twisted.GetVertices()[3].position.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(twisted.GetVertices()[3].position.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(twisted.GetVertices()[4].position.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(twisted.GetVertices()[4].position.y, 0.0f, 1e-5f);
+    Mesh unrejected = twoLayer();
+    EXPECT_FALSE(TwistMeshVertices(unrejected, {0, 1, 2, 3, 4, 5}, 2, 0.0f,
+                                   Vec3(0, 0, 0)));
+    EXPECT_FALSE(TwistMeshVertices(unrejected, {0, 1, 2, 3, 4, 5}, 3, 45.0f,
+                                   Vec3(0, 0, 0)));
+    EXPECT_FALSE(TwistMeshVertices(unrejected, {0, 1}, 2, 45.0f,
+                                   Vec3(0, 0, 0)));
+    EXPECT_FLOAT_EQ(unrejected.GetVertices()[3].position.x, 1.0f);
+
+    Mesh tapered = twoLayer();
+    ASSERT_TRUE(TaperMeshVertices(tapered, {0, 1, 2, 3, 4, 5}, 2, 0.5f,
+                                  Vec3(0, 0, 0)));
+    EXPECT_NEAR(tapered.GetVertices()[0].position.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(tapered.GetVertices()[3].position.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(tapered.GetVertices()[4].position.y, 0.5f, 1e-5f);
+    EXPECT_NEAR(tapered.GetVertices()[5].position.x, -0.5f, 1e-5f);
+    Mesh taperReject = twoLayer();
+    EXPECT_FALSE(TaperMeshVertices(taperReject, {0, 1, 2, 3, 4, 5}, 2, 1.0f,
+                                   Vec3(0, 0, 0)));
+    EXPECT_FALSE(TaperMeshVertices(taperReject, {0, 1, 2, 3, 4, 5}, 2, 0.0f,
+                                   Vec3(0, 0, 0)));
+    EXPECT_FLOAT_EQ(taperReject.GetVertices()[3].position.x, 1.0f);
+
+    std::vector<MeshModifier> mods;
+    mods.push_back({MeshModifierType::Twist, 45.0f, true, 2});
+    Mesh modifierTwist = twoLayer();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierTwist, mods));
+    EXPECT_TRUE(ValidateMeshIndices(modifierTwist));
+    EXPECT_NEAR(modifierTwist.GetVertices()[3].position.x,
+                1.06066017f, 1e-4f);
+    EXPECT_NEAR(modifierTwist.GetVertices()[3].position.y,
+                0.85355339f, 1e-4f);
+    mods.clear();
+    mods.push_back({MeshModifierType::Taper, 0.5f, true, 2});
+    Mesh modifierTaper = twoLayer();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierTaper, mods));
+    EXPECT_NEAR(modifierTaper.GetVertices()[3].position.x, 0.5f, 1e-5f);
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::Taper);
+    EXPECT_FLOAT_EQ(loaded[0].amount, 0.5f);
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Taper, 1.0f, true}));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Twist, 0.0f, true}));
+}
+
+TEST(ViewportPanelMeshEdit, TwistAndTaperWrappers) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("DeformObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto reset = [&]() {
+        std::vector<Vertex3D> vertices(6);
+        vertices[0].position = Vec3(1, 0, 0);
+        vertices[1].position = Vec3(0, 1, 0);
+        vertices[2].position = Vec3(-1, 0, 0);
+        vertices[3].position = Vec3(1, 0, 1);
+        vertices[4].position = Vec3(0, 1, 1);
+        vertices[5].position = Vec3(-1, 0, 1);
+        mc->SetMesh(std::make_shared<Mesh>(
+            vertices, std::vector<uint32>{0, 1, 2, 3, 4, 5}));
+    };
+    reset();
+    ViewportPanel vp("deform-wrappers");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    for (uint32 v = 1; v < 6u; ++v)
+        vp.AddSelectedSubElement({SelectionMode::Vertex, v, 0, 0.0f});
+    ASSERT_TRUE(vp.TwistSelectedMeshVertices(2, 90.0f));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[3].position.x,
+                0.33333334f, 1e-4f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[3].position.y,
+                1.33333337f, 1e-4f);
+    reset();
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    for (uint32 v = 1; v < 6u; ++v)
+        vp.AddSelectedSubElement({SelectionMode::Vertex, v, 0, 0.0f});
+    ASSERT_TRUE(vp.TaperSelectedMeshVertices(2, 0.5f));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[3].position.x, 0.5f, 1e-4f);
+    EXPECT_FALSE(vp.TwistSelectedMeshVertices(3, 90.0f));
+    EXPECT_FALSE(vp.TaperSelectedMeshVertices(2, 1.0f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
