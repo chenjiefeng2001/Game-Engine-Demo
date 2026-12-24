@@ -52,6 +52,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
+#include "Engine/Editor/EditorMeshSnap.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
@@ -7718,6 +7719,92 @@ TEST(ViewportPanelMeshEdit, BoxSelectIntegratesWithSubElements) {
         viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f, false,
         true));
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+}
+
+TEST(EditorMeshSnap, RaycastClosestPointAndVertexSnap) {
+    using namespace Engine;
+    const Mesh quad = MakeUnitOpenQuad();
+    const Mat4 world;
+    MeshSnapHit hit;
+    ASSERT_TRUE(RaycastMesh(quad, world, Vec3(0.75f, 0.25f, 1.0f),
+                            Vec3(0.0f, 0.0f, -2.0f), hit));
+    EXPECT_TRUE(hit.valid);
+    EXPECT_NEAR(hit.point.x, 0.75f, 1e-5f);
+    EXPECT_NEAR(hit.point.y, 0.25f, 1e-5f);
+    EXPECT_NEAR(hit.point.z, 0.0f, 1e-5f);
+    EXPECT_NEAR(hit.normal.z, 1.0f, 1e-5f);
+    EXPECT_EQ(hit.faceIndex, 0u);
+    EXPECT_NEAR(hit.distance, 1.0f, 1e-5f);
+    EXPECT_FALSE(RaycastMesh(quad, world, Vec3(2.0f, 0.5f, 1.0f),
+                             Vec3(0, 0, -1), hit));
+    EXPECT_FALSE(RaycastMesh(quad, world, Vec3(0.75f, 0.25f, 1.0f),
+                             Vec3(0, 0, -1), hit, 0.5f));
+    EXPECT_FALSE(RaycastMesh(quad, world, Vec3(0.75f, 0.25f, 1.0f),
+                             Vec3(0, 0, 0), hit));
+    Mat4 translate;
+    translate.data[12] = 10.0f;
+    ASSERT_TRUE(RaycastMesh(quad, translate, Vec3(10.75f, 0.25f, 1.0f),
+                            Vec3(0, 0, -1), hit));
+    EXPECT_NEAR(hit.point.x, 10.75f, 1e-5f);
+
+    ASSERT_TRUE(ClosestPointOnMesh(quad, world, Vec3(0.25f, 0.75f, 2.0f),
+                                   5.0f, hit));
+    EXPECT_NEAR(hit.point.x, 0.25f, 1e-5f);
+    EXPECT_NEAR(hit.point.y, 0.75f, 1e-5f);
+    EXPECT_NEAR(hit.point.z, 0.0f, 1e-5f);
+    EXPECT_NEAR(hit.distance, 2.0f, 1e-5f);
+    EXPECT_NEAR(hit.normal.z, 1.0f, 1e-5f);
+    EXPECT_FALSE(ClosestPointOnMesh(quad, world, Vec3(0.25f, 0.75f, 2.0f),
+                                    1.0f, hit));
+    EXPECT_FALSE(ClosestPointOnMesh(quad, world, Vec3(0.25f, 0.75f, 2.0f),
+                                    -1.0f, hit));
+
+    Vec3 snapped(0, 0, 0);
+    uint32 vertexIndex = 99;
+    ASSERT_TRUE(SnapToNearestMeshVertex(quad, world, Vec3(0.02f, 0.03f, 0.0f),
+                                        0.2f, snapped, vertexIndex));
+    EXPECT_EQ(vertexIndex, 0u);
+    EXPECT_NEAR(snapped.x, 0.0f, 1e-5f);
+    ASSERT_TRUE(SnapToNearestMeshVertex(quad, world,
+                                        Vec3(0.98f, 0.98f, 0.0f), 0.2f,
+                                        snapped, vertexIndex));
+    EXPECT_EQ(vertexIndex, 2u);
+    EXPECT_NEAR(snapped.x, 1.0f, 1e-5f);
+    EXPECT_FALSE(SnapToNearestMeshVertex(quad, world, Vec3(5.0f, 5.0f, 0.0f),
+                                         0.2f, snapped, vertexIndex));
+}
+
+TEST(ViewportPanelMeshEdit, CursorSurfaceAndVertexSnapping) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("SnapObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("mesh-snap");
+    vp.SetSelectedObject(obj);
+    vp.SetCursorPosition(Vec3(0, 0, 5));
+    ASSERT_TRUE(vp.SnapCursorToSelectedMeshSurface(
+        Vec3(0.75f, 0.25f, 1.0f), Vec3(0, 0, -1)));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 0.75f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.25f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 0.0f, 1e-5f);
+    const Vec3 before = vp.GetCursorPosition();
+    EXPECT_FALSE(vp.SnapCursorToSelectedMeshSurface(
+        Vec3(2.0f, 0.5f, 1.0f), Vec3(0, 0, -1)));
+    EXPECT_NEAR(vp.GetCursorPosition().x, before.x, 1e-5f);
+    ASSERT_TRUE(vp.SnapCursorToSelectedMeshClosestPoint(
+        Vec3(0.25f, 0.75f, 2.0f), 5.0f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 0.25f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.75f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 0.0f, 1e-5f);
+    ASSERT_TRUE(vp.SnapCursorToSelectedMeshVertex(Vec3(0.02f, 0.03f, 0.0f),
+                                                  0.2f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 0.0f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.0f, 1e-5f);
+    EXPECT_FALSE(vp.SnapCursorToSelectedMeshVertex(Vec3(5.0f, 5.0f, 0.0f),
+                                                   0.2f));
+    EXPECT_FALSE(vp.SnapCursorToSelectedMeshSurfaceAt(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f));
 }
 
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {

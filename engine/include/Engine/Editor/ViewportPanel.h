@@ -120,6 +120,14 @@ namespace Engine {
         bool SnapCursorToWorldOrigin();
         bool SnapCursorToGrid();
         bool SelectionToCursor();
+        // ── Surface / vertex snapping against the selected mesh (9.452) ──
+        bool SnapCursorToSelectedMeshSurface(const Vec3& rayOrigin,
+                                             const Vec3& rayDirection);
+        bool SnapCursorToSelectedMeshSurfaceAt(float ndcX, float ndcY);
+        bool SnapCursorToSelectedMeshClosestPoint(const Vec3& queryPoint,
+                                                   float maxDistance);
+        bool SnapCursorToSelectedMeshVertex(const Vec3& queryPoint,
+                                            float maxDistance);
 
         // ── Object-mode proportional editing (9.334) ──
         static constexpr float kMinProportionalRadius = 0.01f;
@@ -626,6 +634,7 @@ namespace Engine {
         std::vector<SubElementHit> m_SubElementSelection;
         PivotMode m_PivotMode = PivotMode::Median;
         Vec3 m_CursorPosition = {0.0f, 0.0f, 0.0f};
+        Vec2 m_LastViewportMouseNdc = {0.0f, 0.0f};
         SceneBoundsCallback m_SceneBoundsCallback;
 
         // Gizmo drag undo capture (9.276): pre-drag transforms of the
