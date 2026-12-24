@@ -42,6 +42,7 @@ extern "C" {
 #include "Engine/Editor/EditorUvEditorState.h"
 #include "Engine/Editor/EditorUvLayoutTools.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraph.h"
+#include "Engine/Editor/MaterialGraph/MaterialGraphCompiler.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -5252,6 +5253,221 @@ TEST(MaterialGraphModel, CleanCloneReindexesDeterministically) {
     EXPECT_FALSE(SetMaterialNodePosition(graph, uv, Engine::Vec2(0.0f,
         std::numeric_limits<float>::infinity())));
     EXPECT_FALSE(SetMaterialNodeName(graph, uv, std::string(129, 'x')));
+}
+
+TEST(MaterialGraphCompiler, EvaluatesPbrSurfaceMathAndConversions) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(600, 0));
+    const uint32 color = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                         Engine::Vec2(0, 0));
+    const uint32 half = AddMaterialNode(graph, MaterialNodeKind::ConstantFloat,
+                                        Engine::Vec2(0, 120));
+    const uint32 rough = AddMaterialNode(graph, MaterialNodeKind::ConstantFloat,
+                                         Engine::Vec2(0, 240));
+    const float colorValues[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, color, colorValues));
+    ASSERT_TRUE(SetMaterialNodeValue(graph, half, 0, 0.5f));
+    ASSERT_TRUE(SetMaterialNodeValue(graph, rough, 0, 0.25f));
+    const uint32 multiply = AddMaterialNode(graph, MaterialNodeKind::Multiply,
+                                            Engine::Vec2(250, 0));
+    ASSERT_NE(AddMaterialLink(graph, color, 0, multiply, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, half, 0, multiply, 1), 0u);
+    ASSERT_NE(AddMaterialLink(graph, multiply, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, multiply, 0, out, 6), 0u);
+    ASSERT_NE(AddMaterialLink(graph, rough, 0, out, 2), 0u);
+
+    // Emissive: lerp from black to warm color with alpha 0.5 via constants.
+    const uint32 black = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                         Engine::Vec2(0, 360));
+    const uint32 warm = AddMaterialNode(graph, MaterialNodeKind::Color,
+                                        Engine::Vec2(0, 480));
+    const uint32 lerpT = AddMaterialNode(graph, MaterialNodeKind::ConstantFloat,
+                                         Engine::Vec2(0, 600));
+    const float blackValues[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float warmValues[4] = {1.0f, 0.5f, 0.25f, 1.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, black, blackValues));
+    ASSERT_TRUE(SetMaterialNodeValues(graph, warm, warmValues));
+    ASSERT_TRUE(SetMaterialNodeValue(graph, lerpT, 0, 0.5f));
+    const uint32 lerp = AddMaterialNode(graph, MaterialNodeKind::Lerp,
+                                        Engine::Vec2(250, 420));
+    ASSERT_NE(AddMaterialLink(graph, black, 0, lerp, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, warm, 0, lerp, 1), 0u);
+    ASSERT_NE(AddMaterialLink(graph, lerpT, 0, lerp, 2), 0u);
+    ASSERT_NE(AddMaterialLink(graph, lerp, 0, out, 4), 0u);
+
+    // Normal: normalize (0, 3, 4) -> (0, 0.6, 0.8).
+    const uint32 vec = AddMaterialNode(graph, MaterialNodeKind::VectorParameter,
+                                       Engine::Vec2(0, 720));
+    const float vecValues[4] = {0.0f, 3.0f, 4.0f, 0.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, vec, vecValues));
+    const uint32 normalize = AddMaterialNode(graph, MaterialNodeKind::Normalize,
+                                             Engine::Vec2(250, 720));
+    ASSERT_NE(AddMaterialLink(graph, vec, 0, normalize, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, normalize, 0, out, 3), 0u);
+
+    MaterialEvaluationContext ctx;
+    ctx.uv = Engine::Vec2(0.4f, 0.6f);
+    ctx.time = 1.25f;
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_NEAR(surface.baseColor.x, 0.1f, 1e-6f);
+    EXPECT_NEAR(surface.baseColor.y, 0.2f, 1e-6f);
+    EXPECT_NEAR(surface.baseColor.z, 0.3f, 1e-6f);
+    EXPECT_NEAR(surface.baseColor.w, 0.5f, 1e-6f);
+    EXPECT_NEAR(surface.metallic, 0.0f, 1e-6f);
+    EXPECT_NEAR(surface.roughness, 0.25f, 1e-6f);
+    EXPECT_NEAR(surface.emissive.x, 0.5f, 1e-6f);
+    EXPECT_NEAR(surface.emissive.y, 0.25f, 1e-6f);
+    EXPECT_NEAR(surface.emissive.z, 0.125f, 1e-6f);
+    EXPECT_NEAR(surface.emissive.w, 1.0f, 1e-6f);
+    EXPECT_NEAR(surface.alpha, 0.1f, 1e-6f);
+    EXPECT_NEAR(surface.normal.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(surface.normal.y, 0.6f, 1e-6f);
+    EXPECT_NEAR(surface.normal.z, 0.8f, 1e-6f);
+    EXPECT_NEAR(surface.ao, 1.0f, 1e-6f);
+
+    Engine::Rendering::PBRMaterialParams params;
+    ApplyMaterialSurfaceToPbr(surface, params);
+    EXPECT_NEAR(params.baseColor[0], 0.1f, 1e-6f);
+    EXPECT_NEAR(params.metallic, 0.0f, 1e-6f);
+    EXPECT_NEAR(params.roughness, 0.25f, 1e-6f);
+    EXPECT_NEAR(params.emissive[0], 0.5f, 1e-6f);
+    EXPECT_NEAR(params.ao, 1.0f, 1e-6f);
+
+    // Context validation and missing Output fail closed.
+    MaterialSurface untouched = surface;
+    untouched.roughness = 0.123f;
+    const MaterialSurface sentinel = untouched;
+    MaterialEvaluationContext badCtx = ctx;
+    badCtx.time = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(EvaluateMaterialGraph(graph, badCtx, untouched));
+    EXPECT_FLOAT_EQ(untouched.roughness, sentinel.roughness);
+
+    MaterialGraph empty;
+    EXPECT_FALSE(EvaluateMaterialGraph(empty, ctx, untouched));
+    EXPECT_FLOAT_EQ(untouched.roughness, sentinel.roughness);
+}
+
+TEST(MaterialGraphCompiler, SamplesTexturesAndFailsClosedWithoutProvider) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(500, 0));
+    const uint32 uv = AddMaterialNode(graph, MaterialNodeKind::UV,
+                                      Engine::Vec2(-100, 0));
+    // UV scale (2, 3) + offset (0.1, -0.2)
+    const float uvValues[4] = {2.0f, 3.0f, 0.1f, -0.2f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, uv, uvValues));
+    const uint32 tex = AddMaterialNode(graph, MaterialNodeKind::TextureSample,
+                                       Engine::Vec2(100, 0));
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, tex, "textures/wood.png"));
+    const float tile[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, tex, tile));
+    ASSERT_NE(AddMaterialLink(graph, uv, 0, tex, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 1, out, 6), 0u);
+
+    MaterialEvaluationContext ctx;
+    ctx.uv = Engine::Vec2(0.25f, 0.5f);
+    ctx.time = 3.0f;
+    std::string sampledPath;
+    Engine::Vec2 sampledUv;
+    ctx.sampleTexture = [&](const std::string& path, const Engine::Vec2& p,
+                            Engine::Vec4& rgba) {
+        sampledPath = path;
+        sampledUv = p;
+        rgba = Engine::Vec4(p.x, p.y, 0.5f, 1.0f);
+        return true;
+    };
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_EQ(sampledPath, std::string("textures/wood.png"));
+    EXPECT_NEAR(sampledUv.x, 0.25f * 2.0f + 0.1f, 1e-6f);
+    EXPECT_NEAR(sampledUv.y, 0.5f * 3.0f - 0.2f, 1e-6f);
+    EXPECT_NEAR(surface.baseColor.x, sampledUv.x, 1e-6f);
+    EXPECT_NEAR(surface.baseColor.y, sampledUv.y, 1e-6f);
+    EXPECT_NEAR(surface.baseColor.z, 0.5f, 1e-6f);
+    EXPECT_NEAR(surface.alpha, 1.0f, 1e-6f);
+
+    MaterialSurface untouched = surface;
+    untouched.baseColor.x = 0.987f;
+    MaterialEvaluationContext noProvider = ctx;
+    noProvider.sampleTexture = nullptr;
+    EXPECT_FALSE(EvaluateMaterialGraph(graph, noProvider, untouched));
+    EXPECT_FLOAT_EQ(untouched.baseColor.x, 0.987f);
+
+    ctx.sampleTexture = [](const std::string&, const Engine::Vec2&,
+                           Engine::Vec4&) { return false; };
+    EXPECT_FALSE(EvaluateMaterialGraph(graph, ctx, untouched));
+    EXPECT_FLOAT_EQ(untouched.baseColor.x, 0.987f);
+
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, tex, ""));
+    ctx.sampleTexture = [](const std::string&, const Engine::Vec2&,
+                           Engine::Vec4&) { return true; };
+    EXPECT_FALSE(EvaluateMaterialGraph(graph, ctx, untouched));
+    EXPECT_FLOAT_EQ(untouched.baseColor.x, 0.987f);
+}
+
+TEST(MaterialGraphCompiler, EmitsDeterministicGlslAndTextureSlots) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(500, 0));
+    const uint32 texB = AddMaterialNode(graph, MaterialNodeKind::TextureSample,
+                                        Engine::Vec2(100, 200));
+    const uint32 texA = AddMaterialNode(graph, MaterialNodeKind::TextureSample,
+                                        Engine::Vec2(100, 0));
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, texB, "textures/b.png"));
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, texA, "textures/a.png"));
+    const uint32 mult = AddMaterialNode(graph, MaterialNodeKind::Multiply,
+                                        Engine::Vec2(300, 100));
+    ASSERT_NE(AddMaterialLink(graph, texA, 0, mult, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, texB, 0, mult, 1), 0u);
+    ASSERT_NE(AddMaterialLink(graph, mult, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, texA, 1, out, 6), 0u);
+
+    MaterialCompiledShader compiled;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, compiled))
+        << (compiled.issues.empty() ? "" : compiled.issues[0].message);
+    ASSERT_EQ(compiled.textureSlots.size(), 2u);
+    // Deterministic slot order follows ascending node id, not array order.
+    EXPECT_EQ(compiled.textureSlots[0], std::string("textures/b.png"));
+    EXPECT_EQ(compiled.textureSlots[1], std::string("textures/a.png"));
+    EXPECT_NE(compiled.glsl.find("struct MaterialGraphSurface"), std::string::npos);
+    EXPECT_NE(compiled.glsl.find("EvaluateMaterialGraph(vec2 vUV, float vTime)"),
+              std::string::npos);
+    EXPECT_NE(compiled.glsl.find("uniform sampler2D uMaterialTexture0;"),
+              std::string::npos);
+    EXPECT_NE(compiled.glsl.find("uniform sampler2D uMaterialTexture1;"),
+              std::string::npos);
+    EXPECT_NE(compiled.glsl.find("n" + std::to_string(texA) + "_o1"),
+              std::string::npos);
+    EXPECT_NE(compiled.glsl.find("s.alpha = clamp("), std::string::npos);
+
+    MaterialCompiledShader compiled2;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, compiled2));
+    EXPECT_EQ(compiled.glsl, compiled2.glsl);
+
+    // Missing texture path fails closed with a specific issue.
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, texA, ""));
+    MaterialCompiledShader failed;
+    EXPECT_FALSE(CompileMaterialGraphToGlsl(graph, failed));
+    EXPECT_TRUE(std::any_of(failed.issues.begin(), failed.issues.end(),
+                            [](const MaterialGraphIssue& issue) {
+                                return issue.code ==
+                                       "compile.texture.missingPath";
+                            }));
+
+    // Graph without an Output node fails closed.
+    MaterialGraph noOutput;
+    AddMaterialNode(noOutput, MaterialNodeKind::Color, Engine::Vec2(0, 0));
+    EXPECT_FALSE(CompileMaterialGraphToGlsl(noOutput, failed));
+    EXPECT_TRUE(std::any_of(failed.issues.begin(), failed.issues.end(),
+                            [](const MaterialGraphIssue& issue) {
+                                return issue.code == "compile.output.missing";
+                            }));
 }
 
 }  // namespace
