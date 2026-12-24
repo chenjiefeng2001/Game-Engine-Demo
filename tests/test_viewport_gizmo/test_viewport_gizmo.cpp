@@ -44,6 +44,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraph.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphCompiler.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphSerialization.h"
+#include "Engine/Editor/MaterialGraph/MaterialGraphEditorState.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -5671,6 +5672,178 @@ TEST(MaterialGraphSerialization, ClipboardCopyPasteRemapsAndRollsBack) {
     EXPECT_NE(created[0], createdAgain[0]);
     EXPECT_NE(createdAgain[0], out);
     EXPECT_TRUE(ValidateMaterialGraph(source, issues));
+}
+
+TEST(MaterialGraphEditorState, CommandsUndoRedoAndBoundedHistory) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraphEditorState editor(3);
+    const uint32 out = editor.AddNode(MaterialNodeKind::Output,
+                                      Engine::Vec2(400, 0));
+    ASSERT_NE(out, 0u);
+    EXPECT_EQ(editor.AddNode(MaterialNodeKind::Output, Engine::Vec2(0, 0)),
+              0u);
+    EXPECT_EQ(editor.UndoDepth(), 1u);
+    const uint32 color = editor.AddNode(MaterialNodeKind::Color,
+                                        Engine::Vec2(0, 0));
+    ASSERT_NE(color, 0u);
+    const uint32 mult = editor.AddNode(MaterialNodeKind::Multiply,
+                                       Engine::Vec2(200, 0));
+    ASSERT_NE(mult, 0u);
+    const uint32 link1 = editor.ConnectPins(color, 0, mult, 0);
+    ASSERT_NE(link1, 0u);
+    EXPECT_EQ(editor.ConnectPins(color, 0, mult, 0), 0u)
+        << "occupied input rejected without history";
+    const size_t depthBeforeBad = editor.UndoDepth();
+    EXPECT_EQ(editor.ConnectPins(mult, 0, mult, 1), 0u);
+    EXPECT_EQ(editor.UndoDepth(), depthBeforeBad);
+    const uint32 link2 = editor.ConnectPins(mult, 0, out, 0);
+    ASSERT_NE(link2, 0u);
+    ASSERT_TRUE(editor.SetNodeValue(color, 0, 0.25f));
+    ASSERT_FALSE(editor.SetNodeValue(color, 0, 0.25f))
+        << "no-op value set must not record history";
+    ASSERT_TRUE(editor.SetNodeTexturePath(color, "nope") == false);
+    const size_t depthAfterEdits = editor.UndoDepth();
+    EXPECT_EQ(depthAfterEdits, 3u) << "bounded history keeps newest 3";
+    EXPECT_FALSE(editor.CanRedo());
+
+    EXPECT_TRUE(editor.IsLinkSelected(link2));
+    EXPECT_TRUE(editor.SelectNode(out, true));
+    EXPECT_TRUE(editor.IsNodeSelected(out));
+    EXPECT_TRUE(editor.Undo());
+    EXPECT_FLOAT_EQ(FindMaterialNode(editor.Graph(), color)->values[0], 1.0f);
+    EXPECT_TRUE(editor.CanRedo());
+    EXPECT_TRUE(editor.Redo());
+    EXPECT_FLOAT_EQ(FindMaterialNode(editor.Graph(), color)->values[0], 0.25f);
+    const auto snapshot = editor.Graph();
+    const uint32 nameId = editor.AddNode(MaterialNodeKind::Time,
+                                         Engine::Vec2(10, 10));
+    ASSERT_NE(nameId, 0u);
+    EXPECT_FALSE(editor.CanRedo()) << "new edit clears redo stack";
+    ASSERT_TRUE(editor.RemoveNode(color));
+    EXPECT_EQ(FindMaterialNode(editor.Graph(), color), nullptr);
+    EXPECT_EQ(editor.Graph().links.size(), 1u)
+        << "removing node cascades only its incident links";
+    EXPECT_FALSE(editor.IsNodeSelected(color));
+    EXPECT_TRUE(editor.Undo());
+    ASSERT_NE(FindMaterialNode(editor.Graph(), color), nullptr);
+    EXPECT_EQ(editor.Graph().links.size(), 2u);
+    (void)snapshot;
+
+    MaterialGraph invalid = editor.Graph();
+    invalid.nodes[0].id = 0;
+    const MaterialGraph beforeInvalid = editor.Graph();
+    EXPECT_FALSE(editor.SetGraph(invalid));
+    EXPECT_EQ(editor.Graph().nodes.size(), beforeInvalid.nodes.size());
+    EXPECT_EQ(editor.Graph().nodes[0].id, beforeInvalid.nodes[0].id);
+}
+
+TEST(MaterialGraphEditorState, DragPreviewCommitCancelAndGuards) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraphEditorState editor;
+    const uint32 a = editor.AddNode(MaterialNodeKind::Color,
+                                    Engine::Vec2(10, 20));
+    const uint32 b = editor.AddNode(MaterialNodeKind::Color,
+                                    Engine::Vec2(100, 40));
+    ASSERT_NE(a, 0u);
+    ASSERT_NE(b, 0u);
+    ASSERT_TRUE(editor.SelectNode(a));
+    ASSERT_TRUE(editor.SelectNode(b, true));
+    ASSERT_TRUE(editor.BeginNodeDrag());
+
+    // While a drag is active other mutating commands are rejected.
+    EXPECT_EQ(editor.AddNode(MaterialNodeKind::Time, Engine::Vec2(0, 0)), 0u);
+    EXPECT_FALSE(editor.CanUndo());
+    EXPECT_TRUE(editor.PreviewMoveSelection(Engine::Vec2(25, -5)));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 35.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.y, 35.0f, 1e-5f);
+    EXPECT_FALSE(editor.PreviewMoveSelection(
+        Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f)));
+    EXPECT_FALSE(editor.EndNodeDrag(false));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 10.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.y, 40.0f, 1e-5f);
+
+    ASSERT_TRUE(editor.BeginNodeDrag());
+    ASSERT_TRUE(editor.PreviewMoveSelection(Engine::Vec2(30, 10)));
+    EXPECT_FALSE(editor.BeginNodeDrag());
+    EXPECT_TRUE(editor.EndNodeDrag(true));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 40.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.y, 50.0f, 1e-5f);
+    const size_t depthAfterDrag = editor.UndoDepth();
+    EXPECT_TRUE(editor.Undo());
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 10.0f, 1e-5f);
+    EXPECT_TRUE(editor.Redo());
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.x, 130.0f, 1e-5f);
+    EXPECT_EQ(editor.UndoDepth(), depthAfterDrag);
+
+    ASSERT_TRUE(editor.SelectNode(a));
+    EXPECT_TRUE(editor.MoveSelectedNodes(Engine::Vec2(-5.0f, 4.0f)));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 35.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.y, 34.0f, 1e-5f);
+    const uint64 hashBefore = editor.Graph().nextNodeId;
+    EXPECT_FALSE(editor.MoveSelectedNodes(Engine::Vec2(0.0f, 0.0f)));
+    EXPECT_EQ(editor.Graph().nextNodeId, hashBefore);
+}
+
+TEST(MaterialGraphEditorState, ClipboardDuplicateAndDeleteSelection) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraphEditorState editor;
+    const uint32 out = editor.AddNode(MaterialNodeKind::Output,
+                                      Engine::Vec2(400, 0));
+    const uint32 color = editor.AddNode(MaterialNodeKind::Color,
+                                        Engine::Vec2(0, 0));
+    const uint32 mult = editor.AddNode(MaterialNodeKind::Multiply,
+                                       Engine::Vec2(200, 0));
+    const uint32 l1 = editor.ConnectPins(color, 0, mult, 0);
+    const uint32 l2 = editor.ConnectPins(mult, 0, out, 0);
+    ASSERT_NE(l1, 0u);
+    ASSERT_NE(l2, 0u);
+
+    EXPECT_FALSE(editor.CopySelection()) << "no selected nodes";
+    ASSERT_TRUE(editor.SelectNode(color));
+    ASSERT_TRUE(editor.SelectNode(mult, true));
+    ASSERT_TRUE(editor.CopySelection());
+    EXPECT_TRUE(editor.HasClipboard());
+    const size_t nodesBefore = editor.Graph().nodes.size();
+    ASSERT_TRUE(editor.PasteClipboard(Engine::Vec2(12, 18)));
+    EXPECT_EQ(editor.Graph().nodes.size(), nodesBefore + 2);
+    EXPECT_EQ(editor.SelectedNodes().size(), 2u);
+    for (uint32 id : editor.SelectedNodes())
+        EXPECT_NE(FindMaterialNode(editor.Graph(), id), nullptr);
+    std::vector<MaterialGraphIssue> issues;
+    EXPECT_TRUE(editor.Validate(issues));
+
+    ASSERT_TRUE(editor.SelectNode(color));
+    ASSERT_TRUE(editor.DuplicateSelection(Engine::Vec2(30, 0)));
+    EXPECT_EQ(editor.Graph().nodes.size(), nodesBefore + 3);
+    EXPECT_TRUE(editor.Validate(issues));
+
+    // Delete selected copied node cascades its internal link only.
+    ASSERT_TRUE(editor.SelectNode(mult));
+    const size_t linksBefore = editor.Graph().links.size();
+    EXPECT_TRUE(editor.DeleteSelection());
+    EXPECT_LT(editor.Graph().links.size(), linksBefore);
+    EXPECT_TRUE(editor.SelectedNodes().empty());
+    EXPECT_FALSE(editor.DeleteSelection()) << "empty selection is a no-op";
+    EXPECT_EQ(FindMaterialLink(editor.Graph(), l1), nullptr);
+    EXPECT_NE(FindMaterialNode(editor.Graph(), color), nullptr);
+    EXPECT_TRUE(editor.Validate(issues));
+
+    // Paste an Output-containing selection into graph with existing Output.
+    ASSERT_TRUE(editor.SelectNode(out));
+    ASSERT_TRUE(editor.CopySelection());
+    const size_t nodesBeforeRejected = editor.Graph().nodes.size();
+    EXPECT_FALSE(editor.PasteClipboard());
+    EXPECT_EQ(editor.Graph().nodes.size(), nodesBeforeRejected);
+    std::vector<uint32> invalidOffsetSelection = editor.SelectedNodes();
+    EXPECT_FALSE(editor.PasteClipboard(
+        Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f)));
+    EXPECT_EQ(editor.Graph().nodes.size(), nodesBeforeRejected);
+    EXPECT_EQ(editor.SelectedNodes().size(), invalidOffsetSelection.size());
+
+    // Clipboard survives undo/redo and remains usable.
+    EXPECT_TRUE(editor.Undo());
+    EXPECT_TRUE(editor.CopySelection());
+    EXPECT_TRUE(editor.HasClipboard());
 }
 
 }  // namespace
