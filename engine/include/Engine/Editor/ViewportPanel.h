@@ -331,6 +331,9 @@ namespace Engine {
         MeshModifierStack* SelectedModifierStack();
         /// Applies the selected object's modifier stack (undoable).
         bool ApplySelectedModifierStack();
+        /// Saves/loads the selected object's modifier stack as JSON.
+        bool SaveSelectedModifierStackToFile(const std::string& path) const;
+        bool LoadSelectedModifierStackFromFile(const std::string& path);
         /// Duplicates the selected faces (face mode only).
         bool DuplicateSelectedMeshFaces();
         /// Reverses the winding of every selected face (face mode only).
