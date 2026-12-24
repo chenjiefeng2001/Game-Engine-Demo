@@ -1704,6 +1704,25 @@ bool ViewportPanel::ExtrudeSelectedMeshFace(const Vec3& localOffset) {
       [&](Mesh& m) { return ExtrudeMeshFaces(m, faces, localOffset); }, true);
 }
 
+bool ViewportPanel::ExtrudeSelectedMeshFaceRegion(const Vec3& localOffset) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  if (!IsFiniteVec3(localOffset)) return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return ExtrudeMeshFaceRegion(m, faces, localOffset);
+      },
+      true);
+}
+
 bool ViewportPanel::ExtrudeSelectedMeshFaces(float distance) {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement() || !std::isfinite(distance))
@@ -3301,6 +3320,9 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Extrude Selection (+0.5 Normal)", nullptr, false,
                             canEdit))
           ExtrudeSelectedMeshFaces(0.5f);
+        if (ImGui::MenuItem("Extrude Region (+0.5 Z)", nullptr, false,
+                            canEdit))
+          ExtrudeSelectedMeshFaceRegion(Vec3(0.0f, 0.0f, 0.5f));
         if (ImGui::MenuItem("Bevel Face (Inset 25%)", nullptr, false, canEdit))
           BevelSelectedMeshFaces(0.25f, 0.0f);
         if (ImGui::MenuItem("Inset Faces (25%)", nullptr, false, canEdit))
