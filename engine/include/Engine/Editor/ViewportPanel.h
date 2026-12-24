@@ -350,6 +350,8 @@ namespace Engine {
                                        int32 alongAxis, float factor);
         /// Inflates selected vertices along their vertex normals.
         bool InflateSelectedMeshVertices(float amount);
+        /// Displaces selected vertices with procedural normal noise.
+        bool DisplaceSelectedMeshVertices(float amplitude, float frequency);
         /// Pokes every selected face (three triangles around a new center).
         bool PokeSelectedMeshFaces();
         /// Solidifies the whole selected mesh by @p thickness inward.

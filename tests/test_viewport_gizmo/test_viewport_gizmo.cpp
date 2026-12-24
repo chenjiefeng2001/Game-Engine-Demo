@@ -8798,6 +8798,75 @@ TEST(EditorMeshModifierSerialization, SubdivisionCastAndShearModifiers) {
         {MeshModifierType::Shear, 0.0f, true, 0}));
 }
 
+TEST(EditorMeshModifierSerialization, DisplaceNoiseModifierAndPersistence) {
+    using namespace Engine;
+    Mesh displaced = MakeUnitOpenQuad();
+    ASSERT_TRUE(
+        DisplaceMeshVertices(displaced, {0, 1, 2, 3}, 0.1f, 1.0f));
+    bool anyMoved = false;
+    for (const Vertex3D& v : displaced.GetVertices()) {
+        EXPECT_LE(std::fabs(v.position.z), 0.1001f);
+        if (std::fabs(v.position.z) > 1e-6f) anyMoved = true;
+    }
+    EXPECT_TRUE(anyMoved);
+    Mesh repeated = MakeUnitOpenQuad();
+    ASSERT_TRUE(DisplaceMeshVertices(repeated, {0, 1, 2, 3}, 0.1f, 1.0f));
+    for (size_t i = 0; i < repeated.GetVertices().size(); ++i) {
+        EXPECT_NEAR(repeated.GetVertices()[i].position.z,
+                    displaced.GetVertices()[i].position.z, 1e-6f);
+    }
+    Mesh reject = MakeUnitOpenQuad();
+    EXPECT_FALSE(DisplaceMeshVertices(reject, {0, 1}, 0.0f, 1.0f));
+    EXPECT_FALSE(DisplaceMeshVertices(reject, {0, 1}, 0.1f, 0.0f));
+    EXPECT_FALSE(DisplaceMeshVertices(reject, {0, 1}, 0.1f, -1.0f));
+    EXPECT_FALSE(DisplaceMeshVertices(
+        reject, {0, 1}, std::numeric_limits<float>::quiet_NaN(), 1.0f));
+    EXPECT_FLOAT_EQ(reject.GetVertices()[0].position.z, 0.0f);
+
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::Displace, 0.1f, true, 0, 1u, 1u, 2.0f}};
+    Mesh modifierMesh = MakeUnitOpenQuad();
+    ASSERT_TRUE(ApplyMeshModifierStack(modifierMesh, mods));
+    bool modifierMoved = false;
+    for (const Vertex3D& v : modifierMesh.GetVertices())
+        if (std::fabs(v.position.z) > 1e-6f) modifierMoved = true;
+    EXPECT_TRUE(modifierMoved);
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(), "Displace");
+    EXPECT_FLOAT_EQ(json["modifiers"][0]["frequency"].get<float>(), 2.0f);
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_FLOAT_EQ(loaded[0].frequency, 2.0f);
+    nlohmann::json legacy = json;
+    legacy["modifiers"][0].erase("frequency");
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(legacy, loaded));
+    EXPECT_FLOAT_EQ(loaded[0].frequency, 1.0f);
+    nlohmann::json badFreq = json;
+    badFreq["modifiers"][0]["frequency"] = 0.0f;
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badFreq, loaded));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Displace, 0.0f, true}));
+
+    auto obj = std::make_shared<GameObject>("DisplaceObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("displace");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    for (uint32 v = 1; v < 4u; ++v)
+        vp.AddSelectedSubElement({SelectionMode::Vertex, v, 0, 0.0f});
+    ASSERT_TRUE(vp.DisplaceSelectedMeshVertices(0.1f, 2.0f));
+    bool viewportMoved = false;
+    for (const Vertex3D& v : mc->GetMesh()->GetVertices())
+        if (std::fabs(v.position.z) > 1e-6f) viewportMoved = true;
+    EXPECT_TRUE(viewportMoved);
+    EXPECT_FALSE(vp.DisplaceSelectedMeshVertices(0.1f, 0.0f));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

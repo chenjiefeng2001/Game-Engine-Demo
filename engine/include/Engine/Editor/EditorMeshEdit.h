@@ -4732,6 +4732,65 @@ namespace Engine {
         return true;
     }
 
+    /// Displaces selected vertices along their averaged vertex normals by a
+    /// deterministic smooth procedural noise field scaled by @p frequency
+    /// and @p amplitude (amplitude may be negative to displace inward).
+    /// Stored normals are used as fallback when face geometry has no valid
+    /// normal. Rejects non-finite values, zero amplitude, non-positive
+    /// frequency and invalid vertices without mutating the mesh.
+    inline bool DisplaceMeshVertices(Mesh& mesh,
+                                     const std::vector<uint32>& vertices,
+                                     float amplitude, float frequency) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() ||
+            !std::isfinite(amplitude) || amplitude == 0.0f ||
+            !std::isfinite(frequency) || frequency <= 0.0f)
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        std::vector<Vec3> vertexNormals;
+        ComputeMeshVertexNormalsFromFaces(mesh, vertexNormals);
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            Vec3 normal = vertexNormals[v];
+            if (Vec3::Length(normal) <= 1e-8f) {
+                const Vec3 stored = oldVertices[v].normal;
+                const float storedLength = Vec3::Length(stored);
+                if (!IsFiniteVec3(stored) || storedLength <= 1e-8f)
+                    return false;
+                normal = Vec3(stored.x / storedLength,
+                              stored.y / storedLength,
+                              stored.z / storedLength);
+            }
+            const Vec3& p = oldVertices[v].position;
+            const float f = frequency;
+            const float noise =
+                0.5f * std::sin(p.x * 1.7f * f + p.y * 2.3f * f +
+                                p.z * 3.1f * f) +
+                0.3f * std::sin(p.x * 4.1f * f - p.y * 3.7f * f +
+                                p.z * 2.9f * f) +
+                0.2f * std::sin(-p.x * 2.9f * f + p.y * 4.3f * f +
+                                p.z * 1.3f * f);
+            const float offset = amplitude * noise;
+            if (!std::isfinite(offset)) return false;
+            updated[v].position.x += normal.x * offset;
+            updated[v].position.y += normal.y * offset;
+            updated[v].position.z += normal.z * offset;
+            if (!IsFiniteVec3(updated[v].position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
@@ -4760,6 +4819,7 @@ namespace Engine {
         SubdivisionSurface,///< Loop subdivision iterations in `segments`
         Cast,              ///< Pull vertices toward sphere by `amount` factor
         Shear,             ///< Shear `axis` toward `(axis+1)%3` by `amount`
+        Displace,          ///< Procedural normal displacement by `amount`/frequency
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -4784,6 +4844,7 @@ namespace Engine {
             case MeshModifierType::SubdivisionSurface:
             case MeshModifierType::Cast:
             case MeshModifierType::Shear:
+            case MeshModifierType::Displace:
                 return true;
         }
         return false;
@@ -4801,6 +4862,8 @@ namespace Engine {
         uint32 count = 1u;
         /// Bevel subdivisions or Smooth iterations (1..16).
         uint32 segments = 1u;
+        /// Displace noise frequency (positive).
+        float frequency = 1.0f;
     };
 
     /// Evaluates the enabled modifiers in order into @p outMesh without
@@ -5056,6 +5119,19 @@ namespace Engine {
                     ok = modifier.amount != 0.0f && !vertices.empty() &&
                          ShearMeshVertices(working, vertices, displacementAxis,
                                            alongAxis, modifier.amount, center);
+                    break;
+                }
+                case MeshModifierType::Displace: {
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    ok = !vertices.empty() &&
+                         DisplaceMeshVertices(working, vertices,
+                                              modifier.amount,
+                                              modifier.frequency);
                     break;
                 }
             }
