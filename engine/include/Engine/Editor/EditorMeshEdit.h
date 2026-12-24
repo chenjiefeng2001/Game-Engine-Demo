@@ -4202,6 +4202,50 @@ namespace Engine {
         return true;
     }
 
+    /// Vertex-clustering decimation: vertices falling into the same cubic
+    /// grid cell of size @p cellSize are merged to the first vertex in that
+    /// cell; degenerate faces are dropped, remaining vertices compacted and
+    /// materials/spans preserved. Valid input with no merged cells succeeds
+    /// as a no-op; invalid mesh/non-finite or non-positive cell size reject
+    /// without mutating the mesh, and a result with no faces rejects.
+    inline bool DecimateMeshByClustering(Mesh& mesh, float cellSize) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(cellSize) ||
+            cellSize <= 0.0f || mesh.GetVertices().empty())
+            return false;
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        std::map<std::array<int64, 3>, uint32> cells;
+        std::unordered_map<uint32, uint32> remap;
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            const Vec3& p = vertices[i].position;
+            if (!IsFiniteVec3(p)) return false;
+            const float qx = p.x / cellSize;
+            const float qy = p.y / cellSize;
+            const float qz = p.z / cellSize;
+            if (!std::isfinite(qx) || !std::isfinite(qy) ||
+                !std::isfinite(qz) || std::fabs(qx) > 1e12f ||
+                std::fabs(qy) > 1e12f || std::fabs(qz) > 1e12f)
+                return false;
+            const std::array<int64, 3> key = {
+                static_cast<int64>(std::floor(qx)),
+                static_cast<int64>(std::floor(qy)),
+                static_cast<int64>(std::floor(qz))};
+            const auto it = cells.find(key);
+            if (it == cells.end()) {
+                cells.emplace(key, static_cast<uint32>(i));
+            } else if (it->second != static_cast<uint32>(i)) {
+                remap[static_cast<uint32>(i)] = it->second;
+            }
+        }
+        if (remap.empty()) return true;
+        Mesh working = mesh;
+        ApplyMeshVertexRemap(working, remap);
+        if (working.GetVertices().empty() ||
+            working.GetIndices().empty() || !ValidateMeshIndices(working))
+            return false;
+        mesh = std::move(working);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
@@ -4226,6 +4270,7 @@ namespace Engine {
         Taper,             ///< Taper along `axis` to `amount` factor
         RadialArray,       ///< `count` copies around `axis`, `amount` step degrees
         Bend,              ///< Bend along `axis` into `(axis+1)%3` by `amount` degrees
+        Decimate,          ///< Vertex clustering decimation with cell `amount`
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -4246,6 +4291,7 @@ namespace Engine {
             case MeshModifierType::Taper:
             case MeshModifierType::RadialArray:
             case MeshModifierType::Bend:
+            case MeshModifierType::Decimate:
                 return true;
         }
         return false;
@@ -4465,6 +4511,9 @@ namespace Engine {
                                           offsetAxis, modifier.amount, center);
                     break;
                 }
+                case MeshModifierType::Decimate:
+                    ok = DecimateMeshByClustering(working, modifier.amount);
+                    break;
             }
             if (!ok) return false;
         }

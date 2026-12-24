@@ -467,6 +467,7 @@ namespace Engine {
         bool RemoveSelectedMeshDegenerateFaces();
         bool RemoveSelectedMeshDuplicateFaces();
         bool CleanupSelectedMesh(const MeshCleanupOptions& options);
+        bool DecimateSelectedMesh(float cellSize);
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
