@@ -56,6 +56,8 @@ namespace Animation {
         float m_RetimeOffset = 0.0f;
         float m_QuantizeStep = 0.1f;
         float m_ReduceTolerance = 0.01f;
+        float m_InTangent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float m_OutTangent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         char m_EventName[64] = "Event";
         char m_EventPayload[128] = "";
         bool m_StatusOk = true;

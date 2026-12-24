@@ -7095,6 +7095,141 @@ TEST(EditorAnimationTangents, AutoTangentsAndHermiteSampling) {
         single, A::EditorAnimationTangentMode::Linear));
 }
 
+TEST(EditorAnimationTimelineState, KeyframeTangentModesHandlesAndUndo) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("X", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 0.0f, {0, 0, 0, 1}), 0u);
+    const uint32 midId =
+        state.AddKeyframe(trackId, 1.0f, {2, 0, 0, 1});
+    ASSERT_NE(midId, 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 2.0f, {4, 0, 0, 1}), 0u);
+    ASSERT_TRUE(state.SelectKeyframe(trackId, midId));
+    A::EditorAnimationTrack* track =
+        A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_NE(track, nullptr);
+    A::EditorAnimationKeyframe* mid =
+        A::FindEditorAnimationKeyframe(*track, midId);
+    ASSERT_NE(mid, nullptr);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 0.0f);
+
+    ASSERT_TRUE(state.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Auto));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_FLOAT_EQ(mid->inTangent[0], 2.0f);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 2.0f);
+    ASSERT_TRUE(state.Undo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 0.0f);
+    ASSERT_TRUE(state.Redo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 2.0f);
+
+    ASSERT_TRUE(state.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Linear));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_EQ(mid->inMode, A::EditorAnimationTangentMode::Linear);
+    EXPECT_EQ(mid->outMode, A::EditorAnimationTangentMode::Linear);
+    EXPECT_FLOAT_EQ(mid->inTangent[0], 0.0f);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 0.0f);
+    ASSERT_TRUE(state.Undo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_EQ(mid->outMode, A::EditorAnimationTangentMode::Auto);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 2.0f);
+
+    ASSERT_TRUE(state.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Stepped));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_EQ(mid->outMode, A::EditorAnimationTangentMode::Stepped);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 0.0f);
+
+    ASSERT_TRUE(state.SetSelectedKeyframeTangentHandles(
+        {0.5f, 0, 0, 0}, {1.5f, 0, 0, 0}));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_EQ(mid->inMode, A::EditorAnimationTangentMode::Free);
+    EXPECT_EQ(mid->outMode, A::EditorAnimationTangentMode::Free);
+    EXPECT_FLOAT_EQ(mid->inTangent[0], 0.5f);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 1.5f);
+    EXPECT_FALSE(state.SetSelectedKeyframeTangentHandles(
+        {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0},
+        {1.0f, 0, 0, 0}));
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_FLOAT_EQ(mid->inTangent[0], 0.5f);
+    EXPECT_FLOAT_EQ(mid->outTangent[0], 1.5f);
+    ASSERT_TRUE(state.Undo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    mid = A::FindEditorAnimationKeyframe(*track, midId);
+    EXPECT_EQ(mid->outMode, A::EditorAnimationTangentMode::Stepped);
+    EXPECT_FLOAT_EQ(mid->inTangent[0], 0.0f);
+
+    A::EditorAnimationTimelineState empty;
+    EXPECT_FALSE(empty.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Linear));
+    EXPECT_FALSE(empty.SetSelectedKeyframeTangentHandles(
+        {0, 0, 0, 0}, {0, 0, 0, 0}));
+    EXPECT_FALSE(empty.ApplyTangentPresetToAllTracks(
+        A::EditorAnimationTangentMode::Linear));
+
+    A::EditorAnimationTimelineState single;
+    const uint32 singleTrack =
+        single.AddTrack("One", Engine::AnimationPropertyType::Float);
+    const uint32 singleKey =
+        single.AddKeyframe(singleTrack, 0.0f, {3, 0, 0, 1});
+    ASSERT_NE(singleTrack, 0u);
+    ASSERT_NE(singleKey, 0u);
+    ASSERT_TRUE(single.SelectKeyframe(singleTrack, singleKey));
+    ASSERT_TRUE(single.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Free));
+    EXPECT_FALSE(single.SetSelectedKeyframeTangentMode(
+        A::EditorAnimationTangentMode::Auto));
+    A::EditorAnimationTrack* singleState =
+        A::FindEditorAnimationTrack(single.Timeline(), singleTrack);
+    A::EditorAnimationKeyframe* singleKeyState =
+        A::FindEditorAnimationKeyframe(*singleState, singleKey);
+    EXPECT_EQ(singleKeyState->outMode, A::EditorAnimationTangentMode::Free);
+    EXPECT_FLOAT_EQ(singleKeyState->outTangent[0], 0.0f);
+    ASSERT_TRUE(single.ApplyTangentPresetToAllTracks(
+        A::EditorAnimationTangentMode::Linear));
+    singleState = A::FindEditorAnimationTrack(single.Timeline(), singleTrack);
+    singleKeyState = A::FindEditorAnimationKeyframe(*singleState, singleKey);
+    EXPECT_EQ(singleKeyState->outMode, A::EditorAnimationTangentMode::Linear);
+    EXPECT_FALSE(single.ApplyTangentPresetToAllTracks(
+        A::EditorAnimationTangentMode::Auto));
+    singleState = A::FindEditorAnimationTrack(single.Timeline(), singleTrack);
+    singleKeyState = A::FindEditorAnimationKeyframe(*singleState, singleKey);
+    EXPECT_EQ(singleKeyState->outMode, A::EditorAnimationTangentMode::Linear);
+
+    A::EditorAnimationTimelineState all;
+    const uint32 allTrack =
+        all.AddTrack("All", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(all.AddKeyframe(allTrack, 0.0f, {0, 0, 0, 1}), 0u);
+    ASSERT_NE(all.AddKeyframe(allTrack, 1.0f, {2, 0, 0, 1}), 0u);
+    ASSERT_TRUE(all.ApplyTangentPresetToAllTracks(
+        A::EditorAnimationTangentMode::Auto));
+    const A::EditorAnimationTrack* allState =
+        A::FindEditorAnimationTrack(all.Timeline(), allTrack);
+    EXPECT_EQ(allState->keyframes[0].outMode,
+              A::EditorAnimationTangentMode::Auto);
+    EXPECT_FLOAT_EQ(allState->keyframes[0].outTangent[0], 2.0f);
+    EXPECT_FLOAT_EQ(allState->keyframes[1].inTangent[0], 2.0f);
+    ASSERT_TRUE(all.Undo());
+    allState = A::FindEditorAnimationTrack(all.Timeline(), allTrack);
+    EXPECT_FLOAT_EQ(allState->keyframes[0].outTangent[0], 0.0f);
+    ASSERT_TRUE(all.Redo());
+    allState = A::FindEditorAnimationTrack(all.Timeline(), allTrack);
+    EXPECT_FLOAT_EQ(allState->keyframes[0].outTangent[0], 2.0f);
+}
+
 TEST(AnimationTimelinePanel, InitializesAndHidesByDefault) {
     namespace A = Engine::Animation;
     A::AnimationTimelinePanel panel;

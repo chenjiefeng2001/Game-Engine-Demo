@@ -8,6 +8,7 @@
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationMarkers.h"
 #include "Engine/Editor/Animation/EditorAnimationRetiming.h"
+#include "Engine/Editor/Animation/EditorAnimationTangents.h"
 #include "Engine/Types.h"
 
 #include <algorithm>
@@ -192,6 +193,63 @@ namespace Animation {
             if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
             PushUndo(before);
             m_Redo.clear();
+            return true;
+        }
+
+        // ── Keyframe tangent commands (9.492) ──
+        bool SetSelectedKeyframeTangentMode(EditorAnimationTangentMode mode) {
+            if (m_Selection.trackId == 0 || m_Selection.keyframeId == 0)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!SetAnimationKeyTangentMode(*track, m_Selection.keyframeId,
+                                            mode))
+                return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetSelectedKeyframeTangentHandles(
+            const std::array<float32, 4>& inTangent,
+            const std::array<float32, 4>& outTangent) {
+            if (m_Selection.trackId == 0 || m_Selection.keyframeId == 0)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!SetAnimationKeyTangentHandles(*track, m_Selection.keyframeId,
+                                               inTangent, outTangent))
+                return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool ApplyTangentPresetToAllTracks(EditorAnimationTangentMode mode) {
+            EditorAnimationTimeline working = m_Timeline;
+            bool applied = false;
+            for (EditorAnimationTrack& track : working.tracks) {
+                if (track.keyframes.empty()) continue;
+                if (mode == EditorAnimationTangentMode::Auto &&
+                    track.keyframes.size() < 2u)
+                    continue;
+                if (!ApplyAnimationTangentPreset(track, mode)) return false;
+                applied = true;
+            }
+            if (!applied || !working.IsValid()) return false;
+            PushUndo(m_Timeline);
+            m_Redo.clear();
+            m_Timeline = std::move(working);
             return true;
         }
 
