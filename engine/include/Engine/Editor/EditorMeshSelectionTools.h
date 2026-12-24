@@ -276,6 +276,85 @@ namespace Engine {
         return true;
     }
 
+    /// Selects the connected flat region containing @p seedFace: faces are
+    /// traversed across shared edges while the dihedral angle between
+    /// adjacent face normals stays within @p maxAngleDegrees. Degenerate
+    /// faces are skipped; invalid mesh/seed/angle returns false.
+    inline bool FindMeshLinkedFlatFaces(const Mesh& mesh, uint32 seedFace,
+                                        float maxAngleDegrees,
+                                        std::vector<uint32>& outFaces) {
+        if (!ValidateMeshIndices(mesh) ||
+            !std::isfinite(maxAngleDegrees) || maxAngleDegrees < 0.0f ||
+            maxAngleDegrees > 180.0f)
+            return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t faceCount = indices.size() / 3u;
+        if (seedFace >= faceCount) return false;
+        Vec3 seedNormal;
+        if (!ComputeMeshFaceNormal(mesh, seedFace, seedNormal)) return false;
+        std::map<uint64, std::vector<uint32>> edgeFaces;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3 + e];
+                const uint32 b = indices[face * 3 + (e + 1) % 3];
+                edgeFaces[MeshSelectionDetail::EdgeKey(a, b)].push_back(
+                    static_cast<uint32>(face));
+            }
+        }
+        const float thresholdCos =
+            std::cos(maxAngleDegrees * 3.14159265358979323846f / 180.0f);
+        std::vector<Vec3> normals(faceCount);
+        std::vector<uint8> hasNormal(faceCount, 0);
+        const auto faceNormal = [&](uint32 face, Vec3& out) {
+            if (face >= faceCount) return false;
+            if (hasNormal[face] == 0) {
+                if (!ComputeMeshFaceNormal(mesh, face, normals[face]))
+                    return false;
+                hasNormal[face] = 1;
+            }
+            out = normals[face];
+            return true;
+        };
+        std::vector<uint32> queue;
+        queue.push_back(seedFace);
+        std::vector<uint32> result;
+        std::unordered_set<uint32> visited;
+        visited.insert(seedFace);
+        normals[seedFace] = seedNormal;
+        hasNormal[seedFace] = 1;
+        size_t head = 0;
+        while (head < queue.size()) {
+            const uint32 face = queue[head++];
+            result.push_back(face);
+            Vec3 currentNormal;
+            if (!faceNormal(face, currentNormal)) continue;
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3 + e];
+                const uint32 b = indices[face * 3 + (e + 1) % 3];
+                const auto it =
+                    edgeFaces.find(MeshSelectionDetail::EdgeKey(a, b));
+                if (it == edgeFaces.end()) continue;
+                for (uint32 neighbor : it->second) {
+                    if (neighbor == face || visited.count(neighbor) != 0)
+                        continue;
+                    Vec3 neighborNormal;
+                    if (!faceNormal(neighbor, neighborNormal)) continue;
+                    const float dot =
+                        (std::max)(-1.0f,
+                                   (std::min)(1.0f, Vec3::Dot(currentNormal,
+                                                              neighborNormal)));
+                    if (dot >= thresholdCos - 1e-5f) {
+                        visited.insert(neighbor);
+                        queue.push_back(neighbor);
+                    }
+                }
+            }
+        }
+        MeshSelectionDetail::SortUnique(result);
+        outFaces = std::move(result);
+        return true;
+    }
+
     /// Selects faces whose geometric normal lies within @p maxAngleDegrees
     /// of @p referenceNormal. Invalid mesh/normal/angle returns false.
     inline bool FindMeshFacesByNormal(const Mesh& mesh,

@@ -461,6 +461,8 @@ namespace Engine {
         /// incident vertices/faces for the current selection mode.
         bool SelectMeshSharpEdges(float thresholdDegrees,
                                   bool includeBoundary = true);
+        /// Selects the connected flat face region containing the active face.
+        bool SelectMeshLinkedFlatFaces(float maxAngleDegrees);
         /// Selects mesh sub-elements inside a screen-space rectangle of the
         /// current selection mode (touch by default, or fully-inside).
         bool SelectMeshSubElementsInScreenRect(
