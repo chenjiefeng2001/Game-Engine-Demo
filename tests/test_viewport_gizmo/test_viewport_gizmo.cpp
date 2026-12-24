@@ -41,6 +41,7 @@ extern "C" {
 #include "Engine/Editor/EditorUvUnwrap.h"
 #include "Engine/Editor/EditorUvEditorState.h"
 #include "Engine/Editor/EditorUvLayoutTools.h"
+#include "Engine/Editor/MaterialGraph/MaterialGraph.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -5088,6 +5089,169 @@ TEST(EditorUvLayoutTools, AlignDistributeStraightenAndPinnedRespect) {
 
     ASSERT_TRUE(state.Undo());
     EXPECT_EQ(state.Document().uvs, beforeRotate);
+}
+
+TEST(MaterialGraphModel, BuildsLinkedPbrGraphAndRejectsInvalidAdds) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 outputId =
+        AddMaterialNode(graph, MaterialNodeKind::Output, Engine::Vec2(400, 40));
+    ASSERT_NE(outputId, 0u);
+    EXPECT_EQ(AddMaterialNode(graph, MaterialNodeKind::Output,
+                              Engine::Vec2(500, 40)),
+              0u)
+        << "second output node must be rejected";
+    EXPECT_EQ(AddMaterialNode(graph, MaterialNodeKind::Count,
+                              Engine::Vec2(0, 0)),
+              0u);
+    EXPECT_EQ(AddMaterialNode(graph, MaterialNodeKind::Color,
+                              Engine::Vec2(0.0f, std::numeric_limits<float>::quiet_NaN())),
+              0u);
+
+    const uint32 colorId =
+        AddMaterialNode(graph, MaterialNodeKind::Color, Engine::Vec2(100, 60));
+    const uint32 roughId = AddMaterialNode(
+        graph, MaterialNodeKind::ConstantFloat, Engine::Vec2(100, 180));
+    ASSERT_NE(colorId, 0u);
+    ASSERT_NE(roughId, 0u);
+    EXPECT_EQ(outputId, 1u);
+    EXPECT_EQ(colorId, 2u) << "rejected adds must not consume ids";
+    EXPECT_EQ(roughId, 3u);
+
+    const float colorValues[4] = {0.2f, 0.5f, 0.8f, 1.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, colorId, colorValues));
+    ASSERT_TRUE(SetMaterialNodeValue(graph, roughId, 0, 0.35f));
+
+    const uint32 baseLink =
+        AddMaterialLink(graph, colorId, 0, outputId, 0);
+    const uint32 roughLink =
+        AddMaterialLink(graph, roughId, 0, outputId, 2);
+    ASSERT_NE(baseLink, 0u);
+    ASSERT_NE(roughLink, 0u);
+    EXPECT_EQ(AddMaterialLink(graph, colorId, 0, outputId, 2), 0u)
+        << "occupied input must fail closed";
+    EXPECT_EQ(AddMaterialLink(graph, colorId, 1, outputId, 0), 0u)
+        << "output pin out of range";
+    EXPECT_EQ(AddMaterialLink(graph, 999, 0, outputId, 0), 0u);
+
+    std::vector<MaterialGraphIssue> issues;
+    EXPECT_TRUE(ValidateMaterialGraph(graph, issues));
+    EXPECT_TRUE(issues.empty());
+
+    const MaterialNodeDesc& desc = GetMaterialNodeDesc(MaterialNodeKind::Output);
+    EXPECT_EQ(desc.inputs.size(), 7u);
+    EXPECT_STREQ(desc.name, "Material Output");
+    EXPECT_TRUE(AreMaterialTypesCompatible(MaterialValueType::Color,
+                                           MaterialValueType::Float));
+    EXPECT_FALSE(AreMaterialTypesCompatible(MaterialValueType::Texture2D,
+                                            MaterialValueType::Vec4));
+
+    EXPECT_TRUE(DisconnectMaterialInput(graph, outputId, 2));
+    EXPECT_EQ(FindMaterialInputLink(graph, outputId, 2), nullptr);
+    EXPECT_TRUE(RemoveMaterialLink(graph, baseLink));
+    EXPECT_EQ(FindMaterialLink(graph, baseLink), nullptr);
+    EXPECT_TRUE(RemoveMaterialNode(graph, roughId));
+    EXPECT_TRUE(graph.links.empty());
+    EXPECT_EQ(FindMaterialNode(graph, roughId), nullptr);
+    EXPECT_TRUE(ValidateMaterialGraph(graph, issues));
+}
+
+TEST(MaterialGraphModel, RejectsCyclesAndDetectsStructuralCorruption) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 a =
+        AddMaterialNode(graph, MaterialNodeKind::Add, Engine::Vec2(0, 0));
+    const uint32 b =
+        AddMaterialNode(graph, MaterialNodeKind::Multiply, Engine::Vec2(100, 0));
+    ASSERT_NE(a, 0u);
+    ASSERT_NE(b, 0u);
+    ASSERT_NE(AddMaterialLink(graph, a, 0, b, 0), 0u);
+    std::string reason;
+    EXPECT_FALSE(CanConnectMaterialPins(graph, b, 0, a, 0, &reason));
+    EXPECT_FALSE(reason.empty());
+    EXPECT_EQ(AddMaterialLink(graph, b, 0, a, 0), 0u);
+    EXPECT_EQ(graph.links.size(), 1u);
+
+    MaterialGraph corrupted = graph;
+    corrupted.links.push_back({99, a, 0, b, 1});
+    corrupted.links.push_back({100, a, 0, b, 1});
+    corrupted.links.push_back({101, a, 5, b, 1});
+    corrupted.links.push_back({102, 777, 0, b, 1});
+    corrupted.nodes.push_back(corrupted.nodes[0]);
+    corrupted.nodes[0].position.x = std::numeric_limits<float>::infinity();
+    corrupted.links.push_back({103, a, 0, a, 0});
+    std::vector<MaterialGraphIssue> issues;
+    EXPECT_FALSE(ValidateMaterialGraph(corrupted, issues));
+    EXPECT_TRUE(HasMaterialGraphErrors(issues));
+    const auto hasCode = [&](const char* code) {
+        return std::any_of(issues.begin(), issues.end(),
+                           [&](const MaterialGraphIssue& issue) {
+                               return issue.code == code;
+                           });
+    };
+    EXPECT_TRUE(hasCode("link.input.occupied"));
+    EXPECT_TRUE(hasCode("link.output.range"));
+    EXPECT_TRUE(hasCode("link.node.missing"));
+    EXPECT_TRUE(hasCode("node.id.duplicate"));
+    EXPECT_TRUE(hasCode("node.params.nonfinite"));
+    EXPECT_TRUE(hasCode("link.self"));
+
+    // A manual cycle across two nodes is detected by validation.
+    MaterialGraph cyclic;
+    const uint32 n1 =
+        AddMaterialNode(cyclic, MaterialNodeKind::Add, Engine::Vec2(0, 0));
+    const uint32 n2 =
+        AddMaterialNode(cyclic, MaterialNodeKind::Add, Engine::Vec2(10, 0));
+    ASSERT_TRUE(AddMaterialLink(cyclic, n1, 0, n2, 0) != 0);
+    cyclic.links.push_back({50, n2, 0, n1, 1});
+    EXPECT_FALSE(ValidateMaterialGraph(cyclic, issues));
+    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(),
+                            [](const MaterialGraphIssue& i) {
+                                return i.code == "graph.cycle";
+                            }));
+}
+
+TEST(MaterialGraphModel, CleanCloneReindexesDeterministically) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out =
+        AddMaterialNode(graph, MaterialNodeKind::Output, Engine::Vec2(300, 0));
+    const uint32 tex =
+        AddMaterialNode(graph, MaterialNodeKind::TextureSample,
+                        Engine::Vec2(40, 0));
+    const uint32 uv =
+        AddMaterialNode(graph, MaterialNodeKind::UV, Engine::Vec2(-80, 0));
+    ASSERT_NE(AddMaterialLink(graph, uv, 0, tex, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 1, out, 6), 0u);
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, tex, "textures/wood.png"));
+
+    MaterialGraph clone;
+    ASSERT_TRUE(CloneMaterialGraphClean(graph, clone));
+    EXPECT_EQ(clone.nodes.size(), 3u);
+    EXPECT_EQ(clone.links.size(), 3u);
+    EXPECT_EQ(clone.nodes[0].id, 1u);
+    EXPECT_EQ(clone.nodes[1].id, 2u);
+    EXPECT_EQ(clone.nodes[2].id, 3u);
+    EXPECT_EQ(clone.nodes[1].texturePath, std::string("textures/wood.png"));
+    std::vector<MaterialGraphIssue> issues;
+    EXPECT_TRUE(ValidateMaterialGraph(clone, issues));
+
+    MaterialGraph clone2;
+    ASSERT_TRUE(CloneMaterialGraphClean(graph, clone2));
+    ASSERT_EQ(clone.nodes.size(), clone2.nodes.size());
+    ASSERT_EQ(clone.links.size(), clone2.links.size());
+    for (size_t i = 0; i < clone.nodes.size(); ++i) {
+        EXPECT_EQ(clone.nodes[i].id, clone2.nodes[i].id);
+        EXPECT_EQ(clone.nodes[i].kind, clone2.nodes[i].kind);
+        EXPECT_EQ(clone.nodes[i].values[0], clone2.nodes[i].values[0]);
+    }
+
+    EXPECT_FALSE(SetMaterialNodeTexturePath(graph, out, "x"));
+    EXPECT_FALSE(SetMaterialNodeValue(graph, uv, 4, 1.0f));
+    EXPECT_FALSE(SetMaterialNodePosition(graph, uv, Engine::Vec2(0.0f,
+        std::numeric_limits<float>::infinity())));
+    EXPECT_FALSE(SetMaterialNodeName(graph, uv, std::string(129, 'x')));
 }
 
 }  // namespace
