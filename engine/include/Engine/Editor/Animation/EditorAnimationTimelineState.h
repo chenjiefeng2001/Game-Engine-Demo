@@ -6,6 +6,7 @@
  */
 
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
+#include "Engine/Editor/Animation/EditorAnimationMarkers.h"
 #include "Engine/Types.h"
 
 #include <algorithm>
@@ -193,6 +194,74 @@ namespace Animation {
             return true;
         }
 
+        // ── Track trim / split (9.480) ──
+        bool TrimSelectedTrack(float32 startTime, float32 endTime) {
+            if (m_Selection.trackId == 0) return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!TrimEditorAnimationTrack(*track, startTime, endTime))
+                return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            if (FindEditorAnimationKeyframe(*track, m_Selection.keyframeId) ==
+                nullptr)
+                m_Selection.keyframeId = 0;
+            return true;
+        }
+        bool SplitSelectedTrackAt(float32 splitTime) {
+            if (!std::isfinite(splitTime) || m_Selection.trackId == 0)
+                return false;
+            const EditorAnimationTrack* source =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!source || source->keyframes.empty()) return false;
+            EditorAnimationTrack left;
+            EditorAnimationTrack right;
+            if (!SplitEditorAnimationTrack(*source, splitTime, left, right))
+                return false;
+            if (left.keyframes.empty() || right.keyframes.empty()) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            left.id = source->id;
+            left.name = source->name + " (Left)";
+            right.id = m_Timeline.nextTrackId++;
+            std::string rightName = source->name + " (Right)";
+            int suffix = 2;
+            while (true) {
+                bool exists = false;
+                for (const EditorAnimationTrack& track : m_Timeline.tracks) {
+                    if (track.name == rightName) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) break;
+                rightName = source->name + " (Right " +
+                            std::to_string(suffix++) + ")";
+            }
+            right.name = rightName;
+            for (EditorAnimationKeyframe& key : right.keyframes)
+                key.id = m_Timeline.nextKeyframeId++;
+            SortEditorAnimationTrackKeyframes(left);
+            SortEditorAnimationTrackKeyframes(right);
+            const uint32 rightId = right.id;
+            *FindEditorAnimationTrack(m_Timeline, m_Selection.trackId) = left;
+            m_Timeline.tracks.push_back(std::move(right));
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            m_Selection.Clear();
+            m_Selection.trackId = rightId;
+            return true;
+        }
+
         // ── Marker / range / event commands ──
         uint32 AddMarker(float32 time, const std::string& name) {
             if (!std::isfinite(time) || name.empty()) return 0;
@@ -212,6 +281,34 @@ namespace Animation {
             for (size_t i = 0; i < m_Timeline.markers.size(); ++i) {
                 if (m_Timeline.markers[i].id == id) {
                     m_Timeline.markers.erase(m_Timeline.markers.begin() +
+                                            static_cast<std::ptrdiff_t>(i));
+                    if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+                    PushUndo(before);
+                    m_Redo.clear();
+                    return true;
+                }
+            }
+            return false;
+        }
+        bool RemoveRange(uint32 id) {
+            EditorAnimationTimeline before = m_Timeline;
+            for (size_t i = 0; i < m_Timeline.ranges.size(); ++i) {
+                if (m_Timeline.ranges[i].id == id) {
+                    m_Timeline.ranges.erase(m_Timeline.ranges.begin() +
+                                            static_cast<std::ptrdiff_t>(i));
+                    if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
+                    PushUndo(before);
+                    m_Redo.clear();
+                    return true;
+                }
+            }
+            return false;
+        }
+        bool RemoveEvent(uint32 id) {
+            EditorAnimationTimeline before = m_Timeline;
+            for (size_t i = 0; i < m_Timeline.events.size(); ++i) {
+                if (m_Timeline.events[i].id == id) {
+                    m_Timeline.events.erase(m_Timeline.events.begin() +
                                             static_cast<std::ptrdiff_t>(i));
                     if (!m_Timeline.IsValid()) { m_Timeline = before; return false; }
                     PushUndo(before);

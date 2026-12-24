@@ -50,6 +50,10 @@ namespace Animation {
         float m_Playhead = 0.0f;
         float m_NewKeyTime = 0.0f;
         float m_NewKeyValue = 0.0f;
+        float m_TrimStart = 0.0f;
+        float m_TrimEnd = 1.0f;
+        char m_EventName[64] = "Event";
+        char m_EventPayload[128] = "";
         bool m_StatusOk = true;
         std::string m_Status = "Animation timeline ready.";
     };

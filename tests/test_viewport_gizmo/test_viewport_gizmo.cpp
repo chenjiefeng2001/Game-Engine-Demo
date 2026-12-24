@@ -6615,6 +6615,83 @@ TEST(EditorAnimationTimelineState, TrackClipboardDuplicateAndDelete) {
     EXPECT_EQ(state.Timeline().tracks.size(), 2u);
 }
 
+TEST(EditorAnimationTimelineState, TrimSplitAndRangeEventCommands) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("X", Engine::AnimationPropertyType::Float);
+    for (uint32 i = 0; i < 4u; ++i)
+        ASSERT_NE(state.AddKeyframe(trackId, static_cast<float>(i),
+                                    {static_cast<float>(i), 0, 0, 1}),
+                  0u);
+    ASSERT_TRUE(state.SelectTrack(trackId));
+    ASSERT_TRUE(state.TrimSelectedTrack(1.0f, 2.0f));
+    const A::EditorAnimationTrack* track =
+        A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_NE(track, nullptr);
+    ASSERT_EQ(track->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 1.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[1].time, 2.0f);
+    ASSERT_TRUE(state.Undo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_EQ(track->keyframes.size(), 4u);
+    ASSERT_TRUE(state.Redo());
+    track = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_EQ(track->keyframes.size(), 2u);
+    ASSERT_TRUE(state.Undo());
+    EXPECT_FALSE(state.TrimSelectedTrack(0.0f, 3.0f));
+    EXPECT_FALSE(state.TrimSelectedTrack(
+        std::numeric_limits<float>::quiet_NaN(), 2.0f));
+
+    A::EditorAnimationTimelineState splitState;
+    const uint32 splitTrack =
+        splitState.AddTrack("Walk", Engine::AnimationPropertyType::Float);
+    for (uint32 i = 0; i < 4u; ++i)
+        ASSERT_NE(splitState.AddKeyframe(splitTrack,
+                                         static_cast<float>(i),
+                                         {static_cast<float>(i), 0, 0, 1}),
+                  0u);
+    ASSERT_TRUE(splitState.SelectTrack(splitTrack));
+    EXPECT_FALSE(splitState.SplitSelectedTrackAt(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(splitState.SplitSelectedTrackAt(10.0f));
+    ASSERT_TRUE(splitState.SplitSelectedTrackAt(1.5f));
+    ASSERT_EQ(splitState.Timeline().tracks.size(), 2u);
+    const A::EditorAnimationTrack* left =
+        A::FindEditorAnimationTrack(splitState.Timeline(), splitTrack);
+    ASSERT_NE(left, nullptr);
+    EXPECT_EQ(left->name, "Walk (Left)");
+    ASSERT_EQ(left->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(left->keyframes[0].time, 0.0f);
+    EXPECT_FLOAT_EQ(left->keyframes[1].time, 1.0f);
+    const uint32 rightId = splitState.GetSelection().trackId;
+    const A::EditorAnimationTrack* right =
+        A::FindEditorAnimationTrack(splitState.Timeline(), rightId);
+    ASSERT_NE(right, nullptr);
+    EXPECT_EQ(right->name, "Walk (Right)");
+    ASSERT_EQ(right->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(right->keyframes[0].time, 0.5f);
+    EXPECT_FLOAT_EQ(right->keyframes[1].time, 1.5f);
+    EXPECT_NE(right->keyframes[0].id, left->keyframes[0].id);
+    ASSERT_TRUE(splitState.Undo());
+    EXPECT_EQ(splitState.Timeline().tracks.size(), 1u);
+    ASSERT_TRUE(splitState.Redo());
+    EXPECT_EQ(splitState.Timeline().tracks.size(), 2u);
+
+    const uint32 rangeId = state.AddRange(0.0f, 1.0f, "Intro");
+    const uint32 eventId = state.AddEvent(0.5f, "Hit", "payload");
+    ASSERT_NE(rangeId, 0u);
+    ASSERT_NE(eventId, 0u);
+    EXPECT_TRUE(state.RemoveRange(rangeId));
+    EXPECT_FALSE(state.RemoveRange(rangeId));
+    EXPECT_TRUE(state.Undo());
+    EXPECT_EQ(state.Timeline().ranges.size(), 1u);
+    EXPECT_TRUE(state.RemoveEvent(eventId));
+    EXPECT_FALSE(state.RemoveEvent(eventId));
+    EXPECT_TRUE(state.Undo());
+    EXPECT_EQ(state.Timeline().events.size(), 1u);
+}
+
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;

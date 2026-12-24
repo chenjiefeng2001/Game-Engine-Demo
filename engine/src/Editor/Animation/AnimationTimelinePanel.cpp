@@ -225,6 +225,70 @@ namespace Animation {
             else
                 SetStatus(false, "", "Add marker failed.");
         }
+        ImGui::Separator();
+        ImGui::InputFloat("Trim Start", &m_TrimStart, 0.1f, 0.0f, "%.2f");
+        ImGui::InputFloat("Trim End", &m_TrimEnd, 0.1f, 0.0f, "%.2f");
+        if (ImGui::Button("Trim Track")) {
+            if (m_State.TrimSelectedTrack(m_TrimStart, m_TrimEnd))
+                SetStatus(true, "Track trimmed.", "");
+            else
+                SetStatus(false, "", "Trim failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Split @ Playhead")) {
+            if (m_State.SplitSelectedTrackAt(m_Playhead))
+                SetStatus(true, "Track split.", "");
+            else
+                SetStatus(false, "", "Split failed.");
+        }
+        ImGui::InputText("Event Name", m_EventName, sizeof(m_EventName));
+        ImGui::InputText("Event Payload", m_EventPayload,
+                         sizeof(m_EventPayload));
+        if (ImGui::Button("Add Event @ Playhead")) {
+            if (m_State.AddEvent(m_Playhead, m_EventName, m_EventPayload) != 0)
+                SetStatus(true, "Event added.", "");
+            else
+                SetStatus(false, "", "Add event failed.");
+        }
+        ImGui::Separator();
+        for (size_t i = 0; i < m_State.Timeline().markers.size(); ++i) {
+            const EditorAnimationMarker& marker =
+                m_State.Timeline().markers[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::Text("%s @ %.2f", marker.name.c_str(), marker.time);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) {
+                m_State.RemoveMarker(marker.id);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        for (size_t i = 0; i < m_State.Timeline().ranges.size(); ++i) {
+            const EditorAnimationRange& range = m_State.Timeline().ranges[i];
+            ImGui::PushID(static_cast<int>(1000 + i));
+            ImGui::Text("%s [%.2f, %.2f]", range.name.c_str(),
+                        range.startTime, range.endTime);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) {
+                m_State.RemoveRange(range.id);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        for (size_t i = 0; i < m_State.Timeline().events.size(); ++i) {
+            const EditorAnimationEvent& event = m_State.Timeline().events[i];
+            ImGui::PushID(static_cast<int>(2000 + i));
+            ImGui::Text("%s @ %.2f", event.name.c_str(), event.time);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) {
+                m_State.RemoveEvent(event.id);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
         ImGui::EndChild();
     }
 
