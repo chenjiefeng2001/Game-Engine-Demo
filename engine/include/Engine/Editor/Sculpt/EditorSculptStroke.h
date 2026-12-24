@@ -58,5 +58,61 @@ namespace Sculpt {
         return true;
     }
 
+    inline bool InvertSculptMask(EditorSculptMesh& mesh) {
+        if (mesh.vertices.empty()) return false;
+        for (SculptVertex& v : mesh.vertices) {
+            const float clamped =
+                (std::max)(0.0f, (std::min)(1.0f, v.mask));
+            v.mask = 1.0f - clamped;
+        }
+        return true;
+    }
+
+    inline bool BlurSculptMask(EditorSculptMesh& mesh, int iterations) {
+        if (iterations <= 0 || mesh.vertices.empty()) return false;
+        std::vector<std::vector<uint32>> adjacency(mesh.vertices.size());
+        for (size_t i = 0; i + 2 < mesh.triangles.size(); i += 3) {
+            const uint32 a = mesh.triangles[i];
+            const uint32 b = mesh.triangles[i + 1];
+            const uint32 c = mesh.triangles[i + 2];
+            if (a >= mesh.vertices.size() || b >= mesh.vertices.size() ||
+                c >= mesh.vertices.size())
+                continue;
+            auto addEdge = [&](uint32 x, uint32 y) {
+                if (std::find(adjacency[x].begin(), adjacency[x].end(), y) ==
+                    adjacency[x].end())
+                    adjacency[x].push_back(y);
+            };
+            addEdge(a, b);
+            addEdge(a, c);
+            addEdge(b, a);
+            addEdge(b, c);
+            addEdge(c, a);
+            addEdge(c, b);
+        }
+        for (int iter = 0; iter < iterations; ++iter) {
+            std::vector<float> next(mesh.vertices.size(), 0.0f);
+            for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+                if (mesh.vertices[i].locked ||
+                    adjacency[i].empty()) {
+                    next[i] = mesh.vertices[i].mask;
+                    continue;
+                }
+                float sum = 0.0f;
+                for (uint32 neighbor : adjacency[i])
+                    sum += mesh.vertices[neighbor].mask;
+                const float average =
+                    sum / static_cast<float>(adjacency[i].size());
+                next[i] = (std::max)(
+                    0.0f, (std::min)(1.0f,
+                                    0.5f * mesh.vertices[i].mask +
+                                        0.5f * average));
+            }
+            for (size_t i = 0; i < mesh.vertices.size(); ++i)
+                mesh.vertices[i].mask = next[i];
+        }
+        return true;
+    }
+
 } // namespace Sculpt
 } // namespace Engine

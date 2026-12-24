@@ -7081,6 +7081,70 @@ TEST(EditorSculptStroke, StrokeMaskAndCompositing) {
     EXPECT_TRUE(S::ApplySculptStroke(mesh, stroke));
 }
 
+TEST(EditorSculptBrush, ClayMirrorSymmetryAndMaskRespect) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(-1, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false}};
+    S::SculptBrushParams params;
+    params.type = S::SculptBrushType::Draw;
+    params.center = Engine::Vec3(1, 0, 0);
+    params.radius = 0.5f;
+    params.strength = 0.5f;
+    params.falloff = 1.0f;
+    S::ApplySculptBrush(mesh, params);
+    EXPECT_GT(mesh.vertices[0].position.z, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].position.z, 0.0f);
+    mesh.vertices[0].position = Engine::Vec3(1, 0, 0);
+    params.mirrorMask = 1u;
+    S::ApplySculptBrush(mesh, params);
+    EXPECT_GT(mesh.vertices[0].position.z, 0.0f);
+    EXPECT_GT(mesh.vertices[1].position.z, 0.0f);
+    EXPECT_NEAR(mesh.vertices[0].position.z, mesh.vertices[1].position.z,
+                1e-5f);
+
+    S::EditorSculptMesh clay;
+    clay.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false}};
+    S::SculptBrushParams clayParams;
+    clayParams.type = S::SculptBrushType::Clay;
+    clayParams.center = Engine::Vec3(0, 0, 0);
+    clayParams.radius = 1.0f;
+    clayParams.strength = 0.5f;
+    S::ApplySculptBrush(clay, clayParams);
+    EXPECT_GT(clay.vertices[0].position.z, 0.0f);
+    EXPECT_TRUE(std::isfinite(clay.vertices[0].position.z));
+
+    S::EditorSculptMesh masked;
+    masked.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 1), 1.0f,
+                        false}};
+    S::ApplySculptBrush(masked, clayParams);
+    EXPECT_FLOAT_EQ(masked.vertices[0].position.z, 0.0f);
+
+    S::EditorSculptMesh maskMesh;
+    maskMesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 0, 1), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 0, 1), 0.5f,
+                        false},
+        S::SculptVertex{Engine::Vec3(0, 1, 0), Engine::Vec3(0, 0, 1), 1.0f,
+                        false}};
+    maskMesh.triangles = {0, 1, 2};
+    ASSERT_TRUE(S::InvertSculptMask(maskMesh));
+    EXPECT_FLOAT_EQ(maskMesh.vertices[0].mask, 1.0f);
+    EXPECT_FLOAT_EQ(maskMesh.vertices[1].mask, 0.5f);
+    EXPECT_FLOAT_EQ(maskMesh.vertices[2].mask, 0.0f);
+    ASSERT_TRUE(S::BlurSculptMask(maskMesh, 1));
+    EXPECT_LT(maskMesh.vertices[0].mask, 1.0f);
+    EXPECT_GT(maskMesh.vertices[2].mask, 0.0f);
+    EXPECT_FALSE(S::BlurSculptMask(maskMesh, 0));
+}
+
 TEST(EditorSculptSerialization, RoundTripsMesh) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;
