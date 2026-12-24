@@ -4151,6 +4151,64 @@ namespace Engine {
         return true;
     }
 
+    /// Screw face region: repeatedly extrudes the current cap by a combined
+    /// rotation around @p axis through @p pivot (@p angleDegrees/steps per
+    /// step) and translation along the axis (@p screwOffset/steps per step),
+    /// bridging consecutive rings. Zero angle with non-zero pitch performs a
+    /// straight stepped extrusion; zero angle and zero pitch are rejected.
+    /// Rejects invalid mesh/faces/axis/pivot/parameters or steps outside
+    /// 1..64; all-or-nothing.
+    inline bool ScrewMeshFaceRegion(Mesh& mesh,
+                                    const std::vector<uint32>& faces,
+                                    int axis, const Vec3& pivot,
+                                    float angleDegrees, uint32 steps,
+                                    float screwOffset) {
+        if (!ValidateMeshIndices(mesh) || faces.empty() || axis < 0 ||
+            axis > 2 || !IsFiniteVec3(pivot) ||
+            !std::isfinite(angleDegrees) || !std::isfinite(screwOffset) ||
+            steps == 0u || steps > 64u ||
+            (angleDegrees == 0.0f && screwOffset == 0.0f))
+            return false;
+        Mesh working = mesh;
+        std::vector<uint32> currentFaces;
+        for (uint32 face : faces) {
+            if (face >= working.GetIndices().size() / 3u) return false;
+            if (std::find(currentFaces.begin(), currentFaces.end(), face) ==
+                currentFaces.end())
+                currentFaces.push_back(face);
+        }
+        if (currentFaces.empty()) return false;
+        const float stepAngle = angleDegrees / static_cast<float>(steps);
+        const float stepOffset = screwOffset / static_cast<float>(steps);
+        if (!std::isfinite(stepAngle) || !std::isfinite(stepOffset) ||
+            (stepAngle == 0.0f && stepOffset == 0.0f))
+            return false;
+        Vec3 axisVector(0.0f, 0.0f, 0.0f);
+        if (axis == 0)
+            axisVector.x = 1.0f;
+        else if (axis == 1)
+            axisVector.y = 1.0f;
+        else
+            axisVector.z = 1.0f;
+        for (uint32 step = 0; step < steps; ++step) {
+            Mat4 transform;
+            if (!MakeRotationAroundAxis(pivot, axis, stepAngle, transform))
+                return false;
+            transform.data[12] += axisVector.x * stepOffset;
+            transform.data[13] += axisVector.y * stepOffset;
+            transform.data[14] += axisVector.z * stepOffset;
+            std::vector<uint32> nextFaces;
+            if (!ExtrudeMeshFaceRegionTransformed(working, currentFaces,
+                                                  transform, &nextFaces))
+                return false;
+            if (nextFaces.empty()) return false;
+            currentFaces = std::move(nextFaces);
+        }
+        if (!ValidateMeshIndices(working)) return false;
+        mesh = std::move(working);
+        return true;
+    }
+
     /// Bends selected vertices around an axis line: the coordinate along
     /// @p bendAxis maps to an arc in the (bendAxis, offsetAxis) plane with
     /// total sweep @p angleDegrees (0 at the minimum bend-axis coordinate,

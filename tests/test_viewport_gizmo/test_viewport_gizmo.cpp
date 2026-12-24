@@ -8877,6 +8877,86 @@ TEST(EditorMeshTopologyOps, SpinFaceRegionSweepsBridgedSegments) {
     EXPECT_FALSE(vp.SpinSelectedMeshFaces(90.0f, 2, 4u));
 }
 
+TEST(EditorMeshTopologyOps, ScrewFaceRegionRevolveTranslateAndWrapper) {
+    using namespace Engine;
+    Mesh screwed = MakeUnitOpenQuad();
+    ASSERT_TRUE(ScrewMeshFaceRegion(screwed, {0, 1}, 2,
+                                    Vec3(0.5f, 0.5f, 0.0f), 360.0f, 4u,
+                                    1.0f));
+    EXPECT_EQ(screwed.GetVertexCount(), 20u);
+    EXPECT_EQ(screwed.GetIndexCount(), 102u);
+    ASSERT_TRUE(ValidateMeshIndices(screwed));
+    const auto loops = FindMeshBoundaryLoops(screwed);
+    ASSERT_EQ(loops.size(), 1u);
+    EXPECT_EQ(loops[0].vertices.size(), 4u);
+    for (float level : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        int count = 0;
+        for (const Vertex3D& v : screwed.GetVertices()) {
+            if (std::fabs(v.position.z - level) < 1e-4f) ++count;
+        }
+        EXPECT_EQ(count, 4) << "level " << level;
+    }
+
+    Mesh translated = MakeUnitOpenQuad();
+    ASSERT_TRUE(ScrewMeshFaceRegion(translated, {0, 1}, 2, Vec3(0, 0, 0),
+                                    0.0f, 2u, 1.0f));
+    EXPECT_EQ(translated.GetVertexCount(), 12u);
+    EXPECT_EQ(translated.GetIndexCount(), 54u);
+    ASSERT_TRUE(ValidateMeshIndices(translated));
+    for (float level : {0.0f, 0.5f, 1.0f}) {
+        int count = 0;
+        for (const Vertex3D& v : translated.GetVertices()) {
+            if (std::fabs(v.position.z - level) < 1e-4f) ++count;
+        }
+        EXPECT_EQ(count, 4) << "translate level " << level;
+    }
+
+    Mesh unchanged = MakeUnitOpenQuad();
+    EXPECT_FALSE(ScrewMeshFaceRegion(unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+                                     0.0f, 4u, 0.0f));
+    EXPECT_FALSE(ScrewMeshFaceRegion(
+        unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+        std::numeric_limits<float>::quiet_NaN(), 4u, 1.0f));
+    EXPECT_FALSE(ScrewMeshFaceRegion(
+        unchanged, {0, 1}, 2, Vec3(0, 0, 0), 90.0f, 4u,
+        std::numeric_limits<float>::infinity()));
+    EXPECT_FALSE(ScrewMeshFaceRegion(unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+                                     90.0f, 0u, 1.0f));
+    EXPECT_FALSE(ScrewMeshFaceRegion(unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+                                     90.0f, 65u, 1.0f));
+    EXPECT_FALSE(ScrewMeshFaceRegion(unchanged, {0, 1}, 3, Vec3(0, 0, 0),
+                                     90.0f, 4u, 1.0f));
+    EXPECT_FALSE(ScrewMeshFaceRegion(
+        unchanged, {0, 1}, 2,
+        Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 90.0f, 4u,
+        1.0f));
+    EXPECT_FALSE(ScrewMeshFaceRegion(unchanged, {99u}, 2, Vec3(0, 0, 0),
+                                     90.0f, 4u, 1.0f));
+    EXPECT_EQ(unchanged.GetVertexCount(), 4u);
+    EXPECT_EQ(unchanged.GetIndexCount(), 6u);
+
+    auto obj = std::make_shared<GameObject>("ScrewObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("screw-faces");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_TRUE(vp.ScrewSelectedMeshFaces(360.0f, 2, 1.0f, 4u));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 20u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 102u);
+    EXPECT_FALSE(vp.ScrewSelectedMeshFaces(360.0f, 2, 1.0f, 4u));
+
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_TRUE(vp.ScrewSelectedMeshFaces(0.0f, 2, 1.0f, 2u));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 12u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 54u);
+}
+
 TEST(EditorMeshTopologyOps, BendDeformerModifierAndWrapper) {
     using namespace Engine;
     auto makeStrip = []() {

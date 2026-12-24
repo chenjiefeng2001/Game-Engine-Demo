@@ -1790,6 +1790,44 @@ bool ViewportPanel::SpinSelectedMeshFaces(float angleDegrees, int32 axis,
       true);
 }
 
+bool ViewportPanel::ScrewSelectedMeshFaces(float angleDegrees, int32 axis,
+                                           float screwOffset, uint32 steps) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return ScrewMeshFaceRegion(m, faces, axis, center, angleDegrees,
+                                   steps, screwOffset);
+      },
+      true);
+}
+
 bool ViewportPanel::InsetSelectedMeshFaceRegion(float fraction) {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement())
@@ -3780,6 +3818,17 @@ void ViewportPanel::HandleViewportContextMenu() {
             SpinSelectedMeshFaces(90.0f, 0, 4u);
           if (ImGui::MenuItem("Y 90 deg x4"))
             SpinSelectedMeshFaces(90.0f, 1, 4u);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Screw Faces", canEdit)) {
+          if (ImGui::MenuItem("Z 360 deg x8 (+1.0)"))
+            ScrewSelectedMeshFaces(360.0f, 2, 1.0f, 8u);
+          if (ImGui::MenuItem("Z 720 deg x16 (+2.0)"))
+            ScrewSelectedMeshFaces(720.0f, 2, 2.0f, 16u);
+          if (ImGui::MenuItem("Z 180 deg x6 (+0.5)"))
+            ScrewSelectedMeshFaces(180.0f, 2, 0.5f, 6u);
+          if (ImGui::MenuItem("X 360 deg x8 (+1.0)"))
+            ScrewSelectedMeshFaces(360.0f, 0, 1.0f, 8u);
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Bevel Face (Inset 25%)", nullptr, false, canEdit))
