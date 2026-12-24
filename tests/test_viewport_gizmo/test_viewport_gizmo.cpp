@@ -69,6 +69,7 @@ extern "C" {
 #include "Engine/Editor/Rig/EditorRigSkinSerialization.h"
 #include "Engine/Editor/Rig/RigSkinPanel.h"
 #include "Engine/Editor/Rig/EditorRigPose.h"
+#include "Engine/Editor/Rig/EditorRigSkeletonBridge.h"
 #include "Engine/Editor/Sculpt/EditorSculptMesh.h"
 #include "Engine/Editor/Sculpt/EditorSculptBrush.h"
 #include "Engine/Editor/Sculpt/EditorSculptStroke.h"
@@ -6814,6 +6815,61 @@ TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
 
     R::EditorRigHierarchy emptyRig;
     EXPECT_FALSE(R::ComputeRigPoseMatrices(emptyRig, world, skinning));
+}
+
+TEST(EditorRigSkeletonBridge, BuildsRuntimeSkeletonMatchingPoseSkinning) {
+    using Engine::Vec3;
+    using Engine::Mat4;
+    namespace R = Engine::Rig;
+    auto pointOf = [](const Mat4& m, const Vec3& p) {
+        return Vec3(m.data[0] * p.x + m.data[4] * p.y + m.data[8] * p.z +
+                        m.data[12],
+                    m.data[1] * p.x + m.data[5] * p.y + m.data[9] * p.z +
+                        m.data[13],
+                    m.data[2] * p.x + m.data[6] * p.y + m.data[10] * p.z +
+                        m.data[14]);
+    };
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform root;
+    root.translation = Vec3(1, 0, 0);
+    root.scale = Vec3(1, 1, 1);
+    ASSERT_NE(R::AddRigBone(rig, "Root", -1, root), 0u);
+    R::EditorRigTransform child;
+    child.translation = Vec3(2, 0, 0);
+    child.scale = Vec3(1, 1, 1);
+    ASSERT_NE(R::AddRigBone(rig, "Child", 0, child), 0u);
+    R::FindRigBone(rig, 1)->localPose.translation = Vec3(5, 0, 0);
+
+    std::vector<Mat4> world;
+    std::vector<Mat4> referenceSkinning;
+    ASSERT_TRUE(
+        R::ComputeRigPoseMatrices(rig, world, referenceSkinning));
+    Engine::Skeleton skeleton;
+    ASSERT_TRUE(R::BuildEngineSkeletonFromRig(rig, skeleton));
+    ASSERT_EQ(skeleton.GetBoneCount(), 2u);
+    ASSERT_EQ(skeleton.GetSkinningMatrices().size(), 2u);
+    EXPECT_EQ(skeleton.GetBone(1).parentIndex, 0);
+    for (size_t i = 0; i < 2u; ++i) {
+        for (int k = 0; k < 16; ++k) {
+            EXPECT_NEAR(skeleton.GetSkinningMatrices()[i].data[k],
+                        referenceSkinning[i].data[k], 1e-4f);
+        }
+    }
+    EXPECT_NEAR(pointOf(skeleton.GetSkinningMatrices()[0], Vec3(1, 0, 0)).x,
+                5.0f, 1e-4f);
+    EXPECT_NEAR(pointOf(skeleton.GetSkinningMatrices()[1], Vec3(3, 0, 0)).x,
+                7.0f, 1e-4f);
+    skeleton.ResetToBindPose();
+    const Vec3 bound =
+        pointOf(skeleton.GetSkinningMatrices()[1], Vec3(2, 3, 4));
+    EXPECT_NEAR(bound.x, 2.0f, 1e-4f);
+    EXPECT_NEAR(bound.y, 3.0f, 1e-4f);
+    EXPECT_NEAR(bound.z, 4.0f, 1e-4f);
+
+    R::EditorRigHierarchy empty;
+    Engine::Skeleton untouched;
+    EXPECT_FALSE(R::BuildEngineSkeletonFromRig(empty, untouched));
+    EXPECT_EQ(untouched.GetBoneCount(), 0u);
 }
 
 TEST(EditorRigHierarchy, ValidatesHierarchyAndReparents) {
