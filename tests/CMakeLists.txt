@@ -539,6 +539,9 @@ add_executable(test_viewport_gizmo
 )
 target_link_libraries(test_viewport_gizmo PRIVATE EngineCore EditorBridge GTest::gtest_main)
 target_include_directories(test_viewport_gizmo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bridge/include)
+if(MSVC)
+    target_compile_options(test_viewport_gizmo PRIVATE /bigobj)
+endif()
 add_test(NAME test_viewport_gizmo COMMAND test_viewport_gizmo)
 if(TARGET EditorBridge AND WIN32)
     add_custom_command(TARGET test_viewport_gizmo POST_BUILD
