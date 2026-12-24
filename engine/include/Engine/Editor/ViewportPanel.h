@@ -301,6 +301,9 @@ namespace Engine {
         bool TwistSelectedMeshVertices(int32 axis, float degrees);
         /// Tapers selected vertices along an axis.
         bool TaperSelectedMeshVertices(int32 axis, float factor);
+        /// Bends selected vertices from one axis into another.
+        bool BendSelectedMeshVertices(int32 bendAxis, int32 offsetAxis,
+                                      float degrees);
         /// Moves the selection so its centroid lands on the 3D cursor.
         bool SnapSelectedMeshVerticesToCursor();
         /// Recomputes the selected mesh's vertex normals from its faces.

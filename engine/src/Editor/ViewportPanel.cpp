@@ -85,6 +85,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Twist: return "Twist";
     case MeshModifierType::Taper: return "Taper";
     case MeshModifierType::RadialArray: return "Radial Array";
+    case MeshModifierType::Bend: return "Bend";
   }
   return "?";
 }
@@ -2215,6 +2216,38 @@ bool ViewportPanel::TaperSelectedMeshVertices(int32 axis, float factor) {
       false);
 }
 
+bool ViewportPanel::BendSelectedMeshVertices(int32 bendAxis,
+                                             int32 offsetAxis,
+                                             float degrees) {
+  if (!CanEditSelectedMeshElement() || bendAxis < 0 || bendAxis > 2 ||
+      offsetAxis < 0 || offsetAxis > 2 || bendAxis == offsetAxis)
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return BendMeshVertices(m, vertices, bendAxis, offsetAxis, degrees,
+                                center);
+      },
+      false);
+}
+
 bool ViewportPanel::SnapSelectedMeshVerticesToCursor() {
   if (!CanEditSelectedMeshElement()) return false;
   auto selected = m_SelectedObject.lock();
@@ -3700,6 +3733,10 @@ void ViewportPanel::HandleViewportContextMenu() {
               if (ImGui::MenuItem("Radial Array Z 6 @ 60 deg"))
                 stack->Add({MeshModifierType::RadialArray, 60.0f, true, 2,
                             6u});
+              if (ImGui::MenuItem("Bend 45 deg (X->Y)"))
+                stack->Add({MeshModifierType::Bend, 45.0f, true, 0});
+              if (ImGui::MenuItem("Bend 45 deg (Z->X)"))
+                stack->Add({MeshModifierType::Bend, 45.0f, true, 2});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
@@ -3767,6 +3804,15 @@ void ViewportPanel::HandleViewportContextMenu() {
             TwistSelectedMeshVertices(0, 45.0f);
           if (ImGui::MenuItem("Y 45 deg"))
             TwistSelectedMeshVertices(1, 45.0f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Bend Selection", canEdit)) {
+          if (ImGui::MenuItem("X into Y 45 deg"))
+            BendSelectedMeshVertices(0, 1, 45.0f);
+          if (ImGui::MenuItem("Y into Z 45 deg"))
+            BendSelectedMeshVertices(1, 2, 45.0f);
+          if (ImGui::MenuItem("Z into X 45 deg"))
+            BendSelectedMeshVertices(2, 0, 45.0f);
           ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Taper Selection", canEdit)) {
