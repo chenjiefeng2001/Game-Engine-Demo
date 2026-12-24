@@ -88,6 +88,36 @@ namespace Animation {
         ImGui::SetNextItemWidth(80.0f);
         ImGui::InputFloat("Playhead", &m_Playhead, 0.05f, 0.0f, "%.2f");
         if (!std::isfinite(m_Playhead) || m_Playhead < 0.0f) m_Playhead = 0.0f;
+        ImGui::SameLine();
+        if (ImGui::Button("Auto Tangents")) {
+            bool applied = false;
+            bool failed = false;
+            for (EditorAnimationTrack& track : m_State.Timeline().tracks) {
+                if (track.keyframes.size() < 2u) continue;
+                if (ComputeAutoAnimationTangents(track))
+                    applied = true;
+                else
+                    failed = true;
+            }
+            if (applied && !failed)
+                SetStatus(true, "Auto tangents computed.", "");
+            else
+                SetStatus(false, "", "Auto tangents unavailable or failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Linear Tangents")) {
+            bool applied = false;
+            for (EditorAnimationTrack& track : m_State.Timeline().tracks) {
+                if (track.keyframes.empty()) continue;
+                if (ApplyAnimationTangentPreset(
+                        track, EditorAnimationTangentMode::Linear))
+                    applied = true;
+            }
+            if (applied)
+                SetStatus(true, "Linear tangents applied.", "");
+            else
+                SetStatus(false, "", "No tracks with keyframes.");
+        }
     }
 
     void AnimationTimelinePanel::DrawTrackList() {

@@ -9,6 +9,7 @@
 #include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineSerialization.h"
+#include "Engine/Editor/Animation/EditorAnimationTangents.h"
 
 #include <imgui.h>
 #include <string>
