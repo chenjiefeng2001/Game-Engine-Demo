@@ -21,7 +21,8 @@ namespace Sculpt {
         Smooth,
         Pinch,
         Flatten,
-        Grab
+        Grab,
+        Clay
     };
 
     struct SculptBrushParams {
@@ -32,6 +33,8 @@ namespace Sculpt {
         float32 strength = 0.5f;
         float32 falloff = 2.0f;
         Vec3 flattenNormal{0, 1, 0};
+        /// Symmetry bits: 1=X, 2=Y, 4=Z reflection of the brush center.
+        uint32 mirrorMask = 0u;
     };
 
     inline float32 SculptBrushFalloff(float32 distance, float32 radius,
@@ -44,56 +47,81 @@ namespace Sculpt {
     inline void ApplySculptBrush(EditorSculptMesh& mesh,
                                  const SculptBrushParams& params) {
         if (params.radius <= 0.0f) return;
-        // flatten normal default to average normal in radius
-        Vec3 flatNormal = params.flattenNormal;
-        if (params.type == SculptBrushType::Flatten) {
-            Vec3 sum{0, 0, 0};
-            int count = 0;
-            for (const SculptVertex& v : mesh.vertices) {
-                if (Vec3::Length(v.position - params.center) < params.radius) {
-                    sum += v.normal;
-                    ++count;
+        Vec3 centers[8];
+        int centerCount = 0;
+        for (uint32 mask = 0u; mask < 8u; ++mask) {
+            if ((mask & ~params.mirrorMask) != 0u) continue;
+            Vec3 center = params.center;
+            if ((mask & 1u) != 0u) center.x = -center.x;
+            if ((mask & 2u) != 0u) center.y = -center.y;
+            if ((mask & 4u) != 0u) center.z = -center.z;
+            bool duplicate = false;
+            for (int i = 0; i < centerCount; ++i) {
+                if (Vec3::Length(centers[i] - center) <= 1e-8f) {
+                    duplicate = true;
+                    break;
                 }
             }
-            if (count > 0 && Vec3::Length(sum) > 1e-8f)
-                flatNormal = Vec3::Normalize(sum);
+            if (!duplicate) centers[centerCount++] = center;
         }
-        for (SculptVertex& v : mesh.vertices) {
-            if (v.locked) continue;
-            const float32 dist = Vec3::Length(v.position - params.center);
-            const float32 f = SculptBrushFalloff(dist, params.radius, params.falloff);
-            if (f <= 0.0f) continue;
-            const float32 amount = params.strength * f;
-            switch (params.type) {
-                case SculptBrushType::Draw:
-                    v.position += v.normal * amount;
-                    break;
-                case SculptBrushType::Inflate:
-                    v.position += v.normal * amount * 0.5f;
-                    break;
-                case SculptBrushType::Smooth: {
-                    // simple laplacian-ish: move toward average neighbor position
-                    // without adjacency, nudge toward center of radius
-                    const Vec3 toCenter = params.center - v.position;
-                    v.position += toCenter * (amount * 0.1f);
-                    break;
+        for (int c = 0; c < centerCount; ++c) {
+            const Vec3& center = centers[c];
+            Vec3 flatNormal = params.flattenNormal;
+            if (params.type == SculptBrushType::Flatten ||
+                params.type == SculptBrushType::Clay) {
+                Vec3 sum{0, 0, 0};
+                int count = 0;
+                for (const SculptVertex& v : mesh.vertices) {
+                    if (Vec3::Length(v.position - center) < params.radius) {
+                        sum += v.normal;
+                        ++count;
+                    }
                 }
-                case SculptBrushType::Pinch:
-                    v.position += (params.center - v.position) * amount * 0.1f;
-                    break;
-                case SculptBrushType::Flatten: {
-                    const float32 signedDist = Vec3::Dot(v.position - params.center,
-                                                         flatNormal);
-                    v.position -= flatNormal * (signedDist * amount);
-                    break;
-                }
-                case SculptBrushType::Grab:
-                    v.position += params.grabDelta * amount;
-                    break;
+                if (count > 0 && Vec3::Length(sum) > 1e-8f)
+                    flatNormal = Vec3::Normalize(sum);
             }
-            if (v.mask > 0.0f) {
-                // mask reduces effect
-                v.position = v.position; // placeholder no-op
+            for (SculptVertex& v : mesh.vertices) {
+                if (v.locked) continue;
+                const float32 dist = Vec3::Length(v.position - center);
+                const float32 f =
+                    SculptBrushFalloff(dist, params.radius, params.falloff);
+                if (f <= 0.0f) continue;
+                const float32 maskFactor =
+                    1.0f - (std::max)(0.0f, (std::min)(1.0f, v.mask));
+                const float32 amount = params.strength * f * maskFactor;
+                if (amount <= 0.0f) continue;
+                switch (params.type) {
+                    case SculptBrushType::Draw:
+                        v.position += v.normal * amount;
+                        break;
+                    case SculptBrushType::Inflate:
+                        v.position += v.normal * amount * 0.5f;
+                        break;
+                    case SculptBrushType::Smooth: {
+                        const Vec3 toCenter = center - v.position;
+                        v.position += toCenter * (amount * 0.1f);
+                        break;
+                    }
+                    case SculptBrushType::Pinch:
+                        v.position += (center - v.position) * amount * 0.1f;
+                        break;
+                    case SculptBrushType::Flatten: {
+                        const float32 signedDist =
+                            Vec3::Dot(v.position - center, flatNormal);
+                        v.position -= flatNormal * (signedDist * amount);
+                        break;
+                    }
+                    case SculptBrushType::Grab:
+                        v.position += params.grabDelta * amount;
+                        break;
+                    case SculptBrushType::Clay: {
+                        const float32 signedDist =
+                            Vec3::Dot(v.position - center, flatNormal);
+                        v.position -= flatNormal * (signedDist * amount);
+                        v.position += flatNormal * (amount * 0.15f);
+                        break;
+                    }
+                }
             }
         }
     }

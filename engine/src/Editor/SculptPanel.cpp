@@ -42,7 +42,7 @@ namespace Sculpt {
 
     void SculptPanel::DrawToolbar() {
         const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch", "Flatten",
-                               "Grab"};
+                               "Grab", "Clay"};
         int typeIndex = static_cast<int>(m_Brush.type);
         ImGui::Combo("Brush", &typeIndex, types, IM_ARRAYSIZE(types));
         m_Brush.type = static_cast<SculptBrushType>(typeIndex);
@@ -50,6 +50,17 @@ namespace Sculpt {
         ImGui::SliderFloat("Radius", &m_Brush.radius, 0.1f, 5.0f);
         ImGui::SameLine();
         ImGui::SliderFloat("Strength", &m_Brush.strength, 0.0f, 1.0f);
+        ImGui::SameLine();
+        bool mirrorX = (m_Brush.mirrorMask & 1u) != 0u;
+        bool mirrorY = (m_Brush.mirrorMask & 2u) != 0u;
+        bool mirrorZ = (m_Brush.mirrorMask & 4u) != 0u;
+        if (ImGui::Checkbox("Mirror X", &mirrorX) |
+            ImGui::Checkbox("Mirror Y", &mirrorY) |
+            ImGui::Checkbox("Mirror Z", &mirrorZ)) {
+            m_Brush.mirrorMask = (mirrorX ? 1u : 0u) |
+                                 (mirrorY ? 2u : 0u) |
+                                 (mirrorZ ? 4u : 0u);
+        }
         ImGui::SameLine();
         if (ImGui::Button("Smooth Mesh")) {
             if (SmoothSculptMesh(m_Mesh, 1)) SetStatus(true, "Mesh smoothed.", "");
@@ -59,6 +70,16 @@ namespace Sculpt {
         if (ImGui::Button("Clear Mask")) {
             if (ClearSculptMask(m_Mesh)) SetStatus(true, "Mask cleared.", "");
             else SetStatus(false, "", "Clear mask failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Invert Mask")) {
+            if (InvertSculptMask(m_Mesh)) SetStatus(true, "Mask inverted.", "");
+            else SetStatus(false, "", "Invert mask failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Blur Mask")) {
+            if (BlurSculptMask(m_Mesh, 1)) SetStatus(true, "Mask blurred.", "");
+            else SetStatus(false, "", "Blur mask failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Load Selected Mesh")) {
