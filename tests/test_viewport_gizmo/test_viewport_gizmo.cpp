@@ -36,6 +36,7 @@ extern "C" {
 #include "Engine/Editor/EditorIncrementalTransaction.h"
 #include "Engine/Editor/EditorSurfaceBrush.h"
 #include "Engine/Editor/EditorUvDocument.h"
+#include "Engine/Editor/EditorUvSelection.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -4186,6 +4187,177 @@ TEST(EditorUvDocument, OverlapAndDegenerateMetricsAreExact) {
     ASSERT_TRUE(Engine::ComputeUvDocumentMetrics(mesh, doc, metrics));
     EXPECT_EQ(metrics.overlappingPairs, 0u);
     EXPECT_FLOAT_EQ(metrics.overlappingUvArea, 0.0f);
+}
+
+TEST(EditorUvSelection, SelectsElementsByModeMarqueeAndPicks) {
+    Engine::UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {Engine::Vec2(0.1f, 0.1f), Engine::Vec2(0.9f, 0.1f),
+               Engine::Vec2(0.1f, 0.9f), Engine::Vec2(0.9f, 0.9f)};
+    doc.triangles = {0, 1, 2, 1, 3, 2};
+    Engine::UvSelectionController controller(doc);
+    ASSERT_TRUE(controller.IsBound());
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Vertex));
+    const Engine::Canvas2DRect lowerLeft =
+        Engine::Canvas2DRect::FromCorners(Engine::Vec2(0.0f, 0.0f),
+                                          Engine::Vec2(0.5f, 0.5f));
+    ASSERT_TRUE(controller.SelectInRect(lowerLeft));
+    EXPECT_EQ(controller.SelectedVertices(),
+              (std::vector<uint32>{0}));
+    ASSERT_TRUE(controller.PickNearestVertex(
+        Engine::Vec2(0.9f, 0.1f), 0.05f));
+    EXPECT_EQ(controller.SelectedVertices(),
+              (std::vector<uint32>{1}));
+    ASSERT_TRUE(controller.PickNearestVertex(
+        Engine::Vec2(0.1f, 0.9f), 0.05f, true));
+    EXPECT_EQ(controller.SelectedVertices(),
+              (std::vector<uint32>{1, 2}));
+    EXPECT_FALSE(controller.PickNearestVertex(
+        Engine::Vec2(0.5f, 0.5f), 0.01f, false));
+    EXPECT_TRUE(controller.SelectedVertices().empty())
+        << "non-additive miss clears selection";
+    EXPECT_FALSE(controller.SelectInRect(Engine::Canvas2DRect::FromCorners(
+        Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f),
+        Engine::Vec2(1.0f, 1.0f))));
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Edge));
+    ASSERT_TRUE(controller.SelectInRect(Engine::Canvas2DRect::FromCorners(
+        Engine::Vec2(0.4f, 0.0f), Engine::Vec2(0.6f, 0.2f))));
+    ASSERT_EQ(controller.SelectedEdges().size(), 1u);
+    EXPECT_EQ(controller.SelectedEdges()[0], (Engine::UvEdge{0, 1}));
+    EXPECT_FALSE(controller.SelectEdges({{0, 3}}))
+        << "non-topology edge rejects";
+    EXPECT_EQ(controller.SelectedEdges().size(), 1u)
+        << "rejected selection preserves previous state";
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Face));
+    ASSERT_TRUE(controller.SelectInRect(lowerLeft));
+    EXPECT_EQ(controller.SelectedFaces(), (std::vector<uint32>{0}));
+    ASSERT_TRUE(controller.PickFaceAt(Engine::Vec2(0.8f, 0.8f)));
+    EXPECT_EQ(controller.SelectedFaces(), (std::vector<uint32>{1}));
+    EXPECT_FALSE(controller.SelectFaces({99}));
+    EXPECT_EQ(controller.SelectedFaces(), (std::vector<uint32>{1}));
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Island));
+    ASSERT_TRUE(controller.SelectAll());
+    EXPECT_EQ(controller.SelectedIslands(), (std::vector<uint32>{0}));
+    EXPECT_GT(controller.Document().triangles.size(), 0u);
+}
+
+TEST(EditorUvSelection, TransformsRespectPinsAndUndoInSparseSteps) {
+    Engine::UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {Engine::Vec2(0.0f, 0.0f), Engine::Vec2(1.0f, 0.0f),
+               Engine::Vec2(0.0f, 1.0f), Engine::Vec2(1.0f, 1.0f)};
+    doc.triangles = {0, 1, 2, 1, 3, 2};
+    Engine::UvSelectionController controller(doc);
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Vertex));
+
+    ASSERT_TRUE(controller.SelectVertices({1}));
+    ASSERT_TRUE(controller.PinSelectedVertices());
+    EXPECT_TRUE(controller.IsPinned(1));
+    ASSERT_TRUE(controller.SelectVertices({1, 2}));
+    ASSERT_TRUE(controller.MoveSelected(Engine::Vec2(1.0f, 0.0f)));
+    EXPECT_FLOAT_EQ(doc.uvs[1].x, 1.0f) << "pinned vertex did not move";
+    EXPECT_FLOAT_EQ(doc.uvs[2].x, 1.0f);
+    EXPECT_FLOAT_EQ(doc.uvs[2].y, 1.0f);
+    ASSERT_TRUE(controller.Undo());
+    EXPECT_FLOAT_EQ(doc.uvs[2].x, 0.0f);
+    ASSERT_TRUE(controller.CanRedo());
+    ASSERT_TRUE(controller.Redo());
+    EXPECT_FLOAT_EQ(doc.uvs[2].x, 1.0f);
+
+    ASSERT_TRUE(controller.RotateSelected(
+        90.0f, Engine::Vec2(0.5f, 0.5f)));
+    EXPECT_NEAR(doc.uvs[2].x, 0.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].y, 1.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(doc.uvs[1].x, 1.0f) << "pin still blocks rotation";
+    ASSERT_TRUE(controller.Undo());
+
+    ASSERT_TRUE(controller.ScaleSelected(
+        Engine::Vec2(2.0f, 3.0f), Engine::Vec2(0.0f, 0.0f)));
+    EXPECT_NEAR(doc.uvs[2].x, 2.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].y, 3.0f, 1e-5f);
+    ASSERT_TRUE(controller.Undo());
+    EXPECT_NEAR(doc.uvs[2].x, 1.0f, 1e-5f);
+    EXPECT_NEAR(doc.uvs[2].y, 1.0f, 1e-5f);
+
+    ASSERT_TRUE(controller.SelectVertices({1}));
+    ASSERT_TRUE(controller.UnpinSelectedVertices());
+    EXPECT_FALSE(controller.UnpinSelectedVertices());
+    ASSERT_TRUE(controller.MoveSelected(Engine::Vec2(-0.3f, -0.1f)));
+    EXPECT_NEAR(doc.uvs[1].x, 0.7f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[1].y, -0.1f, 1e-6f);
+    ASSERT_TRUE(controller.SnapSelectedToGrid(0.25f));
+    EXPECT_NEAR(doc.uvs[1].x, 0.75f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.0f, 1e-6f);
+    ASSERT_TRUE(controller.Undo());
+    EXPECT_NEAR(doc.uvs[1].x, 0.7f, 1e-6f);
+    ASSERT_TRUE(controller.SnapSelectedToPixels(8, 4));
+    EXPECT_NEAR(doc.uvs[1].x, 0.75f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.0f, 1e-6f);
+    ASSERT_TRUE(controller.Undo());
+
+    const float beforeX = doc.uvs[1].x;
+    const float beforeY = doc.uvs[1].y;
+    EXPECT_FALSE(controller.MoveSelected(Engine::Vec2(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f)));
+    EXPECT_FALSE(controller.RotateSelected(1.0f, Engine::Vec2(
+        std::numeric_limits<float>::infinity(), 0.0f)));
+    EXPECT_FALSE(controller.SnapSelectedToGrid(0.0f));
+    EXPECT_FALSE(controller.SnapSelectedToPixels(0, 4));
+    EXPECT_FLOAT_EQ(doc.uvs[1].x, beforeX);
+    EXPECT_FLOAT_EQ(doc.uvs[1].y, beforeY);
+
+    ASSERT_TRUE(controller.PinSelectedVertices());
+    const float pinnedX = doc.uvs[1].x;
+    EXPECT_FALSE(controller.MoveSelected(Engine::Vec2(5.0f, 5.0f)));
+    EXPECT_FLOAT_EQ(doc.uvs[1].x, pinnedX);
+}
+
+TEST(EditorUvSelection, SyncsWithMeshSelectionBothWays) {
+    Engine::UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {Engine::Vec2(0.1f, 0.1f), Engine::Vec2(0.9f, 0.1f),
+               Engine::Vec2(0.1f, 0.9f), Engine::Vec2(0.9f, 0.9f)};
+    doc.triangles = {0, 1, 2, 1, 3, 2};
+    Engine::UvSelectionController controller(doc);
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Face));
+    ASSERT_TRUE(controller.SyncFromMeshSelection({}, {1}));
+    EXPECT_EQ(controller.SelectedFaces(), (std::vector<uint32>{1}));
+    EXPECT_EQ(controller.SelectedIslands(), (std::vector<uint32>{0}));
+
+    std::vector<uint32> meshVertices = {7};
+    std::vector<uint32> meshFaces = {7};
+    ASSERT_TRUE(controller.SyncToMeshSelection(meshVertices, meshFaces));
+    EXPECT_EQ(meshVertices, (std::vector<uint32>{1, 2, 3}));
+    EXPECT_EQ(meshFaces, (std::vector<uint32>{1}));
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Vertex));
+    ASSERT_TRUE(controller.SyncFromMeshSelection({2}, {}));
+    ASSERT_TRUE(controller.SyncToMeshSelection(meshVertices, meshFaces));
+    EXPECT_EQ(meshVertices, (std::vector<uint32>{2}));
+    EXPECT_TRUE(meshFaces.empty());
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Edge));
+    ASSERT_TRUE(controller.SyncFromMeshSelection({0, 1}, {}));
+    ASSERT_EQ(controller.SelectedEdges().size(), 1u);
+    EXPECT_EQ(controller.SelectedEdges()[0], (Engine::UvEdge{0, 1}));
+    ASSERT_TRUE(controller.SyncToMeshSelection(meshVertices, meshFaces));
+    EXPECT_EQ(meshVertices, (std::vector<uint32>{0, 1}));
+
+    ASSERT_TRUE(controller.SetMode(Engine::UvSelectionMode::Island));
+    ASSERT_TRUE(controller.SyncFromMeshSelection({}, {1}));
+    ASSERT_TRUE(controller.SyncToMeshSelection(meshVertices, meshFaces));
+    EXPECT_EQ(meshVertices, (std::vector<uint32>{0, 1, 2, 3}));
+    EXPECT_EQ(meshFaces, (std::vector<uint32>{0, 1}));
+
+    EXPECT_FALSE(controller.SyncFromMeshSelection({}, {99}));
+    EXPECT_FALSE(controller.SyncFromMeshSelection({99}, {}));
+    ASSERT_TRUE(controller.SyncToMeshSelection(meshVertices, meshFaces));
+    EXPECT_EQ(meshFaces, (std::vector<uint32>{0, 1}))
+        << "failed sync must not mutate selection";
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
