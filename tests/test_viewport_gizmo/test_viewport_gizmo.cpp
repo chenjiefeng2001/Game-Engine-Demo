@@ -52,6 +52,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
+#include "Engine/Editor/EditorMeshCircleSelect.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
@@ -8659,6 +8660,102 @@ TEST(ViewportPanelMeshEdit, BoxSelectIntegratesWithSubElements) {
         viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f, false,
         true));
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+}
+
+TEST(EditorMeshCircleSelect, SelectsSubElementsInScreenCircle) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(3);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(0.4f, 0, 0);
+    vertices[2].position = Vec3(0, 0.4f, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    const Mesh mesh(vertices, {0, 1, 2});
+    const Mat4 world;
+    const Mat4 viewProjection;
+    std::vector<uint32> ids;
+
+    ASSERT_TRUE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u}));
+    ASSERT_TRUE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 21.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u, 1u, 2u}));
+
+    ASSERT_TRUE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Edge, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u, 2u}));
+    ASSERT_TRUE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 21.0f,
+        SelectionMode::Edge, ids, true));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u, 1u, 2u}));
+
+    ASSERT_TRUE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Face, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u}));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Face, ids, true));
+    ASSERT_TRUE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 21.0f,
+        SelectionMode::Face, ids, true));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u}));
+
+    ids = {99u};
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 0.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f,
+        std::numeric_limits<float>::quiet_NaN(), SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f,
+        std::numeric_limits<float>::quiet_NaN(), 50.0f, 10.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 0.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Vertex, ids));
+    Mat4 nanMatrix = viewProjection;
+    nanMatrix.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, nanMatrix, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 0.0f, 0.0f, 1.0f,
+        SelectionMode::Vertex, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{99u}));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenCircle(
+        mesh, world, viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f,
+        SelectionMode::Object, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{99u}));
+
+    auto obj = std::make_shared<GameObject>("CircleSelectObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(mesh));
+    ViewportPanel vp("circle-select");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenCircle(
+        viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f));
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].index, 0u);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenCircle(
+        viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 21.0f, true));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 3u);
+    EXPECT_FALSE(vp.SelectMeshSubElementsInScreenCircle(
+        viewProjection, 0.0f, 100.0f, 50.0f, 50.0f, 10.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 3u);
+    vp.SetSelectionMode(SelectionMode::Face);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenCircle(
+        viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    EXPECT_FALSE(vp.SelectMeshSubElementsInScreenCircle(
+        viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f, false, true));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
 }
 
 TEST(EditorMeshSnap, RaycastClosestPointAndVertexSnap) {
