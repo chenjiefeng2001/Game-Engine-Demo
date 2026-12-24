@@ -37,6 +37,7 @@ namespace Engine {
         bool materialGraph  = false;  // Material graph editor (9.419)
         bool animationTimeline = false; // Animation timeline editor (9.426)
         bool rigSkin           = false; // Rig and skin editor (9.433)
+        bool sculpt            = false; // Sculpt editor (9.439)
 
         // ── 场景面板 ──
         bool sceneManager    = true;

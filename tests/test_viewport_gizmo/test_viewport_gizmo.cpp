@@ -62,6 +62,12 @@ extern "C" {
 #include "Engine/Editor/Rig/EditorSkinWeightDiagnostics.h"
 #include "Engine/Editor/Rig/EditorRigSkinSerialization.h"
 #include "Engine/Editor/Rig/RigSkinPanel.h"
+#include "Engine/Editor/Sculpt/EditorSculptMesh.h"
+#include "Engine/Editor/Sculpt/EditorSculptBrush.h"
+#include "Engine/Editor/Sculpt/EditorSculptStroke.h"
+#include "Engine/Editor/Sculpt/EditorSculptCompositing.h"
+#include "Engine/Editor/Sculpt/EditorSculptSerialization.h"
+#include "Engine/Editor/Sculpt/SculptPanel.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -6830,6 +6836,99 @@ TEST(RigSkinPanel, InitializesAndHidesByDefault) {
     panel.SetVisible(true);
     EXPECT_TRUE(panel.IsVisible());
     EXPECT_FALSE(panel.Rig().bones.empty());
+}
+
+TEST(EditorSculptMesh, ValidatesAndComputesNormals) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0,0,0), Engine::Vec3(0,1,0), 0.0f, false},
+        S::SculptVertex{Engine::Vec3(1,0,0), Engine::Vec3(0,1,0), 0.0f, false},
+        S::SculptVertex{Engine::Vec3(0,0,1), Engine::Vec3(0,1,0), 0.0f, false}};
+    mesh.triangles = {0, 1, 2};
+    EXPECT_TRUE(mesh.IsValid());
+    S::ComputeSculptNormals(mesh);
+    for (const S::SculptVertex& v : mesh.vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-5f);
+    S::EditorSculptMesh bad = mesh;
+    bad.triangles.push_back(99);
+    EXPECT_FALSE(bad.IsValid());
+}
+
+TEST(EditorSculptBrush, AppliesBrushTypes) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0,0,0), Engine::Vec3(0,1,0), 0.0f, false}};
+    mesh.triangles = {};
+    const Engine::Vec3 before = mesh.vertices[0].position;
+    S::SculptBrushParams params;
+    params.type = S::SculptBrushType::Draw;
+    params.center = Engine::Vec3(0,0,0);
+    params.radius = 1.0f;
+    params.strength = 0.5f;
+    S::ApplySculptBrush(mesh, params);
+    EXPECT_TRUE(mesh.vertices[0].position.y > before.y);
+}
+
+TEST(EditorSculptStroke, StrokeMaskAndCompositing) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0,0,0), Engine::Vec3(0,1,0), 0.0f, false}};
+    mesh.triangles = {};
+    EXPECT_TRUE(S::PaintSculptMask(mesh, Engine::Vec3(0,0,0), 1.0f, 0.5f));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.5f);
+    EXPECT_TRUE(S::ClearSculptMask(mesh));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.0f);
+
+    S::SculptStroke stroke;
+    S::SculptBrushParams params;
+    params.type = S::SculptBrushType::Inflate;
+    params.center = Engine::Vec3(0,0,0);
+    params.radius = 1.0f;
+    params.strength = 0.2f;
+    S::SculptStrokePoint point;
+    point.position = Engine::Vec3(0,0,0);
+    point.brush = params;
+    S::BeginSculptStroke(stroke, point);
+    S::AppendSculptStrokePoint(stroke, point);
+    S::EndSculptStroke(stroke);
+    EXPECT_FALSE(stroke.active);
+    EXPECT_TRUE(S::ApplySculptStroke(mesh, stroke));
+}
+
+TEST(EditorSculptSerialization, RoundTripsMesh) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0,0,0), Engine::Vec3(0,1,0), 0.25f, false},
+        S::SculptVertex{Engine::Vec3(1,0,0), Engine::Vec3(0,1,0), 0.0f, true},
+        S::SculptVertex{Engine::Vec3(0,0,1), Engine::Vec3(0,1,0), 0.0f, false}};
+    mesh.triangles = {0, 1, 2};
+    nlohmann::json json;
+    ASSERT_TRUE(S::SerializeSculptMeshToJson(mesh, json));
+    S::EditorSculptMesh loaded;
+    ASSERT_TRUE(S::DeserializeSculptMeshFromJson(json, loaded));
+    EXPECT_EQ(loaded.vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(loaded.vertices[0].mask, 0.25f);
+    EXPECT_TRUE(loaded.vertices[1].locked);
+    const auto issues = S::DiagnoseSculptMesh(loaded);
+    EXPECT_TRUE(issues.empty());
+    std::string path = "build/sculpt_roundtrip.json";
+    ASSERT_TRUE(S::SaveSculptMeshToFile(mesh, path));
+    S::EditorSculptMesh fileLoaded;
+    ASSERT_TRUE(S::LoadSculptMeshFromFile(path, fileLoaded));
+    EXPECT_EQ(fileLoaded.triangles.size(), 3u);
+}
+
+TEST(SculptPanel, InitializesAndHidesByDefault) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    EXPECT_FALSE(panel.IsVisible());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_FALSE(panel.Mesh().vertices.empty());
 }
 
 }  // namespace

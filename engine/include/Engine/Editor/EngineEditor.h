@@ -27,6 +27,7 @@
 #include "Engine/Editor/Animation/AnimationEditorPanel.h"
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
 #include "Engine/Editor/Rig/RigSkinPanel.h"
+#include "Engine/Editor/Sculpt/SculptPanel.h"
 #include "Engine/Editor/UvEditorPanel.h"
 #include "Engine/Editor/MaterialGraphPanel.h"
 #include "Engine/Core/EventBus.h"
@@ -151,6 +152,7 @@ namespace Engine {
         Animation::AnimationEditorPanel m_AnimationEditorPanel;
         Animation::AnimationTimelinePanel m_AnimationTimelinePanel;
         Rig::RigSkinPanel m_RigSkinPanel;
+        Sculpt::SculptPanel m_SculptPanel;
         UvEditorPanel m_UvEditorPanel;
         MaterialGraphPanel m_MaterialGraphPanel;
 
