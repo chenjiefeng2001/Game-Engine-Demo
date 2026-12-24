@@ -33,6 +33,7 @@ extern "C" {
 
 #include "Engine/Editor/EngineEditor.h"
 #include "Engine/Editor/EditorCanvas2D.h"
+#include "Engine/Editor/EditorIncrementalTransaction.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -3706,6 +3707,98 @@ TEST(EditorCanvas2D, MarqueeNormalizesAndHitTestPicksTheNearest) {
     EXPECT_EQ(Engine::Canvas2DView::HitTestNearest(
                   points, Engine::Vec2(0.0f, 0.0f), -1.0f),
               -1);
+}
+
+TEST(EditorIncrementalTransaction, CancelRestoresOnlyTouchedIndices) {
+    std::vector<float> working = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    Engine::PreviewTransaction<float> tx;
+    ASSERT_TRUE(tx.Begin(working));
+    EXPECT_FALSE(tx.Begin(working)) << "nested preview must reject";
+    ASSERT_TRUE(tx.Set(working, 1, 20.0f));
+    ASSERT_TRUE(tx.Set(working, 3, 40.0f));
+    ASSERT_TRUE(tx.Set(working, 1, 21.0f));
+    EXPECT_EQ(tx.TouchedCount(), 2u);
+    ASSERT_TRUE(tx.Cancel(working));
+    EXPECT_FALSE(tx.IsPreviewing());
+    const std::vector<float> expected = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    EXPECT_EQ(working, expected);
+    EXPECT_FALSE(tx.Cancel(working)) << "second cancel must reject";
+}
+
+TEST(EditorIncrementalTransaction, CommitEmitsSingleSparseDeltaForUndoRedo) {
+    std::vector<float> working = {1.0f, 2.0f, 3.0f, 4.0f};
+    Engine::PreviewTransaction<float> tx;
+    ASSERT_TRUE(tx.Begin(working));
+    ASSERT_TRUE(tx.Set(working, 0, 10.0f));
+    ASSERT_TRUE(tx.Set(working, 2, 30.0f));
+    ASSERT_TRUE(tx.Set(working, 2, 31.0f));
+    Engine::SparseDelta<float> delta;
+    ASSERT_TRUE(tx.Commit(working, delta));
+    EXPECT_FALSE(tx.IsPreviewing());
+    ASSERT_EQ(delta.Size(), 2u);
+    EXPECT_EQ(delta.Entries()[0].index, 0u);
+    EXPECT_FLOAT_EQ(delta.Entries()[0].before, 1.0f);
+    EXPECT_FLOAT_EQ(delta.Entries()[0].after, 10.0f);
+    EXPECT_EQ(delta.Entries()[1].index, 2u);
+    EXPECT_FLOAT_EQ(delta.Entries()[1].before, 3.0f);
+    EXPECT_FLOAT_EQ(delta.Entries()[1].after, 31.0f);
+    EXPECT_FLOAT_EQ(working[2], 31.0f);
+    EXPECT_FALSE(tx.Commit(working, delta)) << "no active preview to commit";
+
+    Engine::SparseUndoHistory<float> history;
+    ASSERT_TRUE(history.Push(std::move(delta)));
+    ASSERT_TRUE(history.CanUndo());
+    ASSERT_TRUE(history.Undo(working));
+    EXPECT_FLOAT_EQ(working[0], 1.0f);
+    EXPECT_FLOAT_EQ(working[2], 3.0f);
+    ASSERT_TRUE(history.CanRedo());
+    ASSERT_TRUE(history.Redo(working));
+    EXPECT_FLOAT_EQ(working[0], 10.0f);
+    EXPECT_FLOAT_EQ(working[2], 31.0f);
+}
+
+TEST(EditorIncrementalTransaction, InvalidEditsAndSizeMismatchFailClosed) {
+    std::vector<float> working = {1.0f, 2.0f, 3.0f};
+    Engine::PreviewTransaction<float> tx;
+    ASSERT_TRUE(tx.Begin(working));
+    EXPECT_FALSE(tx.Set(working, 3, 99.0f)) << "out-of-range index rejects";
+    EXPECT_EQ(tx.TouchedCount(), 0u);
+    ASSERT_TRUE(tx.Set(working, 0, 9.0f));
+    working.push_back(4.0f);
+    EXPECT_FALSE(tx.Set(working, 0, 8.0f)) << "size change rejects";
+    Engine::SparseDelta<float> delta;
+    EXPECT_FALSE(tx.Commit(working, delta)) << "size mismatch fails commit";
+    EXPECT_FALSE(tx.Cancel(working)) << "size mismatch fails cancel";
+    EXPECT_TRUE(tx.IsPreviewing()) << "failed operations leave preview intact";
+    working.pop_back();
+    ASSERT_TRUE(tx.Cancel(working));
+    EXPECT_FLOAT_EQ(working[0], 1.0f);
+}
+
+TEST(EditorIncrementalTransaction, UndoHistoryBoundsAndRejectsInvalidTarget) {
+    std::vector<float> working = {0.0f, 0.0f};
+    Engine::SparseUndoHistory<float> history(2);
+    for (int step = 1; step <= 3; ++step) {
+        Engine::PreviewTransaction<float> tx;
+        ASSERT_TRUE(tx.Begin(working));
+        ASSERT_TRUE(tx.Set(working, 0, static_cast<float>(step)));
+        Engine::SparseDelta<float> delta;
+        ASSERT_TRUE(tx.Commit(working, delta));
+        ASSERT_TRUE(history.Push(std::move(delta)));
+    }
+    EXPECT_EQ(history.UndoCount(), 2u) << "oldest step dropped";
+    ASSERT_TRUE(history.Undo(working));
+    EXPECT_FLOAT_EQ(working[0], 2.0f);
+    ASSERT_TRUE(history.Undo(working));
+    EXPECT_FLOAT_EQ(working[0], 1.0f);
+    EXPECT_FALSE(history.Undo(working));
+
+    working.clear();
+    EXPECT_FALSE(history.Redo(working)) << "out-of-range target rejects redo";
+    EXPECT_EQ(history.RedoCount(), 2u) << "failed redo must not consume stack";
+    working.resize(2, 0.0f);
+    ASSERT_TRUE(history.Redo(working));
+    EXPECT_FLOAT_EQ(working[0], 2.0f);
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
