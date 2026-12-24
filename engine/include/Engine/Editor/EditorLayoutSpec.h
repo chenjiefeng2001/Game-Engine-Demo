@@ -80,6 +80,7 @@ inline constexpr EditorDockEntry kEditorDockEntries[] = {
     {"Material Graph",     EditorDockZone::Center},
     {"Animation Timeline", EditorDockZone::Center},
     {"Rig and Skin",       EditorDockZone::Center},
+    {"Sculpt",             EditorDockZone::Center},
 
     {"Console",            EditorDockZone::Bottom},
     {"Performance",        EditorDockZone::Bottom},

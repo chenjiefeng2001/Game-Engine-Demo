@@ -1,0 +1,157 @@
+#include "Engine/Editor/Sculpt/SculptPanel.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <string>
+
+namespace Engine {
+namespace Sculpt {
+
+    SculptPanel::SculptPanel() {
+        // Minimal valid mesh: one triangle.
+        m_Mesh.name = "SculptMesh";
+        m_Mesh.vertices = {
+            SculptVertex{Vec3(-1, 0, -1), Vec3(0, 1, 0), 0.0f, false},
+            SculptVertex{Vec3(1, 0, -1), Vec3(0, 1, 0), 0.0f, false},
+            SculptVertex{Vec3(0, 0, 1), Vec3(0, 1, 0), 0.0f, false}};
+        m_Mesh.triangles = {0, 1, 2};
+        ComputeSculptNormals(m_Mesh);
+    }
+
+    void SculptPanel::SetStatus(bool ok, const char* okText,
+                                const char* failText) {
+        m_StatusOk = ok;
+        const char* text = ok ? okText : failText;
+        m_Status = (text && text[0]) ? text : (ok ? "Done." : "Operation failed.");
+    }
+
+    void SculptPanel::DrawToolbar() {
+        const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch", "Flatten",
+                               "Grab"};
+        int typeIndex = static_cast<int>(m_Brush.type);
+        ImGui::Combo("Brush", &typeIndex, types, IM_ARRAYSIZE(types));
+        m_Brush.type = static_cast<SculptBrushType>(typeIndex);
+        ImGui::SameLine();
+        ImGui::SliderFloat("Radius", &m_Brush.radius, 0.1f, 5.0f);
+        ImGui::SameLine();
+        ImGui::SliderFloat("Strength", &m_Brush.strength, 0.0f, 1.0f);
+        ImGui::SameLine();
+        if (ImGui::Button("Smooth Mesh")) {
+            if (SmoothSculptMesh(m_Mesh, 1)) SetStatus(true, "Mesh smoothed.", "");
+            else SetStatus(false, "", "Smooth failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Mask")) {
+            if (ClearSculptMask(m_Mesh)) SetStatus(true, "Mask cleared.", "");
+            else SetStatus(false, "", "Clear mask failed.");
+        }
+        ImGui::SameLine();
+        ImGui::InputText("File", m_FilePath, sizeof(m_FilePath));
+        ImGui::SameLine();
+        if (ImGui::Button("Save")) {
+            if (SaveSculptMeshToFile(m_Mesh, m_FilePath))
+                SetStatus(true, "Mesh saved.", "");
+            else
+                SetStatus(false, "", "Save failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load")) {
+            EditorSculptMesh loaded;
+            if (LoadSculptMeshFromFile(m_FilePath, loaded) &&
+                (m_Mesh = loaded, true)) {
+                SetStatus(true, "Mesh loaded.", "");
+            } else {
+                SetStatus(false, "", "Load failed.");
+            }
+        }
+    }
+
+    void SculptPanel::DrawViewport() {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        if (avail.x < 32.0f || avail.y < 32.0f) {
+            ImGui::TextDisabled("Viewport too small.");
+            return;
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        dl->AddRectFilled(origin, ImVec2(origin.x + avail.x, origin.y + avail.y),
+                          IM_COL32(24, 26, 31, 255));
+        // Draw triangle wireframe projected simply.
+        const float scale = 40.0f;
+        const ImVec2 center(origin.x + avail.x * 0.5f,
+                            origin.y + avail.y * 0.5f);
+        for (size_t i = 0; i + 2 < m_Mesh.triangles.size(); i += 3) {
+            ImVec2 pts[3];
+            for (int k = 0; k < 3; ++k) {
+                const uint32 idx = m_Mesh.triangles[i + k];
+                if (idx >= m_Mesh.vertices.size()) continue;
+                const Vec3& p = m_Mesh.vertices[idx].position;
+                pts[k] = ImVec2(center.x + p.x * scale,
+                                center.y + p.z * scale);
+            }
+            dl->AddTriangle(pts[0], pts[1], pts[2],
+                            IM_COL32(120, 180, 255, 255), 1.5f);
+        }
+        for (const SculptVertex& v : m_Mesh.vertices) {
+            const ImVec2 p(center.x + v.position.x * scale,
+                           center.y + v.position.z * scale);
+            const ImU32 col = v.mask > 0.0f
+                                  ? IM_COL32(255, 120, 120, 255)
+                                  : IM_COL32(200, 200, 200, 255);
+            dl->AddCircleFilled(p, 3.0f, col);
+        }
+        ImGui::Dummy(avail);
+    }
+
+    void SculptPanel::DrawDiagnostics() {
+        ImGui::BeginChild("##SculptDiagnostics", ImVec2(0, 0), true);
+        ImGui::Text("Vertices: %zu  Triangles: %zu",
+                    m_Mesh.vertices.size(), m_Mesh.TriangleCount());
+        const auto issues = DiagnoseSculptMesh(m_Mesh);
+        if (issues.empty())
+            ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.55f, 1.0f),
+                               "Mesh valid.");
+        else {
+            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f),
+                               "Issues: %zu", issues.size());
+            for (const SculptIssue& issue : issues)
+                ImGui::TextWrapped("%s: %s", issue.code.c_str(),
+                                   issue.message.c_str());
+        }
+        ImGui::EndChild();
+    }
+
+    void SculptPanel::OnImGui() {
+        if (!m_Visible) return;
+        ImGui::SetNextWindowSize(ImVec2(1080.0f, 640.0f), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin("Sculpt", &m_Visible)) {
+            ImGui::End();
+            return;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              m_StatusOk ? ImVec4(0.55f, 0.85f, 0.55f, 1.0f)
+                                         : ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+        ImGui::TextWrapped("%s", m_Status.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+        DrawToolbar();
+        ImGui::Separator();
+        if (ImGui::BeginTable("##SculptWorkspace", 2,
+                              ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Viewport", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Diagnostics",
+                                    ImGuiTableColumnFlags_WidthFixed, 260.0f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawViewport();
+            ImGui::TableSetColumnIndex(1);
+            DrawDiagnostics();
+            ImGui::EndTable();
+        }
+        ImGui::End();
+    }
+
+} // namespace Sculpt
+} // namespace Engine

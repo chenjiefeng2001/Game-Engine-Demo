@@ -1323,6 +1323,14 @@ namespace Engine {
                 });
         }
 
+        // Sculpt (9.439): dockable sculpt editor.
+        {
+            SyncPanelVisibility(m_Visibility.sculpt, &m_SculptPanel,
+                [&](Sculpt::SculptPanel* p) {
+                    p->OnImGui();
+                });
+        }
+
         if (m_ShowDockingDemo) ImGui::ShowDemoWindow(&m_ShowDockingDemo);
 
         ImGui::End(); // EditorRootWindow
