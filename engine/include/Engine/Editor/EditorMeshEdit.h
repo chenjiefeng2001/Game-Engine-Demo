@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -2195,6 +2196,594 @@ namespace Engine {
     }
 
     // ═══════════════════════════════════════════════════════════════
+    // 9.445: 主流 3D 网格编辑操作（边界环/补洞/桥接/镜像/阵列/扰动/剪切/膨胀）
+    // ═══════════════════════════════════════════════════════════════
+
+    inline uint64 MeshDirectedEdgeKey(uint32 a, uint32 b) {
+        return (static_cast<uint64>(a) << 32) | static_cast<uint64>(b);
+    }
+
+    struct MeshBoundaryLoop {
+        /// Closed boundary loop in face-winding order: edge
+        /// vertices[i] -> vertices[(i+1)%n] belongs to one adjacent face.
+        std::vector<uint32> vertices;
+    };
+
+    /// Finds closed manifold boundary loops (edges used by exactly one
+    /// triangle). Non-manifold boundary vertices, open chains and invalid
+    /// meshes return an empty list. Deterministic ordering: loops are walked
+    /// from their lowest vertex id and sorted by that seed.
+    inline std::vector<MeshBoundaryLoop> FindMeshBoundaryLoops(const Mesh& mesh) {
+        std::vector<MeshBoundaryLoop> loops;
+        if (!ValidateMeshIndices(mesh)) return loops;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        if (indices.empty()) return loops;
+        struct EdgeInfo {
+            uint32 a = 0;
+            uint32 b = 0;
+            uint32 count = 0;
+        };
+        std::map<uint64, EdgeInfo> edges;
+        for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = indices[face + e];
+                const uint32 b = indices[face + (e + 1) % 3];
+                if (a == b) return {};
+                const uint64 key = MeshDirectedEdgeKey((std::min)(a, b),
+                                                       (std::max)(a, b));
+                auto it = edges.find(key);
+                if (it == edges.end())
+                    edges.emplace(key, EdgeInfo{a, b, 1u});
+                else
+                    ++it->second.count;
+            }
+        }
+        std::unordered_map<uint32, uint32> next;
+        std::unordered_map<uint32, uint32> prev;
+        for (const auto& entry : edges) {
+            const EdgeInfo& info = entry.second;
+            if (info.count != 1u) continue;
+            if (next.count(info.a) != 0 || prev.count(info.b) != 0)
+                return {};
+            next[info.a] = info.b;
+            prev[info.b] = info.a;
+        }
+        if (next.empty()) return loops;
+        for (const auto& entry : next) {
+            if (prev.count(entry.first) == 0) return {};
+        }
+        std::vector<uint32> starts;
+        starts.reserve(next.size());
+        for (const auto& entry : next) starts.push_back(entry.first);
+        std::sort(starts.begin(), starts.end());
+        std::unordered_set<uint32> visited;
+        for (uint32 start : starts) {
+            if (visited.count(start) != 0) continue;
+            MeshBoundaryLoop loop;
+            uint32 current = start;
+            while (true) {
+                if (visited.count(current) != 0) return {};
+                visited.insert(current);
+                loop.vertices.push_back(current);
+                const auto it = next.find(current);
+                if (it == next.end()) return {};
+                current = it->second;
+                if (current == start) break;
+                if (loop.vertices.size() > next.size()) return {};
+            }
+            if (loop.vertices.size() < 3u) return {};
+            loops.push_back(std::move(loop));
+        }
+        std::sort(loops.begin(), loops.end(),
+                  [](const MeshBoundaryLoop& a, const MeshBoundaryLoop& b) {
+                      return a.vertices.empty() || b.vertices.empty()
+                                 ? a.vertices.size() < b.vertices.size()
+                                 : a.vertices.front() < b.vertices.front();
+                  });
+        return loops;
+    }
+
+    /// Area-weighted vertex normals computed from current face geometry.
+    inline void ComputeMeshVertexNormalsFromFaces(
+        const Mesh& mesh, std::vector<Vec3>& outNormals) {
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        outNormals.assign(vertices.size(), Vec3(0.0f, 0.0f, 0.0f));
+        if (!ValidateMeshIndices(mesh)) return;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+            const uint32 i0 = indices[face];
+            const uint32 i1 = indices[face + 1];
+            const uint32 i2 = indices[face + 2];
+            const Vec3& p0 = vertices[i0].position;
+            const Vec3& p1 = vertices[i1].position;
+            const Vec3& p2 = vertices[i2].position;
+            const Vec3 n = Vec3::Cross(Vec3(p1.x - p0.x, p1.y - p0.y,
+                                            p1.z - p0.z),
+                                       Vec3(p2.x - p0.x, p2.y - p0.y,
+                                            p2.z - p0.z));
+            outNormals[i0] += n;
+            outNormals[i1] += n;
+            outNormals[i2] += n;
+        }
+        for (Vec3& normal : outNormals) {
+            const float length = Vec3::Length(normal);
+            if (length > 1e-8f)
+                normal = Vec3(normal.x / length, normal.y / length,
+                              normal.z / length);
+            else
+                normal = Vec3(0.0f, 0.0f, 0.0f);
+        }
+    }
+
+    namespace MeshEditDetail {
+        inline bool FindDirectedFace(const std::vector<uint32>& indices,
+                                     uint32 a, uint32 b, uint32& outFace) {
+            for (size_t face = 0; face + 2 < indices.size(); face += 3) {
+                for (int e = 0; e < 3; ++e) {
+                    if (indices[face + e] == a &&
+                        indices[face + (e + 1) % 3] == b) {
+                        outFace = static_cast<uint32>(face / 3);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    } // namespace MeshEditDetail
+
+    /// Fills every closed manifold boundary loop with a triangle fan around
+    /// the loop centroid. New faces inherit the material of the adjacent
+    /// boundary face and keep manifold winding (shared edge reversed).
+    /// Rejects invalid meshes, non-manifold boundaries or a mesh without
+    /// holes; leaves the mesh untouched on rejection.
+    inline bool FillMeshHoles(Mesh& mesh) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<MeshBoundaryLoop> loops =
+            FindMeshBoundaryLoops(mesh);
+        if (loops.empty()) return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        std::vector<Vec3> vertexNormals;
+        ComputeMeshVertexNormalsFromFaces(mesh, vertexNormals);
+
+        std::vector<Vertex3D> vertices = oldVertices;
+        std::vector<uint8_t> flags = oldFlags;
+        std::vector<uint32> indices = oldIndices;
+        std::vector<MeshFaceMaterial> faceMaterials = oldFaceMaterials;
+        for (const MeshBoundaryLoop& loop : loops) {
+            if (loop.vertices.size() < 3u) return false;
+            Vec3 center(0.0f, 0.0f, 0.0f);
+            Vec3 normalSum(0.0f, 0.0f, 0.0f);
+            Vec2 uvSum(0.0f, 0.0f);
+            Vertex3D created = oldVertices[loop.vertices.front()];
+            for (uint32 v : loop.vertices) {
+                const Vertex3D& vertex = oldVertices[v];
+                if (!IsFiniteVec3(vertex.position) ||
+                    !std::isfinite(vertex.texCoord.x) ||
+                    !std::isfinite(vertex.texCoord.y))
+                    return false;
+                center.x += vertex.position.x;
+                center.y += vertex.position.y;
+                center.z += vertex.position.z;
+                normalSum += vertexNormals[v];
+                uvSum.x += vertex.texCoord.x;
+                uvSum.y += vertex.texCoord.y;
+            }
+            const float inv =
+                1.0f / static_cast<float>(loop.vertices.size());
+            center.x *= inv;
+            center.y *= inv;
+            center.z *= inv;
+            uvSum.x *= inv;
+            uvSum.y *= inv;
+            const float normalLength = Vec3::Length(normalSum);
+            if (normalLength > 1e-8f)
+                normalSum = Vec3(normalSum.x / normalLength,
+                                 normalSum.y / normalLength,
+                                 normalSum.z / normalLength);
+            else
+                normalSum = Vec3(0.0f, 1.0f, 0.0f);
+            created.position = center;
+            created.normal = normalSum;
+            created.texCoord = uvSum;
+            const uint32 centerIndex =
+                static_cast<uint32>(vertices.size());
+            vertices.push_back(created);
+            if (!oldFlags.empty()) flags.push_back(0u);
+            for (size_t i = 0; i < loop.vertices.size(); ++i) {
+                const uint32 v0 = loop.vertices[i];
+                const uint32 v1 = loop.vertices[(i + 1) % loop.vertices.size()];
+                uint32 ownerFace = 0;
+                MeshFaceMaterial material;
+                if (MeshEditDetail::FindDirectedFace(oldIndices, v0, v1,
+                                                     ownerFace) &&
+                    ownerFace < oldFaceMaterials.size())
+                    material = oldFaceMaterials[ownerFace];
+                indices.push_back(centerIndex);
+                indices.push_back(v1);
+                indices.push_back(v0);
+                faceMaterials.push_back(material);
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Bridges two closed boundary loops of equal vertex count with a
+    /// two-triangle-per-segment strip. Both loops must be in boundary
+    /// face-winding order as returned by FindMeshBoundaryLoops; they are
+    /// reversed internally so the new faces share each boundary edge with
+    /// opposite winding. Rejects invalid loops, mismatched sizes, shared
+    /// vertices or non-boundary edges without mutating the mesh.
+    inline bool BridgeMeshBoundaryLoops(Mesh& mesh,
+                                        const std::vector<uint32>& loopA,
+                                        const std::vector<uint32>& loopB) {
+        if (!ValidateMeshIndices(mesh) || loopA.size() != loopB.size() ||
+            loopA.size() < 3u)
+            return false;
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        if (oldIndices.empty()) return false;
+        std::unordered_set<uint32> seen;
+        for (uint32 v : loopA)
+            if (v >= oldVertices.size() || !seen.insert(v).second) return false;
+        for (uint32 v : loopB)
+            if (v >= oldVertices.size() || !seen.insert(v).second) return false;
+        struct EdgeInfo {
+            uint32 count = 0;
+        };
+        std::map<uint64, EdgeInfo> undirected;
+        std::unordered_set<uint64> directed;
+        for (size_t face = 0; face + 2 < oldIndices.size(); face += 3) {
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = oldIndices[face + e];
+                const uint32 b = oldIndices[face + (e + 1) % 3];
+                const uint64 key = MeshDirectedEdgeKey((std::min)(a, b),
+                                                       (std::max)(a, b));
+                ++undirected[key].count;
+                directed.insert(MeshDirectedEdgeKey(a, b));
+            }
+        }
+        const auto validateLoop = [&](const std::vector<uint32>& loop) {
+            const size_t n = loop.size();
+            for (size_t i = 0; i < n; ++i) {
+                const uint32 a = loop[i];
+                const uint32 b = loop[(i + 1) % n];
+                const uint64 key = MeshDirectedEdgeKey((std::min)(a, b),
+                                                       (std::max)(a, b));
+                const auto it = undirected.find(key);
+                if (it == undirected.end() || it->second.count != 1u)
+                    return false;
+                if (directed.count(MeshDirectedEdgeKey(a, b)) == 0)
+                    return false;
+            }
+            return true;
+        };
+        if (!validateLoop(loopA) || !validateLoop(loopB)) return false;
+
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        std::vector<MeshFaceMaterial> faceMaterials = oldFaceMaterials;
+        std::vector<uint32> indices = oldIndices;
+        std::vector<uint32> a(loopA.rbegin(), loopA.rend());
+        std::vector<uint32> b(loopB.rbegin(), loopB.rend());
+        const size_t n = a.size();
+        for (size_t i = 0; i < n; ++i) {
+            const uint32 a0 = a[i];
+            const uint32 a1 = a[(i + 1) % n];
+            const uint32 b0 = b[i];
+            const uint32 b1 = b[(i + 1) % n];
+            uint32 ownerFace = 0;
+            MeshFaceMaterial material;
+            const uint32 srcA = loopA[i];
+            const uint32 srcB = loopA[(i + 1) % n];
+            if (MeshEditDetail::FindDirectedFace(oldIndices, srcA, srcB,
+                                                 ownerFace) &&
+                ownerFace < oldFaceMaterials.size())
+                material = oldFaceMaterials[ownerFace];
+            indices.push_back(a0);
+            indices.push_back(a1);
+            indices.push_back(b1);
+            faceMaterials.push_back(material);
+            indices.push_back(a0);
+            indices.push_back(b1);
+            indices.push_back(b0);
+            faceMaterials.push_back(material);
+        }
+        Mesh result = mesh;
+        result.SetIndices(std::move(indices));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Bridges the mesh's only two boundary loops; fails when zero, one or
+    /// more than two loops exist.
+    inline bool BridgeMeshHoles(Mesh& mesh) {
+        const std::vector<MeshBoundaryLoop> loops =
+            FindMeshBoundaryLoops(mesh);
+        if (loops.size() != 2u) return false;
+        return BridgeMeshBoundaryLoops(mesh, loops[0].vertices,
+                                       loops[1].vertices);
+    }
+
+    /// Mirrors the whole mesh geometry across one axis (0=X, 1=Y, 2=Z),
+    /// appends the mirrored copy with reversed winding and optionally welds
+    /// vertices within @p weldThreshold (threshold <= 0 disables welding).
+    /// Materials/spans are preserved; invalid input leaves the mesh intact.
+    inline bool MirrorMeshGeometry(Mesh& mesh, int axis,
+                                   float weldThreshold = 0.0f) {
+        if (!ValidateMeshIndices(mesh) || axis < 0 || axis > 2 ||
+            !std::isfinite(weldThreshold) || weldThreshold < 0.0f)
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        if (oldVertices.empty() || oldIndices.empty()) return false;
+        for (const Vertex3D& vertex : oldVertices) {
+            if (!IsFiniteVec3(vertex.position) ||
+                !IsFiniteVec3(vertex.normal))
+                return false;
+        }
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const size_t oldVertexCount = oldVertices.size();
+        std::vector<Vertex3D> vertices = oldVertices;
+        vertices.reserve(oldVertexCount * 2u);
+        std::vector<uint8_t> flags = oldFlags;
+        if (!oldFlags.empty()) flags.reserve(oldFlags.size() * 2u);
+        for (const Vertex3D& vertex : oldVertices) {
+            Vertex3D mirrored = vertex;
+            mirrored.position[axis] = -mirrored.position[axis];
+            mirrored.normal[axis] = -mirrored.normal[axis];
+            mirrored.tangent[axis] = -mirrored.tangent[axis];
+            vertices.push_back(mirrored);
+            if (!oldFlags.empty()) flags.push_back(0u);
+        }
+        const size_t faceCount = oldIndices.size() / 3u;
+        std::vector<uint32> indices = oldIndices;
+        indices.reserve(oldIndices.size() * 2u);
+        std::vector<MeshFaceMaterial> faceMaterials = oldFaceMaterials;
+        faceMaterials.reserve(faceCount * 2u);
+        for (size_t face = 0; face < faceCount; ++face) {
+            const uint32 i0 = oldIndices[face * 3];
+            const uint32 i1 = oldIndices[face * 3 + 1];
+            const uint32 i2 = oldIndices[face * 3 + 2];
+            indices.push_back(static_cast<uint32>(oldVertexCount + i2));
+            indices.push_back(static_cast<uint32>(oldVertexCount + i1));
+            indices.push_back(static_cast<uint32>(oldVertexCount + i0));
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        if (weldThreshold > 0.0f) {
+            std::vector<uint32> allVertices;
+            allVertices.reserve(result.GetVertices().size());
+            for (uint32 v = 0;
+                 v < static_cast<uint32>(result.GetVertices().size()); ++v)
+                allVertices.push_back(v);
+            if (!MergeMeshVerticesByDistance(result, allVertices,
+                                             weldThreshold))
+                return false;
+        }
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Appends @p count - 1 translated copies of the whole mesh along one
+    /// axis with @p spacing between copies (count 1 is an accepted no-op).
+    /// Winding, materials and spans are preserved.
+    inline bool ArrayMeshGeometry(Mesh& mesh, int axis, uint32 count,
+                                  float spacing) {
+        if (!ValidateMeshIndices(mesh) || axis < 0 || axis > 2 ||
+            count == 0u || count > 256u || !std::isfinite(spacing))
+            return false;
+        if (count == 1u) return true;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        if (oldVertices.empty() || oldIndices.empty()) return false;
+        for (const Vertex3D& vertex : oldVertices) {
+            if (!IsFiniteVec3(vertex.position)) return false;
+        }
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const size_t oldVertexCount = oldVertices.size();
+        const size_t oldFaceCount = oldIndices.size() / 3u;
+        std::vector<Vertex3D> vertices = oldVertices;
+        vertices.reserve(oldVertexCount * count);
+        std::vector<uint8_t> flags = oldFlags;
+        if (!oldFlags.empty()) flags.reserve(oldFlags.size() * count);
+        std::vector<uint32> indices = oldIndices;
+        indices.reserve(oldIndices.size() * count);
+        std::vector<MeshFaceMaterial> faceMaterials = oldFaceMaterials;
+        faceMaterials.reserve(oldFaceCount * count);
+        for (uint32 copy = 1u; copy < count; ++copy) {
+            const float offset =
+                spacing * static_cast<float>(copy);
+            const uint32 vertexBase =
+                static_cast<uint32>(copy * oldVertexCount);
+            for (const Vertex3D& vertex : oldVertices) {
+                Vertex3D translated = vertex;
+                translated.position[axis] += offset;
+                if (!IsFiniteVec3(translated.position)) return false;
+                vertices.push_back(translated);
+                if (!oldFlags.empty()) flags.push_back(0u);
+            }
+            for (size_t face = 0; face < oldFaceCount; ++face) {
+                indices.push_back(vertexBase + oldIndices[face * 3]);
+                indices.push_back(vertexBase + oldIndices[face * 3 + 1]);
+                indices.push_back(vertexBase + oldIndices[face * 3 + 2]);
+                faceMaterials.push_back(face < oldFaceMaterials.size()
+                                            ? oldFaceMaterials[face]
+                                            : MeshFaceMaterial{});
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Deterministic pseudo-random vertex jitter in [-strength, strength] on
+    /// each axis (seeded LCG-style hash; same seed + vertex id = same offset).
+    /// Strength must be finite and positive; valid selected vertices are
+    /// deduplicated. All-or-nothing.
+    inline bool RandomizeMeshVertices(Mesh& mesh,
+                                      const std::vector<uint32>& vertices,
+                                      float strength, uint32 seed = 1u) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() ||
+            !std::isfinite(strength) || strength <= 0.0f)
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        const auto mix = [](uint64 x) {
+            x += 0x9e3779b97f4a7c15ULL;
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+            return x ^ (x >> 31);
+        };
+        Mesh result = mesh;
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            for (int axis = 0; axis < 3; ++axis) {
+                const uint64 h =
+                    mix((static_cast<uint64>(seed) << 32) ^
+                        (static_cast<uint64>(v) * 3u + axis));
+                const float unit =
+                    (static_cast<float>((h >> 40) & 0xFFFFFFULL) /
+                        8388608.0f) -
+                    1.0f;
+                updated[v].position[axis] += strength * unit;
+                if (!std::isfinite(updated[v].position[axis])) return false;
+            }
+        }
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Shears selected vertices: displacementAxis += factor *
+    /// (alongAxis - pivot[alongAxis]). Axes must differ and be 0..2; factor
+    /// must be finite and non-zero. All-or-nothing.
+    inline bool ShearMeshVertices(Mesh& mesh, const std::vector<uint32>& vertices,
+                                  int displacementAxis, int alongAxis,
+                                  float factor, const Vec3& pivot) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() ||
+            displacementAxis < 0 || displacementAxis > 2 || alongAxis < 0 ||
+            alongAxis > 2 || displacementAxis == alongAxis ||
+            !std::isfinite(factor) || factor == 0.0f ||
+            !IsFiniteVec3(pivot))
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            const float delta =
+                factor * (updated[v].position[alongAxis] - pivot[alongAxis]);
+            updated[v].position[displacementAxis] += delta;
+            if (!IsFiniteVec3(updated[v].position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Inflates selected vertices along their averaged vertex normals by
+    /// @p amount (negative deflates); falls back to stored normals when face
+    /// geometry has no valid normal. All-or-nothing.
+    inline bool InflateMeshVertices(Mesh& mesh,
+                                    const std::vector<uint32>& vertices,
+                                    float amount) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() ||
+            !std::isfinite(amount) || amount == 0.0f)
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        std::vector<Vec3> vertexNormals;
+        ComputeMeshVertexNormalsFromFaces(mesh, vertexNormals);
+        std::vector<Vertex3D> updated = oldVertices;
+        for (uint32 v : selected) {
+            Vec3 normal = vertexNormals[v];
+            if (Vec3::Length(normal) <= 1e-8f) {
+                const Vec3 stored = oldVertices[v].normal;
+                const float storedLength = Vec3::Length(stored);
+                if (!IsFiniteVec3(stored) || storedLength <= 1e-8f)
+                    return false;
+                normal = Vec3(stored.x / storedLength,
+                              stored.y / storedLength,
+                              stored.z / storedLength);
+            }
+            updated[v].position.x += normal.x * amount;
+            updated[v].position.y += normal.y * amount;
+            updated[v].position.z += normal.z * amount;
+            if (!IsFiniteVec3(updated[v].position)) return false;
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(updated));
+        mesh = std::move(result);
+        return true;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
 
@@ -2206,13 +2795,26 @@ namespace Engine {
         WeldByDistance,    ///< Merge vertices closer than `amount`
         FlipFaces,         ///< Reverse every face's winding
         BoxProjectUvs,     ///< Box UV projection with `amount` as tile size
+        Mirror,            ///< Mirror across `axis`, weld within `amount`
+        Array,             ///< `count` copies spaced by `amount` along `axis`
+        Bevel,             ///< Bevel all faces by inset `amount`, `segments`
+        Smooth,            ///< Smooth all vertices by `amount`, `segments` iterations
+        Inflate,           ///< Inflate all vertices along normals by `amount`
+        FillHoles,         ///< Fill closed boundary loops with triangle fans
     };
 
     struct MeshModifier {
         MeshModifierType type = MeshModifierType::Subdivide;
-        /// Weld distance / UV tile size, depending on the type.
+        /// Weld distance / UV tile size / bevel inset / smooth factor /
+        /// array spacing / mirror weld threshold / inflate amount.
         float amount = 0.01f;
         bool enabled = true;
+        /// 0=X, 1=Y, 2=Z (Mirror, Array).
+        int32 axis = 0;
+        /// Array count (>= 1).
+        uint32 count = 1u;
+        /// Bevel subdivisions or Smooth iterations (1..16).
+        uint32 segments = 1u;
     };
 
     /// Applies the enabled modifiers in order to a scratch copy and commits
@@ -2258,6 +2860,61 @@ namespace Engine {
                 case MeshModifierType::BoxProjectUvs:
                     ok = BoxProjectMeshUvs(working, modifier.amount);
                     break;
+                case MeshModifierType::Mirror: {
+                    if (modifier.amount < 0.0f) { ok = false; break; }
+                    ok = MirrorMeshGeometry(working, modifier.axis,
+                                            modifier.amount);
+                    break;
+                }
+                case MeshModifierType::Array:
+                    ok = ArrayMeshGeometry(working, modifier.axis,
+                                           modifier.count, modifier.amount);
+                    break;
+                case MeshModifierType::Bevel: {
+                    std::vector<uint32> faces;
+                    const size_t faceCount = working.GetIndices().size() / 3;
+                    faces.reserve(faceCount);
+                    for (size_t face = 0; face < faceCount; ++face)
+                        faces.push_back(static_cast<uint32>(face));
+                    ok = !faces.empty() &&
+                         BevelMeshFaces(working, faces, modifier.amount, 0.0f,
+                                        modifier.segments);
+                    break;
+                }
+                case MeshModifierType::Smooth: {
+                    if (modifier.segments == 0u || modifier.segments > 16u ||
+                        !std::isfinite(modifier.amount) ||
+                        modifier.amount <= 0.0f || modifier.amount > 1.0f) {
+                        ok = false;
+                        break;
+                    }
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    ok = !vertices.empty();
+                    for (uint32 i = 0; ok && i < modifier.segments; ++i)
+                        ok = SmoothMeshVertices(working, vertices,
+                                                modifier.amount);
+                    break;
+                }
+                case MeshModifierType::Inflate: {
+                    std::vector<uint32> vertices;
+                    vertices.reserve(working.GetVertices().size());
+                    for (uint32 v = 0;
+                         v < static_cast<uint32>(working.GetVertices().size());
+                         ++v)
+                        vertices.push_back(v);
+                    ok = !vertices.empty() &&
+                         InflateMeshVertices(working, vertices,
+                                             modifier.amount);
+                    break;
+                }
+                case MeshModifierType::FillHoles:
+                    ok = FillMeshHoles(working);
+                    break;
             }
             if (!ok) return false;
         }
@@ -2302,6 +2959,25 @@ namespace Engine {
             if (index >= modifiers.size() || !std::isfinite(amount))
                 return false;
             modifiers[index].amount = amount;
+            return true;
+        }
+        bool SetAxis(size_t index, int32 axis) {
+            if (index >= modifiers.size() || axis < 0 || axis > 2)
+                return false;
+            modifiers[index].axis = axis;
+            return true;
+        }
+        bool SetCount(size_t index, uint32 count) {
+            if (index >= modifiers.size() || count == 0u || count > 256u)
+                return false;
+            modifiers[index].count = count;
+            return true;
+        }
+        bool SetSegments(size_t index, uint32 segments) {
+            if (index >= modifiers.size() || segments == 0u ||
+                segments > 16u)
+                return false;
+            modifiers[index].segments = segments;
             return true;
         }
         bool Apply(Mesh& mesh) const {

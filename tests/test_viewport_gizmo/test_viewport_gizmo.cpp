@@ -6922,6 +6922,220 @@ TEST(EditorSculptSerialization, RoundTripsMesh) {
     EXPECT_EQ(fileLoaded.triangles.size(), 3u);
 }
 
+namespace {
+Engine::Mesh MakeUnitOpenQuad(float xOffset = 0.0f, bool reversed = false) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(xOffset + 0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(xOffset + 1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(xOffset + 1.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(xOffset + 0.0f, 1.0f, 0.0f);
+    for (int i = 0; i < 4; ++i) {
+        vertices[i].normal = Engine::Vec3(0.0f, 0.0f, reversed ? -1.0f : 1.0f);
+        vertices[i].texCoord = Engine::Vec2(static_cast<float>(i % 2),
+                                            static_cast<float>(i / 2));
+    }
+    std::vector<uint32> indices =
+        reversed ? std::vector<uint32>{0, 2, 1, 0, 3, 2}
+                 : std::vector<uint32>{0, 1, 2, 0, 2, 3};
+    return Engine::Mesh(vertices, indices);
+}
+} // namespace
+
+TEST(EditorMeshTopologyOps, FindsFillsAndBridgesBoundaryLoops) {
+    using namespace Engine;
+    Mesh open = MakeUnitOpenQuad();
+    const auto loops = FindMeshBoundaryLoops(open);
+    ASSERT_EQ(loops.size(), 1u);
+    ASSERT_EQ(loops[0].vertices.size(), 4u);
+    ASSERT_TRUE(FillMeshHoles(open));
+    EXPECT_EQ(open.GetVertexCount(), 5u);
+    EXPECT_EQ(open.GetIndexCount(), 18u);
+    EXPECT_TRUE(FindMeshBoundaryLoops(open).empty());
+    for (uint32 face = 0; face < 6u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(open, face, normal));
+        EXPECT_NEAR(normal.z, face < 2u ? 1.0f : -1.0f, 1e-5f);
+    }
+    EXPECT_FALSE(FillMeshHoles(open));
+
+    Mesh left = MakeUnitOpenQuad(0.0f, false);
+    const Mesh right = MakeUnitOpenQuad(2.0f, false);
+    std::vector<Vertex3D> bridgedVertices = left.GetVertices();
+    bridgedVertices.insert(bridgedVertices.end(), right.GetVertices().begin(),
+                           right.GetVertices().end());
+    std::vector<uint32> bridgedIndices = left.GetIndices();
+    for (uint32 index : right.GetIndices()) bridgedIndices.push_back(index + 4u);
+    Mesh bridged(std::move(bridgedVertices), std::move(bridgedIndices));
+    ASSERT_EQ(FindMeshBoundaryLoops(bridged).size(), 2u);
+    ASSERT_TRUE(BridgeMeshHoles(bridged));
+    EXPECT_EQ(bridged.GetIndexCount(), 36u);
+    EXPECT_TRUE(FindMeshBoundaryLoops(bridged).empty());
+    EXPECT_FALSE(BridgeMeshHoles(bridged));
+
+    // Mismatched loop sizes reject and leave the mesh untouched.
+    std::vector<Vertex3D> triVerts(3);
+    triVerts[0].position = Vec3(0, 0, 0);
+    triVerts[1].position = Vec3(1, 0, 0);
+    triVerts[2].position = Vec3(0, 1, 0);
+    Mesh tri(triVerts, {0, 1, 2});
+    const uint32 beforeIndexCount = tri.GetIndexCount();
+    EXPECT_FALSE(BridgeMeshBoundaryLoops(tri, {0, 1, 2}, {0, 1}));
+    EXPECT_EQ(tri.GetIndexCount(), beforeIndexCount);
+}
+
+TEST(EditorMeshTopologyOps, MirrorsArraysRandomizesShearsAndInflates) {
+    using namespace Engine;
+    Mesh mirrored = MakeUnitOpenQuad(1.0f, false);
+    ASSERT_TRUE(MirrorMeshGeometry(mirrored, 0, 0.0f));
+    EXPECT_EQ(mirrored.GetVertexCount(), 8u);
+    EXPECT_EQ(mirrored.GetIndexCount(), 12u);
+    for (uint32 i = 4u; i < 8u; ++i)
+        EXPECT_LT(mirrored.GetVertices()[i].position.x, 0.0f);
+    Mesh welded = MakeUnitOpenQuad(1.0f, false);
+    std::vector<Vertex3D> seamVerts(3);
+    seamVerts[0].position = Vec3(0, 0, 0);
+    seamVerts[1].position = Vec3(1, 0, 0);
+    seamVerts[2].position = Vec3(0, 1, 0);
+    Mesh seam(seamVerts, {0, 1, 2});
+    ASSERT_TRUE(MirrorMeshGeometry(seam, 0, 0.001f));
+    EXPECT_EQ(seam.GetVertexCount(), 4u);
+    EXPECT_EQ(seam.GetIndexCount(), 6u);
+    EXPECT_FALSE(MirrorMeshGeometry(seam, 3, 0.0f));
+
+    Mesh arrayed = MakeUnitOpenQuad();
+    ASSERT_TRUE(ArrayMeshGeometry(arrayed, 0, 3u, 2.0f));
+    EXPECT_EQ(arrayed.GetVertexCount(), 12u);
+    EXPECT_EQ(arrayed.GetIndexCount(), 18u);
+    EXPECT_FLOAT_EQ(arrayed.GetVertices()[4].position.x, 2.0f);
+    EXPECT_FLOAT_EQ(arrayed.GetVertices()[8].position.x, 4.0f);
+    EXPECT_FALSE(ArrayMeshGeometry(arrayed, 0, 0u, 1.0f));
+    EXPECT_FALSE(ArrayMeshGeometry(arrayed, 1, 257u, 1.0f));
+
+    Mesh randomized = MakeUnitOpenQuad();
+    const Vec3 before = randomized.GetVertices()[1].position;
+    ASSERT_TRUE(RandomizeMeshVertices(randomized, {1}, 0.1f, 42u));
+    const Vec3 first = randomized.GetVertices()[1].position;
+    EXPECT_NE(first.x, before.x);
+    Mesh randomizedAgain = MakeUnitOpenQuad();
+    ASSERT_TRUE(RandomizeMeshVertices(randomizedAgain, {1}, 0.1f, 42u));
+    EXPECT_FLOAT_EQ(randomizedAgain.GetVertices()[1].position.x, first.x);
+    EXPECT_FLOAT_EQ(randomizedAgain.GetVertices()[1].position.y, first.y);
+    EXPECT_FLOAT_EQ(randomizedAgain.GetVertices()[1].position.z, first.z);
+    EXPECT_FALSE(RandomizeMeshVertices(randomized, {1}, 0.0f, 42u));
+    EXPECT_FALSE(RandomizeMeshVertices(randomized, {99u}, 0.1f, 42u));
+
+    Mesh sheared = MakeUnitOpenQuad();
+    ASSERT_TRUE(ShearMeshVertices(sheared, {2}, 0, 1, 2.0f, Vec3(0, 0, 0)));
+    EXPECT_FLOAT_EQ(sheared.GetVertices()[2].position.x, 3.0f);
+    EXPECT_FALSE(ShearMeshVertices(sheared, {2}, 0, 0, 1.0f, Vec3(0, 0, 0)));
+    EXPECT_FALSE(ShearMeshVertices(sheared, {2}, 0, 1, 0.0f, Vec3(0, 0, 0)));
+
+    Mesh inflated = MakeUnitOpenQuad();
+    ASSERT_TRUE(InflateMeshVertices(inflated, {0, 1, 2, 3}, 0.5f));
+    for (const Vertex3D& v : inflated.GetVertices())
+        EXPECT_FLOAT_EQ(v.position.z, 0.5f);
+    EXPECT_FALSE(InflateMeshVertices(inflated, {0}, 0.0f));
+}
+
+TEST(EditorMeshTopologyOps, ModifierStackSupportsMainstreamModifiers) {
+    using namespace Engine;
+    Mesh mirrored = MakeUnitOpenQuad();
+    std::vector<MeshModifier> mods;
+    mods.push_back({MeshModifierType::Mirror, 0.0f, true, 0, 1u, 1u});
+    ASSERT_TRUE(ApplyMeshModifierStack(mirrored, mods));
+    EXPECT_EQ(mirrored.GetVertexCount(), 8u);
+
+    Mesh arrayed = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Array, 2.0f, true, 0, 3u, 1u});
+    ASSERT_TRUE(ApplyMeshModifierStack(arrayed, mods));
+    EXPECT_EQ(arrayed.GetVertexCount(), 12u);
+
+    Mesh beveled = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Bevel, 0.1f, true, 0, 1u, 1u});
+    ASSERT_TRUE(ApplyMeshModifierStack(beveled, mods));
+    EXPECT_GT(beveled.GetIndexCount(), 6u);
+
+    Mesh smoothed = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Smooth, 0.5f, true, 0, 1u, 2u});
+    ASSERT_TRUE(ApplyMeshModifierStack(smoothed, mods));
+    EXPECT_TRUE(ValidateMeshIndices(smoothed));
+
+    Mesh inflated = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Inflate, 0.25f, true});
+    ASSERT_TRUE(ApplyMeshModifierStack(inflated, mods));
+    EXPECT_FLOAT_EQ(inflated.GetVertices()[0].position.z, 0.25f);
+
+    Mesh filled = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::FillHoles, 0.0f, true});
+    ASSERT_TRUE(ApplyMeshModifierStack(filled, mods));
+    EXPECT_EQ(filled.GetVertexCount(), 5u);
+    EXPECT_EQ(filled.GetIndexCount(), 18u);
+
+    Mesh rejected = MakeUnitOpenQuad();
+    mods.clear();
+    mods.push_back({MeshModifierType::Mirror, 0.001f, true, 7, 1u, 1u});
+    EXPECT_FALSE(ApplyMeshModifierStack(rejected, mods));
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+
+    MeshModifierStack stack;
+    ASSERT_TRUE(stack.Add({MeshModifierType::Array, 1.0f, true, 0, 3u, 1u}));
+    EXPECT_FALSE(stack.SetAxis(0, 3));
+    EXPECT_TRUE(stack.SetAxis(0, 2));
+    EXPECT_EQ(stack.modifiers[0].axis, 2);
+    EXPECT_FALSE(stack.SetCount(0, 0u));
+    EXPECT_TRUE(stack.SetCount(0, 4u));
+    EXPECT_EQ(stack.modifiers[0].count, 4u);
+    EXPECT_FALSE(stack.SetSegments(0, 17u));
+    EXPECT_TRUE(stack.SetSegments(0, 2u));
+    EXPECT_EQ(stack.modifiers[0].segments, 2u);
+}
+
+TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("TopologyObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    auto mesh = std::make_shared<Mesh>(MakeUnitOpenQuad());
+    mc->SetMesh(mesh);
+    ViewportPanel vp("topology-edit");
+    vp.SetSelectedObject(obj);
+
+    EXPECT_TRUE(vp.FillSelectedMeshHoles());
+    EXPECT_EQ(mesh->GetVertexCount(), 5u);
+    EXPECT_FALSE(vp.FillSelectedMeshHoles());
+
+    auto reset = [&]() {
+        mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+        mesh = mc->GetMesh();
+    };
+    reset();
+    EXPECT_TRUE(vp.MirrorSelectedMeshGeometry(0, 0.0f));
+    EXPECT_EQ(mesh->GetVertexCount(), 8u);
+
+    reset();
+    EXPECT_TRUE(vp.ArraySelectedMeshGeometry(1, 2u, 0.5f));
+    EXPECT_EQ(mesh->GetVertexCount(), 8u);
+
+    reset();
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    EXPECT_TRUE(vp.InflateSelectedMeshVertices(0.25f));
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.z, 0.25f);
+    EXPECT_TRUE(vp.RandomizeSelectedMeshVertices(0.1f, 7u));
+    EXPECT_NE(mesh->GetVertices()[0].position.x, 0.0f);
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 2, 0, 0.0f});
+    const float xBeforeShear = mesh->GetVertices()[0].position.x;
+    EXPECT_TRUE(vp.ShearSelectedMeshVertices(0, 1, 1.0f));
+    EXPECT_NE(mesh->GetVertices()[0].position.x, xBeforeShear);
+    EXPECT_TRUE(ValidateMeshIndices(*mesh));
+}
+
 TEST(SculptPanel, InitializesAndHidesByDefault) {
     namespace S = Engine::Sculpt;
     S::SculptPanel panel;

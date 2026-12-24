@@ -288,6 +288,25 @@ namespace Engine {
         /// Per-face UV unwrap and pack of the selected mesh.
         bool UnwrapSelectedMeshUvs(float padding = 0.01f);
 
+        // ── Mainstream mesh topology / transform operations (9.445) ──
+        /// Fills every closed manifold boundary loop with triangle fans.
+        bool FillSelectedMeshHoles();
+        /// Bridges the selected mesh's two boundary loops with a strip.
+        bool BridgeSelectedMeshHoles();
+        /// Mirrors the whole selected mesh across an axis (0=X,1=Y,2=Z).
+        bool MirrorSelectedMeshGeometry(int32 axis,
+                                        float weldThreshold = 0.001f);
+        /// Duplicates the whole selected mesh along an axis.
+        bool ArraySelectedMeshGeometry(int32 axis, uint32 count,
+                                       float spacing);
+        /// Deterministically jitters selected vertices.
+        bool RandomizeSelectedMeshVertices(float strength, uint32 seed = 1u);
+        /// Applies a shear transform to selected vertices.
+        bool ShearSelectedMeshVertices(int32 displacementAxis,
+                                       int32 alongAxis, float factor);
+        /// Inflates selected vertices along their vertex normals.
+        bool InflateSelectedMeshVertices(float amount);
+
         // ── Modifier stack (9.388) ──
         /// Modifier stack of the selected object (created on first use).
         MeshModifierStack* SelectedModifierStack();
