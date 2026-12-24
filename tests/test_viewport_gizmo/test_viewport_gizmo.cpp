@@ -35,6 +35,7 @@ extern "C" {
 #include "Engine/Editor/EditorCanvas2D.h"
 #include "Engine/Editor/EditorIncrementalTransaction.h"
 #include "Engine/Editor/EditorSurfaceBrush.h"
+#include "Engine/Editor/EditorUvDocument.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -3984,6 +3985,207 @@ TEST(EditorSurfaceBrush, RaycastHelperNormalizesAndFailsClosed) {
         provider, Engine::Vec3(0.0f, 0.0f, 0.0f), Engine::Vec3(0.0f, 0.0f, 1.0f),
         5.0f, out))
         << "hit beyond maxDistance rejects";
+}
+
+TEST(EditorUvDocument, ExtractsAllChannelsAndRejectsInvalidMeshes) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Engine::Vec2(0.0f, 0.0f);
+    vertices[1].texCoord = Engine::Vec2(1.0f, 0.0f);
+    vertices[2].texCoord = Engine::Vec2(0.0f, 1.0f);
+    vertices[0].uv1 = Engine::Vec2(0.1f, 0.2f);
+    vertices[1].uv1 = Engine::Vec2(0.3f, 0.4f);
+    vertices[2].uv1 = Engine::Vec2(0.5f, 0.6f);
+    vertices[0].uv2 = Engine::Vec2(0.7f, 0.8f);
+    vertices[1].uv2 = Engine::Vec2(0.9f, 1.0f);
+    vertices[2].uv2 = Engine::Vec2(1.1f, 1.2f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        Engine::UvDocument doc;
+        ASSERT_TRUE(Engine::ExtractUvDocument(mesh, channel, doc));
+        EXPECT_EQ(doc.channel, channel);
+        EXPECT_EQ(doc.uvs.size(), 3u);
+        EXPECT_EQ(doc.triangles, (std::vector<uint32>{0, 1, 2}));
+        EXPECT_TRUE(Engine::ValidateUvDocumentForMesh(mesh, doc));
+    }
+    Engine::UvDocument channel1;
+    ASSERT_TRUE(Engine::ExtractUvDocument(mesh, 1, channel1));
+    EXPECT_FLOAT_EQ(channel1.uvs[1].x, 0.3f);
+    EXPECT_FLOAT_EQ(channel1.uvs[2].y, 0.6f);
+
+    const auto all = Engine::ExtractAllUvDocuments(mesh);
+    ASSERT_EQ(all.size(), 3u);
+    EXPECT_EQ(all[0].channel, 0u);
+    EXPECT_EQ(all[1].channel, 1u);
+    EXPECT_EQ(all[2].channel, 2u);
+
+    Engine::UvDocument untouched;
+    untouched.channel = 2;
+    EXPECT_FALSE(Engine::ExtractUvDocument(mesh, 3, untouched));
+    EXPECT_EQ(untouched.channel, 2u) << "rejected extract must not mutate output";
+
+    std::vector<Engine::Vertex3D> badVertices = vertices;
+    badVertices[1].uv1.x = std::numeric_limits<float>::quiet_NaN();
+    Engine::Mesh badChannel(badVertices, {0, 1, 2});
+    EXPECT_FALSE(Engine::ExtractUvDocument(badChannel, 1, untouched));
+    EXPECT_TRUE(Engine::ExtractAllUvDocuments(badChannel).empty());
+
+    Engine::Mesh badTopology(vertices, {0, 1, 9});
+    EXPECT_FALSE(Engine::ExtractUvDocument(badTopology, 0, untouched));
+}
+
+TEST(EditorUvDocument, IslandsUseSharedVertexConnectivity) {
+    Engine::UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {
+        Engine::Vec2(0.0f, 0.0f), Engine::Vec2(1.0f, 0.0f),
+        Engine::Vec2(0.0f, 1.0f), Engine::Vec2(1.0f, 1.0f),
+        Engine::Vec2(2.0f, 2.0f), Engine::Vec2(3.0f, 2.0f),
+        Engine::Vec2(2.0f, 3.0f)};
+    doc.triangles = {0, 1, 2, 0, 1, 3, 4, 5, 6};
+    std::vector<Engine::UvIsland> islands;
+    ASSERT_TRUE(Engine::ExtractUvIslands(doc, islands));
+    ASSERT_EQ(islands.size(), 2u);
+
+    EXPECT_EQ(islands[0].id, 0u);
+    EXPECT_EQ(islands[0].triangles, (std::vector<uint32>{0, 1}));
+    EXPECT_EQ(islands[0].vertices, (std::vector<uint32>{0, 1, 2, 3}));
+    EXPECT_FLOAT_EQ(islands[0].boundsMin.x, 0.0f);
+    EXPECT_FLOAT_EQ(islands[0].boundsMax.x, 1.0f);
+    EXPECT_FLOAT_EQ(islands[0].boundsMin.y, 0.0f);
+    EXPECT_FLOAT_EQ(islands[0].boundsMax.y, 1.0f);
+    EXPECT_NEAR(islands[0].uvArea, 1.0f, 1e-5f);
+
+    EXPECT_EQ(islands[1].id, 1u);
+    EXPECT_EQ(islands[1].triangles, (std::vector<uint32>{2}));
+    EXPECT_EQ(islands[1].vertices, (std::vector<uint32>{4, 5, 6}));
+    EXPECT_FLOAT_EQ(islands[1].boundsMin.x, 2.0f);
+    EXPECT_FLOAT_EQ(islands[1].boundsMax.y, 3.0f);
+    EXPECT_NEAR(islands[1].uvArea, 0.5f, 1e-5f);
+
+    Engine::UvDocument bad = doc;
+    bad.triangles.push_back(99);
+    std::vector<Engine::UvIsland> sentinel(1);
+    sentinel[0].id = 77;
+    EXPECT_FALSE(Engine::ExtractUvIslands(bad, sentinel));
+    ASSERT_EQ(sentinel.size(), 1u);
+    EXPECT_EQ(sentinel[0].id, 77u) << "failed extraction preserves output";
+
+    Engine::UvDocument empty = doc;
+    empty.triangles.clear();
+    ASSERT_TRUE(Engine::ExtractUvIslands(empty, islands));
+    EXPECT_TRUE(islands.empty());
+}
+
+TEST(EditorUvDocument, SurfaceMetricsMeasureAreaScaleAndAnisotropy) {
+    std::vector<Engine::Vertex3D> vertices(3);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Engine::Vec2(0.0f, 0.0f);
+    vertices[1].texCoord = Engine::Vec2(1.0f, 0.0f);
+    vertices[2].texCoord = Engine::Vec2(0.0f, 1.0f);
+    Engine::Mesh mesh(vertices, {0, 1, 2});
+    Engine::UvDocument doc;
+    ASSERT_TRUE(Engine::ExtractUvDocument(mesh, 0, doc));
+
+    Engine::UvTriangleMetrics tri;
+    ASSERT_TRUE(Engine::ComputeUvTriangleMetrics(mesh, doc, 0, tri));
+    EXPECT_FALSE(tri.degenerate);
+    EXPECT_NEAR(tri.surfaceArea, 0.5f, 1e-6f);
+    EXPECT_NEAR(tri.uvArea, 0.5f, 1e-6f);
+    EXPECT_NEAR(tri.areaScale, 1.0f, 1e-5f);
+    EXPECT_NEAR(tri.anisotropy, 1.0f, 1e-5f);
+
+    doc.uvs[1] = Engine::Vec2(2.0f, 0.0f); // unit triangle -> width-2 UV
+    ASSERT_TRUE(Engine::ComputeUvTriangleMetrics(mesh, doc, 0, tri));
+    EXPECT_NEAR(tri.uvArea, 1.0f, 1e-6f);
+    EXPECT_NEAR(tri.areaScale, 2.0f, 1e-5f);
+    EXPECT_NEAR(tri.anisotropy, 2.0f, 1e-5f);
+
+    doc.uvs = {Engine::Vec2(0.0f, 0.0f), Engine::Vec2(2.0f, 0.0f),
+               Engine::Vec2(0.0f, 2.0f)}; // uniform scale 2
+    ASSERT_TRUE(Engine::ComputeUvTriangleMetrics(mesh, doc, 0, tri));
+    EXPECT_NEAR(tri.areaScale, 4.0f, 1e-5f);
+    EXPECT_NEAR(tri.anisotropy, 1.0f, 1e-5f);
+
+    Engine::UvDocumentMetrics metrics;
+    ASSERT_TRUE(Engine::ComputeUvDocumentMetrics(mesh, doc, metrics));
+    EXPECT_EQ(metrics.validTriangles, 1u);
+    EXPECT_EQ(metrics.degenerateTriangles, 0u);
+    EXPECT_NEAR(metrics.totalSurfaceArea, 0.5f, 1e-6f);
+    EXPECT_NEAR(metrics.totalUvArea, 2.0f, 1e-6f);
+    EXPECT_NEAR(metrics.minAreaScale, 4.0f, 1e-5f);
+    EXPECT_NEAR(metrics.maxAreaScale, 4.0f, 1e-5f);
+    EXPECT_NEAR(metrics.meanAreaScale, 4.0f, 1e-5f);
+    EXPECT_NEAR(metrics.minAnisotropy, 1.0f, 1e-5f);
+    EXPECT_EQ(metrics.overlappingPairs, 0u);
+
+    EXPECT_FALSE(Engine::ComputeUvTriangleMetrics(mesh, doc, 1, tri));
+    Engine::UvDocument bad = doc;
+    bad.uvs[0].x = std::numeric_limits<float>::infinity();
+    Engine::UvDocumentMetrics sentinel;
+    sentinel.validTriangles = 55;
+    EXPECT_FALSE(Engine::ComputeUvDocumentMetrics(mesh, bad, sentinel));
+    EXPECT_EQ(sentinel.validTriangles, 55u);
+}
+
+TEST(EditorUvDocument, OverlapAndDegenerateMetricsAreExact) {
+    std::vector<Engine::Vertex3D> vertices(9);
+    for (int i = 0; i < 9; ++i)
+        vertices[i].position =
+            Engine::Vec3(static_cast<float>(i), 0.0f, 0.0f);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    vertices[4].position = Engine::Vec3(3.0f, 0.0f, 0.0f);
+    vertices[5].position = Engine::Vec3(2.0f, 1.0f, 0.0f);
+    vertices[6].position = Engine::Vec3(4.0f, 0.0f, 0.0f);
+    vertices[7].position = Engine::Vec3(5.0f, 0.0f, 0.0f);
+    vertices[8].position = Engine::Vec3(4.0f, 1.0f, 0.0f);
+
+    Engine::UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {
+        Engine::Vec2(0.0f, 0.0f), Engine::Vec2(1.0f, 0.0f),
+        Engine::Vec2(0.0f, 1.0f), Engine::Vec2(0.25f, 0.25f),
+        Engine::Vec2(1.25f, 0.25f), Engine::Vec2(0.25f, 1.25f),
+        Engine::Vec2(0.0f, 0.0f), Engine::Vec2(0.5f, 0.0f),
+        Engine::Vec2(1.0f, 0.0f)};
+    doc.triangles = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+    std::vector<Engine::Vertex3D> meshVerts = vertices;
+    Engine::Mesh mesh(meshVerts, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    ASSERT_TRUE(Engine::ValidateUvDocumentForMesh(mesh, doc));
+
+    EXPECT_NEAR(Engine::UvTriangleOverlapArea(
+                    Engine::Vec2(0.0f, 0.0f), Engine::Vec2(1.0f, 0.0f),
+                    Engine::Vec2(0.0f, 1.0f), Engine::Vec2(0.0f, 0.0f),
+                    Engine::Vec2(1.0f, 0.0f), Engine::Vec2(0.0f, 1.0f)),
+                0.5f, 1e-6f);
+    EXPECT_FLOAT_EQ(Engine::UvTriangleOverlapArea(
+                        Engine::Vec2(0.0f, 0.0f), Engine::Vec2(1.0f, 0.0f),
+                        Engine::Vec2(0.0f, 1.0f), Engine::Vec2(2.0f, 2.0f),
+                        Engine::Vec2(3.0f, 2.0f), Engine::Vec2(2.0f, 3.0f)),
+                    0.0f);
+
+    Engine::UvDocumentMetrics metrics;
+    ASSERT_TRUE(Engine::ComputeUvDocumentMetrics(mesh, doc, metrics));
+    EXPECT_EQ(metrics.degenerateTriangles, 1u);
+    EXPECT_EQ(metrics.validTriangles, 2u);
+    EXPECT_EQ(metrics.overlappingPairs, 1u);
+    EXPECT_NEAR(metrics.overlappingUvArea, 0.125f, 1e-5f);
+
+    // Make the two valid triangles disjoint -> no overlap.
+    doc.uvs[3] = Engine::Vec2(2.0f, 2.0f);
+    doc.uvs[4] = Engine::Vec2(3.0f, 2.0f);
+    doc.uvs[5] = Engine::Vec2(2.0f, 3.0f);
+    ASSERT_TRUE(Engine::ComputeUvDocumentMetrics(mesh, doc, metrics));
+    EXPECT_EQ(metrics.overlappingPairs, 0u);
+    EXPECT_FLOAT_EQ(metrics.overlappingUvArea, 0.0f);
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
