@@ -306,6 +306,10 @@ namespace Engine {
                                        int32 alongAxis, float factor);
         /// Inflates selected vertices along their vertex normals.
         bool InflateSelectedMeshVertices(float amount);
+        /// Pokes every selected face (three triangles around a new center).
+        bool PokeSelectedMeshFaces();
+        /// Solidifies the whole selected mesh by @p thickness inward.
+        bool SolidifySelectedMesh(float thickness);
 
         // ── Modifier stack (9.388) ──
         /// Modifier stack of the selected object (created on first use).

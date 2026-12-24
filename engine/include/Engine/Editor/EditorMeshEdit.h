@@ -2783,6 +2783,224 @@ namespace Engine {
         return true;
     }
 
+    /// Pokes each selected face: replaces it with three triangles around a
+    /// new centroid vertex (face normal/UV/colour averaged), inheriting the
+    /// face material and rebuilding spans. Rejects empty/invalid selections
+    /// and leaves the mesh untouched on failure.
+    inline bool PokeMeshFaces(Mesh& mesh,
+                              const std::vector<uint32>& faces) {
+        if (!ValidateMeshIndices(mesh) || faces.empty()) return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3u;
+        if (faceCount == 0u) return false;
+        std::vector<uint32> uniqueFaces;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(uniqueFaces.begin(), uniqueFaces.end(), face) ==
+                uniqueFaces.end())
+                uniqueFaces.push_back(face);
+        }
+        std::sort(uniqueFaces.begin(), uniqueFaces.end());
+        const std::unordered_set<uint32> selected(uniqueFaces.begin(),
+                                                  uniqueFaces.end());
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        std::vector<Vertex3D> vertices = oldVertices;
+        std::vector<uint8_t> flags = oldFlags;
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size() + uniqueFaces.size() * 9u);
+        std::vector<MeshFaceMaterial> faceMaterials;
+        faceMaterials.reserve(oldFaceMaterials.size() +
+                              uniqueFaces.size() * 3u);
+        for (size_t face = 0; face < faceCount; ++face) {
+            if (selected.count(static_cast<uint32>(face)) != 0) continue;
+            indices.push_back(oldIndices[face * 3]);
+            indices.push_back(oldIndices[face * 3 + 1]);
+            indices.push_back(oldIndices[face * 3 + 2]);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        for (uint32 face : uniqueFaces) {
+            const uint32 corners[3] = {oldIndices[face * 3],
+                                       oldIndices[face * 3 + 1],
+                                       oldIndices[face * 3 + 2]};
+            Vec3 center(0.0f, 0.0f, 0.0f);
+            Vec2 uvSum(0.0f, 0.0f);
+            for (uint32 c : corners) {
+                if (!IsFiniteVec3(oldVertices[c].position) ||
+                    !std::isfinite(oldVertices[c].texCoord.x) ||
+                    !std::isfinite(oldVertices[c].texCoord.y))
+                    return false;
+                center.x += oldVertices[c].position.x;
+                center.y += oldVertices[c].position.y;
+                center.z += oldVertices[c].position.z;
+                uvSum.x += oldVertices[c].texCoord.x;
+                uvSum.y += oldVertices[c].texCoord.y;
+            }
+            center.x /= 3.0f;
+            center.y /= 3.0f;
+            center.z /= 3.0f;
+            uvSum.x /= 3.0f;
+            uvSum.y /= 3.0f;
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, face, normal)) return false;
+            Vertex3D created = oldVertices[corners[0]];
+            created.position = center;
+            created.normal = normal;
+            created.texCoord = uvSum;
+            const uint32 centerIndex =
+                static_cast<uint32>(vertices.size());
+            vertices.push_back(created);
+            if (!oldFlags.empty()) flags.push_back(0u);
+            const MeshFaceMaterial material =
+                face < oldFaceMaterials.size() ? oldFaceMaterials[face]
+                                               : MeshFaceMaterial{};
+            const uint32 faceOrder[3][3] = {
+                {corners[0], corners[1], centerIndex},
+                {corners[1], corners[2], centerIndex},
+                {corners[2], corners[0], centerIndex}};
+            for (const auto& tri : faceOrder) {
+                indices.push_back(tri[0]);
+                indices.push_back(tri[1]);
+                indices.push_back(tri[2]);
+                faceMaterials.push_back(material);
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        mesh = std::move(result);
+        return true;
+    }
+
+    /// Solidifies an open mesh into a shell of @p thickness (strictly
+    /// positive, offset inward along vertex normals): duplicates the outer
+    /// surface with reversed inner faces and stitches every closed boundary
+    /// loop with side walls. Closed meshes receive an inner cavity shell.
+    /// Materials/spans are preserved. Invalid input leaves the mesh intact.
+    inline bool SolidifyMesh(Mesh& mesh, float thickness) {
+        if (!ValidateMeshIndices(mesh) || !std::isfinite(thickness) ||
+            thickness <= 0.0f)
+            return false;
+        const std::vector<Vertex3D> oldVertices = mesh.GetVertices();
+        const std::vector<uint32> oldIndices = mesh.GetIndices();
+        if (oldVertices.empty() || oldIndices.empty()) return false;
+        const std::vector<MeshBoundaryLoop> loops =
+            FindMeshBoundaryLoops(mesh);
+        std::vector<Vec3> vertexNormals;
+        ComputeMeshVertexNormalsFromFaces(mesh, vertexNormals);
+        std::vector<bool> referenced(oldVertices.size(), false);
+        for (uint32 index : oldIndices) referenced[index] = true;
+        for (size_t i = 0; i < oldVertices.size(); ++i) {
+            if (!IsFiniteVec3(oldVertices[i].position)) return false;
+            if (Vec3::Length(vertexNormals[i]) <= 1e-8f) {
+                const Vec3 stored = oldVertices[i].normal;
+                const float storedLength = Vec3::Length(stored);
+                if (storedLength > 1e-8f && IsFiniteVec3(stored))
+                    vertexNormals[i] =
+                        Vec3(stored.x / storedLength, stored.y / storedLength,
+                             stored.z / storedLength);
+                else if (referenced[i])
+                    return false;
+                else
+                    vertexNormals[i] = Vec3(0.0f, 1.0f, 0.0f);
+            }
+        }
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        const size_t oldVertexCount = oldVertices.size();
+        const size_t faceCount = oldIndices.size() / 3u;
+        std::vector<Vertex3D> vertices = oldVertices;
+        vertices.reserve(oldVertexCount * 2u);
+        std::vector<uint8_t> flags = oldFlags;
+        if (!oldFlags.empty()) flags.reserve(oldFlags.size() * 2u);
+        for (size_t i = 0; i < oldVertexCount; ++i) {
+            Vertex3D inner = oldVertices[i];
+            inner.position.x -= vertexNormals[i].x * thickness;
+            inner.position.y -= vertexNormals[i].y * thickness;
+            inner.position.z -= vertexNormals[i].z * thickness;
+            inner.normal = Vec3(-inner.normal.x, -inner.normal.y,
+                                -inner.normal.z);
+            if (!IsFiniteVec3(inner.position)) return false;
+            vertices.push_back(inner);
+            if (!oldFlags.empty()) flags.push_back(0u);
+        }
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size() * 2u);
+        std::vector<MeshFaceMaterial> faceMaterials;
+        faceMaterials.reserve(faceCount * 2u + loops.size() * 8u);
+        for (size_t face = 0; face < faceCount; ++face) {
+            indices.push_back(oldIndices[face * 3]);
+            indices.push_back(oldIndices[face * 3 + 1]);
+            indices.push_back(oldIndices[face * 3 + 2]);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        for (size_t face = 0; face < faceCount; ++face) {
+            const uint32 i0 = static_cast<uint32>(
+                oldVertexCount + oldIndices[face * 3]);
+            const uint32 i1 = static_cast<uint32>(
+                oldVertexCount + oldIndices[face * 3 + 1]);
+            const uint32 i2 = static_cast<uint32>(
+                oldVertexCount + oldIndices[face * 3 + 2]);
+            indices.push_back(i2);
+            indices.push_back(i1);
+            indices.push_back(i0);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        for (const MeshBoundaryLoop& loop : loops) {
+            const size_t n = loop.vertices.size();
+            for (size_t i = 0; i < n; ++i) {
+                const uint32 a = loop.vertices[i];
+                const uint32 b = loop.vertices[(i + 1) % n];
+                const uint32 aInner =
+                    static_cast<uint32>(oldVertexCount + a);
+                const uint32 bInner =
+                    static_cast<uint32>(oldVertexCount + b);
+                uint32 ownerFace = 0;
+                MeshFaceMaterial material;
+                if (MeshEditDetail::FindDirectedFace(oldIndices, a, b,
+                                                     ownerFace) &&
+                    ownerFace < oldFaceMaterials.size())
+                    material = oldFaceMaterials[ownerFace];
+                indices.push_back(b);
+                indices.push_back(a);
+                indices.push_back(aInner);
+                faceMaterials.push_back(material);
+                indices.push_back(b);
+                indices.push_back(aInner);
+                indices.push_back(bInner);
+                faceMaterials.push_back(material);
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
@@ -2801,6 +3019,8 @@ namespace Engine {
         Smooth,            ///< Smooth all vertices by `amount`, `segments` iterations
         Inflate,           ///< Inflate all vertices along normals by `amount`
         FillHoles,         ///< Fill closed boundary loops with triangle fans
+        Poke,              ///< Poke every face around its centroid
+        Solidify,          ///< Solidify into a shell of `amount` thickness
     };
 
     struct MeshModifier {
@@ -2914,6 +3134,18 @@ namespace Engine {
                 }
                 case MeshModifierType::FillHoles:
                     ok = FillMeshHoles(working);
+                    break;
+                case MeshModifierType::Poke: {
+                    std::vector<uint32> faces;
+                    const size_t faceCount = working.GetIndices().size() / 3;
+                    faces.reserve(faceCount);
+                    for (size_t face = 0; face < faceCount; ++face)
+                        faces.push_back(static_cast<uint32>(face));
+                    ok = !faces.empty() && PokeMeshFaces(working, faces);
+                    break;
+                }
+                case MeshModifierType::Solidify:
+                    ok = SolidifyMesh(working, modifier.amount);
                     break;
             }
             if (!ok) return false;
