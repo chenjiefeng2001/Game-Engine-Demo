@@ -334,6 +334,9 @@ namespace Engine {
                                      const Vec3& planeNormal,
                                      bool keepPositive = true,
                                      bool fillCap = true);
+        /// Bisects the selected mesh with a plane while keeping both sides.
+        bool BisectSelectedMeshByPlane(const Vec3& planePoint,
+                                       const Vec3& planeNormal);
 
         // ── Modifier stack (9.388) ──
         /// Modifier stack of the selected object (created on first use).

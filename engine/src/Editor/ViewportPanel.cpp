@@ -2267,6 +2267,13 @@ bool ViewportPanel::ClipSelectedMeshByPlane(const Vec3& planePoint,
       true);
 }
 
+bool ViewportPanel::BisectSelectedMeshByPlane(const Vec3& planePoint,
+                                              const Vec3& planeNormal) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return BisectMeshByPlane(m, planePoint, planeNormal); },
+      true);
+}
+
 MeshModifierStack* ViewportPanel::SelectedModifierStack() {
   auto selected = m_SelectedObject.lock();
   if (!selected) return nullptr;
@@ -3343,6 +3350,15 @@ void ViewportPanel::HandleViewportContextMenu() {
             ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 0, 1), true, true);
           if (ImGui::MenuItem("-Z"))
             ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 0, 1), false, true);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Bisect Plane (Origin)", canEdit)) {
+          if (ImGui::MenuItem("X"))
+            BisectSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(1, 0, 0));
+          if (ImGui::MenuItem("Y"))
+            BisectSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 1, 0));
+          if (ImGui::MenuItem("Z"))
+            BisectSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(0, 0, 1));
           ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Randomize", canEdit)) {

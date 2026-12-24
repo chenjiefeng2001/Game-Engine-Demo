@@ -7308,6 +7308,54 @@ TEST(EditorMeshTopologyOps, ClipsMeshByPlaneAndCapsCut) {
     EXPECT_FALSE(FindMeshBoundaryLoops(uncapped).empty());
 }
 
+TEST(EditorMeshTopologyOps, BisectsMeshByPlaneKeepingBothSides) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    ASSERT_TRUE(BisectMeshByPlane(box, Vec3(0.5f, 0.0f, 0.0f),
+                                  Vec3(1.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(ValidateMeshIndices(box));
+    EXPECT_GT(box.GetVertexCount(), 8u);
+    EXPECT_GT(box.GetIndexCount() / 3u, 12u);
+    EXPECT_TRUE(FindMeshBoundaryLoops(box).empty());
+    bool hasCutVertex = false;
+    float minX = 1e9f;
+    float maxX = -1e9f;
+    for (const Vertex3D& v : box.GetVertices()) {
+        if (std::fabs(v.position.x - 0.5f) < 1e-4f) hasCutVertex = true;
+        minX = (std::min)(minX, v.position.x);
+        maxX = (std::max)(maxX, v.position.x);
+    }
+    EXPECT_TRUE(hasCutVertex);
+    EXPECT_NEAR(minX, -1.0f, 1e-4f);
+    EXPECT_NEAR(maxX, 1.0f, 1e-4f);
+    for (uint32 face = 0; face < box.GetIndexCount() / 3u; ++face) {
+        Vec3 normal;
+        ASSERT_TRUE(ComputeMeshFaceNormal(box, face, normal));
+    }
+
+    Mesh unchanged = MakeWeldedBox();
+    EXPECT_FALSE(BisectMeshByPlane(unchanged, Vec3(10.0f, 0.0f, 0.0f),
+                                   Vec3(1.0f, 0.0f, 0.0f)));
+    EXPECT_EQ(unchanged.GetVertexCount(), 8u);
+    EXPECT_EQ(unchanged.GetIndexCount(), 36u);
+    EXPECT_FALSE(BisectMeshByPlane(unchanged, Vec3(0, 0, 0), Vec3(0, 0, 0)));
+    EXPECT_FALSE(BisectMeshByPlane(
+        unchanged, Vec3(0, 0, 0),
+        Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+
+    auto obj = std::make_shared<GameObject>("BisectObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ViewportPanel vp("bisect-plane");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.BisectSelectedMeshByPlane(Vec3(0.0f, 0.0f, 0.0f),
+                                             Vec3(0.0f, 0.0f, 1.0f)));
+    EXPECT_TRUE(ValidateMeshIndices(*mc->GetMesh()));
+    EXPECT_TRUE(FindMeshBoundaryLoops(*mc->GetMesh()).empty());
+    EXPECT_GT(mc->GetMesh()->GetIndexCount() / 3u, 12u);
+}
+
 TEST(EditorMeshProportional, ComputesWeightsAndAppliesSoftTransforms) {
     using namespace Engine;
     std::vector<Vertex3D> vertices(4);
