@@ -6918,6 +6918,44 @@ TEST(EditorRigSkinSerialization, RoundTripsRigAndSkin) {
     EXPECT_FLOAT_EQ(deformed[0].x, 5.0f);
 }
 
+TEST(RigSkinPanel, PoseEvaluationAndFileRoundTrip) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    ASSERT_FALSE(panel.Rig().bones.empty());
+    const uint32 rootId = panel.Rig().bones.front().id;
+    ASSERT_TRUE(panel.ResetPoseToBind());
+    ASSERT_TRUE(panel.OffsetBonePose(rootId, Engine::Vec3(0.5f, 0, 0)));
+    EXPECT_FALSE(panel.OffsetBonePose(999u, Engine::Vec3(1, 0, 0)));
+    EXPECT_FALSE(panel.OffsetBonePose(
+        rootId, Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    EXPECT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_EQ(panel.DeformedPositions().size(),
+              panel.Skin().vertexPositions.size());
+    EXPECT_NEAR(panel.DeformedPositions()[0].x, 0.5f, 1e-4f);
+    EXPECT_NEAR(panel.DeformedPositions()[1].x, 1.5f, 1e-4f);
+
+    ASSERT_TRUE(panel.ResetPoseToBind());
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    EXPECT_NEAR(panel.DeformedPositions()[0].x, 0.0f, 1e-4f);
+
+    const std::string rigPath = "rig_panel_roundtrip.json";
+    const std::string skinPath = "rig_skin_panel_roundtrip.json";
+    ASSERT_TRUE(panel.SaveRigFile(rigPath));
+    ASSERT_TRUE(panel.SaveSkinFile(skinPath));
+    R::RigSkinPanel loaded;
+    ASSERT_TRUE(loaded.LoadRigFile(rigPath));
+    ASSERT_TRUE(loaded.LoadSkinFile(skinPath));
+    EXPECT_EQ(loaded.Rig().bones.size(), panel.Rig().bones.size());
+    EXPECT_EQ(loaded.Skin().vertexPositions.size(),
+              panel.Skin().vertexPositions.size());
+    EXPECT_FALSE(loaded.LoadRigFile("missing_rig_file.json"));
+    EXPECT_FALSE(loaded.LoadSkinFile("missing_skin_file.json"));
+    std::filesystem::remove(rigPath);
+    std::filesystem::remove(skinPath);
+}
+
 TEST(RigSkinPanel, InitializesAndHidesByDefault) {
     namespace R = Engine::Rig;
     R::RigSkinPanel panel;
