@@ -20,6 +20,7 @@
 #include "Engine/Editor/EditorUvDocument.h"
 #include "Engine/Editor/EditorUvSelection.h"
 #include "Engine/Editor/EditorUvUnwrap.h"
+#include "Engine/Editor/EditorUvLayoutTools.h"
 
 #include <algorithm>
 #include <cmath>
@@ -285,6 +286,36 @@ namespace Engine {
         bool SnapSelectionToPixels(uint32 width, uint32 height) {
             return CommitSelectionEdit(
                 m_Controller.SnapSelectedToPixels(width, height));
+        }
+
+        bool AlignSelectionUv(UvAlignAxis axis, UvAlignMode mode) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                AlignUvSelection(m_Controller, axis, mode));
+        }
+
+        bool DistributeSelectionUv(UvAlignAxis axis) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                DistributeUvSelection(m_Controller, axis));
+        }
+
+        bool StraightenSelectionUv(UvAlignAxis axis) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                StraightenUvSelection(m_Controller, axis));
+        }
+
+        bool FlipSelectionUv(bool horizontal) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                FlipUvSelection(m_Controller, horizontal));
+        }
+
+        bool RotateSelection90(int32 quarterTurns) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                RotateUvSelection90(m_Controller, quarterTurns));
         }
 
         bool PinSelection() {

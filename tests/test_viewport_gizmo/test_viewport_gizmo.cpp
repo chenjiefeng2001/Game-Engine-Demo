@@ -40,6 +40,7 @@ extern "C" {
 #include "Engine/Editor/EditorUvSelection.h"
 #include "Engine/Editor/EditorUvUnwrap.h"
 #include "Engine/Editor/EditorUvEditorState.h"
+#include "Engine/Editor/EditorUvLayoutTools.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -4985,6 +4986,108 @@ TEST(EditorUvEditorState, SyncTargetReloadsAndPickingCoversModes) {
     EXPECT_FALSE(state.SyncTarget(nullptr, ""));
     EXPECT_FALSE(state.HasTarget());
     EXPECT_FALSE(state.HasDocument());
+}
+
+TEST(EditorUvLayoutTools, AlignDistributeStraightenAndPinnedRespect) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Engine::Vec2(0.1f, 0.2f);
+    vertices[1].texCoord = Engine::Vec2(0.4f, 0.9f);
+    vertices[2].texCoord = Engine::Vec2(0.7f, 0.3f);
+    vertices[3].texCoord = Engine::Vec2(0.95f, 0.6f);
+    auto mesh = std::make_shared<Engine::Mesh>(
+        vertices, std::vector<uint32>{0, 1, 2, 1, 2, 3});
+    Engine::UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(mesh, "Quad", 0));
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.SelectAll());
+
+    ASSERT_TRUE(state.AlignSelectionUv(Engine::UvAlignAxis::U,
+                                       Engine::UvAlignMode::Min));
+    for (const auto& uv : state.Document().uvs)
+        EXPECT_NEAR(uv.x, 0.1f, 1e-5f);
+
+    ASSERT_TRUE(state.AlignSelectionUv(Engine::UvAlignAxis::V,
+                                       Engine::UvAlignMode::Max));
+    for (const auto& uv : state.Document().uvs)
+        EXPECT_NEAR(uv.y, 0.9f, 1e-5f);
+
+    ASSERT_TRUE(state.Undo());
+    ASSERT_TRUE(state.Undo());
+    const auto restored = state.Document().uvs;
+    EXPECT_NEAR(restored[1].x, 0.4f, 1e-5f);
+    EXPECT_NEAR(restored[1].y, 0.9f, 1e-5f);
+
+    ASSERT_TRUE(state.DistributeSelectionUv(Engine::UvAlignAxis::U));
+    const auto distributed = state.Document().uvs;
+    // Sorted by U: vertex 0 (0.1), 1 (0.4), 2 (0.7), 3 (0.95).
+    EXPECT_NEAR(distributed[0].x, 0.1f, 1e-5f);
+    EXPECT_NEAR(distributed[1].x, 0.1f + (0.95f - 0.1f) / 3.0f, 1e-5f);
+    EXPECT_NEAR(distributed[2].x, 0.1f + (0.95f - 0.1f) * 2.0f / 3.0f, 1e-5f);
+    EXPECT_NEAR(distributed[3].x, 0.95f, 1e-5f);
+    // V preserved by U distribution.
+    EXPECT_NEAR(distributed[1].y, 0.9f, 1e-5f);
+
+    ASSERT_TRUE(state.StraightenSelectionUv(Engine::UvAlignAxis::V));
+    const float meanV =
+        (restored[0].y + restored[1].y + restored[2].y + restored[3].y) * 0.25f;
+    for (const auto& uv : state.Document().uvs)
+        EXPECT_NEAR(uv.y, meanV, 1e-5f);
+
+    // Pin vertex 0, clear the rest, then align: nothing moves / fails closed.
+    ASSERT_TRUE(state.ClearSelection());
+    ASSERT_TRUE(state.SetSelectionMode(Engine::UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.PickElement(state.Document().uvs[0], 0.02f, false));
+    ASSERT_TRUE(state.PinSelection());
+    const auto pinnedBefore = state.Document().uvs;
+    const uint64 meshHashBefore = mesh->GetContentHash();
+    EXPECT_FALSE(state.AlignSelectionUv(Engine::UvAlignAxis::V,
+                                        Engine::UvAlignMode::Min));
+    EXPECT_EQ(state.Document().uvs, pinnedBefore);
+    EXPECT_EQ(mesh->GetContentHash(), meshHashBefore);
+
+    ASSERT_TRUE(state.UnpinSelection());
+    ASSERT_TRUE(state.SelectAll());
+    ASSERT_TRUE(state.FlipSelectionUv(true));
+    const auto flipped = state.Document().uvs;
+    const float originalMinU = 0.1f;
+    const float originalMaxU = 0.95f;
+    EXPECT_NEAR(flipped[0].x, originalMaxU, 1e-5f);
+    EXPECT_NEAR(flipped[3].x, originalMinU, 1e-5f);
+
+    const auto beforeRotate = state.Document().uvs;
+    ASSERT_TRUE(state.RotateSelection90(1));
+    const auto rotated = state.Document().uvs;
+    float minU = rotated[0].x, maxU = rotated[0].x;
+    float minV = rotated[0].y, maxV = rotated[0].y;
+    for (const auto& uv : rotated) {
+        minU = (std::min)(minU, uv.x);
+        maxU = (std::max)(maxU, uv.x);
+        minV = (std::min)(minV, uv.y);
+        maxV = (std::max)(maxV, uv.y);
+    }
+    float bMinU = beforeRotate[0].x, bMaxU = beforeRotate[0].x;
+    float bMinV = beforeRotate[0].y, bMaxV = beforeRotate[0].y;
+    for (const auto& uv : beforeRotate) {
+        bMinU = (std::min)(bMinU, uv.x);
+        bMaxU = (std::max)(bMaxU, uv.x);
+        bMinV = (std::min)(bMinV, uv.y);
+        bMaxV = (std::max)(bMaxV, uv.y);
+    }
+    EXPECT_NEAR(maxU - minU, bMaxV - bMinV, 1e-4f);
+    EXPECT_NEAR(maxV - minV, bMaxU - bMinU, 1e-4f);
+    EXPECT_FALSE(state.RotateSelection90(4));
+
+    // Mesh writeback matches the edited document (fill remaining vertex UVs).
+    const auto written = mesh->GetVertices();
+    EXPECT_NEAR(written[0].texCoord.x, rotated[0].x, 1e-5f);
+    EXPECT_NEAR(written[0].texCoord.y, rotated[0].y, 1e-5f);
+
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(state.Document().uvs, beforeRotate);
 }
 
 }  // namespace
