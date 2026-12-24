@@ -253,6 +253,98 @@ namespace Animation {
             return event.id;
         }
 
+        // ── Keyframe clipboard / duplicate (9.477) ──
+        bool HasKeyframeClipboard() const { return m_HasKeyframeClipboard; }
+        bool CopySelectedKeyframe() {
+            if (m_Selection.trackId == 0 || m_Selection.keyframeId == 0)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            EditorAnimationKeyframe* key =
+                FindEditorAnimationKeyframe(*track, m_Selection.keyframeId);
+            if (!key || !key->IsValid()) return false;
+            m_KeyframeClipboard = *key;
+            m_HasKeyframeClipboard = true;
+            return true;
+        }
+        bool PasteKeyframeAt(uint32 trackId, float32 time) {
+            if (!m_HasKeyframeClipboard || !std::isfinite(time)) return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, trackId);
+            if (!track ||
+                track->Dimension() != m_KeyframeClipboard.dimension)
+                return false;
+            EditorAnimationTimeline before = m_Timeline;
+            uint32 targetId = 0;
+            EditorAnimationKeyframe* existing = nullptr;
+            for (EditorAnimationKeyframe& key : track->keyframes) {
+                if (std::fabs(key.time - time) <= 1e-6f) {
+                    existing = &key;
+                    break;
+                }
+            }
+            if (existing) {
+                const uint32 existingId = existing->id;
+                *existing = m_KeyframeClipboard;
+                existing->id = existingId;
+                existing->time = time;
+                existing->selected = true;
+                targetId = existingId;
+            } else {
+                EditorAnimationKeyframe created = m_KeyframeClipboard;
+                created.id = m_Timeline.nextKeyframeId++;
+                created.time = time;
+                created.selected = true;
+                targetId = created.id;
+                track->keyframes.push_back(created);
+                SortEditorAnimationTrackKeyframes(*track);
+            }
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            m_Selection.Clear();
+            m_Selection.trackId = trackId;
+            m_Selection.keyframeId = targetId;
+            return true;
+        }
+        bool DuplicateSelectedKeyframe(float32 timeOffset) {
+            if (!std::isfinite(timeOffset) || timeOffset == 0.0f) return false;
+            if (m_Selection.trackId == 0 || m_Selection.keyframeId == 0)
+                return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track) return false;
+            const EditorAnimationKeyframe* source =
+                FindEditorAnimationKeyframe(*track, m_Selection.keyframeId);
+            if (!source || !source->IsValid()) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            EditorAnimationKeyframe created = *source;
+            created.time = source->time + timeOffset;
+            if (!std::isfinite(created.time)) return false;
+            created.id = m_Timeline.nextKeyframeId++;
+            created.selected = true;
+            const uint32 newId = created.id;
+            track->keyframes.push_back(created);
+            SortEditorAnimationTrackKeyframes(*track);
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            m_Selection.keyframeId = newId;
+            return true;
+        }
+        bool DeleteSelectedKeyframe() {
+            if (m_Selection.trackId == 0 || m_Selection.keyframeId == 0)
+                return false;
+            return RemoveKeyframe(m_Selection.trackId, m_Selection.keyframeId);
+        }
+
         // ── Duration ──
         float32 RecalculateDuration() {
             EditorAnimationTimeline before = m_Timeline;
@@ -272,6 +364,8 @@ namespace Animation {
 
         EditorAnimationTimeline m_Timeline;
         Selection m_Selection;
+        bool m_HasKeyframeClipboard = false;
+        EditorAnimationKeyframe m_KeyframeClipboard;
         std::deque<EditorAnimationTimeline> m_Undo;
         std::deque<EditorAnimationTimeline> m_Redo;
     };

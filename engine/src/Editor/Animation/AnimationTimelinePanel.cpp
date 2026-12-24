@@ -118,6 +118,37 @@ namespace Animation {
             else
                 SetStatus(false, "", "No tracks with keyframes.");
         }
+        if (ImGui::Button("Copy Key")) {
+            if (m_State.CopySelectedKeyframe())
+                SetStatus(true, "Keyframe copied.", "");
+            else
+                SetStatus(false, "", "No selected keyframe to copy.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Paste Key")) {
+            uint32 trackId = m_State.GetSelection().trackId;
+            if (trackId == 0u && !m_State.Timeline().tracks.empty())
+                trackId = m_State.Timeline().tracks.front().id;
+            if (trackId != 0u &&
+                m_State.PasteKeyframeAt(trackId, m_Playhead))
+                SetStatus(true, "Keyframe pasted at playhead.", "");
+            else
+                SetStatus(false, "", "Paste failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Duplicate Key")) {
+            if (m_State.DuplicateSelectedKeyframe(0.5f))
+                SetStatus(true, "Keyframe duplicated.", "");
+            else
+                SetStatus(false, "", "Duplicate failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Delete Key")) {
+            if (m_State.DeleteSelectedKeyframe())
+                SetStatus(true, "Keyframe deleted.", "");
+            else
+                SetStatus(false, "", "Delete failed.");
+        }
     }
 
     void AnimationTimelinePanel::DrawTrackList() {
