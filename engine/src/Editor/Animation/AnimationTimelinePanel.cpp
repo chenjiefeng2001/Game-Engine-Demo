@@ -22,6 +22,21 @@ namespace Animation {
         m_Status = (text && text[0]) ? text : (ok ? "Done." : "Operation failed.");
     }
 
+    bool AnimationTimelinePanel::SyncTarget(const std::shared_ptr<Mesh>& mesh,
+                                            const std::string& name) {
+        const bool changed = (m_SelectedMesh.get() != mesh.get()) ||
+                             (m_SelectedName != name);
+        m_SelectedMesh = mesh;
+        m_SelectedName = name;
+        if (changed) {
+            if (mesh && mesh->IsValid())
+                SetStatus(true, "Selected mesh bound for animation authoring.", "");
+            else
+                SetStatus(true, "No mesh selected.", "");
+        }
+        return true;
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -183,6 +198,8 @@ namespace Animation {
                                          : ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
         ImGui::TextWrapped("%s", m_Status.c_str());
         ImGui::PopStyleColor();
+        if (!m_SelectedName.empty())
+            ImGui::TextDisabled("Selected mesh: %s", m_SelectedName.c_str());
         ImGui::Separator();
         if (ImGui::BeginTable("##AnimationTimelineWorkspace", 2,
                               ImGuiTableFlags_Resizable |

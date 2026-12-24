@@ -6,6 +6,7 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineSerialization.h"
 
@@ -26,6 +27,9 @@ namespace Animation {
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
 
+        bool SyncTarget(const std::shared_ptr<Mesh>& mesh,
+                        const std::string& name);
+
         EditorAnimationTimelineState& State() { return m_State; }
         const EditorAnimationTimelineState& State() const { return m_State; }
 
@@ -37,6 +41,8 @@ namespace Animation {
 
         bool m_Visible = false;
         EditorAnimationTimelineState m_State;
+        std::shared_ptr<Mesh> m_SelectedMesh;
+        std::string m_SelectedName;
         char m_FilePath[260] = "animation_timeline.json";
         char m_TrackName[64] = "Track";
         char m_MarkerName[64] = "Marker";

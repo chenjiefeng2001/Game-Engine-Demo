@@ -13,6 +13,7 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/EditorCanvas2D.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphEditorState.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphLayout.h"
@@ -36,6 +37,8 @@ namespace Engine {
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
 
+        bool SyncTarget(const std::shared_ptr<Mesh>& mesh,
+                        const std::string& name);
         MaterialGraph::MaterialGraphEditorState& State() { return m_State; }
         const MaterialGraph::MaterialGraphEditorState& State() const { return m_State; }
 
@@ -88,6 +91,8 @@ namespace Engine {
         bool m_PreviewDirty = true;
         bool m_PreviewValid = false;
 
+        std::shared_ptr<Mesh> m_SelectedMesh;
+        std::string m_SelectedName;
         bool m_StatusOk = true;
         std::string m_Status = "Material graph ready.";
     };

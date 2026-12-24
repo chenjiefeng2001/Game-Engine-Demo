@@ -1300,17 +1300,35 @@ namespace Engine {
 
         // Material Graph (9.419): dockable PBR material node editor.
         {
+            std::shared_ptr<Mesh> materialMesh;
+            std::string materialTargetName;
+            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+                if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
+                    materialMesh = mc->GetMesh();
+                    materialTargetName = selected->GetName();
+                }
+            }
             SyncPanelVisibility(m_Visibility.materialGraph, &m_MaterialGraphPanel,
                 [&](MaterialGraphPanel* p) {
+                    p->SyncTarget(materialMesh, materialTargetName);
                     p->OnImGui();
                 });
         }
 
         // Animation Timeline (9.426): dockable animation timeline editor.
         {
+            std::shared_ptr<Mesh> animationMesh;
+            std::string animationTargetName;
+            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+                if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
+                    animationMesh = mc->GetMesh();
+                    animationTargetName = selected->GetName();
+                }
+            }
             SyncPanelVisibility(m_Visibility.animationTimeline,
                                 &m_AnimationTimelinePanel,
                 [&](Animation::AnimationTimelinePanel* p) {
+                    p->SyncTarget(animationMesh, animationTargetName);
                     p->OnImGui();
                 });
         }
