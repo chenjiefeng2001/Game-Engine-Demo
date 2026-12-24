@@ -46,6 +46,7 @@ namespace Engine {
             case MeshModifierType::Cast: return "Cast";
             case MeshModifierType::Shear: return "Shear";
             case MeshModifierType::Displace: return "Displace";
+            case MeshModifierType::Screw: return "Screw";
         }
         return "";
     }
@@ -53,7 +54,7 @@ namespace Engine {
     inline bool ParseMeshModifierType(const std::string& name,
                                       MeshModifierType& outType) {
         for (uint32 i = 0;
-             i <= static_cast<uint32>(MeshModifierType::Displace); ++i) {
+             i <= static_cast<uint32>(MeshModifierType::Screw); ++i) {
             const MeshModifierType type = static_cast<MeshModifierType>(i);
             if (name == MeshModifierTypeName(type)) {
                 outType = type;
@@ -69,7 +70,8 @@ namespace Engine {
             modifier.axis > 2 || modifier.count == 0u ||
             modifier.count > 256u || modifier.segments == 0u ||
             modifier.segments > 16u || !std::isfinite(modifier.frequency) ||
-            modifier.frequency <= 0.0f)
+            modifier.frequency <= 0.0f ||
+            !std::isfinite(modifier.screwOffset))
             return false;
         switch (modifier.type) {
             case MeshModifierType::WeldByDistance:
@@ -103,6 +105,9 @@ namespace Engine {
                 return modifier.amount != 0.0f;
             case MeshModifierType::Displace:
                 return modifier.amount != 0.0f;
+            case MeshModifierType::Screw:
+                return modifier.amount != 0.0f ||
+                       modifier.screwOffset != 0.0f;
             case MeshModifierType::Subdivide:
             case MeshModifierType::FlipFaces:
             case MeshModifierType::Array:
@@ -136,6 +141,7 @@ namespace Engine {
             entry["count"] = modifier.count;
             entry["segments"] = modifier.segments;
             entry["frequency"] = modifier.frequency;
+            entry["screwOffset"] = modifier.screwOffset;
             modifiers.push_back(std::move(entry));
         }
         json["modifiers"] = std::move(modifiers);
@@ -186,6 +192,11 @@ namespace Engine {
                 if (!std::isfinite(modifier.frequency) ||
                     modifier.frequency <= 0.0f)
                     return false;
+            }
+            if (entry.contains("screwOffset")) {
+                if (!entry["screwOffset"].is_number()) return false;
+                modifier.screwOffset = entry["screwOffset"].get<float32>();
+                if (!std::isfinite(modifier.screwOffset)) return false;
             }
             int64 axis = 0;
             int64 count = 0;

@@ -91,6 +91,7 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::Cast: return "Cast";
     case MeshModifierType::Shear: return "Shear";
     case MeshModifierType::Displace: return "Displace";
+    case MeshModifierType::Screw: return "Screw";
   }
   return "?";
 }
@@ -4163,13 +4164,18 @@ void ViewportPanel::HandleViewportContextMenu() {
               ImGui::SameLine();
               ImGui::SetNextItemWidth(70.0f);
               float amount = modifier.amount;
-              if (ImGui::DragFloat("##amount", &amount, 0.01f, -10.0f, 10.0f,
-                                   "%.3f") &&
+              const float amountMin =
+                  modifier.type == MeshModifierType::Screw ? -720.0f : -10.0f;
+              const float amountMax =
+                  modifier.type == MeshModifierType::Screw ? 720.0f : 10.0f;
+              if (ImGui::DragFloat("##amount", &amount, 0.01f, amountMin,
+                                   amountMax, "%.3f") &&
                   std::isfinite(amount))
                 modifier.amount = amount;
               if (modifier.type == MeshModifierType::Mirror ||
                   modifier.type == MeshModifierType::Array ||
-                  modifier.type == MeshModifierType::Shear) {
+                  modifier.type == MeshModifierType::Shear ||
+                  modifier.type == MeshModifierType::Screw) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(55.0f);
                 int axis = modifier.axis;
@@ -4195,9 +4201,19 @@ void ViewportPanel::HandleViewportContextMenu() {
                     std::isfinite(frequency) && frequency > 0.0f)
                   modifier.frequency = frequency;
               }
+              if (modifier.type == MeshModifierType::Screw) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(70.0f);
+                float pitch = modifier.screwOffset;
+                if (ImGui::DragFloat("##pitch", &pitch, 0.05f, -10.0f,
+                                     10.0f, "%.2f") &&
+                    std::isfinite(pitch))
+                  modifier.screwOffset = pitch;
+              }
               if (modifier.type == MeshModifierType::Bevel ||
                   modifier.type == MeshModifierType::Smooth ||
-                  modifier.type == MeshModifierType::SubdivisionSurface) {
+                  modifier.type == MeshModifierType::SubdivisionSurface ||
+                  modifier.type == MeshModifierType::Screw) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(55.0f);
                 int segments = static_cast<int>(modifier.segments);
@@ -4275,6 +4291,9 @@ void ViewportPanel::HandleViewportContextMenu() {
               if (ImGui::MenuItem("Displace 0.1 (Freq 2)"))
                 stack->Add({MeshModifierType::Displace, 0.1f, true, 0, 1u,
                             1u, 2.0f});
+              if (ImGui::MenuItem("Screw Z 360 deg x8 (+1.0)"))
+                stack->Add({MeshModifierType::Screw, 360.0f, true, 2, 1u, 8u,
+                            1.0f, 1.0f});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
