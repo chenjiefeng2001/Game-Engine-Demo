@@ -65,6 +65,13 @@ namespace Engine {
         const std::vector<GameObject*>& objects,
         GameObject& reference);
 
+    /// Copy @p reference's world scale magnitude/axes to every object while
+    /// keeping each object's world position and rotation. Invalid/empty input
+    /// or non-finite scale returns an empty plan.
+    std::vector<AlignmentUpdate> PlanSelectionScaleAlign(
+        const std::vector<GameObject*>& objects,
+        GameObject& reference);
+
     /// Distribute three or more objects along an axis. First/last in
     /// axis-center order stay fixed; intermediate objects get equal center
     /// spacing (Centers) or equal empty gaps between bounds (Gaps).

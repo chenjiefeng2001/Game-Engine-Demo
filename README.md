@@ -463,6 +463,7 @@ cmake --build build --target AudioPhysicsSandbox
 |------|------|
 | `PlanSelectionDropToFloor` / `SnapSelectedObjectsToGrid` | 对象模式多选落地计划（世界 AABB 最小 Y 对齐地面，已在地面/无效输入返回空计划）与逐对象世界原点网格吸附计划（有限正网格、已对齐对象省略）；`ViewportPanel` 提供 `DropSelectedObjectsToFloor`/`SnapSelectedObjectsToGrid` 走统一 `ApplyAlignmentUpdates` 撤销，上下文菜单新增 Drop to Floor / Snap to Grid 入口 |
 | `PlanSelectionDropToSurface` | 逐对象世界包围盒中心向下射线命中场景角色网格表面（排除选中根及其后代），按最近目标命中计算 Y 落地增量；无命中/已贴合/非法 maxDistance/空输入返回空计划；`ViewportPanel::DropSelectedObjectsToSceneSurface` 经 SceneObjectsProvider 取目标并统一入撤销栈，上下文菜单新增 Drop to Scene Surface |
+| `PlanSelectionScaleAlign` | 将参考对象的世界缩放复制到其他选中对象并保持各自世界位置与旋转；校验参考在选中集内、分解成功、缩放有限且非零；`ViewportPanel::AlignSelectionScaleToActive` 经 `ApplyAlignmentUpdates` 入撤销栈，Align 菜单新增 Scale to Active |
 
 #### 共享基础层（Phase F，9.404–9.406）
 
@@ -720,13 +721,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.481）
+### Native / DCC 编辑器验证（本地 Debug，9.482）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **214/214** 通过（覆盖共享基础层、UV、材质图、时间线含自动切线/采样/关键帧与轨道剪贴板/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/矩阵姿势求值/面板姿势与文件往返/运行时 Skeleton 桥接、雕刻含 Clay/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **215/215** 通过（覆盖共享基础层、UV、材质图、时间线含自动切线/采样/关键帧与轨道剪贴板/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/矩阵姿势求值/面板姿势与文件往返/运行时 Skeleton 桥接、雕刻含 Clay/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin、顶点 Rip/Split、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片、屏幕矩形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐、枢轴感知变换/To Sphere/吸附、修改器栈含细分曲面/Cast/Shear/Displace 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

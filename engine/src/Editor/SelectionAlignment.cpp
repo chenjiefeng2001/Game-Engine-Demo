@@ -258,6 +258,53 @@ std::vector<AlignmentUpdate> PlanSelectionRotationAlign(
     return result;
 }
 
+std::vector<AlignmentUpdate> PlanSelectionScaleAlign(
+    const std::vector<GameObject*>& objects, GameObject& reference) {
+    std::vector<AlignmentUpdate> result;
+    if (objects.empty()) return result;
+    bool hasReference = false;
+    for (GameObject* object : objects)
+        if (object == &reference) hasReference = true;
+    if (!hasReference) return result;
+    const glm::mat4 refWorld =
+        glm::make_mat4(reference.GetTransform().GetWorldMatrix().Data());
+    glm::vec3 refScale(1.0f), refSkew(0.0f), refPos(0.0f);
+    glm::quat refRotation;
+    glm::vec4 refPerspective;
+    if (!glm::decompose(refWorld, refScale, refRotation, refPos, refSkew,
+                        refPerspective))
+        return result;
+    if (!std::isfinite(refScale.x) || !std::isfinite(refScale.y) ||
+        !std::isfinite(refScale.z) || std::fabs(refScale.x) <= 1e-8f ||
+        std::fabs(refScale.y) <= 1e-8f || std::fabs(refScale.z) <= 1e-8f)
+        return result;
+    result.reserve(objects.size());
+    for (GameObject* object : objects) {
+        if (!object) return {};
+        const glm::mat4 oldWorld =
+            glm::make_mat4(object->GetTransform().GetWorldMatrix().Data());
+        glm::vec3 scale(1.0f), skew(0.0f), pos(0.0f);
+        glm::quat rotation;
+        glm::vec4 perspective;
+        if (!glm::decompose(oldWorld, scale, rotation, pos, skew,
+                            perspective))
+            return {};
+        if (!std::isfinite(pos.x) || !std::isfinite(pos.y) ||
+            !std::isfinite(pos.z) || !std::isfinite(scale.x) ||
+            !std::isfinite(scale.y) || !std::isfinite(scale.z))
+            return {};
+        glm::mat4 newWorld = glm::translate(glm::mat4(1.0f), pos) *
+                             glm::mat4_cast(rotation) *
+                             glm::scale(glm::mat4(1.0f), refScale);
+        const glm::mat4 delta = newWorld * glm::inverse(oldWorld);
+        AlignmentUpdate update;
+        update.object = object;
+        Mat4Copy(glm::value_ptr(delta), update.worldDelta);
+        result.push_back(update);
+    }
+    return result;
+}
+
 std::vector<AlignmentUpdate> PlanSelectionDistribute(
     const std::vector<GameObject*>& objects,
     SelectionAlignAxis axis, SelectionDistributeMode mode) {
