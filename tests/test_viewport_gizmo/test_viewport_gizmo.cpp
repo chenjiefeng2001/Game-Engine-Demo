@@ -9212,6 +9212,68 @@ TEST(EditorMeshModifierSerialization, DisplaceNoiseModifierAndPersistence) {
     EXPECT_FALSE(vp.DisplaceSelectedMeshVertices(0.1f, 0.0f));
 }
 
+TEST(EditorMeshComponents, SplitRemoveSmallAndKeepLargest) {
+    using namespace Engine;
+    auto makeTwoParts = []() {
+        std::vector<Vertex3D> vertices(7);
+        vertices[0].position = Vec3(0, 0, 0);
+        vertices[1].position = Vec3(1, 0, 0);
+        vertices[2].position = Vec3(1, 1, 0);
+        vertices[3].position = Vec3(0, 1, 0);
+        vertices[4].position = Vec3(5, 0, 0);
+        vertices[5].position = Vec3(6, 0, 0);
+        vertices[6].position = Vec3(5, 1, 0);
+        for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+        return Mesh(vertices,
+                    std::vector<uint32>{0, 1, 2, 0, 2, 3, 4, 5, 6});
+    };
+    Mesh mesh = makeTwoParts();
+    std::vector<Mesh> parts;
+    ASSERT_TRUE(SplitMeshIntoComponents(mesh, parts));
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0].GetVertexCount(), 4u);
+    EXPECT_EQ(parts[0].GetIndexCount(), 6u);
+    EXPECT_EQ(parts[1].GetVertexCount(), 3u);
+    EXPECT_EQ(parts[1].GetIndexCount(), 3u);
+    EXPECT_TRUE(ValidateMeshIndices(parts[0]));
+    EXPECT_TRUE(ValidateMeshIndices(parts[1]));
+
+    Mesh cleaned = makeTwoParts();
+    ASSERT_TRUE(RemoveSmallMeshComponents(cleaned, 4u));
+    EXPECT_EQ(cleaned.GetVertexCount(), 4u);
+    EXPECT_EQ(cleaned.GetIndexCount(), 6u);
+    EXPECT_TRUE(ValidateMeshIndices(cleaned));
+    for (const Vertex3D& v : cleaned.GetVertices())
+        EXPECT_LE(v.position.x, 1.0f);
+    Mesh noOp = makeTwoParts();
+    EXPECT_FALSE(RemoveSmallMeshComponents(noOp, 1u));
+    EXPECT_EQ(noOp.GetVertexCount(), 7u);
+    EXPECT_FALSE(RemoveSmallMeshComponents(noOp, 0u));
+    EXPECT_EQ(noOp.GetVertexCount(), 7u);
+
+    Mesh largest = makeTwoParts();
+    ASSERT_TRUE(KeepLargestMeshComponent(largest));
+    EXPECT_EQ(largest.GetVertexCount(), 4u);
+    EXPECT_EQ(largest.GetIndexCount(), 6u);
+    Mesh single = MakeUnitOpenQuad();
+    EXPECT_FALSE(KeepLargestMeshComponent(single));
+    EXPECT_FALSE(RemoveSmallMeshComponents(single, 4u));
+    EXPECT_EQ(single.GetVertexCount(), 4u);
+
+    auto obj = std::make_shared<GameObject>("ComponentsObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(makeTwoParts()));
+    ViewportPanel vp("components");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.RemoveSmallSelectedMeshComponents(4u));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_FALSE(vp.RemoveSmallSelectedMeshComponents(4u));
+    mc->SetMesh(std::make_shared<Mesh>(makeTwoParts()));
+    ASSERT_TRUE(vp.KeepLargestSelectedMeshComponent());
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
