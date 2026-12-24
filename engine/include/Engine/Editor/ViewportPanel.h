@@ -11,6 +11,7 @@
 #include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/EditorMeshComponents.h"
 #include "Engine/Editor/EditorMeshSeparation.h"
+#include "Engine/Editor/EditorMeshAnalysis.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -490,6 +491,9 @@ namespace Engine {
         /// Selects the shortest vertex path from the first other selected
         /// vertex to the active selected vertex (vertex mode).
         bool SelectMeshShortestPathBetweenSelected();
+        /// Computes deterministic topology/geometry statistics for the
+        /// selected object's mesh.
+        bool ComputeSelectedMeshStatistics(MeshStatistics& outStats) const;
         /// Splits/rips selected vertices per incident face (vertex mode).
         bool RipSelectedMeshVertices(const Vec3& ripOffset = Vec3(0, 0, 0));
         /// Welds selected vertices into the active vertex (vertex mode).

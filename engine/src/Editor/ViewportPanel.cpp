@@ -2759,6 +2759,16 @@ bool ViewportPanel::SelectMeshShortestPathBetweenSelected() {
   return SelectMeshShortestVertexPath(start, active, false);
 }
 
+bool ViewportPanel::ComputeSelectedMeshStatistics(
+    MeshStatistics& outStats) const {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  return ComputeMeshStatistics(*mesh, outStats);
+}
+
 bool ViewportPanel::RemoveSelectedMeshDegenerateFaces() {
   return ApplyMeshEdit(
       [](Mesh& m) { return RemoveDegenerateMeshFaces(m); }, true);
@@ -3856,6 +3866,30 @@ void ViewportPanel::HandleViewportContextMenu() {
           ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Mesh Cleanup", canEdit)) {
+          if (ImGui::MenuItem("Print Mesh Statistics")) {
+            MeshStatistics stats;
+            if (ComputeSelectedMeshStatistics(stats))
+              Log::Info(
+                  "[Viewport] Mesh stats: V={} F={} E={} boundary={} "
+                  "nonManifold={} windingConflicts={} loose={} components={} "
+                  "degenerate={} area={:.4f} volume={:.4f} closed={}",
+                  static_cast<unsigned long long>(stats.vertexCount),
+                  static_cast<unsigned long long>(stats.triangleCount),
+                  static_cast<unsigned long long>(stats.edgeCount),
+                  static_cast<unsigned long long>(stats.boundaryEdgeCount),
+                  static_cast<unsigned long long>(stats.nonManifoldEdgeCount),
+                  static_cast<unsigned long long>(
+                      stats.windingConflictEdgeCount),
+                  static_cast<unsigned long long>(stats.looseVertexCount),
+                  static_cast<unsigned long long>(
+                      stats.connectedComponentCount),
+                  static_cast<unsigned long long>(
+                      stats.degenerateTriangleCount),
+                  stats.surfaceArea, stats.signedVolume,
+                  stats.isClosedManifold ? "true" : "false");
+            else
+              Log::Warn("[Viewport] Mesh statistics unavailable");
+          }
           if (ImGui::MenuItem("Clean Up All (Weld 0.001, Degenerate, Duplicate, Loose)")) {
             MeshCleanupOptions options;
             CleanupSelectedMesh(options);
