@@ -3390,6 +3390,25 @@ namespace Engine {
         Solidify,          ///< Solidify into a shell of `amount` thickness
     };
 
+    inline bool IsValidMeshModifierType(MeshModifierType type) {
+        switch (type) {
+            case MeshModifierType::Subdivide:
+            case MeshModifierType::WeldByDistance:
+            case MeshModifierType::FlipFaces:
+            case MeshModifierType::BoxProjectUvs:
+            case MeshModifierType::Mirror:
+            case MeshModifierType::Array:
+            case MeshModifierType::Bevel:
+            case MeshModifierType::Smooth:
+            case MeshModifierType::Inflate:
+            case MeshModifierType::FillHoles:
+            case MeshModifierType::Poke:
+            case MeshModifierType::Solidify:
+                return true;
+        }
+        return false;
+    }
+
     struct MeshModifier {
         MeshModifierType type = MeshModifierType::Subdivide;
         /// Weld distance / UV tile size / bevel inset / smooth factor /
@@ -3404,12 +3423,13 @@ namespace Engine {
         uint32 segments = 1u;
     };
 
-    /// Applies the enabled modifiers in order to a scratch copy and commits
-    /// only when every one succeeds (all-or-nothing): a failing modifier
-    /// leaves @p mesh exactly as it was.
-    inline bool ApplyMeshModifierStack(Mesh& mesh,
-                                       const std::vector<MeshModifier>& stack) {
-        Mesh working = mesh;
+    /// Evaluates the enabled modifiers in order into @p outMesh without
+    /// touching @p source. All-or-nothing: a failing modifier returns false
+    /// and leaves @p outMesh exactly as it was.
+    inline bool EvaluateMeshModifierStack(
+        const Mesh& source, const std::vector<MeshModifier>& stack,
+        Mesh& outMesh) {
+        Mesh working = source;
         for (const MeshModifier& modifier : stack) {
             if (!modifier.enabled) continue;
             bool ok = false;
@@ -3517,7 +3537,18 @@ namespace Engine {
             }
             if (!ok) return false;
         }
-        mesh = std::move(working);
+        outMesh = std::move(working);
+        return true;
+    }
+
+    /// Applies the enabled modifiers in order to a scratch copy and commits
+    /// only when every one succeeds (all-or-nothing): a failing modifier
+    /// leaves @p mesh exactly as it was.
+    inline bool ApplyMeshModifierStack(Mesh& mesh,
+                                       const std::vector<MeshModifier>& stack) {
+        Mesh evaluated;
+        if (!EvaluateMeshModifierStack(mesh, stack, evaluated)) return false;
+        mesh = std::move(evaluated);
         return true;
     }
 
@@ -3531,6 +3562,13 @@ namespace Engine {
             modifiers.push_back(modifier);
             return true;
         }
+        bool SetType(size_t index, MeshModifierType type) {
+            if (index >= modifiers.size() || !IsValidMeshModifierType(type))
+                return false;
+            modifiers[index].type = type;
+            return true;
+        }
+        void Clear() { modifiers.clear(); }
         bool Remove(size_t index) {
             if (index >= modifiers.size()) return false;
             modifiers.erase(modifiers.begin() +

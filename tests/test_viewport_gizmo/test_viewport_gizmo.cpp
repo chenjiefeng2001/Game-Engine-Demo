@@ -50,6 +50,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraphPanel.h"
 #include "Engine/Editor/EditorMeshProportional.h"
 #include "Engine/Editor/EditorMeshSelectionTools.h"
+#include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
@@ -7521,6 +7522,127 @@ TEST(ViewportPanelMeshEdit, PivotAwareMeshTransformsAndSnap) {
                                Vec3::Length(v.position - center));
     for (const Vertex3D& v : mc->GetMesh()->GetVertices())
         EXPECT_NEAR(Vec3::Length(v.position - center), maxRadius, 1e-4f);
+}
+
+TEST(EditorMeshModifierSerialization, EvaluatesRoundTripsAndRejectsInvalid) {
+    using namespace Engine;
+    const Mesh source = MakeUnitOpenQuad();
+    std::vector<MeshModifier> stack;
+    stack.push_back({MeshModifierType::Mirror, 0.001f, true, 1, 1u, 1u});
+    stack.push_back({MeshModifierType::Array, 1.5f, true, 2, 4u, 1u});
+    stack.push_back({MeshModifierType::Bevel, 0.1f, true, 0, 1u, 2u});
+    stack.push_back({MeshModifierType::Smooth, 0.5f, true, 0, 1u, 2u});
+    stack.push_back({MeshModifierType::Inflate, -0.05f, true});
+    stack.push_back({MeshModifierType::FillHoles, 0.0f, true});
+    stack.push_back({MeshModifierType::Poke, 0.0f, true});
+    stack.push_back({MeshModifierType::Solidify, 0.2f, true});
+    stack.push_back({MeshModifierType::Subdivide, 0.0f, true});
+    stack.push_back({MeshModifierType::WeldByDistance, 0.01f, true});
+    stack.push_back({MeshModifierType::FlipFaces, 0.0f, true});
+    stack.push_back({MeshModifierType::BoxProjectUvs, 1.0f, true});
+    ASSERT_TRUE(ValidateMeshModifierStack(stack));
+
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(stack, json));
+    EXPECT_EQ(json["version"].get<int>(), 1);
+    ASSERT_EQ(json["modifiers"].size(), stack.size());
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(), "Mirror");
+    EXPECT_EQ(json["modifiers"][1]["count"].get<uint32>(), 4u);
+    EXPECT_EQ(json["modifiers"][2]["segments"].get<uint32>(), 2u);
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), stack.size());
+    for (size_t i = 0; i < stack.size(); ++i) {
+        EXPECT_EQ(loaded[i].type, stack[i].type);
+        EXPECT_EQ(loaded[i].enabled, stack[i].enabled);
+        EXPECT_FLOAT_EQ(loaded[i].amount, stack[i].amount);
+        EXPECT_EQ(loaded[i].axis, stack[i].axis);
+        EXPECT_EQ(loaded[i].count, stack[i].count);
+        EXPECT_EQ(loaded[i].segments, stack[i].segments);
+    }
+    const std::string path = "mesh_modifiers_roundtrip.json";
+    ASSERT_TRUE(SaveMeshModifierStackToFile(stack, path));
+    std::vector<MeshModifier> fileLoaded;
+    ASSERT_TRUE(LoadMeshModifierStackFromFile(path, fileLoaded));
+    EXPECT_EQ(fileLoaded.size(), stack.size());
+    std::filesystem::remove(path);
+
+    const std::vector<MeshModifier> before = loaded;
+    nlohmann::json badVersion = json;
+    badVersion["version"] = 2;
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badVersion, loaded));
+    EXPECT_EQ(loaded.size(), before.size());
+    nlohmann::json badType = json;
+    badType["modifiers"][0]["type"] = "Unknown";
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badType, loaded));
+    nlohmann::json badAmount = json;
+    badAmount["modifiers"][0]["amount"] = "nope";
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badAmount, loaded));
+    nlohmann::json badRange = json;
+    badRange["modifiers"][2]["amount"] = 1.5f;
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badRange, loaded));
+    nlohmann::json badAxis = json;
+    badAxis["modifiers"][0]["axis"] = 3;
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badAxis, loaded));
+    nlohmann::json badSegments = json;
+    badSegments["modifiers"][2]["segments"] = 17;
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badSegments, loaded));
+    EXPECT_FALSE(SerializeMeshModifierStackToJson(
+        std::vector<MeshModifier>{
+            {MeshModifierType::Solidify, 0.0f, true}},
+        badVersion));
+
+    Mesh preview;
+    std::vector<MeshModifier> pokeStack{
+        {MeshModifierType::Poke, 0.0f, true}};
+    ASSERT_TRUE(EvaluateMeshModifierStack(source, pokeStack, preview));
+    EXPECT_EQ(source.GetIndexCount(), 6u);
+    EXPECT_EQ(preview.GetIndexCount(), 18u);
+    Mesh untouched;
+    untouched.SetVertices(source.GetVertices());
+    untouched.SetIndices(source.GetIndices());
+    const Mesh sentinel = untouched;
+    std::vector<MeshModifier> failing{
+        {MeshModifierType::Poke, 0.0f, true},
+        {MeshModifierType::Solidify, 0.0f, true}};
+    EXPECT_FALSE(EvaluateMeshModifierStack(source, failing, untouched));
+    EXPECT_EQ(untouched.GetIndexCount(), sentinel.GetIndexCount());
+    EXPECT_EQ(untouched.GetVertexCount(), sentinel.GetVertexCount());
+
+    MeshModifierStack editable;
+    ASSERT_TRUE(editable.Add({MeshModifierType::Subdivide, 0.0f, true}));
+    EXPECT_FALSE(editable.SetType(0, static_cast<MeshModifierType>(99)));
+    EXPECT_TRUE(editable.SetType(0, MeshModifierType::Poke));
+    EXPECT_EQ(editable.modifiers[0].type, MeshModifierType::Poke);
+    editable.Clear();
+    EXPECT_TRUE(editable.Empty());
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Solidify, 0.0f, true}));
+}
+
+TEST(ViewportPanelMeshEdit, ModifierStackSaveLoadAndFailurePreserve) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("StackObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("modifier-stack-save");
+    vp.SetSelectedObject(obj);
+    MeshModifierStack* stack = vp.SelectedModifierStack();
+    ASSERT_NE(stack, nullptr);
+    ASSERT_TRUE(stack->Add({MeshModifierType::Poke, 0.0f, true}));
+    ASSERT_TRUE(stack->Add({MeshModifierType::Solidify, 0.1f, true}));
+    const std::string path = "viewport_modifier_stack.json";
+    ASSERT_TRUE(vp.SaveSelectedModifierStackToFile(path));
+    stack->Clear();
+    ASSERT_TRUE(vp.LoadSelectedModifierStackFromFile(path));
+    ASSERT_EQ(stack->Size(), 2u);
+    EXPECT_EQ(stack->modifiers[0].type, MeshModifierType::Poke);
+    EXPECT_FLOAT_EQ(stack->modifiers[1].amount, 0.1f);
+    const size_t before = stack->Size();
+    EXPECT_FALSE(vp.LoadSelectedModifierStackFromFile("missing_stack.json"));
+    EXPECT_EQ(stack->Size(), before);
+    std::filesystem::remove(path);
 }
 
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {

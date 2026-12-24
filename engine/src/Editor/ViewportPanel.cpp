@@ -1,6 +1,7 @@
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/EditorMeshProportional.h"
 #include "Engine/Editor/EditorMeshSelectionTools.h"
+#include "Engine/Editor/EditorMeshModifierSerialization.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -2169,6 +2170,28 @@ bool ViewportPanel::ApplySelectedModifierStack() {
   return ApplyMeshEdit([stack](Mesh& m) { return stack->Apply(m); }, false);
 }
 
+bool ViewportPanel::SaveSelectedModifierStackToFile(
+    const std::string& path) const {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  const MeshModifierStack empty;
+  const auto it = m_ModifierStacks.find(static_cast<uint64>(selected->GetID()));
+  const MeshModifierStack& stack =
+      it != m_ModifierStacks.end() ? it->second : empty;
+  return SaveMeshModifierStackToFile(stack, path);
+}
+
+bool ViewportPanel::LoadSelectedModifierStackFromFile(
+    const std::string& path) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  MeshModifierStack loaded;
+  if (!LoadMeshModifierStackFromFile(path, loaded)) return false;
+  m_ModifierStacks[static_cast<uint64>(selected->GetID())] =
+      std::move(loaded);
+  return true;
+}
+
 bool ViewportPanel::SelectAllMeshSubElements() {
   auto selected = m_SelectedObject.lock();
   if (!selected) return false;
@@ -3222,8 +3245,42 @@ void ViewportPanel::HandleViewportContextMenu() {
               ImGui::PushID(static_cast<int>(i));
               ImGui::Checkbox("##on", &modifier.enabled);
               ImGui::SameLine();
-              ImGui::Text("%s (%.3f)", ModifierLabel(modifier.type),
-                          modifier.amount);
+              ImGui::TextUnformatted(ModifierLabel(modifier.type));
+              ImGui::SameLine();
+              ImGui::SetNextItemWidth(70.0f);
+              float amount = modifier.amount;
+              if (ImGui::DragFloat("##amount", &amount, 0.01f, -10.0f, 10.0f,
+                                   "%.3f") &&
+                  std::isfinite(amount))
+                modifier.amount = amount;
+              if (modifier.type == MeshModifierType::Mirror ||
+                  modifier.type == MeshModifierType::Array) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(55.0f);
+                int axis = modifier.axis;
+                if (ImGui::Combo("##axis", &axis, "X\0Y\0Z\0")) {
+                  if (axis >= 0 && axis <= 2) modifier.axis = axis;
+                }
+              }
+              if (modifier.type == MeshModifierType::Array) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(55.0f);
+                int count = static_cast<int>(modifier.count);
+                if (ImGui::DragInt("##count", &count, 1.0f, 1, 256)) {
+                  if (count >= 1 && count <= 256)
+                    modifier.count = static_cast<uint32>(count);
+                }
+              }
+              if (modifier.type == MeshModifierType::Bevel ||
+                  modifier.type == MeshModifierType::Smooth) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(55.0f);
+                int segments = static_cast<int>(modifier.segments);
+                if (ImGui::DragInt("##segments", &segments, 1.0f, 1, 16)) {
+                  if (segments >= 1 && segments <= 16)
+                    modifier.segments = static_cast<uint32>(segments);
+                }
+              }
               ImGui::SameLine();
               if (i > 0 && ImGui::SmallButton("^")) stack->Move(i, i - 1);
               ImGui::SameLine();
@@ -3277,7 +3334,11 @@ void ViewportPanel::HandleViewportContextMenu() {
               ApplySelectedModifierStack();
             if (ImGui::MenuItem("Clear Stack", nullptr, false,
                                 !stack->Empty()))
-              stack->modifiers.clear();
+              stack->Clear();
+            if (ImGui::MenuItem("Save Stack (mesh_modifiers.json)"))
+              SaveSelectedModifierStackToFile("mesh_modifiers.json");
+            if (ImGui::MenuItem("Load Stack (mesh_modifiers.json)"))
+              LoadSelectedModifierStackFromFile("mesh_modifiers.json");
           }
           ImGui::EndMenu();
         }
