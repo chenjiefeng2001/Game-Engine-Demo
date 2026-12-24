@@ -47,6 +47,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraphEditorState.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphPreview.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphLayout.h"
+#include "Engine/Editor/MaterialGraphPanel.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -6380,6 +6381,37 @@ TEST(MaterialGraphLayout, AlignAndDistributeRespectBoundsAndSpacing) {
     EXPECT_FALSE(editor.ApplyNodePositions(nanPositions));
     EXPECT_TRUE(editor.Undo());
     EXPECT_FLOAT_EQ(FindMaterialNode(editor.Graph(), e1)->position.y, 80.0f);
+}
+
+TEST(MaterialGraphPanel, InitializesValidEditableGraphWithoutGlContext) {
+    namespace MG = Engine::MaterialGraph;
+
+    Engine::MaterialGraphPanel panel;
+    EXPECT_FALSE(panel.IsVisible());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsVisible());
+
+    const MG::MaterialGraph& graph = panel.State().Graph();
+    ASSERT_EQ(graph.nodes.size(), 2u);
+    ASSERT_EQ(graph.links.size(), 1u);
+    const MG::MaterialNode* output = nullptr;
+    const MG::MaterialNode* color = nullptr;
+    for (const MG::MaterialNode& node : graph.nodes) {
+        if (node.kind == MG::MaterialNodeKind::Output) output = &node;
+        if (node.kind == MG::MaterialNodeKind::Color) color = &node;
+    }
+    ASSERT_NE(output, nullptr);
+    ASSERT_NE(color, nullptr);
+    EXPECT_EQ(graph.links[0].fromNode, color->id);
+    EXPECT_EQ(graph.links[0].toNode, output->id);
+    EXPECT_EQ(graph.links[0].toInput, 0u);
+
+    std::vector<MG::MaterialGraphIssue> issues;
+    EXPECT_TRUE(panel.State().Validate(issues));
+    EXPECT_TRUE(issues.empty());
+    EXPECT_TRUE(panel.State().SetNodeName(color->id, "Base Color"));
+    EXPECT_EQ(MG::FindMaterialNode(panel.State().Graph(), color->id)->name,
+              "Base Color");
 }
 
 }  // namespace
