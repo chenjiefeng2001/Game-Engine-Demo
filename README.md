@@ -52,7 +52,7 @@
   - 材质节点图：19 类节点、类型端口、环检测/校验、CPU 与 GLSL 330 编译、球体预览、JSON/剪贴板序列化、有界撤销、目录搜索、DAG 自动布局、对齐分布、可停靠面板
   - 动画时间线：多轨关键帧、选择与有界撤销、关键帧/轨道剪贴板复制粘贴与复制/删除、插值采样、自动/线性/阶梯/自由切线、逐关键帧切线模式与自由切线手柄、可撤销全轨切线预设、标记/范围/事件编辑与撤销、轨道裁剪/拆分与重定时/反转/量化/精简命令、姿势与分层混合、JSON 序列化、可停靠面板
   - 绑定与蒙皮：骨骼层级与重父校验、权重文档与自动绑定、权重笔刷、镜像/传递/清理/平滑、诊断与热力图、序列化与姿势变形、矩阵 TRS/绑定/姿势/蒙皮矩阵求值与加权 LBS 变形、姿势复制/粘贴/镜像、运行时 Skeleton 桥接、可停靠面板
-  - 雕刻：雕刻网格与法线/边界、Draw/Inflate/Smooth/Pinch/Flatten/Grab/Clay/Scrape/Mask 笔刷、多轴镜像对称、笔触/遮罩（含反向/模糊）、合成与平滑、诊断/序列化、可停靠面板
+  - 雕刻：雕刻网格与法线/边界、Draw/Inflate/Smooth/Pinch/Flatten/Grab/Clay/Scrape/Mask/Crease 笔刷、多轴镜像对称、笔触/遮罩（含反向/模糊）、合成与平滑、诊断/序列化、可停靠面板
 - **OpenAL Soft** 3D 空间音频
 - **Dear ImGui + ImGuizmo** 编辑器界面
 - **nlohmann/json** 场景序列化
@@ -537,11 +537,11 @@ cmake --build build --target AudioPhysicsSandbox
 | 组件 | 说明 |
 |------|------|
 | `Sculpt/EditorSculptMesh.h` | 雕刻网格：位置/法线/遮罩/锁定、三角形索引、校验、法线重算、包围盒 |
-| `Sculpt/EditorSculptBrush.h` | Draw / Inflate / Smooth / Pinch / Flatten / Grab / Clay / Scrape / Mask 笔刷，半径/强度/衰减、遮罩衰减影响（Mask 笔刷无视遮罩衰减按衰减绘制并钳制 0..1）、Scrape 仅将平均法线正侧顶点压向平面、`mirrorMask` X/Y/Z 多轴镜像对称（中心去重）、锁定顶点跳过 |
+| `Sculpt/EditorSculptBrush.h` | Draw / Inflate / Smooth / Pinch / Flatten / Grab / Clay / Scrape / Mask / Crease 笔刷，半径/强度/衰减、遮罩衰减影响（Mask 笔刷无视遮罩衰减按衰减绘制并钳制 0..1）、Scrape 仅将平均法线正侧顶点压向平面、Crease 将顶点切向拉向中心并沿平均法线内凹（切向 amount×0.25、法向内凹 amount×0.1）、`mirrorMask` X/Y/Z 多轴镜像对称（中心去重）、锁定顶点跳过 |
 | `Sculpt/EditorSculptStroke.h` | 笔触管理（开始/追加/结束）、遮罩绘制/清除/反相/邻接 Laplacian 模糊（锁定顶点不动） |
 | `Sculpt/EditorSculptCompositing.h` | 笔触应用、法线重算、网格平滑 |
 | `Sculpt/EditorSculptSerialization.h` | 网格诊断、schema v1 JSON/文件读写 Fail-Closed |
-| `Sculpt/SculptPanel.h/.cpp` | 可停靠雕刻面板：笔刷选择/参数（含 Clay/Scrape/Mask）、Mirror X/Y/Z、平滑、遮罩清除/反向/模糊、保存/加载、诊断、线框/顶点预览、选中网格导入 |
+| `Sculpt/SculptPanel.h/.cpp` | 可停靠雕刻面板：笔刷选择/参数（含 Clay/Scrape/Mask/Crease）、Mirror X/Y/Z、平滑、遮罩清除/反向/模糊、保存/加载、诊断、线框/顶点预览、选中网格导入 |
 
 ### <span class="material-symbols-outlined">bug_report</span> 调试系统
 
@@ -728,13 +728,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.498）
+### Native / DCC 编辑器验证（本地 Debug，9.499）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **231/231** 通过（覆盖共享基础层、UV 岛平均缩放、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、修改器栈含细分曲面/Cast/Shear/Displace/Screw 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **232/232** 通过（覆盖共享基础层、UV 岛平均缩放、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、修改器栈含细分曲面/Cast/Shear/Displace/Screw 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

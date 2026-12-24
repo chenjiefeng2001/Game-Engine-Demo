@@ -24,7 +24,8 @@ namespace Sculpt {
         Grab,
         Clay,
         Scrape,
-        Mask
+        Mask,
+        Crease
     };
 
     struct SculptBrushParams {
@@ -71,7 +72,8 @@ namespace Sculpt {
             Vec3 flatNormal = params.flattenNormal;
             if (params.type == SculptBrushType::Flatten ||
                 params.type == SculptBrushType::Clay ||
-                params.type == SculptBrushType::Scrape) {
+                params.type == SculptBrushType::Scrape ||
+                params.type == SculptBrushType::Crease) {
                 Vec3 sum{0, 0, 0};
                 int count = 0;
                 for (const SculptVertex& v : mesh.vertices) {
@@ -138,6 +140,14 @@ namespace Sculpt {
                         if (signedDist > 0.0f)
                             v.position -=
                                 flatNormal * (signedDist * amount);
+                        break;
+                    }
+                    case SculptBrushType::Crease: {
+                        Vec3 radial = v.position - center;
+                        radial = radial -
+                                 flatNormal * Vec3::Dot(radial, flatNormal);
+                        v.position -= radial * (amount * 0.25f);
+                        v.position -= flatNormal * (amount * 0.1f);
                         break;
                     }
                     case SculptBrushType::Mask:
