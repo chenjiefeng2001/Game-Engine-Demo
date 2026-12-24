@@ -3,6 +3,7 @@
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
+#include "Engine/Editor/EditorMeshSnap.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -636,6 +637,18 @@ void ViewportPanel::OnImGui() {
   // 5. 【状态捕获】：立即读取按钮状态
   m_Hovered = ImGui::IsItemHovered();
   m_Focused = ImGui::IsWindowFocused();
+  if (m_DisplayWidth > 0 && m_DisplayHeight > 0) {
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const float localX = mouse.x - m_ViewportBounds[0].x;
+    const float localY = mouse.y - m_ViewportBounds[0].y;
+    if (localX >= 0.0f && localY >= 0.0f &&
+        localX <= static_cast<float>(m_DisplayWidth) &&
+        localY <= static_cast<float>(m_DisplayHeight)) {
+      m_LastViewportMouseNdc = Vec2(
+          localX / static_cast<float>(m_DisplayWidth) * 2.0f - 1.0f,
+          1.0f - localY / static_cast<float>(m_DisplayHeight) * 2.0f);
+    }
+  }
 
   // ── 视角控制：极简逻辑，委托 EditorCamera 处理一切 ──
   if (m_Camera) {
@@ -1229,6 +1242,63 @@ bool ViewportPanel::SnapCursorToGrid() {
       !std::isfinite(snapped.z))
     return false;
   SetCursorPosition(snapped);
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToSelectedMeshSurface(
+    const Vec3& rayOrigin, const Vec3& rayDirection) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  MeshSnapHit hit;
+  if (!RaycastMesh(*mesh, selected->GetTransform().GetWorldMatrix(),
+                   rayOrigin, rayDirection, hit))
+    return false;
+  SetCursorPosition(hit.point);
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToSelectedMeshSurfaceAt(float ndcX,
+                                                      float ndcY) {
+  if (!m_Camera || !std::isfinite(ndcX) || !std::isfinite(ndcY))
+    return false;
+  Vec3 rayOrigin(0.0f, 0.0f, 0.0f);
+  Vec3 rayDirection(0.0f, 0.0f, -1.0f);
+  m_Camera->ScreenToRay(ndcX, ndcY, rayOrigin, rayDirection);
+  return SnapCursorToSelectedMeshSurface(rayOrigin, rayDirection);
+}
+
+bool ViewportPanel::SnapCursorToSelectedMeshClosestPoint(
+    const Vec3& queryPoint, float maxDistance) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  MeshSnapHit hit;
+  if (!ClosestPointOnMesh(*mesh, selected->GetTransform().GetWorldMatrix(),
+                          queryPoint, maxDistance, hit))
+    return false;
+  SetCursorPosition(hit.point);
+  return true;
+}
+
+bool ViewportPanel::SnapCursorToSelectedMeshVertex(const Vec3& queryPoint,
+                                                   float maxDistance) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  Vec3 point(0.0f, 0.0f, 0.0f);
+  uint32 vertexIndex = 0;
+  if (!SnapToNearestMeshVertex(*mesh,
+                               selected->GetTransform().GetWorldMatrix(),
+                               queryPoint, maxDistance, point, vertexIndex))
+    return false;
+  SetCursorPosition(point);
   return true;
 }
 
@@ -3023,6 +3093,11 @@ void ViewportPanel::HandleViewportContextMenu() {
       SnapCursorToWorldOrigin();
     if (ImGui::MenuItem("Cursor to Grid"))
       SnapCursorToGrid();
+    if (ImGui::MenuItem("Cursor to Selected Mesh Surface (under mouse)",
+                        nullptr, false, hasSel)) {
+      SnapCursorToSelectedMeshSurfaceAt(m_LastViewportMouseNdc.x,
+                                        m_LastViewportMouseNdc.y);
+    }
     if (hasSel) {
       ImGui::Separator();
       if (ImGui::MenuItem("Selection to 3D Cursor"))
