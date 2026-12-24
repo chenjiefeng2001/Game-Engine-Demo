@@ -53,6 +53,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
 #include "Engine/Editor/EditorMeshSnap.h"
+#include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
@@ -7805,6 +7806,87 @@ TEST(ViewportPanelMeshEdit, CursorSurfaceAndVertexSnapping) {
                                                    0.2f));
     EXPECT_FALSE(vp.SnapCursorToSelectedMeshSurfaceAt(
         std::numeric_limits<float>::quiet_NaN(), 0.0f));
+}
+
+TEST(EditorMeshCleanup, RemovesDegenerateDuplicateLooseAndWelds) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(5);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(0, 1, 0);
+    vertices[3].position = Vec3(1, 1, 0);
+    vertices[4].position = Vec3(9, 9, 9);
+    Mesh mesh(vertices, {0, 1, 2, 0, 1, 2, 0, 0, 1, 1, 2, 3});
+    MeshCleanupOptions options;
+    options.weldByDistance = false;
+    MeshCleanupReport report;
+    ASSERT_TRUE(CleanupMesh(mesh, options, &report));
+    EXPECT_EQ(report.facesBefore, 4u);
+    EXPECT_EQ(report.facesAfter, 2u);
+    EXPECT_EQ(report.removedDegenerateFaces, 1u);
+    EXPECT_EQ(report.removedDuplicateFaces, 1u);
+    EXPECT_EQ(mesh.GetVertexCount(), 4u);
+    EXPECT_EQ(mesh.GetIndexCount(), 6u);
+    EXPECT_FALSE(RemoveDuplicateMeshFaces(mesh));
+    EXPECT_FALSE(RemoveDegenerateMeshFaces(mesh));
+
+    Mesh duplicate(mesh);
+    duplicate.SetIndices({0, 1, 2, 0, 2, 1, 1, 2, 3});
+    size_t removed = 0;
+    ASSERT_TRUE(RemoveDuplicateMeshFaces(duplicate, &removed));
+    EXPECT_EQ(removed, 1u);
+    EXPECT_EQ(duplicate.GetIndexCount(), 6u);
+
+    Mesh degenerate(mesh);
+    degenerate.SetIndices({0, 1, 2, 0, 0, 2, 1, 2, 3});
+    ASSERT_TRUE(RemoveDegenerateMeshFaces(degenerate, &removed));
+    EXPECT_EQ(removed, 1u);
+    EXPECT_EQ(degenerate.GetIndexCount(), 6u);
+
+    Mesh cube = Mesh::CreateCube(1.0f);
+    MeshCleanupOptions defaults;
+    MeshCleanupReport cubeReport;
+    ASSERT_TRUE(CleanupMesh(cube, defaults, &cubeReport));
+    EXPECT_EQ(cubeReport.verticesBefore, 24u);
+    EXPECT_EQ(cubeReport.verticesAfter, 8u);
+    EXPECT_EQ(cubeReport.facesBefore, 12u);
+    EXPECT_EQ(cubeReport.facesAfter, 12u);
+    EXPECT_TRUE(ValidateMeshIndices(cube));
+    EXPECT_TRUE(FindMeshBoundaryLoops(cube).empty());
+
+    Mesh invalid = mesh;
+    MeshCleanupOptions badOptions;
+    badOptions.weldThreshold = 0.0f;
+    EXPECT_FALSE(CleanupMesh(invalid, badOptions));
+    EXPECT_EQ(invalid.GetIndexCount(), mesh.GetIndexCount());
+}
+
+TEST(ViewportPanelMeshEdit, MeshCleanupWrappersUpdateSelectedObject) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("CleanupObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    std::vector<Vertex3D> vertices(5);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(0, 1, 0);
+    vertices[3].position = Vec3(1, 1, 0);
+    vertices[4].position = Vec3(9, 9, 9);
+    mc->SetMesh(std::make_shared<Mesh>(
+        vertices, std::vector<uint32>{0, 1, 2, 0, 1, 2, 0, 0, 1, 1, 2, 3}));
+    ViewportPanel vp("mesh-cleanup");
+    vp.SetSelectedObject(obj);
+    MeshCleanupOptions options;
+    options.weldByDistance = false;
+    ASSERT_TRUE(vp.CleanupSelectedMesh(options));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
+    EXPECT_FALSE(vp.RemoveSelectedMeshDuplicateFaces());
+    EXPECT_FALSE(vp.RemoveSelectedMeshDegenerateFaces());
+    MeshCleanupOptions invalid;
+    invalid.weldThreshold = 0.0f;
+    EXPECT_FALSE(vp.CleanupSelectedMesh(invalid));
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
 }
 
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {

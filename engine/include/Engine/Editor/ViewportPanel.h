@@ -8,6 +8,7 @@
 #include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/ViewportMeasurement.h"
 #include "Engine/Editor/EditorMeshEdit.h"
+#include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -441,6 +442,10 @@ namespace Engine {
             const Mat4& viewProjection, float viewportWidth,
             float viewportHeight, float minX, float minY, float maxX,
             float maxY, bool additive = false, bool fullyInside = false);
+        // ── Mesh cleanup (9.453) ──
+        bool RemoveSelectedMeshDegenerateFaces();
+        bool RemoveSelectedMeshDuplicateFaces();
+        bool CleanupSelectedMesh(const MeshCleanupOptions& options);
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.

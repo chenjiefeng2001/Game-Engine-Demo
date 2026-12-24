@@ -2468,6 +2468,21 @@ bool ViewportPanel::SelectMeshFacesByArea(float minArea, float maxArea) {
   return !m_SubElementSelection.empty();
 }
 
+bool ViewportPanel::RemoveSelectedMeshDegenerateFaces() {
+  return ApplyMeshEdit(
+      [](Mesh& m) { return RemoveDegenerateMeshFaces(m); }, true);
+}
+
+bool ViewportPanel::RemoveSelectedMeshDuplicateFaces() {
+  return ApplyMeshEdit(
+      [](Mesh& m) { return RemoveDuplicateMeshFaces(m); }, true);
+}
+
+bool ViewportPanel::CleanupSelectedMesh(const MeshCleanupOptions& options) {
+  return ApplyMeshEdit([&](Mesh& m) { return CleanupMesh(m, options); },
+                       true);
+}
+
 bool ViewportPanel::SelectMeshSubElementsInScreenRect(
     const Mat4& viewProjection, float viewportWidth, float viewportHeight,
     float minX, float minY, float maxX, float maxY, bool additive,
@@ -3287,6 +3302,26 @@ void ViewportPanel::HandleViewportContextMenu() {
           ConnectSelectedMeshVertices();
         if (ImGui::MenuItem("Delete Loose Vertices", nullptr, false, canEdit))
           DeleteLooseSelectedMeshVertices();
+        if (ImGui::BeginMenu("Mesh Cleanup", canEdit)) {
+          if (ImGui::MenuItem("Clean Up All (Weld 0.001, Degenerate, Duplicate, Loose)")) {
+            MeshCleanupOptions options;
+            CleanupSelectedMesh(options);
+          }
+          if (ImGui::MenuItem("Remove Degenerate Faces"))
+            RemoveSelectedMeshDegenerateFaces();
+          if (ImGui::MenuItem("Remove Duplicate Faces"))
+            RemoveSelectedMeshDuplicateFaces();
+          if (ImGui::MenuItem("Weld All by Distance (0.001)")) {
+            MeshCleanupOptions options;
+            options.weldByDistance = true;
+            options.weldThreshold = 0.001f;
+            options.removeDegenerateFaces = false;
+            options.removeDuplicateFaces = false;
+            options.removeLooseVertices = false;
+            CleanupSelectedMesh(options);
+          }
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Fill Holes", nullptr, false, canEdit))
           FillSelectedMeshHoles();
         if (ImGui::MenuItem("Bridge Holes", nullptr, false, canEdit))
