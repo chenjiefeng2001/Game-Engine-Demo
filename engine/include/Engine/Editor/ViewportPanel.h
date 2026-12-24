@@ -377,6 +377,8 @@ namespace Engine {
         bool CollapseSelectedMeshEdges();
         /// Splits the whole edge loop through the selected edge (edge mode).
         bool LoopCutSelectedMeshEdge();
+        /// Rotates the triangulation diagonal across the active edge.
+        bool FlipSelectedMeshEdge();
 
         // ── Native mesh asset writeback (9.344) ──
         // The host owns asset path resolution/persistence; the viewport only

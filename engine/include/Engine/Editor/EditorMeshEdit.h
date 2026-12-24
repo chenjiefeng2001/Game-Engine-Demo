@@ -4435,6 +4435,72 @@ namespace Engine {
         return true;
     }
 
+    /// Rotates the triangulation diagonal of a manifold edge (edge id =
+    /// triangle * 3 + edge): the two incident triangles (a,b,c) and (b,a,d)
+    /// are replaced by (a,d,c) and (d,b,c). Rejects boundary/non-manifold
+    /// edges, inconsistent winding, existing opposite diagonal, degenerate
+    /// results and invalid input without mutating the mesh.
+    inline bool FlipMeshEdge(Mesh& mesh, uint32 edgeId) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t faceCount = indices.size() / 3u;
+        if (faceCount == 0u || edgeId >= faceCount * 3u) return false;
+        const uint32 f1 = edgeId / 3u;
+        const uint32 e1 = edgeId % 3u;
+        const uint32 a = indices[f1 * 3u + e1];
+        const uint32 b = indices[f1 * 3u + (e1 + 1u) % 3u];
+        const uint32 c = indices[f1 * 3u + (e1 + 2u) % 3u];
+        if (a == b || b == c || a == c) return false;
+        uint32 f2 = 0xFFFFFFFFu;
+        uint32 d = 0;
+        std::map<uint64, uint32> edgeCounts;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 x = indices[face * 3u + e];
+                const uint32 y = indices[face * 3u + (e + 1u) % 3u];
+                ++edgeCounts[MeshDirectedEdgeKey((std::min)(x, y),
+                                                 (std::max)(x, y))];
+            }
+        }
+        const uint64 abKey = MeshDirectedEdgeKey((std::min)(a, b),
+                                                 (std::max)(a, b));
+        if (edgeCounts[abKey] != 2u) return false;
+        for (size_t face = 0; face < faceCount; ++face) {
+            if (static_cast<uint32>(face) == f1) continue;
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 x = indices[face * 3u + e];
+                const uint32 y = indices[face * 3u + (e + 1u) % 3u];
+                if (x == b && y == a) {
+                    // Opposite winding required for a consistent manifold.
+                    const uint32 z = indices[face * 3u + (e + 2u) % 3u];
+                    if (z == a || z == b || z == c) return false;
+                    f2 = static_cast<uint32>(face);
+                    d = z;
+                    break;
+                }
+            }
+            if (f2 != 0xFFFFFFFFu) break;
+        }
+        if (f2 == 0xFFFFFFFFu) return false;
+        const uint64 cdKey = MeshDirectedEdgeKey((std::min)(c, d),
+                                                 (std::max)(c, d));
+        if (edgeCounts.find(cdKey) != edgeCounts.end()) return false;
+        std::vector<uint32> newIndices = indices;
+        newIndices[f1 * 3u] = a;
+        newIndices[f1 * 3u + 1u] = d;
+        newIndices[f1 * 3u + 2u] = c;
+        newIndices[f2 * 3u] = d;
+        newIndices[f2 * 3u + 1u] = b;
+        newIndices[f2 * 3u + 2u] = c;
+        Mesh result = mesh;
+        result.SetIndices(std::move(newIndices));
+        Vec3 normal;
+        if (!ComputeMeshFaceNormal(result, f1, normal)) return false;
+        if (!ComputeMeshFaceNormal(result, f2, normal)) return false;
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

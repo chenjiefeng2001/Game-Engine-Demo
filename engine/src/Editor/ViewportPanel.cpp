@@ -3224,6 +3224,29 @@ bool ViewportPanel::LoopCutSelectedMeshEdge() {
       true);
 }
 
+bool ViewportPanel::FlipSelectedMeshEdge() {
+  if (m_SelectionMode != SelectionMode::Edge ||
+      !CanEditSelectedMeshElement())
+    return false;
+  uint32 edgeId = 0;
+  bool hasEdge = false;
+  if (m_SubSelection.mode == SelectionMode::Edge) {
+    edgeId = m_SubSelection.index;
+    hasEdge = true;
+  } else {
+    for (const SubElementHit& hit : m_SubElementSelection) {
+      if (hit.mode == SelectionMode::Edge) {
+        edgeId = hit.index;
+        hasEdge = true;
+        break;
+      }
+    }
+  }
+  if (!hasEdge) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return FlipMeshEdge(m, edgeId); }, true);
+}
+
 void ViewportPanel::FocusOnSelected() {
   auto sel = m_SelectedObject.lock();
   if (!sel || !m_Camera)
@@ -3523,6 +3546,8 @@ void ViewportPanel::HandleViewportContextMenu() {
       if (m_SelectionMode == SelectionMode::Edge) {
         if (ImGui::MenuItem("Loop Cut", nullptr, false, canEdit))
           LoopCutSelectedMeshEdge();
+        if (ImGui::MenuItem("Flip Edge", nullptr, false, canEdit))
+          FlipSelectedMeshEdge();
         if (ImGui::MenuItem("Split Edge", nullptr, false, canEdit))
           SplitSelectedMeshEdge();
         if (ImGui::MenuItem("Collapse Edges", nullptr, false, canEdit))
