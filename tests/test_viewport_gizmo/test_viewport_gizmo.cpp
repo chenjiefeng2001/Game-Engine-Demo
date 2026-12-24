@@ -8220,6 +8220,53 @@ TEST(EditorMeshTopologyOps, ExtrudeFaceRegionSharesVerticesAndWalls) {
     EXPECT_FALSE(vp.ExtrudeSelectedMeshFaceRegion(Vec3(0, 0, 1)));
 }
 
+TEST(EditorMeshTopologyOps, SpinFaceRegionSweepsBridgedSegments) {
+    using namespace Engine;
+    Mesh spun = MakeUnitOpenQuad();
+    ASSERT_TRUE(SpinMeshFaceRegion(spun, {0, 1}, 2, Vec3(0.5f, 0.5f, 0.0f),
+                                   90.0f, 4u));
+    EXPECT_EQ(spun.GetVertexCount(), 20u);
+    EXPECT_EQ(spun.GetIndexCount(), 102u);
+    ASSERT_TRUE(ValidateMeshIndices(spun));
+    const auto loops = FindMeshBoundaryLoops(spun);
+    ASSERT_EQ(loops.size(), 1u);
+    EXPECT_EQ(loops[0].vertices.size(), 4u);
+    EXPECT_NEAR(spun.GetVertices()[0].position.x, 0.0f, 1e-4f);
+
+    Mesh unchanged = MakeUnitOpenQuad();
+    EXPECT_FALSE(SpinMeshFaceRegion(unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+                                    0.0f, 4u));
+    EXPECT_FALSE(SpinMeshFaceRegion(unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+                                    90.0f, 0u));
+    EXPECT_FALSE(SpinMeshFaceRegion(unchanged, {0, 1}, 2, Vec3(0, 0, 0),
+                                    90.0f, 65u));
+    EXPECT_FALSE(SpinMeshFaceRegion(unchanged, {0, 1}, 3, Vec3(0, 0, 0),
+                                    90.0f, 4u));
+    EXPECT_FALSE(SpinMeshFaceRegion(
+        unchanged, {0, 1}, 2,
+        Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 90.0f, 4u));
+    EXPECT_EQ(unchanged.GetVertexCount(), 4u);
+    EXPECT_EQ(unchanged.GetIndexCount(), 6u);
+
+    Mat4 nanTransform;
+    nanTransform.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ExtrudeMeshFaceRegionTransformed(unchanged, {0}, nanTransform));
+
+    auto obj = std::make_shared<GameObject>("SpinObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("spin-faces");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Face, 1, 1, 0.0f});
+    ASSERT_TRUE(vp.SpinSelectedMeshFaces(90.0f, 2, 4u));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 20u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 102u);
+    EXPECT_FALSE(vp.SpinSelectedMeshFaces(90.0f, 2, 4u));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

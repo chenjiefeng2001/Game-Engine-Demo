@@ -1723,6 +1723,44 @@ bool ViewportPanel::ExtrudeSelectedMeshFaceRegion(const Vec3& localOffset) {
       true);
 }
 
+bool ViewportPanel::SpinSelectedMeshFaces(float angleDegrees, int32 axis,
+                                          uint32 steps) {
+  if (m_SelectionMode != SelectionMode::Face ||
+      !CanEditSelectedMeshElement())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> faces;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Face) continue;
+    if (std::find(faces.begin(), faces.end(), hit.triangle) == faces.end())
+      faces.push_back(hit.triangle);
+  }
+  if (faces.empty()) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    center.x += all[v].position.x;
+    center.y += all[v].position.y;
+    center.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  center.x *= inv;
+  center.y *= inv;
+  center.z *= inv;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return SpinMeshFaceRegion(m, faces, axis, center, angleDegrees,
+                                  steps);
+      },
+      true);
+}
+
 bool ViewportPanel::ExtrudeSelectedMeshFaces(float distance) {
   if (m_SelectionMode != SelectionMode::Face ||
       !CanEditSelectedMeshElement() || !std::isfinite(distance))
@@ -3323,6 +3361,17 @@ void ViewportPanel::HandleViewportContextMenu() {
         if (ImGui::MenuItem("Extrude Region (+0.5 Z)", nullptr, false,
                             canEdit))
           ExtrudeSelectedMeshFaceRegion(Vec3(0.0f, 0.0f, 0.5f));
+        if (ImGui::BeginMenu("Spin Faces", canEdit)) {
+          if (ImGui::MenuItem("Z 90 deg x4"))
+            SpinSelectedMeshFaces(90.0f, 2, 4u);
+          if (ImGui::MenuItem("Z 360 deg x8"))
+            SpinSelectedMeshFaces(360.0f, 2, 8u);
+          if (ImGui::MenuItem("X 90 deg x4"))
+            SpinSelectedMeshFaces(90.0f, 0, 4u);
+          if (ImGui::MenuItem("Y 90 deg x4"))
+            SpinSelectedMeshFaces(90.0f, 1, 4u);
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Bevel Face (Inset 25%)", nullptr, false, canEdit))
           BevelSelectedMeshFaces(0.25f, 0.0f);
         if (ImGui::MenuItem("Inset Faces (25%)", nullptr, false, canEdit))
