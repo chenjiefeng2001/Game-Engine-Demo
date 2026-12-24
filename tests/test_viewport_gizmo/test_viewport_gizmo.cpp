@@ -53,6 +53,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
 #include "Engine/Editor/EditorMeshCircleSelect.h"
+#include "Engine/Editor/EditorMeshOrigin.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
@@ -8905,6 +8906,115 @@ TEST(EditorMeshCircleSelect, SelectsSubElementsInScreenCircle) {
     EXPECT_FALSE(vp.SelectMeshSubElementsInScreenCircle(
         viewProjection, 100.0f, 100.0f, 50.0f, 50.0f, 10.0f, false, true));
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
+}
+
+TEST(EditorMeshOrigin, BoundsShiftAndViewportOriginCommands) {
+    using namespace Engine;
+    Mesh mesh = MakeUnitOpenQuad();
+    mesh.SetVertexFlags({1, 2, 3, 4});
+    Vec3 center;
+    ASSERT_TRUE(ComputeMeshBoundsCenter(mesh, center));
+    EXPECT_NEAR(center.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(center.y, 0.5f, 1e-5f);
+    EXPECT_NEAR(center.z, 0.0f, 1e-5f);
+    Mesh shifted = mesh;
+    ASSERT_TRUE(ShiftMeshToLocalOrigin(shifted, center));
+    Vec3 shiftedCenter;
+    ASSERT_TRUE(ComputeMeshBoundsCenter(shifted, shiftedCenter));
+    EXPECT_NEAR(shiftedCenter.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(shiftedCenter.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(shifted.GetVertices()[0].position.x, -0.5f, 1e-5f);
+    EXPECT_EQ(shifted.GetVertexFlags(), (std::vector<uint8_t>{1, 2, 3, 4}));
+    EXPECT_TRUE(ValidateMeshIndices(shifted));
+
+    Vec3 sentinel(9, 9, 9);
+    Mesh empty;
+    EXPECT_FALSE(ComputeMeshBoundsCenter(empty, sentinel));
+    EXPECT_FLOAT_EQ(sentinel.x, 9.0f);
+    Mesh invalid(mesh.GetVertices(), {0, 1, 9});
+    EXPECT_FALSE(ComputeMeshBoundsCenter(invalid, sentinel));
+    EXPECT_FLOAT_EQ(sentinel.x, 9.0f);
+    Mesh rejected = mesh;
+    EXPECT_FALSE(ShiftMeshToLocalOrigin(
+        rejected, Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    Mesh invalidShift = invalid;
+    EXPECT_FALSE(ShiftMeshToLocalOrigin(invalidShift, center));
+    EXPECT_EQ(rejected.GetVertices()[0].position.x, 0.0f);
+
+    Mat4 localWithTranslation;
+    localWithTranslation.data[12] = 5.0f;
+    Vec3 shift;
+    ASSERT_TRUE(ComputeMeshOriginLocalShift(localWithTranslation,
+                                            Vec3(1, 2, 3), shift));
+    EXPECT_NEAR(shift.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(shift.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(shift.z, 3.0f, 1e-5f);
+    Mat4 nanMatrix = localWithTranslation;
+    nanMatrix.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ComputeMeshOriginLocalShift(nanMatrix, Vec3(1, 2, 3), shift));
+    EXPECT_NEAR(shift.x, 1.0f, 1e-5f);
+
+    auto obj = std::make_shared<GameObject>("OriginObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    Mesh source = MakeUnitOpenQuad();
+    source.SetVertexFlags({1, 2, 3, 4});
+    mc->SetMesh(std::make_shared<Mesh>(source));
+    obj->GetTransform().SetPosition(1, 2, 3);
+    obj->GetTransform().SetScale(Vec3(2, 1, 1));
+    const float sinHalf = std::sin(3.14159265358979323846f * 0.25f);
+    const float cosHalf = std::cos(3.14159265358979323846f * 0.25f);
+    obj->GetTransform().SetRotationQuat(Quat(0, 0, sinHalf, cosHalf));
+    auto captureWorld = [&]() {
+        std::vector<Vec3> world;
+        for (const Vertex3D& v : mc->GetMesh()->GetVertices())
+            world.push_back(obj->GetTransform().LocalToWorld(v.position));
+        return world;
+    };
+    const std::vector<Vec3> beforeGeometry = captureWorld();
+    ViewportPanel vp("mesh-origin");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.CanSetSelectedMeshOrigin());
+    ASSERT_TRUE(vp.SetSelectedMeshOriginToGeometry());
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    ASSERT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].position.x, -0.5f, 1e-5f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].position.y, -0.5f, 1e-5f);
+    EXPECT_EQ(mc->GetMesh()->GetVertexFlags(),
+              (std::vector<uint8_t>{1, 2, 3, 4}));
+    const std::vector<Vec3> afterGeometry = captureWorld();
+    for (size_t i = 0; i < beforeGeometry.size(); ++i) {
+        EXPECT_NEAR(afterGeometry[i].x, beforeGeometry[i].x, 1e-4f);
+        EXPECT_NEAR(afterGeometry[i].y, beforeGeometry[i].y, 1e-4f);
+        EXPECT_NEAR(afterGeometry[i].z, beforeGeometry[i].z, 1e-4f);
+    }
+
+    mc->SetMesh(std::make_shared<Mesh>(source));
+    obj->GetTransform().SetPosition(1, 2, 3);
+    const std::vector<Vec3> beforeCursor = captureWorld();
+    vp.SetCursorPosition(Vec3(2, 2, 3));
+    ASSERT_TRUE(vp.SetSelectedMeshOriginToCursor());
+    const Vec3 originWorld =
+        obj->GetTransform().LocalToWorld(Vec3(0, 0, 0));
+    EXPECT_NEAR(originWorld.x, 2.0f, 1e-4f);
+    EXPECT_NEAR(originWorld.y, 2.0f, 1e-4f);
+    EXPECT_NEAR(originWorld.z, 3.0f, 1e-4f);
+    const std::vector<Vec3> afterCursor = captureWorld();
+    for (size_t i = 0; i < beforeCursor.size(); ++i) {
+        EXPECT_NEAR(afterCursor[i].x, beforeCursor[i].x, 1e-4f);
+        EXPECT_NEAR(afterCursor[i].y, beforeCursor[i].y, 1e-4f);
+        EXPECT_NEAR(afterCursor[i].z, beforeCursor[i].z, 1e-4f);
+    }
+
+    ViewportPanel emptyVp("mesh-origin-empty");
+    EXPECT_FALSE(emptyVp.CanSetSelectedMeshOrigin());
+    EXPECT_FALSE(emptyVp.SetSelectedMeshOriginToGeometry());
+    EXPECT_FALSE(emptyVp.SetSelectedMeshOriginToCursor());
+    auto noMesh = std::make_shared<GameObject>("OriginNoMesh");
+    emptyVp.SetSelectedObject(noMesh);
+    EXPECT_FALSE(emptyVp.CanSetSelectedMeshOrigin());
 }
 
 TEST(EditorMeshSnap, RaycastClosestPointAndVertexSnap) {

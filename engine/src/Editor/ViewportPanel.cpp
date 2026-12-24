@@ -4,6 +4,7 @@
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
 #include "Engine/Editor/EditorMeshCircleSelect.h"
+#include "Engine/Editor/EditorMeshOrigin.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 
 #define GLFW_INCLUDE_NONE
@@ -2923,6 +2924,78 @@ bool ViewportPanel::JoinSelectedMeshObjects() {
   return m_SceneJoinCallback();
 }
 
+bool ViewportPanel::CanSetSelectedMeshOrigin() const {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  if (!mc || !mc->HasMesh()) return false;
+  auto mesh = mc->GetMesh();
+  return mesh && ValidateMeshIndices(*mesh) &&
+         !mesh->GetVertices().empty();
+}
+
+bool ViewportPanel::SetSelectedMeshOriginToLocalPoint(
+    const Vec3& localOrigin) {
+  if (!IsFiniteVec3(localOrigin) || !CanSetSelectedMeshOrigin()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  Mesh shifted = *mesh;
+  if (!ShiftMeshToLocalOrigin(shifted, localOrigin)) return false;
+  Vec3 localShift;
+  if (!ComputeMeshOriginLocalShift(selected->GetTransform().GetLocalMatrix(),
+                                   localOrigin, localShift))
+    return false;
+  const Vec3 oldPosition = selected->GetTransform().GetPosition();
+  const Vec3 newPosition(oldPosition.x + localShift.x,
+                         oldPosition.y + localShift.y,
+                         oldPosition.z + localShift.z);
+  if (!IsFiniteVec3(newPosition)) return false;
+
+  TransformChangeCommand::Entry transformEntry =
+      TransformChangeCommand::Capture(*selected);
+  MeshGeometryData beforeMesh = CaptureMeshGeometry(*mesh);
+  MeshGeometryData afterMesh = CaptureMeshGeometry(shifted);
+  selected->GetTransform().SetPosition(newPosition);
+  *mesh = std::move(shifted);
+  TransformChangeCommand::Entry afterTransform =
+      TransformChangeCommand::Capture(*selected);
+  transformEntry.newValue = afterTransform.newValue;
+
+  auto& stack = UndoManager::Get().GetGlobalStack();
+  stack.PushCommand(std::make_unique<TransformChangeCommand>(
+      std::vector<TransformChangeCommand::Entry>{transformEntry}));
+  stack.PushCommand(std::make_unique<MeshGeometryChangeCommand>(
+      static_cast<uint64>(selected->GetID()), selected->GetName(),
+      std::move(beforeMesh), std::move(afterMesh)));
+  ClearSelectedSubElement();
+  return true;
+}
+
+bool ViewportPanel::SetSelectedMeshOriginToGeometry() {
+  if (!CanSetSelectedMeshOrigin()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  Vec3 center(0.0f, 0.0f, 0.0f);
+  if (!ComputeMeshBoundsCenter(*mesh, center)) return false;
+  return SetSelectedMeshOriginToLocalPoint(center);
+}
+
+bool ViewportPanel::SetSelectedMeshOriginToCursor() {
+  if (!CanSetSelectedMeshOrigin()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  const Vec3 localCursor =
+      selected->GetTransform().WorldToLocal(m_CursorPosition);
+  if (!IsFiniteVec3(localCursor)) return false;
+  return SetSelectedMeshOriginToLocalPoint(localCursor);
+}
+
 bool ViewportPanel::SelectMeshSharpEdges(float thresholdDegrees,
                                          bool includeBoundary) {
   if (m_SelectionMode == SelectionMode::Object) return false;
@@ -3852,6 +3925,12 @@ void ViewportPanel::HandleViewportContextMenu() {
                         m_SceneJoinCallback && CanJoinSelectedMeshObjects())) {
       if (m_SceneJoinCallback) m_SceneJoinCallback();
     }
+    if (ImGui::MenuItem("Origin to Geometry", nullptr, false,
+                        CanSetSelectedMeshOrigin()))
+      SetSelectedMeshOriginToGeometry();
+    if (ImGui::MenuItem("Origin to 3D Cursor", nullptr, false,
+                        CanSetSelectedMeshOrigin()))
+      SetSelectedMeshOriginToCursor();
     if (m_SelectionMode != SelectionMode::Object &&
         ImGui::BeginMenu("Mesh Edit")) {
       const bool canEdit = CanEditSelectedMeshElement();
@@ -4519,6 +4598,12 @@ void ViewportPanel::HandleViewportContextMenu() {
                         m_SceneJoinCallback && CanJoinSelectedMeshObjects())) {
       if (m_SceneJoinCallback) m_SceneJoinCallback();
     }
+    if (ImGui::MenuItem("Origin to Geometry", nullptr, false,
+                        CanSetSelectedMeshOrigin()))
+      SetSelectedMeshOriginToGeometry();
+    if (ImGui::MenuItem("Origin to 3D Cursor", nullptr, false,
+                        CanSetSelectedMeshOrigin()))
+      SetSelectedMeshOriginToCursor();
   }
 
   ImGui::Separator();
