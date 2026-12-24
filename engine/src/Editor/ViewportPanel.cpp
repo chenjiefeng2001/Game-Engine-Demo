@@ -2800,6 +2800,29 @@ bool ViewportPanel::KeepLargestSelectedMeshComponent() {
       [](Mesh& m) { return KeepLargestMeshComponent(m); }, true);
 }
 
+bool ViewportPanel::SeparateSelectedMeshLooseParts() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh || !m_SeparateLoosePartsCallback) return false;
+  Mesh base;
+  std::vector<Mesh> parts;
+  if (!SeparateMeshLooseParts(*mesh, base, parts)) return false;
+  const std::string suggestedBaseName = selected->GetName() + " Part";
+  if (!m_SeparateLoosePartsCallback(parts, suggestedBaseName)) return false;
+
+  MeshGeometryData before = CaptureMeshGeometry(*mesh);
+  *mesh = std::move(base);
+  MeshGeometryData after = CaptureMeshGeometry(*mesh);
+  UndoManager::Get().GetGlobalStack().PushCommand(
+      std::make_unique<MeshGeometryChangeCommand>(
+          static_cast<uint64>(selected->GetID()), selected->GetName(),
+          std::move(before), std::move(after)));
+  if (m_SelectedObject.lock() == selected) ClearSelectedSubElement();
+  return true;
+}
+
 bool ViewportPanel::SelectMeshSharpEdges(float thresholdDegrees,
                                          bool includeBoundary) {
   if (m_SelectionMode == SelectionMode::Object) return false;
@@ -3912,6 +3935,8 @@ void ViewportPanel::HandleViewportContextMenu() {
             RemoveSmallSelectedMeshComponents(4u);
           if (ImGui::MenuItem("Keep Largest Loose Part"))
             KeepLargestSelectedMeshComponent();
+          if (ImGui::MenuItem("Separate Loose Parts"))
+            SeparateSelectedMeshLooseParts();
           ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Fill Holes", nullptr, false, canEdit))

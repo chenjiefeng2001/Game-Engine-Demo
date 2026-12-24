@@ -408,6 +408,15 @@ namespace Engine {
         void SetSeparateMeshCallback(SeparateMeshCallback cb) {
             m_SeparateMeshCallback = std::move(cb);
         }
+        /// Host hook invoked by SeparateSelectedMeshLooseParts to create one
+        /// object per separated loose part. Returning false aborts without
+        /// modifying the source mesh.
+        using SeparateLoosePartsCallback =
+            std::function<bool(const std::vector<Mesh>& parts,
+                               const std::string& suggestedBaseName)>;
+        void SetSeparateLoosePartsCallback(SeparateLoosePartsCallback cb) {
+            m_SeparateLoosePartsCallback = std::move(cb);
+        }
         bool CanSaveSelectedMeshAsset() const;
         bool SaveSelectedMeshAsset();
 
@@ -517,6 +526,7 @@ namespace Engine {
         bool DecimateSelectedMesh(float cellSize);
         bool RemoveSmallSelectedMeshComponents(uint32 minVertices);
         bool KeepLargestSelectedMeshComponent();
+        bool SeparateSelectedMeshLooseParts();
         // Single source of truth: the persisted ViewportConfig
         // (9.323). The toolbar and ABI both read/write these fields, so
         // a saved layout round-trips the real editor state.
@@ -748,6 +758,8 @@ namespace Engine {
         SaveMeshAssetCallback m_SaveMeshAssetCallback;
         // 9.484: separated-face object creation host hook.
         SeparateMeshCallback m_SeparateMeshCallback;
+        // 9.487: separated-loose-parts object creation host hook.
+        SeparateLoosePartsCallback m_SeparateLoosePartsCallback;
 
         // 9.336: sub-element translate drag (single undo snapshot on release).
         bool m_SubElementWasUsing = false;
