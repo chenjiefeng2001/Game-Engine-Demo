@@ -49,6 +49,7 @@ extern "C" {
 #include "Engine/Editor/MaterialGraph/MaterialGraphLayout.h"
 #include "Engine/Editor/MaterialGraphPanel.h"
 #include "Engine/Editor/EditorMeshProportional.h"
+#include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineState.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
@@ -7177,6 +7178,80 @@ TEST(EditorMeshTopologyOps, PokeAndSolidifyMaintainManifoldTopology) {
     EXPECT_FALSE(ApplyMeshModifierStack(modifierReject, mods));
     EXPECT_EQ(modifierReject.GetIndexCount(), unchanged.GetIndexCount());
     EXPECT_EQ(modifierReject.GetVertexCount(), unchanged.GetVertexCount());
+}
+
+TEST(EditorMeshSelectionTools, SelectsBoundaryNonManifoldLooseAndFilters) {
+    using namespace Engine;
+    Mesh open = MakeUnitOpenQuad();
+    MeshSelectionElements elements;
+    ASSERT_TRUE(FindMeshBoundarySelection(open, elements));
+    EXPECT_EQ(elements.vertices.size(), 4u);
+    EXPECT_EQ(elements.edges.size(), 4u);
+    EXPECT_EQ(elements.faces.size(), 2u);
+    EXPECT_FALSE(FindMeshNonManifoldSelection(open, elements));
+
+    Mesh box = MakeWeldedBox();
+    EXPECT_FALSE(FindMeshBoundarySelection(box, elements));
+    EXPECT_FALSE(FindMeshNonManifoldSelection(box, elements));
+    EXPECT_FALSE(FindMeshLooseSelection(box, elements));
+
+    std::vector<Vertex3D> looseVertices = box.GetVertices();
+    Vertex3D loose;
+    loose.position = Vec3(4.0f, 4.0f, 4.0f);
+    looseVertices.push_back(loose);
+    Mesh boxWithLoose(looseVertices, box.GetIndices());
+    ASSERT_TRUE(FindMeshLooseSelection(boxWithLoose, elements));
+    ASSERT_EQ(elements.vertices.size(), 1u);
+    EXPECT_EQ(elements.vertices[0], 8u);
+
+    std::vector<Vertex3D> nmVertices(5);
+    nmVertices[0].position = Vec3(0, 0, 0);
+    nmVertices[1].position = Vec3(1, 0, 0);
+    nmVertices[2].position = Vec3(0, 1, 0);
+    nmVertices[3].position = Vec3(0, -1, 0);
+    nmVertices[4].position = Vec3(0.5f, 0, 1);
+    Mesh nonManifold(nmVertices, {0, 1, 2, 0, 1, 3, 0, 1, 4});
+    ASSERT_TRUE(FindMeshNonManifoldSelection(nonManifold, elements));
+    EXPECT_EQ(elements.vertices.size(), 2u);
+    EXPECT_EQ(elements.edges.size(), 1u);
+    EXPECT_EQ(elements.faces.size(), 3u);
+
+    std::vector<uint32> faces;
+    ASSERT_TRUE(FindMeshFacesByNormal(box, Vec3(0, 0, 1), 5.0f, faces));
+    ASSERT_EQ(faces.size(), 2u);
+    EXPECT_FALSE(FindMeshFacesByNormal(box, Vec3(0, 0, 0), 5.0f, faces));
+    EXPECT_FALSE(FindMeshFacesByNormal(box, Vec3(0, 0, 1), 200.0f, faces));
+    ASSERT_TRUE(FindMeshFacesByArea(box, 1.9f, 2.1f, faces));
+    EXPECT_EQ(faces.size(), 12u);
+    EXPECT_FALSE(FindMeshFacesByArea(box, 3.0f, 4.0f, faces));
+    EXPECT_FALSE(FindMeshFacesByArea(box, -1.0f, 2.0f, faces));
+}
+
+TEST(ViewportPanelMeshEdit, SelectionFiltersIntegrateWithViewport) {
+    using namespace Engine;
+    auto obj = std::make_shared<GameObject>("SelectionObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    std::vector<Vertex3D> vertices = MakeUnitOpenQuad().GetVertices();
+    Vertex3D loose;
+    loose.position = Vec3(5, 5, 5);
+    vertices.push_back(loose);
+    mc->SetMesh(std::make_shared<Mesh>(vertices, MakeUnitOpenQuad().GetIndices()));
+    ViewportPanel vp("selection-filters");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    ASSERT_TRUE(vp.SelectMeshBoundary());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 4u);
+    ASSERT_TRUE(vp.SelectMeshLooseVertices());
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].index, 4u);
+
+    vp.SetSelectionMode(SelectionMode::Face);
+    ASSERT_TRUE(vp.SelectMeshFacesByNormal(Vec3(0, 0, 1), 5.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    ASSERT_TRUE(vp.SelectMeshFacesByArea(0.4f, 0.6f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    EXPECT_FALSE(vp.SelectMeshFacesByArea(10.0f, 20.0f));
 }
 
 TEST(EditorMeshTopologyOps, ClipsMeshByPlaneAndCapsCut) {
