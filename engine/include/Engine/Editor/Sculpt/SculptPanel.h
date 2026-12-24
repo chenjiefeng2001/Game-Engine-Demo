@@ -32,6 +32,7 @@ namespace Sculpt {
 
         bool SyncTarget(const std::shared_ptr<Engine::Mesh>& mesh,
                         const std::string& name);
+        const std::string& SelectedName() const { return m_SelectedName; }
 
         EditorSculptMesh& Mesh() { return m_Mesh; }
         const EditorSculptMesh& Mesh() const { return m_Mesh; }

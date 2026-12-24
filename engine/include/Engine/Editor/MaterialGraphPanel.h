@@ -39,6 +39,7 @@ namespace Engine {
 
         bool SyncTarget(const std::shared_ptr<Mesh>& mesh,
                         const std::string& name);
+        const std::string& SelectedName() const { return m_SelectedName; }
         MaterialGraph::MaterialGraphEditorState& State() { return m_State; }
         const MaterialGraph::MaterialGraphEditorState& State() const { return m_State; }
 
