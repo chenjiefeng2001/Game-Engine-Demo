@@ -69,6 +69,12 @@ const char* ModifierLabel(MeshModifierType type) {
     case MeshModifierType::WeldByDistance: return "Weld";
     case MeshModifierType::FlipFaces: return "Flip";
     case MeshModifierType::BoxProjectUvs: return "Box UV";
+    case MeshModifierType::Mirror: return "Mirror";
+    case MeshModifierType::Array: return "Array";
+    case MeshModifierType::Bevel: return "Bevel";
+    case MeshModifierType::Smooth: return "Smooth";
+    case MeshModifierType::Inflate: return "Inflate";
+    case MeshModifierType::FillHoles: return "Fill Holes";
   }
   return "?";
 }
@@ -1814,6 +1820,91 @@ bool ViewportPanel::UnwrapSelectedMeshUvs(float padding) {
       [&](Mesh& m) { return UnwrapMeshUvs(m, padding); }, true);
 }
 
+bool ViewportPanel::FillSelectedMeshHoles() {
+  return ApplyMeshEdit([&](Mesh& m) { return FillMeshHoles(m); }, true);
+}
+
+bool ViewportPanel::BridgeSelectedMeshHoles() {
+  return ApplyMeshEdit([&](Mesh& m) { return BridgeMeshHoles(m); }, true);
+}
+
+bool ViewportPanel::MirrorSelectedMeshGeometry(int32 axis,
+                                               float weldThreshold) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return MirrorMeshGeometry(m, axis, weldThreshold);
+      },
+      true);
+}
+
+bool ViewportPanel::ArraySelectedMeshGeometry(int32 axis, uint32 count,
+                                              float spacing) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return ArrayMeshGeometry(m, axis, count, spacing); },
+      true);
+}
+
+bool ViewportPanel::RandomizeSelectedMeshVertices(float strength,
+                                                  uint32 seed) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return RandomizeMeshVertices(m, vertices, strength, seed);
+      },
+      false);
+}
+
+bool ViewportPanel::ShearSelectedMeshVertices(int32 displacementAxis,
+                                              int32 alongAxis,
+                                              float factor) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  Vec3 pivot(0.0f, 0.0f, 0.0f);
+  const auto& all = mesh->GetVertices();
+  for (uint32 v : vertices) {
+    pivot.x += all[v].position.x;
+    pivot.y += all[v].position.y;
+    pivot.z += all[v].position.z;
+  }
+  const float inv = 1.0f / static_cast<float>(vertices.size());
+  pivot.x *= inv;
+  pivot.y *= inv;
+  pivot.z *= inv;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return ShearMeshVertices(m, vertices, displacementAxis, alongAxis,
+                                 factor, pivot);
+      },
+      false);
+}
+
+bool ViewportPanel::InflateSelectedMeshVertices(float amount) {
+  if (!CanEditSelectedMeshElement()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const auto vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return InflateMeshVertices(m, vertices, amount); },
+      false);
+}
+
 MeshModifierStack* ViewportPanel::SelectedModifierStack() {
   auto selected = m_SelectedObject.lock();
   if (!selected) return nullptr;
@@ -2652,6 +2743,55 @@ void ViewportPanel::HandleViewportContextMenu() {
           ConnectSelectedMeshVertices();
         if (ImGui::MenuItem("Delete Loose Vertices", nullptr, false, canEdit))
           DeleteLooseSelectedMeshVertices();
+        if (ImGui::MenuItem("Fill Holes", nullptr, false, canEdit))
+          FillSelectedMeshHoles();
+        if (ImGui::MenuItem("Bridge Holes", nullptr, false, canEdit))
+          BridgeSelectedMeshHoles();
+        if (ImGui::BeginMenu("Randomize", canEdit)) {
+          if (ImGui::MenuItem("Strength 0.05"))
+            RandomizeSelectedMeshVertices(0.05f, 1u);
+          if (ImGui::MenuItem("Strength 0.1"))
+            RandomizeSelectedMeshVertices(0.1f, 1u);
+          if (ImGui::MenuItem("Strength 0.25"))
+            RandomizeSelectedMeshVertices(0.25f, 1u);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Shear", canEdit)) {
+          if (ImGui::MenuItem("X along Y 0.5"))
+            ShearSelectedMeshVertices(0, 1, 0.5f);
+          if (ImGui::MenuItem("Y along X 0.5"))
+            ShearSelectedMeshVertices(1, 0, 0.5f);
+          if (ImGui::MenuItem("Z along X 0.5"))
+            ShearSelectedMeshVertices(2, 0, 0.5f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Inflate", canEdit)) {
+          if (ImGui::MenuItem("+0.05"))
+            InflateSelectedMeshVertices(0.05f);
+          if (ImGui::MenuItem("+0.1"))
+            InflateSelectedMeshVertices(0.1f);
+          if (ImGui::MenuItem("-0.05"))
+            InflateSelectedMeshVertices(-0.05f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Mirror Whole Mesh", canEdit)) {
+          if (ImGui::MenuItem("X"))
+            MirrorSelectedMeshGeometry(0, 0.001f);
+          if (ImGui::MenuItem("Y"))
+            MirrorSelectedMeshGeometry(1, 0.001f);
+          if (ImGui::MenuItem("Z"))
+            MirrorSelectedMeshGeometry(2, 0.001f);
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Array Mesh", canEdit)) {
+          if (ImGui::MenuItem("X 3 @ 1.0"))
+            ArraySelectedMeshGeometry(0, 3u, 1.0f);
+          if (ImGui::MenuItem("Y 3 @ 1.0"))
+            ArraySelectedMeshGeometry(1, 3u, 1.0f);
+          if (ImGui::MenuItem("Z 3 @ 1.0"))
+            ArraySelectedMeshGeometry(2, 3u, 1.0f);
+          ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Box Project UVs", nullptr, false, canEdit))
           BoxProjectSelectedMeshUvs(1.0f);
         if (ImGui::MenuItem("Duplicate Faces", nullptr, false, canEdit))
@@ -2708,6 +2848,26 @@ void ViewportPanel::HandleViewportContextMenu() {
                 stack->Add({MeshModifierType::FlipFaces, 0.0f, true});
               if (ImGui::MenuItem("Box Project UVs"))
                 stack->Add({MeshModifierType::BoxProjectUvs, 1.0f, true});
+              if (ImGui::MenuItem("Mirror X"))
+                stack->Add({MeshModifierType::Mirror, 0.001f, true, 0});
+              if (ImGui::MenuItem("Mirror Y"))
+                stack->Add({MeshModifierType::Mirror, 0.001f, true, 1});
+              if (ImGui::MenuItem("Mirror Z"))
+                stack->Add({MeshModifierType::Mirror, 0.001f, true, 2});
+              if (ImGui::MenuItem("Array X 3 @ 1.0"))
+                stack->Add({MeshModifierType::Array, 1.0f, true, 0, 3u});
+              if (ImGui::MenuItem("Array Y 3 @ 1.0"))
+                stack->Add({MeshModifierType::Array, 1.0f, true, 1, 3u});
+              if (ImGui::MenuItem("Array Z 3 @ 1.0"))
+                stack->Add({MeshModifierType::Array, 1.0f, true, 2, 3u});
+              if (ImGui::MenuItem("Bevel 0.1"))
+                stack->Add({MeshModifierType::Bevel, 0.1f, true, 0, 1u, 1u});
+              if (ImGui::MenuItem("Smooth 2 iterations"))
+                stack->Add({MeshModifierType::Smooth, 0.5f, true, 0, 1u, 2u});
+              if (ImGui::MenuItem("Inflate 0.05"))
+                stack->Add({MeshModifierType::Inflate, 0.05f, true});
+              if (ImGui::MenuItem("Fill Holes"))
+                stack->Add({MeshModifierType::FillHoles, 0.0f, true});
               ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Apply Stack", nullptr, false,
