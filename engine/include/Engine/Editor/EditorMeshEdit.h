@@ -3912,6 +3912,202 @@ namespace Engine {
         return true;
     }
 
+    /// Rigidly transforms a face region (extrude-region topology with an
+    /// arbitrary affine transform instead of a translation) and returns the
+    /// new cap face indices through @p outCapFaces. Used by Spin; validates
+    /// finite matrices, valid/non-degenerate selected faces and leaves the
+    /// mesh untouched on failure.
+    inline bool ExtrudeMeshFaceRegionTransformed(
+        Mesh& mesh, const std::vector<uint32>& faces, const Mat4& transform,
+        std::vector<uint32>* outCapFaces = nullptr) {
+        if (!ValidateMeshIndices(mesh) || faces.empty()) return false;
+        for (float value : transform.data) {
+            if (!std::isfinite(value)) return false;
+        }
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3u;
+        if (faceCount == 0u) return false;
+        std::vector<uint32> uniqueFaces;
+        for (uint32 face : faces) {
+            if (face >= faceCount) return false;
+            if (std::find(uniqueFaces.begin(), uniqueFaces.end(), face) ==
+                uniqueFaces.end())
+                uniqueFaces.push_back(face);
+        }
+        std::sort(uniqueFaces.begin(), uniqueFaces.end());
+        for (uint32 face : uniqueFaces) {
+            Vec3 normal;
+            if (!ComputeMeshFaceNormal(mesh, face, normal)) return false;
+        }
+        const std::unordered_set<uint32> selected(uniqueFaces.begin(),
+                                                  uniqueFaces.end());
+        std::map<uint64, uint32> edgeUseCount;
+        std::vector<uint32> selectedVertices;
+        for (uint32 face : uniqueFaces) {
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = oldIndices[face * 3 + e];
+                const uint32 b = oldIndices[face * 3 + (e + 1) % 3];
+                ++edgeUseCount[MeshDirectedEdgeKey(
+                    (std::min)(a, b), (std::max)(a, b))];
+                if (std::find(selectedVertices.begin(),
+                              selectedVertices.end(), a) ==
+                    selectedVertices.end())
+                    selectedVertices.push_back(a);
+            }
+        }
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        for (uint32 v : selectedVertices) {
+            if (!IsFiniteVec3(oldVertices[v].position)) return false;
+        }
+        const float* m = transform.data;
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        std::vector<Vertex3D> vertices = oldVertices;
+        std::vector<uint8_t> flags = oldFlags;
+        std::unordered_map<uint32, uint32> moved;
+        for (uint32 v : selectedVertices) {
+            const Vertex3D& src = oldVertices[v];
+            Vertex3D created = src;
+            const Vec3& p = src.position;
+            created.position = Vec3(
+                m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
+                m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+                m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]);
+            if (!IsFiniteVec3(created.position)) return false;
+            Vec3 n(m[0] * src.normal.x + m[4] * src.normal.y +
+                       m[8] * src.normal.z,
+                   m[1] * src.normal.x + m[5] * src.normal.y +
+                       m[9] * src.normal.z,
+                   m[2] * src.normal.x + m[6] * src.normal.y +
+                       m[10] * src.normal.z);
+            const float nLen = Vec3::Length(n);
+            if (nLen > 1e-8f)
+                created.normal = Vec3(n.x / nLen, n.y / nLen, n.z / nLen);
+            Vec3 t(m[0] * src.tangent.x + m[4] * src.tangent.y +
+                       m[8] * src.tangent.z,
+                   m[1] * src.tangent.x + m[5] * src.tangent.y +
+                       m[9] * src.tangent.z,
+                   m[2] * src.tangent.x + m[6] * src.tangent.y +
+                       m[10] * src.tangent.z);
+            const float tLen = Vec3::Length(t);
+            if (tLen > 1e-8f)
+                t = Vec3(t.x / tLen, t.y / tLen, t.z / tLen);
+            created.tangent = Vec4(t.x, t.y, t.z, src.tangent.w);
+            moved[v] = static_cast<uint32>(vertices.size());
+            vertices.push_back(created);
+            if (!oldFlags.empty()) flags.push_back(0u);
+        }
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size() + uniqueFaces.size() * 24u);
+        std::vector<MeshFaceMaterial> faceMaterials;
+        for (size_t face = 0; face < faceCount; ++face) {
+            if (selected.count(static_cast<uint32>(face)) != 0) continue;
+            indices.push_back(oldIndices[face * 3]);
+            indices.push_back(oldIndices[face * 3 + 1]);
+            indices.push_back(oldIndices[face * 3 + 2]);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        const size_t capFaceStart = faceMaterials.size();
+        for (uint32 face : uniqueFaces) {
+            const uint32 a = oldIndices[face * 3];
+            const uint32 b = oldIndices[face * 3 + 1];
+            const uint32 c = oldIndices[face * 3 + 2];
+            indices.push_back(moved[a]);
+            indices.push_back(moved[b]);
+            indices.push_back(moved[c]);
+            faceMaterials.push_back(face < oldFaceMaterials.size()
+                                        ? oldFaceMaterials[face]
+                                        : MeshFaceMaterial{});
+        }
+        for (uint32 face : uniqueFaces) {
+            const MeshFaceMaterial material =
+                face < oldFaceMaterials.size() ? oldFaceMaterials[face]
+                                               : MeshFaceMaterial{};
+            for (int e = 0; e < 3; ++e) {
+                const uint32 a = oldIndices[face * 3 + e];
+                const uint32 b = oldIndices[face * 3 + (e + 1) % 3];
+                const uint64 key = MeshDirectedEdgeKey(
+                    (std::min)(a, b), (std::max)(a, b));
+                if (edgeUseCount[key] != 1u) continue;
+                const uint32 na = moved[a];
+                const uint32 nb = moved[b];
+                indices.push_back(a);
+                indices.push_back(b);
+                indices.push_back(nb);
+                faceMaterials.push_back(material);
+                indices.push_back(a);
+                indices.push_back(nb);
+                indices.push_back(na);
+                faceMaterials.push_back(material);
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        ApplyMeshVertexRemap(result, {});
+        if (!ValidateMeshIndices(result)) return false;
+        mesh = std::move(result);
+        if (outCapFaces) {
+            std::vector<uint32> capFaces;
+            capFaces.reserve(uniqueFaces.size());
+            for (size_t i = 0; i < uniqueFaces.size(); ++i)
+                capFaces.push_back(static_cast<uint32>(capFaceStart + i));
+            *outCapFaces = std::move(capFaces);
+        }
+        return true;
+    }
+
+    /// Spins a selected face region around @p pivot/@p axis in @p steps
+    /// segments covering @p angleDegrees: each segment transforms the
+    /// current cap and bridges its boundary to the previous ring, producing
+    /// a swept surface with shared vertices and side walls. Rejects invalid
+    /// mesh/selection/axis, non-finite values, zero angle or steps outside
+    /// 1..64 without mutating the mesh (all-or-nothing).
+    inline bool SpinMeshFaceRegion(Mesh& mesh,
+                                   const std::vector<uint32>& faces,
+                                   int axis, const Vec3& pivot,
+                                   float angleDegrees, uint32 steps) {
+        if (!ValidateMeshIndices(mesh) || faces.empty() || axis < 0 ||
+            axis > 2 || !IsFiniteVec3(pivot) ||
+            !std::isfinite(angleDegrees) || angleDegrees == 0.0f ||
+            steps == 0u || steps > 64u)
+            return false;
+        Mesh working = mesh;
+        std::vector<uint32> currentFaces;
+        for (uint32 face : faces) {
+            if (face >= working.GetIndices().size() / 3u) return false;
+            if (std::find(currentFaces.begin(), currentFaces.end(), face) ==
+                currentFaces.end())
+                currentFaces.push_back(face);
+        }
+        const float stepAngle = angleDegrees / static_cast<float>(steps);
+        if (!std::isfinite(stepAngle) || stepAngle == 0.0f) return false;
+        for (uint32 step = 0; step < steps; ++step) {
+            Mat4 rotation;
+            if (!MakeRotationAroundAxis(pivot, axis, stepAngle, rotation))
+                return false;
+            std::vector<uint32> nextFaces;
+            if (!ExtrudeMeshFaceRegionTransformed(working, currentFaces,
+                                                  rotation, &nextFaces))
+                return false;
+            if (nextFaces.empty()) return false;
+            currentFaces = std::move(nextFaces);
+        }
+        if (!ValidateMeshIndices(working)) return false;
+        mesh = std::move(working);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

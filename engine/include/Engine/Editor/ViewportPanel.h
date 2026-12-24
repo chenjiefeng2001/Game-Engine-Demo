@@ -255,6 +255,9 @@ namespace Engine {
         bool ExtrudeSelectedMeshFace(const Vec3& localOffset);
         /// Extrudes all selected faces as one connected region (face mode).
         bool ExtrudeSelectedMeshFaceRegion(const Vec3& localOffset);
+        /// Spins selected faces around their centroid with bridged segments.
+        bool SpinSelectedMeshFaces(float angleDegrees, int32 axis,
+                                   uint32 steps);
         /// Extrudes every selected face along its own face normal by
         /// @p distance (face mode only, per-face direction for multi-select).
         bool ExtrudeSelectedMeshFaces(float distance);
