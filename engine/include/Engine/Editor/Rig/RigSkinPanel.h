@@ -6,6 +6,7 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/Rig/EditorRigHierarchy.h"
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
 
@@ -26,6 +27,9 @@ namespace Rig {
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
 
+        bool SyncTarget(const std::shared_ptr<Mesh>& mesh,
+                        const std::string& name);
+
         EditorRigHierarchy& Rig() { return m_Rig; }
         const EditorRigHierarchy& Rig() const { return m_Rig; }
         EditorSkinWeightDocument& Skin() { return m_Skin; }
@@ -40,6 +44,8 @@ namespace Rig {
         bool m_Visible = false;
         EditorRigHierarchy m_Rig;
         EditorSkinWeightDocument m_Skin;
+        std::shared_ptr<Mesh> m_SelectedMesh;
+        std::string m_SelectedName;
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         bool m_StatusOk = true;

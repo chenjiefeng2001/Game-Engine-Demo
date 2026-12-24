@@ -26,6 +26,20 @@ namespace Sculpt {
         m_Status = (text && text[0]) ? text : (ok ? "Done." : "Operation failed.");
     }
 
+    bool SculptPanel::SyncTarget(const std::shared_ptr<Engine::Mesh>& mesh,
+                                 const std::string& name) {
+        const Engine::Mesh* ptr = mesh.get();
+        const bool changed = (m_SelectedMesh.get() != ptr) ||
+                             (m_SelectedName != name);
+        m_SelectedMesh = mesh;
+        m_SelectedName = name;
+        if (changed && mesh && mesh->IsValid())
+            SetStatus(true, "Selected mesh bound. Use Load to import.", "");
+        else if (changed)
+            SetStatus(true, "No editable mesh selected.", "");
+        return true;
+    }
+
     void SculptPanel::DrawToolbar() {
         const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch", "Flatten",
                                "Grab"};
@@ -45,6 +59,28 @@ namespace Sculpt {
         if (ImGui::Button("Clear Mask")) {
             if (ClearSculptMask(m_Mesh)) SetStatus(true, "Mask cleared.", "");
             else SetStatus(false, "", "Clear mask failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load Selected Mesh")) {
+            if (m_SelectedMesh && m_SelectedMesh->IsValid()) {
+                m_Mesh.vertices.clear();
+                m_Mesh.triangles.clear();
+                m_Mesh.name = m_SelectedName.empty() ? "SelectedMesh"
+                                                     : m_SelectedName;
+                for (const Vertex3D& v : m_SelectedMesh->GetVertices()) {
+                    SculptVertex sv;
+                    sv.position = v.position;
+                    sv.normal = v.normal;
+                    sv.mask = 0.0f;
+                    sv.locked = false;
+                    m_Mesh.vertices.push_back(sv);
+                }
+                m_Mesh.triangles = m_SelectedMesh->GetIndices();
+                ComputeSculptNormals(m_Mesh);
+                SetStatus(true, "Selected mesh imported.", "");
+            } else {
+                SetStatus(false, "", "No valid selected mesh.");
+            }
         }
         ImGui::SameLine();
         ImGui::InputText("File", m_FilePath, sizeof(m_FilePath));
@@ -106,6 +142,8 @@ namespace Sculpt {
 
     void SculptPanel::DrawDiagnostics() {
         ImGui::BeginChild("##SculptDiagnostics", ImVec2(0, 0), true);
+        if (!m_SelectedName.empty())
+            ImGui::Text("Selected Mesh: %s", m_SelectedName.c_str());
         ImGui::Text("Vertices: %zu  Triangles: %zu",
                     m_Mesh.vertices.size(), m_Mesh.TriangleCount());
         const auto issues = DiagnoseSculptMesh(m_Mesh);

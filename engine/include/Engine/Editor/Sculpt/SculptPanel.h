@@ -6,6 +6,7 @@
  */
 
 #include "Engine/Types.h"
+#include "Engine/Core/Renderer/Mesh.h"
 #include "Engine/Editor/Sculpt/EditorSculptMesh.h"
 #include "Engine/Editor/Sculpt/EditorSculptBrush.h"
 #include "Engine/Editor/Sculpt/EditorSculptStroke.h"
@@ -29,6 +30,9 @@ namespace Sculpt {
         void SetVisible(bool visible) { m_Visible = visible; }
         bool IsVisible() const { return m_Visible; }
 
+        bool SyncTarget(const std::shared_ptr<Engine::Mesh>& mesh,
+                        const std::string& name);
+
         EditorSculptMesh& Mesh() { return m_Mesh; }
         const EditorSculptMesh& Mesh() const { return m_Mesh; }
 
@@ -40,6 +44,8 @@ namespace Sculpt {
 
         bool m_Visible = false;
         EditorSculptMesh m_Mesh;
+        std::shared_ptr<Engine::Mesh> m_SelectedMesh;
+        std::string m_SelectedName;
         SculptBrushParams m_Brush;
         SculptStroke m_Stroke;
         char m_FilePath[260] = "sculpt_mesh.json";

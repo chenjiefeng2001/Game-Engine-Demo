@@ -1317,16 +1317,34 @@ namespace Engine {
 
         // Rig and Skin (9.433): dockable rig and skin weight editor.
         {
+            std::shared_ptr<Mesh> rigMesh;
+            std::string rigTargetName;
+            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+                if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
+                    rigMesh = mc->GetMesh();
+                    rigTargetName = selected->GetName();
+                }
+            }
             SyncPanelVisibility(m_Visibility.rigSkin, &m_RigSkinPanel,
                 [&](Rig::RigSkinPanel* p) {
+                    p->SyncTarget(rigMesh, rigTargetName);
                     p->OnImGui();
                 });
         }
 
         // Sculpt (9.439): dockable sculpt editor.
         {
+            std::shared_ptr<Mesh> sculptMesh;
+            std::string sculptTargetName;
+            if (std::shared_ptr<GameObject> selected = m_Viewport.GetSelectedObject()) {
+                if (auto* mc = selected->GetComponent<MeshComponent>(); mc && mc->HasMesh()) {
+                    sculptMesh = mc->GetMesh();
+                    sculptTargetName = selected->GetName();
+                }
+            }
             SyncPanelVisibility(m_Visibility.sculpt, &m_SculptPanel,
                 [&](Sculpt::SculptPanel* p) {
+                    p->SyncTarget(sculptMesh, sculptTargetName);
                     p->OnImGui();
                 });
         }

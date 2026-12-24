@@ -29,6 +29,19 @@ namespace Rig {
         m_Status = (text && text[0]) ? text : (ok ? "Done." : "Operation failed.");
     }
 
+    bool RigSkinPanel::SyncTarget(const std::shared_ptr<Mesh>& mesh,
+                                  const std::string& name) {
+        const bool changed = (m_SelectedMesh.get() != mesh.get()) ||
+                             (m_SelectedName != name);
+        m_SelectedMesh = mesh;
+        m_SelectedName = name;
+        if (changed && mesh && mesh->IsValid())
+            SetStatus(true, "Selected mesh bound. Use Load to import skin vertices.", "");
+        else if (changed)
+            SetStatus(true, "No editable mesh selected.", "");
+        return true;
+    }
+
     void RigSkinPanel::DrawToolbar() {
         ImGui::InputText("Bone Name", m_BoneName, sizeof(m_BoneName));
         ImGui::SameLine();
@@ -63,6 +76,28 @@ namespace Rig {
                 SetStatus(false, "", "Cleanup failed.");
         }
         ImGui::SameLine();
+        if (ImGui::Button("Load Selected Mesh")) {
+            if (m_SelectedMesh && m_SelectedMesh->IsValid()) {
+                m_Skin.vertexPositions.clear();
+                m_Skin.boneIndices.clear();
+                m_Skin.weights.clear();
+                for (const Vertex3D& v : m_SelectedMesh->GetVertices()) {
+                    m_Skin.vertexPositions.push_back(v.position);
+                    std::array<uint32, 4> indices{0, 0, 0, 0};
+                    std::array<float32, 4> weights{1.0f, 0.0f, 0.0f, 0.0f};
+                    m_Skin.boneIndices.push_back(indices);
+                    m_Skin.weights.push_back(weights);
+                }
+                if (m_Skin.boneCount == 0) m_Skin.boneCount = 1;
+                for (auto& indices : m_Skin.boneIndices)
+                    for (uint32& idx : indices)
+                        if (idx >= m_Skin.boneCount) idx = 0;
+                SetStatus(true, "Selected mesh imported into skin document.", "");
+            } else {
+                SetStatus(false, "", "No valid selected mesh.");
+            }
+        }
+        ImGui::SameLine();
         ImGui::InputText("File", m_FilePath, sizeof(m_FilePath));
         ImGui::SameLine();
         if (ImGui::Button("Save")) {
@@ -85,6 +120,8 @@ namespace Rig {
 
     void RigSkinPanel::DrawSkin() {
         ImGui::BeginChild("##SkinList", ImVec2(0, 0), true);
+        if (!m_SelectedName.empty())
+            ImGui::Text("Selected Mesh: %s", m_SelectedName.c_str());
         ImGui::Text("Vertices: %zu  Bones: %u", m_Skin.vertexPositions.size(),
                     m_Skin.boneCount);
         const auto issues = DiagnoseSkinWeights(m_Skin);
