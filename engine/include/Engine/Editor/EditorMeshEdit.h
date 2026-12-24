@@ -4544,6 +4544,194 @@ namespace Engine {
         return true;
     }
 
+    /// Loop subdivision (one smooth iteration) on triangle meshes:
+    /// boundary vertices use the 3/4 + 1/8+1/8 mask, interior vertices the
+    /// Loop beta mask, boundary edge midpoints are linear averages and
+    /// manifold interior edge midpoints use the 3/8+3/8+1/8+1/8 mask; each
+    /// triangle becomes four with inherited materials and rebuilt spans,
+    /// UV/colour/tangent attributes linearly interpolated at midpoints and
+    /// normals recomputed. Rejects invalid meshes, non-manifold edges and
+    /// non-finite results without mutating the mesh.
+    inline bool LoopSubdivideMesh(Mesh& mesh) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        const size_t faceCount = oldIndices.size() / 3u;
+        if (oldVertices.empty() || faceCount == 0u) return false;
+        for (const Vertex3D& vertex : oldVertices) {
+            if (!IsFiniteVec3(vertex.position)) return false;
+        }
+        struct EdgeInfo {
+            uint32 a = 0;
+            uint32 b = 0;
+            std::vector<uint32> opposite;
+            uint32 midpoint = 0;
+        };
+        std::map<uint64, EdgeInfo> edges;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = oldIndices[face * 3u + e];
+                const uint32 b = oldIndices[face * 3u + (e + 1u) % 3u];
+                const uint32 c = oldIndices[face * 3u + (e + 2u) % 3u];
+                if (a == b || b == c || a == c) return false;
+                const uint64 key = MeshDirectedEdgeKey((std::min)(a, b),
+                                                       (std::max)(a, b));
+                auto it = edges.find(key);
+                if (it == edges.end()) {
+                    EdgeInfo info;
+                    info.a = (std::min)(a, b);
+                    info.b = (std::max)(a, b);
+                    info.opposite.push_back(c);
+                    edges.emplace(key, std::move(info));
+                } else {
+                    if (it->second.opposite.size() >= 2u) return false;
+                    it->second.opposite.push_back(c);
+                }
+            }
+        }
+        std::vector<std::vector<uint32>> neighbors(oldVertices.size());
+        std::vector<std::vector<uint32>> boundaryNeighbors(oldVertices.size());
+        for (const auto& entry : edges) {
+            const EdgeInfo& edge = entry.second;
+            neighbors[edge.a].push_back(edge.b);
+            neighbors[edge.b].push_back(edge.a);
+            if (edge.opposite.size() == 1u) {
+                boundaryNeighbors[edge.a].push_back(edge.b);
+                boundaryNeighbors[edge.b].push_back(edge.a);
+            }
+        }
+        std::vector<Vertex3D> vertices = oldVertices;
+        for (size_t i = 0; i < oldVertices.size(); ++i) {
+            const Vec3& p = oldVertices[i].position;
+            Vec3 updated = p;
+            if (boundaryNeighbors[i].size() >= 2u) {
+                const Vec3& n0 =
+                    oldVertices[boundaryNeighbors[i][0]].position;
+                const Vec3& n1 =
+                    oldVertices[boundaryNeighbors[i][1]].position;
+                updated = Vec3(0.75f * p.x + 0.125f * (n0.x + n1.x),
+                               0.75f * p.y + 0.125f * (n0.y + n1.y),
+                               0.75f * p.z + 0.125f * (n0.z + n1.z));
+            } else if (boundaryNeighbors[i].size() == 1u) {
+                const Vec3& n0 =
+                    oldVertices[boundaryNeighbors[i][0]].position;
+                updated = Vec3(0.75f * p.x + 0.25f * n0.x,
+                               0.75f * p.y + 0.25f * n0.y,
+                               0.75f * p.z + 0.25f * n0.z);
+            } else if (!neighbors[i].empty()) {
+                const float n = static_cast<float>(neighbors[i].size());
+                float beta = 3.0f / 16.0f;
+                if (neighbors[i].size() != 3u) {
+                    const float inner =
+                        0.375f +
+                        0.25f * std::cos(6.28318530717958647692f / n);
+                    beta = (0.625f - inner * inner) / n;
+                }
+                Vec3 sum(0.0f, 0.0f, 0.0f);
+                for (uint32 nb : neighbors[i]) {
+                    const Vec3& q = oldVertices[nb].position;
+                    sum.x += q.x;
+                    sum.y += q.y;
+                    sum.z += q.z;
+                }
+                updated = Vec3(
+                    (1.0f - n * beta) * p.x + beta * sum.x,
+                    (1.0f - n * beta) * p.y + beta * sum.y,
+                    (1.0f - n * beta) * p.z + beta * sum.z);
+            }
+            if (!IsFiniteVec3(updated)) return false;
+            vertices[i].position = updated;
+        }
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        std::vector<uint8_t> flags = oldFlags;
+        for (auto& entry : edges) {
+            EdgeInfo& edge = entry.second;
+            const Vertex3D& va = oldVertices[edge.a];
+            const Vertex3D& vb = oldVertices[edge.b];
+            Vec3 pos;
+            if (edge.opposite.size() == 2u) {
+                const Vec3& c = oldVertices[edge.opposite[0]].position;
+                const Vec3& d = oldVertices[edge.opposite[1]].position;
+                pos = Vec3(0.375f * (va.position.x + vb.position.x) +
+                               0.125f * (c.x + d.x),
+                           0.375f * (va.position.y + vb.position.y) +
+                               0.125f * (c.y + d.y),
+                           0.375f * (va.position.z + vb.position.z) +
+                               0.125f * (c.z + d.z));
+            } else {
+                pos = Vec3(0.5f * (va.position.x + vb.position.x),
+                           0.5f * (va.position.y + vb.position.y),
+                           0.5f * (va.position.z + vb.position.z));
+            }
+            if (!IsFiniteVec3(pos)) return false;
+            Vertex3D created = va;
+            created.position = pos;
+            created.texCoord = Vec2(0.5f * (va.texCoord.x + vb.texCoord.x),
+                                    0.5f * (va.texCoord.y + vb.texCoord.y));
+            for (int c = 0; c < 4; ++c) {
+                created.tangent[c] =
+                    0.5f * (va.tangent[c] + vb.tangent[c]);
+                created.color[c] = 0.5f * (va.color[c] + vb.color[c]);
+            }
+            created.uv1 = Vec2(0.5f * (va.uv1.x + vb.uv1.x),
+                               0.5f * (va.uv1.y + vb.uv1.y));
+            created.uv2 = Vec2(0.5f * (va.uv2.x + vb.uv2.x),
+                               0.5f * (va.uv2.y + vb.uv2.y));
+            edge.midpoint = static_cast<uint32>(vertices.size());
+            vertices.push_back(created);
+            if (!oldFlags.empty()) flags.push_back(0u);
+        }
+        const std::vector<MeshSpan> oldSpans = mesh.GetSpans();
+        const bool hadSpans = !oldSpans.empty();
+        const std::vector<MeshFaceMaterial> oldFaceMaterials =
+            CaptureMeshFaceMaterials(mesh);
+        std::vector<uint32> indices;
+        indices.reserve(oldIndices.size() * 4u);
+        std::vector<MeshFaceMaterial> faceMaterials;
+        faceMaterials.reserve(oldFaceMaterials.size() * 4u);
+        for (size_t face = 0; face < faceCount; ++face) {
+            const uint32 a = oldIndices[face * 3u];
+            const uint32 b = oldIndices[face * 3u + 1u];
+            const uint32 c = oldIndices[face * 3u + 2u];
+            const auto ab = edges.find(MeshDirectedEdgeKey(
+                (std::min)(a, b), (std::max)(a, b)));
+            const auto bc = edges.find(MeshDirectedEdgeKey(
+                (std::min)(b, c), (std::max)(b, c)));
+            const auto ca = edges.find(MeshDirectedEdgeKey(
+                (std::min)(c, a), (std::max)(c, a)));
+            if (ab == edges.end() || bc == edges.end() || ca == edges.end())
+                return false;
+            const uint32 mab = ab->second.midpoint;
+            const uint32 mbc = bc->second.midpoint;
+            const uint32 mca = ca->second.midpoint;
+            const MeshFaceMaterial material =
+                face < oldFaceMaterials.size() ? oldFaceMaterials[face]
+                                               : MeshFaceMaterial{};
+            const uint32 faces[4][3] = {{a, mab, mca},
+                                        {b, mbc, mab},
+                                        {c, mca, mbc},
+                                        {mab, mbc, mca}};
+            for (const auto& tri : faces) {
+                indices.push_back(tri[0]);
+                indices.push_back(tri[1]);
+                indices.push_back(tri[2]);
+                faceMaterials.push_back(material);
+            }
+        }
+        Mesh result = mesh;
+        result.SetVertices(std::move(vertices));
+        result.SetIndices(std::move(indices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(flags));
+        result.SetSpans(hadSpans
+                            ? RebuildMeshSpansFromFaceMaterials(faceMaterials,
+                                                                oldSpans)
+                            : std::vector<MeshSpan>{});
+        if (!RecalculateMeshNormals(result)) return false;
+        if (!ValidateMeshIndices(result)) return false;
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════

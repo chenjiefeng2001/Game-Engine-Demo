@@ -276,6 +276,8 @@ namespace Engine {
         /// Subdivides every selected face into four triangles through shared
         /// edge midpoints (face mode only).
         bool SubdivideSelectedMeshFaces();
+        /// Applies one smooth Loop subdivision iteration to the whole mesh.
+        bool LoopSubdivideSelectedMesh();
         /// Welds selected vertices closer than @p threshold (vertex mode).
         bool MergeSelectedMeshVerticesByDistance(float threshold);
         /// Dissolves selected vertices, filling each ring with a fan
