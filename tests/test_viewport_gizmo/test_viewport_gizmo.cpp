@@ -9681,6 +9681,77 @@ TEST(EditorMeshSeparation, SeparateFacesPreservesAttributesAndViewport) {
     EXPECT_FALSE(vp.SeparateSelectedMeshFaces());
 }
 
+TEST(EditorMeshSelectionTools, ShortestVertexPathAndViewportSelection) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(6);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(2, 0, 0);
+    vertices[3].position = Vec3(3, 0, 0);
+    vertices[4].position = Vec3(1.5f, 2, 0);
+    vertices[5].position = Vec3(10, 10, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    Mesh mesh(vertices, {4, 0, 1, 4, 1, 2, 4, 2, 3});
+
+    std::vector<uint32> path;
+    ASSERT_TRUE(FindMeshShortestVertexPath(mesh, 0, 3, path));
+    EXPECT_EQ(path, (std::vector<uint32>{0, 1, 2, 3}));
+    ASSERT_TRUE(FindMeshShortestVertexPath(mesh, 0, 4, path));
+    EXPECT_EQ(path, (std::vector<uint32>{0, 4}));
+    ASSERT_TRUE(FindMeshShortestVertexPath(mesh, 2, 2, path));
+    EXPECT_EQ(path, (std::vector<uint32>{2}));
+
+    path = {99u};
+    EXPECT_FALSE(FindMeshShortestVertexPath(mesh, 0, 5, path));
+    EXPECT_EQ(path, (std::vector<uint32>{99u}));
+    EXPECT_FALSE(FindMeshShortestVertexPath(mesh, 0, 9, path));
+    EXPECT_EQ(path, (std::vector<uint32>{99u}));
+    Mesh invalid(vertices, {0, 1, 9});
+    EXPECT_FALSE(FindMeshShortestVertexPath(invalid, 0, 1, path));
+    EXPECT_EQ(path, (std::vector<uint32>{99u}));
+
+    auto obj = std::make_shared<GameObject>("PathObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(mesh));
+    ViewportPanel vp("shortest-path");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({SelectionMode::Vertex, 3, 0, 0.0f});
+    ASSERT_TRUE(vp.SelectMeshShortestPathBetweenSelected());
+    auto selected = vp.GetSelectedSubElements();
+    ASSERT_EQ(selected.size(), 4u);
+    for (size_t i = 0; i < selected.size(); ++i) {
+        EXPECT_EQ(selected[i].mode, SelectionMode::Vertex);
+        EXPECT_EQ(selected[i].index, static_cast<uint32>(i));
+    }
+    ASSERT_EQ(vp.GetSelectedSubElement().index, 3u);
+    EXPECT_FALSE(vp.GetSelectedSubElements().empty());
+
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 1, 0, 0.0f});
+    EXPECT_FALSE(vp.SelectMeshShortestPathBetweenSelected());
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 1u);
+
+    ASSERT_TRUE(vp.SelectMeshShortestVertexPath(0, 4, false));
+    selected = vp.GetSelectedSubElements();
+    ASSERT_EQ(selected.size(), 2u);
+    EXPECT_EQ(selected[0].index, 0u);
+    EXPECT_EQ(selected[1].index, 4u);
+    ASSERT_TRUE(vp.SelectMeshShortestVertexPath(0, 3, true));
+    selected = vp.GetSelectedSubElements();
+    ASSERT_EQ(selected.size(), 5u);
+    bool hasLooseFour = false;
+    for (const auto& hit : selected)
+        if (hit.index == 4u) hasLooseFour = true;
+    EXPECT_TRUE(hasLooseFour);
+    EXPECT_FALSE(vp.SelectMeshShortestVertexPath(0, 5, false));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 5u);
+    vp.SetSelectionMode(SelectionMode::Object);
+    EXPECT_FALSE(vp.SelectMeshShortestVertexPath(0, 3, false));
+    EXPECT_FALSE(vp.SelectMeshShortestPathBetweenSelected());
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
