@@ -9752,6 +9752,112 @@ TEST(EditorMeshSelectionTools, ShortestVertexPathAndViewportSelection) {
     EXPECT_FALSE(vp.SelectMeshShortestPathBetweenSelected());
 }
 
+TEST(EditorMeshAnalysis, StatisticsManifoldOpenConflictsAndViewport) {
+    using namespace Engine;
+    std::vector<Vertex3D> tetraVerts(4);
+    tetraVerts[0].position = Vec3(0, 0, 0);
+    tetraVerts[1].position = Vec3(1, 0, 0);
+    tetraVerts[2].position = Vec3(0, 1, 0);
+    tetraVerts[3].position = Vec3(0, 0, 1);
+    for (Vertex3D& v : tetraVerts) v.normal = Vec3(0, 0, 1);
+    Mesh tetra(tetraVerts,
+               {0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2});
+    MeshStatistics stats;
+    ASSERT_TRUE(ComputeMeshStatistics(tetra, stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 4u);
+    EXPECT_EQ(stats.edgeCount, 6u);
+    EXPECT_EQ(stats.boundaryEdgeCount, 0u);
+    EXPECT_EQ(stats.nonManifoldEdgeCount, 0u);
+    EXPECT_EQ(stats.windingConflictEdgeCount, 0u);
+    EXPECT_EQ(stats.looseVertexCount, 0u);
+    EXPECT_EQ(stats.connectedComponentCount, 1u);
+    EXPECT_EQ(stats.degenerateTriangleCount, 0u);
+    EXPECT_EQ(stats.eulerCharacteristic, 2);
+    EXPECT_TRUE(stats.isClosedManifold);
+    EXPECT_NEAR(stats.surfaceArea, 1.5f + 0.8660254f, 1e-4f);
+    EXPECT_NEAR(stats.signedVolume, 1.0f / 6.0f, 1e-4f);
+    EXPECT_NEAR(stats.boundsMin.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(stats.boundsMax.x, 1.0f, 1e-6f);
+    EXPECT_NEAR(stats.boundsSize.y, 1.0f, 1e-6f);
+
+    std::vector<Vertex3D> openVerts(4);
+    openVerts[0].position = Vec3(0, 0, 0);
+    openVerts[1].position = Vec3(1, 0, 0);
+    openVerts[2].position = Vec3(0, 1, 0);
+    openVerts[3].position = Vec3(5, 5, 5);
+    Mesh open(openVerts, {0, 1, 2});
+    ASSERT_TRUE(ComputeMeshStatistics(open, stats));
+    EXPECT_EQ(stats.vertexCount, 4u);
+    EXPECT_EQ(stats.triangleCount, 1u);
+    EXPECT_EQ(stats.edgeCount, 3u);
+    EXPECT_EQ(stats.boundaryEdgeCount, 3u);
+    EXPECT_EQ(stats.looseVertexCount, 1u);
+    EXPECT_EQ(stats.connectedComponentCount, 2u);
+    EXPECT_EQ(stats.eulerCharacteristic, 2);
+    EXPECT_NEAR(stats.surfaceArea, 0.5f, 1e-5f);
+    EXPECT_NEAR(stats.signedVolume, 0.0f, 1e-5f);
+    EXPECT_FALSE(stats.isClosedManifold);
+    EXPECT_NEAR(stats.boundsMax.x, 5.0f, 1e-5f);
+
+    std::vector<Vertex3D> conflictVerts(4);
+    conflictVerts[0].position = Vec3(0, 0, 0);
+    conflictVerts[1].position = Vec3(1, 0, 0);
+    conflictVerts[2].position = Vec3(0, 1, 0);
+    conflictVerts[3].position = Vec3(0, -1, 0);
+    Mesh conflict(conflictVerts, {0, 1, 2, 0, 1, 3});
+    ASSERT_TRUE(ComputeMeshStatistics(conflict, stats));
+    EXPECT_EQ(stats.edgeCount, 5u);
+    EXPECT_EQ(stats.boundaryEdgeCount, 4u);
+    EXPECT_EQ(stats.windingConflictEdgeCount, 1u);
+    EXPECT_FALSE(stats.isClosedManifold);
+
+    std::vector<Vertex3D> nonManifoldVerts(5);
+    nonManifoldVerts[0].position = Vec3(0, 0, 0);
+    nonManifoldVerts[1].position = Vec3(1, 0, 0);
+    nonManifoldVerts[2].position = Vec3(0, 1, 0);
+    nonManifoldVerts[3].position = Vec3(0, -1, 0);
+    nonManifoldVerts[4].position = Vec3(0, 0, 1);
+    Mesh nonManifold(nonManifoldVerts,
+                     {0, 1, 2, 0, 1, 3, 0, 1, 4});
+    ASSERT_TRUE(ComputeMeshStatistics(nonManifold, stats));
+    EXPECT_EQ(stats.edgeCount, 7u);
+    EXPECT_EQ(stats.nonManifoldEdgeCount, 1u);
+    EXPECT_FALSE(stats.isClosedManifold);
+
+    MeshStatistics sentinel;
+    sentinel.vertexCount = 77u;
+    Mesh empty;
+    EXPECT_FALSE(ComputeMeshStatistics(empty, sentinel));
+    EXPECT_EQ(sentinel.vertexCount, 77u);
+    Mesh invalid(tetraVerts, {0, 1, 9});
+    EXPECT_FALSE(ComputeMeshStatistics(invalid, sentinel));
+    EXPECT_EQ(sentinel.vertexCount, 77u);
+    std::vector<Vertex3D> bad = tetraVerts;
+    bad[2].position.x = std::numeric_limits<float>::quiet_NaN();
+    Mesh nonFinite(bad, {0, 1, 2});
+    EXPECT_FALSE(ComputeMeshStatistics(nonFinite, sentinel));
+    EXPECT_EQ(sentinel.vertexCount, 77u);
+
+    auto obj = std::make_shared<GameObject>("StatsObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(tetra));
+    ViewportPanel vp("mesh-stats");
+    MeshStatistics viewportStats;
+    EXPECT_FALSE(vp.ComputeSelectedMeshStatistics(viewportStats));
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.ComputeSelectedMeshStatistics(viewportStats));
+    EXPECT_EQ(viewportStats.vertexCount, 4u);
+    EXPECT_EQ(viewportStats.triangleCount, 4u);
+    EXPECT_TRUE(viewportStats.isClosedManifold);
+    EXPECT_NEAR(viewportStats.signedVolume, 1.0f / 6.0f, 1e-4f);
+    auto noMesh = std::make_shared<GameObject>("NoMesh");
+    vp.SetSelectedObject(noMesh);
+    EXPECT_FALSE(vp.ComputeSelectedMeshStatistics(sentinel));
+    EXPECT_EQ(sentinel.vertexCount, 77u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");
