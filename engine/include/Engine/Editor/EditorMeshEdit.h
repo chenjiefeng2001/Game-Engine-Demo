@@ -4246,6 +4246,64 @@ namespace Engine {
         return true;
     }
 
+    /// Splits selected vertices per incident face (a vertex with N faces is
+    /// split into N copies: the first face keeps the original, later faces
+    /// receive duplicates offset by @p ripOffset). Returns false when no
+    /// vertex actually splits (single-face/unreferenced selection), invalid
+    /// mesh/indices or non-finite offset; leaves mesh untouched on failure.
+    inline bool RipMeshVertices(Mesh& mesh,
+                                const std::vector<uint32>& vertices,
+                                const Vec3& ripOffset = Vec3(0.0f, 0.0f, 0.0f)) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty() ||
+            !IsFiniteVec3(ripOffset))
+            return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        const std::vector<uint32>& oldIndices = mesh.GetIndices();
+        const std::vector<uint8_t> oldFlags = mesh.GetVertexFlags();
+        std::vector<Vertex3D> newVertices = oldVertices;
+        std::vector<uint8_t> newFlags = oldFlags;
+        std::vector<uint32> newIndices = oldIndices;
+        std::unordered_set<uint32> seen;
+        size_t splitCount = 0;
+        for (size_t i = 0; i < oldIndices.size(); ++i) {
+            const uint32 original = oldIndices[i];
+            if (std::find(selected.begin(), selected.end(), original) ==
+                selected.end())
+                continue;
+            const auto inserted = seen.insert(original);
+            if (inserted.second) continue; // first incident face keeps original
+            Vertex3D duplicate = oldVertices[original];
+            duplicate.position.x += ripOffset.x;
+            duplicate.position.y += ripOffset.y;
+            duplicate.position.z += ripOffset.z;
+            if (!IsFiniteVec3(duplicate.position)) return false;
+            const uint32 newIndex =
+                static_cast<uint32>(newVertices.size());
+            newVertices.push_back(duplicate);
+            if (!oldFlags.empty())
+                newFlags.push_back(original < oldFlags.size()
+                                       ? oldFlags[original]
+                                       : 0u);
+            newIndices[i] = newIndex;
+            ++splitCount;
+        }
+        if (splitCount == 0u) return false;
+        Mesh result = mesh;
+        result.SetVertices(std::move(newVertices));
+        result.SetIndices(std::move(newIndices));
+        if (!oldFlags.empty()) result.SetVertexFlags(std::move(newFlags));
+        mesh = std::move(result);
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 修改器栈（Modifier Stack）
     // ═══════════════════════════════════════════════════════════════
