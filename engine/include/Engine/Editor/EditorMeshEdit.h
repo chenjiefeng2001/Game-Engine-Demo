@@ -4905,6 +4905,7 @@ namespace Engine {
         Cast,              ///< Pull vertices toward sphere by `amount` factor
         Shear,             ///< Shear `axis` toward `(axis+1)%3` by `amount`
         Displace,          ///< Procedural normal displacement by `amount`/frequency
+        Screw,             ///< Revolve/translate all faces by amount deg / screwOffset
     };
 
     inline bool IsValidMeshModifierType(MeshModifierType type) {
@@ -4930,6 +4931,7 @@ namespace Engine {
             case MeshModifierType::Cast:
             case MeshModifierType::Shear:
             case MeshModifierType::Displace:
+            case MeshModifierType::Screw:
                 return true;
         }
         return false;
@@ -4949,6 +4951,8 @@ namespace Engine {
         uint32 segments = 1u;
         /// Displace noise frequency (positive).
         float frequency = 1.0f;
+        /// Screw axial pitch per full revolution (finite; 0 = pure spin).
+        float screwOffset = 0.0f;
     };
 
     /// Evaluates the enabled modifiers in order into @p outMesh without
@@ -5217,6 +5221,35 @@ namespace Engine {
                          DisplaceMeshVertices(working, vertices,
                                               modifier.amount,
                                               modifier.frequency);
+                    break;
+                }
+                case MeshModifierType::Screw: {
+                    std::vector<uint32> faces;
+                    const size_t faceCount = working.GetIndices().size() / 3u;
+                    faces.reserve(faceCount);
+                    for (size_t face = 0; face < faceCount; ++face)
+                        faces.push_back(static_cast<uint32>(face));
+                    Vec3 center(0.0f, 0.0f, 0.0f);
+                    if (!working.GetVertices().empty()) {
+                        Vec3 minP = working.GetVertices().front().position;
+                        Vec3 maxP = minP;
+                        for (const Vertex3D& vertex : working.GetVertices()) {
+                            minP.x = (std::min)(minP.x, vertex.position.x);
+                            minP.y = (std::min)(minP.y, vertex.position.y);
+                            minP.z = (std::min)(minP.z, vertex.position.z);
+                            maxP.x = (std::max)(maxP.x, vertex.position.x);
+                            maxP.y = (std::max)(maxP.y, vertex.position.y);
+                            maxP.z = (std::max)(maxP.z, vertex.position.z);
+                        }
+                        center = Vec3((minP.x + maxP.x) * 0.5f,
+                                      (minP.y + maxP.y) * 0.5f,
+                                      (minP.z + maxP.z) * 0.5f);
+                    }
+                    ok = !faces.empty() &&
+                         ScrewMeshFaceRegion(working, faces, modifier.axis,
+                                             center, modifier.amount,
+                                             modifier.segments,
+                                             modifier.screwOffset);
                     break;
                 }
             }

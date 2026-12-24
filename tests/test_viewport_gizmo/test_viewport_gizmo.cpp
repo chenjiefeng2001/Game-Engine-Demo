@@ -9595,6 +9595,71 @@ TEST(EditorMeshModifierSerialization, DisplaceNoiseModifierAndPersistence) {
     EXPECT_FALSE(vp.DisplaceSelectedMeshVertices(0.1f, 0.0f));
 }
 
+TEST(EditorMeshModifierSerialization, ScrewModifierEvaluationAndPersistence) {
+    using namespace Engine;
+    EXPECT_STREQ(MeshModifierTypeName(MeshModifierType::Screw), "Screw");
+    std::vector<MeshModifier> mods{
+        {MeshModifierType::Screw, 360.0f, true, 2, 1u, 4u, 1.0f, 1.0f}};
+    ASSERT_TRUE(ValidateMeshModifier(mods[0]));
+    Mesh screwed = MakeUnitOpenQuad();
+    ASSERT_TRUE(ApplyMeshModifierStack(screwed, mods));
+    EXPECT_EQ(screwed.GetVertexCount(), 20u);
+    EXPECT_EQ(screwed.GetIndexCount(), 102u);
+    ASSERT_TRUE(ValidateMeshIndices(screwed));
+    const auto loops = FindMeshBoundaryLoops(screwed);
+    ASSERT_EQ(loops.size(), 1u);
+    EXPECT_EQ(loops[0].vertices.size(), 4u);
+    for (float level : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        int count = 0;
+        for (const Vertex3D& v : screwed.GetVertices())
+            if (std::fabs(v.position.z - level) < 1e-4f) ++count;
+        EXPECT_EQ(count, 4) << "modifier level " << level;
+    }
+
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMeshModifierStackToJson(mods, json));
+    EXPECT_EQ(json["modifiers"][0]["type"].get<std::string>(), "Screw");
+    EXPECT_FLOAT_EQ(json["modifiers"][0]["screwOffset"].get<float>(), 1.0f);
+    std::vector<MeshModifier> loaded;
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(json, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_EQ(loaded[0].type, MeshModifierType::Screw);
+    EXPECT_FLOAT_EQ(loaded[0].amount, 360.0f);
+    EXPECT_FLOAT_EQ(loaded[0].screwOffset, 1.0f);
+    EXPECT_EQ(loaded[0].segments, 4u);
+
+    nlohmann::json legacy = json;
+    legacy["modifiers"][0].erase("screwOffset");
+    ASSERT_TRUE(DeserializeMeshModifierStackFromJson(legacy, loaded));
+    ASSERT_EQ(loaded.size(), 1u);
+    EXPECT_FLOAT_EQ(loaded[0].screwOffset, 0.0f);
+    Mesh spun = MakeUnitOpenQuad();
+    ASSERT_TRUE(ApplyMeshModifierStack(spun, loaded));
+    EXPECT_EQ(spun.GetVertexCount(), 20u);
+    EXPECT_EQ(spun.GetIndexCount(), 102u);
+    for (const Vertex3D& v : spun.GetVertices())
+        EXPECT_NEAR(v.position.z, 0.0f, 1e-4f);
+
+    nlohmann::json badScrew = json;
+    badScrew["modifiers"][0]["screwOffset"] = "nope";
+    EXPECT_FALSE(DeserializeMeshModifierStackFromJson(badScrew, loaded));
+    EXPECT_FALSE(ValidateMeshModifier({MeshModifierType::Screw, 0.0f, true}));
+    EXPECT_FALSE(ValidateMeshModifier(
+        {MeshModifierType::Screw, 90.0f, true, 2, 1u, 4u, 1.0f,
+         std::numeric_limits<float>::quiet_NaN()}));
+    Mesh rejected = MakeUnitOpenQuad();
+    EXPECT_FALSE(ApplyMeshModifierStack(
+        rejected, {{MeshModifierType::Screw, 0.0f, true}}));
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+    std::vector<MeshModifier> badStack{
+        {MeshModifierType::Screw, 360.0f, true, 2, 1u, 4u, 1.0f, 1.0f}};
+    badStack[0].screwOffset = 0.0f;
+    badStack[0].amount = 0.0f;
+    nlohmann::json untouched;
+    EXPECT_FALSE(SerializeMeshModifierStackToJson(badStack, untouched));
+}
+
 TEST(EditorMeshComponents, SplitRemoveSmallAndKeepLargest) {
     using namespace Engine;
     auto makeTwoParts = []() {
