@@ -46,6 +46,13 @@
 - **动画系统**（骨骼蒙皮、混合树、IK、动画状态机、重定向）
 - **glTF/FBX 资产管线**（蒙皮/动画/morph/顶点色/双 UV 集；PBR 材质覆盖 KHR_texture_transform、specular、ior、emissive_strength、clearcoat、sheen、anisotropy、iridescence、transmission+volume、pbrSpecGloss、unlit、doubleSided；FBX 逐键插值与内嵌媒体）
 - **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑：元素选择、拖拽/轴向手柄、拓扑删除/挤出/边分裂、撤销栈、写回资产）
+- **DCC 3D 创作工具链**（9.404–9.443，纯引擎层逻辑 + 可停靠 ImGui 面板）：
+  - 共享基础：`EditorCanvas2D` 平移/缩放/网格/框选/命中、`EditorIncrementalTransaction` 稀疏增量事务、`EditorSurfaceBrush` 射线表面笔刷
+  - UV 编辑器：投影/展开/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
+  - 材质节点图：19 类节点、类型端口、环检测/校验、CPU 与 GLSL 330 编译、球体预览、JSON/剪贴板序列化、有界撤销、目录搜索、DAG 自动布局、对齐分布、可停靠面板
+  - 动画时间线：多轨关键帧、选择与有界撤销、插值采样、标记/范围/事件/裁剪/拆分、重定时/反转/量化/精简、姿势与分层混合、JSON 序列化、可停靠面板
+  - 绑定与蒙皮：骨骼层级与重父校验、权重文档与自动绑定、权重笔刷、镜像/传递/清理、诊断与热力图、序列化与姿势变形、可停靠面板
+  - 雕刻：雕刻网格与法线/边界、Draw/Inflate/Smooth/Pinch/Flatten/Grab 笔刷、笔触/遮罩、合成与平滑、诊断/序列化、可停靠面板
 - **OpenAL Soft** 3D 空间音频
 - **Dear ImGui + ImGuizmo** 编辑器界面
 - **nlohmann/json** 场景序列化
@@ -86,6 +93,13 @@ cmake --build build --target EngineCore --config Release
 # 构建并运行沙盒示例
 cmake --build build --target AudioPhysicsSandbox --config Release
 ./build/sandbox/AudioPhysicsSandbox/Release/AudioPhysicsSandbox.exe
+
+# 构建并运行编辑器演示
+cmake --build build --target EditorDemo --config Release
+./build/sandbox/EditorDemo/Release/EditorDemo.exe
+
+# 运行编辑器与 3D 创作回归
+ctest --test-dir build -C Release -R "test_viewport_gizmo|test_editor_layout" --output-on-failure
 ```
 
 ### Linux / macOS 构建
@@ -147,7 +161,9 @@ cmake --build build --target AudioPhysicsSandbox
 │  Profiler · MemoryTracker    │  AssetBrowser · DepGraph                 │
 │  ConsoleVariableRegistry     │  SceneHierarchy · Inspector              │
 │                              │  ConsolePanel · PerformanceWindow        │
-│                              │  MemoryPanel                             │
+│                              │  MemoryPanel · UV Editor                 │
+│                              │  Material Graph · Animation Timeline     │
+│                              │  Rig and Skin · Sculpt                   │
 ├──────────────────────────────┴──────────────────────────────────────────┤
 │                       Third Party Libraries                              │
 │  GLFW · glad · glm · Box2D · JoltPhysics · OpenAL Soft · stb           │
@@ -400,6 +416,78 @@ cmake --build build --target AudioPhysicsSandbox
 | `ComputeCullingPass` | GPU Drivan 可见性剔除计算 Pass |
 | `IDBufferPass` | 延迟渲染 ID Buffer Pass |
 
+### <span class="material-symbols-outlined">palette</span> DCC 3D 创作与对齐工具链（9.404–9.443）
+
+全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
+
+#### 共享基础层（Phase F，9.404–9.406）
+
+| 组件 | 说明 |
+|------|------|
+| `EditorCanvas2D.h` | 通用 2D 交互画布：窗口↔世界坐标映射、DPI、光标中心缩放、自适应网格线与坐标轴、框选矩形、最近点命中；拒绝非有限值 |
+| `EditorIncrementalTransaction.h` | 稀疏增量事务：记录/提交/取消/预览生命周期与有界撤销/重做 |
+| `EditorSurfaceBrush.h` | 可插拔表面笔刷：射线命中 provider、衰减曲线（线性/平滑/常量等）、镜像对称、懒鼠标采样 |
+
+#### UV 编辑器（M1，9.407–9.412）
+
+| 组件 | 说明 |
+|------|------|
+| `EditorUvDocument.h` | UV 文档：多通道、网格同步、写回网格、内容哈希 |
+| `EditorUvSelection.h` | UV 元素选择（顶点/边/面）、框选、扩展/反选与命中测试 |
+| `EditorUvUnwrap.h` | 平面/盒/柱/球投影、展开、打包与岛处理 |
+| `EditorUvDiagnostics.h` | 翻转/重叠/退化等诊断指标与热力图 |
+| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、网格选择同步与写回 |
+| `EditorUvLayoutTools.h` | 布局工具：对齐、分布、拉直、翻转、90° 旋转 |
+| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏 |
+
+#### 材质节点图（M2，9.413–9.419）
+
+| 组件 | 说明 |
+|------|------|
+| `MaterialGraph/MaterialGraph.h` | 类型化端口与值兼容、19 类节点、稳定节点/连线 ID、Kahn 环检测与严格校验、Fail-Closed 增删改连 |
+| `MaterialGraph/MaterialGraphCompiler.h` | CPU 求值与标量/向量/颜色广播、PBR `MaterialSurface`、`ApplyMaterialSurfaceToPbr`、确定性 GLSL 330 生成、纹理槽排序；`PreparedMaterialEvaluation` 一次校验/拓扑/索引预计算后多次求值 |
+| `MaterialGraph/MaterialGraphSerialization.h` | Schema v1 确定性 JSON/文本/文件读写，严格反序列化；剪贴板子图复制/粘贴与 ID 重映射、失败回滚 |
+| `MaterialGraph/MaterialGraphEditorState.h` | 选择、有界快照撤销/重做、节点/连线命令、拖拽预览事务、复制/粘贴/复制选中、批量位置命令 |
+| `MaterialGraph/MaterialGraphPreview.h` | CPU RGBA8 球体预览：棋盘背景、等距柱状 UV、切线空间法线映射、Blinn-Phong PBR、Alpha 合成、Gamma 2.2；设置校验与纹理 provider Fail-Closed |
+| `MaterialGraph/MaterialGraphLayout.h` | 节点尺寸/目录搜索、最长路径 DAG 自动布局与重心迭代、对齐/分布（含间距/空间校验）、原子应用 |
+| `MaterialGraphPanel.h/.cpp` | 可停靠材质图面板：工具栏（文件/历史/剪贴板/自动布局/对齐分布）、平移缩放画布、节点拖动事务、引脚拉线、搜索目录、属性检查器、校验问题列表、无 GL 上下文的 CPU 预览绘制 |
+
+#### 动画时间线（M3，9.420–9.426）
+
+| 组件 | 说明 |
+|------|------|
+| `Animation/EditorAnimationTimeline.h` | 多轨时间线模型：关键帧/切线模式/标记/范围/事件、排序、ID 唯一性与结构校验、时长重算 |
+| `Animation/EditorAnimationTimelineState.h` | 轨道/关键帧/标记/范围/事件命令与有界撤销/重做、选择状态、非法编辑拒绝且不写历史 |
+| `Animation/EditorAnimationSampling.h` | 轨道采样与插值（Step/Linear/Smooth）、时间环绕（Once/Loop/PingPong） |
+| `Animation/EditorAnimationMarkers.h` | 标记/事件排序、裁剪、拆分（含边界去重）、范围删除与按时间查事件 |
+| `Animation/EditorAnimationRetiming.h` | 批量重定时、反转、量化、关键帧精简与整条时间线重定时 |
+| `Animation/EditorAnimationPoseSampler.h` | 按目标路径采样姿势、多时间线分层混合 |
+| `Animation/EditorAnimationTimelineSerialization.h` | Schema v1 JSON/文件读写，枚举/类型/维度严格校验 |
+| `Animation/AnimationTimelinePanel.h/.cpp` | 可停靠时间线面板：文件/撤销重做、轨道与关键帧/标记编辑、刻度/关键帧/标记/播放头绘制、诊断状态栏 |
+
+#### 绑定与蒙皮（M4，9.427–9.433）
+
+| 组件 | 说明 |
+|------|------|
+| `Rig/EditorRigHierarchy.h` | 骨骼层级：名称唯一、父索引/无环校验、增删/重父（含环拒绝与级联删除）、子节点查询、世界姿势计算 |
+| `Rig/EditorSkinWeightDocument.h` | 每顶点最多 4 影响、权重和校验/归一化、按槽设置、最近骨骼自动绑定与反距离权重 |
+| `Rig/EditorSkinWeightBrush.h` | 权重笔刷：半径/强度/衰减指数、镜像轴、影响槽复用/最小权重替换、绘制后归一化 |
+| `Rig/EditorSkinWeightOperations.h` | 顶点映射镜像、权重文档传递、按最小权重/最大影响数清理并归一化 |
+| `Rig/EditorSkinWeightDiagnostics.h` | 未加权、权重和偏差、超限影响、非法骨骼索引诊断；按骨骼/总权重生成 0..1 热力图 |
+| `Rig/EditorRigSkinSerialization.h` | 骨骼层级/蒙皮权重 schema v1 JSON/文件读写；基于骨骼世界平移与顶点权重的线性混合姿势变形 |
+| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、自动绑定、权重清理、保存/加载、层级列表、诊断与选中网格导入 |
+
+#### 雕刻（M5，9.434–9.439）
+
+| 组件 | 说明 |
+|------|------|
+| `Sculpt/EditorSculptMesh.h` | 雕刻网格：位置/法线/遮罩/锁定、三角形索引、校验、法线重算、包围盒 |
+| `Sculpt/EditorSculptBrush.h` | Draw / Inflate / Smooth / Pinch / Flatten / Grab 笔刷，半径/强度/衰减/遮罩影响 |
+| `Sculpt/EditorSculptStroke.h` | 笔触管理（开始/追加/结束）、遮罩绘制与清除 |
+| `Sculpt/EditorSculptCompositing.h` | 笔触应用、法线重算、网格平滑 |
+| `Sculpt/EditorSculptSerialization.h` | 网格诊断、schema v1 JSON/文件读写 Fail-Closed |
+| `Sculpt/SculptPanel.h/.cpp` | 可停靠雕刻面板：笔刷选择/参数、平滑、遮罩清除、保存/加载、诊断、线框/顶点预览、选中网格导入 |
+
 ### <span class="material-symbols-outlined">bug_report</span> 调试系统
 
 | 组件 | 说明 |
@@ -419,7 +507,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 ## <span class="material-symbols-outlined">eco</span> 分支策略
 
-本项目以 `master` 为主分支；当前工作来自 `avalonia` 分支并已同步到 `master`。
+本项目以 `master` 为主分支；当前工作来自 `avalonia` 与 `arch-refactor` 分支并已同步/合并到 `master`（含 DCC 创作工具链 9.404–9.443）。
 另保留以下长期分支：
 
 ### `master` 分支（当前主干）
@@ -430,7 +518,7 @@ cmake --build build --target AudioPhysicsSandbox
 - 实体：`GameObject` — 组件化 `shared_ptr<Component>` 容器
 - 变换：`TransformComponent`（Quat）+ `TransformSystem`（版本号批处理）
 - 事件：`EventBus` — 类型安全 Pub/Sub
-- 编辑器：`src/Nova.Editor.*` + `src/Nova.UI.*`（ABI v1.64 / 128 ops，详见 `docs/Project-Gap-Register.md`）
+- 编辑器：C++ 原生 ImGui `EngineEditor`（含 UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt 可停靠面板）+ 托管 `src/Nova.Editor.*` / `src/Nova.UI.*`（native bridge ABI v1.65 / ops 0..128，详见 `bridge/include/editor_bridge/capi.h` 与 `docs/Project-Gap-Register.md`）
 
 ### `ECS` 分支（实验性）
 **ECS 架构实验分支** — 使用 Archetype-based 数据导向设计，同步 master 分支所有物理改进。
@@ -499,6 +587,16 @@ game-engine-demo/
 │   │   │   └── Resources/            # 资源管理（AssetRegistry/GUID/SceneSerializer）
 │   │   ├── Debug/                    # 调试系统
 │   │   ├── Editor/                   # 编辑器框架
+│   │   │   ├── Animation/             # 时间线模型/采样/重定时/序列化/面板 (9.420-9.426)
+│   │   │   ├── MaterialGraph/         # 材质图模型/编译/预览/序列化/布局 (9.413-9.419)
+│   │   │   ├── Rig/                   # 骨骼层级/蒙皮权重/笔刷/诊断/面板 (9.427-9.433)
+│   │   │   ├── Sculpt/                # 雕刻网格/笔刷/笔触/合成/面板 (9.434-9.439)
+│   │   │   ├── EditorCanvas2D.h       # 共享 2D 画布 (9.404)
+│   │   │   ├── EditorIncrementalTransaction.h # 稀疏增量事务 (9.405)
+│   │   │   ├── EditorSurfaceBrush.h   # 表面笔刷 (9.406)
+│   │   │   ├── EditorUv*.h / UvEditorPanel.* # UV 文档/展开/诊断/布局/面板 (9.407-9.412)
+│   │   │   ├── MaterialGraphPanel.*   # 可停靠材质图面板 (9.419)
+│   │   │   └── RigSkinPanel.cpp / SculptPanel.cpp # 绑定蒙皮与雕刻面板 (9.433/9.439)
 │   │   ├── Jolt/                     # Jolt Physics（World/Body/Joint3D/DebugRenderer/
 │   │   │                               CharacterController + v4.0-v7.0 迭代）
 │   │   ├── OpenAL/                   # OpenAL 音频实现
@@ -574,6 +672,24 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 `test_physics` 80/80、UI Core 292/292、非 real-process Integration 758/758
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
+
+### Native / DCC 编辑器验证（本地 Debug，9.443）
+
+当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
+
+| 目标 | 结果 |
+|------|------|
+| `test_viewport_gizmo` | **164/164** 通过（覆盖共享基础层、UV、材质图、时间线、绑定蒙皮、雕刻、选中绑定与面板状态） |
+| `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
+| `EditorDemo` | 构建通过 |
+| 全量 Debug 构建 | 通过 |
+
+复现命令：
+
+```powershell
+cmake --build build --config Debug --target test_viewport_gizmo EditorDemo test_editor_layout
+ctest --test-dir build -C Debug -R "test_viewport_gizmo|test_editor_layout" --output-on-failure
+```
 
 - 交付/差距台账：[docs/Project-Gap-Register.md](docs/Project-Gap-Register.md)
 - 设计说明：[docs/Nova-UI-v0.2-Editor-Foundation.md](docs/Nova-UI-v0.2-Editor-Foundation.md)
