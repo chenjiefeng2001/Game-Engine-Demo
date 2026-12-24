@@ -34,6 +34,7 @@ extern "C" {
 #include "Engine/Editor/EngineEditor.h"
 #include "Engine/Editor/EditorCanvas2D.h"
 #include "Engine/Editor/EditorIncrementalTransaction.h"
+#include "Engine/Editor/EditorSurfaceBrush.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -3799,6 +3800,190 @@ TEST(EditorIncrementalTransaction, UndoHistoryBoundsAndRejectsInvalidTarget) {
     working.resize(2, 0.0f);
     ASSERT_TRUE(history.Redo(working));
     EXPECT_FLOAT_EQ(working[0], 2.0f);
+}
+
+TEST(EditorSurfaceBrush, FalloffCurvesAndInfluenceRejectInvalidInput) {
+    using Engine::BrushFalloff;
+    EXPECT_FLOAT_EQ(Engine::EvaluateBrushFalloff(BrushFalloff::Linear, 0.0f), 1.0f);
+    EXPECT_FLOAT_EQ(Engine::EvaluateBrushFalloff(BrushFalloff::Linear, 1.0f), 0.0f);
+    EXPECT_NEAR(Engine::EvaluateBrushFalloff(BrushFalloff::Linear, 0.5f), 0.5f, 1e-6f);
+    EXPECT_NEAR(Engine::EvaluateBrushFalloff(BrushFalloff::Smooth, 0.5f), 0.5f, 1e-6f);
+    EXPECT_NEAR(Engine::EvaluateBrushFalloff(BrushFalloff::Sharp, 0.5f), 0.0625f, 1e-6f);
+    EXPECT_NEAR(Engine::EvaluateBrushFalloff(BrushFalloff::Spherical, 0.5f),
+                std::sqrt(0.75f), 1e-6f);
+    EXPECT_FLOAT_EQ(Engine::EvaluateBrushFalloff(
+                        BrushFalloff::Smooth,
+                        std::numeric_limits<float>::quiet_NaN()),
+                    0.0f);
+
+    const Engine::Vec3 center(0.0f, 0.0f, 0.0f);
+    EXPECT_NEAR(Engine::EvaluateBrushInfluence(
+                    Engine::Vec3(0.5f, 0.0f, 0.0f), center, 1.0f, 2.0f,
+                    BrushFalloff::Linear),
+                1.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(Engine::EvaluateBrushInfluence(
+                        Engine::Vec3(1.0f, 0.0f, 0.0f), center, 1.0f, 2.0f,
+                        BrushFalloff::Linear),
+                    0.0f);
+    EXPECT_FLOAT_EQ(Engine::EvaluateBrushInfluence(
+                        Engine::Vec3(0.1f, 0.0f, 0.0f), center, 0.0f, 1.0f,
+                        BrushFalloff::Linear),
+                    0.0f);
+    EXPECT_FLOAT_EQ(Engine::EvaluateBrushInfluence(
+                        Engine::Vec3(std::numeric_limits<float>::infinity(), 0.0f, 0.0f),
+                        center, 1.0f, 1.0f, BrushFalloff::Linear),
+                    0.0f);
+}
+
+TEST(EditorSurfaceBrush, SymmetryExpandsUniqueMirroredPositions) {
+    Engine::BrushSymmetrySettings all;
+    all.mirrorX = all.mirrorY = all.mirrorZ = true;
+    const auto expanded = Engine::ExpandBrushSymmetry(
+        Engine::Vec3(1.0f, 2.0f, 3.0f), all);
+    ASSERT_EQ(expanded.size(), 8u);
+    EXPECT_EQ(expanded[0], Engine::Vec3(1.0f, 2.0f, 3.0f));
+    for (float x : {1.0f, -1.0f}) {
+        for (float y : {2.0f, -2.0f}) {
+            for (float z : {3.0f, -3.0f}) {
+                bool found = false;
+                for (const auto& p : expanded)
+                    found = found || (p == Engine::Vec3(x, y, z));
+                EXPECT_TRUE(found) << x << "," << y << "," << z;
+            }
+        }
+    }
+
+    Engine::BrushSymmetrySettings mirrorX;
+    mirrorX.mirrorX = true;
+    const auto xOnly = Engine::ExpandBrushSymmetry(
+        Engine::Vec3(1.0f, 2.0f, 3.0f), mirrorX);
+    ASSERT_EQ(xOnly.size(), 2u);
+    EXPECT_EQ(xOnly[1], Engine::Vec3(-1.0f, 2.0f, 3.0f));
+
+    const auto onPlane = Engine::ExpandBrushSymmetry(
+        Engine::Vec3(0.0f, 2.0f, 3.0f), mirrorX);
+    EXPECT_EQ(onPlane.size(), 1u) << "points on the mirror plane stay unique";
+
+    Engine::BrushSymmetrySettings offset = all;
+    offset.pivot = Engine::Vec3(1.0f, 1.0f, 1.0f);
+    const auto shifted = Engine::ExpandBrushSymmetry(
+        Engine::Vec3(2.0f, 3.0f, 4.0f), offset);
+    ASSERT_EQ(shifted.size(), 8u);
+    bool hasCorner = false;
+    for (const auto& p : shifted)
+        hasCorner = hasCorner || (p == Engine::Vec3(0.0f, -1.0f, -2.0f));
+    EXPECT_TRUE(hasCorner);
+
+    EXPECT_TRUE(Engine::ExpandBrushSymmetry(
+                    Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f),
+                    all)
+                    .empty());
+    Engine::BrushSymmetrySettings badPivot = all;
+    badPivot.pivot = Engine::Vec3(0.0f, std::numeric_limits<float>::infinity(), 0.0f);
+    EXPECT_TRUE(Engine::ExpandBrushSymmetry(
+                    Engine::Vec3(1.0f, 2.0f, 3.0f), badPivot)
+                    .empty());
+}
+
+TEST(EditorSurfaceBrush, LazyMouseSamplerSpacesSamplesAndSupportsLag) {
+    Engine::LazyMouseSampler sampler;
+    ASSERT_TRUE(sampler.Configure(1.0f, 0.0f));
+    std::vector<Engine::Vec3> samples;
+    ASSERT_TRUE(sampler.Begin(Engine::Vec3(0.0f, 0.0f, 0.0f), &samples));
+    ASSERT_EQ(samples.size(), 1u);
+    EXPECT_FALSE(sampler.Begin(Engine::Vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(sampler.Advance(Engine::Vec3(0.0f, 0.0f, 2.5f), samples));
+    ASSERT_EQ(samples.size(), 3u);
+    EXPECT_NEAR(samples[1].z, 1.0f, 1e-5f);
+    EXPECT_NEAR(samples[2].z, 2.0f, 1e-5f);
+    EXPECT_NEAR(sampler.DistanceSinceSample(), 0.5f, 1e-5f);
+    ASSERT_TRUE(sampler.Advance(Engine::Vec3(0.0f, 0.0f, 3.0f), samples));
+    ASSERT_EQ(samples.size(), 4u);
+    EXPECT_NEAR(samples[3].z, 3.0f, 1e-5f);
+    ASSERT_TRUE(sampler.Advance(Engine::Vec3(0.0f, 0.0f, 3.5f), samples));
+    EXPECT_EQ(samples.size(), 4u);
+    ASSERT_TRUE(sampler.Advance(Engine::Vec3(0.0f, 0.0f, 4.0f), samples));
+    ASSERT_EQ(samples.size(), 5u);
+    EXPECT_NEAR(samples[4].z, 4.0f, 1e-5f);
+
+    EXPECT_FALSE(sampler.Advance(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f),
+        samples));
+    EXPECT_EQ(samples.size(), 5u) << "invalid advance must not emit";
+    EXPECT_FALSE(sampler.Configure(0.0f, 0.0f));
+    EXPECT_FALSE(sampler.Configure(1.0f, 1.0f));
+    EXPECT_FLOAT_EQ(sampler.Spacing(), 1.0f) << "rejected config preserved";
+
+    Engine::LazyMouseSampler lazy;
+    ASSERT_TRUE(lazy.Configure(1.0f, 0.5f));
+    std::vector<Engine::Vec3> lazySamples;
+    ASSERT_TRUE(lazy.Begin(Engine::Vec3(0.0f, 0.0f, 0.0f), &lazySamples));
+    ASSERT_TRUE(lazy.Advance(Engine::Vec3(10.0f, 0.0f, 0.0f), lazySamples));
+    ASSERT_EQ(lazySamples.size(), 6u);
+    EXPECT_NEAR(lazySamples.back().x, 5.0f, 1e-5f);
+    EXPECT_NEAR(lazy.Cursor().x, 5.0f, 1e-5f);
+    lazy.End();
+    EXPECT_FALSE(lazy.IsActive());
+    EXPECT_FALSE(lazy.Advance(Engine::Vec3(1.0f, 0.0f, 0.0f), lazySamples));
+}
+
+TEST(EditorSurfaceBrush, RaycastHelperNormalizesAndFailsClosed) {
+    struct RecordingProvider : Engine::ISurfaceBrushHitProvider {
+        mutable Engine::SurfaceBrushRay lastRay;
+        mutable int calls = 0;
+        Engine::SurfaceBrushHit hit;
+        bool returnsHit = true;
+        bool RaycastSurface(const Engine::SurfaceBrushRay& ray,
+                            Engine::SurfaceBrushHit& outHit) const override {
+            ++calls;
+            lastRay = ray;
+            if (!returnsHit) return false;
+            outHit = hit;
+            return true;
+        }
+    };
+
+    RecordingProvider provider;
+    provider.hit.position = Engine::Vec3(4.0f, 5.0f, 6.0f);
+    provider.hit.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    provider.hit.distance = 3.0f;
+    provider.hit.primitiveId = 7;
+    Engine::SurfaceBrushHit out;
+    ASSERT_TRUE(Engine::RaycastSurfaceBrush(
+        provider, Engine::Vec3(1.0f, 2.0f, 3.0f), Engine::Vec3(0.0f, 0.0f, 2.0f),
+        10.0f, out));
+    EXPECT_EQ(provider.calls, 1);
+    EXPECT_NEAR(provider.lastRay.direction.z, 1.0f, 1e-6f);
+    EXPECT_NEAR(provider.lastRay.direction.x, 0.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(provider.lastRay.maxDistance, 10.0f);
+    EXPECT_EQ(out.position, Engine::Vec3(4.0f, 5.0f, 6.0f));
+    EXPECT_EQ(out.primitiveId, 7u);
+
+    out.position = Engine::Vec3(9.0f, 9.0f, 9.0f);
+    EXPECT_FALSE(Engine::RaycastSurfaceBrush(
+        provider, Engine::Vec3(0.0f, 0.0f, 0.0f), Engine::Vec3(0.0f, 0.0f, 0.0f),
+        1.0f, out));
+    EXPECT_FALSE(Engine::RaycastSurfaceBrush(
+        provider, Engine::Vec3(0.0f, 0.0f, 0.0f), Engine::Vec3(0.0f, 0.0f, 1.0f),
+        -1.0f, out));
+    EXPECT_FALSE(Engine::RaycastSurfaceBrush(
+        provider,
+        Engine::Vec3(std::numeric_limits<float>::infinity(), 0.0f, 0.0f),
+        Engine::Vec3(0.0f, 0.0f, 1.0f), 1.0f, out));
+    EXPECT_EQ(provider.calls, 1) << "invalid input never queries the provider";
+    EXPECT_EQ(out.position, Engine::Vec3(9.0f, 9.0f, 9.0f));
+
+    provider.hit.position = Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    EXPECT_FALSE(Engine::RaycastSurfaceBrush(
+        provider, Engine::Vec3(0.0f, 0.0f, 0.0f), Engine::Vec3(0.0f, 0.0f, 1.0f),
+        5.0f, out));
+    EXPECT_EQ(out.position, Engine::Vec3(9.0f, 9.0f, 9.0f));
+    provider.hit.position = Engine::Vec3(1.0f, 1.0f, 1.0f);
+    provider.hit.distance = 6.0f;
+    EXPECT_FALSE(Engine::RaycastSurfaceBrush(
+        provider, Engine::Vec3(0.0f, 0.0f, 0.0f), Engine::Vec3(0.0f, 0.0f, 1.0f),
+        5.0f, out))
+        << "hit beyond maxDistance rejects";
 }
 
 TEST(ViewportPanelMeshEdit, ViewportLoopCutBevelAndSelectionExtrude) {
