@@ -6706,7 +6706,7 @@ TEST(EditorAnimationTimelineSerialization, RoundTripsTimeline) {
     EXPECT_EQ(loaded.events.size(), 1u);
     EXPECT_EQ(loaded.events[0].payload, "payload");
 
-    const std::string path = "build/anim_timeline_roundtrip.json";
+    const std::string path = "anim_timeline_roundtrip.json";
     ASSERT_TRUE(A::SaveEditorAnimationTimelineToFile(timeline, path));
     A::EditorAnimationTimeline fileLoaded;
     ASSERT_TRUE(A::LoadEditorAnimationTimelineFromFile(path, fileLoaded));
@@ -6915,7 +6915,7 @@ TEST(EditorSculptSerialization, RoundTripsMesh) {
     EXPECT_TRUE(loaded.vertices[1].locked);
     const auto issues = S::DiagnoseSculptMesh(loaded);
     EXPECT_TRUE(issues.empty());
-    std::string path = "build/sculpt_roundtrip.json";
+    std::string path = "sculpt_roundtrip.json";
     ASSERT_TRUE(S::SaveSculptMeshToFile(mesh, path));
     S::EditorSculptMesh fileLoaded;
     ASSERT_TRUE(S::LoadSculptMeshFromFile(path, fileLoaded));
