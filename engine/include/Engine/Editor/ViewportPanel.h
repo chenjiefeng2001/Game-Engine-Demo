@@ -628,6 +628,14 @@ namespace Engine {
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
         void SetSceneJoinCallback(SceneJoinCallback cb) { m_SceneJoinCallback = std::move(cb); }
+        /// True when the active selected object owns a valid non-empty mesh.
+        bool CanSetSelectedMeshOrigin() const;
+        /// Moves the selected mesh's local origin to its bounds center while
+        /// preserving world-space geometry; records transform + mesh undo.
+        bool SetSelectedMeshOriginToGeometry();
+        /// Moves the selected mesh's local origin to the 3D cursor while
+        /// preserving world-space geometry; records transform + mesh undo.
+        bool SetSelectedMeshOriginToCursor();
         /// True when at least two unique selected objects have valid meshes,
         /// the active object is among them, and non-active sources have no
         /// children (so deletion cannot discard hierarchy).
@@ -785,6 +793,7 @@ namespace Engine {
         bool m_SubElementWasUsing = false;
         MeshGeometryData m_SubElementDragBefore;
         uint64 m_SubElementDragBeforeHash = 0;
+        bool SetSelectedMeshOriginToLocalPoint(const Vec3& localOrigin);
         bool ApplyMeshEdit(const std::function<bool(class Mesh&)>& op,
                            bool clearSubSelection);
         std::vector<SubElementHit> ActiveSubElements() const;
