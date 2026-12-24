@@ -43,6 +43,7 @@ extern "C" {
 #include "Engine/Editor/EditorUvLayoutTools.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraph.h"
 #include "Engine/Editor/MaterialGraph/MaterialGraphCompiler.h"
+#include "Engine/Editor/MaterialGraph/MaterialGraphSerialization.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -5468,6 +5469,208 @@ TEST(MaterialGraphCompiler, EmitsDeterministicGlslAndTextureSlots) {
                             [](const MaterialGraphIssue& issue) {
                                 return issue.code == "compile.output.missing";
                             }));
+}
+
+TEST(MaterialGraphSerialization, RoundTripsJsonTextAndFileDeterministically) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Engine::Vec2(420, 30));
+    const uint32 tex = AddMaterialNode(graph, MaterialNodeKind::TextureSample,
+                                       Engine::Vec2(40, 30));
+    const uint32 uv = AddMaterialNode(graph, MaterialNodeKind::UV,
+                                      Engine::Vec2(-120, 30));
+    ASSERT_TRUE(SetMaterialNodeTexturePath(graph, tex, "textures/brick.png"));
+    const float uvValues[4] = {4.0f, 2.0f, 0.5f, 0.25f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, uv, uvValues));
+    ASSERT_TRUE(SetMaterialNodeEnabled(graph, uv, false));
+    ASSERT_TRUE(SetMaterialNodeName(graph, tex, "Brick Albedo"));
+    ASSERT_NE(AddMaterialLink(graph, uv, 0, tex, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, tex, 1, out, 6), 0u);
+
+    std::string text;
+    ASSERT_TRUE(SerializeMaterialGraphToText(graph, text));
+    EXPECT_NE(text.find("\"version\": 1"), std::string::npos);
+    EXPECT_NE(text.find("\"kind\": \"TextureSample\""), std::string::npos);
+    EXPECT_NE(text.find("textures/brick.png"), std::string::npos);
+    std::string text2;
+    ASSERT_TRUE(SerializeMaterialGraphToText(graph, text2));
+    EXPECT_EQ(text, text2);
+
+    MaterialGraph loaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromText(text, loaded));
+    ASSERT_EQ(loaded.nodes.size(), graph.nodes.size());
+    ASSERT_EQ(loaded.links.size(), graph.links.size());
+    EXPECT_EQ(loaded.nextNodeId, graph.nextNodeId);
+    EXPECT_EQ(loaded.nextLinkId, graph.nextLinkId);
+    EXPECT_EQ(loaded.nodes[1].name, std::string("Brick Albedo"));
+    EXPECT_EQ(loaded.nodes[1].texturePath, std::string("textures/brick.png"));
+    EXPECT_FLOAT_EQ(loaded.nodes[2].values[0], 4.0f);
+    EXPECT_FALSE(loaded.nodes[2].enabled);
+    EXPECT_EQ(loaded.links[0].fromNode, loaded.nodes[2].id);
+    EXPECT_EQ(loaded.links[0].toNode, loaded.nodes[1].id);
+    std::string reloadedText;
+    ASSERT_TRUE(SerializeMaterialGraphToText(loaded, reloadedText));
+    EXPECT_EQ(text, reloadedText);
+
+    const auto tempPath = std::filesystem::temp_directory_path() /
+                          "engine_material_graph_9415.json";
+    ASSERT_TRUE(SaveMaterialGraphToFile(graph, tempPath.string()));
+    MaterialGraph fromFile;
+    ASSERT_TRUE(LoadMaterialGraphFromFile(tempPath.string(), fromFile));
+    std::string fileText;
+    ASSERT_TRUE(SerializeMaterialGraphToText(fromFile, fileText));
+    EXPECT_EQ(text, fileText);
+    std::error_code removeError;
+    std::filesystem::remove(tempPath, removeError);
+    EXPECT_FALSE(LoadMaterialGraphFromFile(
+        (tempPath.string() + ".missing"), fromFile));
+}
+
+TEST(MaterialGraphSerialization, RejectsMalformedJsonWithoutTouchingOutput) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph valid;
+    AddMaterialNode(valid, MaterialNodeKind::Output, Engine::Vec2(0, 0));
+    const uint32 color =
+        AddMaterialNode(valid, MaterialNodeKind::Color, Engine::Vec2(50, 0));
+    ASSERT_NE(AddMaterialLink(valid, color, 0, 1, 0), 0u);
+    nlohmann::json base;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(valid, base));
+
+    MaterialGraph sentinel;
+    AddMaterialNode(sentinel, MaterialNodeKind::Color, Engine::Vec2(9, 9));
+    const MaterialGraph snapshot = sentinel;
+
+    const auto rejects = [&](const nlohmann::json& bad) {
+        MaterialGraph target = snapshot;
+        EXPECT_FALSE(DeserializeMaterialGraphFromJson(bad, target));
+        ASSERT_EQ(target.nodes.size(), snapshot.nodes.size());
+        EXPECT_EQ(target.nodes[0].id, snapshot.nodes[0].id);
+        EXPECT_EQ(target.nodes[0].position.x, snapshot.nodes[0].position.x);
+    };
+
+    nlohmann::json wrongVersion = base;
+    wrongVersion["version"] = 2;
+    rejects(wrongVersion);
+
+    nlohmann::json unknownKind = base;
+    unknownKind["nodes"][1]["kind"] = "NotANode";
+    rejects(unknownKind);
+
+    nlohmann::json wrongType = base;
+    wrongType["nodes"][0]["position"] = "oops";
+    rejects(wrongType);
+
+    nlohmann::json missingField = base;
+    missingField["nodes"][0].erase("enabled");
+    rejects(missingField);
+
+    nlohmann::json badPin = base;
+    badPin["links"][0]["toInput"] = 99;
+    rejects(badPin);
+
+    nlohmann::json duplicateNode = base;
+    duplicateNode["nodes"].push_back(duplicateNode["nodes"][0]);
+    rejects(duplicateNode);
+
+    nlohmann::json staleCounter = base;
+    staleCounter["nextNodeId"] = 1;
+    rejects(staleCounter);
+
+    MaterialGraph untouched = snapshot;
+    EXPECT_FALSE(DeserializeMaterialGraphFromText("{ not json", untouched));
+    EXPECT_EQ(untouched.nodes.size(), snapshot.nodes.size());
+    EXPECT_FALSE(DeserializeMaterialGraphFromText("", untouched));
+
+    MaterialGraph invalidSerialize;
+    AddMaterialNode(invalidSerialize, MaterialNodeKind::Color,
+                    Engine::Vec2(0, 0));
+    invalidSerialize.nodes[0].position.x =
+        std::numeric_limits<float>::quiet_NaN();
+    std::string invalidOut = "keep";
+    EXPECT_FALSE(SerializeMaterialGraphToText(invalidSerialize, invalidOut));
+    EXPECT_EQ(invalidOut, std::string("keep"));
+}
+
+TEST(MaterialGraphSerialization, ClipboardCopyPasteRemapsAndRollsBack) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraph source;
+    const uint32 out = AddMaterialNode(source, MaterialNodeKind::Output,
+                                       Engine::Vec2(400, 0));
+    const uint32 color = AddMaterialNode(source, MaterialNodeKind::Color,
+                                         Engine::Vec2(0, 0));
+    const uint32 mult = AddMaterialNode(source, MaterialNodeKind::Multiply,
+                                        Engine::Vec2(200, 0));
+    ASSERT_NE(AddMaterialLink(source, color, 0, mult, 0), 0u);
+    ASSERT_NE(AddMaterialLink(source, mult, 0, out, 0), 0u);
+
+    MaterialGraphClipboard clipboard;
+    EXPECT_TRUE(clipboard.empty);
+    EXPECT_FALSE(CopyMaterialNodesToClipboard(source, {999}, clipboard));
+    EXPECT_TRUE(clipboard.empty);
+    ASSERT_TRUE(CopyMaterialNodesToClipboard(source, {color, mult},
+                                             clipboard));
+    EXPECT_FALSE(clipboard.empty);
+    ASSERT_EQ(clipboard.graph.nodes.size(), 2u);
+    ASSERT_EQ(clipboard.graph.links.size(), 1u)
+        << "external link to Output must not be copied";
+    EXPECT_EQ(clipboard.graph.links[0].fromNode, clipboard.graph.nodes[0].id);
+    EXPECT_EQ(clipboard.graph.links[0].toNode, clipboard.graph.nodes[1].id);
+
+    MaterialGraph target = source;
+    std::vector<uint32> created;
+    ASSERT_TRUE(PasteMaterialGraphClipboard(clipboard, target,
+                                            Engine::Vec2(15, -25), created));
+    ASSERT_EQ(created.size(), 2u);
+    EXPECT_GT(created[0], out);
+    EXPECT_GT(created[1], created[0]);
+    EXPECT_EQ(target.nodes.size(), 5u);
+    EXPECT_EQ(target.links.size(), 3u);
+    const MaterialNode* pastedColor = FindMaterialNode(target, created[0]);
+    const MaterialNode* pastedMult = FindMaterialNode(target, created[1]);
+    ASSERT_NE(pastedColor, nullptr);
+    ASSERT_NE(pastedMult, nullptr);
+    EXPECT_FLOAT_EQ(pastedColor->position.x, 15.0f);
+    EXPECT_FLOAT_EQ(pastedColor->position.y, -25.0f);
+    const MaterialLink* pastedLink = nullptr;
+    for (const MaterialLink& link : target.links) {
+        if (link.fromNode == created[0] && link.toNode == created[1])
+            pastedLink = &link;
+    }
+    ASSERT_NE(pastedLink, nullptr);
+    EXPECT_EQ(pastedLink->fromOutput, 0u);
+    EXPECT_EQ(pastedLink->toInput, 0u);
+    std::vector<MaterialGraphIssue> issues;
+    EXPECT_TRUE(ValidateMaterialGraph(target, issues));
+
+    // Paste a subgraph containing an Output into a graph that already has one.
+    MaterialGraphClipboard outputClip;
+    ASSERT_TRUE(CopyMaterialNodesToClipboard(source, {out}, outputClip));
+    const MaterialGraph beforeFailedPaste = target;
+    created = {777};
+    EXPECT_FALSE(PasteMaterialGraphClipboard(outputClip, target,
+                                             Engine::Vec2(0, 0), created));
+    EXPECT_EQ(target.nodes.size(), beforeFailedPaste.nodes.size());
+    EXPECT_EQ(target.links.size(), beforeFailedPaste.links.size());
+    EXPECT_EQ(created, std::vector<uint32>{777})
+        << "failed paste must not overwrite outputs";
+
+    const MaterialGraph beforeInvalid = target;
+    EXPECT_FALSE(PasteMaterialGraphClipboard(
+        clipboard, target,
+        Engine::Vec2(std::numeric_limits<float>::quiet_NaN(), 0.0f),
+        created));
+    EXPECT_EQ(target.nodes.size(), beforeInvalid.nodes.size());
+    EXPECT_TRUE(PasteMaterialGraphClipboard(clipboard, source,
+                                            Engine::Vec2(5, 5), created));
+    std::vector<uint32> createdAgain;
+    ASSERT_TRUE(PasteMaterialGraphClipboard(clipboard, source,
+                                            Engine::Vec2(10, 10),
+                                            createdAgain));
+    EXPECT_NE(created[0], createdAgain[0]);
+    EXPECT_NE(createdAgain[0], out);
+    EXPECT_TRUE(ValidateMaterialGraph(source, issues));
 }
 
 }  // namespace
