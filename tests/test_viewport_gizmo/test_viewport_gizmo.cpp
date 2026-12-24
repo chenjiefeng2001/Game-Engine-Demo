@@ -7516,6 +7516,101 @@ TEST(RigSkinPanel, PoseEvaluationAndFileRoundTrip) {
     std::filesystem::remove(skinPath);
 }
 
+TEST(EditorRigPose, PoseClipboardMirrorAndPanelIntegration) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform rootTransform;
+    rootTransform.translation = Engine::Vec3(1, 2, 3);
+    rootTransform.rotation = Engine::Vec3(0.2f, 0.3f, 0.4f);
+    rootTransform.scale = Engine::Vec3(1, 2, 3);
+    const uint32 rootId =
+        R::AddRigBone(rig, "Root", -1, rootTransform);
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(-1, 0.5f, 0);
+    childTransform.rotation = Engine::Vec3(0.5f, -0.25f, 0.75f);
+    const uint32 childId =
+        R::AddRigBone(rig, "Child", 0, childTransform);
+    ASSERT_NE(rootId, 0u);
+    ASSERT_NE(childId, 0u);
+    EXPECT_EQ(rig.bones.size(), 2u);
+
+    R::EditorRigPoseSnapshot snapshot;
+    ASSERT_TRUE(R::CaptureRigPose(rig, snapshot));
+    EXPECT_TRUE(snapshot.IsValid());
+    ASSERT_EQ(snapshot.boneIds.size(), 2u);
+    EXPECT_EQ(snapshot.boneIds[0], rootId);
+    EXPECT_EQ(snapshot.boneIds[1], childId);
+
+    rig.bones[0].localPose.translation = Engine::Vec3(9, 9, 9);
+    rig.bones[1].localPose.rotation = Engine::Vec3(0.9f, 0.9f, 0.9f);
+    ASSERT_TRUE(R::ApplyRigPoseSnapshot(rig, snapshot));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.x, 0.5f, 1e-5f);
+
+    snapshot.boneIds[1] = 999u;
+    EXPECT_FALSE(R::ApplyRigPoseSnapshot(rig, snapshot));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, 1.0f, 1e-5f);
+    snapshot.boneIds[1] = childId;
+    snapshot.localPoses[0].rotation.x =
+        std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(snapshot.IsValid());
+    EXPECT_FALSE(R::ApplyRigPoseSnapshot(rig, snapshot));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, 1.0f, 1e-5f);
+
+    R::EditorRigPoseSnapshot sentinel;
+    sentinel.valid = true;
+    sentinel.boneIds = {77u};
+    sentinel.localPoses = {rootTransform};
+    R::EditorRigHierarchy empty;
+    EXPECT_FALSE(R::CaptureRigPose(empty, sentinel));
+    EXPECT_EQ(sentinel.boneIds.size(), 1u);
+    EXPECT_EQ(sentinel.boneIds[0], 77u);
+    EXPECT_FALSE(R::MirrorRigPoseX(empty));
+
+    ASSERT_TRUE(R::MirrorRigPoseX(rig));
+    EXPECT_NEAR(rig.bones[0].localPose.translation.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.translation.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.x, 0.2f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.y, -0.3f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.rotation.z, -0.4f, 1e-5f);
+    EXPECT_NEAR(rig.bones[0].localPose.scale.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.translation.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.y, 0.25f, 1e-5f);
+    EXPECT_NEAR(rig.bones[1].localPose.rotation.z, -0.75f, 1e-5f);
+    EXPECT_TRUE(rig.IsValid());
+
+    R::RigSkinPanel panel;
+    const uint32 panelRoot = panel.Rig().bones.front().id;
+    ASSERT_TRUE(panel.OffsetBonePose(panelRoot,
+                                     Engine::Vec3(1, 2, 3)));
+    ASSERT_TRUE(panel.CopyPose());
+    EXPECT_TRUE(panel.HasPoseClipboard());
+    ASSERT_TRUE(panel.ResetPoseToBind());
+    EXPECT_NEAR(panel.Rig().bones.front().localPose.translation.x, 0.0f,
+                1e-5f);
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    EXPECT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.PastePose());
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+    EXPECT_NEAR(panel.Rig().bones.front().localPose.translation.x, 1.0f,
+                1e-5f);
+    EXPECT_NEAR(panel.Rig().bones.front().localPose.translation.y, 2.0f,
+                1e-5f);
+    EXPECT_NEAR(panel.Rig().bones.front().localPose.translation.z, 3.0f,
+                1e-5f);
+    ASSERT_TRUE(panel.MirrorPoseX());
+    EXPECT_NEAR(panel.Rig().bones.front().localPose.translation.x, -1.0f,
+                1e-5f);
+    EXPECT_NEAR(panel.Rig().bones.front().localPose.translation.y, 2.0f,
+                1e-5f);
+    R::RigSkinPanel fresh;
+    EXPECT_FALSE(fresh.HasPoseClipboard());
+    EXPECT_FALSE(fresh.PastePose());
+}
+
 TEST(RigSkinPanel, InitializesAndHidesByDefault) {
     namespace R = Engine::Rig;
     R::RigSkinPanel panel;
