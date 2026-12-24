@@ -8415,6 +8415,43 @@ TEST(EditorMeshSelectionTools, SelectsSharpEdgesByDihedralAngle) {
     EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
 }
 
+TEST(EditorMeshSelectionTools, SelectsLinkedFlatFaceRegions) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    std::vector<uint32> faces;
+    ASSERT_TRUE(FindMeshLinkedFlatFaces(box, 0, 5.0f, faces));
+    ASSERT_EQ(faces.size(), 2u);
+    EXPECT_EQ(faces[0], 0u);
+    EXPECT_EQ(faces[1], 1u);
+    ASSERT_TRUE(FindMeshLinkedFlatFaces(box, 0, 100.0f, faces));
+    EXPECT_EQ(faces.size(), 12u);
+    EXPECT_FALSE(FindMeshLinkedFlatFaces(box, 99u, 5.0f, faces));
+    EXPECT_FALSE(FindMeshLinkedFlatFaces(
+        box, 0, std::numeric_limits<float>::quiet_NaN(), faces));
+    EXPECT_FALSE(FindMeshLinkedFlatFaces(box, 0, -1.0f, faces));
+    EXPECT_FALSE(FindMeshLinkedFlatFaces(box, 0, 181.0f, faces));
+
+    Mesh open = MakeUnitOpenQuad();
+    ASSERT_TRUE(FindMeshLinkedFlatFaces(open, 0, 5.0f, faces));
+    EXPECT_EQ(faces.size(), 2u);
+
+    auto obj = std::make_shared<GameObject>("FlatObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeWeldedBox()));
+    ViewportPanel vp("linked-flat");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.SelectMeshLinkedFlatFaces(5.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.SelectMeshLinkedFlatFaces(100.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
+    EXPECT_FALSE(vp.SelectMeshLinkedFlatFaces(181.0f));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 12u);
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

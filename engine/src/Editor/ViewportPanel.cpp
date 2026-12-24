@@ -2697,6 +2697,38 @@ bool ViewportPanel::SelectMeshSharpEdges(float thresholdDegrees,
   return !m_SubElementSelection.empty();
 }
 
+bool ViewportPanel::SelectMeshLinkedFlatFaces(float maxAngleDegrees) {
+  if (m_SelectionMode != SelectionMode::Face) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  uint32 seedFace = 0;
+  bool hasSeed = false;
+  if (m_SubSelection.mode == SelectionMode::Face) {
+    seedFace = m_SubSelection.triangle;
+    hasSeed = true;
+  } else {
+    for (const SubElementHit& hit : m_SubElementSelection) {
+      if (hit.mode == SelectionMode::Face) {
+        seedFace = hit.triangle;
+        hasSeed = true;
+        break;
+      }
+    }
+  }
+  if (!hasSeed) return false;
+  std::vector<uint32> faces;
+  if (!FindMeshLinkedFlatFaces(*mesh, seedFace, maxAngleDegrees, faces))
+    return false;
+  if (faces.empty()) return false;
+  ClearSelectedSubElement();
+  for (uint32 face : faces)
+    AddSelectedSubElement({SelectionMode::Face, face, face, 0.0f});
+  return !m_SubElementSelection.empty();
+}
+
 bool ViewportPanel::SelectMeshSubElementsInScreenRect(
     const Mat4& viewProjection, float viewportWidth, float viewportHeight,
     float minX, float minY, float maxX, float maxY, bool additive,
@@ -3508,6 +3540,17 @@ void ViewportPanel::HandleViewportContextMenu() {
               SelectMeshFacesByArea(0.25f, 1.0f);
             if (ImGui::MenuItem("Large (>= 1)"))
               SelectMeshFacesByArea(1.0f, 1e9f);
+            ImGui::EndMenu();
+          }
+          if (ImGui::BeginMenu("Linked Flat Faces")) {
+            if (ImGui::MenuItem("5 deg"))
+              SelectMeshLinkedFlatFaces(5.0f);
+            if (ImGui::MenuItem("15 deg"))
+              SelectMeshLinkedFlatFaces(15.0f);
+            if (ImGui::MenuItem("30 deg"))
+              SelectMeshLinkedFlatFaces(30.0f);
+            if (ImGui::MenuItem("45 deg"))
+              SelectMeshLinkedFlatFaces(45.0f);
             ImGui::EndMenu();
           }
           ImGui::EndMenu();
