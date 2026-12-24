@@ -3,6 +3,7 @@
 #include "Engine/Editor/EditorMeshSelectionTools.h"
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
+#include "Engine/Editor/EditorMeshCircleSelect.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 
 #define GLFW_INCLUDE_NONE
@@ -727,10 +728,18 @@ void ViewportPanel::OnImGui() {
             (std::min)(static_cast<float>(m_Height), (std::max)(y0, y1));
         const Mat4 viewProjection = *reinterpret_cast<const Mat4*>(
             m_Camera->GetViewProjectionMatrixPtr());
-        handledSubElementSelect = SelectMeshSubElementsInScreenRect(
-            viewProjection, static_cast<float>(m_Width),
-            static_cast<float>(m_Height), minX, minY, maxX, maxY, additive,
-            false);
+        if (ImGui::GetIO().KeyAlt) {
+          const float radius =
+              std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+          handledSubElementSelect = SelectMeshSubElementsInScreenCircle(
+              viewProjection, static_cast<float>(m_Width),
+              static_cast<float>(m_Height), x0, y0, radius, additive, false);
+        } else {
+          handledSubElementSelect = SelectMeshSubElementsInScreenRect(
+              viewProjection, static_cast<float>(m_Width),
+              static_cast<float>(m_Height), minX, minY, maxX, maxY, additive,
+              false);
+        }
         if (!handledSubElementSelect && !additive)
           ClearSelectedSubElement();
       }
@@ -750,24 +759,45 @@ void ViewportPanel::OnImGui() {
       ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f) && !ImGuizmo::IsOver()) {
     const ImVec2 a = ImGui::GetIO().MouseClickedPos[0];
     const ImVec2 b = ImGui::GetIO().MousePos;
-    const ImVec2 lo(std::max(m_ViewportBounds[0].x, std::min(a.x, b.x)),
-                    std::max(m_ViewportBounds[0].y, std::min(a.y, b.y)));
-    const ImVec2 hi(std::min(m_ViewportBounds[1].x, std::max(a.x, b.x)),
-                    std::min(m_ViewportBounds[1].y, std::max(a.y, b.y)));
-    if (hi.x - lo.x > 1.0f && hi.y - lo.y > 1.0f) {
-      ImDrawList* dl = ImGui::GetWindowDrawList();
-      dl->AddRectFilled(lo, hi, IM_COL32(90, 160, 240, 36), 3.0f);
-      dl->AddRect(lo, hi, IM_COL32(120, 180, 255, 235), 3.0f, 0, 1.5f);
+    const bool circleDrag =
+        m_SelectionMode != SelectionMode::Object && ImGui::GetIO().KeyAlt;
+    if (circleDrag) {
+      const float dx = b.x - a.x;
+      const float dy = b.y - a.y;
+      const float radius = std::sqrt(dx * dx + dy * dy);
+      if (radius > 1.0f) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddCircleFilled(a, radius, IM_COL32(90, 160, 240, 36), 48);
+        dl->AddCircle(a, radius, IM_COL32(120, 180, 255, 235), 48, 1.5f);
+        char bubble[64];
+        std::snprintf(bubble, sizeof(bubble), "R %.0f px", radius);
+        const ImVec2 text = ImGui::CalcTextSize(bubble);
+        const ImVec2 bp(b.x + 14.0f, b.y + 14.0f);
+        dl->AddRectFilled(ImVec2(bp.x - 6.0f, bp.y - 4.0f),
+                          ImVec2(bp.x + text.x + 6.0f, bp.y + text.y + 4.0f),
+                          IM_COL32(18, 20, 26, 220), 4.0f);
+        dl->AddText(bp, IM_COL32(232, 237, 247, 255), bubble);
+      }
+    } else {
+      const ImVec2 lo(std::max(m_ViewportBounds[0].x, std::min(a.x, b.x)),
+                      std::max(m_ViewportBounds[0].y, std::min(a.y, b.y)));
+      const ImVec2 hi(std::min(m_ViewportBounds[1].x, std::max(a.x, b.x)),
+                      std::min(m_ViewportBounds[1].y, std::max(a.y, b.y)));
+      if (hi.x - lo.x > 1.0f && hi.y - lo.y > 1.0f) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(lo, hi, IM_COL32(90, 160, 240, 36), 3.0f);
+        dl->AddRect(lo, hi, IM_COL32(120, 180, 255, 235), 3.0f, 0, 1.5f);
 
-      char bubble[64];
-      std::snprintf(bubble, sizeof(bubble), "%.0f x %.0f px",
-                    hi.x - lo.x, hi.y - lo.y);
-      const ImVec2 text = ImGui::CalcTextSize(bubble);
-      const ImVec2 bp(b.x + 14.0f, b.y + 14.0f);
-      dl->AddRectFilled(ImVec2(bp.x - 6.0f, bp.y - 4.0f),
-                        ImVec2(bp.x + text.x + 6.0f, bp.y + text.y + 4.0f),
-                        IM_COL32(18, 20, 26, 220), 4.0f);
-      dl->AddText(bp, IM_COL32(232, 237, 247, 255), bubble);
+        char bubble[64];
+        std::snprintf(bubble, sizeof(bubble), "%.0f x %.0f px",
+                      hi.x - lo.x, hi.y - lo.y);
+        const ImVec2 text = ImGui::CalcTextSize(bubble);
+        const ImVec2 bp(b.x + 14.0f, b.y + 14.0f);
+        dl->AddRectFilled(ImVec2(bp.x - 6.0f, bp.y - 4.0f),
+                          ImVec2(bp.x + text.x + 6.0f, bp.y + text.y + 4.0f),
+                          IM_COL32(18, 20, 26, 220), 4.0f);
+        dl->AddText(bp, IM_COL32(232, 237, 247, 255), bubble);
+      }
     }
   }
 
@@ -3026,6 +3056,34 @@ bool ViewportPanel::SelectMeshSubElementsInScreenRect(
   if (!Engine::SelectMeshSubElementsInScreenRect(
           *mesh, selected->GetTransform().GetWorldMatrix(), viewProjection,
           viewportWidth, viewportHeight, minX, minY, maxX, maxY,
+          m_SelectionMode, ids, fullyInside))
+    return false;
+  if (!additive) ClearSelectedSubElement();
+  for (uint32 id : ids) {
+    if (m_SelectionMode == SelectionMode::Vertex)
+      AddSelectedSubElement({SelectionMode::Vertex, id, 0, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Edge)
+      AddSelectedSubElement({SelectionMode::Edge, id, id / 3u, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Face)
+      AddSelectedSubElement({SelectionMode::Face, id, id, 0.0f});
+  }
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshSubElementsInScreenCircle(
+    const Mat4& viewProjection, float viewportWidth, float viewportHeight,
+    float centerX, float centerY, float radius, bool additive,
+    bool fullyInside) {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> ids;
+  if (!Engine::SelectMeshSubElementsInScreenCircle(
+          *mesh, selected->GetTransform().GetWorldMatrix(), viewProjection,
+          viewportWidth, viewportHeight, centerX, centerY, radius,
           m_SelectionMode, ids, fullyInside))
     return false;
   if (!additive) ClearSelectedSubElement();

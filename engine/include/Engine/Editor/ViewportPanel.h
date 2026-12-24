@@ -522,6 +522,12 @@ namespace Engine {
             const Mat4& viewProjection, float viewportWidth,
             float viewportHeight, float minX, float minY, float maxX,
             float maxY, bool additive = false, bool fullyInside = false);
+        /// Selects mesh sub-elements inside a screen-space circle of the
+        /// current selection mode (touch by default, or fully-inside).
+        bool SelectMeshSubElementsInScreenCircle(
+            const Mat4& viewProjection, float viewportWidth,
+            float viewportHeight, float centerX, float centerY, float radius,
+            bool additive = false, bool fullyInside = false);
         // ── Mesh cleanup (9.453) ──
         bool RemoveSelectedMeshDegenerateFaces();
         bool RemoveSelectedMeshDuplicateFaces();
