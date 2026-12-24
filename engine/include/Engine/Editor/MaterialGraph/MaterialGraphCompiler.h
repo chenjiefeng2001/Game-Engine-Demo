@@ -173,27 +173,33 @@ namespace MaterialGraph {
 
     // ── CPU evaluation ───────────────────────────────────────────────────
 
-    inline bool EvaluateMaterialGraph(
-        const MaterialGraph& graph, const MaterialEvaluationContext& context,
-        MaterialSurface& outSurface) {
-        if (!std::isfinite(context.uv.x) || !std::isfinite(context.uv.y) ||
-            !std::isfinite(context.time))
-            return false;
-        std::vector<MaterialGraphIssue> graphIssues;
-        if (!ValidateMaterialGraph(graph, graphIssues)) return false;
+    struct PreparedMaterialEvaluation {
+        std::vector<size_t> order;
+        std::unordered_map<uint32, size_t> indexById;
+        /// Per node index and input pin, the index into graph.links or -1.
+        std::vector<std::vector<int32>> inputLinkIndex;
+        uint32 outputId = 0;
+    };
+
+    /// Validates, topologically sorts and indexes a graph once so it can be
+    /// evaluated many times (preview pixels) without per-sample graph work.
+    inline bool PrepareMaterialGraphEvaluation(
+        const MaterialGraph& graph, PreparedMaterialEvaluation& outPrepared) {
+        std::vector<MaterialGraphIssue> issues;
+        if (!ValidateMaterialGraph(graph, issues)) return false;
         const MaterialNode* outputNode = FindMaterialOutputNode(graph);
         if (!outputNode) return false;
 
-        // Deterministic topological order preserving nodes array order.
-        std::unordered_map<uint32, size_t> indexById;
+        PreparedMaterialEvaluation prepared;
         for (size_t i = 0; i < graph.nodes.size(); ++i)
-            indexById[graph.nodes[i].id] = i;
+            prepared.indexById[graph.nodes[i].id] = i;
         std::vector<std::vector<uint32>> adjacency(graph.nodes.size());
         std::vector<uint32> indegree(graph.nodes.size(), 0);
         for (const MaterialLink& link : graph.links) {
-            const auto fromIt = indexById.find(link.fromNode);
-            const auto toIt = indexById.find(link.toNode);
-            if (fromIt == indexById.end() || toIt == indexById.end())
+            const auto fromIt = prepared.indexById.find(link.fromNode);
+            const auto toIt = prepared.indexById.find(link.toNode);
+            if (fromIt == prepared.indexById.end() ||
+                toIt == prepared.indexById.end())
                 return false;
             adjacency[fromIt->second].push_back(link.toNode);
             ++indegree[toIt->second];
@@ -201,25 +207,60 @@ namespace MaterialGraph {
         std::vector<size_t> ready;
         for (size_t i = 0; i < graph.nodes.size(); ++i)
             if (indegree[i] == 0) ready.push_back(i);
-        std::vector<size_t> order;
-        order.reserve(graph.nodes.size());
+        prepared.order.reserve(graph.nodes.size());
         while (!ready.empty()) {
             std::sort(ready.begin(), ready.end());
             const size_t current = ready.front();
             ready.erase(ready.begin());
-            order.push_back(current);
+            prepared.order.push_back(current);
             for (uint32 nextId : adjacency[current]) {
-                const size_t next = indexById[nextId];
+                const size_t next = prepared.indexById[nextId];
                 if (--indegree[next] == 0) ready.push_back(next);
             }
         }
-        if (order.size() != graph.nodes.size()) return false;
+        if (prepared.order.size() != graph.nodes.size()) return false;
 
-        std::unordered_map<uint32, Vec4> scalars;
+        prepared.inputLinkIndex.resize(graph.nodes.size());
+        for (size_t i = 0; i < graph.nodes.size(); ++i) {
+            const MaterialNodeDesc& desc =
+                GetMaterialNodeDesc(graph.nodes[i].kind);
+            prepared.inputLinkIndex[i].assign(desc.inputs.size(), -1);
+        }
+        for (size_t linkIndex = 0; linkIndex < graph.links.size(); ++linkIndex) {
+            const MaterialLink& link = graph.links[linkIndex];
+            const auto toIt = prepared.indexById.find(link.toNode);
+            if (toIt == prepared.indexById.end()) return false;
+            if (link.toInput >=
+                prepared.inputLinkIndex[toIt->second].size())
+                return false;
+            prepared.inputLinkIndex[toIt->second][link.toInput] =
+                static_cast<int32>(linkIndex);
+        }
+        prepared.outputId = outputNode->id;
+        outPrepared = std::move(prepared);
+        return true;
+    }
+
+    /// Evaluates a prepared graph. @p graph must be unchanged since
+    /// PrepareMaterialGraphEvaluation produced @p prepared.
+    inline bool EvaluatePreparedMaterialGraph(
+        const MaterialGraph& graph,
+        const PreparedMaterialEvaluation& prepared,
+        const MaterialEvaluationContext& context, MaterialSurface& outSurface) {
+        if (!std::isfinite(context.uv.x) || !std::isfinite(context.uv.y) ||
+            !std::isfinite(context.time))
+            return false;
+        if (prepared.order.size() != graph.nodes.size() ||
+            prepared.inputLinkIndex.size() != graph.nodes.size() ||
+            prepared.outputId == 0)
+            return false;
+
         std::vector<std::vector<Vec4>> outputs(graph.nodes.size());
         for (size_t i = 0; i < graph.nodes.size(); ++i) {
             const MaterialNodeDesc& desc =
                 GetMaterialNodeDesc(graph.nodes[i].kind);
+            if (prepared.inputLinkIndex[i].size() != desc.inputs.size())
+                return false;
             outputs[i].assign(desc.outputs.size(),
                               Vec4(0.0f, 0.0f, 0.0f, 0.0f));
         }
@@ -227,28 +268,32 @@ namespace MaterialGraph {
                                    uint32 inputIndex, Vec4& out) -> bool {
             const MaterialNodeDesc& desc = GetMaterialNodeDesc(node.kind);
             if (inputIndex >= desc.inputs.size()) return false;
-            const MaterialLink* link =
-                FindMaterialInputLink(graph, node.id, inputIndex);
-            if (!link) {
+            const int32 linkIndex =
+                prepared.inputLinkIndex[nodeIndex][inputIndex];
+            if (linkIndex < 0) {
                 out = DefaultMaterialInput(node.kind, inputIndex, context);
                 return true;
             }
-            const MaterialNode* from = FindMaterialNode(graph, link->fromNode);
+            if (static_cast<size_t>(linkIndex) >= graph.links.size())
+                return false;
+            const MaterialLink& link = graph.links[linkIndex];
+            const MaterialNode* from = FindMaterialNode(graph, link.fromNode);
             if (!from) return false;
-            const auto fromIndexIt = indexById.find(from->id);
-            if (fromIndexIt == indexById.end()) return false;
+            const auto fromIndexIt = prepared.indexById.find(from->id);
+            if (fromIndexIt == prepared.indexById.end()) return false;
             const MaterialNodeDesc& fromDesc =
                 GetMaterialNodeDesc(from->kind);
-            if (link->fromOutput >= fromDesc.outputs.size() ||
-                link->fromOutput >= outputs[fromIndexIt->second].size())
+            if (link.fromOutput >= fromDesc.outputs.size() ||
+                link.fromOutput >= outputs[fromIndexIt->second].size())
                 return false;
-            const Vec4 raw = outputs[fromIndexIt->second][link->fromOutput];
-            out = ConvertMaterialValue(fromDesc.outputs[link->fromOutput].type,
+            const Vec4 raw = outputs[fromIndexIt->second][link.fromOutput];
+            out = ConvertMaterialValue(fromDesc.outputs[link.fromOutput].type,
                                        desc.inputs[inputIndex].type, raw);
             return true;
         };
 
-        for (size_t nodeIndex : order) {
+        for (size_t nodeIndex : prepared.order) {
+            if (nodeIndex >= graph.nodes.size()) return false;
             const MaterialNode& node = graph.nodes[nodeIndex];
             const MaterialNodeDesc& desc = GetMaterialNodeDesc(node.kind);
             std::vector<Vec4> inputs(desc.inputs.size(),
@@ -313,77 +358,74 @@ namespace MaterialGraph {
                 case MaterialNodeKind::Subtract:
                 case MaterialNodeKind::Multiply:
                 case MaterialNodeKind::Divide: {
-                    Vec4 r(0.0f, 0.0f, 0.0f, 0.0f);
-                    float32 a[4] = {inputs[0].x, inputs[0].y, inputs[0].z,
-                                    inputs[0].w};
-                    float32 b[4] = {inputs[1].x, inputs[1].y, inputs[1].z,
-                                    inputs[1].w};
-                    float32 out[4] = {0, 0, 0, 0};
-                    for (int c = 0; c < 4; ++c) {
-                        switch (node.kind) {
-                            case MaterialNodeKind::Add:
-                                out[c] = a[c] + b[c]; break;
-                            case MaterialNodeKind::Subtract:
-                                out[c] = a[c] - b[c]; break;
-                            case MaterialNodeKind::Multiply:
-                                out[c] = a[c] * b[c]; break;
-                            case MaterialNodeKind::Divide:
-                                out[c] = std::fabs(b[c]) < 1e-8f
-                                             ? 0.0f
-                                             : a[c] / b[c];
-                                break;
-                            default: break;
-                        }
-                    }
-                    r = Vec4(out[0], out[1], out[2], out[3]);
-                    store(0, MaterialValueType::Vec4, r);
-                    break;
-                }
-                case MaterialNodeKind::Lerp: {
-                    const float32 t = inputs[2].x;
-                    Vec4 r(0.0f, 0.0f, 0.0f, 0.0f);
                     const float32 a[4] = {inputs[0].x, inputs[0].y,
                                           inputs[0].z, inputs[0].w};
                     const float32 b[4] = {inputs[1].x, inputs[1].y,
                                           inputs[1].z, inputs[1].w};
-                    float32 out[4];
-                    for (int c = 0; c < 4; ++c) out[c] = a[c] + (b[c] - a[c]) * t;
-                    r = Vec4(out[0], out[1], out[2], out[3]);
-                    store(0, MaterialValueType::Vec4, r);
+                    float32 result[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    for (int c = 0; c < 4; ++c) {
+                        switch (node.kind) {
+                            case MaterialNodeKind::Add:
+                                result[c] = a[c] + b[c]; break;
+                            case MaterialNodeKind::Subtract:
+                                result[c] = a[c] - b[c]; break;
+                            case MaterialNodeKind::Multiply:
+                                result[c] = a[c] * b[c]; break;
+                            case MaterialNodeKind::Divide:
+                                result[c] = std::fabs(b[c]) < 1e-8f
+                                                ? 0.0f
+                                                : a[c] / b[c];
+                                break;
+                            default: break;
+                        }
+                    }
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(result[0], result[1], result[2], result[3]));
+                    break;
+                }
+                case MaterialNodeKind::Lerp: {
+                    const float32 t = inputs[2].x;
+                    const float32 a[4] = {inputs[0].x, inputs[0].y,
+                                          inputs[0].z, inputs[0].w};
+                    const float32 b[4] = {inputs[1].x, inputs[1].y,
+                                          inputs[1].z, inputs[1].w};
+                    float32 result[4];
+                    for (int c = 0; c < 4; ++c)
+                        result[c] = a[c] + (b[c] - a[c]) * t;
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(result[0], result[1], result[2], result[3]));
                     break;
                 }
                 case MaterialNodeKind::Clamp: {
                     const float32 lo = (std::min)(node.values[0], node.values[1]);
                     const float32 hi = (std::max)(node.values[0], node.values[1]);
-                    Vec4 r((std::max)(lo, (std::min)(hi, inputs[0].x)),
-                           (std::max)(lo, (std::min)(hi, inputs[0].y)),
-                           (std::max)(lo, (std::min)(hi, inputs[0].z)),
-                           (std::max)(lo, (std::min)(hi, inputs[0].w)));
-                    store(0, MaterialValueType::Vec4, r);
+                    store(0, MaterialValueType::Vec4,
+                          Vec4((std::max)(lo, (std::min)(hi, inputs[0].x)),
+                               (std::max)(lo, (std::min)(hi, inputs[0].y)),
+                               (std::max)(lo, (std::min)(hi, inputs[0].z)),
+                               (std::max)(lo, (std::min)(hi, inputs[0].w))));
                     break;
                 }
-                case MaterialNodeKind::OneMinus: {
-                    Vec4 r(1.0f - inputs[0].x, 1.0f - inputs[0].y,
-                           1.0f - inputs[0].z, 1.0f - inputs[0].w);
-                    store(0, MaterialValueType::Vec4, r);
+                case MaterialNodeKind::OneMinus:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(1.0f - inputs[0].x, 1.0f - inputs[0].y,
+                               1.0f - inputs[0].z, 1.0f - inputs[0].w));
                     break;
-                }
                 case MaterialNodeKind::Power: {
                     const float32 exponent = node.values[0];
                     const auto safePow = [&](float32 base) {
                         return std::pow((std::max)(base, 0.0f), exponent);
                     };
-                    Vec4 r(safePow(inputs[0].x), safePow(inputs[0].y),
-                           safePow(inputs[0].z), safePow(inputs[0].w));
-                    store(0, MaterialValueType::Vec4, r);
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(safePow(inputs[0].x), safePow(inputs[0].y),
+                               safePow(inputs[0].z), safePow(inputs[0].w)));
                     break;
                 }
-                case MaterialNodeKind::Sine: {
-                    Vec4 r(std::sin(inputs[0].x), std::sin(inputs[0].y),
-                           std::sin(inputs[0].z), std::sin(inputs[0].w));
-                    store(0, MaterialValueType::Vec4, r);
+                case MaterialNodeKind::Sine:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(std::sin(inputs[0].x), std::sin(inputs[0].y),
+                               std::sin(inputs[0].z), std::sin(inputs[0].w)));
                     break;
-                }
                 case MaterialNodeKind::Dot: {
                     const float32 d = inputs[0].x * inputs[1].x +
                                       inputs[0].y * inputs[1].y +
@@ -411,15 +453,16 @@ namespace MaterialGraph {
             }
         }
 
-        const auto outputIndexIt = indexById.find(outputNode->id);
-        if (outputIndexIt == indexById.end()) return false;
+        const auto outputIndexIt = prepared.indexById.find(prepared.outputId);
+        if (outputIndexIt == prepared.indexById.end()) return false;
         const size_t outputIndex = outputIndexIt->second;
-        const MaterialNode* output = &graph.nodes[outputIndex];
-        const MaterialNodeDesc& outDesc = GetMaterialNodeDesc(output->kind);
+        const MaterialNode& output = graph.nodes[outputIndex];
+        const MaterialNodeDesc& outDesc = GetMaterialNodeDesc(output.kind);
         std::vector<Vec4> finalInputs(outDesc.inputs.size(),
                                       Vec4(0.0f, 0.0f, 0.0f, 0.0f));
         for (uint32 i = 0; i < outDesc.inputs.size(); ++i) {
-            if (!readInput(*output, outputIndex, i, finalInputs[i])) return false;
+            if (!readInput(output, outputIndex, i, finalInputs[i]))
+                return false;
         }
         MaterialSurface surface;
         surface.baseColor = finalInputs[0];
@@ -444,6 +487,15 @@ namespace MaterialGraph {
         if (!surface.IsFinite()) return false;
         outSurface = surface;
         return true;
+    }
+
+    inline bool EvaluateMaterialGraph(
+        const MaterialGraph& graph, const MaterialEvaluationContext& context,
+        MaterialSurface& outSurface) {
+        PreparedMaterialEvaluation prepared;
+        if (!PrepareMaterialGraphEvaluation(graph, prepared)) return false;
+        return EvaluatePreparedMaterialGraph(graph, prepared, context,
+                                             outSurface);
     }
 
     inline void ApplyMaterialSurfaceToPbr(const MaterialSurface& surface,
