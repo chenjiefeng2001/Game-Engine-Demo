@@ -378,6 +378,51 @@ namespace Engine {
                 return true;
             });
 
+        // 9.487: separate loose mesh components into sibling objects; the
+        // largest part remains on the source object.
+        m_Viewport.SetSeparateLoosePartsCallback(
+            [this](const std::vector<Mesh>& parts,
+                   const std::string& suggestedBaseName) -> bool {
+                Scene* scene = m_SceneManager.GetScene();
+                if (!scene || parts.empty()) return false;
+                auto source = m_Viewport.GetSelectedObject();
+                if (!source) return false;
+                std::vector<std::shared_ptr<GameObject>> objects;
+                objects.reserve(parts.size());
+                for (size_t i = 0; i < parts.size(); ++i) {
+                    const std::string base =
+                        suggestedBaseName + " " + std::to_string(i + 1u);
+                    std::string name = base;
+                    int suffix = 2;
+                    while (scene->FindObject(name) != nullptr)
+                        name = base + " (" + std::to_string(suffix++) + ")";
+                    auto obj = std::make_shared<GameObject>(name);
+                    obj->GetTransform().SetPosition(
+                        source->GetTransform().GetPosition());
+                    obj->GetTransform().SetRotationQuat(
+                        source->GetTransform().GetRotationQuat());
+                    obj->GetTransform().SetScale(
+                        source->GetTransform().GetScale());
+                    if (source->GetParent() != nullptr)
+                        obj->SetParent(source->GetParent());
+                    auto* mc = obj->AddComponent<MeshComponent>();
+                    if (!mc) return false;
+                    mc->SetMesh(std::make_shared<Mesh>(parts[i]));
+                    objects.push_back(obj);
+                }
+                for (const auto& obj : objects) scene->AddObject(obj);
+                auto& stack = UndoManager::Get().GetGlobalStack();
+                for (const auto& obj : objects) {
+                    stack.PushCommand(
+                        std::make_unique<CreateGameObjectCommand>(scene, obj));
+                }
+                m_Viewport.SetSelectedObject(objects.front());
+                for (size_t i = 1u; i < objects.size(); ++i)
+                    m_Viewport.AddToSelection(objects[i]);
+                SyncSelectionFromViewport();
+                return true;
+            });
+
         // Ctrl+C / Ctrl+V: self-contained subtree snapshot clipboard.
         // Copy collapses selected descendants into subtree roots; paste
         // creates fresh Scene IDs after the active entity, pushes undo

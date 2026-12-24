@@ -179,6 +179,49 @@ namespace Engine {
         return true;
     }
 
+    /// Separates a mesh into loose connected components: the largest
+    /// component (most vertices; ties use lowest first vertex index) stays
+    /// in @p outBase, while every other component is emitted in original
+    /// component order into @p outParts (isolated vertices become
+    /// single-vertex parts). Attributes/flags/materials/spans are preserved.
+    /// Requires at least two components; outputs are untouched on failure.
+    inline bool SeparateMeshLooseParts(const Mesh& source, Mesh& outBase,
+                                       std::vector<Mesh>& outParts) {
+        if (!ValidateMeshIndices(source) || source.GetVertices().empty())
+            return false;
+        std::vector<std::vector<uint32>> facesByComponent;
+        const auto verticesByComponent =
+            MeshComponentDetail::FindComponents(source, facesByComponent);
+        if (verticesByComponent.size() < 2u) return false;
+        size_t baseIndex = 0u;
+        for (size_t i = 1u; i < verticesByComponent.size(); ++i) {
+            if (verticesByComponent[i].size() >
+                verticesByComponent[baseIndex].size())
+                baseIndex = i;
+        }
+        Mesh base;
+        MeshComponentDetail::BuildSubMesh(source,
+                                          verticesByComponent[baseIndex],
+                                          facesByComponent[baseIndex], base);
+        if (base.GetVertices().empty() || !ValidateMeshIndices(base))
+            return false;
+        std::vector<Mesh> parts;
+        parts.reserve(verticesByComponent.size() - 1u);
+        for (size_t i = 0u; i < verticesByComponent.size(); ++i) {
+            if (i == baseIndex) continue;
+            Mesh part;
+            MeshComponentDetail::BuildSubMesh(
+                source, verticesByComponent[i], facesByComponent[i], part);
+            if (part.GetVertices().empty() || !ValidateMeshIndices(part))
+                return false;
+            parts.push_back(std::move(part));
+        }
+        if (parts.empty()) return false;
+        outBase = std::move(base);
+        outParts = std::move(parts);
+        return true;
+    }
+
     /// Keeps only the largest connected component (most vertices; ties use
     /// lowest first vertex index). Returns false when the mesh has fewer
     /// than two components or input is invalid.
