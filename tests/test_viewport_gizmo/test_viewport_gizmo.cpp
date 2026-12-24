@@ -3072,6 +3072,54 @@ TEST(ViewportPanelMeshEdit, MergeAtCenterCollapsesSelectedVertices) {
     EXPECT_EQ(rejected.GetVertexCount(), 4u);
 }
 
+TEST(ViewportPanelMeshEdit, MergeToActiveVertexWeldAndViewportWrapper) {
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(2.0f, 0.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(0.0f, 2.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(5.0f, 5.0f, 0.0f);
+    for (auto& v : vertices) v.normal = Engine::Vec3(0.0f, 0.0f, 1.0f);
+    const std::vector<uint32> baseIndices{0, 1, 2, 1, 2, 3};
+
+    Engine::Mesh mesh(vertices, baseIndices);
+    ASSERT_TRUE(Engine::MergeMeshVerticesToTarget(mesh, {0, 1}, 1u));
+    EXPECT_EQ(mesh.GetVertexCount(), 3u);
+    EXPECT_EQ(mesh.GetIndexCount(), 3u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(mesh));
+    EXPECT_NEAR(mesh.GetVertices()[0].position.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(mesh.GetVertices()[0].position.y, 0.0f, 1e-5f);
+
+    Engine::Mesh rejected(vertices, baseIndices);
+    EXPECT_FALSE(Engine::MergeMeshVerticesToTarget(rejected, {}, 1u));
+    EXPECT_FALSE(Engine::MergeMeshVerticesToTarget(rejected, {0}, 0u));
+    EXPECT_FALSE(Engine::MergeMeshVerticesToTarget(rejected, {1, 1}, 1u));
+    EXPECT_FALSE(Engine::MergeMeshVerticesToTarget(rejected, {0, 9}, 1u));
+    EXPECT_FALSE(Engine::MergeMeshVerticesToTarget(rejected, {0, 1}, 9u));
+    EXPECT_FALSE(Engine::MergeMeshVerticesToTarget(rejected, {0, 1, 2}, 1u));
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+    EXPECT_EQ(rejected.GetIndexCount(), 6u);
+    EXPECT_TRUE(Engine::ValidateMeshIndices(rejected));
+
+    auto obj = std::make_shared<Engine::GameObject>("MergeActiveObject");
+    auto* mc = obj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Engine::Mesh>(vertices, baseIndices));
+    Engine::ViewportPanel vp("merge-active");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(Engine::SelectionMode::Vertex);
+    vp.SetSelectedSubElement({Engine::SelectionMode::Vertex, 0, 0, 0.0f});
+    vp.AddSelectedSubElement({Engine::SelectionMode::Vertex, 1, 0, 0.0f});
+    ASSERT_TRUE(vp.MergeSelectedMeshVerticesToActive());
+    ASSERT_NE(mc->GetMesh(), nullptr);
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 3u);
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 3u);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].position.x, 2.0f, 1e-5f);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    EXPECT_FALSE(vp.MergeSelectedMeshVerticesToActive());
+    vp.SetSelectionMode(Engine::SelectionMode::Object);
+    EXPECT_FALSE(vp.MergeSelectedMeshVerticesToActive());
+}
+
 TEST(ViewportPanelMeshEdit, TransformUvsAppliesScaleAndOffset) {
     std::vector<Engine::Vertex3D> vertices(2);
     vertices[0].texCoord = Engine::Vec2(0.25f, 0.5f);

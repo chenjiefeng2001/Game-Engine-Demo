@@ -472,6 +472,8 @@ namespace Engine {
         bool SelectMeshFacesByArea(float minArea, float maxArea);
         /// Splits/rips selected vertices per incident face (vertex mode).
         bool RipSelectedMeshVertices(const Vec3& ripOffset = Vec3(0, 0, 0));
+        /// Welds selected vertices into the active vertex (vertex mode).
+        bool MergeSelectedMeshVerticesToActive();
         /// Selects sharp edges (dihedral angle threshold) and their
         /// incident vertices/faces for the current selection mode.
         bool SelectMeshSharpEdges(float thresholdDegrees,

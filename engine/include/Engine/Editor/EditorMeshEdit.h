@@ -4289,6 +4289,33 @@ namespace Engine {
         return true;
     }
 
+    /// Merges selected vertices into @p targetVertex (must be a valid vertex
+    /// id): every selected vertex is remapped to the target, degenerate
+    /// triangles dropped, unreferenced vertices compacted and spans rebuilt.
+    /// Rejects empty selection, invalid target, no actual merge or invalid
+    /// result; leaves the mesh untouched on failure.
+    inline bool MergeMeshVerticesToTarget(Mesh& mesh,
+                                          const std::vector<uint32>& vertices,
+                                          uint32 targetVertex) {
+        if (!ValidateMeshIndices(mesh) || vertices.empty()) return false;
+        const std::vector<Vertex3D>& oldVertices = mesh.GetVertices();
+        if (targetVertex >= oldVertices.size()) return false;
+        if (!IsFiniteVec3(oldVertices[targetVertex].position)) return false;
+        std::unordered_map<uint32, uint32> remap;
+        for (uint32 v : vertices) {
+            if (v >= oldVertices.size()) return false;
+            if (v != targetVertex) remap[v] = targetVertex;
+        }
+        if (remap.empty()) return false;
+        Mesh result = mesh;
+        ApplyMeshVertexRemap(result, remap);
+        if (result.GetVertices().empty() || result.GetIndices().empty() ||
+            !ValidateMeshIndices(result))
+            return false;
+        mesh = std::move(result);
+        return true;
+    }
+
     /// Splits selected vertices per incident face (a vertex with N faces is
     /// split into N copies: the first face keeps the original, later faces
     /// receive duplicates offset by @p ripOffset). Returns false when no

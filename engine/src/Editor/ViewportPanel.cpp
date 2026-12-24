@@ -2834,6 +2834,45 @@ bool ViewportPanel::RipSelectedMeshVertices(const Vec3& ripOffset) {
       true);
 }
 
+bool ViewportPanel::MergeSelectedMeshVerticesToActive() {
+  if (m_SelectionMode != SelectionMode::Vertex ||
+      !CanEditSelectedMeshElement())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  uint32 targetVertex = 0;
+  bool hasTarget = false;
+  if (m_SubSelection.mode == SelectionMode::Vertex) {
+    targetVertex = m_SubSelection.index;
+    hasTarget = true;
+  } else {
+    for (const SubElementHit& hit : m_SubElementSelection) {
+      if (hit.mode == SelectionMode::Vertex) {
+        targetVertex = hit.index;
+        hasTarget = true;
+        break;
+      }
+    }
+  }
+  if (!hasTarget) return false;
+  std::vector<uint32> vertices;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Vertex) continue;
+    if (std::find(vertices.begin(), vertices.end(), hit.index) ==
+        vertices.end())
+      vertices.push_back(hit.index);
+  }
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return MergeMeshVerticesToTarget(m, vertices, targetVertex);
+      },
+      true);
+}
+
 bool ViewportPanel::SelectMeshSubElementsInScreenRect(
     const Mat4& viewProjection, float viewportWidth, float viewportHeight,
     float minX, float minY, float maxX, float maxY, bool additive,
@@ -3723,6 +3762,9 @@ void ViewportPanel::HandleViewportContextMenu() {
           DissolveSelectedMeshVertices();
         if (ImGui::MenuItem("Merge at Center", nullptr, false, canEdit))
           MergeSelectedMeshVerticesAtCenter();
+        if (ImGui::MenuItem("Merge at Active Vertex", nullptr, false,
+                            canEdit))
+          MergeSelectedMeshVerticesToActive();
         if (ImGui::MenuItem("Connect Vertices (Make Face)", nullptr, false,
                             canEdit))
           ConnectSelectedMeshVertices();
