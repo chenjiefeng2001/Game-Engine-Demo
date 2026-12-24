@@ -8508,6 +8508,54 @@ TEST(SelectionAlignment, DropToSceneSurfaceAndViewportIntegration) {
     EXPECT_FALSE(vpNoProvider.DropSelectedObjectsToSceneSurface(100.0f));
 }
 
+TEST(EditorMeshTopologyOps, RipAndSplitVerticesPerFace) {
+    using namespace Engine;
+    Mesh rippled = MakeUnitOpenQuad();
+    ASSERT_TRUE(RipMeshVertices(rippled, {0}, Vec3(0.2f, 0.0f, 0.0f)));
+    EXPECT_EQ(rippled.GetVertexCount(), 5u);
+    EXPECT_EQ(rippled.GetIndexCount(), 6u);
+    EXPECT_NEAR(rippled.GetVertices()[0].position.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(rippled.GetVertices()[4].position.x, 0.2f, 1e-5f);
+    EXPECT_EQ(rippled.GetIndices()[3], 4u);
+    EXPECT_TRUE(ValidateMeshIndices(rippled));
+
+    Mesh split = MakeUnitOpenQuad();
+    ASSERT_TRUE(RipMeshVertices(split, {0}, Vec3(0, 0, 0)));
+    EXPECT_EQ(split.GetVertexCount(), 5u);
+    EXPECT_NEAR(split.GetVertices()[4].position.x, 0.0f, 1e-5f);
+    Mesh singleFace = MakeUnitOpenQuad();
+    EXPECT_FALSE(RipMeshVertices(singleFace, {1}));
+    EXPECT_EQ(singleFace.GetVertexCount(), 4u);
+    EXPECT_FALSE(RipMeshVertices(singleFace, {}));
+    EXPECT_FALSE(RipMeshVertices(singleFace, {99u}));
+    EXPECT_FALSE(RipMeshVertices(
+        singleFace, {0}, Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    EXPECT_EQ(singleFace.GetVertexCount(), 4u);
+
+    Mesh box = MakeWeldedBox();
+    ASSERT_TRUE(RipMeshVertices(box, {0}));
+    EXPECT_EQ(box.GetVertexCount(), 13u);
+    EXPECT_EQ(box.GetIndexCount(), 36u);
+    EXPECT_TRUE(ValidateMeshIndices(box));
+    EXPECT_FALSE(FindMeshBoundaryLoops(box).empty());
+
+    auto obj = std::make_shared<GameObject>("RipObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(MakeUnitOpenQuad()));
+    ViewportPanel vp("rip-vertices");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.RipSelectedMeshVertices(Vec3(0.0f, 0.0f, 0.5f)));
+    EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 5u);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[4].position.z, 0.5f, 1e-5f);
+    EXPECT_FALSE(vp.RipSelectedMeshVertices(Vec3(0, 0, 0)));
+    vp.SetSelectionMode(SelectionMode::Face);
+    vp.SetSelectedSubElement({SelectionMode::Face, 0, 0, 0.0f});
+    EXPECT_FALSE(vp.RipSelectedMeshVertices(Vec3(0, 0, 0)));
+}
+
 TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     using namespace Engine;
     auto obj = std::make_shared<GameObject>("TopologyObject");

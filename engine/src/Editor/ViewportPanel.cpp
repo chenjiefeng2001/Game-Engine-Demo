@@ -2742,6 +2742,28 @@ bool ViewportPanel::SelectMeshLinkedFlatFaces(float maxAngleDegrees) {
   return !m_SubElementSelection.empty();
 }
 
+bool ViewportPanel::RipSelectedMeshVertices(const Vec3& ripOffset) {
+  if (m_SelectionMode != SelectionMode::Vertex ||
+      !CanEditSelectedMeshElement())
+    return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> vertices;
+  for (const SubElementHit& hit : ActiveSubElements()) {
+    if (hit.mode != SelectionMode::Vertex) continue;
+    if (std::find(vertices.begin(), vertices.end(), hit.index) ==
+        vertices.end())
+      vertices.push_back(hit.index);
+  }
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) { return RipMeshVertices(m, vertices, ripOffset); },
+      true);
+}
+
 bool ViewportPanel::SelectMeshSubElementsInScreenRect(
     const Mat4& viewProjection, float viewportWidth, float viewportHeight,
     float minX, float minY, float maxX, float maxY, bool additive,
@@ -3604,6 +3626,17 @@ void ViewportPanel::HandleViewportContextMenu() {
           ConnectSelectedMeshVertices();
         if (ImGui::MenuItem("Delete Loose Vertices", nullptr, false, canEdit))
           DeleteLooseSelectedMeshVertices();
+        if (ImGui::BeginMenu("Rip/Split Vertices", canEdit)) {
+          if (ImGui::MenuItem("Split Only"))
+            RipSelectedMeshVertices(Vec3(0, 0, 0));
+          if (ImGui::MenuItem("Rip +X 0.2"))
+            RipSelectedMeshVertices(Vec3(0.2f, 0, 0));
+          if (ImGui::MenuItem("Rip +Y 0.2"))
+            RipSelectedMeshVertices(Vec3(0, 0.2f, 0));
+          if (ImGui::MenuItem("Rip +Z 0.2"))
+            RipSelectedMeshVertices(Vec3(0, 0, 0.2f));
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Mesh Cleanup", canEdit)) {
           if (ImGui::MenuItem("Clean Up All (Weld 0.001, Degenerate, Duplicate, Loose)")) {
             MeshCleanupOptions options;

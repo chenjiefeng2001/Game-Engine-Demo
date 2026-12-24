@@ -458,6 +458,8 @@ namespace Engine {
                                      float maxAngleDegrees);
         /// Selects faces with triangle area in [minArea, maxArea] (face mode).
         bool SelectMeshFacesByArea(float minArea, float maxArea);
+        /// Splits/rips selected vertices per incident face (vertex mode).
+        bool RipSelectedMeshVertices(const Vec3& ripOffset = Vec3(0, 0, 0));
         /// Selects sharp edges (dihedral angle threshold) and their
         /// incident vertices/faces for the current selection mode.
         bool SelectMeshSharpEdges(float thresholdDegrees,
