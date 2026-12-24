@@ -2823,6 +2823,37 @@ bool ViewportPanel::SeparateSelectedMeshLooseParts() {
   return true;
 }
 
+bool ViewportPanel::CanJoinSelectedMeshObjects() const {
+  std::vector<GameObject*> unique;
+  for (const auto& weak : m_Selection) {
+    auto obj = weak.lock();
+    if (!obj) continue;
+    if (std::find(unique.begin(), unique.end(), obj.get()) == unique.end())
+      unique.push_back(obj.get());
+  }
+  if (unique.size() < 2u) return false;
+  auto active = m_SelectedObject.lock();
+  if (!active) return false;
+  bool activeFound = false;
+  for (GameObject* obj : unique)
+    if (obj == active.get()) activeFound = true;
+  if (!activeFound) return false;
+  for (GameObject* obj : unique) {
+    auto* mc = obj->GetComponent<MeshComponent>();
+    if (!mc || !mc->HasMesh()) return false;
+    auto mesh = mc->GetMesh();
+    if (!mesh || !mesh->IsValid() || !ValidateMeshIndices(*mesh))
+      return false;
+    if (obj != active.get() && !obj->GetChildren().empty()) return false;
+  }
+  return true;
+}
+
+bool ViewportPanel::JoinSelectedMeshObjects() {
+  if (!m_SceneJoinCallback || !CanJoinSelectedMeshObjects()) return false;
+  return m_SceneJoinCallback();
+}
+
 bool ViewportPanel::SelectMeshSharpEdges(float thresholdDegrees,
                                          bool includeBoundary) {
   if (m_SelectionMode == SelectionMode::Object) return false;
@@ -3720,6 +3751,10 @@ void ViewportPanel::HandleViewportContextMenu() {
     if (ImGui::MenuItem("Paste", "Ctrl+V", false, canPaste)) {
       if (m_ScenePasteCallback) m_ScenePasteCallback();
     }
+    if (ImGui::MenuItem("Join Selected Objects", nullptr, false,
+                        m_SceneJoinCallback && CanJoinSelectedMeshObjects())) {
+      if (m_SceneJoinCallback) m_SceneJoinCallback();
+    }
     if (m_SelectionMode != SelectionMode::Object &&
         ImGui::BeginMenu("Mesh Edit")) {
       const bool canEdit = CanEditSelectedMeshElement();
@@ -4353,6 +4388,10 @@ void ViewportPanel::HandleViewportContextMenu() {
         (!m_ScenePasteAvailableCallback || m_ScenePasteAvailableCallback());
     if (ImGui::MenuItem("Paste", "Ctrl+V", false, canPaste)) {
       if (m_ScenePasteCallback) m_ScenePasteCallback();
+    }
+    if (ImGui::MenuItem("Join Selected Objects", nullptr, false,
+                        m_SceneJoinCallback && CanJoinSelectedMeshObjects())) {
+      if (m_SceneJoinCallback) m_SceneJoinCallback();
     }
   }
 
