@@ -12,6 +12,7 @@
 
 #include <imgui.h>
 #include <array>
+#include <functional>
 #include <string>
 
 namespace Engine {
@@ -57,6 +58,16 @@ namespace Animation {
         bool JumpToNextKeyframe();
         bool JumpToPreviousMarker();
         bool JumpToNextMarker();
+
+        /// Optional playback event callback (mainstream timeline notifies):
+        /// invoked for each timeline event crossed while AdvancePlayback
+        /// traverses forward/backward motion, including Loop wraps and
+        /// PingPong reflections, in deterministic chronological order.
+        using AnimationEventCallback =
+            std::function<void(const EditorAnimationEvent&)>;
+        void SetAnimationEventCallback(AnimationEventCallback cb) {
+            m_EventCallback = std::move(cb);
+        }
 
         /// Playback sub-range (mainstream loop-region preview): when enabled,
         /// TogglePlayback/AdvancePlayback operate inside [start, end] and honor
@@ -124,6 +135,11 @@ namespace Animation {
         void DrawTrackList();
         void DrawTimeline();
         void SetStatus(bool ok, const char* okText, const char* failText);
+        void EmitPlaybackEvents(float32 startPlayhead, float32 deltaSeconds,
+                                float32 rangeStart, float32 rangeEnd,
+                                AnimationLoopMode mode,
+                                float32 initialDirection);
+        void EmitPlaybackBoundaryEvents(float32 time);
 
         bool m_Visible = false;
         EditorAnimationTimelineState m_State;
@@ -158,6 +174,7 @@ namespace Animation {
         char m_EventPayload[128] = "";
         bool m_StatusOk = true;
         std::string m_Status = "Animation timeline ready.";
+        AnimationEventCallback m_EventCallback;
     };
 
 } // namespace Animation

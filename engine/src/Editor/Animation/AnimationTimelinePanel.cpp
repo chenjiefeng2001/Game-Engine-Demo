@@ -1,4 +1,5 @@
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
+#include "Engine/Editor/Animation/EditorAnimationMarkers.h"
 #include "Engine/Editor/Animation/EditorAnimationTimelineSerialization.h"
 #include "Engine/Editor/Animation/EditorAnimationSampling.h"
 
@@ -252,6 +253,101 @@ namespace Animation {
         return true;
     }
 
+    void AnimationTimelinePanel::EmitPlaybackBoundaryEvents(float32 time) {
+        if (!m_EventCallback) return;
+        std::vector<EditorAnimationEvent> events =
+            EventsAtTime(m_State.Timeline().events, time, 1e-5f);
+        std::sort(events.begin(), events.end(),
+                  [](const EditorAnimationEvent& a,
+                     const EditorAnimationEvent& b) {
+                      if (a.time != b.time) return a.time < b.time;
+                      return a.id < b.id;
+                  });
+        for (const EditorAnimationEvent& event : events)
+            m_EventCallback(event);
+    }
+
+    void AnimationTimelinePanel::EmitPlaybackEvents(
+        float32 startPlayhead, float32 deltaSeconds, float32 rangeStart,
+        float32 rangeEnd, AnimationLoopMode mode, float32 initialDirection) {
+        if (!m_EventCallback || !std::isfinite(deltaSeconds) ||
+            deltaSeconds <= 0.0f || !std::isfinite(startPlayhead) ||
+            !std::isfinite(rangeStart) || !std::isfinite(rangeEnd) ||
+            rangeEnd <= rangeStart)
+            return;
+        const auto& events = m_State.Timeline().events;
+        if (events.empty()) return;
+        const auto emitInterval = [&](float32 fromTime, float32 toTime) {
+            if (fromTime == toTime) return;
+            std::vector<EditorAnimationEvent> crossed;
+            if (!CollectEditorAnimationEventsCrossed(events, fromTime,
+                                                      toTime, crossed))
+                return;
+            for (const EditorAnimationEvent& event : crossed)
+                m_EventCallback(event);
+        };
+        float32 pos = startPlayhead;
+        float32 remaining = deltaSeconds;
+        if (mode == AnimationLoopMode::Once) {
+            if (pos < rangeStart) pos = rangeStart;
+            const float32 next = (std::min)(rangeEnd, pos + remaining);
+            if (next > pos) emitInterval(pos, next);
+            return;
+        }
+        const float32 span = rangeEnd - rangeStart;
+        if (!std::isfinite(span) || span <= 0.0f) return;
+        if (mode == AnimationLoopMode::Loop) {
+            if (pos < rangeStart || pos >= rangeEnd) {
+                float32 relative = std::fmod(pos - rangeStart, span);
+                if (relative < 0.0f) relative += span;
+                pos = rangeStart + relative;
+            }
+            int guard = 0;
+            while (remaining > 1e-7f && guard++ < 100000) {
+                const float32 step = (std::min)(remaining, rangeEnd - pos);
+                if (step > 0.0f) {
+                    emitInterval(pos, pos + step);
+                    pos += step;
+                    remaining -= step;
+                }
+                if (pos >= rangeEnd - 1e-7f &&
+                    (remaining > 1e-7f || step > 0.0f)) {
+                    pos = rangeStart;
+                    EmitPlaybackBoundaryEvents(rangeStart);
+                }
+            }
+            return;
+        }
+        // PingPong: walk the buffered path, reflecting at both bounds.
+        if (pos < rangeStart)
+            pos = rangeStart;
+        else if (pos > rangeEnd)
+            pos = rangeEnd;
+        float32 direction = initialDirection >= 0.0f ? 1.0f : -1.0f;
+        if (direction > 0.0f && pos >= rangeEnd - 1e-7f)
+            direction = -1.0f;
+        else if (direction < 0.0f && pos <= rangeStart + 1e-7f)
+            direction = 1.0f;
+        int guard = 0;
+        while (remaining > 1e-7f && guard++ < 100000) {
+            const float32 target = direction > 0.0f ? rangeEnd : rangeStart;
+            const float32 distance = std::fabs(target - pos);
+            if (distance <= 1e-7f) {
+                direction = -direction;
+                continue;
+            }
+            const float32 step = (std::min)(remaining, distance);
+            const float32 next = pos + direction * step;
+            emitInterval(pos, next);
+            pos = next;
+            remaining -= step;
+            if (remaining > 1e-7f && pos >= rangeEnd - 1e-7f)
+                direction = -1.0f;
+            else if (remaining > 1e-7f && pos <= rangeStart + 1e-7f)
+                direction = 1.0f;
+        }
+    }
+
     bool AnimationTimelinePanel::AdvancePlayback(float32 deltaSeconds) {
         if (!m_Playing) return false;
         const EditorAnimationTimeline& timeline = m_State.Timeline();
@@ -281,6 +377,9 @@ namespace Animation {
             m_Playhead = nextPlayhead;
             m_PlaybackDirection = nextDirection;
             if (reachedEnd) m_Playing = false;
+            EmitPlaybackEvents(startPlayhead, deltaSeconds,
+                               m_PlaybackRangeStart, m_PlaybackRangeEnd,
+                               timeline.loopMode, oldDirection);
             return m_Playhead != oldPlayhead ||
                    m_PlaybackDirection != oldDirection || reachedEnd;
         }
@@ -292,6 +391,8 @@ namespace Animation {
                 timeline.duration, timeline.loopMode, reachedEnd))
             return false;
         if (reachedEnd) m_Playing = false;
+        EmitPlaybackEvents(oldPlayhead, deltaSeconds, 0.0f, timeline.duration,
+                           timeline.loopMode, oldDirection);
         return m_Playhead != oldPlayhead ||
                m_PlaybackDirection != oldDirection || reachedEnd;
     }
