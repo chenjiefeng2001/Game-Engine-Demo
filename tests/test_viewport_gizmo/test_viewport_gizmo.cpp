@@ -53,6 +53,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
 #include "Engine/Editor/EditorMeshCircleSelect.h"
+#include "Engine/Editor/EditorMeshLassoSelect.h"
 #include "Engine/Editor/EditorMeshOrigin.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
@@ -9157,6 +9158,111 @@ TEST(EditorMeshOrigin, BakeTransformAndResetObjectTransform) {
     emptyVp.SetSelectedObject(noMesh);
     EXPECT_FALSE(emptyVp.CanApplySelectedMeshTransform());
     EXPECT_FALSE(emptyVp.ResetSelectedObjectTransform());
+}
+
+TEST(EditorMeshLassoSelect, SelectsSubElementsInScreenLasso) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(3);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(0.4f, 0, 0);
+    vertices[2].position = Vec3(0, 0.4f, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    const Mesh mesh(vertices, {0, 1, 2});
+    const Mat4 world;
+    const Mat4 viewProjection;
+    std::vector<uint32> ids;
+    // Left-half square lasso (screen coords: (10,10)-(60,10)-(60,90)-(10,90)).
+    const std::vector<Vec2> leftLasso{
+        Vec2(10, 10), Vec2(60, 10), Vec2(60, 90), Vec2(10, 90)};
+
+    ASSERT_TRUE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, leftLasso,
+        SelectionMode::Vertex, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u, 2u}));
+    ASSERT_TRUE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, leftLasso,
+        SelectionMode::Edge, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u, 1u, 2u}));
+    ASSERT_TRUE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, leftLasso,
+        SelectionMode::Face, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u}));
+
+    // Big lasso containing everything selects all vertices and edges
+    // fully-inside.
+    const std::vector<Vec2> bigLasso{
+        Vec2(0, 0), Vec2(100, 0), Vec2(100, 100), Vec2(0, 100)};
+    ASSERT_TRUE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, bigLasso,
+        SelectionMode::Edge, ids, true));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u, 1u, 2u}));
+    // Tiny lasso crossing the bottom edge without containing endpoints.
+    const std::vector<Vec2> crossLasso{
+        Vec2(55, 46), Vec2(65, 46), Vec2(65, 54), Vec2(55, 54)};
+    ASSERT_TRUE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, crossLasso,
+        SelectionMode::Edge, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u}));
+    // Lasso inside the triangle still selects the touching face.
+    const std::vector<Vec2> insideLasso{
+        Vec2(50, 50), Vec2(55, 50), Vec2(52, 55)};
+    ASSERT_TRUE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, insideLasso,
+        SelectionMode::Face, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{0u}));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, insideLasso,
+        SelectionMode::Face, ids, true));
+
+    ids = {99u};
+    const std::vector<Vec2> shortLasso{Vec2(0, 0), Vec2(10, 10)};
+    EXPECT_FALSE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, shortLasso,
+        SelectionMode::Vertex, ids));
+    std::vector<Vec2> nanLasso = bigLasso;
+    nanLasso[1].y = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, nanLasso,
+        SelectionMode::Vertex, ids));
+    Mat4 nanMatrix = viewProjection;
+    nanMatrix.data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, nanMatrix, 100.0f, 100.0f, bigLasso,
+        SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 0.0f, 100.0f, bigLasso,
+        SelectionMode::Vertex, ids));
+    EXPECT_FALSE(SelectMeshSubElementsInScreenLasso(
+        mesh, world, viewProjection, 100.0f, 100.0f, bigLasso,
+        SelectionMode::Object, ids));
+    EXPECT_EQ(ids, (std::vector<uint32>{99u}));
+
+    auto obj = std::make_shared<GameObject>("LassoObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(mesh));
+    ViewportPanel vp("lasso-select");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenLasso(
+        viewProjection, 100.0f, 100.0f, leftLasso));
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].index, 0u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[1].index, 2u);
+    ASSERT_TRUE(vp.SelectMeshSubElementsInScreenLasso(
+        viewProjection, 100.0f, 100.0f, bigLasso, true));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 3u);
+    EXPECT_FALSE(vp.SelectMeshSubElementsInScreenLasso(
+        viewProjection, 100.0f, 100.0f, shortLasso));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 3u);
+    vp.SetSelectionMode(SelectionMode::Object);
+    EXPECT_FALSE(vp.SelectMeshSubElementsInScreenLasso(
+        viewProjection, 100.0f, 100.0f, bigLasso));
+    auto noMesh = std::make_shared<GameObject>("LassoNoMesh");
+    vp.SetSelectedObject(noMesh);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    EXPECT_FALSE(vp.SelectMeshSubElementsInScreenLasso(
+        viewProjection, 100.0f, 100.0f, bigLasso));
 }
 
 TEST(EditorMeshSnap, RaycastClosestPointAndVertexSnap) {

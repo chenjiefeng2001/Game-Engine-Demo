@@ -529,6 +529,12 @@ namespace Engine {
             const Mat4& viewProjection, float viewportWidth,
             float viewportHeight, float centerX, float centerY, float radius,
             bool additive = false, bool fullyInside = false);
+        /// Selects mesh sub-elements inside a screen-space lasso polygon of
+        /// the current selection mode (touch by default, or fully-inside).
+        bool SelectMeshSubElementsInScreenLasso(
+            const Mat4& viewProjection, float viewportWidth,
+            float viewportHeight, const std::vector<Vec2>& lassoPoints,
+            bool additive = false, bool fullyInside = false);
         // ── Mesh cleanup (9.453) ──
         bool RemoveSelectedMeshDegenerateFaces();
         bool RemoveSelectedMeshDuplicateFaces();
@@ -808,6 +814,9 @@ namespace Engine {
         bool SetSelectedMeshOriginToLocalPoint(const Vec3& localOrigin);
         bool ApplyMeshEdit(const std::function<bool(class Mesh&)>& op,
                            bool clearSubSelection);
+        // 9.502: active lasso drag state (Shift+Alt drag in edit mode).
+        bool m_LassoDragging = false;
+        std::vector<Vec2> m_LassoPoints;
         std::vector<SubElementHit> ActiveSubElements() const;
         std::vector<uint32> SelectedVertexIndices(const class Mesh& mesh) const;
         bool TryGetSubElementSelectionCenter(GameObject& object,
