@@ -110,6 +110,16 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::RemoveSelectedBone() {
+        if (m_SelectedBoneId == 0) return false;
+        if (!RemoveRigBoneFromSkin(m_Rig, m_Skin, m_SelectedBoneId))
+            return false;
+        m_SelectedBoneId = 0;
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::SmoothWeights(uint32 iterations, float32 factor) {
         if (!m_SelectedMesh || !m_SelectedMesh->IsValid()) return false;
         if (m_Skin.vertexPositions.size() !=
@@ -306,6 +316,23 @@ namespace Rig {
                     SetStatus(true, "Bone renamed.", "");
                 else
                     SetStatus(false, "", "Rename bone failed.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove Bone")) {
+                if (RemoveSelectedBone())
+                    SetStatus(true, "Bone removed.", "");
+                else
+                    SetStatus(false, "", "Remove bone failed.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Mirror Pose")) {
+                if (MirrorRigPoseX(m_Rig)) {
+                    m_HasPoseEvaluation = false;
+                    m_DeformedPositions.clear();
+                    SetStatus(true, "Pose mirrored.", "");
+                } else {
+                    SetStatus(false, "", "Mirror pose failed.");
+                }
             }
         }
         ImGui::EndChild();
