@@ -7045,6 +7045,79 @@ TEST(EditorAnimationTimelineState, MoveSelectedTrackReordersWithUndo) {
     EXPECT_FALSE(state.MoveSelectedTrack(-1));
 }
 
+TEST(EditorAnimationTimelineState, MarkerRangeSelectionMoveRenameAndUndo) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 first = state.AddMarker(0.0f, "Start");
+    const uint32 second = state.AddMarker(2.0f, "Mid");
+    const uint32 rangeId = state.AddRange(0.0f, 1.0f, "Intro");
+    ASSERT_NE(first, 0u);
+    ASSERT_NE(second, 0u);
+    ASSERT_NE(rangeId, 0u);
+    auto markerTimes = [&]() {
+        std::vector<float> out;
+        for (const A::EditorAnimationMarker& marker :
+             state.Timeline().markers)
+            out.push_back(marker.time);
+        return out;
+    };
+
+    EXPECT_FALSE(state.SelectMarker(999u));
+    ASSERT_TRUE(state.SelectMarker(first));
+    EXPECT_EQ(state.GetSelection().markerId, first);
+    ASSERT_TRUE(state.MoveMarker(first, 5.0f));
+    EXPECT_EQ(markerTimes(), (std::vector<float>{2.0f, 5.0f}));
+    EXPECT_EQ(state.GetSelection().markerId, first);
+    EXPECT_FALSE(state.MoveMarker(first, 5.0f)); // no-op
+    EXPECT_FALSE(state.MoveMarker(999u, 1.0f));
+    EXPECT_FALSE(state.MoveMarker(
+        first, std::numeric_limits<float>::quiet_NaN()));
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(markerTimes(), (std::vector<float>{0.0f, 2.0f}));
+    ASSERT_TRUE(state.Redo());
+    EXPECT_EQ(markerTimes(), (std::vector<float>{2.0f, 5.0f}));
+
+    ASSERT_TRUE(state.SetMarkerName(first, "Start Renamed"));
+    auto markerName = [&]() {
+        for (const A::EditorAnimationMarker& marker :
+             state.Timeline().markers)
+            if (marker.id == first) return marker.name;
+        return std::string();
+    };
+    EXPECT_EQ(markerName(), "Start Renamed");
+    EXPECT_FALSE(state.SetMarkerName(first, "")); // empty name rejected
+    EXPECT_FALSE(state.SetMarkerName(first, "Start Renamed")); // no-op
+    EXPECT_FALSE(state.SetMarkerName(999u, "Nope"));
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(markerName(), "Start");
+    ASSERT_TRUE(state.Redo());
+
+    EXPECT_FALSE(state.SelectRange(999u));
+    ASSERT_TRUE(state.SelectRange(rangeId));
+    EXPECT_EQ(state.GetSelection().rangeId, rangeId);
+    ASSERT_TRUE(state.SetRange(rangeId, 0.5f, 1.5f));
+    auto rangeSpan = [&]() {
+        for (const A::EditorAnimationRange& range :
+             state.Timeline().ranges) {
+            if (range.id == rangeId)
+                return std::pair<float, float>(range.startTime,
+                                               range.endTime);
+        }
+        return std::pair<float, float>(-1.0f, -1.0f);
+    };
+    EXPECT_NEAR(rangeSpan().first, 0.5f, 1e-6f);
+    EXPECT_NEAR(rangeSpan().second, 1.5f, 1e-6f);
+    EXPECT_FALSE(state.SetRange(rangeId, 0.5f, 1.5f)); // no-op
+    EXPECT_FALSE(state.SetRange(rangeId, 2.0f, 1.0f)); // inverted
+    EXPECT_FALSE(state.SetRange(
+        rangeId, std::numeric_limits<float>::quiet_NaN(), 1.0f));
+    EXPECT_FALSE(state.SetRange(999u, 0.0f, 1.0f));
+    ASSERT_TRUE(state.Undo());
+    EXPECT_NEAR(rangeSpan().first, 0.0f, 1e-6f);
+    ASSERT_TRUE(state.Redo());
+    EXPECT_NEAR(rangeSpan().second, 1.5f, 1e-6f);
+}
+
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
