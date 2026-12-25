@@ -34,6 +34,17 @@ namespace Animation {
         EditorAnimationTimelineState& State() { return m_State; }
         const EditorAnimationTimelineState& State() const { return m_State; }
 
+        /// Playback transport (mainstream timeline play/pause preview):
+        /// m_Playhead advances by real time in OnImGui while playing, honoring
+        /// the timeline duration and loop mode (Once stops at duration, Loop
+        /// wraps, PingPong reflects). Toggle/Advance/SetPlayhead are pure and
+        /// headless-testable; invalid input rejects without mutating state.
+        float Playhead() const { return m_Playhead; }
+        bool SetPlayhead(float32 time);
+        bool IsPlaying() const { return m_Playing; }
+        bool TogglePlayback();
+        bool AdvancePlayback(float32 deltaSeconds);
+
         /// Renames the selected track to @p name. Rejects when no track is
         /// selected, the track is missing, the name is empty or unchanged.
         bool RenameSelectedTrack(const std::string& name);
@@ -95,6 +106,8 @@ namespace Animation {
         char m_MarkerName[64] = "Marker";
         char m_RangeName[64] = "Range";
         float m_Playhead = 0.0f;
+        bool m_Playing = false;
+        float m_PlaybackDirection = 1.0f;
         float m_NewKeyTime = 0.0f;
         float m_NewKeyValue = 0.0f;
         float m_KeyMoveTime = 0.0f;

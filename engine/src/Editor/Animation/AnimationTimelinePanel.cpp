@@ -150,6 +150,55 @@ namespace Animation {
         return SampleSelectedTrackAt(m_Playhead, outValues);
     }
 
+    bool AnimationTimelinePanel::SetPlayhead(float32 time) {
+        if (!std::isfinite(time) || time < 0.0f) return false;
+        m_Playhead = time;
+        const EditorAnimationTimeline& timeline = m_State.Timeline();
+        if (m_Playing && timeline.loopMode == AnimationLoopMode::Once &&
+            timeline.duration > 0.0f && m_Playhead >= timeline.duration)
+            m_Playing = false;
+        return true;
+    }
+
+    bool AnimationTimelinePanel::TogglePlayback() {
+        if (m_Playing) {
+            m_Playing = false;
+            return true;
+        }
+        const EditorAnimationTimeline& timeline = m_State.Timeline();
+        if (!std::isfinite(timeline.duration) || timeline.duration <= 0.0f)
+            return false;
+        if (timeline.loopMode == AnimationLoopMode::Once &&
+            m_Playhead >= timeline.duration) {
+            m_Playhead = 0.0f;
+            m_PlaybackDirection = 1.0f;
+        } else if (!std::isfinite(m_PlaybackDirection) ||
+                   m_PlaybackDirection == 0.0f) {
+            m_PlaybackDirection = 1.0f;
+        }
+        m_Playing = true;
+        return true;
+    }
+
+    bool AnimationTimelinePanel::AdvancePlayback(float32 deltaSeconds) {
+        if (!m_Playing) return false;
+        const EditorAnimationTimeline& timeline = m_State.Timeline();
+        if (!std::isfinite(timeline.duration) || timeline.duration <= 0.0f) {
+            m_Playing = false;
+            return false;
+        }
+        bool reachedEnd = false;
+        const float32 oldPlayhead = m_Playhead;
+        const float32 oldDirection = m_PlaybackDirection;
+        if (!AdvanceEditorAnimationPlayhead(
+                m_Playhead, m_PlaybackDirection, deltaSeconds,
+                timeline.duration, timeline.loopMode, reachedEnd))
+            return false;
+        if (reachedEnd) m_Playing = false;
+        return m_Playhead != oldPlayhead ||
+               m_PlaybackDirection != oldDirection || reachedEnd;
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -201,6 +250,13 @@ namespace Animation {
         ImGui::SetNextItemWidth(80.0f);
         ImGui::InputFloat("Playhead", &m_Playhead, 0.05f, 0.0f, "%.2f");
         if (!std::isfinite(m_Playhead) || m_Playhead < 0.0f) m_Playhead = 0.0f;
+        ImGui::SameLine();
+        if (ImGui::Button(m_Playing ? "Pause" : "Play")) {
+            if (TogglePlayback())
+                SetStatus(true, m_Playing ? "Playback started." : "Playback paused.", "");
+            else
+                SetStatus(false, "", "Cannot start playback (duration must be > 0).");
+        }
         ImGui::SameLine();
         if (ImGui::Button("Prev Frame")) {
             if (m_State.StepPlayheadByFrames(-1, m_Playhead))
@@ -818,6 +874,7 @@ namespace Animation {
             ImGui::End();
             return;
         }
+        if (m_Playing) AdvancePlayback(ImGui::GetIO().DeltaTime);
         ImGui::PushStyleColor(ImGuiCol_Text,
                               m_StatusOk ? ImVec4(0.55f, 0.85f, 0.55f, 1.0f)
                                          : ImVec4(0.95f, 0.45f, 0.40f, 1.0f));

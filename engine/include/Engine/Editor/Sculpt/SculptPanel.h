@@ -113,6 +113,10 @@ namespace Sculpt {
         /// Mask / smoothing operations (undoable): the previous mesh is
         /// recorded only when the operation actually changes the mesh.
         bool SmoothMesh(int iterations = 1);
+        /// Loop-subdivides the sculpt mesh (1..3 iterations) to add resolution
+        /// for finer strokes/masks; records an undo step on success and leaves
+        /// the mesh untouched on invalid iterations or topology.
+        bool SubdivideMesh(int iterations = 1);
         bool ClearMask();
         bool InvertMask();
         bool BlurMask(int iterations = 1);
@@ -171,6 +175,7 @@ namespace Sculpt {
         float m_MaskValue = 1.0f;
         int m_SmoothIterations = 1;
         int m_MaskBlurIterations = 1;
+        int m_SubdivideIterations = 1;
         std::deque<EditorSculptMesh> m_UndoStack;
         std::deque<EditorSculptMesh> m_RedoStack;
         char m_FilePath[260] = "sculpt_mesh.json";

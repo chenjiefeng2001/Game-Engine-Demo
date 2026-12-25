@@ -1652,4 +1652,80 @@ TEST(AnimationTimelinePanel, SampleSelectedTrackAtPlayhead) {
     EXPECT_FLOAT_EQ(sampled[0], 9.0f);
 }
 
+TEST(AnimationTimelinePanel, PlaybackTransport) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    panel.State().Timeline().duration = 2.0f;
+    EXPECT_FLOAT_EQ(panel.Playhead(), 0.0f);
+    EXPECT_FALSE(panel.IsPlaying());
+
+    // Invalid playhead rejects and leaves the current value untouched.
+    EXPECT_FALSE(panel.SetPlayhead(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(panel.SetPlayhead(-0.25f));
+    EXPECT_FLOAT_EQ(panel.Playhead(), 0.0f);
+    EXPECT_FALSE(panel.AdvancePlayback(0.1f)); // not playing
+
+    // Once: advances, rejects invalid dt, clamps at duration and stops.
+    ASSERT_TRUE(panel.SetPlayhead(1.5f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_TRUE(panel.AdvancePlayback(0.25f));
+    EXPECT_NEAR(panel.Playhead(), 1.75f, 1e-6f);
+    const float32 beforeInvalid = panel.Playhead();
+    EXPECT_FALSE(panel.AdvancePlayback(0.0f));
+    EXPECT_FALSE(panel.AdvancePlayback(-0.1f));
+    EXPECT_FALSE(panel.AdvancePlayback(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FLOAT_EQ(panel.Playhead(), beforeInvalid);
+    EXPECT_TRUE(panel.AdvancePlayback(0.5f));
+    EXPECT_NEAR(panel.Playhead(), 2.0f, 1e-6f);
+    EXPECT_FALSE(panel.IsPlaying());
+    EXPECT_FALSE(panel.AdvancePlayback(0.1f));
+    EXPECT_NEAR(panel.Playhead(), 2.0f, 1e-6f);
+
+    // Toggle at Once end restarts from zero; toggling again pauses.
+    ASSERT_TRUE(panel.TogglePlayback());
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_NEAR(panel.Playhead(), 0.0f, 1e-6f);
+    ASSERT_TRUE(panel.TogglePlayback());
+    EXPECT_FALSE(panel.IsPlaying());
+    EXPECT_FALSE(panel.AdvancePlayback(0.5f));
+
+    // Loop wraps modulo the duration (including multi-duration dt).
+    ASSERT_TRUE(panel.SetLoopMode(Engine::AnimationLoopMode::Loop));
+    ASSERT_TRUE(panel.SetPlayhead(1.5f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    EXPECT_TRUE(panel.AdvancePlayback(0.75f));
+    EXPECT_NEAR(panel.Playhead(), 0.25f, 1e-6f);
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_TRUE(panel.AdvancePlayback(4.25f));
+    EXPECT_NEAR(panel.Playhead(), 0.5f, 1e-6f);
+
+    // PingPong reflects at the end and preserves travel direction across
+    // pause/resume (backward then forward after bouncing at zero).
+    ASSERT_TRUE(panel.SetLoopMode(Engine::AnimationLoopMode::PingPong));
+    ASSERT_TRUE(panel.SetPlayhead(0.0f));
+    ASSERT_TRUE(panel.IsPlaying());
+    ASSERT_TRUE(panel.AdvancePlayback(3.0f)); // 0 -> 3 reflects to 1, dir -1
+    EXPECT_NEAR(panel.Playhead(), 1.0f, 1e-6f);
+    ASSERT_TRUE(panel.AdvancePlayback(0.5f)); // 1 -> 0.5 backward
+    EXPECT_NEAR(panel.Playhead(), 0.5f, 1e-6f);
+    ASSERT_TRUE(panel.TogglePlayback()); // pause
+    ASSERT_TRUE(panel.TogglePlayback()); // resume preserves direction
+    ASSERT_TRUE(panel.AdvancePlayback(0.2f)); // 0.5 -> 0.3 backward
+    EXPECT_NEAR(panel.Playhead(), 0.3f, 1e-6f);
+    ASSERT_TRUE(panel.AdvancePlayback(0.5f)); // 0.3 -> bounce at 0 -> 0.2
+    EXPECT_NEAR(panel.Playhead(), 0.2f, 1e-6f);
+    ASSERT_TRUE(panel.AdvancePlayback(0.5f)); // forward 0.2 -> 0.7
+    EXPECT_NEAR(panel.Playhead(), 0.7f, 1e-6f);
+
+    // Zero/empty duration cannot start playback.
+    A::AnimationTimelinePanel empty;
+    empty.State().Timeline().duration = 0.0f;
+    EXPECT_FALSE(empty.TogglePlayback());
+    EXPECT_FALSE(empty.IsPlaying());
+    EXPECT_FALSE(empty.AdvancePlayback(0.1f));
+}
+
 } // namespace

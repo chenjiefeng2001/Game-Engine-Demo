@@ -38,6 +38,53 @@ namespace Animation {
         return t;
     }
 
+    /// Advances a playhead by @p deltaSeconds under @p loopMode.
+    /// Once clamps to duration, sets @p reachedEnd and stops at the end; Loop
+    /// wraps modulo duration; PingPong advances along @p direction (+1 forward,
+    /// -1 backward), reflects at 0/duration and updates direction on bounce so
+    /// pause/resume preserves travel direction. Rejects non-finite values,
+    /// deltaSeconds <= 0, duration <= 0 or negative playhead, leaving outputs
+    /// untouched.
+    inline bool AdvanceEditorAnimationPlayhead(
+        float32& playhead, float32& direction, float32 deltaSeconds,
+        float32 duration, AnimationLoopMode loopMode, bool& reachedEnd) {
+        reachedEnd = false;
+        if (!std::isfinite(playhead) || !std::isfinite(direction) ||
+            !std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f ||
+            !std::isfinite(duration) || duration <= 0.0f || playhead < 0.0f)
+            return false;
+        const float32 candidate = playhead + deltaSeconds;
+        if (!std::isfinite(candidate)) return false;
+        if (loopMode == AnimationLoopMode::Once) {
+            if (candidate >= duration) {
+                playhead = duration;
+                reachedEnd = true;
+            } else {
+                playhead = candidate;
+            }
+            return true;
+        }
+        if (loopMode == AnimationLoopMode::Loop) {
+            playhead = WrapEditorAnimationTime(
+                candidate, duration, AnimationLoopMode::Loop);
+            return true;
+        }
+        const float32 dir = direction >= 0.0f ? 1.0f : -1.0f;
+        const float32 period = duration * 2.0f;
+        float32 phase = dir >= 0.0f ? playhead : (period - playhead);
+        phase = std::fmod(phase, period);
+        if (phase < 0.0f) phase += period;
+        phase = std::fmod(phase + deltaSeconds, period);
+        if (phase <= duration) {
+            playhead = phase;
+            direction = 1.0f;
+        } else {
+            playhead = period - phase;
+            direction = -1.0f;
+        }
+        return true;
+    }
+
     inline float32 InterpolateScalar(float32 t, float32 a, float32 b,
                                     AnimationInterpolation mode,
                                     float32 outTangentA = 0.0f,

@@ -58,6 +58,12 @@ namespace Rig {
         /// translation and X/Y rotation.
         bool MirrorPoseZ();
         bool SmoothWeights(uint32 iterations = 1u, float32 factor = 0.5f);
+        /// Cleans skin weights with explicit prune threshold and influence
+        /// limit (mainstream Clean/Limit Total). Rejects non-finite or
+        /// negative minWeight, maxInfluences outside 1..4, and invalid/empty
+        /// documents without touching the skin; clears stale pose evaluation
+        /// on success.
+        bool CleanupWeights(float32 minWeight, uint32 maxInfluences);
         SkinWeightBrushParams& WeightBrush() { return m_WeightBrush; }
         const SkinWeightBrushParams& WeightBrush() const {
             return m_WeightBrush;
@@ -130,6 +136,8 @@ namespace Rig {
         int m_InfluenceBone = 0;
         float m_InfluenceWeight = 0.5f;
         int m_ReparentParentId = 0;
+        float m_CleanMinWeight = 0.01f;
+        int m_CleanMaxInfluences = 4;
         float m_RotateDegrees[3] = {0.0f, 15.0f, 0.0f};
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";

@@ -127,6 +127,17 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::SubdivideMesh(int iterations) {
+        if (iterations <= 0) return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!SubdivideSculptMesh(m_Mesh, iterations)) {
+            m_Mesh = std::move(before);
+            return false;
+        }
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::ClearMask() {
         EditorSculptMesh before = m_Mesh;
         if (!ClearSculptMask(m_Mesh)) return false;
@@ -425,6 +436,16 @@ namespace Sculpt {
                 SetStatus(true, "Mesh smoothed.", "");
             else
                 SetStatus(false, "", "Smooth failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputInt("##SculptSubdivideIterations", &m_SubdivideIterations);
+        ImGui::SameLine();
+        if (ImGui::Button("Subdivide Mesh")) {
+            if (SubdivideMesh(m_SubdivideIterations))
+                SetStatus(true, "Mesh subdivided.", "");
+            else
+                SetStatus(false, "", "Subdivide failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear Mask")) {
