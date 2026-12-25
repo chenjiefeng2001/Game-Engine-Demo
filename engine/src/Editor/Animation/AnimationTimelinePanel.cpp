@@ -89,6 +89,27 @@ namespace Animation {
         ImGui::InputFloat("Playhead", &m_Playhead, 0.05f, 0.0f, "%.2f");
         if (!std::isfinite(m_Playhead) || m_Playhead < 0.0f) m_Playhead = 0.0f;
         ImGui::SameLine();
+        if (ImGui::Button("Prev Frame")) {
+            if (m_State.StepPlayheadByFrames(-1, m_Playhead))
+                SetStatus(true, "Stepped back one frame.", "");
+            else
+                SetStatus(false, "", "Frame step failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Next Frame")) {
+            if (m_State.StepPlayheadByFrames(1, m_Playhead))
+                SetStatus(true, "Stepped forward one frame.", "");
+            else
+                SetStatus(false, "", "Frame step failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Snap Playhead")) {
+            if (m_State.SnapPlayheadToFrame(m_Playhead))
+                SetStatus(true, "Playhead snapped to frame.", "");
+            else
+                SetStatus(false, "", "Snap failed.");
+        }
+        ImGui::SameLine();
         if (ImGui::Button("Auto Tangents")) {
             if (m_State.ApplyTangentPresetToAllTracks(
                     EditorAnimationTangentMode::Auto))
@@ -306,6 +327,20 @@ namespace Animation {
                 SetStatus(true, "Track reduced.", "");
             else
                 SetStatus(false, "", "Reduce failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Snap Track to Frames")) {
+            if (m_State.SnapSelectedTrackToFrames())
+                SetStatus(true, "Track snapped to frames.", "");
+            else
+                SetStatus(false, "", "Snap track failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Snap All Tracks")) {
+            if (m_State.SnapAllTracksToFrames())
+                SetStatus(true, "All tracks snapped to frames.", "");
+            else
+                SetStatus(false, "", "Snap all tracks failed.");
         }
         ImGui::Separator();
         ImGui::InputFloat4("In Tangent", m_InTangent, "%.3f");

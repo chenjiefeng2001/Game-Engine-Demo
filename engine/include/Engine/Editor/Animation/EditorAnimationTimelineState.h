@@ -9,6 +9,7 @@
 #include "Engine/Editor/Animation/EditorAnimationMarkers.h"
 #include "Engine/Editor/Animation/EditorAnimationRetiming.h"
 #include "Engine/Editor/Animation/EditorAnimationTangents.h"
+#include "Engine/Editor/Animation/EditorAnimationFrames.h"
 #include "Engine/Types.h"
 
 #include <algorithm>
@@ -403,6 +404,61 @@ namespace Animation {
             if (FindEditorAnimationKeyframe(*track, m_Selection.keyframeId) ==
                 nullptr)
                 m_Selection.keyframeId = 0;
+            return true;
+        }
+
+        // ── Frame grid commands (9.511) ──
+        bool SnapPlayheadToFrame(float32& playhead) {
+            float32 snapped = 0.0f;
+            if (!SnapEditorAnimationTimeToFrame(playhead,
+                                                 m_Timeline.frameRate,
+                                                 snapped))
+                return false;
+            if (snapped == playhead) return false;
+            playhead = snapped;
+            return true;
+        }
+        bool StepPlayheadByFrames(int64 frames, float32& playhead) {
+            float32 stepped = 0.0f;
+            if (!StepEditorAnimationTimeByFrames(playhead,
+                                                 m_Timeline.frameRate,
+                                                 frames, stepped))
+                return false;
+            if (stepped == playhead) return false;
+            playhead = stepped;
+            return true;
+        }
+        bool SnapSelectedTrackToFrames() {
+            if (m_Selection.trackId == 0) return false;
+            EditorAnimationTrack* track =
+                FindEditorAnimationTrack(m_Timeline, m_Selection.trackId);
+            if (!track || track->keyframes.empty()) return false;
+            EditorAnimationTimeline before = m_Timeline;
+            if (!SnapEditorAnimationTrackToFrames(*track,
+                                                   m_Timeline.frameRate))
+                return false;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SnapAllTracksToFrames() {
+            EditorAnimationTimeline working = m_Timeline;
+            bool changed = false;
+            for (EditorAnimationTrack& track : working.tracks) {
+                if (track.keyframes.empty()) continue;
+                if (!SnapEditorAnimationTrackToFrames(track,
+                                                       working.frameRate))
+                    continue;
+                changed = true;
+            }
+            if (!changed || !working.IsValid()) return false;
+            PushUndo(m_Timeline);
+            m_Redo.clear();
+            m_Timeline = std::move(working);
             return true;
         }
 

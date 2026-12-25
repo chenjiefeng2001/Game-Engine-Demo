@@ -65,6 +65,7 @@ extern "C" {
 #include "Engine/Editor/Animation/EditorAnimationRetiming.h"
 #include "Engine/Editor/Animation/EditorAnimationPoseSampler.h"
 #include "Engine/Editor/Animation/EditorAnimationTangents.h"
+#include "Engine/Editor/Animation/EditorAnimationFrames.h"
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
 #include "Engine/Editor/Rig/EditorRigHierarchy.h"
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"
@@ -7116,6 +7117,116 @@ TEST(EditorAnimationTimelineState, MarkerRangeSelectionMoveRenameAndUndo) {
     EXPECT_NEAR(rangeSpan().first, 0.0f, 1e-6f);
     ASSERT_TRUE(state.Redo());
     EXPECT_NEAR(rangeSpan().second, 1.5f, 1e-6f);
+}
+
+TEST(EditorAnimationFrames, FrameGridSnappingAndStepping) {
+    namespace A = Engine::Animation;
+    const float frameRate = 30.0f;
+    const float frame = 1.0f / 30.0f;
+    auto frameTime = [&](int n) { return static_cast<float>(n) * frame; };
+
+    float32 snapped = -1.0f;
+    ASSERT_TRUE(A::SnapEditorAnimationTimeToFrame(0.56f, frameRate,
+                                                   snapped));
+    EXPECT_NEAR(snapped, frameTime(17), 1e-6f);
+    ASSERT_TRUE(A::SnapEditorAnimationTimeToFrame(0.52f, frameRate,
+                                                   snapped));
+    EXPECT_NEAR(snapped, frameTime(16), 1e-6f);
+    ASSERT_TRUE(A::SnapEditorAnimationTimeToFrame(0.0f, frameRate,
+                                                   snapped));
+    EXPECT_FLOAT_EQ(snapped, 0.0f);
+    EXPECT_FALSE(A::SnapEditorAnimationTimeToFrame(
+        std::numeric_limits<float>::quiet_NaN(), frameRate, snapped));
+    EXPECT_FALSE(A::SnapEditorAnimationTimeToFrame(1.0f, 0.0f, snapped));
+    // snapped is still 0 from the last successful call; set a known value,
+    // then verify failing calls leave it untouched.
+    ASSERT_TRUE(A::SnapEditorAnimationTimeToFrame(0.56f, frameRate,
+                                                   snapped));
+    EXPECT_NEAR(snapped, frameTime(17), 1e-6f);
+    EXPECT_FALSE(A::SnapEditorAnimationTimeToFrame(0.56f, 0.0f, snapped));
+    EXPECT_NEAR(snapped, frameTime(17), 1e-6f); // untouched on failure
+
+    float32 stepped = -1.0f;
+    ASSERT_TRUE(A::StepEditorAnimationTimeByFrames(0.56f, frameRate, 3,
+                                                   stepped));
+    EXPECT_NEAR(stepped, frameTime(20), 1e-6f);
+    ASSERT_TRUE(A::StepEditorAnimationTimeByFrames(0.56f, frameRate, -2,
+                                                   stepped));
+    EXPECT_NEAR(stepped, frameTime(15), 1e-6f);
+    ASSERT_TRUE(A::StepEditorAnimationTimeByFrames(0.0f, frameRate, 1,
+                                                   stepped));
+    EXPECT_NEAR(stepped, frame, 1e-6f);
+    EXPECT_FALSE(A::StepEditorAnimationTimeByFrames(1.0f, 0.0f, 1, stepped));
+    EXPECT_FALSE(A::StepEditorAnimationTimeByFrames(
+        std::numeric_limits<float>::infinity(), frameRate, 1, stepped));
+
+    int64 frameIndex = -1;
+    ASSERT_TRUE(A::EditorAnimationTimeToFrame(0.56f, frameRate,
+                                              frameIndex));
+    EXPECT_EQ(frameIndex, 16);
+    ASSERT_TRUE(A::EditorAnimationFrameToTime(17, frameRate, stepped));
+    EXPECT_NEAR(stepped, frameTime(17), 1e-6f);
+    EXPECT_FALSE(A::EditorAnimationFrameToTime(17, -1.0f, stepped));
+
+    A::EditorAnimationTrack track;
+    track.id = 1u;
+    track.name = "Frames";
+    track.type = Engine::AnimationPropertyType::Float;
+    A::EditorAnimationKeyframe a;
+    a.id = 1u;
+    a.time = 0.55f;
+    a.dimension = 1u;
+    A::EditorAnimationKeyframe b;
+    b.id = 2u;
+    b.time = 1.02f;
+    b.dimension = 1u;
+    track.keyframes = {a, b};
+    A::SortEditorAnimationTrackKeyframes(track);
+    ASSERT_TRUE(A::SnapEditorAnimationTrackToFrames(track, frameRate));
+    EXPECT_NEAR(track.keyframes[0].time, frameTime(16), 1e-6f);
+    EXPECT_NEAR(track.keyframes[1].time, frameTime(31), 1e-6f);
+    EXPECT_TRUE(track.IsValid());
+    EXPECT_FALSE(A::SnapEditorAnimationTrackToFrames(track, frameRate));
+    EXPECT_FALSE(A::SnapEditorAnimationTrackToFrames(track, 0.0f));
+
+    A::EditorAnimationTimelineState state;
+    const uint32 trackId =
+        state.AddTrack("Snap", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackId, 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 0.55f, {1, 0, 0, 1}), 0u);
+    ASSERT_NE(state.AddKeyframe(trackId, 1.02f, {2, 0, 0, 1}), 0u);
+    ASSERT_TRUE(state.SelectTrack(trackId));
+    ASSERT_TRUE(state.SnapSelectedTrackToFrames());
+    const A::EditorAnimationTrack* snappedTrack =
+        A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    ASSERT_NE(snappedTrack, nullptr);
+    EXPECT_NEAR(snappedTrack->keyframes[0].time, frameTime(16), 1e-6f);
+    EXPECT_TRUE(state.Undo());
+    snappedTrack = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_NEAR(snappedTrack->keyframes[0].time, 0.55f, 1e-6f);
+    EXPECT_TRUE(state.Redo());
+    EXPECT_FALSE(state.SnapSelectedTrackToFrames()); // already snapped
+    state.ClearSelection();
+    EXPECT_FALSE(state.SnapSelectedTrackToFrames());
+    // Add an unsnapped key so the all-tracks sweep has work to do.
+    ASSERT_NE(state.AddKeyframe(trackId, 0.57f, {3, 0, 0, 1}), 0u);
+    ASSERT_TRUE(state.SelectTrack(trackId));
+    ASSERT_TRUE(state.SnapAllTracksToFrames());
+    snappedTrack = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    // Sorted order: [16*frame, 17*frame, 31*frame].
+    EXPECT_NEAR(snappedTrack->keyframes[1].time, frameTime(17), 1e-6f);
+    EXPECT_TRUE(state.Undo());
+    snappedTrack = A::FindEditorAnimationTrack(state.Timeline(), trackId);
+    EXPECT_NEAR(snappedTrack->keyframes[1].time, 0.57f, 1e-6f);
+
+    float playhead = 0.56f;
+    ASSERT_TRUE(state.SnapPlayheadToFrame(playhead));
+    EXPECT_NEAR(playhead, frameTime(17), 1e-6f);
+    ASSERT_TRUE(state.StepPlayheadByFrames(-1, playhead));
+    EXPECT_NEAR(playhead, frameTime(16), 1e-6f);
+    EXPECT_FALSE(state.SnapPlayheadToFrame(playhead)); // already on grid
+    ASSERT_TRUE(state.StepPlayheadByFrames(2, playhead));
+    EXPECT_NEAR(playhead, frameTime(18), 1e-6f);
 }
 
 TEST(EditorAnimationSampling, InterpolatesAndWrapsTime) {
