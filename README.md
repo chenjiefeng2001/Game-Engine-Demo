@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.534 对象级延伸）
+#### 网格编辑增强（9.445–9.535 对象级延伸）
 
 | 组件 | 说明 |
 |------|------|
@@ -548,7 +548,7 @@ cmake --build build --target AudioPhysicsSandbox
 | `Sculpt/EditorSculptStroke.h` | 笔触管理（开始/追加/结束）、遮罩绘制/清除/反相/邻接 Laplacian 模糊（锁定顶点不动） |
 | `Sculpt/EditorSculptCompositing.h` | 笔触应用、法线重算、网格平滑、`ConvertSculptMeshToEngineMesh`（雕刻网格→引擎 Mesh：复制位置/法线/三角形与默认其余顶点属性；非法或无三角网格拒绝且不改输出） |
 | `Sculpt/EditorSculptSerialization.h` | 网格诊断、schema v1 JSON/文件读写 Fail-Closed |
-| `Sculpt/SculptPanel.h/.cpp` | 可停靠雕刻面板：笔刷选择/参数（含 Clay/Scrape/Mask/Crease）、`Brush()` 访问器、Radius/Strength/Falloff 滑杆与 Invert 复选框（负强度反向雕刻）、Mirror X/Y/Z、`ApplySculptDab(center)`（按当前笔刷在中心落笔并重算法线；非法中心/笔刷参数/网格拒绝并恢复网格）、笔触生命周期 `BeginStrokeAt`/`AppendStrokePointAt`/`EndStroke`（按序应用全部落笔并重算法线，失败恢复网格）/`CancelStroke`、`BrushCenter()`、`ViewportPointToBrushCenter(localX, localY, width, height, outCenter, pixelsPerUnit=40)`（视口局部像素→雕刻空间 XZ 投影，与预览一致的 40px/单位映射、Y=0；非有限/非正尺寸或单位/越出视口拒绝且不改输出）、`PickBrushCenterAt(...)`（写入 BrushCenter，非法不改）、视口左键按下-拖动-释放笔触（`InvisibleButton` + `IsItemActivated`/`IsItemActive`/`IsItemDeactivated`：按下经 `BeginViewportStrokeAt` 拾取 BrushCenter 并开始笔触、拖动经 `AppendViewportStrokePointAt` 追加点（同位置 1e-5 去重）、释放 `EndStroke` 整体应用并重算法线；单次点击等价单点落笔）与笔刷中心标记、撤销/重做历史（`kMaxUndoDepth=32`、`CanUndo`/`CanRedo`/`UndoDepth`/`RedoDepth`/`Undo`/`Redo`；`ApplySculptDab` 与 `EndStroke` 在网格实际变化时记录快照、新编辑清空 redo；`SmoothMesh`/`ClearMask`/`InvertMask`/`BlurMask` 包装仅在网格变化时记录撤销；工具栏 Undo/Redo 按钮）、平滑、遮罩清除/反向/模糊、保存/加载、诊断（含 `RecomputeSculptBounds` 包围盒显示）、线框/顶点预览、选中网格导入、`ApplyToSelectedMesh()`（雕刻网格写回绑定的引擎 Mesh：顶点数与索引一致时仅回写位置/法线并保留 UV/颜色/切线/Span/顶点标志，否则按转换结果替换并清空 Span/顶点标志；无绑定目标/网格非法/无三角拒绝且不改目标）、工具栏 Apply To Selected Mesh 按钮、`ImportSelectedMesh()`（将绑定的场景网格导入雕刻网格：位置/法线/三角形，mask/lock 重置、name 取选中对象名，结果变化时记录撤销；无绑定/无效拒绝）、`LoadMeshFile(path)`（经 `LoadSculptMeshFromFile` 载入并替换当前雕刻网格，变化时记录撤销，非法文件拒绝且不改当前网格）、Brush Center 输入与 Sculpt Dab/Begin Stroke/Stroke Point/End Stroke/Cancel Stroke 按钮 |
+| `Sculpt/SculptPanel.h/.cpp` | 可停靠雕刻面板：笔刷选择/参数（含 Clay/Scrape/Mask/Crease）、`Brush()` 访问器、Radius/Strength/Falloff 滑杆与 Invert 复选框（负强度反向雕刻）、Mirror X/Y/Z、`ApplySculptDab(center)`（按当前笔刷在中心落笔并重算法线；非法中心/笔刷参数/网格拒绝并恢复网格）、笔触生命周期 `BeginStrokeAt`/`AppendStrokePointAt`/`EndStroke`（按序应用全部落笔并重算法线，失败恢复网格）/`CancelStroke`、`BrushCenter()`、`ViewportPointToBrushCenter(localX, localY, width, height, outCenter, pixelsPerUnit=40)`（视口局部像素→雕刻空间 XZ 投影，与预览一致的 40px/单位映射、Y=0；非有限/非正尺寸或单位/越出视口拒绝且不改输出）、`PickBrushCenterAt(...)`（写入 BrushCenter，非法不改）、视口左键按下-拖动-释放笔触（`InvisibleButton` + `IsItemActivated`/`IsItemActive`/`IsItemDeactivated`：按下经 `BeginViewportStrokeAt` 拾取 BrushCenter 并开始笔触、拖动经 `AppendViewportStrokePointAt` 追加点（同位置 1e-5 去重）、释放 `EndStroke` 整体应用并重算法线；单次点击等价单点落笔）与笔刷中心标记、撤销/重做历史（`kMaxUndoDepth=32`、`CanUndo`/`CanRedo`/`UndoDepth`/`RedoDepth`/`Undo`/`Redo`；`ApplySculptDab` 与 `EndStroke` 在网格实际变化时记录快照、新编辑清空 redo；`SmoothMesh`/`ClearMask`/`InvertMask`/`BlurMask` 包装仅在网格变化时记录撤销；工具栏 Undo/Redo 按钮）、平滑、遮罩清除/反向/模糊、保存/加载、诊断（含 `RecomputeSculptBounds` 包围盒显示）、线框/顶点预览、选中网格导入、`ApplyToSelectedMesh()`（雕刻网格写回绑定的引擎 Mesh：顶点数与索引一致时仅回写位置/法线并保留 UV/颜色/切线/Span/顶点标志，否则按转换结果替换并清空 Span/顶点标志；无绑定目标/网格非法/无三角拒绝且不改目标）、工具栏 Apply To Selected Mesh 按钮、`ImportSelectedMesh()`（将绑定的场景网格导入雕刻网格：位置/法线/三角形，mask/lock 重置、name 取选中对象名，结果变化时记录撤销；无绑定/无效拒绝）、`LoadMeshFile(path)`（经 `LoadSculptMeshFromFile` 载入并替换当前雕刻网格，变化时记录撤销，非法文件拒绝且不改当前网格）、Grab 笔刷拖拽差值（`AppendStrokePointAt` 与 `AppendViewportStrokePointAt` 追加的点以相对上一笔触点的 center 差作为 `grabDelta`，视口拖动/非视口笔触均生效；`ApplySculptDab` 使用 `Brush().grabDelta`）、Brush Center 输入与 Sculpt Dab/Begin Stroke/Stroke Point/End Stroke/Cancel Stroke 按钮 |
 
 ### <span class="material-symbols-outlined">bug_report</span> 调试系统
 
@@ -735,13 +735,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.534）
+### Native / DCC 编辑器验证（本地 Debug，9.535）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **269/269** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **270/270** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

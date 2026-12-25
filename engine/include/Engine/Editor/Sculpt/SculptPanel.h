@@ -52,6 +52,9 @@ namespace Sculpt {
         /// records another, EndStroke applies every recorded dab in order,
         /// recomputes normals and clears the stroke (restoring the mesh if
         /// the result is invalid). CancelStroke discards the pending points.
+        /// For the Grab brush each appended point carries the drag delta from
+        /// the previous stroke point as its grabDelta, so dragging moves the
+        /// surface along the pointer.
         bool BeginStrokeAt(const Vec3& center);
         bool AppendStrokePointAt(const Vec3& center);
         bool EndStroke();
