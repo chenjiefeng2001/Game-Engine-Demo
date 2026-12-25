@@ -40,6 +40,73 @@ namespace Sculpt {
         return true;
     }
 
+    namespace {
+        bool IsFiniteVec3(const Vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        }
+        bool IsValidSculptBrush(const SculptBrushParams& brush) {
+            return std::isfinite(brush.radius) && brush.radius > 0.0f &&
+                   std::isfinite(brush.strength) &&
+                   std::isfinite(brush.falloff);
+        }
+        SculptStrokePoint MakeStrokePoint(const SculptBrushParams& brush,
+                                          const Vec3& center) {
+            SculptStrokePoint point;
+            point.position = center;
+            point.brush = brush;
+            point.brush.center = center;
+            return point;
+        }
+    } // namespace
+
+    bool SculptPanel::ApplySculptDab(const Vec3& center) {
+        if (!IsFiniteVec3(center) || !IsValidSculptBrush(m_Brush))
+            return false;
+        if (!m_Mesh.IsValid()) return false;
+        SculptBrushParams params = m_Brush;
+        params.center = center;
+        EditorSculptMesh before = m_Mesh;
+        ApplySculptBrush(m_Mesh, params);
+        ComputeSculptNormals(m_Mesh);
+        if (!m_Mesh.IsValid()) {
+            m_Mesh = std::move(before);
+            return false;
+        }
+        return true;
+    }
+
+    bool SculptPanel::BeginStrokeAt(const Vec3& center) {
+        if (!IsFiniteVec3(center) || !IsValidSculptBrush(m_Brush)) return false;
+        BeginSculptStroke(m_Stroke, MakeStrokePoint(m_Brush, center));
+        return true;
+    }
+
+    bool SculptPanel::AppendStrokePointAt(const Vec3& center) {
+        if (!m_Stroke.active || !IsFiniteVec3(center)) return false;
+        AppendSculptStrokePoint(m_Stroke, MakeStrokePoint(m_Brush, center));
+        return true;
+    }
+
+    bool SculptPanel::EndStroke() {
+        if (!m_Stroke.active || m_Stroke.points.empty()) return false;
+        EditorSculptMesh before = m_Mesh;
+        const bool applied = ApplySculptStroke(m_Mesh, m_Stroke);
+        EndSculptStroke(m_Stroke);
+        m_Stroke.points.clear();
+        if (!applied) {
+            m_Mesh = std::move(before);
+            return false;
+        }
+        return true;
+    }
+
+    bool SculptPanel::CancelStroke() {
+        if (!m_Stroke.active && m_Stroke.points.empty()) return false;
+        m_Stroke.points.clear();
+        m_Stroke.active = false;
+        return true;
+    }
+
     void SculptPanel::DrawToolbar() {
         const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch",
                                "Flatten", "Grab", "Clay", "Scrape", "Mask",
@@ -130,6 +197,44 @@ namespace Sculpt {
                 SetStatus(false, "", "Load failed.");
             }
         }
+        ImGui::Separator();
+        ImGui::InputFloat3("Brush Center", m_BrushCenter);
+        const Vec3 dabCenter(m_BrushCenter[0], m_BrushCenter[1],
+                             m_BrushCenter[2]);
+        if (ImGui::Button("Sculpt Dab")) {
+            if (ApplySculptDab(dabCenter))
+                SetStatus(true, "Brush dab applied.", "");
+            else
+                SetStatus(false, "", "Brush dab failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Begin Stroke")) {
+            if (BeginStrokeAt(dabCenter))
+                SetStatus(true, "Stroke started.", "");
+            else
+                SetStatus(false, "", "Begin stroke failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stroke Point")) {
+            if (AppendStrokePointAt(dabCenter))
+                SetStatus(true, "Stroke point added.", "");
+            else
+                SetStatus(false, "", "Add stroke point failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("End Stroke")) {
+            if (EndStroke())
+                SetStatus(true, "Stroke applied.", "");
+            else
+                SetStatus(false, "", "End stroke failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel Stroke")) {
+            if (CancelStroke())
+                SetStatus(true, "Stroke cancelled.", "");
+            else
+                SetStatus(false, "", "No stroke to cancel.");
+        }
     }
 
     void SculptPanel::DrawViewport() {
@@ -175,6 +280,12 @@ namespace Sculpt {
             ImGui::Text("Selected Mesh: %s", m_SelectedName.c_str());
         ImGui::Text("Vertices: %zu  Triangles: %zu",
                     m_Mesh.vertices.size(), m_Mesh.TriangleCount());
+        Vec3 boundsMin{0, 0, 0};
+        Vec3 boundsMax{0, 0, 0};
+        RecomputeSculptBounds(m_Mesh, boundsMin, boundsMax);
+        ImGui::Text("Bounds: (%.2f, %.2f, %.2f) - (%.2f, %.2f, %.2f)",
+                    boundsMin.x, boundsMin.y, boundsMin.z, boundsMax.x,
+                    boundsMax.y, boundsMax.z);
         const auto issues = DiagnoseSculptMesh(m_Mesh);
         if (issues.empty())
             ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.55f, 1.0f),

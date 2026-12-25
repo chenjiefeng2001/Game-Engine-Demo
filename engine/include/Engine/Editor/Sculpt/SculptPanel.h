@@ -36,6 +36,25 @@ namespace Sculpt {
 
         EditorSculptMesh& Mesh() { return m_Mesh; }
         const EditorSculptMesh& Mesh() const { return m_Mesh; }
+        SculptBrushParams& Brush() { return m_Brush; }
+        const SculptBrushParams& Brush() const { return m_Brush; }
+        const SculptStroke& Stroke() const { return m_Stroke; }
+        bool IsStrokeActive() const { return m_Stroke.active; }
+
+        /// Applies the current brush as one dab at @p center (mirror axes and
+        /// all other brush parameters come from Brush()), then recomputes
+        /// normals. Rejects non-finite centres, invalid brush parameters
+        /// (radius <= 0 / non-finite radius, strength or falloff) and invalid
+        /// meshes; the mesh is restored on any failure.
+        bool ApplySculptDab(const Vec3& center);
+        /// Stroke lifecycle: Begin records the first dab, AppendStrokePoint
+        /// records another, EndStroke applies every recorded dab in order,
+        /// recomputes normals and clears the stroke (restoring the mesh if
+        /// the result is invalid). CancelStroke discards the pending points.
+        bool BeginStrokeAt(const Vec3& center);
+        bool AppendStrokePointAt(const Vec3& center);
+        bool EndStroke();
+        bool CancelStroke();
 
     private:
         void DrawToolbar();
@@ -50,6 +69,7 @@ namespace Sculpt {
         SculptBrushParams m_Brush;
         bool m_InvertBrush = false;
         SculptStroke m_Stroke;
+        float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};
         char m_FilePath[260] = "sculpt_mesh.json";
         bool m_StatusOk = true;
         std::string m_Status = "Sculpt ready.";

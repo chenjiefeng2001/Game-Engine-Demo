@@ -12752,6 +12752,115 @@ TEST(SculptPanel, InitializesAndHidesByDefault) {
     EXPECT_TRUE(panel.SelectedName().empty());
 }
 
+TEST(SculptPanel, BrushDabStrokeAndBounds) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    // Default brush: Draw, radius 1, strength 0.5, falloff 2, no mirror.
+    EXPECT_EQ(panel.Brush().type, S::SculptBrushType::Draw);
+    EXPECT_FLOAT_EQ(panel.Brush().radius, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Brush().strength, 0.5f);
+    EXPECT_FLOAT_EQ(panel.Brush().falloff, 2.0f);
+    ASSERT_TRUE(panel.Mesh().IsValid());
+
+    // Default triangle normals are (0,-1,0): a Draw dab at vertex 0 pushes
+    // it 0.5 along -Y; vertices 1 and 2 are outside the radius.
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[2].position.y, 0.0f, 1e-5f);
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-5f);
+
+    // Invalid brush parameters / centres / mesh reject and restore.
+    const S::EditorSculptMesh painted = panel.Mesh();
+    EXPECT_FALSE(panel.ApplySculptDab(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    panel.Brush().radius = 0.0f;
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().radius = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().radius = 1.0f;
+    panel.Brush().strength = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().strength = 0.5f;
+    panel.Brush().falloff = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().falloff = 2.0f;
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Mesh() = painted;
+    EXPECT_EQ(panel.Mesh().vertices[0].position.y, painted.vertices[0].position.y);
+
+    // Stroke lifecycle on a single-vertex mesh with a +Z normal.
+    S::EditorSculptMesh single;
+    single.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                       Engine::Vec3(0, 0, 1), 0.0f, false}};
+    single.triangles = {};
+    ASSERT_TRUE(single.IsValid());
+    panel.Mesh() = single;
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_FALSE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_FALSE(panel.EndStroke());
+    EXPECT_FALSE(panel.CancelStroke());
+    // Invalid arguments never start a stroke.
+    EXPECT_FALSE(panel.BeginStrokeAt(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    EXPECT_FALSE(panel.IsStrokeActive());
+    panel.Brush().radius = 0.0f;
+    EXPECT_FALSE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_FALSE(panel.IsStrokeActive());
+    panel.Brush().radius = 1.0f;
+
+    ASSERT_TRUE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_TRUE(panel.IsStrokeActive());
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+    ASSERT_TRUE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    ASSERT_TRUE(panel.EndStroke());
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_TRUE(panel.Stroke().points.empty());
+    // Dab 1: z = 0.5; dab 2 at distance 0.5 -> falloff 0.25 -> +0.125.
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.z, 0.625f, 1e-5f);
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.EndStroke());
+
+    // Cancel discards pending points and leaves the mesh untouched.
+    panel.Mesh() = single;
+    ASSERT_TRUE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    EXPECT_TRUE(panel.CancelStroke());
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_TRUE(panel.Stroke().points.empty());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.z, 0.0f);
+    EXPECT_FALSE(panel.CancelStroke());
+
+    // RecomputeSculptBounds: single point, extent, empty mesh.
+    Engine::Vec3 boundsMin(9, 9, 9);
+    Engine::Vec3 boundsMax(9, 9, 9);
+    S::RecomputeSculptBounds(single, boundsMin, boundsMax);
+    EXPECT_FLOAT_EQ(boundsMin.x, 0.0f);
+    EXPECT_FLOAT_EQ(boundsMax.z, 0.0f);
+    S::EditorSculptMesh spread;
+    spread.vertices = {
+        S::SculptVertex{Engine::Vec3(-2, 1, -3), Engine::Vec3(0, 1, 0), 0, false},
+        S::SculptVertex{Engine::Vec3(4, -5, 6), Engine::Vec3(0, 1, 0), 0, false}};
+    S::RecomputeSculptBounds(spread, boundsMin, boundsMax);
+    EXPECT_FLOAT_EQ(boundsMin.x, -2.0f);
+    EXPECT_FLOAT_EQ(boundsMin.y, -5.0f);
+    EXPECT_FLOAT_EQ(boundsMin.z, -3.0f);
+    EXPECT_FLOAT_EQ(boundsMax.x, 4.0f);
+    EXPECT_FLOAT_EQ(boundsMax.y, 1.0f);
+    EXPECT_FLOAT_EQ(boundsMax.z, 6.0f);
+    S::EditorSculptMesh emptySculpt;
+    S::RecomputeSculptBounds(emptySculpt, boundsMin, boundsMax);
+    EXPECT_FLOAT_EQ(boundsMin.x, 0.0f);
+    EXPECT_FLOAT_EQ(boundsMax.x, 0.0f);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
