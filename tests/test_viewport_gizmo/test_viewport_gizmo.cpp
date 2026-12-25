@@ -13116,6 +13116,57 @@ TEST(SculptPanel, ViewportPickingMapsToBrushCenter) {
     EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
 }
 
+TEST(SculptPanel, ViewportDragStroke) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    // Invalid viewport points reject without starting a stroke.
+    EXPECT_FALSE(panel.BeginViewportStrokeAt(-1.0f, 10.0f, 400.0f, 200.0f));
+    EXPECT_FALSE(panel.BeginViewportStrokeAt(10.0f, 10.0f, 0.0f, 200.0f));
+    EXPECT_FALSE(panel.IsStrokeActive());
+    // Appending before a stroke has begun rejects.
+    EXPECT_FALSE(
+        panel.AppendViewportStrokePointAt(240.0f, 60.0f, 400.0f, 200.0f));
+
+    // Begin at local (240,60) -> brush center (1, 0, -1) = vertex 1.
+    ASSERT_TRUE(panel.BeginViewportStrokeAt(240.0f, 60.0f, 400.0f, 200.0f));
+    EXPECT_TRUE(panel.IsStrokeActive());
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().y, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].position.z, -1.0f);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].brush.center.x, 1.0f);
+    EXPECT_EQ(panel.Stroke().points[0].brush.type, S::SculptBrushType::Draw);
+
+    // Repeated point at the same spot is skipped (no duplicate stroke point).
+    EXPECT_FALSE(
+        panel.AppendViewportStrokePointAt(240.0f, 60.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+
+    // Append at local (200,140) -> brush center (0, 0, 1) = vertex 2.
+    ASSERT_TRUE(
+        panel.AppendViewportStrokePointAt(200.0f, 140.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, 1.0f);
+
+    // Invalid append rejects but keeps the stroke intact.
+    EXPECT_FALSE(
+        panel.AppendViewportStrokePointAt(500.0f, 10.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+
+    // End applies both dabs along the ctor (0,-1,0) normals and recomputes.
+    ASSERT_TRUE(panel.EndStroke());
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.y, -0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[2].position.y, -0.5f, 1e-5f);
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-5f);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

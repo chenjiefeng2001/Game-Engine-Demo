@@ -141,6 +141,41 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::BeginViewportStrokeAt(float localX, float localY,
+                                            float viewportWidth,
+                                            float viewportHeight) {
+        Vec3 center;
+        if (!ViewportPointToBrushCenter(localX, localY, viewportWidth,
+                                        viewportHeight, center))
+            return false;
+        if (!IsFiniteVec3(center) || !IsValidSculptBrush(m_Brush))
+            return false;
+        m_BrushCenter[0] = center.x;
+        m_BrushCenter[1] = center.y;
+        m_BrushCenter[2] = center.z;
+        BeginSculptStroke(m_Stroke, MakeStrokePoint(m_Brush, center));
+        return true;
+    }
+
+    bool SculptPanel::AppendViewportStrokePointAt(float localX, float localY,
+                                                  float viewportWidth,
+                                                  float viewportHeight) {
+        if (!m_Stroke.active) return false;
+        Vec3 center;
+        if (!ViewportPointToBrushCenter(localX, localY, viewportWidth,
+                                        viewportHeight, center))
+            return false;
+        m_BrushCenter[0] = center.x;
+        m_BrushCenter[1] = center.y;
+        m_BrushCenter[2] = center.z;
+        // Skip repeated frames while the pointer stays on the same spot.
+        if (!m_Stroke.points.empty() &&
+            Vec3::Length(m_Stroke.points.back().position - center) <= 1e-5f)
+            return false;
+        AppendSculptStrokePoint(m_Stroke, MakeStrokePoint(m_Brush, center));
+        return true;
+    }
+
     void SculptPanel::DrawToolbar() {
         const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch",
                                "Flatten", "Grab", "Clay", "Scrape", "Mask",
@@ -309,17 +344,29 @@ namespace Sculpt {
         dl->AddCircle(ImVec2(center.x + m_BrushCenter[0] * scale,
                              center.y + m_BrushCenter[2] * scale),
                       4.0f, IM_COL32(255, 220, 90, 255), 0, 1.5f);
-        // Click inside the viewport picks the brush center there and applies
-        // one dab (mainstream click-to-sculpt).
-        if (ImGui::InvisibleButton("##SculptViewport", avail)) {
+        // Press-drag-release inside the viewport sculpts at the pointer:
+        // press starts a stroke at the picked center, dragging appends
+        // stroke points, release applies the whole stroke.
+        ImGui::InvisibleButton("##SculptViewport", avail);
+        if (ImGui::IsItemActivated()) {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
-            if (PickBrushCenterAt(mouse.x - origin.x, mouse.y - origin.y,
-                                  avail.x, avail.y)) {
-                if (ApplySculptDab(BrushCenter()))
-                    SetStatus(true, "Brush dab applied.", "");
-                else
-                    SetStatus(false, "", "Brush dab failed.");
-            }
+            if (BeginViewportStrokeAt(mouse.x - origin.x, mouse.y - origin.y,
+                                      avail.x, avail.y))
+                SetStatus(true, "Stroke started.", "");
+            else
+                SetStatus(false, "", "Stroke start failed.");
+        } else if (ImGui::IsItemActive()) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            if (AppendViewportStrokePointAt(mouse.x - origin.x,
+                                            mouse.y - origin.y, avail.x,
+                                            avail.y))
+                SetStatus(true, "Stroke point added.", "");
+        }
+        if (ImGui::IsItemDeactivated() && m_Stroke.active) {
+            if (EndStroke())
+                SetStatus(true, "Stroke applied.", "");
+            else
+                SetStatus(false, "", "Stroke failed.");
         }
     }
 
