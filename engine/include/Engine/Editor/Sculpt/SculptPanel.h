@@ -113,6 +113,16 @@ namespace Sculpt {
         bool InvertMask();
         bool BlurMask(int iterations = 1);
 
+        /// Locks (@p locked = true) or unlocks every vertex within @p radius
+        /// of @p center; locked vertices are skipped by all sculpt brushes.
+        /// Rejects non-finite centers, non-positive/non-finite radius and
+        /// invalid meshes. Records undo only when a flag actually changed.
+        bool SetVerticesLockedInRadius(const Vec3& center, float32 radius,
+                                       bool locked);
+        /// Locks or unlocks every vertex of the sculpt mesh (records undo
+        /// only when a flag changed).
+        bool SetAllVerticesLocked(bool locked);
+
         /// Writes the sculpt mesh back into the bound scene mesh. When the
         /// target has the same vertex count and identical triangle indices
         /// only positions/normals are updated (existing UVs, colors, tangents,

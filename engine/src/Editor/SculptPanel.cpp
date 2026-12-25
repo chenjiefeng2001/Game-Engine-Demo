@@ -148,6 +148,28 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::SetVerticesLockedInRadius(const Vec3& center,
+                                                float32 radius, bool locked) {
+        if (!IsFiniteVec3(center)) return false;
+        if (!std::isfinite(radius) || radius <= 0.0f) return false;
+        if (!m_Mesh.IsValid()) return false;
+        EditorSculptMesh before = m_Mesh;
+        for (SculptVertex& vertex : m_Mesh.vertices) {
+            if (Vec3::Length(vertex.position - center) <= radius)
+                vertex.locked = locked;
+        }
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
+    bool SculptPanel::SetAllVerticesLocked(bool locked) {
+        if (!m_Mesh.IsValid()) return false;
+        EditorSculptMesh before = m_Mesh;
+        for (SculptVertex& vertex : m_Mesh.vertices) vertex.locked = locked;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::ApplyToSelectedMesh() {
         std::shared_ptr<Engine::Mesh> target = m_SelectedMesh;
         if (!target || !target->IsValid()) return false;
@@ -464,6 +486,27 @@ namespace Sculpt {
             else
                 SetStatus(false, "", "No stroke to cancel.");
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Lock In Radius")) {
+            if (SetVerticesLockedInRadius(dabCenter, m_Brush.radius, true))
+                SetStatus(true, "Vertices locked.", "");
+            else
+                SetStatus(false, "", "Lock vertices failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Unlock In Radius")) {
+            if (SetVerticesLockedInRadius(dabCenter, m_Brush.radius, false))
+                SetStatus(true, "Vertices unlocked.", "");
+            else
+                SetStatus(false, "", "Unlock vertices failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Unlock All")) {
+            if (SetAllVerticesLocked(false))
+                SetStatus(true, "All vertices unlocked.", "");
+            else
+                SetStatus(false, "", "Unlock all failed.");
+        }
     }
 
     void SculptPanel::DrawViewport() {
@@ -495,9 +538,11 @@ namespace Sculpt {
         for (const SculptVertex& v : m_Mesh.vertices) {
             const ImVec2 p(center.x + v.position.x * scale,
                            center.y + v.position.z * scale);
-            const ImU32 col = v.mask > 0.0f
-                                  ? IM_COL32(255, 120, 120, 255)
-                                  : IM_COL32(200, 200, 200, 255);
+            const ImU32 col = v.locked
+                                  ? IM_COL32(110, 140, 190, 255)
+                                  : (v.mask > 0.0f
+                                         ? IM_COL32(255, 120, 120, 255)
+                                         : IM_COL32(200, 200, 200, 255));
             dl->AddCircleFilled(p, 3.0f, col);
         }
         // Brush center marker.

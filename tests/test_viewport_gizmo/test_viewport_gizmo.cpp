@@ -13907,6 +13907,72 @@ TEST(SculptPanel, GrabBrushUsesExplicitAndStrokeDelta) {
     EXPECT_NEAR(strokePanel.Mesh().vertices[0].position.x, 0.125f, 1e-5f);
 }
 
+TEST(SculptPanel, LockVerticesInRadiusAndAll) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+    const size_t undoStart = panel.UndoDepth();
+
+    // Lock only vertex 0 (within 0.5 of (-1,0,-1)).
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, true));
+    EXPECT_TRUE(panel.Mesh().vertices[0].locked);
+    EXPECT_FALSE(panel.Mesh().vertices[1].locked);
+    EXPECT_FALSE(panel.Mesh().vertices[2].locked);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+
+    // Re-locking the same vertex changes nothing -> no extra undo step.
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, true));
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+
+    // Locked vertices are skipped by sculpt brushes.
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 0.0f);
+
+    // Unlock restores sculpting; undo brings the lock back.
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, false));
+    EXPECT_FALSE(panel.Mesh().vertices[0].locked);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 2u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_TRUE(panel.Mesh().vertices[0].locked);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_FALSE(panel.Mesh().vertices[0].locked);
+
+    // Lock all, then unlock all.
+    ASSERT_TRUE(panel.SetAllVerticesLocked(true));
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_TRUE(v.locked);
+    const size_t undoAllLocked = panel.UndoDepth();
+    ASSERT_TRUE(panel.SetAllVerticesLocked(true)); // no change
+    EXPECT_EQ(panel.UndoDepth(), undoAllLocked);
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 0.0f);
+
+    ASSERT_TRUE(panel.SetAllVerticesLocked(false));
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_FALSE(v.locked);
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+
+    // Invalid inputs reject.
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 1.0f,
+        true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), 0.0f, true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), -1.0f, true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), std::numeric_limits<float>::quiet_NaN(),
+        true));
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(panel.SetAllVerticesLocked(true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), 5.0f, true));
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
