@@ -35,6 +35,8 @@ namespace MaterialGraph {
             case MaterialNodeKind::Sine: return "Sine";
             case MaterialNodeKind::Dot: return "Dot";
             case MaterialNodeKind::Normalize: return "Normalize";
+            case MaterialNodeKind::Noise: return "Noise";
+            case MaterialNodeKind::Fract: return "Fract";
             case MaterialNodeKind::Count: break;
         }
         return "";

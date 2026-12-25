@@ -91,6 +91,8 @@ namespace MaterialGraph {
         Sine,
         Dot,
         Normalize,
+        Noise,
+        Fract,
         Count
     };
 
@@ -189,6 +191,12 @@ namespace MaterialGraph {
             set(MaterialNodeKind::Normalize, "Normalize", "Math",
                 {{"In", MaterialValueType::Vec3, false}},
                 {{"Result", MaterialValueType::Vec3, false}});
+            set(MaterialNodeKind::Noise, "Noise", "Procedural",
+                {{"UV", MaterialValueType::Vec2, true}},
+                {{"Value", MaterialValueType::Float, false}});
+            set(MaterialNodeKind::Fract, "Fract", "Math",
+                {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
             return d;
         }();
         const size_t index = static_cast<size_t>(kind);
@@ -546,6 +554,9 @@ namespace MaterialGraph {
                 break;
             case MaterialNodeKind::Power:
                 node.values[0] = 2.0f;
+                break;
+            case MaterialNodeKind::Noise:
+                node.values[0] = 1.0f;
                 break;
             default:
                 break;
