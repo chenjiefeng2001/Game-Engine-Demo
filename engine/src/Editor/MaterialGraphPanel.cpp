@@ -1173,6 +1173,18 @@ void MaterialGraphPanel::DrawInspector() {
             }
             break;
         }
+        case MaterialNodeKind::Step: {
+            float edge = node->values[0];
+            if (ImGui::DragFloat("Edge", &edge, 0.01f)) {
+                if (m_State.SetNodeValue(nodeId, 0, edge)) {
+                    MarkGraphEdited();
+                    SetStatus(true, "Step edge updated.", "");
+                } else {
+                    SetStatus(false, "", "Step edge rejected.");
+                }
+            }
+            break;
+        }
         default:
             break;
     }

@@ -39,6 +39,9 @@ namespace MaterialGraph {
             case MaterialNodeKind::Fract: return "Fract";
             case MaterialNodeKind::Fresnel: return "Fresnel";
             case MaterialNodeKind::Checker: return "Checker";
+            case MaterialNodeKind::Abs: return "Abs";
+            case MaterialNodeKind::Saturate: return "Saturate";
+            case MaterialNodeKind::Step: return "Step";
             case MaterialNodeKind::Count: break;
         }
         return "";
