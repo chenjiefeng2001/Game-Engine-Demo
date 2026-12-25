@@ -7239,6 +7239,100 @@ TEST(EditorAnimationTimelineState, TrackFlagCommandsAndLockGating) {
     EXPECT_TRUE(state.MoveSelectedTrack(1));
 }
 
+TEST(EditorAnimationTimelineState, RetimeTimelineAndSortEvents) {
+    namespace A = Engine::Animation;
+    A::EditorAnimationTimelineState state;
+    const uint32 trackA =
+        state.AddTrack("A", Engine::AnimationPropertyType::Float);
+    const uint32 trackB =
+        state.AddTrack("B", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(trackA, 0u);
+    ASSERT_NE(trackB, 0u);
+    ASSERT_NE(state.AddKeyframe(trackA, 0.0f, {0, 0, 0, 1}), 0u);
+    ASSERT_NE(state.AddKeyframe(trackA, 1.0f, {1, 0, 0, 1}), 0u);
+    ASSERT_NE(state.AddKeyframe(trackB, 2.0f, {2, 0, 0, 1}), 0u);
+    state.Timeline().duration = 2.0f;
+    ASSERT_NE(state.AddMarker(1.0f, "Marker"), 0u);
+    ASSERT_NE(state.AddEvent(1.5f, "Late", ""), 0u);
+    ASSERT_NE(state.AddEvent(0.5f, "Early", ""), 0u);
+    ASSERT_NE(state.AddRange(1.0f, 2.0f, "Range"), 0u);
+
+    // AddEvent keeps the event list time-sorted.
+    ASSERT_EQ(state.Timeline().events.size(), 2u);
+    EXPECT_EQ(state.Timeline().events[0].name, "Early");
+    EXPECT_FLOAT_EQ(state.Timeline().events[0].time, 0.5f);
+    EXPECT_EQ(state.Timeline().events[1].name, "Late");
+    EXPECT_FLOAT_EQ(state.Timeline().events[1].time, 1.5f);
+
+    // Identity and invalid arguments reject without pushing history.
+    const size_t undoBefore = state.UndoDepth();
+    EXPECT_FALSE(state.RetimeTimeline(1.0f, 0.0f));
+    EXPECT_FALSE(state.RetimeTimeline(0.0f, 0.0f));
+    EXPECT_FALSE(state.RetimeTimeline(-2.0f, 0.0f));
+    EXPECT_FALSE(state.RetimeTimeline(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f));
+    EXPECT_FALSE(state.RetimeTimeline(
+        1.0f, std::numeric_limits<float>::infinity()));
+    // Negative key times reject and leave the timeline untouched.
+    EXPECT_FALSE(state.RetimeTimeline(1.0f, -1.0f));
+    EXPECT_EQ(state.UndoDepth(), undoBefore);
+    EXPECT_FLOAT_EQ(state.Timeline().duration, 2.0f);
+    EXPECT_FLOAT_EQ(
+        A::FindEditorAnimationTrack(state.Timeline(), trackA)
+            ->keyframes[0].time,
+        0.0f);
+
+    // Retime by scale 2, offset 0.5: every time value and the duration scale.
+    ASSERT_TRUE(state.RetimeTimeline(2.0f, 0.5f));
+    const A::EditorAnimationTimeline& retimed = state.Timeline();
+    const A::EditorAnimationTrack* a =
+        A::FindEditorAnimationTrack(retimed, trackA);
+    ASSERT_NE(a, nullptr);
+    ASSERT_EQ(a->keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(a->keyframes[0].time, 0.5f);
+    EXPECT_FLOAT_EQ(a->keyframes[1].time, 2.5f);
+    const A::EditorAnimationTrack* b =
+        A::FindEditorAnimationTrack(retimed, trackB);
+    ASSERT_NE(b, nullptr);
+    EXPECT_FLOAT_EQ(b->keyframes[0].time, 4.5f);
+    ASSERT_EQ(retimed.markers.size(), 1u);
+    EXPECT_FLOAT_EQ(retimed.markers[0].time, 2.5f);
+    ASSERT_EQ(retimed.events.size(), 2u);
+    EXPECT_EQ(retimed.events[0].name, "Early");
+    EXPECT_FLOAT_EQ(retimed.events[0].time, 1.5f);
+    EXPECT_EQ(retimed.events[1].name, "Late");
+    EXPECT_FLOAT_EQ(retimed.events[1].time, 3.5f);
+    ASSERT_EQ(retimed.ranges.size(), 1u);
+    EXPECT_FLOAT_EQ(retimed.ranges[0].startTime, 2.5f);
+    EXPECT_FLOAT_EQ(retimed.ranges[0].endTime, 4.5f);
+    EXPECT_FLOAT_EQ(retimed.duration, 4.5f);
+    EXPECT_TRUE(retimed.IsValid());
+
+    // Undo restores every time value and the duration; redo re-applies.
+    ASSERT_TRUE(state.Undo());
+    EXPECT_FLOAT_EQ(state.Timeline().duration, 2.0f);
+    EXPECT_FLOAT_EQ(
+        A::FindEditorAnimationTrack(state.Timeline(), trackA)
+            ->keyframes[0].time,
+        0.0f);
+    EXPECT_FLOAT_EQ(state.Timeline().markers[0].time, 1.0f);
+    EXPECT_FLOAT_EQ(state.Timeline().ranges[0].endTime, 2.0f);
+    ASSERT_TRUE(state.Redo());
+    EXPECT_FLOAT_EQ(state.Timeline().duration, 4.5f);
+
+    // A negative resulting duration rejects without pushing history.
+    A::EditorAnimationTimelineState emptyState;
+    ASSERT_NE(emptyState.AddTrack("Idle", Engine::AnimationPropertyType::Float),
+              0u);
+    emptyState.Timeline().duration = 1.0f;
+    const size_t emptyUndo = emptyState.UndoDepth();
+    EXPECT_FALSE(emptyState.RetimeTimeline(1.0f, -2.0f));
+    EXPECT_FLOAT_EQ(emptyState.Timeline().duration, 1.0f);
+    EXPECT_EQ(emptyState.UndoDepth(), emptyUndo);
+    ASSERT_TRUE(emptyState.RetimeTimeline(2.0f, 0.5f));
+    EXPECT_FLOAT_EQ(emptyState.Timeline().duration, 2.5f);
+}
+
 TEST(EditorAnimationTimelineState, MoveSelectedTrackReordersWithUndo) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimelineState state;

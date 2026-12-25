@@ -515,6 +515,29 @@ namespace Animation {
             return true;
         }
 
+        // ── Timeline-level retime (9.522) ──
+        // Retimes the whole timeline (every track's keyframes, markers,
+        // events and ranges) with time' = time * scale + offset and scales
+        // the duration the same way. Rejects non-finite scale/offset,
+        // scale <= 0, the identity transform, negative key times and invalid
+        // results without pushing undo history.
+        bool RetimeTimeline(float32 scale, float32 offset) {
+            if (!std::isfinite(scale) || scale <= 0.0f ||
+                !std::isfinite(offset) || (scale == 1.0f && offset == 0.0f))
+                return false;
+            EditorAnimationTimeline working = m_Timeline;
+            if (!RetimingEditorAnimationTimeline(working, scale, offset))
+                return false;
+            working.duration = working.duration * scale + offset;
+            if (!std::isfinite(working.duration) || working.duration < 0.0f)
+                return false;
+            if (!working.IsValid()) return false;
+            PushUndo(m_Timeline);
+            m_Redo.clear();
+            m_Timeline = std::move(working);
+            return true;
+        }
+
         // ── Marker / range / event commands (9.508) ──
         bool SelectMarker(uint32 markerId) {
             for (const EditorAnimationMarker& marker :
@@ -687,6 +710,7 @@ namespace Animation {
             event.name = name;
             event.payload = payload;
             m_Timeline.events.push_back(event);
+            SortEditorAnimationEvents(m_Timeline.events);
             if (!m_Timeline.IsValid()) { m_Timeline = before; return 0; }
             PushUndo(before);
             m_Redo.clear();

@@ -398,6 +398,13 @@ namespace Animation {
                 SetStatus(false, "", "Retime failed.");
         }
         ImGui::SameLine();
+        if (ImGui::Button("Retime Timeline")) {
+            if (m_State.RetimeTimeline(m_RetimeScale, m_RetimeOffset))
+                SetStatus(true, "Timeline retimed.", "");
+            else
+                SetStatus(false, "", "Retime timeline failed.");
+        }
+        ImGui::SameLine();
         if (ImGui::Button("Reverse @ Duration")) {
             if (m_State.ReverseSelectedTrack(m_State.Timeline().duration))
                 SetStatus(true, "Track reversed.", "");
