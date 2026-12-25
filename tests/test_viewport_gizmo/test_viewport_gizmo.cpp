@@ -55,6 +55,7 @@ extern "C" {
 #include "Engine/Editor/EditorMeshCircleSelect.h"
 #include "Engine/Editor/EditorMeshLassoSelect.h"
 #include "Engine/Editor/EditorMeshOrigin.h"
+#include "Engine/Editor/EditorMeshSort.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 #include "Engine/Editor/EditorMeshCleanup.h"
 #include "Engine/Editor/Animation/EditorAnimationTimeline.h"
@@ -10737,6 +10738,118 @@ TEST(EditorMeshModifierSerialization, ConvexHullOperationAndModifier) {
     ASSERT_NE(mc->GetMesh(), nullptr);
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
     EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 6u);
+}
+
+TEST(EditorMeshSort, SortsVerticesFacesAndMaterials) {
+    using namespace Engine;
+    // Two quad faces along X with reversed vertex order per face.
+    std::vector<Vertex3D> vertices(6);
+    vertices[0].position = Vec3(2, 0, 0); // far
+    vertices[1].position = Vec3(3, 0, 0);
+    vertices[2].position = Vec3(2, 1, 0);
+    vertices[3].position = Vec3(0, 0, 0); // near
+    vertices[4].position = Vec3(1, 0, 0);
+    vertices[5].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    vertices[0].color = Vec4(9, 0, 0, 1);
+    Mesh mesh(vertices, {0, 1, 2, 3, 4, 5});
+    mesh.SetVertexFlags({10, 11, 12, 13, 14, 15});
+    ASSERT_TRUE(SortMeshVerticesByAxis(mesh, Vec3(0, 0, 0), 0, false));
+    // Stable ascending by x: v3,v5 (x=0), v4 (x=1), v0,v2 (x=2), v1 (x=3).
+    EXPECT_EQ(mesh.GetVertices()[0].position.x, 0.0f);
+    EXPECT_EQ(mesh.GetVertices()[1].position.x, 0.0f);
+    EXPECT_EQ(mesh.GetVertices()[2].position.x, 1.0f);
+    EXPECT_EQ(mesh.GetVertices()[3].position.x, 2.0f);
+    EXPECT_EQ(mesh.GetVertices()[4].position.x, 2.0f);
+    EXPECT_EQ(mesh.GetVertices()[5].position.x, 3.0f);
+    EXPECT_EQ(mesh.GetVertexFlags(),
+              (std::vector<uint8_t>{13, 15, 14, 10, 12, 11}));
+    // Old triangles (0,1,2),(3,4,5) remap through order [3,5,4,0,2,1].
+    EXPECT_EQ(mesh.GetIndices(),
+              (std::vector<uint32>{3, 5, 4, 0, 2, 1}));
+    EXPECT_TRUE(ValidateMeshIndices(mesh));
+    EXPECT_FALSE(SortMeshVerticesByAxis(mesh, Vec3(0, 0, 0), 0, false));
+
+    Mesh faceMesh = MakeUnitOpenQuad(0.0f, false);
+    std::vector<Vertex3D> wide(6);
+    wide[0].position = Vec3(5, 0, 0);
+    wide[1].position = Vec3(6, 0, 0);
+    wide[2].position = Vec3(5, 1, 0);
+    wide[3].position = Vec3(0, 0, 0);
+    wide[4].position = Vec3(1, 0, 0);
+    wide[5].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : wide) v.normal = Vec3(0, 0, 1);
+    Mesh faces(wide, {0, 1, 2, 3, 4, 5});
+    ASSERT_TRUE(AssignMeshFaceMaterial(faces, {0}, 7u));
+    ASSERT_TRUE(AssignMeshFaceMaterial(faces, {1}, 3u));
+    ASSERT_TRUE(SortMeshFacesByAxis(faces, Vec3(0, 0, 0), 0, false));
+    ASSERT_EQ(faces.GetIndices(), (std::vector<uint32>{3, 4, 5, 0, 1, 2}));
+    ASSERT_EQ(faces.GetSpans().size(), 2u);
+    EXPECT_EQ(faces.GetSpans()[0].materialIndex, 3u);
+    EXPECT_EQ(faces.GetSpans()[0].firstIndex, 0u);
+    EXPECT_EQ(faces.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(faces.GetSpans()[1].materialIndex, 7u);
+    EXPECT_EQ(faces.GetSpans()[1].firstIndex, 3u);
+    EXPECT_FALSE(SortMeshFacesByAxis(faces, Vec3(0, 0, 0), 0, false));
+    ASSERT_TRUE(SortMeshFacesByAxis(faces, Vec3(0, 0, 0), 0, true));
+    EXPECT_EQ(faces.GetSpans()[0].materialIndex, 7u);
+
+    Mesh singleMat = MakeUnitOpenQuad(0.0f, false);
+    ASSERT_TRUE(AssignMeshFaceMaterial(singleMat, {0, 1}, 4u));
+    Mesh interleaved = MakeUnitOpenQuad(0.0f, false);
+    std::vector<uint32> shuffled = {0, 1, 2, 0, 2, 3};
+    interleaved.SetIndices(shuffled);
+    ASSERT_TRUE(AssignMeshFaceMaterial(interleaved, {0}, 5u));
+    ASSERT_TRUE(AssignMeshFaceMaterial(interleaved, {1}, 2u));
+    ASSERT_TRUE(SortMeshFacesByMaterial(interleaved));
+    ASSERT_EQ(interleaved.GetSpans().size(), 2u);
+    EXPECT_EQ(interleaved.GetSpans()[0].materialIndex, 2u);
+    EXPECT_EQ(interleaved.GetSpans()[0].indexCount, 3u);
+    EXPECT_EQ(interleaved.GetSpans()[1].materialIndex, 5u);
+    EXPECT_EQ(interleaved.GetSpans()[1].firstIndex, 3u);
+    EXPECT_TRUE(ValidateMeshIndices(interleaved));
+    EXPECT_FALSE(SortMeshFacesByMaterial(singleMat)) // single material
+        << "single material must reject as a no-op";
+
+    Mesh rejected = MakeUnitOpenQuad();
+    EXPECT_FALSE(SortMeshVerticesByAxis(
+        rejected, Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 0,
+        false));
+    EXPECT_FALSE(SortMeshVerticesByAxis(rejected, Vec3(0, 0, 0), 3, false));
+    EXPECT_FALSE(SortMeshFacesByAxis(rejected, Vec3(0, 0, 0), -1, false));
+    Mesh invalid(rejected.GetVertices(), {0, 1, 9});
+    EXPECT_FALSE(SortMeshVerticesByAxis(invalid, Vec3(0, 0, 0), 0, false));
+    EXPECT_FALSE(SortMeshFacesByAxis(invalid, Vec3(0, 0, 0), 0, false));
+    EXPECT_FALSE(SortMeshFacesByMaterial(invalid));
+    Mesh empty(rejected.GetVertices(), {});
+    EXPECT_FALSE(SortMeshFacesByAxis(empty, Vec3(0, 0, 0), 0, false));
+    EXPECT_EQ(rejected.GetVertexCount(), 4u);
+
+    auto obj = std::make_shared<GameObject>("SortObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(mesh));
+    ViewportPanel vp("sort-elements");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.SortSelectedMeshVertices(0, true));
+    EXPECT_EQ(mc->GetMesh()->GetVertices()[0].position.x, 3.0f);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    EXPECT_FALSE(vp.SortSelectedMeshVertices(0, true));
+    mc->SetMesh(std::make_shared<Mesh>(faces));
+    ASSERT_TRUE(vp.SortSelectedMeshFaces(0, false));
+    EXPECT_EQ(mc->GetMesh()->GetSpans()[0].materialIndex, 3u);
+    EXPECT_FALSE(vp.SortSelectedMeshFacesByMaterial());
+    // A fresh unsorted copy for the viewport material sort.
+    Mesh freshInterleaved = MakeUnitOpenQuad(0.0f, false);
+    freshInterleaved.SetIndices(shuffled);
+    ASSERT_TRUE(AssignMeshFaceMaterial(freshInterleaved, {0}, 5u));
+    ASSERT_TRUE(AssignMeshFaceMaterial(freshInterleaved, {1}, 2u));
+    mc->SetMesh(std::make_shared<Mesh>(freshInterleaved));
+    ASSERT_TRUE(vp.SortSelectedMeshFacesByMaterial());
+    EXPECT_EQ(mc->GetMesh()->GetSpans()[0].materialIndex, 2u);
+    EXPECT_EQ(mc->GetMesh()->GetSpans()[1].materialIndex, 5u);
 }
 
 TEST(EditorMeshComponents, SplitRemoveSmallAndKeepLargest) {

@@ -6,6 +6,7 @@
 #include "Engine/Editor/EditorMeshCircleSelect.h"
 #include "Engine/Editor/EditorMeshLassoSelect.h"
 #include "Engine/Editor/EditorMeshOrigin.h"
+#include "Engine/Editor/EditorMeshSort.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 
 #define GLFW_INCLUDE_NONE
@@ -2686,6 +2687,29 @@ bool ViewportPanel::ConvexHullSelectedMesh() {
       true);
 }
 
+bool ViewportPanel::SortSelectedMeshVertices(int axis, bool descending) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return SortMeshVerticesByAxis(m, Vec3(0.0f, 0.0f, 0.0f), axis,
+                                      descending);
+      },
+      true);
+}
+
+bool ViewportPanel::SortSelectedMeshFaces(int axis, bool descending) {
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return SortMeshFacesByAxis(m, Vec3(0.0f, 0.0f, 0.0f), axis,
+                                   descending);
+      },
+      true);
+}
+
+bool ViewportPanel::SortSelectedMeshFacesByMaterial() {
+  return ApplyMeshEdit(
+      [](Mesh& m) { return SortMeshFacesByMaterial(m); }, true);
+}
+
 bool ViewportPanel::ClipSelectedMeshByPlane(const Vec3& planePoint,
                                             const Vec3& planeNormal,
                                             bool keepPositive, bool fillCap) {
@@ -4413,6 +4437,33 @@ void ViewportPanel::HandleViewportContextMenu() {
           SolidifySelectedMesh(0.1f);
         if (ImGui::MenuItem("Convex Hull", nullptr, false, canEdit))
           ConvexHullSelectedMesh();
+        if (ImGui::BeginMenu("Sort Elements", canEdit)) {
+          if (ImGui::BeginMenu("Vertices by Axis")) {
+            if (ImGui::MenuItem("X Ascending"))
+              SortSelectedMeshVertices(0, false);
+            if (ImGui::MenuItem("Y Ascending"))
+              SortSelectedMeshVertices(1, false);
+            if (ImGui::MenuItem("Z Ascending"))
+              SortSelectedMeshVertices(2, false);
+            if (ImGui::MenuItem("X Descending"))
+              SortSelectedMeshVertices(0, true);
+            ImGui::EndMenu();
+          }
+          if (ImGui::BeginMenu("Faces by Axis")) {
+            if (ImGui::MenuItem("X Ascending"))
+              SortSelectedMeshFaces(0, false);
+            if (ImGui::MenuItem("Y Ascending"))
+              SortSelectedMeshFaces(1, false);
+            if (ImGui::MenuItem("Z Ascending"))
+              SortSelectedMeshFaces(2, false);
+            if (ImGui::MenuItem("X Descending"))
+              SortSelectedMeshFaces(0, true);
+            ImGui::EndMenu();
+          }
+          if (ImGui::MenuItem("Faces by Material"))
+            SortSelectedMeshFacesByMaterial();
+          ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Clip Plane (Origin)", canEdit)) {
           if (ImGui::MenuItem("+X"))
             ClipSelectedMeshByPlane(Vec3(0, 0, 0), Vec3(1, 0, 0), true, true);

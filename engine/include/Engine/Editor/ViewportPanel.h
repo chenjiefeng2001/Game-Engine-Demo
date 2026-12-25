@@ -365,6 +365,13 @@ namespace Engine {
         /// Solidifies the whole selected mesh by @p thickness inward.
         bool SolidifySelectedMesh(float thickness);
         bool ConvexHullSelectedMesh();
+        /// Sorts the selected mesh's vertices (all modes) by the signed
+        /// offset from the mesh origin along @p axis (undoable).
+        bool SortSelectedMeshVertices(int axis, bool descending = false);
+        /// Sorts the selected mesh's faces by centroid offset along @p axis.
+        bool SortSelectedMeshFaces(int axis, bool descending = false);
+        /// Groups the selected mesh's faces by material slot.
+        bool SortSelectedMeshFacesByMaterial();
         /// Clips the whole selected mesh by a world/local plane.
         bool ClipSelectedMeshByPlane(const Vec3& planePoint,
                                      const Vec3& planeNormal,
