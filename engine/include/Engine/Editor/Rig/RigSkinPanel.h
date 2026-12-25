@@ -78,6 +78,17 @@ namespace Rig {
         /// Removes the selected bone (and descendants) from the rig while
         /// remapping skin weights into the surviving root.
         bool RemoveSelectedBone();
+        /// Adds a new bone named @p name as a child of the selected bone (or
+        /// as a root when no bone is selected) with an identity local
+        /// transform, syncs the skin document's bone count and clears stale
+        /// pose evaluation. Returns the new bone id, or 0 on failure (empty
+        /// or duplicate name, invalid state).
+        uint32 AddChildBoneToSelected(const std::string& name);
+        /// Reparents the selected bone to the bone with id @p newParentBoneId
+        /// (0 makes it a root). Rejects when no bone is selected, the parent
+        /// id is unknown, the parent is unchanged, or the move would create a
+        /// cycle. Clears stale pose evaluation on success.
+        bool ReparentSelectedBone(uint32 newParentBoneId);
         bool HasPoseClipboard() const { return m_PoseClipboard.IsValid(); }
         bool EvaluatePoseSkinning();
         bool HasPoseEvaluation() const { return m_HasPoseEvaluation; }
@@ -110,6 +121,7 @@ namespace Rig {
         int m_InfluenceSlot = 0;
         int m_InfluenceBone = 0;
         float m_InfluenceWeight = 0.5f;
+        int m_ReparentParentId = 0;
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         char m_SkinFilePath[260] = "rig_skin_weights.json";
