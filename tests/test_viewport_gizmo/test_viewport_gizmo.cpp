@@ -14057,6 +14057,71 @@ TEST(SculptPanel, PaintMaskInRadiusRespectsLocks) {
     EXPECT_EQ(panel.UndoDepth(), undoInvalid);
 }
 
+TEST(SculptPanel, BrushOutlineCentersAndMirrorAxes) {
+    namespace S = Engine::Sculpt;
+    // Pure helper: mirrors on enabled axes in mask order with dedupe.
+    S::SculptBrushParams params;
+    params.center = Engine::Vec3(1, 2, 3);
+    Engine::Vec3 centers[8];
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, centers), 1);
+    EXPECT_FLOAT_EQ(centers[0].x, 1.0f);
+    EXPECT_FLOAT_EQ(centers[0].y, 2.0f);
+    EXPECT_FLOAT_EQ(centers[0].z, 3.0f);
+
+    params.mirrorMask = 1u; // X
+    ASSERT_EQ(S::CollectSculptBrushCenters(params, centers), 2);
+    EXPECT_FLOAT_EQ(centers[0].x, 1.0f);
+    EXPECT_FLOAT_EQ(centers[1].x, -1.0f);
+    EXPECT_FLOAT_EQ(centers[1].y, 2.0f);
+
+    params.mirrorMask = 3u; // X + Y -> four quadrants
+    ASSERT_EQ(S::CollectSculptBrushCenters(params, centers), 4);
+    EXPECT_FLOAT_EQ(centers[2].x, 1.0f);
+    EXPECT_FLOAT_EQ(centers[2].y, -2.0f);
+    EXPECT_FLOAT_EQ(centers[3].x, -1.0f);
+    EXPECT_FLOAT_EQ(centers[3].y, -2.0f);
+
+    // Center on a mirror plane dedupes the mirrored copies:
+    // (0,2,3), (0,-2,3), (0,2,-3), (0,-2,-3).
+    params.center = Engine::Vec3(0, 2, 3);
+    params.mirrorMask = 7u;
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, centers), 4);
+
+    // Non-finite centres / null output yield zero centers.
+    params.center =
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0);
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, centers), 0);
+    params.center = Engine::Vec3(1, 2, 3);
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, nullptr), 0);
+
+    // Panel outline centers follow BrushCenter() and mirrorMask.
+    S::SculptPanel panel;
+    ASSERT_TRUE(panel.PickBrushCenterAt(240.0f, 60.0f, 400.0f, 200.0f));
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+    panel.Brush().mirrorMask = 0u;
+    auto outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 1u);
+    EXPECT_FLOAT_EQ(outline[0].x, 1.0f);
+    EXPECT_FLOAT_EQ(outline[0].z, -1.0f);
+
+    panel.Brush().mirrorMask = 1u; // X mirror -> two rings
+    outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 2u);
+    EXPECT_FLOAT_EQ(outline[1].x, -1.0f);
+    EXPECT_FLOAT_EQ(outline[1].z, -1.0f);
+
+    // Y mirror of a y = 0 center coincides with the base center (dedupe).
+    panel.Brush().mirrorMask = 3u;
+    outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 2u);
+
+    // X+Y+Z on (1,0,-1): 4 distinct centers.
+    panel.Brush().mirrorMask = 7u;
+    outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 4u);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

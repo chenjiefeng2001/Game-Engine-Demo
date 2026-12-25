@@ -292,6 +292,14 @@ namespace Sculpt {
         return true;
     }
 
+    std::vector<Vec3> SculptPanel::BrushOutlineCenters() const {
+        SculptBrushParams params = m_Brush;
+        params.center = BrushCenter();
+        Vec3 centers[8];
+        const int count = CollectSculptBrushCenters(params, centers);
+        return std::vector<Vec3>(centers, centers + count);
+    }
+
     bool SculptPanel::ViewportPointToBrushCenter(float localX, float localY,
                                                  float viewportWidth,
                                                  float viewportHeight,
@@ -564,10 +572,20 @@ namespace Sculpt {
                                          : IM_COL32(200, 200, 200, 255));
             dl->AddCircleFilled(p, 3.0f, col);
         }
-        // Brush center marker.
-        dl->AddCircle(ImVec2(center.x + m_BrushCenter[0] * scale,
-                             center.y + m_BrushCenter[2] * scale),
-                      4.0f, IM_COL32(255, 220, 90, 255), 0, 1.5f);
+        // Brush outline rings at the brush center and its mirror axes, plus
+        // the brush center dot.
+        const float outlineRadius = m_Brush.radius * scale;
+        if (std::isfinite(outlineRadius) && outlineRadius > 0.0f) {
+            for (const Vec3& outline : BrushOutlineCenters()) {
+                dl->AddCircle(ImVec2(center.x + outline.x * scale,
+                                     center.y + outline.z * scale),
+                              outlineRadius, IM_COL32(255, 220, 90, 120), 0,
+                              1.5f);
+            }
+        }
+        dl->AddCircleFilled(ImVec2(center.x + m_BrushCenter[0] * scale,
+                                   center.y + m_BrushCenter[2] * scale),
+                            4.0f, IM_COL32(255, 220, 90, 255));
         // Press-drag-release inside the viewport sculpts at the pointer:
         // press starts a stroke at the picked center, dragging appends
         // stroke points, release applies the whole stroke.
