@@ -427,17 +427,26 @@ namespace MaterialGraph {
             return true;
         }
 
-        bool PreviewMoveSelection(const Vec2& delta) {
+        /// Moves the selection preview by @p delta relative to the drag start.
+        /// When @p gridSize > 0 each resulting node position snaps to the
+        /// nearest multiple of the grid (matches SnapSelectedNodesToGrid).
+        /// Grid sizes that are non-finite or negative are rejected.
+        bool PreviewMoveSelection(const Vec2& delta, float32 gridSize = 0.0f) {
             if (!m_Dragging || !std::isfinite(delta.x) ||
-                !std::isfinite(delta.y))
+                !std::isfinite(delta.y) || !std::isfinite(gridSize) ||
+                gridSize < 0.0f)
                 return false;
             MaterialGraph preview = m_DragBackup;
             bool moved = false;
             for (uint32 id : m_SelectedNodes) {
                 MaterialNode* node = FindMaterialNode(preview, id);
                 if (!node) continue;
-                const Vec2 next(node->position.x + delta.x,
-                                node->position.y + delta.y);
+                Vec2 next(node->position.x + delta.x,
+                          node->position.y + delta.y);
+                if (gridSize > 0.0f) {
+                    next = Vec2(std::round(next.x / gridSize) * gridSize,
+                                std::round(next.y / gridSize) * gridSize);
+                }
                 if (!std::isfinite(next.x) || !std::isfinite(next.y))
                     return false;
                 if (!(next == node->position)) moved = true;

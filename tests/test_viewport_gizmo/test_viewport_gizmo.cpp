@@ -6173,6 +6173,54 @@ TEST(MaterialGraphEditorState, DragPreviewCommitCancelAndGuards) {
     EXPECT_EQ(editor.Graph().nextNodeId, hashBefore);
 }
 
+TEST(MaterialGraphEditorState, DragPreviewGridSnap) {
+    using namespace Engine::MaterialGraph;
+    MaterialGraphEditorState editor;
+    const uint32 a = editor.AddNode(MaterialNodeKind::Color,
+                                    Engine::Vec2(10, 20));
+    const uint32 b = editor.AddNode(MaterialNodeKind::Color,
+                                    Engine::Vec2(100, 40));
+    ASSERT_NE(a, 0u);
+    ASSERT_NE(b, 0u);
+    ASSERT_TRUE(editor.SelectNode(a));
+    ASSERT_TRUE(editor.SelectNode(b, true));
+
+    // Invalid grid sizes reject without changing the preview.
+    ASSERT_TRUE(editor.BeginNodeDrag());
+    EXPECT_FALSE(editor.PreviewMoveSelection(
+        Engine::Vec2(25, -5),
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(editor.PreviewMoveSelection(Engine::Vec2(25, -5), -10.0f));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 10.0f, 1e-5f);
+
+    // Grid 50: a (10,20)+(25,-5) = (35,15) -> (50, 0);
+    //          b (100,40)+(25,-5) = (125,35) -> (150, 50).
+    ASSERT_TRUE(editor.PreviewMoveSelection(Engine::Vec2(25, -5), 50.0f));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 50.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.x, 150.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.y, 50.0f, 1e-5f);
+    // Repeating the same delta/grid is idempotent (same snapped preview).
+    EXPECT_TRUE(editor.PreviewMoveSelection(Engine::Vec2(25, -5), 50.0f));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 50.0f, 1e-5f);
+    // Ending the drag commits the snapped positions as one undo step.
+    ASSERT_TRUE(editor.EndNodeDrag(true));
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 50.0f, 1e-5f);
+    ASSERT_TRUE(editor.Undo());
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), a)->position.x, 10.0f, 1e-5f);
+    EXPECT_NEAR(FindMaterialNode(editor.Graph(), b)->position.y, 40.0f, 1e-5f);
+
+    // Panel drag-snap toggle feeds the effective grid size.
+    Engine::MaterialGraphPanel panel;
+    EXPECT_FALSE(panel.SnapDragToGrid());
+    EXPECT_FLOAT_EQ(panel.SnapDragGridSize(), 0.0f);
+    panel.SetSnapDragToGrid(true);
+    EXPECT_TRUE(panel.SnapDragToGrid());
+    EXPECT_FLOAT_EQ(panel.SnapDragGridSize(), 50.0f);
+    panel.SetSnapDragToGrid(false);
+    EXPECT_FLOAT_EQ(panel.SnapDragGridSize(), 0.0f);
+}
+
 TEST(MaterialGraphEditorState, ClipboardDuplicateAndDeleteSelection) {
     using namespace Engine::MaterialGraph;
     MaterialGraphEditorState editor;

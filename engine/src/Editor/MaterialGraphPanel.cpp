@@ -411,6 +411,8 @@ void MaterialGraphPanel::DrawToolbar() {
     ImGui::InputFloat("##MaterialSnapGrid", &m_SnapGridSize, 0.0f, 0.0f,
                       "%.1f");
     ImGui::SameLine();
+    ImGui::Checkbox("Snap Drag", &m_SnapDragToGrid);
+    ImGui::SameLine();
     if (ImGui::Button("Snap Grid")) {
         if (SnapSelectedNodesToGrid(m_SnapGridSize))
             SetStatus(true, "Selection snapped to grid.", "");
@@ -503,7 +505,7 @@ void MaterialGraphPanel::DrawCanvas() {
             const Vec2 delta(worldMouse.x - m_DragStartWorld.x,
                              worldMouse.y - m_DragStartWorld.y);
             if (!(delta == m_DragTotalDelta)) {
-                if (m_State.PreviewMoveSelection(delta))
+                if (m_State.PreviewMoveSelection(delta, SnapDragGridSize()))
                     m_DragTotalDelta = delta;
             }
         }
