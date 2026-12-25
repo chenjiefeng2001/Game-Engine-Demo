@@ -150,13 +150,26 @@ namespace Animation {
         return SampleSelectedTrackAt(m_Playhead, outValues);
     }
 
+    namespace {
+        bool IsUsablePlaybackRange(const EditorAnimationTimeline& timeline,
+                                   float32 start, float32 end) {
+            return std::isfinite(timeline.duration) && timeline.duration > 0.0f &&
+                   std::isfinite(start) && std::isfinite(end) &&
+                   start >= 0.0f && end > start && end <= timeline.duration;
+        }
+    }
+
     bool AnimationTimelinePanel::SetPlayhead(float32 time) {
         if (!std::isfinite(time) || time < 0.0f) return false;
         m_Playhead = time;
         const EditorAnimationTimeline& timeline = m_State.Timeline();
         if (m_Playing && timeline.loopMode == AnimationLoopMode::Once &&
-            timeline.duration > 0.0f && m_Playhead >= timeline.duration)
-            m_Playing = false;
+            timeline.duration > 0.0f) {
+            const float32 end = m_PlaybackRangeEnabled
+                                    ? m_PlaybackRangeEnd
+                                    : timeline.duration;
+            if (m_Playhead >= end) m_Playing = false;
+        }
         return true;
     }
 
@@ -170,10 +183,38 @@ namespace Animation {
         const float32 time = duration * (clamped / width);
         if (!std::isfinite(time) || time < 0.0f) return false;
         m_Playhead = time;
-        if (m_Playing && m_State.Timeline().loopMode == AnimationLoopMode::Once &&
-            m_Playhead >= duration)
-            m_Playing = false;
+        if (m_Playing && m_State.Timeline().loopMode == AnimationLoopMode::Once) {
+            const float32 end = m_PlaybackRangeEnabled
+                                    ? m_PlaybackRangeEnd
+                                    : duration;
+            if (m_Playhead >= end) m_Playing = false;
+        }
         return true;
+    }
+
+    bool AnimationTimelinePanel::SetPlaybackRange(float32 start, float32 end) {
+        const EditorAnimationTimeline& timeline = m_State.Timeline();
+        if (!IsUsablePlaybackRange(timeline, start, end)) return false;
+        m_PlaybackRangeStart = start;
+        m_PlaybackRangeEnd = end;
+        m_PlaybackRangeEnabled = true;
+        return true;
+    }
+
+    void AnimationTimelinePanel::ClearPlaybackRange() {
+        m_PlaybackRangeEnabled = false;
+        m_PlaybackRangeStart = 0.0f;
+        m_PlaybackRangeEnd = 0.0f;
+    }
+
+    bool AnimationTimelinePanel::UseSelectedRangeForPlayback() {
+        const uint32 rangeId = m_State.GetSelection().rangeId;
+        if (rangeId == 0u) return false;
+        for (const EditorAnimationRange& range : m_State.Timeline().ranges) {
+            if (range.id != rangeId) continue;
+            return SetPlaybackRange(range.startTime, range.endTime);
+        }
+        return false;
     }
 
     bool AnimationTimelinePanel::TogglePlayback() {
@@ -184,6 +225,21 @@ namespace Animation {
         const EditorAnimationTimeline& timeline = m_State.Timeline();
         if (!std::isfinite(timeline.duration) || timeline.duration <= 0.0f)
             return false;
+        if (m_PlaybackRangeEnabled) {
+            if (!IsUsablePlaybackRange(timeline, m_PlaybackRangeStart,
+                                       m_PlaybackRangeEnd))
+                return false;
+            if (m_Playhead < m_PlaybackRangeStart ||
+                m_Playhead >= m_PlaybackRangeEnd) {
+                m_Playhead = m_PlaybackRangeStart;
+                m_PlaybackDirection = 1.0f;
+            } else if (!std::isfinite(m_PlaybackDirection) ||
+                       m_PlaybackDirection == 0.0f) {
+                m_PlaybackDirection = 1.0f;
+            }
+            m_Playing = true;
+            return true;
+        }
         if (timeline.loopMode == AnimationLoopMode::Once &&
             m_Playhead >= timeline.duration) {
             m_Playhead = 0.0f;
@@ -202,6 +258,31 @@ namespace Animation {
         if (!std::isfinite(timeline.duration) || timeline.duration <= 0.0f) {
             m_Playing = false;
             return false;
+        }
+        if (m_PlaybackRangeEnabled) {
+            if (!IsUsablePlaybackRange(timeline, m_PlaybackRangeStart,
+                                       m_PlaybackRangeEnd))
+                return false;
+            const float32 oldPlayhead = m_Playhead;
+            const float32 oldDirection = m_PlaybackDirection;
+            float32 startPlayhead = m_Playhead;
+            if (startPlayhead < m_PlaybackRangeStart)
+                startPlayhead = m_PlaybackRangeStart;
+            else if (startPlayhead > m_PlaybackRangeEnd)
+                startPlayhead = m_PlaybackRangeEnd;
+            float32 nextPlayhead = startPlayhead;
+            float32 nextDirection = m_PlaybackDirection;
+            bool reachedEnd = false;
+            if (!AdvanceEditorAnimationPlayheadInRange(
+                    nextPlayhead, nextDirection, deltaSeconds,
+                    m_PlaybackRangeStart, m_PlaybackRangeEnd,
+                    timeline.loopMode, reachedEnd))
+                return false;
+            m_Playhead = nextPlayhead;
+            m_PlaybackDirection = nextDirection;
+            if (reachedEnd) m_Playing = false;
+            return m_Playhead != oldPlayhead ||
+                   m_PlaybackDirection != oldDirection || reachedEnd;
         }
         bool reachedEnd = false;
         const float32 oldPlayhead = m_Playhead;
@@ -391,6 +472,13 @@ namespace Animation {
                 SetStatus(true, "Loop mode set.", "");
             else
                 SetStatus(false, "", "Set loop mode failed.");
+        }
+        ImGui::SameLine();
+        if (m_PlaybackRangeEnabled) {
+            if (ImGui::Button("Clear Playback Range")) {
+                ClearPlaybackRange();
+                SetStatus(true, "Playback range cleared.", "");
+            }
         }
         ImGui::SameLine();
         if (ImGui::Button("Auto Tangents")) {
@@ -842,6 +930,13 @@ namespace Animation {
                     SetStatus(true, "Range updated.", "");
                 else
                     SetStatus(false, "", "Update range failed.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Use as Playback Range")) {
+                if (UseSelectedRangeForPlayback())
+                    SetStatus(true, "Selected range set as playback range.", "");
+                else
+                    SetStatus(false, "", "Range is empty or exceeds timeline.");
             }
             ImGui::SameLine();
             if (ImGui::Button("Rename Range")) {

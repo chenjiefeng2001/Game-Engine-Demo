@@ -873,6 +873,41 @@ namespace ShaderGraph {
         return ss.str();
     }
 
+    Vector4Node::Vector4Node(uint32 id) : ShaderNode(id, "Vector 4", NodeCategory::Art) {
+        AddInputPin("XYZW", PinType::Float4);
+        AddOutputPin("Out", PinType::Float4);
+    }
+    std::string Vector4Node::GenerateHLSL(const std::unordered_map<uint32, std::string>&) const {
+        auto& v = m_InputPins[0].defaultValue.f;
+        std::stringstream ss; ss << "float4(" << v[0] << ", " << v[1] << ", " << v[2] << ", " << v[3] << ")";
+        return ss.str();
+    }
+
+    GradientNode::GradientNode(uint32 id) : ShaderNode(id, "Gradient", NodeCategory::Art) {
+        PinValue t; t.f[0] = 0.5f;
+        AddInputPin("T", PinType::Float, t);
+        PinValue a; a.f[0] = 0.0f; a.f[1] = 0.0f; a.f[2] = 0.0f; a.f[3] = 1.0f;
+        AddInputPin("Color A", PinType::Color, a);
+        PinValue b; b.f[0] = 1.0f; b.f[1] = 1.0f; b.f[2] = 1.0f; b.f[3] = 1.0f;
+        AddInputPin("Color B", PinType::Color, b);
+        AddOutputPin("Out", PinType::Color);
+        m_SizeY = 110.0f;
+    }
+    std::string GradientNode::GenerateHLSL(const std::unordered_map<uint32, std::string>& p) const {
+        const auto colorExpr = [&](size_t index) -> std::string {
+            auto it = p.find(m_InputPins[index].id);
+            if (it != p.end()) return it->second;
+            const float* c = m_InputPins[index].defaultValue.f;
+            std::stringstream ss; ss << "float4(" << c[0] << ", " << c[1] << ", " << c[2] << ", " << c[3] << ")";
+            return ss.str();
+        };
+        auto tIt = p.find(m_InputPins[0].id);
+        std::string t = tIt != p.end()
+                            ? tIt->second
+                            : std::to_string(m_InputPins[0].defaultValue.f[0]);
+        return "lerp(" + colorExpr(1) + ", " + colorExpr(2) + ", saturate(" + t + "))";
+    }
+
     // ── Texture Node ──
     SampleTexture2DNode::SampleTexture2DNode(uint32 id) : ShaderNode(id, "Sample Texture 2D", NodeCategory::Texture) {
         AddInputPin("UV", PinType::Float2);
@@ -895,6 +930,17 @@ namespace ShaderGraph {
 
     std::string SampleTexture2DNode::GeneratePropertyDecl() const {
         return "Texture2D _MainTex;\nSamplerState sampler_MainTex;\n";
+    }
+
+    TexelSizeNode::TexelSizeNode(uint32 id) : ShaderNode(id, "Texel Size", NodeCategory::Texture) {
+        AddInputPin("Texture", PinType::Texture2D);
+        AddOutputPin("Texel Size", PinType::Float2);
+    }
+    std::string TexelSizeNode::GenerateHLSL(const std::unordered_map<uint32, std::string>&) const {
+        return "_MainTex_TexelSize.xy";
+    }
+    std::string TexelSizeNode::GeneratePropertyDecl() const {
+        return "float4 _MainTex_TexelSize = float4(1.0 / 1024.0, 1.0 / 1024.0, 1024.0, 1024.0);\n";
     }
 
     // ── Noise Node ──

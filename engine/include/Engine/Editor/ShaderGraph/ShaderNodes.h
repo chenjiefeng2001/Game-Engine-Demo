@@ -8,7 +8,7 @@
  *   - Input:  Time, UV, Position, Normal, ViewDirection, Tangent
  *   - Math:   Add, Subtract, Multiply, Divide, Power, SquareRoot, Absolute,
  *             Negate, Clamp, Lerp, Fresnel, Remap, Saturate, OneMinus
- *   - Vector: Dot, Cross, Normalize, Distance, Length, Transform
+ *   - Vector: Dot, Cross, Normalize, Distance, Length
  *   - Art:    Color, Float, Vector2/3/4, Noise, Gradient
  *   - Texture: SampleTexture2D, TexelSize
  *   - Master: PBRMaster, UnlitMaster
@@ -23,12 +23,32 @@ namespace ShaderGraph {
     // ══════════════════════════════════════════════════════════════
     // 辅助宏
     // ══════════════════════════════════════════════════════════════
+
+    /// Copies user-edited pin default values between same-type nodes so node
+    /// duplication preserves parameters (vector/color/float/noise defaults,
+    /// texture paths, master input defaults).
+    inline void CopyShaderPinDefaults(const ShaderNode& source,
+                                      ShaderNode& target) {
+        const auto& srcInputs = source.GetInputPins();
+        auto& dstInputs = target.GetInputPins();
+        for (size_t i = 0; i < srcInputs.size() && i < dstInputs.size(); ++i)
+            dstInputs[i].defaultValue = srcInputs[i].defaultValue;
+        const auto& srcOutputs = source.GetOutputPins();
+        auto& dstOutputs = target.GetOutputPins();
+        for (size_t i = 0; i < srcOutputs.size() && i < dstOutputs.size(); ++i)
+            dstOutputs[i].defaultValue = srcOutputs[i].defaultValue;
+    }
+
     #define DECLARE_SHADER_NODE(ClassName, NodeName, Category) \
         class ClassName : public ShaderNode { \
         public: \
             ClassName(uint32 id) : ShaderNode(id, NodeName, Category) { InitPins(); } \
             std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override; \
-            std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<ClassName>(newId); } \
+            std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { \
+                auto copy = std::make_unique<ClassName>(newId); \
+                CopyShaderPinDefaults(*this, *copy); \
+                return copy; \
+            } \
         private: \
             void InitPins(); \
         };
@@ -41,7 +61,11 @@ namespace ShaderGraph {
         PBRMasterNode(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
         std::string GeneratePropertyDecl() const override { return ""; }
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<PBRMasterNode>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<PBRMasterNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
     };
 
     class UnlitMasterNode : public ShaderNode {
@@ -49,7 +73,11 @@ namespace ShaderGraph {
         UnlitMasterNode(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
         std::string GeneratePropertyDecl() const override { return ""; }
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<UnlitMasterNode>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<UnlitMasterNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
     };
 
     // ══════════════════════════════════════════════════════════════
@@ -96,7 +124,11 @@ namespace ShaderGraph {
     public:
         ColorNode(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<ColorNode>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<ColorNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
         glm::vec4 GetColor() const { return glm::vec4(m_InputPins[0].defaultValue.f[0], m_InputPins[0].defaultValue.f[1], m_InputPins[0].defaultValue.f[2], m_InputPins[0].defaultValue.f[3]); }
         void SetColor(const glm::vec4& c) { for(int i=0;i<4;i++) m_InputPins[0].defaultValue.f[i] = c[i]; }
     };
@@ -105,7 +137,11 @@ namespace ShaderGraph {
     public:
         FloatNode(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<FloatNode>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<FloatNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
         float GetValue() const { return m_InputPins[0].defaultValue.f[0]; }
         void SetValue(float v) { m_InputPins[0].defaultValue.f[0] = v; }
     };
@@ -114,14 +150,44 @@ namespace ShaderGraph {
     public:
         Vector2Node(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<Vector2Node>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<Vector2Node>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
     };
 
     class Vector3Node : public ShaderNode {
     public:
         Vector3Node(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<Vector3Node>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<Vector3Node>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
+    };
+
+    class Vector4Node : public ShaderNode {
+    public:
+        Vector4Node(uint32 id);
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<Vector4Node>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
+    };
+
+    class GradientNode : public ShaderNode {
+    public:
+        GradientNode(uint32 id);
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<GradientNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
     };
 
     // ══════════════════════════════════════════════════════════════
@@ -132,7 +198,23 @@ namespace ShaderGraph {
         SampleTexture2DNode(uint32 id);
         std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
         std::string GeneratePropertyDecl() const override;
-        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override { return std::make_unique<SampleTexture2DNode>(newId); }
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<SampleTexture2DNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
+    };
+
+    class TexelSizeNode : public ShaderNode {
+    public:
+        TexelSizeNode(uint32 id);
+        std::string GenerateHLSL(const std::unordered_map<uint32, std::string>& pinOutputs) const override;
+        std::string GeneratePropertyDecl() const override;
+        std::unique_ptr<ShaderNode> Clone(uint32 newId) const override {
+            auto copy = std::make_unique<TexelSizeNode>(newId);
+            CopyShaderPinDefaults(*this, *copy);
+            return copy;
+        }
     };
 
     DECLARE_SHADER_NODE(NoiseNode,        "Noise",        NodeCategory::Art)
@@ -204,9 +286,12 @@ namespace ShaderGraph {
             {"Float",         NodeCategory::Art,     [](uint32 id) { return std::make_unique<FloatNode>(id); }},
             {"Vector 2",      NodeCategory::Art,     [](uint32 id) { return std::make_unique<Vector2Node>(id); }},
             {"Vector 3",      NodeCategory::Art,     [](uint32 id) { return std::make_unique<Vector3Node>(id); }},
+            {"Vector 4",      NodeCategory::Art,     [](uint32 id) { return std::make_unique<Vector4Node>(id); }},
+            {"Gradient",      NodeCategory::Art,     [](uint32 id) { return std::make_unique<GradientNode>(id); }},
             {"Noise",         NodeCategory::Art,     [](uint32 id) { return std::make_unique<NoiseNode>(id); }},
             // Texture
             {"Sample Texture2D", NodeCategory::Texture, [](uint32 id) { return std::make_unique<SampleTexture2DNode>(id); }},
+            {"Texel Size",    NodeCategory::Texture, [](uint32 id) { return std::make_unique<TexelSizeNode>(id); }},
         };
     }
 

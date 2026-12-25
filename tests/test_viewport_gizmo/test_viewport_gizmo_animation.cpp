@@ -1909,4 +1909,213 @@ TEST(AnimationTimelinePanel, JumpsToPreviousNextKeyframesAndMarkers) {
     EXPECT_FALSE(panel.IsPlaying());
 }
 
+TEST(EditorAnimationSampling, AdvancesPlayheadInsideRange) {
+    using namespace Engine;
+    namespace A = Engine::Animation;
+    float32 playhead = 2.0f;
+    float32 direction = 1.0f;
+    bool reachedEnd = false;
+
+    // Loop [1,3]: 2 -> 2.5 -> wrap to 1.5 -> 1.25.
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 1.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 2.5f, 1e-6f);
+    EXPECT_FALSE(reachedEnd);
+    EXPECT_FLOAT_EQ(direction, 1.0f);
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 1.0f, 1.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 1.5f, 1e-6f);
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 1.75f, 1.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 1.25f, 1e-6f);
+
+    // Once stops exactly at rangeEnd and reports reachedEnd.
+    playhead = 2.5f;
+    direction = 1.0f;
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 1.0f, 1.0f, 3.0f, AnimationLoopMode::Once,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 3.0f, 1e-6f);
+    EXPECT_TRUE(reachedEnd);
+    reachedEnd = false;
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 1.0f, 3.0f, AnimationLoopMode::Once,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 3.0f, 1e-6f);
+    EXPECT_TRUE(reachedEnd);
+
+    // PingPong reflects at rangeEnd and rangeStart with direction updates.
+    playhead = 2.5f;
+    direction = 1.0f;
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.75f, 1.0f, 3.0f, AnimationLoopMode::PingPong,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 2.75f, 1e-6f);
+    EXPECT_FLOAT_EQ(direction, -1.0f);
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 1.0f, 3.0f, AnimationLoopMode::PingPong,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 2.25f, 1e-6f);
+    EXPECT_FLOAT_EQ(direction, -1.0f);
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 1.0f, 1.0f, 3.0f, AnimationLoopMode::PingPong,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 1.25f, 1e-6f);
+    ASSERT_TRUE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 1.0f, 3.0f, AnimationLoopMode::PingPong,
+        reachedEnd));
+    EXPECT_NEAR(playhead, 1.25f, 1e-6f);
+    EXPECT_FLOAT_EQ(direction, 1.0f);
+
+    // Invalid inputs leave playhead/direction/reachedEnd untouched.
+    playhead = 2.0f;
+    direction = -1.0f;
+    reachedEnd = true;
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.0f, 1.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, -0.1f, 1.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, std::numeric_limits<float>::quiet_NaN(), 1.0f,
+        3.0f, AnimationLoopMode::Loop, reachedEnd));
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, -1.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 2.0f, 2.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 1.0f, 0.5f, AnimationLoopMode::Loop,
+        reachedEnd));
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        playhead, direction, 0.5f, 3.0f, 3.0f, AnimationLoopMode::Loop,
+        reachedEnd));
+    float32 outsidePlayhead = 0.25f;
+    float32 outsideDir = 1.0f;
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        outsidePlayhead, outsideDir, 0.5f, 1.0f, 3.0f,
+        AnimationLoopMode::Loop, reachedEnd));
+    EXPECT_FLOAT_EQ(outsidePlayhead, 0.25f);
+    outsidePlayhead = 3.5f;
+    EXPECT_FALSE(A::AdvanceEditorAnimationPlayheadInRange(
+        outsidePlayhead, outsideDir, 0.5f, 1.0f, 3.0f,
+        AnimationLoopMode::Loop, reachedEnd));
+    EXPECT_FLOAT_EQ(outsidePlayhead, 3.5f);
+    EXPECT_FLOAT_EQ(playhead, 2.0f);
+    EXPECT_FLOAT_EQ(direction, -1.0f);
+    EXPECT_TRUE(reachedEnd);
+}
+
+TEST(AnimationTimelinePanel, PlaybackRangeHonorsLoopOncePingPongAndSelectedRange) {
+    using namespace Engine;
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    panel.State().Timeline().duration = 4.0f;
+    EXPECT_FALSE(panel.HasPlaybackRange());
+    EXPECT_FALSE(panel.SetPlaybackRange(
+        std::numeric_limits<float>::quiet_NaN(), 2.0f));
+    EXPECT_FALSE(panel.SetPlaybackRange(-1.0f, 2.0f));
+    EXPECT_FALSE(panel.SetPlaybackRange(2.0f, 2.0f));
+    EXPECT_FALSE(panel.SetPlaybackRange(3.0f, 1.0f));
+    EXPECT_FALSE(panel.SetPlaybackRange(0.0f, 5.0f));
+    EXPECT_FALSE(panel.HasPlaybackRange());
+
+    ASSERT_TRUE(panel.SetPlaybackRange(1.0f, 3.0f));
+    EXPECT_TRUE(panel.HasPlaybackRange());
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeStart(), 1.0f);
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeEnd(), 3.0f);
+    EXPECT_FALSE(panel.SetPlaybackRange(0.0f, 5.0f));
+    EXPECT_TRUE(panel.HasPlaybackRange());
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeStart(), 1.0f);
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeEnd(), 3.0f);
+
+    // Loop wraps inside [1,3]: 2 -> 1.5.
+    ASSERT_TRUE(panel.SetLoopMode(AnimationLoopMode::Loop));
+    ASSERT_TRUE(panel.SetPlayhead(2.0f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_TRUE(panel.AdvancePlayback(1.5f));
+    EXPECT_NEAR(panel.Playhead(), 1.5f, 1e-6f);
+    EXPECT_TRUE(panel.IsPlaying());
+
+    // Once stops at rangeEnd and resumes from rangeStart.
+    ASSERT_TRUE(panel.SetLoopMode(AnimationLoopMode::Once));
+    ASSERT_TRUE(panel.SetPlayhead(2.5f));
+    ASSERT_TRUE(panel.AdvancePlayback(1.0f));
+    EXPECT_NEAR(panel.Playhead(), 3.0f, 1e-6f);
+    EXPECT_FALSE(panel.IsPlaying());
+    EXPECT_FALSE(panel.AdvancePlayback(0.5f));
+    EXPECT_NEAR(panel.Playhead(), 3.0f, 1e-6f);
+    ASSERT_TRUE(panel.TogglePlayback());
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_NEAR(panel.Playhead(), 1.0f, 1e-6f);
+    ASSERT_TRUE(panel.AdvancePlayback(0.5f));
+    EXPECT_NEAR(panel.Playhead(), 1.5f, 1e-6f);
+
+    // Scrubbing to rangeEnd while Once-playing stops playback.
+    ASSERT_TRUE(panel.SetPlayheadFromTimelineBar(150.0f, 200.0f));
+    EXPECT_NEAR(panel.Playhead(), 3.0f, 1e-6f);
+    EXPECT_FALSE(panel.IsPlaying());
+
+    // PingPong reflects within the range.
+    ASSERT_TRUE(panel.SetLoopMode(AnimationLoopMode::PingPong));
+    ASSERT_TRUE(panel.SetPlayhead(2.5f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_TRUE(panel.AdvancePlayback(0.75f));
+    EXPECT_NEAR(panel.Playhead(), 2.75f, 1e-6f);
+    ASSERT_TRUE(panel.AdvancePlayback(1.0f));
+    EXPECT_NEAR(panel.Playhead(), 1.75f, 1e-6f);
+
+    // Starting outside the range snaps to rangeStart; invalid time fails.
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_FALSE(panel.IsPlaying());
+    ASSERT_TRUE(panel.SetPlayhead(0.0f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    EXPECT_NEAR(panel.Playhead(), 1.0f, 1e-6f);
+    EXPECT_TRUE(panel.IsPlaying());
+    const float32 beforeInvalidDt = panel.Playhead();
+    EXPECT_FALSE(panel.AdvancePlayback(0.0f));
+    EXPECT_FALSE(panel.AdvancePlayback(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FLOAT_EQ(panel.Playhead(), beforeInvalidDt);
+
+    // Selected range becomes the playback range; oversized range rejects
+    // without replacing the existing range.
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_FALSE(panel.IsPlaying());
+    const uint32 walkId = panel.State().AddRange(1.5f, 3.5f, "Walk");
+    ASSERT_NE(walkId, 0u);
+    panel.State().ClearSelection();
+    EXPECT_FALSE(panel.UseSelectedRangeForPlayback());
+    ASSERT_TRUE(panel.State().SelectRange(walkId));
+    ASSERT_TRUE(panel.UseSelectedRangeForPlayback());
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeStart(), 1.5f);
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeEnd(), 3.5f);
+    const uint32 longId = panel.State().AddRange(2.0f, 6.0f, "Long");
+    ASSERT_NE(longId, 0u);
+    ASSERT_TRUE(panel.State().SelectRange(longId));
+    EXPECT_FALSE(panel.UseSelectedRangeForPlayback());
+    EXPECT_TRUE(panel.HasPlaybackRange());
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeStart(), 1.5f);
+    EXPECT_FLOAT_EQ(panel.PlaybackRangeEnd(), 3.5f);
+
+    // Clearing the range restores full-timeline looping.
+    panel.ClearPlaybackRange();
+    EXPECT_FALSE(panel.HasPlaybackRange());
+    ASSERT_TRUE(panel.SetLoopMode(AnimationLoopMode::Loop));
+    ASSERT_TRUE(panel.SetPlayhead(3.5f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_TRUE(panel.AdvancePlayback(0.75f));
+    EXPECT_NEAR(panel.Playhead(), 0.25f, 1e-6f);
+    EXPECT_TRUE(panel.IsPlaying());
+
+    A::AnimationTimelinePanel empty;
+    empty.State().Timeline().duration = 0.0f;
+    EXPECT_FALSE(empty.SetPlaybackRange(0.0f, 1.0f));
+}
+
 } // namespace
