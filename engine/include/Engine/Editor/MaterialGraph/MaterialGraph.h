@@ -100,6 +100,9 @@ namespace MaterialGraph {
         Step,
         ComponentMask,
         Swizzle,
+        Min,
+        Max,
+        Append,
         Count
     };
 
@@ -225,6 +228,18 @@ namespace MaterialGraph {
                 {{"Result", MaterialValueType::Vec4, false}});
             set(MaterialNodeKind::Swizzle, "Swizzle", "Math",
                 {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Min, "Min", "Math",
+                {{"A", MaterialValueType::Vec4, false},
+                 {"B", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Max, "Max", "Math",
+                {{"A", MaterialValueType::Vec4, false},
+                 {"B", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Append, "Append", "Math",
+                {{"A", MaterialValueType::Vec3, false},
+                 {"B", MaterialValueType::Float, false}},
                 {{"Result", MaterialValueType::Vec4, false}});
             return d;
         }();

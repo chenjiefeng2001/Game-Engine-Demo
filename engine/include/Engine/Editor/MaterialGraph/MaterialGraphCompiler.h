@@ -632,6 +632,25 @@ namespace MaterialGraph {
                           Vec4(picked[0], picked[1], picked[2], picked[3]));
                     break;
                 }
+                case MaterialNodeKind::Min:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4((std::min)(inputs[0].x, inputs[1].x),
+                               (std::min)(inputs[0].y, inputs[1].y),
+                               (std::min)(inputs[0].z, inputs[1].z),
+                               (std::min)(inputs[0].w, inputs[1].w)));
+                    break;
+                case MaterialNodeKind::Max:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4((std::max)(inputs[0].x, inputs[1].x),
+                               (std::max)(inputs[0].y, inputs[1].y),
+                               (std::max)(inputs[0].z, inputs[1].z),
+                               (std::max)(inputs[0].w, inputs[1].w)));
+                    break;
+                case MaterialNodeKind::Append:
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(inputs[0].x, inputs[0].y, inputs[0].z,
+                               inputs[1].x));
+                    break;
                 case MaterialNodeKind::Count:
                     return false;
             }
@@ -1165,6 +1184,18 @@ namespace MaterialGraph {
                         << inputs[0] << ")." << swizzle << ";\n";
                     break;
                 }
+                case MaterialNodeKind::Min:
+                    out << "    vec4 " << prefix << "_o0 = min(("
+                        << inputs[0] << "), (" << inputs[1] << "));\n";
+                    break;
+                case MaterialNodeKind::Max:
+                    out << "    vec4 " << prefix << "_o0 = max(("
+                        << inputs[0] << "), (" << inputs[1] << "));\n";
+                    break;
+                case MaterialNodeKind::Append:
+                    out << "    vec4 " << prefix << "_o0 = vec4(("
+                        << inputs[0] << ").xyz, (" << inputs[1] << ").x);\n";
+                    break;
                 case MaterialNodeKind::Output:
                 case MaterialNodeKind::Count:
                     break;

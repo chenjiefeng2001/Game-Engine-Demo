@@ -1,6 +1,9 @@
 #include "test_viewport_gizmo_common.h"
 #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
+#include "Engine/SceneHierarchyPanel.h"
+#include "Engine/Editor/UndoSystem.h"
+#include "Engine/Core/GameObject/LightComponent.h"
 
 namespace {
 
@@ -1057,6 +1060,72 @@ TEST(SculptPanel, DecimateMeshByClusteringAndUndo) {
     ASSERT_TRUE(panel.Redo());
     EXPECT_EQ(panel.Mesh().vertices.size(), 3u);
     EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
+}
+
+TEST(SceneHierarchyPanel, DuplicatesSubtreeTransformComponentsAndUndo) {
+    using namespace Engine;
+    Scene scene;
+    auto root = std::make_shared<GameObject>("Hero");
+    root->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
+    root->GetTransform().SetScale(Vec3(2.0f, 3.0f, 4.0f));
+    auto* rootMesh = root->AddComponent<MeshComponent>();
+    ASSERT_NE(rootMesh, nullptr);
+    rootMesh->SetMesh(std::make_shared<Mesh>(Mesh::CreateCube(1.0f)));
+    auto child = std::make_shared<GameObject>("Weapon");
+    child->GetTransform().SetPosition(Vec3(0.0f, 1.0f, 0.0f));
+    root->AddChild(child);
+    scene.AddObject(root);
+    ASSERT_NE(root->GetSceneEntityId(), 0u);
+    ASSERT_NE(child->GetSceneEntityId(), 0u);
+
+    SceneHierarchyPanel panel(&scene);
+    UndoStack stack;
+    panel.SetUndoStack(&stack);
+    ASSERT_TRUE(panel.DuplicateObject(root.get()));
+    ASSERT_EQ(scene.GetObjects().size(), 2u);
+    GameObject* copy = panel.GetSelected();
+    ASSERT_NE(copy, nullptr);
+    EXPECT_NE(copy, root.get());
+    EXPECT_EQ(copy->GetName(), std::string("Hero_Copy"));
+    EXPECT_EQ(copy->GetTransform().GetPosition(), Vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(copy->GetTransform().GetScale(), Vec3(2.0f, 3.0f, 4.0f));
+    auto* copyMesh = copy->GetComponent<MeshComponent>();
+    ASSERT_NE(copyMesh, nullptr);
+    EXPECT_NE(copyMesh, rootMesh);
+    ASSERT_EQ(copy->GetChildren().size(), 1u);
+    EXPECT_EQ(copy->GetChildren()[0]->GetName(), std::string("Weapon"));
+    EXPECT_NE(copy->GetChildren()[0]->GetID(), child->GetID());
+    EXPECT_NE(copy->GetChildren()[0]->GetSceneEntityId(),
+              child->GetSceneEntityId());
+    EXPECT_EQ(copy->GetChildren()[0]->GetTransform().GetPosition(),
+              Vec3(0.0f, 1.0f, 0.0f));
+    EXPECT_EQ(stack.GetUndoCount(), 2u);
+
+    // Undo removes child then root copy; redo restores both.
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(scene.GetObjects().size(), 2u);
+    EXPECT_TRUE(copy->GetChildren().empty());
+    ASSERT_TRUE(stack.Undo());
+    EXPECT_EQ(scene.GetObjects().size(), 1u);
+    ASSERT_TRUE(stack.Redo());
+    EXPECT_EQ(scene.GetObjects().size(), 2u);
+    ASSERT_TRUE(stack.Redo());
+    GameObject* restored = scene.FindObject("Hero_Copy");
+    ASSERT_NE(restored, nullptr);
+    ASSERT_EQ(restored->GetChildren().size(), 1u);
+    EXPECT_EQ(restored->GetChildren()[0]->GetName(), std::string("Weapon"));
+
+    // Unsupported components reject the whole duplicate without mutation.
+    Scene unsupportedScene;
+    auto lightObj = std::make_shared<GameObject>("Sun");
+    ASSERT_NE(lightObj->AddComponent<LightComponent>(), nullptr);
+    unsupportedScene.AddObject(lightObj);
+    SceneHierarchyPanel unsupportedPanel(&unsupportedScene);
+    EXPECT_FALSE(unsupportedPanel.DuplicateObject(lightObj.get()));
+    EXPECT_EQ(unsupportedScene.GetObjects().size(), 1u);
+    EXPECT_FALSE(unsupportedPanel.DuplicateObject(nullptr));
+    SceneHierarchyPanel noScene;
+    EXPECT_FALSE(noScene.DuplicateObject(lightObj.get()));
 }
 
 TEST(SculptPanel, SymmetrizeMeshReflectsKeepsMaskAndUndo) {
