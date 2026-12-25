@@ -436,6 +436,23 @@ cmake --build build --target AudioPhysicsSandbox
 | `test_viewport_gizmo` 拆分 | 14,610 行单体源拆成 8 个子系统 TU（viewport / mesh_edit / uv / material_graph / animation / rig_sculpt / mesh_ops / panels）+ 共享 `test_viewport_gizmo_common.h`，并为该 target 预编译共享头；测试总数仍为 285 |
 | CI 编译缓存 | Linux 构建 job 安装 `ccache` 并用 `actions/cache@v4` 持久化 `~/.cache/ccache`，通过 `CMAKE_C/CXX_COMPILER_LAUNCHER` 接入；平台已带 `sccache` 时优先使用，缺失时 fail-open 普通编译 |
 
+#### 公共头文件依赖收敛（9.546，完整重构）
+
+在 9.545 基础上把残留的公共头 JSON/面板耦合彻底拆开，**所有引擎公共头不再直接包含 `nlohmann/json.hpp`**（仅私有 `Engine/PCH.h` 与测试支持头保留预编译/测试用途）：
+
+| 重构 | 说明 |
+|------|------|
+| `JsonValue` 封装 | 新增 `Engine/Core/JsonValue.h/.cpp`：pimpl 持有 `nlohmann::json`，公共头只需 `json_fwd.hpp`；提供深拷贝/移动、`is_*`/`contains`/`size`/`dump`/下标/`at`/`Raw`、标量与字符串构造/赋值/比较、显式实例化的 `get<T>()`（bool/整数/浮点/std::string），并精确复刻 nlohmann 花括号列表的对象/数组推导语义 |
+| Prefab/场景值模型去 json | `PrefabComponentData::data`、`PrefabOverrideRecord::value`、`PrefabLocalComponentSnapshot::data`、`PrefabReconciliation*` 的 JSON 字段、`PrefabApplyRecord` 新旧元数据、`SerializedComponent::data` 全部改为 `JsonValue`，对应头文件改为 `json_fwd` + `JsonValue.h` |
+| `Scene.h` 去 Prefab/JSON | `PrefabInstanceMetadata` 移至新头 `Engine/Core/Scene/PrefabInstanceMetadata.h`；`Scene` 的 prefab 实例表改为 `std::unique_ptr<Detail::ScenePrefabInstances>` pimpl（定义在 `Scene.cpp`）；拷贝构造/赋值保持原语义并在 .cpp 中显式实现；`Scene.h` 不再包含 `PrefabOverride.h` / `PrefabReconciliation.h` |
+| `Config.h` pimpl | JSON 存储（`data`/`defaults`）移入 `Config.cpp` 的 `Config::Impl`；构造/析构/移动、`GetRaw()` 改为 .cpp 定义，`Config.h` 仅前向声明 `nlohmann::json` |
+| `UndoSystem.h` 去 json | 命令快照字段改用 `JsonValue`；`SnapshotCommand` 的 `SetBeforeSnapshot` / `SetAfterSnapshot` / `SetApplyCallback` 移出头文件定义到 `UndoSystem.cpp`；头文件仅 `json_fwd` |
+| 编辑器序列化头声明化 | `EditorAnimationTimelineSerialization.h`、`EditorMeshModifierSerialization.h`、`MaterialGraphSerialization.h`、`EditorRigSkinSerialization.h`、`EditorSculptSerialization.h` 只保留声明 + `json_fwd`，全部实现（含内部 Detail 辅助）移入 `engine/src/Editor/` 下对应 .cpp；面板头不再传递依赖这些实现，仅动画/材质面板 .cpp 按需包含 |
+| `EngineEditor.h` pimpl | 全部面板/状态/回调成员收敛到 `EngineEditor::Impl`（定义于 `EngineEditor.cpp`）；头文件仅前向声明各面板类型 + 必要值类型，所有访问器/配置/选择/渲染注入方法移出头文件为 out-of-line 声明；`EngineEditor.cpp` 显式包含所需面板头 |
+| `ViewportPanel.h` 减依赖 | 移除 `EditorCamera.h`、`EditorMeshCleanup/Components/Separation/Analysis/Join.h` 传递包含；前置声明 `EditorCamera`/`AlignmentUpdate`/`MeshCleanupOptions`/`MeshStatistics`；`GetCamera`/`SetCameraFlySpeed` 移入 `ViewportPanel.cpp`；.cpp 与测试按需显式包含 |
+
+验证：全部 32 个测试目标与 36 个 sandbox 目标 Debug 构建通过；`test_viewport_gizmo` **285/285**、`test_editor_layout` **11/11**、`EditorDemo` 构建通过；额外回归 `test_bridge` 244/244、`test_content` 195 通过 + 1 跳过、`test_core` 138/138、`test_io` 262/262、`test_physics` 92/92、`test_gp01` 22/22、`test_assetimport` 291/291、`test_animation` 129/129、`test_debugdraw` 45/45。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -746,12 +763,12 @@ dotnet run --project src/Nova.Editor.App/Nova.Editor.App.csproj
 dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 ```
 
-当前交付状态（Debug，已验证）：`test_bridge` 237/237、`test_assetimport` 223/223、
-`test_physics` 80/80、UI Core 292/292、非 real-process Integration 758/758
+当前交付状态（Debug，已验证）：`test_bridge` 244/244、`test_assetimport` 291/291、
+`test_physics` 92/92、UI Core 292/292、非 real-process Integration 758/758
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.545）
+### Native / DCC 编辑器验证（本地 Debug，9.546）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
@@ -760,7 +777,8 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 | `test_viewport_gizmo` | **285/285** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
-| 全量 Debug 构建 | 通过（9.545 编译优化后：EngineVendor 独立目标、EngineCore/EditorBridge/测试/多源 sandbox PCH 生效，`test_viewport_gizmo` 8 TU 并行增量） |
+| 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |
+| 额外回归 | `test_bridge` 244/244、`test_content` 195 通过 + 1 跳过、`test_core` 138/138、`test_io` 262/262、`test_physics` 92/92、`test_gp01` 22/22、`test_assetimport` 291/291、`test_animation` 129/129、`test_debugdraw` 45/45 |
 
 复现命令：
 

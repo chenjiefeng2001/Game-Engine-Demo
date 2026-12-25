@@ -11,7 +11,6 @@
 #include "Engine/Editor/Sculpt/EditorSculptBrush.h"
 #include "Engine/Editor/Sculpt/EditorSculptStroke.h"
 #include "Engine/Editor/Sculpt/EditorSculptCompositing.h"
-#include "Engine/Editor/Sculpt/EditorSculptSerialization.h"
 
 #include <deque>
 #include <imgui.h>

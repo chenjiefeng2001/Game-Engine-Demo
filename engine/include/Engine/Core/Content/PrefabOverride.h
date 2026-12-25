@@ -1,6 +1,8 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include "Engine/Core/JsonValue.h"
+
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
 #include <string>
@@ -26,7 +28,7 @@ namespace Engine::Content {
         uint64_t localId = 0;
         std::string component;
         std::string field;
-        nlohmann::json value;
+        JsonValue value;
     };
 
     struct PrefabOverrideFieldSpec {

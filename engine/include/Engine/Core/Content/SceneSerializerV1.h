@@ -22,8 +22,9 @@
 #include "Engine/Core/Resources/ResourceGUID.h"
 #include "Engine/Core/Content/PrefabOverride.h"
 #include "Engine/Core/Content/PrefabReconciliation.h"
+#include "Engine/Core/JsonValue.h"
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <functional>
 #include <optional>
@@ -43,7 +44,7 @@ namespace Engine::Content {
     /// type = GetComponentTypeName() 稳定字符串；data = Component::Serialize 产出。
     struct SerializedComponent {
         std::string   type;
-        nlohmann::json data = nlohmann::json::object();
+        JsonValue data = JsonValue::Object();
     };
     struct SerializedPrefabInstance {
         ResourceGUID prefabGuid;

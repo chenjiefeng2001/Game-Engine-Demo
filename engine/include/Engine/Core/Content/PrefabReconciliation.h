@@ -1,6 +1,9 @@
 #pragma once
 
 #include "Engine/Core/Content/PrefabReconciliationSources.h"
+#include "Engine/Core/JsonValue.h"
+
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -41,9 +44,9 @@ namespace Engine::Content {
         uint64_t localId = 0;
         std::string component;
         std::string field;
-        nlohmann::json base = nullptr;
-        nlohmann::json latest = nullptr;
-        nlohmann::json local = nullptr;
+        JsonValue base;
+        JsonValue latest;
+        JsonValue local;
         std::string conflictId;
     };
 
@@ -54,7 +57,7 @@ namespace Engine::Content {
         uint64_t parentLocalId = 0;
         std::string name;
         std::string component;
-        nlohmann::json data = nullptr;
+        JsonValue data;
         std::vector<PrefabComponentData> components;
         PrefabLocalTransform localTransform;
         bool automatic = false;
@@ -67,9 +70,9 @@ namespace Engine::Content {
         uint64_t localId = 0;
         std::string component;
         std::string field;
-        nlohmann::json base = nullptr;
-        nlohmann::json latest = nullptr;
-        nlohmann::json local = nullptr;
+        JsonValue base;
+        JsonValue latest;
+        JsonValue local;
         std::string detail;
     };
 
@@ -79,9 +82,9 @@ namespace Engine::Content {
         uint64_t localId = 0;
         std::string component;
         std::string field;
-        nlohmann::json base = nullptr;
-        nlohmann::json latestBase = nullptr;
-        nlohmann::json value = nullptr;
+        JsonValue base;
+        JsonValue latestBase;
+        JsonValue value;
         std::string conflictId;
     };
 

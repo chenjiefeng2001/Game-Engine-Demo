@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "Engine/Core/Scene/PrefabInstanceMetadata.h"
 
 #include "EditorSession.h"
 

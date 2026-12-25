@@ -56,6 +56,7 @@ extern "C" {
 #include "Engine/Editor/Animation/EditorAnimationPoseSampler.h"
 #include "Engine/Editor/Animation/EditorAnimationTangents.h"
 #include "Engine/Editor/Animation/EditorAnimationFrames.h"
+#include "Engine/Editor/Animation/EditorAnimationTimelineSerialization.h"
 #include "Engine/Editor/Animation/AnimationTimelinePanel.h"
 #include "Engine/Editor/Rig/EditorRigHierarchy.h"
 #include "Engine/Editor/Rig/EditorSkinWeightDocument.h"

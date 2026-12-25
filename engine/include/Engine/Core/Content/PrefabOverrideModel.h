@@ -3,6 +3,8 @@
 #include "Engine/Core/Content/PrefabAsset.h"
 #include "Engine/Core/Content/PrefabOverride.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <vector>
 
 namespace Engine::Content {

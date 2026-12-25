@@ -32,20 +32,27 @@
 
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/Resources/ResourceGUID.h"
-#include "Engine/Core/Content/PrefabOverride.h"
-#include "Engine/Core/Content/PrefabReconciliation.h"
 #include "Engine/Core/RHI/IRenderable.h"
 #include "Engine/Core/RHI/MathTypes.h"
 #include <string>
 #include <vector>
 #include <memory>
-#include <optional>
 #include <functional>
 #include <unordered_map>
 
 namespace Engine {
 
     class IRenderQueue;
+
+    // Defined in Engine/Core/Scene/PrefabInstanceMetadata.h. Kept forward
+    // declared here so Scene.h stays free of the prefab/JSON value model;
+    // callers that read or write metadata fields include that header directly.
+    struct PrefabInstanceMetadata;
+
+    namespace Detail {
+        // Private out-of-line storage for Scene's prefab instance map.
+        struct ScenePrefabInstances;
+    }
 
     // ============================================================
     // 场景属性（纯数据，可序列化）
@@ -62,23 +69,14 @@ namespace Engine {
     // ============================================================
     // 场景
     // ============================================================
-    struct PrefabInstanceMetadata {
-        ResourceGUID prefabGuid;
-        int64_t sourceRevision = 0;
-        std::string sourceDigest;
-        std::string sourcePath;
-        bool legacySourceIdentity = false;
-        std::unordered_map<uint64, uint64> localToScene;
-        std::vector<Content::PrefabOverrideRecord> overrides;
-        Content::PrefabSyncState syncState = Content::PrefabSyncState::Clean;
-        std::optional<Content::PrefabReconciliationState> reconciliation;
-    };
     enum class ReparentMode { KeepLocal = 0, KeepWorld = 1 };
 
     class Scene {
     public:
         Scene();
         explicit Scene(std::string name);
+        Scene(const Scene& other);
+        Scene& operator=(const Scene& other);
         ~Scene();
 
         // ── 场景标识 ──
@@ -224,7 +222,9 @@ namespace Engine {
         bool                 m_Visible = true;
         std::vector<std::shared_ptr<GameObject>> m_Objects;
         std::unordered_map<uint64, GameObject*> m_EntityById;
-        std::unordered_map<uint64, PrefabInstanceMetadata> m_PrefabInstances;
+        // Out-of-line pimpl map: value type PrefabInstanceMetadata is only
+        // complete in Scene.cpp (see PrefabInstanceMetadata.h).
+        std::unique_ptr<Detail::ScenePrefabInstances> m_PrefabInstances;
         uint64 m_NextEntityId = 1;
     };
 

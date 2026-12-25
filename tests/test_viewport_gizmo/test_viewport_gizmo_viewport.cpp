@@ -1,4 +1,5 @@
 #include "test_viewport_gizmo_common.h"
+#include "Engine/Editor/EditorCamera.h"
 
 namespace {
 

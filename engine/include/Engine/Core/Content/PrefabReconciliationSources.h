@@ -2,8 +2,7 @@
 
 #include "Engine/Core/Content/PrefabAsset.h"
 #include "Engine/Core/Content/PrefabOverride.h"
-
-#include <nlohmann/json.hpp>
+#include "Engine/Core/JsonValue.h"
 
 #include <cstdint>
 #include <optional>
@@ -23,7 +22,7 @@ namespace Engine::Content {
 
     struct PrefabLocalComponentSnapshot {
         std::string type;
-        nlohmann::json data = nlohmann::json::object();
+        JsonValue data = JsonValue::Object();
         bool supported = false;
     };
 

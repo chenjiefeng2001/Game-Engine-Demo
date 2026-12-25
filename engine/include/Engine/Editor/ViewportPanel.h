@@ -1,18 +1,12 @@
 #pragma once
 
 #include "Engine/Types.h"
-#include "Engine/Editor/EditorCamera.h"
 #include "Engine/Editor/EditorDefs.h"
 #include "Engine/Editor/EditorOverlay.h"
 #include "Engine/Editor/ViewportConfig.h"
-#include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/ViewportMeasurement.h"
+#include "Engine/Editor/SelectionAlignment.h"
 #include "Engine/Editor/EditorMeshEdit.h"
-#include "Engine/Editor/EditorMeshCleanup.h"
-#include "Engine/Editor/EditorMeshComponents.h"
-#include "Engine/Editor/EditorMeshSeparation.h"
-#include "Engine/Editor/EditorMeshAnalysis.h"
-#include "Engine/Editor/EditorMeshJoin.h"
 #include "Engine/Core/ViewMode.h"
 #include "Engine/Core/IGraphicsFactory.h"
 #include "Engine/Core/IRenderContext.h"
@@ -31,6 +25,10 @@ struct GladGLContext;
 namespace Engine {
 
     class GameObject;
+    class EditorCamera;
+    struct AlignmentUpdate;
+    struct MeshCleanupOptions;
+    struct MeshStatistics;
 
     enum class ViewportTool { Select, Hand, Translate, Rotate, Scale };
 
@@ -571,11 +569,7 @@ namespace Engine {
         float GetGizmoSnapValue() const { return m_Config.SnapValue; }
 
         /// Camera fly speed mirrors into the persisted config (and back).
-        void SetCameraFlySpeed(float speed) {
-            if (!std::isfinite(speed) || speed <= 0.0f) return;
-            m_Config.CameraFlySpeed = speed;
-            if (m_Camera) m_Camera->SetFlySpeed(speed);
-        }
+        void SetCameraFlySpeed(float speed);
         float GetCameraFlySpeed() const { return m_Config.CameraFlySpeed; }
         /// Rotation snap in degrees for the rotate gizmo (9.308). Was
         /// hardcoded to 45; clamped to [1,180], non-finite rejected.
@@ -611,8 +605,8 @@ namespace Engine {
         void Cleanup();
 
         const std::string& GetName() const { return m_Config.Name; }
-        EditorCamera& GetCamera() { return *m_Camera; }
-        const EditorCamera& GetCamera() const { return *m_Camera; }
+        EditorCamera& GetCamera();
+        const EditorCamera& GetCamera() const;
         float32 GetWidth() const  { return (float32)m_Width; }
         float32 GetHeight() const { return (float32)m_Height; }
         bool    IsHovered() const { return m_Hovered; }

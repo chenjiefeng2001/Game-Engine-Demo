@@ -37,6 +37,7 @@
 #include <Engine/Core/Content/PrefabReconciliationSources.h>
 #include <Engine/Core/Content/PrefabReconciliation.h>
 #include <Engine/Core/Scene/Scene.h>
+#include <Engine/Core/Scene/PrefabInstanceMetadata.h>
 #include <Engine/Core/RenderResources/TextureManager.h>
 #include <Engine/OpenGL/OpenGLGraphicsFactory.h>
 #include <Engine/Scripting/ScriptInstance.h>

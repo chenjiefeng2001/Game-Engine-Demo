@@ -11,6 +11,8 @@
 #include <Engine/Application.h>
 #include <Engine/ConsolePanel.h>
 #include <Engine/Editor/EngineEditor.h>
+#include <Engine/Editor/Toolbar.h>
+#include <Engine/Editor/SceneViewerPanel.h>
 #include <Engine/Editor/ViewportPanel.h>
 #include <Engine/InspectorPanel.h>
 #include <Engine/SceneHierarchyPanel.h>

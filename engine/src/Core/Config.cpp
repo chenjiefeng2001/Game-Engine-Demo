@@ -10,6 +10,23 @@ namespace {
 
 namespace Engine {
 
+    struct Config::Impl {
+        nlohmann::json data = nlohmann::json::object();
+        nlohmann::json defaults = nlohmann::json::object();
+    };
+
+    Config::Config() : m_Impl(std::make_unique<Impl>()) {}
+
+    Config::~Config() = default;
+
+    Config::Config(Config&&) noexcept = default;
+
+    Config& Config::operator=(Config&&) noexcept = default;
+
+    const nlohmann::json& Config::GetRaw() const {
+        return m_Impl->data;
+    }
+
     // ============================================================
     // 持久化
     // ============================================================
@@ -31,7 +48,7 @@ namespace Engine {
 
             // 合并加载的值到当前配置（不覆盖默认模板）
             for (auto it = loaded.begin(); it != loaded.end(); ++it) {
-                m_Data[it.key()] = it.value();
+                m_Impl->data[it.key()] = it.value();
             }
 
             s_Log.Info("Loaded: {}", filepath);
@@ -50,7 +67,7 @@ namespace Engine {
         }
 
         try {
-            file << m_Data.dump(4);  // 缩进 4 空格，人类可读
+            file << m_Impl->data.dump(4);  // 缩进 4 空格，人类可读
             s_Log.Info("Saved: {}", filepath);
             return true;
         } catch (const nlohmann::json::exception& e) {
@@ -66,7 +83,7 @@ namespace Engine {
     int32 Config::GetInt(const std::string& section, const std::string& key,
                          int32 defaultValue) const {
         try {
-            auto& sec = m_Data.at(section);
+            auto& sec = m_Impl->data.at(section);
             if (sec.contains(key)) {
                 auto& val = sec[key];
                 if (val.is_number_integer()) return val.get<int32>();
@@ -81,7 +98,7 @@ namespace Engine {
     float32 Config::GetFloat(const std::string& section, const std::string& key,
                              float32 defaultValue) const {
         try {
-            auto& sec = m_Data.at(section);
+            auto& sec = m_Impl->data.at(section);
             if (sec.contains(key)) {
                 auto& val = sec[key];
                 if (val.is_number_float())   return val.get<float32>();
@@ -95,7 +112,7 @@ namespace Engine {
     bool Config::GetBool(const std::string& section, const std::string& key,
                          bool defaultValue) const {
         try {
-            auto& sec = m_Data.at(section);
+            auto& sec = m_Impl->data.at(section);
             if (sec.contains(key)) {
                 auto& val = sec[key];
                 if (val.is_boolean())        return val.get<bool>();
@@ -112,7 +129,7 @@ namespace Engine {
     std::string Config::GetString(const std::string& section, const std::string& key,
                                   const std::string& defaultValue) const {
         try {
-            auto& sec = m_Data.at(section);
+            auto& sec = m_Impl->data.at(section);
             if (sec.contains(key)) {
                 auto& val = sec[key];
                 if (val.is_string()) return val.get<std::string>();
@@ -127,10 +144,10 @@ namespace Engine {
     // ============================================================
 
     nlohmann::json& Config::EnsureSection(const std::string& section) {
-        if (!m_Data.contains(section)) {
-            m_Data[section] = nlohmann::json::object();
+        if (!m_Impl->data.contains(section)) {
+            m_Impl->data[section] = nlohmann::json::object();
         }
-        return m_Data[section];
+        return m_Impl->data[section];
     }
 
     void Config::SetInt(const std::string& section, const std::string& key, int32 value) {
@@ -155,7 +172,7 @@ namespace Engine {
     // ============================================================
 
     void Config::SetDefaults(const Config& defaults) {
-        m_Defaults = defaults.m_Data;  // 深拷贝默认值
+        m_Impl->defaults = defaults.m_Impl->data;  // 深拷贝默认值
         m_HasDefaults = true;
     }
 
@@ -164,8 +181,8 @@ namespace Engine {
             s_Log.Error("No defaults registered, cannot restore.");
             return;
         }
-        // 将 m_Defaults 深拷贝到 m_Data
-        m_Data = m_Defaults;
+        // 将 m_Impl->defaults 深拷贝到 m_Impl->data
+        m_Impl->data = m_Impl->defaults;
         s_Log.Info("Restored defaults");
     }
 
@@ -173,7 +190,7 @@ namespace Engine {
         Config diff;
         if (!m_HasDefaults) return diff;
 
-        for (auto it = m_Data.begin(); it != m_Data.end(); ++it) {
+        for (auto it = m_Impl->data.begin(); it != m_Impl->data.end(); ++it) {
             const std::string& section = it.key();
             const auto& secData = it.value();
 
@@ -186,15 +203,15 @@ namespace Engine {
                 // 检查与默认值是否相同
                 bool isDefault = false;
                 try {
-                    if (m_Defaults.contains(section) &&
-                        m_Defaults[section].contains(key) &&
-                        m_Defaults[section][key] == val) {
+                    if (m_Impl->defaults.contains(section) &&
+                        m_Impl->defaults[section].contains(key) &&
+                        m_Impl->defaults[section][key] == val) {
                         isDefault = true;
                     }
                 } catch (...) {}
 
                 if (!isDefault) {
-                    diff.m_Data[section][key] = val;
+                    diff.m_Impl->data[section][key] = val;
                 }
             }
         }
@@ -207,20 +224,20 @@ namespace Engine {
 
     bool Config::HasKey(const std::string& section, const std::string& key) const {
         try {
-            return m_Data.at(section).contains(key);
+            return m_Impl->data.at(section).contains(key);
         } catch (...) {
             return false;
         }
     }
 
     bool Config::HasSection(const std::string& section) const {
-        return m_Data.contains(section);
+        return m_Impl->data.contains(section);
     }
 
     std::vector<std::string> Config::GetSectionNames() const {
         std::vector<std::string> names;
-        names.reserve(m_Data.size());
-        for (auto it = m_Data.begin(); it != m_Data.end(); ++it) {
+        names.reserve(m_Impl->data.size());
+        for (auto it = m_Impl->data.begin(); it != m_Impl->data.end(); ++it) {
             names.push_back(it.key());
         }
         return names;
@@ -229,7 +246,7 @@ namespace Engine {
     std::vector<std::string> Config::GetKeyNames(const std::string& section) const {
         std::vector<std::string> keys;
         try {
-            auto& sec = m_Data.at(section);
+            auto& sec = m_Impl->data.at(section);
             for (auto it = sec.begin(); it != sec.end(); ++it) {
                 keys.push_back(it.key());
             }
@@ -238,7 +255,7 @@ namespace Engine {
     }
 
     void Config::Clear() {
-        m_Data = nlohmann::json::object();
+        m_Impl->data = nlohmann::json::object();
     }
 
 } // namespace Engine
