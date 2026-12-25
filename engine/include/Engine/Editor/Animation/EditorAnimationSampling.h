@@ -85,6 +85,42 @@ namespace Animation {
         return true;
     }
 
+    /// Advances a playhead constrained to the sub-range
+    /// [rangeStart, rangeEnd] of a timeline. Internally offsets by rangeStart
+    /// and advances within rangeEnd - rangeStart using @p loopMode, preserving
+    /// Once (clamps to rangeEnd, sets reachedEnd) / Loop (wraps inside range)
+    /// / PingPong (reflects at both range bounds and updates direction).
+    /// Rejects non-finite values, deltaSeconds <= 0, rangeStart < 0,
+    /// rangeEnd <= rangeStart or a playhead outside the range, leaving all
+    /// outputs untouched.
+    inline bool AdvanceEditorAnimationPlayheadInRange(
+        float32& playhead, float32& direction, float32 deltaSeconds,
+        float32 rangeStart, float32 rangeEnd, AnimationLoopMode loopMode,
+        bool& reachedEnd) {
+        if (!std::isfinite(playhead) || !std::isfinite(direction) ||
+            !std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f ||
+            !std::isfinite(rangeStart) || !std::isfinite(rangeEnd) ||
+            rangeStart < 0.0f || rangeEnd <= rangeStart ||
+            playhead < rangeStart || playhead > rangeEnd)
+            return false;
+        const float32 rangeDuration = rangeEnd - rangeStart;
+        if (!std::isfinite(rangeDuration) || rangeDuration <= 0.0f)
+            return false;
+        float32 relative = playhead - rangeStart;
+        float32 localDirection = direction;
+        bool localReachedEnd = false;
+        if (!AdvanceEditorAnimationPlayhead(relative, localDirection,
+                                            deltaSeconds, rangeDuration,
+                                            loopMode, localReachedEnd))
+            return false;
+        const float32 next = rangeStart + relative;
+        if (!std::isfinite(next)) return false;
+        playhead = next;
+        direction = localDirection;
+        reachedEnd = localReachedEnd;
+        return true;
+    }
+
     inline float32 InterpolateScalar(float32 t, float32 a, float32 b,
                                     AnimationInterpolation mode,
                                     float32 outTangentA = 0.0f,

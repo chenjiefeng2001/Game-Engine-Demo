@@ -58,6 +58,21 @@ namespace Animation {
         bool JumpToPreviousMarker();
         bool JumpToNextMarker();
 
+        /// Playback sub-range (mainstream loop-region preview): when enabled,
+        /// TogglePlayback/AdvancePlayback operate inside [start, end] and honor
+        /// Once/Loop/PingPong within that range. SetPlaybackRange requires
+        /// finite bounds with 0 <= start < end <= timeline duration (> 0) and
+        /// leaves the previous range untouched on failure.
+        bool SetPlaybackRange(float32 start, float32 end);
+        void ClearPlaybackRange();
+        bool HasPlaybackRange() const { return m_PlaybackRangeEnabled; }
+        float32 PlaybackRangeStart() const { return m_PlaybackRangeStart; }
+        float32 PlaybackRangeEnd() const { return m_PlaybackRangeEnd; }
+        /// Enables playback over the currently selected timeline range
+        /// (selection.rangeId); rejects when nothing is selected or the range
+        /// bounds are not valid for playback.
+        bool UseSelectedRangeForPlayback();
+
         /// Renames the selected track to @p name. Rejects when no track is
         /// selected, the track is missing, the name is empty or unchanged.
         bool RenameSelectedTrack(const std::string& name);
@@ -121,6 +136,9 @@ namespace Animation {
         float m_Playhead = 0.0f;
         bool m_Playing = false;
         float m_PlaybackDirection = 1.0f;
+        bool m_PlaybackRangeEnabled = false;
+        float m_PlaybackRangeStart = 0.0f;
+        float m_PlaybackRangeEnd = 0.0f;
         float m_NewKeyTime = 0.0f;
         float m_NewKeyValue = 0.0f;
         float m_KeyMoveTime = 0.0f;

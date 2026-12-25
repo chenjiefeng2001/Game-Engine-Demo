@@ -1,4 +1,5 @@
 #include "test_viewport_gizmo_common.h"
+#include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 #include "Engine/Editor/VFXGraph/VFXCompiler.h"
 
 namespace {
@@ -1136,6 +1137,139 @@ TEST(EditorVFXGraph, DefaultGraphFactoryAndBlockRegistration) {
     EXPECT_EQ(created->GetId(), 7u);
     factoryList.pop_back(); // restore the global registry
     EXPECT_EQ(factoryList.size(), before);
+}
+
+TEST(EditorShaderGraph, AddsVector4GradientAndTexelSizeNodes) {
+    namespace SG = Engine::ShaderGraph;
+    const auto factoryList = SG::GetNodeFactoryList();
+    const auto findFactory = [&factoryList](const std::string& name)
+        -> const SG::NodeFactoryEntry* {
+        for (const auto& entry : factoryList)
+            if (name == entry.name) return &entry;
+        return nullptr;
+    };
+    const SG::NodeFactoryEntry* vector4Entry = findFactory("Vector 4");
+    const SG::NodeFactoryEntry* gradientEntry = findFactory("Gradient");
+    const SG::NodeFactoryEntry* texelEntry = findFactory("Texel Size");
+    ASSERT_NE(vector4Entry, nullptr);
+    ASSERT_NE(gradientEntry, nullptr);
+    ASSERT_NE(texelEntry, nullptr);
+    EXPECT_EQ(vector4Entry->category, SG::NodeCategory::Art);
+    EXPECT_EQ(gradientEntry->category, SG::NodeCategory::Art);
+    EXPECT_EQ(texelEntry->category, SG::NodeCategory::Texture);
+
+    std::unique_ptr<SG::ShaderNode> vector4 = vector4Entry->factory(7u);
+    ASSERT_NE(vector4, nullptr);
+    EXPECT_EQ(vector4->GetId(), 7u);
+    EXPECT_EQ(vector4->GetName(), "Vector 4");
+    EXPECT_EQ(vector4->GetCategory(), SG::NodeCategory::Art);
+    ASSERT_EQ(vector4->GetInputPins().size(), 1u);
+    ASSERT_EQ(vector4->GetOutputPins().size(), 1u);
+    EXPECT_EQ(vector4->GetInputPins()[0].type, SG::PinType::Float4);
+    EXPECT_EQ(vector4->GetOutputPins()[0].type, SG::PinType::Float4);
+    vector4->GetInputPins()[0].defaultValue.f[0] = 0.25f;
+    vector4->GetInputPins()[0].defaultValue.f[1] = 0.5f;
+    vector4->GetInputPins()[0].defaultValue.f[2] = 0.75f;
+    vector4->GetInputPins()[0].defaultValue.f[3] = 1.0f;
+    const std::string v4Hlsl = vector4->GenerateHLSL({});
+    EXPECT_EQ(v4Hlsl, "float4(0.25, 0.5, 0.75, 1)");
+    auto vector4Clone = vector4->Clone(17u);
+    ASSERT_NE(vector4Clone, nullptr);
+    EXPECT_EQ(vector4Clone->GetId(), 17u);
+    EXPECT_EQ(vector4Clone->GetName(), "Vector 4");
+    EXPECT_EQ(vector4Clone->GenerateHLSL({}), v4Hlsl);
+
+    std::unique_ptr<SG::ShaderNode> gradient = gradientEntry->factory(8u);
+    ASSERT_NE(gradient, nullptr);
+    EXPECT_EQ(gradient->GetName(), "Gradient");
+    EXPECT_EQ(gradient->GetCategory(), SG::NodeCategory::Art);
+    ASSERT_EQ(gradient->GetInputPins().size(), 3u);
+    ASSERT_EQ(gradient->GetOutputPins().size(), 1u);
+    EXPECT_EQ(gradient->GetInputPins()[0].name, "T");
+    EXPECT_EQ(gradient->GetInputPins()[1].name, "Color A");
+    EXPECT_EQ(gradient->GetInputPins()[2].name, "Color B");
+    EXPECT_EQ(gradient->GetOutputPins()[0].type, SG::PinType::Color);
+    const std::string gradientDefault = gradient->GenerateHLSL({});
+    EXPECT_NE(gradientDefault.find("lerp("), std::string::npos);
+    EXPECT_NE(gradientDefault.find("float4(0, 0, 0, 1)"), std::string::npos);
+    EXPECT_NE(gradientDefault.find("float4(1, 1, 1, 1)"), std::string::npos);
+    EXPECT_NE(gradientDefault.find("saturate(0.5"), std::string::npos);
+    std::unordered_map<uint32, std::string> linkedGradient{
+        {gradient->GetInputPins()[0].id, "t"},
+        {gradient->GetInputPins()[1].id, "colA"}};
+    const std::string gradientLinked = gradient->GenerateHLSL(linkedGradient);
+    EXPECT_NE(gradientLinked.find("lerp(colA,"), std::string::npos);
+    EXPECT_NE(gradientLinked.find("saturate(t)"), std::string::npos);
+    auto gradientClone = gradient->Clone(18u);
+    ASSERT_NE(gradientClone, nullptr);
+    EXPECT_EQ(gradientClone->GetCategory(), SG::NodeCategory::Art);
+    EXPECT_EQ(gradientClone->GenerateHLSL({}), gradientDefault);
+
+    std::unique_ptr<SG::ShaderNode> texel = texelEntry->factory(9u);
+    ASSERT_NE(texel, nullptr);
+    EXPECT_EQ(texel->GetName(), "Texel Size");
+    EXPECT_EQ(texel->GetCategory(), SG::NodeCategory::Texture);
+    ASSERT_EQ(texel->GetInputPins().size(), 1u);
+    EXPECT_EQ(texel->GetInputPins()[0].type, SG::PinType::Texture2D);
+    ASSERT_EQ(texel->GetOutputPins().size(), 1u);
+    EXPECT_EQ(texel->GetOutputPins()[0].type, SG::PinType::Float2);
+    EXPECT_NE(texel->GenerateHLSL({}).find("_MainTex_TexelSize.xy"),
+              std::string::npos);
+    EXPECT_NE(texel->GeneratePropertyDecl().find("_MainTex_TexelSize"),
+              std::string::npos);
+    auto texelClone = texel->Clone(19u);
+    ASSERT_NE(texelClone, nullptr);
+    EXPECT_EQ(texelClone->GetId(), 19u);
+    EXPECT_EQ(texelClone->GenerateHLSL({}), texel->GenerateHLSL({}));
+
+    // Cloning preserves edited pin defaults across value nodes, including
+    // pre-existing Color/Float/Noise nodes.
+    SG::FloatNode floatNode(20u);
+    floatNode.SetValue(2.5f);
+    auto floatClone = floatNode.Clone(30u);
+    ASSERT_NE(floatClone, nullptr);
+    EXPECT_EQ(floatClone->GenerateHLSL({}), "2.5");
+    SG::ColorNode colorNode(21u);
+    colorNode.SetColor(glm::vec4(0.1f, 0.2f, 0.3f, 0.4f));
+    auto colorClone = colorNode.Clone(31u);
+    ASSERT_NE(colorClone, nullptr);
+    EXPECT_EQ(colorClone->GenerateHLSL({}), colorNode.GenerateHLSL({}));
+    SG::Vector3Node vector3Node(22u);
+    vector3Node.GetInputPins()[0].defaultValue.f[0] = 1.5f;
+    vector3Node.GetInputPins()[0].defaultValue.f[2] = -3.0f;
+    auto vector3Clone = vector3Node.Clone(32u);
+    ASSERT_NE(vector3Clone, nullptr);
+    EXPECT_EQ(vector3Clone->GenerateHLSL({}), vector3Node.GenerateHLSL({}));
+    SG::NoiseNode noiseNode(23u);
+    noiseNode.GetInputPins()[1].defaultValue.f[0] = 4.0f;
+    auto noiseClone = noiseNode.Clone(33u);
+    ASSERT_NE(noiseClone, nullptr);
+    EXPECT_EQ(noiseClone->GenerateHLSL({}), noiseNode.GenerateHLSL({}));
+    SG::SampleTexture2DNode textureNode(24u);
+    textureNode.GetInputPins()[1].defaultValue.texturePath = "textures/test.png";
+    auto textureClone = textureNode.Clone(34u);
+    ASSERT_NE(textureClone, nullptr);
+    EXPECT_EQ(textureClone->GetInputPins()[1].defaultValue.texturePath,
+              std::string("textures/test.png"));
+
+    // JSON persistence resolves the new node types through the factory.
+    SG::ShaderGraph graph;
+    const uint32 v4Id = graph.AddNode(vector4Entry->factory(0));
+    const uint32 gradientId = graph.AddNode(gradientEntry->factory(0));
+    const uint32 texelId = graph.AddNode(texelEntry->factory(0));
+    ASSERT_NE(v4Id, 0u);
+    ASSERT_NE(gradientId, 0u);
+    ASSERT_NE(texelId, 0u);
+    const std::string json = graph.ToJSON();
+    SG::ShaderGraph loaded;
+    ASSERT_TRUE(loaded.FromJSON(json));
+    ASSERT_EQ(loaded.GetNodes().size(), 3u);
+    ASSERT_NE(loaded.GetNode(v4Id), nullptr);
+    EXPECT_EQ(loaded.GetNode(v4Id)->GetName(), "Vector 4");
+    ASSERT_NE(loaded.GetNode(gradientId), nullptr);
+    EXPECT_EQ(loaded.GetNode(gradientId)->GetName(), "Gradient");
+    ASSERT_NE(loaded.GetNode(texelId), nullptr);
+    EXPECT_EQ(loaded.GetNode(texelId)->GetName(), "Texel Size");
 }
 
 TEST(EditorVFXGraph, VortexCollisionTrailAndLightBlocksRegister) {
