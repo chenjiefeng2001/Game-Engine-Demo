@@ -107,6 +107,40 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::ViewportPointToBrushCenter(float localX, float localY,
+                                                 float viewportWidth,
+                                                 float viewportHeight,
+                                                 Vec3& outCenter,
+                                                 float pixelsPerUnit) {
+        if (!std::isfinite(localX) || !std::isfinite(localY) ||
+            !std::isfinite(viewportWidth) || !std::isfinite(viewportHeight) ||
+            !std::isfinite(pixelsPerUnit))
+            return false;
+        if (viewportWidth <= 0.0f || viewportHeight <= 0.0f ||
+            pixelsPerUnit <= 0.0f)
+            return false;
+        if (localX < 0.0f || localY < 0.0f || localX > viewportWidth ||
+            localY > viewportHeight)
+            return false;
+        outCenter = Vec3((localX - viewportWidth * 0.5f) / pixelsPerUnit,
+                         0.0f,
+                         (localY - viewportHeight * 0.5f) / pixelsPerUnit);
+        return true;
+    }
+
+    bool SculptPanel::PickBrushCenterAt(float localX, float localY,
+                                        float viewportWidth,
+                                        float viewportHeight) {
+        Vec3 center;
+        if (!ViewportPointToBrushCenter(localX, localY, viewportWidth,
+                                        viewportHeight, center))
+            return false;
+        m_BrushCenter[0] = center.x;
+        m_BrushCenter[1] = center.y;
+        m_BrushCenter[2] = center.z;
+        return true;
+    }
+
     void SculptPanel::DrawToolbar() {
         const char* types[] = {"Draw", "Inflate", "Smooth", "Pinch",
                                "Flatten", "Grab", "Clay", "Scrape", "Mask",
@@ -271,7 +305,22 @@ namespace Sculpt {
                                   : IM_COL32(200, 200, 200, 255);
             dl->AddCircleFilled(p, 3.0f, col);
         }
-        ImGui::Dummy(avail);
+        // Brush center marker.
+        dl->AddCircle(ImVec2(center.x + m_BrushCenter[0] * scale,
+                             center.y + m_BrushCenter[2] * scale),
+                      4.0f, IM_COL32(255, 220, 90, 255), 0, 1.5f);
+        // Click inside the viewport picks the brush center there and applies
+        // one dab (mainstream click-to-sculpt).
+        if (ImGui::InvisibleButton("##SculptViewport", avail)) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            if (PickBrushCenterAt(mouse.x - origin.x, mouse.y - origin.y,
+                                  avail.x, avail.y)) {
+                if (ApplySculptDab(BrushCenter()))
+                    SetStatus(true, "Brush dab applied.", "");
+                else
+                    SetStatus(false, "", "Brush dab failed.");
+            }
+        }
     }
 
     void SculptPanel::DrawDiagnostics() {
