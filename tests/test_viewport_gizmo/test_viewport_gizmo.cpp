@@ -8494,6 +8494,72 @@ TEST(AnimationTimelinePanel, PlaybackSettingsFrameRateAndLoopMode) {
     EXPECT_EQ(panel.State().Timeline().loopMode, Engine::AnimationLoopMode::Loop);
 }
 
+TEST(AnimationTimelinePanel, AddKeyToSelectedTrack) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    const uint32 firstTrack = panel.State().Timeline().tracks.front().id;
+    ASSERT_NE(firstTrack, 0u);
+    ASSERT_TRUE(panel.State().Timeline().tracks.front().keyframes.empty());
+    const size_t undoStart = panel.State().UndoDepth();
+
+    // No track selected: falls back to the first track.
+    ASSERT_TRUE(panel.AddKeyToSelectedTrack(1.0f, 2.0f));
+    const A::EditorAnimationTrack* track =
+        A::FindEditorAnimationTrack(panel.State().Timeline(), firstTrack);
+    ASSERT_NE(track, nullptr);
+    ASSERT_EQ(track->keyframes.size(), 1u);
+    EXPECT_FLOAT_EQ(track->keyframes[0].time, 1.0f);
+    EXPECT_FLOAT_EQ(track->keyframes[0].value[0], 2.0f);
+    EXPECT_EQ(panel.State().UndoDepth(), undoStart + 1u);
+
+    // With a second track selected the key lands there, not on the first.
+    const uint32 secondTrack =
+        panel.State().AddTrack("Second", Engine::AnimationPropertyType::Float);
+    ASSERT_NE(secondTrack, 0u);
+    ASSERT_TRUE(panel.State().SelectTrack(secondTrack));
+    ASSERT_TRUE(panel.AddKeyToSelectedTrack(0.5f, 3.0f));
+    const A::EditorAnimationTrack* second =
+        A::FindEditorAnimationTrack(panel.State().Timeline(), secondTrack);
+    ASSERT_NE(second, nullptr);
+    ASSERT_EQ(second->keyframes.size(), 1u);
+    EXPECT_FLOAT_EQ(second->keyframes[0].time, 0.5f);
+    EXPECT_FLOAT_EQ(second->keyframes[0].value[0], 3.0f);
+    track = A::FindEditorAnimationTrack(panel.State().Timeline(), firstTrack);
+    EXPECT_EQ(track->keyframes.size(), 1u);
+
+    // Non-finite time rejects.
+    EXPECT_FALSE(panel.AddKeyToSelectedTrack(
+        std::numeric_limits<float>::quiet_NaN(), 1.0f));
+    // Locked selected track rejects.
+    ASSERT_TRUE(panel.State().SetTrackLocked(secondTrack, true));
+    EXPECT_FALSE(panel.AddKeyToSelectedTrack(2.0f, 4.0f));
+    EXPECT_EQ(
+        A::FindEditorAnimationTrack(panel.State().Timeline(), secondTrack)
+            ->keyframes.size(),
+        1u);
+
+    // Undo the lock, then the in-order history rolls back both keys.
+    ASSERT_TRUE(panel.State().Undo()); // unlock
+    ASSERT_TRUE(panel.State().Undo()); // second-track key
+    EXPECT_TRUE(
+        A::FindEditorAnimationTrack(panel.State().Timeline(), secondTrack)
+            ->keyframes.empty());
+    ASSERT_TRUE(panel.State().Undo()); // AddTrack("Second")
+    EXPECT_EQ(panel.State().Timeline().tracks.size(), 1u);
+    EXPECT_EQ(
+        A::FindEditorAnimationTrack(panel.State().Timeline(), firstTrack)
+            ->keyframes.size(),
+        1u);
+    ASSERT_TRUE(panel.State().Undo()); // first-track key
+    EXPECT_TRUE(
+        A::FindEditorAnimationTrack(panel.State().Timeline(), firstTrack)
+            ->keyframes.empty());
+
+    // Empty timeline (no tracks) rejects.
+    panel.State().Timeline().tracks.clear();
+    EXPECT_FALSE(panel.AddKeyToSelectedTrack(1.0f, 1.0f));
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;

@@ -115,6 +115,15 @@ namespace Animation {
         return m_State.SetLoopMode(mode);
     }
 
+    bool AnimationTimelinePanel::AddKeyToSelectedTrack(float32 time,
+                                                       float32 value) {
+        if (m_State.Timeline().tracks.empty()) return false;
+        uint32 trackId = m_State.GetSelection().trackId;
+        if (trackId == 0u) trackId = m_State.Timeline().tracks.front().id;
+        std::array<float32, 4> values{value, 0.0f, 0.0f, 1.0f};
+        return m_State.AddKeyframe(trackId, time, values) != 0u;
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -467,6 +476,13 @@ namespace Animation {
             } else {
                 SetStatus(false, "", "No track available.");
             }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Add Key To Selected Track")) {
+            if (AddKeyToSelectedTrack(m_NewKeyTime, m_NewKeyValue))
+                SetStatus(true, "Key added to selected track.", "");
+            else
+                SetStatus(false, "", "Add key to selected track failed.");
         }
         if (m_State.GetSelection().keyframeId != 0u) {
             ImGui::InputFloat("Key Move Time", &m_KeyMoveTime, 0.1f, 0.0f,
