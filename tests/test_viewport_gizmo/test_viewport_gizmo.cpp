@@ -6800,6 +6800,71 @@ TEST(MaterialGraphPanel, InitializesValidEditableGraphWithoutGlContext) {
               "Base Color");
 }
 
+TEST(MaterialGraphPanel, SelectAllAndNudgeCommands) {
+    namespace MG = Engine::MaterialGraph;
+    Engine::MaterialGraphPanel panel;
+    const MG::MaterialGraph& graph = panel.State().Graph();
+    ASSERT_EQ(graph.nodes.size(), 2u);
+    uint32 colorId = 0u;
+    uint32 outputId = 0u;
+    for (const MG::MaterialNode& node : graph.nodes) {
+        if (node.kind == MG::MaterialNodeKind::Output) outputId = node.id;
+        if (node.kind == MG::MaterialNodeKind::Color) colorId = node.id;
+    }
+    ASSERT_NE(colorId, 0u);
+    ASSERT_NE(outputId, 0u);
+    const Engine::Vec2 colorStart =
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position;
+    const Engine::Vec2 outputStart =
+        MG::FindMaterialNode(panel.State().Graph(), outputId)->position;
+
+    // No selection: nudge rejects.
+    EXPECT_TRUE(panel.State().SelectedNodes().empty());
+    EXPECT_FALSE(panel.NudgeSelectedNodes(1.0f, 0.0f));
+
+    // SelectAllNodes selects both nodes.
+    ASSERT_TRUE(panel.SelectAllNodes());
+    EXPECT_EQ(panel.State().SelectedNodes().size(), 2u);
+
+    // One step = 5 graph units on x (the default step).
+    EXPECT_FLOAT_EQ(Engine::MaterialGraphPanel::kNodeNudgeStep, 5.0f);
+    EXPECT_FLOAT_EQ(Engine::MaterialGraphPanel::kNodeNudgeLargeStep, 50.0f);
+    ASSERT_TRUE(panel.NudgeSelectedNodes(1.0f, 0.0f));
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.x,
+        colorStart.x + 5.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), outputId)->position.x,
+        outputStart.x + 5.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
+        colorStart.y);
+
+    // Shift-style large step: 50 units on y.
+    ASSERT_TRUE(panel.NudgeSelectedNodes(0.0f, -1.0f, true));
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
+        colorStart.y - 50.0f);
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), outputId)->position.y,
+        outputStart.y - 50.0f);
+    // Non-finite deltas reject and leave positions untouched.
+    EXPECT_FALSE(panel.NudgeSelectedNodes(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f));
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
+        colorStart.y - 50.0f);
+
+    // Nudges are undoable through the editor state.
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_FLOAT_EQ(
+        MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
+        colorStart.y);
+    // Clearing the selection rejects nudging again.
+    panel.State().ClearSelection();
+    EXPECT_FALSE(panel.NudgeSelectedNodes(1.0f, 1.0f));
+}
+
 TEST(EditorAnimationTimeline, ModelValidatesSortsAndRecalculatesDuration) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
