@@ -488,6 +488,89 @@ namespace Engine {
             return false;
         }
 
+        /// Select Overlaps: selects elements involved in overlapping
+        /// non-degenerate UV triangles (pairwise intersection area > 1e-7),
+        /// mapped to the active mode: faces, their vertices/edges, or the
+        /// containing islands. Returns false without touching the selection
+        /// when there is no overlap or the document is invalid.
+        bool SelectOverlapping(bool additive = false) {
+            if (!HasValidDocument()) return false;
+            const size_t faceCount = m_Document->triangles.size() / 3;
+            const float32 areaEps = 1e-10f;
+            const float32 overlapEps = 1e-7f;
+            std::vector<float32> areas(faceCount, 0.0f);
+            std::vector<float32> minX(faceCount, 0.0f);
+            std::vector<float32> maxX(faceCount, 0.0f);
+            std::vector<float32> minY(faceCount, 0.0f);
+            std::vector<float32> maxY(faceCount, 0.0f);
+            for (size_t t = 0; t < faceCount; ++t) {
+                const Vec2& a =
+                    m_Document->uvs[m_Document->triangles[t * 3 + 0]];
+                const Vec2& b =
+                    m_Document->uvs[m_Document->triangles[t * 3 + 1]];
+                const Vec2& c =
+                    m_Document->uvs[m_Document->triangles[t * 3 + 2]];
+                areas[t] = UvTriangleArea(a, b, c);
+                minX[t] = (std::min)({a.x, b.x, c.x});
+                maxX[t] = (std::max)({a.x, b.x, c.x});
+                minY[t] = (std::min)({a.y, b.y, c.y});
+                maxY[t] = (std::max)({a.y, b.y, c.y});
+            }
+            std::vector<bool> hit(faceCount, false);
+            for (size_t a = 0; a < faceCount; ++a) {
+                if (areas[a] <= areaEps) continue;
+                const Vec2& a0 =
+                    m_Document->uvs[m_Document->triangles[a * 3 + 0]];
+                const Vec2& a1 =
+                    m_Document->uvs[m_Document->triangles[a * 3 + 1]];
+                const Vec2& a2 =
+                    m_Document->uvs[m_Document->triangles[a * 3 + 2]];
+                for (size_t b = a + 1; b < faceCount; ++b) {
+                    if (areas[b] <= areaEps) continue;
+                    if (maxX[b] <= minX[a] || minX[b] >= maxX[a] ||
+                        maxY[b] <= minY[a] || minY[b] >= maxY[a])
+                        continue;
+                    const Vec2& b0 =
+                        m_Document->uvs[m_Document->triangles[b * 3 + 0]];
+                    const Vec2& b1 =
+                        m_Document->uvs[m_Document->triangles[b * 3 + 1]];
+                    const Vec2& b2 =
+                        m_Document->uvs[m_Document->triangles[b * 3 + 2]];
+                    if (UvTriangleOverlapArea(a0, a1, a2, b0, b1, b2) >
+                        overlapEps) {
+                        hit[a] = true;
+                        hit[b] = true;
+                    }
+                }
+            }
+            std::vector<uint32> faces;
+            for (size_t t = 0; t < faceCount; ++t)
+                if (hit[t]) faces.push_back(static_cast<uint32>(t));
+            return SelectDerivedFromFaces(faces, additive);
+        }
+
+        /// Selects UV elements whose triangles have (near-)zero UV area
+        /// (<= 1e-10), mapped to the active mode (faces/vertices/edges/
+        /// islands). Returns false without touching the selection when none
+        /// exist or the document is invalid.
+        bool SelectDegenerate(bool additive = false) {
+            if (!HasValidDocument()) return false;
+            const size_t faceCount = m_Document->triangles.size() / 3;
+            const float32 areaEps = 1e-10f;
+            std::vector<uint32> faces;
+            for (size_t t = 0; t < faceCount; ++t) {
+                const Vec2& a =
+                    m_Document->uvs[m_Document->triangles[t * 3 + 0]];
+                const Vec2& b =
+                    m_Document->uvs[m_Document->triangles[t * 3 + 1]];
+                const Vec2& c =
+                    m_Document->uvs[m_Document->triangles[t * 3 + 2]];
+                if (UvTriangleArea(a, b, c) <= areaEps)
+                    faces.push_back(static_cast<uint32>(t));
+            }
+            return SelectDerivedFromFaces(faces, additive);
+        }
+
         /// Selects the nearest vertex within @p radius in UV space.
         bool PickNearestVertex(const Vec2& position, float32 radius,
                                bool additive = false) {
@@ -817,6 +900,71 @@ namespace Engine {
             std::sort(target.begin(), target.end());
             target.erase(std::unique(target.begin(), target.end()),
                          target.end());
+        }
+
+        /// Maps a sorted unique face list to the active selection mode and
+        /// selects it. Returns false (selection unchanged) when empty or the
+        /// document is invalid.
+        bool SelectDerivedFromFaces(const std::vector<uint32>& faces,
+                                    bool additive) {
+            if (!HasValidDocument() || faces.empty()) return false;
+            switch (m_Mode) {
+                case UvSelectionMode::Face:
+                    return SelectFaces(faces, additive);
+                case UvSelectionMode::Vertex: {
+                    std::vector<uint32> vertices;
+                    vertices.reserve(faces.size() * 3u);
+                    for (uint32 face : faces) {
+                        for (int i = 0; i < 3; ++i)
+                            vertices.push_back(
+                                m_Document->triangles[face * 3 +
+                                                      static_cast<size_t>(i)]);
+                    }
+                    std::sort(vertices.begin(), vertices.end());
+                    vertices.erase(
+                        std::unique(vertices.begin(), vertices.end()),
+                        vertices.end());
+                    if (vertices.empty()) return false;
+                    return SelectVertices(vertices, additive);
+                }
+                case UvSelectionMode::Edge: {
+                    std::vector<UvEdge> edges;
+                    edges.reserve(faces.size() * 3u);
+                    for (uint32 face : faces) {
+                        const uint32 a =
+                            m_Document->triangles[face * 3 + 0];
+                        const uint32 b =
+                            m_Document->triangles[face * 3 + 1];
+                        const uint32 c =
+                            m_Document->triangles[face * 3 + 2];
+                        if (a != b) edges.push_back(MakeUvEdge(a, b));
+                        if (b != c) edges.push_back(MakeUvEdge(b, c));
+                        if (c != a) edges.push_back(MakeUvEdge(c, a));
+                    }
+                    std::sort(edges.begin(), edges.end());
+                    edges.erase(std::unique(edges.begin(), edges.end()),
+                                edges.end());
+                    if (edges.empty()) return false;
+                    return SelectEdges(edges, additive);
+                }
+                case UvSelectionMode::Island: {
+                    std::vector<UvIsland> islands;
+                    if (!ExtractUvIslands(*m_Document, islands)) return false;
+                    std::vector<uint32> islandIds;
+                    for (const UvIsland& island : islands) {
+                        for (uint32 triangle : island.triangles) {
+                            if (std::binary_search(faces.begin(), faces.end(),
+                                                   triangle)) {
+                                islandIds.push_back(island.id);
+                                break;
+                            }
+                        }
+                    }
+                    if (islandIds.empty()) return false;
+                    return SelectIslands(islandIds, additive);
+                }
+            }
+            return false;
         }
 
         /// Collects the sorted unique vertices affected by the active mode.

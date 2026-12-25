@@ -972,6 +972,18 @@ void UvEditorPanel::DrawSidePanel() {
         if (ImGui::Button("Rotate -90"))
             layoutButton("", m_State.RotateSelection90(-1),
                          "Rotated selection -90 degrees.", "Rotate requires an unpinned selection.");
+
+        ImGui::InputFloat("Weld Tolerance", &m_WeldTolerance, 0.001f, 0.01f,
+                          "%.4f");
+        if (ImGui::Button("Weld Selected"))
+            layoutButton("", m_State.WeldSelectionUv(m_WeldTolerance),
+                         "Welded selection by distance.",
+                         "Weld requires 2+ unpinned vertices within tolerance.");
+        ImGui::SameLine();
+        if (ImGui::Button("Merge at Center"))
+            layoutButton("", m_State.MergeSelectionUvAtCenter(),
+                         "Merged selection at center.",
+                         "Merge requires 2+ unpinned vertices.");
     }
 
     if (ImGui::CollapsingHeader("Metrics",
@@ -1012,6 +1024,17 @@ void UvEditorPanel::DrawSidePanel() {
                         m_Diagnostics.maxOverlapFraction);
         } else {
             ImGui::TextDisabled("Diagnostics unavailable.");
+        }
+        if (ImGui::Button("Select Overlaps")) {
+            SetStatus(m_State.SelectUvOverlaps(false),
+                      "Selected overlapping UV elements.",
+                      "No overlapping UV faces.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Select Degenerate")) {
+            SetStatus(m_State.SelectUvDegenerate(false),
+                      "Selected degenerate UV elements.",
+                      "No degenerate UV faces.");
         }
     }
 

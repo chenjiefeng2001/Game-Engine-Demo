@@ -505,6 +505,19 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 3 个测试（`SculptPanel.DecimateMeshByClusteringAndUndo`、`EditorMeshSelectionTools.SelectsRandomElementsDeterministically`、`ViewportPanelMeshEdit.SelectMeshRandomIntegratesWithSubElements`），总数 292→295；295/295 通过。
 
+#### 新一轮审计对齐（9.551）
+
+审计发现 UV 编辑器布局/清理工具缺少主流 DCC 常用的选中顶点合并与重叠/退化面选择：
+
+| 组件 | 说明 |
+|------|------|
+| `EditorUvLayoutTools.h` · `WeldUvSelectionByDistance` / `MergeUvSelectionAtCenter` | 选中 UV 合并：`WeldUvSelectionByDistance(controller, tolerance)` 将未固定受影响顶点按欧氏距离 <= tolerance 做确定性并查集聚类（升序并查），每簇移到双精度簇均值并记为单步稀疏撤销；`MergeUvSelectionAtCenter` 将未固定受影响顶点移到质心；少于 2 个未固定顶点、非有限/tolerance<=0、无合并簇或无变化均 Fail-Closed 不改文档/选区/历史；固定顶点不动且不参与聚类/质心 |
+| `EditorUvSelection.h` · `SelectOverlapping` / `SelectDegenerate` | `SelectOverlapping(additive)` 两两检测非退化 UV 三角交叠面积 > 1e-7 并按当前模式映射（面、顶点、边、所在岛）；`SelectDegenerate(additive)` 选择 UV 面积 <= 1e-10 的面并映射；无命中/无效文档 Fail-Closed 保持原选区；支持 additive 追加与排序去重 |
+| `EditorUvEditorState.h` · 包装与写回 | `WeldSelectionUv(tolerance)`/`MergeSelectionUvAtCenter()` 经 `CommitSelectionEdit` 单步写入绑定通道与网格；`SelectUvOverlaps`/`SelectUvDegenerate` 暴露问题选择 |
+| `UvEditorPanel.h/.cpp` · UV 工具 UI | Layout 栏新增 `Weld Tolerance` 输入、`Weld Selected` 与 `Merge at Center` 按钮；Diagnostics 栏新增 `Select Overlaps`/`Select Degenerate` 按钮与成功/失败状态反馈 |
+
+- 测试：`test_viewport_gizmo` 新增 3 个测试（`EditorUvLayoutTools.WeldsSelectionByDistanceAndUndo`、`EditorUvLayoutTools.MergesSelectionAtCenterAndWritesThroughState`、`EditorUvSelection.SelectsOverlappingAndDegenerateElements`），总数 295→298；298/298 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -576,12 +589,12 @@ cmake --build build --target AudioPhysicsSandbox
 | 组件 | 说明 |
 |------|------|
 | `EditorUvDocument.h` | UV 文档：多通道、网格同步、写回网格、内容哈希 |
-| `EditorUvSelection.h` | UV 元素选择（顶点/边/面）、框选、`GrowSelection`/`ShrinkSelection`（顶点按边邻接、边按共享顶点、面按共享边逐级扩展/收缩；岛模式拒绝、空选择/无变化/收缩为空拒绝且保持选择）、扩展/反选与命中测试 |
+| `EditorUvSelection.h` | UV 元素选择（顶点/边/面）、框选、`GrowSelection`/`ShrinkSelection`（顶点按边邻接、边按共享顶点、面按共享边逐级扩展/收缩；岛模式拒绝、空选择/无变化/收缩为空拒绝且保持选择）、扩展/反选与命中测试、`SelectOverlapping(additive)`/`SelectDegenerate(additive)`（UV 面两两交叠面积 > 1e-7 / UV 面积 <= 1e-10 退化面，按当前模式映射到面/顶点/边/岛；无命中或无效文档 Fail-Closed 保持选区，支持 additive 追加） |
 | `EditorUvUnwrap.h` | 平面/盒/柱投影、`ProjectSphericalUvDocument`（U=经度 atan2 归一 0..1、V=纬度 asin(轴向/全半径) 0..1， tileSize 缩放与 vOffset 偏移，原点退化安全）、展开、`AverageUvIslandScale`（按场景面积加权平均纹理密度围绕各岛 UV 包围盒中心缩放所有岛，保持岛中心位置；非法/退化面积/非有限值 Fail-Closed）、打包与岛处理 |
 | `EditorUvDiagnostics.h` | 翻转/重叠/退化等诊断指标与热力图 |
-| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、`GrowSelection`/`ShrinkSelection` 包装、`ProjectSpherical` 整文档应用与写回、网格选择同步与写回、`AverageIslandScale` 整文档应用 |
-| `EditorUvLayoutTools.h` | 布局工具：对齐、分布、拉直、翻转、90° 旋转 |
-| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏（含 Planar/Box/Cylindrical/Sphere 投影、Avg Scale、More/Less）、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏 |
+| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、`GrowSelection`/`ShrinkSelection` 包装、`ProjectSpherical` 整文档应用与写回、网格选择同步与写回、`AverageIslandScale` 整文档应用、`SelectUvOverlaps`/`SelectUvDegenerate` 问题选择包装、`WeldSelectionUv(tolerance)`/`MergeSelectionUvAtCenter()` 合并并单步写回绑定通道与网格 |
+| `EditorUvLayoutTools.h` | 布局工具：对齐、分布、拉直、翻转、90° 旋转、`WeldUvSelectionByDistance(controller, tolerance)`（未固定选中顶点按距离 <= tolerance 确定性并查集聚类至双精度簇均值，单步稀疏撤销）与 `MergeUvSelectionAtCenter`（移至未固定顶点质心）；少于 2 个未固定顶点/非法 tolerance/无变化 Fail-Closed 不改文档或历史，固定顶点保持固定 |
+| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏（含 Planar/Box/Cylindrical/Sphere 投影、Avg Scale、More/Less）、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏、Layout 栏 `Weld Tolerance` 输入与 `Weld Selected`/`Merge at Center` 按钮、Diagnostics 栏 `Select Overlaps`/`Select Degenerate` 按钮 |
 
 #### 材质节点图（M2，9.413–9.419）
 
@@ -820,13 +833,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.550）
+### Native / DCC 编辑器验证（本地 Debug，9.551）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **295/295** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **298/298** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |
