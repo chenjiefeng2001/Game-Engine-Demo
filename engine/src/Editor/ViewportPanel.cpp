@@ -3024,6 +3024,31 @@ bool ViewportPanel::SelectMeshInteriorFaces() {
   return !m_SubElementSelection.empty();
 }
 
+bool ViewportPanel::SelectMeshRandomElements(float32 fraction, uint32 seed) {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  MeshSelectionElements elements;
+  if (!FindMeshRandomSelection(*mesh, m_SelectionMode, fraction, seed,
+                               elements))
+    return false;
+  const std::vector<uint32>& ids = elements.ForMode(m_SelectionMode);
+  if (ids.empty()) return false;
+  ClearSelectedSubElement();
+  for (uint32 id : ids) {
+    if (m_SelectionMode == SelectionMode::Vertex)
+      AddSelectedSubElement({SelectionMode::Vertex, id, 0, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Edge)
+      AddSelectedSubElement({SelectionMode::Edge, id, id / 3u, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Face)
+      AddSelectedSubElement({SelectionMode::Face, id, id, 0.0f});
+  }
+  return !m_SubElementSelection.empty();
+}
+
 bool ViewportPanel::RemoveSelectedMeshDegenerateFaces() {
   return ApplyMeshEdit(
       [](Mesh& m) { return RemoveDegenerateMeshFaces(m); }, true);
@@ -4356,6 +4381,15 @@ void ViewportPanel::HandleViewportContextMenu() {
             SelectMeshLooseVertices();
           if (ImGui::MenuItem("Interior Faces"))
             SelectMeshInteriorFaces();
+          if (ImGui::BeginMenu("Random")) {
+            if (ImGui::MenuItem("25%"))
+              SelectMeshRandomElements(0.25f, 1u);
+            if (ImGui::MenuItem("50%"))
+              SelectMeshRandomElements(0.50f, 1u);
+            if (ImGui::MenuItem("75%"))
+              SelectMeshRandomElements(0.75f, 1u);
+            ImGui::EndMenu();
+          }
           if (ImGui::BeginMenu("Sharp Edges")) {
             if (ImGui::MenuItem("30 deg"))
               SelectMeshSharpEdges(30.0f);

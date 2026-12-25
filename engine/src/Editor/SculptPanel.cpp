@@ -138,6 +138,17 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::DecimateMesh(float32 cellSize) {
+        if (!std::isfinite(cellSize) || cellSize <= 0.0f) return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!DecimateSculptMesh(m_Mesh, cellSize)) {
+            m_Mesh = std::move(before);
+            return false;
+        }
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::ClearMask() {
         EditorSculptMesh before = m_Mesh;
         if (!ClearSculptMask(m_Mesh)) return false;
@@ -446,6 +457,17 @@ namespace Sculpt {
                 SetStatus(true, "Mesh subdivided.", "");
             else
                 SetStatus(false, "", "Subdivide failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputFloat("##SculptDecimateCellSize", &m_DecimateCellSize,
+                          0.0f, 0.0f, "%.2f");
+        ImGui::SameLine();
+        if (ImGui::Button("Decimate Mesh")) {
+            if (DecimateMesh(m_DecimateCellSize))
+                SetStatus(true, "Mesh decimated.", "");
+            else
+                SetStatus(false, "", "Decimate failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear Mask")) {

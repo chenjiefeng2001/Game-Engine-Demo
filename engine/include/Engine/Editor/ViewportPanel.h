@@ -507,6 +507,9 @@ namespace Engine {
         /// Selects faces whose every edge has three or more users
         /// (interior/hidden geometry) for the current selection mode.
         bool SelectMeshInteriorFaces();
+        /// Deterministically selects a seeded fraction (0,1] of elements in
+        /// the active sub-element mode and replaces the sub-element selection.
+        bool SelectMeshRandomElements(float32 fraction, uint32 seed = 1u);
         /// Selects faces with triangle area in [minArea, maxArea] (face mode).
         bool SelectMeshFacesByArea(float minArea, float maxArea);
         /// Selects the geometric shortest vertex path between two vertices
