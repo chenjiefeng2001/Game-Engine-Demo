@@ -48,7 +48,7 @@
 - **Nova 编辑器 3D 视口**（相机/拾取/Gizmo、蒙皮姿势预览与时间轴、网格编辑（含多对象 Join 合并、Origin to Geometry/3D Cursor、Apply Transform to Mesh/Reset Transform）：元素选择、拖拽/轴向手柄、元素排序（顶点/面按轴向、面按材质）、拓扑删除/逐面挤出/面区域共享顶点挤出/面区域内插 Inset Region/Loop 平滑细分/旋转成型 Spin/螺旋成型 Screw/顶点撕裂分割 Rip/Split/合并到活动顶点/分离选中面/边分裂/翻转三角边/平滑与平直着色/锐边边分离 Edge Split/倒角/内插/环切/补洞/桥接/Poke/实体化/凸包 Convex Hull/平面切割封口/平面二分切割保留两侧/镜像/阵列/径向阵列/扰动/剪切/膨胀、边界/非流形/孤立点/锐边/关联共面片/法线/面积选择过滤/最短顶点路径选择、三轴/枢轴感知旋转缩放、To Sphere、吸附到 3D 游标、表面射线/最近点/顶点吸附、屏幕矩形/圆形/套索框选子元素（Alt+拖拽圆形、Shift+Alt 拖拽套索）、网格清理（焊接/退化面/重复面/孤立点/聚类减面/松散部件拆分与保留最大件/松散部件分离为独立对象/按材质分离为独立对象）、网格拓扑/流形/绕序/面积/体积统计、Twist/Taper/Bend 变形/程序化 Displace 置换、网格比例编辑、对象落地/场景表面落地/网格吸附/选中吸附到活动对象、修改器栈（含细分曲面/Cast 球化/Shear 剪切/Screw 螺旋）参数编辑与 JSON 持久化、扩展修改器栈、撤销栈、写回资产）
 - **DCC 3D 创作工具链**（9.404–9.443，纯引擎层逻辑 + 可停靠 ImGui 面板）：
   - 共享基础：`EditorCanvas2D` 平移/缩放/网格/框选/命中、`EditorIncrementalTransaction` 稀疏增量事务、`EditorSurfaceBrush` 射线表面笔刷
-  - UV 编辑器：投影/展开/平均岛缩放/打包、选择/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
+  - UV 编辑器：投影/展开/平均岛缩放/打包、选择（含 More/Less 扩展收缩）/变换/固定/稀疏撤销、诊断与热力图、布局对齐/分布/拉直/翻转/90° 旋转、可停靠面板
   - 材质节点图：19 类节点、类型端口、环检测/校验、CPU 与 GLSL 330 编译、球体预览、JSON/剪贴板序列化、有界撤销、目录搜索、DAG 自动布局、对齐分布、可停靠面板
   - 动画时间线：多轨关键帧、选择与有界撤销、关键帧/轨道剪贴板复制粘贴与复制/删除、轨道上下移排序、插值采样、自动/线性/阶梯/自由切线、逐关键帧切线模式与自由切线手柄、可撤销全轨切线预设、标记/范围/事件编辑与撤销、轨道裁剪/拆分与重定时/反转/量化/精简命令、姿势与分层混合、JSON 序列化、可停靠面板
   - 绑定与蒙皮：骨骼层级与重父校验、权重文档与自动绑定、权重笔刷、镜像/传递/清理/平滑、诊断与热力图、序列化与姿势变形、矩阵 TRS/绑定/姿势/蒙皮矩阵求值与加权 LBS 变形、姿势复制/粘贴/镜像、运行时 Skeleton 桥接、可停靠面板
@@ -490,12 +490,12 @@ cmake --build build --target AudioPhysicsSandbox
 | 组件 | 说明 |
 |------|------|
 | `EditorUvDocument.h` | UV 文档：多通道、网格同步、写回网格、内容哈希 |
-| `EditorUvSelection.h` | UV 元素选择（顶点/边/面）、框选、扩展/反选与命中测试 |
+| `EditorUvSelection.h` | UV 元素选择（顶点/边/面）、框选、`GrowSelection`/`ShrinkSelection`（顶点按边邻接、边按共享顶点、面按共享边逐级扩展/收缩；岛模式拒绝、空选择/无变化/收缩为空拒绝且保持选择）、扩展/反选与命中测试 |
 | `EditorUvUnwrap.h` | 平面/盒/柱/球投影、展开、`AverageUvIslandScale`（按场景面积加权平均纹理密度围绕各岛 UV 包围盒中心缩放所有岛，保持岛中心位置；非法/退化面积/非有限值 Fail-Closed）、打包与岛处理 |
 | `EditorUvDiagnostics.h` | 翻转/重叠/退化等诊断指标与热力图 |
-| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、网格选择同步与写回、`AverageIslandScale` 整文档应用 |
+| `EditorUvEditorState.h` | 选择/变换/固定/稀疏撤销、`GrowSelection`/`ShrinkSelection` 包装、网格选择同步与写回、`AverageIslandScale` 整文档应用 |
 | `EditorUvLayoutTools.h` | 布局工具：对齐、分布、拉直、翻转、90° 旋转 |
-| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏（含 Avg Scale）、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏 |
+| `UvEditorPanel.h/.cpp` | 可停靠 UV 面板：工具栏（含 Avg Scale、More/Less）、画布、框选/拖拽、棋盘格/热力叠加、属性与诊断栏 |
 
 #### 材质节点图（M2，9.413–9.419）
 
@@ -733,13 +733,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.506）
+### Native / DCC 编辑器验证（本地 Debug，9.507）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **239/239** 通过（覆盖共享基础层、UV 岛平均缩放、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **240/240** 通过（覆盖共享基础层、UV 岛平均缩放与 More/Less 选择、材质图、时间线含自动切线/采样/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/范围事件、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、高级选择过滤含锐边/关联共面片/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

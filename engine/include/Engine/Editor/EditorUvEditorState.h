@@ -236,6 +236,17 @@ namespace Engine {
             return true;
         }
 
+        // ── Select More / Less (9.507) ──
+        bool GrowSelection() {
+            if (!HasDocument()) return false;
+            return m_Controller.GrowSelection();
+        }
+
+        bool ShrinkSelection() {
+            if (!HasDocument()) return false;
+            return m_Controller.ShrinkSelection();
+        }
+
         /// Picks the element under @p uv according to the active mode.
         /// @p radius (UV units) is used for vertex/edge/island proximity.
         /// Misses clear the selection unless @p additive is set.
