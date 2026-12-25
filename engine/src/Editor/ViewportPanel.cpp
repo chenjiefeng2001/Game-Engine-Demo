@@ -3759,6 +3759,30 @@ bool ViewportPanel::SetSelectedMeshVertexColor(const Vec4& color) {
       [&](Mesh& m) { return SetMeshVertexColor(m, vertices, color); }, false);
 }
 
+bool ViewportPanel::InvertSelectedMeshVertexColors(bool invertAlpha) {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh || !ValidateMeshIndices(*mesh)) return false;
+  // Prefer the sub-element selection; fall back to every referenced
+  // vertex when no sub-element is picked (mainstream "invert all").
+  std::vector<uint32> vertices = SelectedVertexIndices(*mesh);
+  if (vertices.empty()) {
+    vertices.reserve(mesh->GetVertices().size());
+    for (uint32 index : mesh->GetIndices())
+      if (std::find(vertices.begin(), vertices.end(), index) ==
+          vertices.end())
+        vertices.push_back(index);
+  }
+  if (vertices.empty()) return false;
+  return ApplyMeshEdit(
+      [&](Mesh& m) {
+        return InvertMeshVertexColors(m, vertices, invertAlpha);
+      },
+      true);
+}
+
 bool ViewportPanel::FlipSelectedMeshUvs(bool horizontal) {
   return ApplyMeshEdit(
       [&](Mesh& m) { return FlipMeshUvs(m, horizontal); }, false);
@@ -4373,6 +4397,11 @@ void ViewportPanel::HandleViewportContextMenu() {
           if (ImGui::MenuItem("Red")) SetSelectedMeshVertexColor(Vec4(1, 0, 0, 1));
           if (ImGui::MenuItem("Green")) SetSelectedMeshVertexColor(Vec4(0, 1, 0, 1));
           if (ImGui::MenuItem("Blue")) SetSelectedMeshVertexColor(Vec4(0, 0, 1, 1));
+          ImGui::Separator();
+          if (ImGui::MenuItem("Invert RGB"))
+            InvertSelectedMeshVertexColors(false);
+          if (ImGui::MenuItem("Invert RGBA"))
+            InvertSelectedMeshVertexColors(true);
           ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Select Faces by Material", canEdit)) {
