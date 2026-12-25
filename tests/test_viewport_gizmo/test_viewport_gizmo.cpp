@@ -7984,6 +7984,56 @@ TEST(EditorSkinWeightOperations, SmoothWeightsAndPanelIntegration) {
     EXPECT_FALSE(panel.SmoothWeights(0u, 0.5f));
 }
 
+TEST(EditorRigHierarchy, RenameBoneAndPanelSelection) {
+    namespace R = Engine::Rig;
+    R::EditorRigHierarchy rig;
+    R::EditorRigTransform root;
+    root.translation = Engine::Vec3(0, 0, 0);
+    root.scale = Engine::Vec3(1, 1, 1);
+    const uint32 rootId = R::AddRigBone(rig, "Root", -1, root);
+    R::EditorRigTransform child;
+    child.scale = Engine::Vec3(1, 1, 1);
+    child.translation = Engine::Vec3(1, 0, 0);
+    const uint32 childId = R::AddRigBone(rig, "Child", 0, child);
+    ASSERT_NE(rootId, 0u);
+    ASSERT_NE(childId, 0u);
+
+    EXPECT_TRUE(R::RenameRigBone(rig, childId, "Arm"));
+    EXPECT_EQ(rig.bones[1].name, "Arm");
+    EXPECT_TRUE(rig.IsValid());
+    EXPECT_FALSE(R::RenameRigBone(rig, childId, "Root")); // duplicate name
+    EXPECT_EQ(rig.bones[1].name, "Arm");
+    EXPECT_FALSE(R::RenameRigBone(rig, childId, "")); // empty name
+    EXPECT_FALSE(R::RenameRigBone(rig, childId, "Arm")); // no-op
+    EXPECT_FALSE(R::RenameRigBone(rig, 999u, "Leg")); // unknown bone
+    EXPECT_EQ(rig.bones[1].name, "Arm");
+    EXPECT_TRUE(R::RenameRigBone(rig, rootId, "Pelvis"));
+    EXPECT_EQ(rig.bones[0].name, "Pelvis");
+    EXPECT_TRUE(rig.IsValid());
+
+    R::RigSkinPanel panel;
+    EXPECT_FALSE(panel.SelectBone(999u));
+    EXPECT_FALSE(panel.RenameSelectedBone()); // no selected bone
+    const uint32 panelRoot = panel.Rig().bones.front().id;
+    ASSERT_TRUE(panel.SelectBone(panelRoot));
+    EXPECT_EQ(panel.SelectedBoneId(), panelRoot);
+    // The panel's Bone Name input defaults to "Bone": renaming Root to
+    // Bone succeeds and clears the stale pose evaluation.
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.RenameSelectedBone());
+    EXPECT_EQ(R::FindRigBone(panel.Rig(), panelRoot)->name, "Bone");
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+    // A no-op (same name) rejects.
+    EXPECT_FALSE(panel.RenameSelectedBone());
+    EXPECT_TRUE(panel.Rig().IsValid());
+    // Renaming through the pure helper still works after panel selection.
+    R::EditorRigHierarchy& mutableRig = panel.Rig();
+    EXPECT_TRUE(R::RenameRigBone(mutableRig, panelRoot, "Root2"));
+    EXPECT_EQ(R::FindRigBone(panel.Rig(), panelRoot)->name, "Root2");
+}
+
 TEST(RigSkinPanel, InitializesAndHidesByDefault) {
     namespace R = Engine::Rig;
     R::RigSkinPanel panel;

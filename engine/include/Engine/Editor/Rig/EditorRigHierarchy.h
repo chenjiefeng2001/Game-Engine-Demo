@@ -152,6 +152,24 @@ namespace Rig {
         }
         return true;
     }
+    /// Renames a bone. Rejects empty names, duplicate names, unknown ids
+    /// and no-op renames; the hierarchy is restored on validation failure.
+    inline bool RenameRigBone(EditorRigHierarchy& rig, uint32 boneId,
+                               const std::string& name) {
+        if (name.empty()) return false;
+        for (const EditorRigBone& bone : rig.bones)
+            if (bone.name == name && bone.id != boneId) return false;
+        EditorRigBone* bone = FindRigBone(rig, boneId);
+        if (!bone || bone->name == name) return false;
+        const std::string before = bone->name;
+        bone->name = name;
+        if (!rig.IsValid()) {
+            bone->name = before;
+            return false;
+        }
+        return true;
+    }
+
     inline bool RemoveRigBone(EditorRigHierarchy& rig, uint32 boneId) {
         const int32 index = FindRigBoneIndex(rig, boneId);
         if (index < 0) return false;
