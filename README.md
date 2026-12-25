@@ -420,7 +420,7 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
-#### 网格编辑增强（9.445–9.528 对象级延伸）
+#### 网格编辑增强（9.445–9.529 对象级延伸）
 
 | 组件 | 说明 |
 |------|------|
@@ -537,7 +537,7 @@ cmake --build build --target AudioPhysicsSandbox
 | `Rig/EditorRigSkinSerialization.h` | 骨骼层级与蒙皮权重 schema v1 JSON/文件读写（新增 `SaveSkinWeightsToFile`/`LoadSkinWeightsFromFile`）；基于骨骼世界平移与顶点权重的线性混合姿势变形 |
 | `Rig/EditorRigPose.h` | 骨骼 TRS（弧度欧拉）合成列主序本地矩阵；沿层级递归计算 bind/current-pose 世界矩阵、4x4 高斯消元求逆绑定矩阵、`worldPose * inverseBind` 蒙皮矩阵；`DeformSkinnedPositionsWithMatrices` 以最多 4 权重线性混合变换顶点；`EditorRigPoseSnapshot` + `CaptureRigPose`/`ApplyRigPoseSnapshot`（按骨 ID 校验完整匹配、无效骨架/缺失骨/非有限值/重复 ID Fail-Closed 且不改输出）、`MirrorRigPoseX`（X 反射共轭：translation.x 与 Euler y/z 取反，x/scale 保持）、`MirrorRigPoseY`（Y 反射共轭：translation.y 与 Euler x/z 取反）、`MirrorRigPoseZ`（Z 反射共轭：translation.z 与 Euler x/y 取反）；非法骨架/奇异绑定/矩阵数量不匹配 Fail-Closed |
 | `Rig/EditorRigSkeletonBridge.h` | `BuildEngineSkeletonFromRig`：按父先于子遍历使用 bind 世界矩阵与姿势本地矩阵构建运行时 `Skeleton`，校验绑定矩阵可逆、无重复名称，调用 `UpdateWorldPoses` 生成与编辑器一致的蒙皮矩阵；失败不改输出 Skeleton |
-| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、骨骼点选（`SelectBone`/`SelectedBoneId`）与 `RenameSelectedBone`（重命名后清理旧变形求值）、自动绑定、权重清理、Smooth Weights（需选中网格顶点数与 Skin 顶点数一致）、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、Copy/Paste Pose 与 Mirror Pose X/Y/Z 按钮（清理旧变形求值状态）、`RemoveSelectedBone`/Remove Bone（经 `RemoveRigBoneFromSkin` 重映射蒙皮权重并清除选中骨）、`WeightBrush()` 与 `PaintSelectedBoneWeightsAt(center)`（按选中骨的 rig 索引用 `PaintSkinWeightBrush` 以半径/强度/衰减/镜像轴涂刷并归一化，无选中骨/文档无效/参数非有限或越界/无变化均拒绝且不改 Skin，成功后清理变形求值）、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表（可点选 + Rename Bone/Remove Bone/Mirror Pose）、Weight Paint 区（Radius/Strength/Falloff 滑杆、Mirror 下拉 None/X/Y/Z、Brush Center 与 Paint Weights 按钮）、`SelectedBoneWeightHeatmap()`（按选中骨 rig 索引经 `ComputeSkinWeightHeatmap` 返回归一化 0..1 每顶点热力图，无选中骨/文档无效/骨索引越界返回空）、`SetSkinVertexInfluence(vertexIndex, slot, boneIndex, weight)`（经 `SetSkinInfluence` 设某顶点某影响槽的骨索引与权重并归一化，越界/负值/非有限/文档无效 Fail-Closed 且不改 Skin，成功后清理变形求值）、诊断与选中网格导入、Selected Bone Heatmap 显示（加权顶点计数）与 Vertex Influence 区（Vertex Index/Slot/Bone Index/Weight 输入与 Set Vertex Influence 按钮） |
+| `Rig/RigSkinPanel.h/.cpp` | 可停靠绑定与蒙皮面板：增骨、骨骼点选（`SelectBone`/`SelectedBoneId`）与 `RenameSelectedBone`（重命名后清理旧变形求值）、自动绑定、权重清理、Smooth Weights（需选中网格顶点数与 Skin 顶点数一致）、Rig/Skin 文件保存加载、Reset Pose、Root +X 姿势偏移、Copy/Paste Pose 与 Mirror Pose X/Y/Z 按钮（清理旧变形求值状态）、`RemoveSelectedBone`/Remove Bone（经 `RemoveRigBoneFromSkin` 重映射蒙皮权重并清除选中骨）、`WeightBrush()` 与 `PaintSelectedBoneWeightsAt(center)`（按选中骨的 rig 索引用 `PaintSkinWeightBrush` 以半径/强度/衰减/镜像轴涂刷并归一化，无选中骨/文档无效/参数非有限或越界/无变化均拒绝且不改 Skin，成功后清理变形求值）、`EvaluatePoseSkinning` 计算变形顶点并显示数量、层级列表（可点选 + Rename Bone/Remove Bone/Mirror Pose）、Weight Paint 区（Radius/Strength/Falloff 滑杆、Mirror 下拉 None/X/Y/Z、Brush Center 与 Paint Weights 按钮）、`SelectedBoneWeightHeatmap()`（按选中骨 rig 索引经 `ComputeSkinWeightHeatmap` 返回归一化 0..1 每顶点热力图，无选中骨/文档无效/骨索引越界返回空）、`SetSkinVertexInfluence(vertexIndex, slot, boneIndex, weight)`（经 `SetSkinInfluence` 设某顶点某影响槽的骨索引与权重并归一化，越界/负值/非有限/文档无效 Fail-Closed 且不改 Skin，成功后清理变形求值）、诊断与选中网格导入、Selected Bone Heatmap 显示（加权顶点计数）与 Vertex Influence 区（Vertex Index/Slot/Bone Index/Weight 输入与 Set Vertex Influence 按钮）、`AddChildBoneToSelected(name)`（以单位局部变换在选中骨下新增子骨、无选中时加为根骨，同步 Skin boneCount 并清理变形求值，空名/重名/非法状态返回 0）、`ReparentSelectedBone(newParentBoneId)`（将选中骨改挂到指定骨 id，0 表示根；无选中/未知父骨/父骨未变/成环均拒绝且不改骨架，成功后清理变形求值）、工具栏 Add Child Bone 按钮与层级区 New Parent ID/Reparent 控件 |
 
 #### 雕刻（M5，9.434–9.439）
 
@@ -735,13 +735,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.528）
+### Native / DCC 编辑器验证（本地 Debug，9.529）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **263/263** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **264/264** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过 |

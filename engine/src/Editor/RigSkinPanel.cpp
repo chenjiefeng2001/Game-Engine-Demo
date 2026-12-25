@@ -135,6 +135,45 @@ namespace Rig {
         return true;
     }
 
+    uint32 RigSkinPanel::AddChildBoneToSelected(const std::string& name) {
+        EditorRigTransform transform;
+        transform.translation = Vec3(0, 0, 0);
+        transform.rotation = Vec3(0, 0, 0);
+        transform.scale = Vec3(1, 1, 1);
+        int32 parentIndex = -1;
+        if (m_SelectedBoneId != 0u) {
+            parentIndex = FindRigBoneIndex(m_Rig, m_SelectedBoneId);
+            if (parentIndex < 0) return 0u;
+        }
+        const uint32 id = AddRigBone(m_Rig, name, parentIndex, transform);
+        if (id == 0u) return 0u;
+        m_Skin.boneCount = static_cast<uint32>(m_Rig.bones.size());
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return id;
+    }
+
+    bool RigSkinPanel::ReparentSelectedBone(uint32 newParentBoneId) {
+        if (m_SelectedBoneId == 0u) return false;
+        const int32 boneIndex = FindRigBoneIndex(m_Rig, m_SelectedBoneId);
+        if (boneIndex < 0) return false;
+        int32 newParentIndex = -1;
+        if (newParentBoneId != 0u) {
+            newParentIndex = FindRigBoneIndex(m_Rig, newParentBoneId);
+            if (newParentIndex < 0) return false;
+        }
+        if (m_Rig.bones[boneIndex].parentIndex == newParentIndex)
+            return false; // already parented there
+        EditorRigHierarchy before = m_Rig;
+        if (!SetRigParent(m_Rig, m_SelectedBoneId, newParentIndex)) {
+            m_Rig = std::move(before);
+            return false;
+        }
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::SmoothWeights(uint32 iterations, float32 factor) {
         if (!m_SelectedMesh || !m_SelectedMesh->IsValid()) return false;
         if (m_Skin.vertexPositions.size() !=
@@ -266,6 +305,13 @@ namespace Rig {
             } else {
                 SetStatus(false, "", "Add bone failed.");
             }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Add Child Bone")) {
+            if (AddChildBoneToSelected(m_BoneName) != 0u)
+                SetStatus(true, "Child bone added.", "");
+            else
+                SetStatus(false, "", "Add child bone failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Auto Bind")) {
@@ -421,6 +467,15 @@ namespace Rig {
                     SetStatus(true, "Pose mirrored.", "");
                 else
                     SetStatus(false, "", "Mirror pose failed.");
+            }
+            ImGui::InputInt("New Parent ID", &m_ReparentParentId);
+            if (ImGui::Button("Reparent")) {
+                if (m_ReparentParentId >= 0 &&
+                    ReparentSelectedBone(
+                        static_cast<uint32>(m_ReparentParentId)))
+                    SetStatus(true, "Bone reparented.", "");
+                else
+                    SetStatus(false, "", "Reparent failed.");
             }
         }
         ImGui::EndChild();

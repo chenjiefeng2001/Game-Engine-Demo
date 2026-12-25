@@ -9171,6 +9171,89 @@ TEST(RigSkinPanel, HeatmapAndVertexInfluence) {
     EXPECT_FALSE(panel.SetSkinVertexInfluence(0, 1, 1, 0.5f));
 }
 
+TEST(RigSkinPanel, AddChildBoneAndReparent) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    ASSERT_EQ(panel.Rig().bones.size(), 1u);
+    ASSERT_EQ(panel.Rig().bones.front().name, "Root");
+    const uint32 rootId = panel.Rig().bones.front().id;
+    ASSERT_EQ(panel.Skin().boneCount, 1u);
+
+    // No bone selected: reparent rejects.
+    EXPECT_FALSE(panel.ReparentSelectedBone(rootId));
+
+    // No selected bone: a new bone is added as a root.
+    const uint32 spine = panel.AddChildBoneToSelected("Spine");
+    ASSERT_NE(spine, 0u);
+    ASSERT_EQ(panel.Rig().bones.size(), 2u);
+    EXPECT_EQ(panel.Rig().bones[1].name, "Spine");
+    EXPECT_EQ(panel.Rig().bones[1].parentIndex, -1);
+    EXPECT_EQ(panel.Skin().boneCount, 2u);
+    EXPECT_TRUE(panel.Rig().IsValid());
+
+    // Duplicate / empty names reject and keep the rig untouched.
+    EXPECT_EQ(panel.AddChildBoneToSelected("Spine"), 0u);
+    EXPECT_EQ(panel.AddChildBoneToSelected(""), 0u);
+    EXPECT_EQ(panel.Rig().bones.size(), 2u);
+    EXPECT_EQ(panel.Skin().boneCount, 2u);
+
+    // With a selected bone the new bone becomes its child.
+    ASSERT_TRUE(panel.SelectBone(spine));
+    const uint32 arm = panel.AddChildBoneToSelected("Arm");
+    ASSERT_NE(arm, 0u);
+    ASSERT_EQ(panel.Rig().bones.size(), 3u);
+    const int32 spineIndex = R::FindRigBoneIndex(panel.Rig(), spine);
+    const int32 armIndex = R::FindRigBoneIndex(panel.Rig(), arm);
+    ASSERT_GE(spineIndex, 0);
+    ASSERT_GE(armIndex, 0);
+    EXPECT_EQ(panel.Rig().bones[armIndex].parentIndex, spineIndex);
+    EXPECT_EQ(panel.Skin().boneCount, 3u);
+
+    // Adding a bone clears stale pose evaluation state.
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    const uint32 finger = panel.AddChildBoneToSelected("Finger");
+    ASSERT_NE(finger, 0u);
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+    EXPECT_EQ(panel.Skin().boneCount, 4u);
+
+    // Reparent Arm from Spine to Root.
+    ASSERT_TRUE(panel.SelectBone(arm));
+    EXPECT_FALSE(panel.ReparentSelectedBone(9999u)); // unknown parent
+    EXPECT_FALSE(panel.ReparentSelectedBone(spine)); // already parented there
+    ASSERT_TRUE(panel.ReparentSelectedBone(rootId));
+    {
+        const int32 rootIndex = R::FindRigBoneIndex(panel.Rig(), rootId);
+        const int32 armNow = R::FindRigBoneIndex(panel.Rig(), arm);
+        EXPECT_EQ(panel.Rig().bones[armNow].parentIndex, rootIndex);
+        EXPECT_EQ(panel.Rig().bones[armNow].name, "Arm");
+    }
+    EXPECT_TRUE(panel.Rig().IsValid());
+
+    // Reparenting clears stale pose evaluation state.
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.ReparentSelectedBone(0u)); // make Arm a root
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+    {
+        const int32 armNow = R::FindRigBoneIndex(panel.Rig(), arm);
+        EXPECT_EQ(panel.Rig().bones[armNow].parentIndex, -1);
+    }
+    // Reparenting a root to root is a no-op reject.
+    EXPECT_FALSE(panel.ReparentSelectedBone(0u));
+
+    // Cycle: Spine (ancestor of Finger) cannot become a child of Finger.
+    ASSERT_TRUE(panel.SelectBone(spine));
+    const int32 spineBefore = R::FindRigBoneIndex(panel.Rig(), spine);
+    EXPECT_FALSE(panel.ReparentSelectedBone(finger));
+    EXPECT_EQ(panel.Rig().bones[spineBefore].parentIndex, -1);
+    // Self-parenting rejects as well.
+    EXPECT_FALSE(panel.ReparentSelectedBone(spine));
+    EXPECT_TRUE(panel.Rig().IsValid());
+}
+
 TEST(EditorSculptMesh, ValidatesAndComputesNormals) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;
