@@ -16,6 +16,7 @@
 #include <deque>
 #include <imgui.h>
 #include <string>
+#include <vector>
 
 namespace Engine {
 namespace Sculpt {
@@ -65,6 +66,10 @@ namespace Sculpt {
         Vec3 BrushCenter() const {
             return Vec3(m_BrushCenter[0], m_BrushCenter[1], m_BrushCenter[2]);
         }
+        /// Brush outline centers for the viewport preview: BrushCenter plus
+        /// the mirrored copies implied by Brush().mirrorMask, using the same
+        /// dedupe rules as ApplySculptBrush (see CollectSculptBrushCenters).
+        std::vector<Vec3> BrushOutlineCenters() const;
         /// Maps a viewport-local pixel point (offset from the viewport's
         /// top-left with the given viewport size) to a sculpt-space brush
         /// center using the same XZ projection as the viewport preview

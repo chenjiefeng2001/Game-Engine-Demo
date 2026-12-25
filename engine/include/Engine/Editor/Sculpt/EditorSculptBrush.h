@@ -47,13 +47,19 @@ namespace Sculpt {
         return std::pow((std::max)(0.0f, t), (std::max)(0.1f, exponent));
     }
 
-    inline void ApplySculptBrush(EditorSculptMesh& mesh,
-                                 const SculptBrushParams& params) {
-        if (!std::isfinite(params.radius) || params.radius <= 0.0f ||
-            !std::isfinite(params.strength) ||
-            !std::isfinite(params.falloff))
-            return;
-        Vec3 centers[8];
+    /// Collects the distinct brush centers for @p params: the brush center
+    /// plus every mirrored copy enabled in @p params.mirrorMask (bits 1=X,
+    /// 2=Y, 4=Z), with duplicates (within 1e-8, e.g. centers on a mirror
+    /// plane) removed in the same order as ApplySculptBrush. Writes at most
+    /// 8 entries into @p outCenters and returns the count; returns 0 for a
+    /// non-finite center or a null output buffer.
+    inline int CollectSculptBrushCenters(const SculptBrushParams& params,
+                                         Vec3 outCenters[8]) {
+        if (outCenters == nullptr) return 0;
+        if (!std::isfinite(params.center.x) ||
+            !std::isfinite(params.center.y) ||
+            !std::isfinite(params.center.z))
+            return 0;
         int centerCount = 0;
         for (uint32 mask = 0u; mask < 8u; ++mask) {
             if ((mask & ~params.mirrorMask) != 0u) continue;
@@ -63,13 +69,24 @@ namespace Sculpt {
             if ((mask & 4u) != 0u) center.z = -center.z;
             bool duplicate = false;
             for (int i = 0; i < centerCount; ++i) {
-                if (Vec3::Length(centers[i] - center) <= 1e-8f) {
+                if (Vec3::Length(outCenters[i] - center) <= 1e-8f) {
                     duplicate = true;
                     break;
                 }
             }
-            if (!duplicate) centers[centerCount++] = center;
+            if (!duplicate) outCenters[centerCount++] = center;
         }
+        return centerCount;
+    }
+
+    inline void ApplySculptBrush(EditorSculptMesh& mesh,
+                                 const SculptBrushParams& params) {
+        if (!std::isfinite(params.radius) || params.radius <= 0.0f ||
+            !std::isfinite(params.strength) ||
+            !std::isfinite(params.falloff))
+            return;
+        Vec3 centers[8];
+        const int centerCount = CollectSculptBrushCenters(params, centers);
         for (int c = 0; c < centerCount; ++c) {
             const Vec3& center = centers[c];
             Vec3 flatNormal = params.flattenNormal;
