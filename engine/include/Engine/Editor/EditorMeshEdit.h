@@ -2193,6 +2193,41 @@ namespace Engine {
         return true;
     }
 
+    /// Inverts vertex colors (RGB channels become 1 - value; the alpha
+    /// channel is preserved unless @p invertAlpha is set). Works on the
+    /// listed vertices; every vertex must exist and colors must be
+    /// finite. All-or-nothing: an invalid vertex leaves the mesh
+    /// untouched.
+    inline bool InvertMeshVertexColors(Mesh& mesh,
+                                        const std::vector<uint32>& vertices,
+                                        bool invertAlpha = false) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        std::vector<Vertex3D> verticesOut = mesh.GetVertices();
+        std::vector<uint32> selected;
+        for (uint32 v : vertices) {
+            if (v >= verticesOut.size()) return false;
+            if (std::find(selected.begin(), selected.end(), v) ==
+                selected.end())
+                selected.push_back(v);
+        }
+        if (selected.empty()) return false;
+        for (uint32 index : selected) {
+            const Vec4& c = verticesOut[index].color;
+            if (!std::isfinite(c.x) || !std::isfinite(c.y) ||
+                !std::isfinite(c.z) || !std::isfinite(c.w))
+                return false;
+        }
+        for (uint32 index : selected) {
+            Vec4& c = verticesOut[index].color;
+            c.x = 1.0f - c.x;
+            c.y = 1.0f - c.y;
+            c.z = 1.0f - c.z;
+            if (invertAlpha) c.w = 1.0f - c.w;
+        }
+        mesh.SetVertices(std::move(verticesOut));
+        return true;
+    }
+
     /// Mirrors every referenced vertex UV around @p pivot on one axis (UV
     /// editor "flip horizontal/vertical"). Shared vertices flip once;
     /// non-finite pivots reject. All-or-nothing.

@@ -3125,6 +3125,86 @@ TEST(ViewportPanelMeshEdit, MergeToActiveVertexWeldAndViewportWrapper) {
     EXPECT_FALSE(vp.MergeSelectedMeshVerticesToActive());
 }
 
+TEST(ViewportPanelMeshEdit, InvertVertexColorsSelectionAndWholeMesh) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(4);
+    vertices[0].position = Vec3(0, 0, 0);
+    vertices[1].position = Vec3(1, 0, 0);
+    vertices[2].position = Vec3(1, 1, 0);
+    vertices[3].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : vertices) v.normal = Vec3(0, 0, 1);
+    vertices[0].color = Vec4(0.2f, 0.4f, 0.6f, 0.8f);
+    vertices[1].color = Vec4(1.0f, 0.0f, 0.25f, 1.0f);
+    vertices[2].color = Vec4(0.5f, 0.5f, 0.5f, 0.5f);
+    vertices[3].color = Vec4(0.0f, 0.1f, 0.9f, 1.0f);
+    Mesh mesh(vertices, {0, 1, 2, 0, 2, 3});
+
+    // RGB invert keeps alpha.
+    Mesh rgbMesh = mesh;
+    ASSERT_TRUE(InvertMeshVertexColors(rgbMesh, {0, 1}));
+    EXPECT_NEAR(rgbMesh.GetVertices()[0].color.x, 0.8f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[0].color.y, 0.6f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[0].color.z, 0.4f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[0].color.w, 0.8f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[1].color.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[1].color.y, 1.0f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[1].color.z, 0.75f, 1e-6f);
+    EXPECT_FLOAT_EQ(rgbMesh.GetVertices()[1].color.w, 1.0f);
+    // Untouched vertices keep their colors.
+    EXPECT_NEAR(rgbMesh.GetVertices()[2].color.x, 0.5f, 1e-6f);
+    EXPECT_NEAR(rgbMesh.GetVertices()[3].color.z, 0.9f, 1e-6f);
+
+    // RGBA invert flips alpha too.
+    Mesh rgbaMesh = mesh;
+    ASSERT_TRUE(InvertMeshVertexColors(rgbaMesh, {0}, true));
+    EXPECT_NEAR(rgbaMesh.GetVertices()[0].color.w, 0.2f, 1e-6f);
+    EXPECT_NEAR(rgbaMesh.GetVertices()[0].color.x, 0.8f, 1e-6f);
+
+    // Rejections: empty selection, out-of-range vertex, non-finite color.
+    Mesh rejected = mesh;
+    EXPECT_FALSE(InvertMeshVertexColors(rejected, {}));
+    EXPECT_FALSE(InvertMeshVertexColors(rejected, {9u}));
+    std::vector<Vertex3D> badVerts = vertices;
+    badVerts[1].color.x = std::numeric_limits<float>::quiet_NaN();
+    Mesh badMesh(badVerts, mesh.GetIndices());
+    EXPECT_FALSE(InvertMeshVertexColors(badMesh, {1u}));
+    // Double inversion is a no-op rejection (colors unchanged).
+    Mesh doubleMesh = mesh;
+    ASSERT_TRUE(InvertMeshVertexColors(doubleMesh, {0u, 1u, 2u, 3u}));
+    EXPECT_FALSE(InvertMeshVertexColors(doubleMesh, {0u, 1u, 2u, 3u}) ==
+                 false)
+        << "second inversion should succeed (values change back)";
+    EXPECT_NEAR(doubleMesh.GetVertices()[0].color.x, 0.2f, 1e-5f);
+    EXPECT_NEAR(rejected.GetVertices()[0].color.x, 0.2f, 1e-6f);
+
+    // Viewport: sub-element selection inverts only the selection; without
+    // selection it falls back to every referenced vertex.
+    auto obj = std::make_shared<GameObject>("InvertColorObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(mesh));
+    ViewportPanel vp("invert-color");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    vp.SetSelectedSubElement({SelectionMode::Vertex, 0, 0, 0.0f});
+    ASSERT_TRUE(vp.InvertSelectedMeshVertexColors(false));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].color.x, 0.8f, 1e-6f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[1].color.x, 1.0f, 1e-6f);
+    EXPECT_TRUE(vp.GetSelectedSubElements().empty());
+    // No selection: whole-mesh fallback (all four referenced vertices).
+    ASSERT_TRUE(vp.InvertSelectedMeshVertexColors(true));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].color.x, 0.2f, 1e-6f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[0].color.w, 0.2f, 1e-6f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[3].color.z, 0.1f, 1e-6f);
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[1].color.w, 0.0f, 1e-6f);
+    // Object mode still allows whole-mesh inversion.
+    vp.SetSelectionMode(SelectionMode::Object);
+    ASSERT_TRUE(vp.InvertSelectedMeshVertexColors(false));
+    EXPECT_NEAR(mc->GetMesh()->GetVertices()[2].color.x, 0.5f, 1e-6f);
+    ViewportPanel emptyVp("invert-color-empty");
+    EXPECT_FALSE(emptyVp.InvertSelectedMeshVertexColors(false));
+}
+
 TEST(ViewportPanelMeshEdit, TransformUvsAppliesScaleAndOffset) {
     std::vector<Engine::Vertex3D> vertices(2);
     vertices[0].texCoord = Engine::Vec2(0.25f, 0.5f);
