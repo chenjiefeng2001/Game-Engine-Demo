@@ -74,6 +74,27 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::OffsetBoneRotation(uint32 boneId,
+                                          const Vec3& rotationDelta) {
+        if (!std::isfinite(rotationDelta.x) ||
+            !std::isfinite(rotationDelta.y) ||
+            !std::isfinite(rotationDelta.z))
+            return false;
+        EditorRigBone* bone = FindRigBone(m_Rig, boneId);
+        if (!bone) return false;
+        EditorRigHierarchy before = m_Rig;
+        bone->localPose.rotation.x += rotationDelta.x;
+        bone->localPose.rotation.y += rotationDelta.y;
+        bone->localPose.rotation.z += rotationDelta.z;
+        if (!bone->localPose.IsValid() || !m_Rig.IsValid()) {
+            m_Rig = std::move(before);
+            return false;
+        }
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::CopyPose() {
         EditorRigPoseSnapshot snapshot;
         if (!CaptureRigPose(m_Rig, snapshot)) return false;
@@ -390,6 +411,26 @@ namespace Rig {
                 SetStatus(true, "Pose translated.", "");
             else
                 SetStatus(false, "", "Pose update failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::InputFloat3("Pose Rotate (deg)", m_RotateDegrees);
+        ImGui::SameLine();
+        if (ImGui::Button("Rotate Bone")) {
+            const uint32 targetId =
+                m_SelectedBoneId != 0u
+                    ? m_SelectedBoneId
+                    : (m_Rig.bones.empty() ? 0u : m_Rig.bones.front().id);
+            const float kDegToRad = 3.14159265358979323846f / 180.0f;
+            if (targetId != 0 &&
+                OffsetBoneRotation(
+                    targetId,
+                    Vec3(m_RotateDegrees[0] * kDegToRad,
+                         m_RotateDegrees[1] * kDegToRad,
+                         m_RotateDegrees[2] * kDegToRad)))
+                SetStatus(true, "Bone rotated.", "");
+            else
+                SetStatus(false, "", "Bone rotation failed.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Evaluate Skin")) {

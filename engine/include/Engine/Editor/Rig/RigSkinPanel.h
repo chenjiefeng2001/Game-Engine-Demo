@@ -40,6 +40,10 @@ namespace Rig {
 
         bool ResetPoseToBind();
         bool OffsetBonePose(uint32 boneId, const Vec3& translationDelta);
+        /// Adds @p rotationDelta (Euler radians, xyz) to the bone's local pose
+        /// rotation and clears stale pose evaluation. Rejects non-finite
+        /// deltas, unknown bones and invalid results (rig restored).
+        bool OffsetBoneRotation(uint32 boneId, const Vec3& rotationDelta);
         bool CopyPose();
         bool PastePose();
         bool MirrorPoseX();
@@ -122,6 +126,7 @@ namespace Rig {
         int m_InfluenceBone = 0;
         float m_InfluenceWeight = 0.5f;
         int m_ReparentParentId = 0;
+        float m_RotateDegrees[3] = {0.0f, 15.0f, 0.0f};
         char m_BoneName[64] = "Bone";
         char m_FilePath[260] = "rig_skin.json";
         char m_SkinFilePath[260] = "rig_skin_weights.json";
