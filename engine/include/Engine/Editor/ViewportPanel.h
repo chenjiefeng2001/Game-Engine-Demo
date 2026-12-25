@@ -503,6 +503,9 @@ namespace Engine {
         /// Selects faces within an angle of a reference normal (face mode).
         bool SelectMeshFacesByNormal(const Vec3& referenceNormal,
                                      float maxAngleDegrees);
+        /// Selects faces whose every edge has three or more users
+        /// (interior/hidden geometry) for the current selection mode.
+        bool SelectMeshInteriorFaces();
         /// Selects faces with triangle area in [minArea, maxArea] (face mode).
         bool SelectMeshFacesByArea(float minArea, float maxArea);
         /// Selects the geometric shortest vertex path between two vertices
