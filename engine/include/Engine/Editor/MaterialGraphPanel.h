@@ -43,6 +43,17 @@ namespace Engine {
         MaterialGraph::MaterialGraphEditorState& State() { return m_State; }
         const MaterialGraph::MaterialGraphEditorState& State() const { return m_State; }
 
+        /// Selects every node in the graph (Ctrl+A). Rejects an empty graph.
+        bool SelectAllNodes();
+        /// Nudges the selected nodes by (dx, dy) steps (arrow keys): 5 graph
+        /// units per step, or 50 with @p largeStep (Shift). Delegates to the
+        /// undoable MoveSelectedNodes and invalidates the preview. Rejects an
+        /// empty selection and non-finite deltas.
+        bool NudgeSelectedNodes(float32 dx, float32 dy,
+                                bool largeStep = false);
+        static constexpr float32 kNodeNudgeStep = 5.0f;
+        static constexpr float32 kNodeNudgeLargeStep = 50.0f;
+
     private:
         enum class DragKind { None, Node, Link };
 

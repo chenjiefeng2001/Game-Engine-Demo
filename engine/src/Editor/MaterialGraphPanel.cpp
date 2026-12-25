@@ -235,6 +235,21 @@ bool MaterialGraphPanel::SyncTarget(const std::shared_ptr<Mesh>& mesh,
     return true;
 }
 
+bool MaterialGraphPanel::SelectAllNodes() {
+    if (m_State.Graph().nodes.empty()) return false;
+    m_State.SelectAllNodes();
+    return true;
+}
+
+bool MaterialGraphPanel::NudgeSelectedNodes(float32 dx, float32 dy,
+                                            bool largeStep) {
+    const float32 step = largeStep ? kNodeNudgeLargeStep : kNodeNudgeStep;
+    const Vec2 delta(dx * step, dy * step);
+    if (!m_State.MoveSelectedNodes(delta)) return false;
+    MarkGraphEdited();
+    return true;
+}
+
 void MaterialGraphPanel::OnImGui() {
     if (!m_Visible) return;
     ImGui::SetNextWindowSize(ImVec2(1280.0f, 780.0f), ImGuiCond_FirstUseEver);
@@ -764,7 +779,21 @@ void MaterialGraphPanel::DrawCanvas() {
                     SetStatus(true, "Selection duplicated.", "");
                 }
             }
+            if (ImGui::IsKeyPressed(ImGuiKey_A)) {
+                if (SelectAllNodes())
+                    SetStatus(true, "All nodes selected.", "");
+            }
         }
+        // Arrow keys nudge the selected nodes (Shift = large step).
+        float32 nudgeX = 0.0f;
+        float32 nudgeY = 0.0f;
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) nudgeX -= 1.0f;
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) nudgeX += 1.0f;
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) nudgeY -= 1.0f;
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) nudgeY += 1.0f;
+        if ((nudgeX != 0.0f || nudgeY != 0.0f) &&
+            NudgeSelectedNodes(nudgeX, nudgeY, ImGui::GetIO().KeyShift))
+            SetStatus(true, "Selection nudged.", "");
     }
 
     dl->AddRect(canvasMin, canvasMax, Rgba(80, 84, 94, 255));
