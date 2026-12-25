@@ -7779,6 +7779,80 @@ TEST(AnimationTimelinePanel, InitializesAndHidesByDefault) {
     EXPECT_FALSE(panel.State().Timeline().tracks.empty());
 }
 
+TEST(AnimationTimelinePanel, RenameTrackInterpolationAndAddRange) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    ASSERT_EQ(panel.State().Timeline().tracks.size(), 1u);
+    const uint32 trackId = panel.State().Timeline().tracks.front().id;
+    ASSERT_NE(trackId, 0u);
+
+    // No selected track: all three commands reject without side effects.
+    EXPECT_FALSE(panel.RenameSelectedTrack("Renamed"));
+    EXPECT_FALSE(panel.SetSelectedTrackInterpolation(
+        Engine::AnimationInterpolation::Smooth));
+    EXPECT_FALSE(panel.AddRangeFromInputs("", 0.0f, 1.0f));
+    EXPECT_EQ(panel.State().Timeline().tracks.front().name, "Position");
+    EXPECT_EQ(panel.State().Timeline().ranges.size(), 0u);
+
+    // Rename the selected track.
+    ASSERT_TRUE(panel.State().SelectTrack(trackId));
+    ASSERT_TRUE(panel.RenameSelectedTrack("Translated"));
+    EXPECT_EQ(panel.State().Timeline().tracks.front().name, "Translated");
+    EXPECT_EQ(panel.State().Timeline().tracks.front().id, trackId);
+    EXPECT_TRUE(panel.State().CanUndo());
+    // Same name / empty name / unknown selection reject and keep state.
+    EXPECT_FALSE(panel.RenameSelectedTrack("Translated"));
+    EXPECT_FALSE(panel.RenameSelectedTrack(""));
+    ASSERT_TRUE(panel.State().SelectTrack(trackId));
+    panel.State().ClearSelection();
+    EXPECT_FALSE(panel.RenameSelectedTrack("Lost"));
+    EXPECT_EQ(panel.State().Timeline().tracks.front().name, "Translated");
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().tracks.front().name, "Position");
+
+    // Track interpolation: default is Linear; setting Smooth then Step works,
+    // setting the same value again rejects.
+    ASSERT_TRUE(panel.State().SelectTrack(trackId));
+    EXPECT_EQ(panel.State().Timeline().tracks.front().interpolation,
+              Engine::AnimationInterpolation::Linear);
+    EXPECT_FALSE(panel.SetSelectedTrackInterpolation(
+        Engine::AnimationInterpolation::Linear));
+    ASSERT_TRUE(panel.SetSelectedTrackInterpolation(
+        Engine::AnimationInterpolation::Smooth));
+    EXPECT_EQ(panel.State().Timeline().tracks.front().interpolation,
+              Engine::AnimationInterpolation::Smooth);
+    EXPECT_FALSE(panel.SetSelectedTrackInterpolation(
+        Engine::AnimationInterpolation::Smooth));
+    ASSERT_TRUE(panel.SetSelectedTrackInterpolation(
+        Engine::AnimationInterpolation::Step));
+    EXPECT_EQ(panel.State().Timeline().tracks.front().interpolation,
+              Engine::AnimationInterpolation::Step);
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().tracks.front().interpolation,
+              Engine::AnimationInterpolation::Smooth);
+
+    // Add range: valid range is appended with the given name/bounds.
+    ASSERT_TRUE(panel.AddRangeFromInputs("Walk", 0.5f, 2.0f));
+    ASSERT_EQ(panel.State().Timeline().ranges.size(), 1u);
+    EXPECT_EQ(panel.State().Timeline().ranges.front().name, "Walk");
+    EXPECT_FLOAT_EQ(panel.State().Timeline().ranges.front().startTime, 0.5f);
+    EXPECT_FLOAT_EQ(panel.State().Timeline().ranges.front().endTime, 2.0f);
+    ASSERT_TRUE(panel.AddRangeFromInputs("Run", 1.0f, 1.0f));
+    EXPECT_EQ(panel.State().Timeline().ranges.size(), 2u);
+    EXPECT_FLOAT_EQ(panel.State().Timeline().ranges.back().startTime, 1.0f);
+    // Invalid ranges: empty name, start > end, non-finite.
+    EXPECT_FALSE(panel.AddRangeFromInputs("", 0.0f, 1.0f));
+    EXPECT_FALSE(panel.AddRangeFromInputs("Bad", 2.0f, 1.0f));
+    EXPECT_FALSE(panel.AddRangeFromInputs(
+        "NaN", std::numeric_limits<float>::quiet_NaN(), 1.0f));
+    EXPECT_FALSE(panel.AddRangeFromInputs(
+        "Inf", 0.0f, std::numeric_limits<float>::infinity()));
+    EXPECT_EQ(panel.State().Timeline().ranges.size(), 2u);
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().ranges.size(), 1u);
+    EXPECT_EQ(panel.State().Timeline().ranges.front().name, "Walk");
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;

@@ -34,6 +34,16 @@ namespace Animation {
         EditorAnimationTimelineState& State() { return m_State; }
         const EditorAnimationTimelineState& State() const { return m_State; }
 
+        /// Renames the selected track to @p name. Rejects when no track is
+        /// selected, the track is missing, the name is empty or unchanged.
+        bool RenameSelectedTrack(const std::string& name);
+        /// Sets the selected track's interpolation mode (Step/Linear/Smooth).
+        /// Rejects when no track is selected or the mode is unchanged.
+        bool SetSelectedTrackInterpolation(AnimationInterpolation mode);
+        /// Adds a named range [start, end] to the timeline. Rejects empty
+        /// names, non-finite values and start > end.
+        bool AddRangeFromInputs(const std::string& name, float start, float end);
+
     private:
         void DrawToolbar();
         void DrawTrackList();
@@ -47,11 +57,14 @@ namespace Animation {
         char m_FilePath[260] = "animation_timeline.json";
         char m_TrackName[64] = "Track";
         char m_MarkerName[64] = "Marker";
+        char m_RangeName[64] = "Range";
         float m_Playhead = 0.0f;
         float m_NewKeyTime = 0.0f;
         float m_NewKeyValue = 0.0f;
         float m_TrimStart = 0.0f;
         float m_TrimEnd = 1.0f;
+        float m_RangeStart = 0.0f;
+        float m_RangeEnd = 1.0f;
         float m_RetimeScale = 1.0f;
         float m_RetimeOffset = 0.0f;
         float m_QuantizeStep = 0.1f;

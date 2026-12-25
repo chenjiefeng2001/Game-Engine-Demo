@@ -354,13 +354,10 @@ namespace Rig {
             }
             ImGui::SameLine();
             if (ImGui::Button("Mirror Pose")) {
-                if (MirrorRigPoseX(m_Rig)) {
-                    m_HasPoseEvaluation = false;
-                    m_DeformedPositions.clear();
+                if (MirrorPoseX())
                     SetStatus(true, "Pose mirrored.", "");
-                } else {
+                else
                     SetStatus(false, "", "Mirror pose failed.");
-                }
             }
         }
         ImGui::EndChild();

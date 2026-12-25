@@ -37,6 +37,30 @@ namespace Animation {
         return true;
     }
 
+    bool AnimationTimelinePanel::RenameSelectedTrack(const std::string& name) {
+        const uint32 trackId = m_State.GetSelection().trackId;
+        if (trackId == 0u) return false;
+        const EditorAnimationTrack* track =
+            FindEditorAnimationTrack(m_State.Timeline(), trackId);
+        if (!track || track->name == name) return false;
+        return m_State.RenameTrack(trackId, name);
+    }
+
+    bool AnimationTimelinePanel::SetSelectedTrackInterpolation(
+        AnimationInterpolation mode) {
+        const uint32 trackId = m_State.GetSelection().trackId;
+        if (trackId == 0u) return false;
+        const EditorAnimationTrack* track =
+            FindEditorAnimationTrack(m_State.Timeline(), trackId);
+        if (!track || track->interpolation == mode) return false;
+        return m_State.SetTrackInterpolation(trackId, mode);
+    }
+
+    bool AnimationTimelinePanel::AddRangeFromInputs(const std::string& name,
+                                                    float start, float end) {
+        return m_State.AddRange(start, end, name) != 0u;
+    }
+
     void AnimationTimelinePanel::DrawToolbar() {
         if (ImGui::Button("New")) {
             EditorAnimationTimeline timeline;
@@ -256,6 +280,39 @@ namespace Animation {
                 SetStatus(false, "", "Add track failed.");
         }
         ImGui::SameLine();
+        if (ImGui::Button("Rename Track")) {
+            if (RenameSelectedTrack(m_TrackName))
+                SetStatus(true, "Track renamed.", "");
+            else
+                SetStatus(false, "", "Rename track failed.");
+        }
+        // Interpolation combo reflects (and edits) the selected track.
+        int interpIndex = 1;
+        const uint32 selectedTrackId = m_State.GetSelection().trackId;
+        if (selectedTrackId != 0u) {
+            const EditorAnimationTrack* selectedTrack =
+                FindEditorAnimationTrack(m_State.Timeline(), selectedTrackId);
+            if (selectedTrack) {
+                switch (selectedTrack->interpolation) {
+                    case AnimationInterpolation::Step: interpIndex = 0; break;
+                    case AnimationInterpolation::Smooth: interpIndex = 2; break;
+                    default: interpIndex = 1; break;
+                }
+            }
+        }
+        const char* interpLabels[] = {"Step", "Linear", "Smooth"};
+        if (ImGui::Combo("Interpolation", &interpIndex, interpLabels,
+                         IM_ARRAYSIZE(interpLabels))) {
+            const AnimationInterpolation mode =
+                interpIndex == 0 ? AnimationInterpolation::Step
+                : interpIndex == 2 ? AnimationInterpolation::Smooth
+                                   : AnimationInterpolation::Linear;
+            if (SetSelectedTrackInterpolation(mode))
+                SetStatus(true, "Track interpolation set.", "");
+            else
+                SetStatus(false, "", "Set interpolation failed.");
+        }
+        ImGui::SameLine();
         ImGui::InputFloat("Key Time", &m_NewKeyTime, 0.1f, 0.0f, "%.2f");
         ImGui::SameLine();
         ImGui::InputFloat("Key Value", &m_NewKeyValue, 0.1f, 0.0f, "%.2f");
@@ -277,6 +334,15 @@ namespace Animation {
                 SetStatus(true, "Marker added.", "");
             else
                 SetStatus(false, "", "Add marker failed.");
+        }
+        ImGui::InputText("Range Name", m_RangeName, sizeof(m_RangeName));
+        ImGui::InputFloat("Range Start", &m_RangeStart, 0.1f, 0.0f, "%.2f");
+        ImGui::InputFloat("Range End", &m_RangeEnd, 0.1f, 0.0f, "%.2f");
+        if (ImGui::Button("Add Range")) {
+            if (AddRangeFromInputs(m_RangeName, m_RangeStart, m_RangeEnd))
+                SetStatus(true, "Range added.", "");
+            else
+                SetStatus(false, "", "Add range failed.");
         }
         ImGui::Separator();
         ImGui::InputFloat("Trim Start", &m_TrimStart, 0.1f, 0.0f, "%.2f");
