@@ -8457,6 +8457,43 @@ TEST(AnimationTimelinePanel, EventEditingAndRangeRename) {
     EXPECT_EQ(panel.State().Timeline().ranges.front().name, "Intro");
 }
 
+TEST(AnimationTimelinePanel, PlaybackSettingsFrameRateAndLoopMode) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    EXPECT_FLOAT_EQ(panel.State().Timeline().frameRate, 30.0f);
+    EXPECT_EQ(panel.State().Timeline().loopMode, Engine::AnimationLoopMode::Once);
+
+    // Unchanged / invalid values reject without history.
+    const size_t undoStart = panel.State().UndoDepth();
+    EXPECT_FALSE(panel.SetFrameRate(30.0f));
+    EXPECT_FALSE(panel.SetFrameRate(0.0f));
+    EXPECT_FALSE(panel.SetFrameRate(-24.0f));
+    EXPECT_FALSE(panel.SetFrameRate(std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(panel.State().UndoDepth(), undoStart);
+    EXPECT_FALSE(panel.SetLoopMode(Engine::AnimationLoopMode::Once));
+    EXPECT_EQ(panel.State().UndoDepth(), undoStart);
+
+    // Frame rate change is undoable and drives frame stepping.
+    ASSERT_TRUE(panel.SetFrameRate(60.0f));
+    EXPECT_FLOAT_EQ(panel.State().Timeline().frameRate, 60.0f);
+    EXPECT_EQ(panel.State().UndoDepth(), undoStart + 1u);
+    float playhead = 0.0f;
+    EXPECT_TRUE(panel.State().StepPlayheadByFrames(1, playhead));
+    EXPECT_NEAR(playhead, 1.0f / 60.0f, 1e-5f);
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_FLOAT_EQ(panel.State().Timeline().frameRate, 30.0f);
+
+    // Loop mode toggles through Loop and PingPong.
+    ASSERT_TRUE(panel.SetLoopMode(Engine::AnimationLoopMode::Loop));
+    EXPECT_EQ(panel.State().Timeline().loopMode, Engine::AnimationLoopMode::Loop);
+    EXPECT_FALSE(panel.SetLoopMode(Engine::AnimationLoopMode::Loop));
+    ASSERT_TRUE(panel.SetLoopMode(Engine::AnimationLoopMode::PingPong));
+    EXPECT_EQ(panel.State().Timeline().loopMode,
+              Engine::AnimationLoopMode::PingPong);
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_EQ(panel.State().Timeline().loopMode, Engine::AnimationLoopMode::Loop);
+}
+
 TEST(EditorRigPose, ComputesWorldSkinningAndDeformsWeightedVertices) {
     using Engine::Vec3;
     using Engine::Mat4;

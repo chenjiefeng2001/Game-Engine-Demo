@@ -1036,6 +1036,33 @@ namespace Animation {
             return value;
         }
 
+        // ── Playback settings (9.539) ──
+        bool SetFrameRate(float32 frameRate) {
+            if (!std::isfinite(frameRate) || frameRate <= 0.0f) return false;
+            if (m_Timeline.frameRate == frameRate) return false; // no-op
+            EditorAnimationTimeline before = m_Timeline;
+            m_Timeline.frameRate = frameRate;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+        bool SetLoopMode(AnimationLoopMode mode) {
+            if (m_Timeline.loopMode == mode) return false; // no-op
+            EditorAnimationTimeline before = m_Timeline;
+            m_Timeline.loopMode = mode;
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
+
     private:
         static std::string MakeUniqueTrackName(
             const EditorAnimationTimeline& timeline,

@@ -61,6 +61,11 @@ namespace Animation {
         bool RenameSelectedEvent(const std::string& name);
         bool SetSelectedEventPayload(const std::string& payload);
         bool RenameSelectedRange(const std::string& name);
+        /// Sets the timeline frame rate (finite and > 0; unchanged values
+        /// reject) and loop mode (Once/Loop/PingPong; unchanged reject).
+        /// Both go through the timeline state undo history.
+        bool SetFrameRate(float32 frameRate);
+        bool SetLoopMode(AnimationLoopMode mode);
 
     private:
         void DrawToolbar();
@@ -81,6 +86,7 @@ namespace Animation {
         float m_NewKeyValue = 0.0f;
         float m_KeyMoveTime = 0.0f;
         float m_KeyValue[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        float m_FrameRateInput = 30.0f;
         float m_TrimStart = 0.0f;
         float m_TrimEnd = 1.0f;
         float m_RangeStart = 0.0f;
