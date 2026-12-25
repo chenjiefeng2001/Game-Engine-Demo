@@ -2166,6 +2166,11 @@ bool ViewportPanel::RecalculateSelectedMeshNormals() {
                        false);
 }
 
+bool ViewportPanel::RecalculateSelectedMeshFacesOutside() {
+  return ApplyMeshEdit(
+      [](Mesh& m) { return RecalculateMeshFacesOutside(m); }, false);
+}
+
 bool ViewportPanel::ShadeSelectedMeshFlat() {
   return ApplyMeshEdit([](Mesh& m) { return ShadeMeshFlat(m); }, true);
 }
@@ -3057,6 +3062,11 @@ bool ViewportPanel::RemoveSelectedMeshDegenerateFaces() {
 bool ViewportPanel::RemoveSelectedMeshDuplicateFaces() {
   return ApplyMeshEdit(
       [](Mesh& m) { return RemoveDuplicateMeshFaces(m); }, true);
+}
+
+bool ViewportPanel::RemoveSelectedMeshInteriorFaces() {
+  return ApplyMeshEdit(
+      [](Mesh& m) { return RemoveMeshInteriorFaces(m); }, true);
 }
 
 bool ViewportPanel::CleanupSelectedMesh(const MeshCleanupOptions& options) {
@@ -4516,7 +4526,7 @@ void ViewportPanel::HandleViewportContextMenu() {
             else
               Log::Warn("[Viewport] Mesh statistics unavailable");
           }
-          if (ImGui::MenuItem("Clean Up All (Weld 0.001, Degenerate, Duplicate, Loose)")) {
+          if (ImGui::MenuItem("Clean Up All (Weld 0.001, Degenerate, Duplicate, Interior, Loose)")) {
             MeshCleanupOptions options;
             CleanupSelectedMesh(options);
           }
@@ -4524,12 +4534,15 @@ void ViewportPanel::HandleViewportContextMenu() {
             RemoveSelectedMeshDegenerateFaces();
           if (ImGui::MenuItem("Remove Duplicate Faces"))
             RemoveSelectedMeshDuplicateFaces();
+          if (ImGui::MenuItem("Remove Interior Faces"))
+            RemoveSelectedMeshInteriorFaces();
           if (ImGui::MenuItem("Weld All by Distance (0.001)")) {
             MeshCleanupOptions options;
             options.weldByDistance = true;
             options.weldThreshold = 0.001f;
             options.removeDegenerateFaces = false;
             options.removeDuplicateFaces = false;
+            options.removeInteriorFaces = false;
             options.removeLooseVertices = false;
             CleanupSelectedMesh(options);
           }
@@ -4676,6 +4689,8 @@ void ViewportPanel::HandleViewportContextMenu() {
           DuplicateSelectedMeshFaces();
         if (ImGui::MenuItem("Recalculate Normals", nullptr, false, canEdit))
           RecalculateSelectedMeshNormals();
+        if (ImGui::MenuItem("Recalculate Outside", nullptr, false, canEdit))
+          RecalculateSelectedMeshFacesOutside();
         if (ImGui::BeginMenu("Shading", canEdit)) {
           if (ImGui::MenuItem("Shade Smooth"))
             ShadeSelectedMeshSmooth();

@@ -1457,6 +1457,155 @@ namespace Engine {
         return true;
     }
 
+    /// Makes face winding consistent across each connected manifold shell and
+    /// orients closed shells outward (positive signed volume), then
+    /// recalculates vertex normals from the corrected winding. Open shells
+    /// keep the seed face orientation while making all adjacent faces
+    /// consistent. Rejects invalid meshes, non-finite positions, degenerate
+    /// faces, non-manifold edges (>2 incident faces) and non-orientable
+    /// conflicts without modifying the mesh; @p outFlippedFaces optionally
+    /// reports how many faces were reversed. Idempotent on already-correct
+    /// meshes.
+    inline bool RecalculateMeshFacesOutside(Mesh& mesh,
+                                            size_t* outFlippedFaces = nullptr) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<Vertex3D>& vertices = mesh.GetVertices();
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        const size_t faceCount = indices.size() / 3u;
+        if (faceCount == 0u) return false;
+        for (const Vertex3D& vertex : vertices) {
+            if (!IsFiniteVec3(vertex.position)) return false;
+        }
+        const auto edgeKey = [](uint32 u, uint32 v) -> uint64 {
+            return (static_cast<uint64>((std::min)(u, v)) << 32) |
+                   static_cast<uint64>((std::max)(u, v));
+        };
+        struct EdgeIncident {
+            uint32 face = 0;
+            bool forward = false;
+        };
+        std::map<uint64, std::vector<EdgeIncident>> edges;
+        for (size_t face = 0; face < faceCount; ++face) {
+            const uint32 a = indices[face * 3 + 0];
+            const uint32 b = indices[face * 3 + 1];
+            const uint32 c = indices[face * 3 + 2];
+            if (a == b || b == c || a == c) return false;
+            const Vec3& pa = vertices[a].position;
+            const Vec3& pb = vertices[b].position;
+            const Vec3& pc = vertices[c].position;
+            const Vec3 ab(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
+            const Vec3 ac(pc.x - pa.x, pc.y - pa.y, pc.z - pa.z);
+            const Vec3 cross = Vec3::Cross(ab, ac);
+            if (!IsFiniteVec3(cross) || Vec3::Length(cross) <= 1e-12f)
+                return false;
+            const uint32 tri[3] = {a, b, c};
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 u = tri[e];
+                const uint32 v = tri[(e + 1u) % 3u];
+                EdgeIncident incident;
+                incident.face = static_cast<uint32>(face);
+                incident.forward = u < v;
+                edges[edgeKey(u, v)].push_back(incident);
+            }
+        }
+        std::vector<std::vector<std::pair<uint32, bool>>> adjacency(faceCount);
+        for (const auto& entry : edges) {
+            if (entry.second.size() > 2u) return false;
+            if (entry.second.size() == 2u) {
+                const uint32 f0 = entry.second[0].face;
+                const uint32 f1 = entry.second[1].face;
+                const bool sameDirection =
+                    entry.second[0].forward == entry.second[1].forward;
+                adjacency[f0].push_back({f1, sameDirection});
+                adjacency[f1].push_back({f0, sameDirection});
+            }
+        }
+        std::vector<int> flip(faceCount, -1);
+        std::vector<uint32> queue;
+        queue.reserve(faceCount);
+        std::vector<uint32> component;
+        size_t flippedCount = 0;
+        for (size_t start = 0; start < faceCount; ++start) {
+            if (flip[start] != -1) continue;
+            component.clear();
+            queue.clear();
+            flip[start] = 0;
+            queue.push_back(static_cast<uint32>(start));
+            size_t head = 0;
+            while (head < queue.size()) {
+                const uint32 current = queue[head++];
+                component.push_back(current);
+                for (const auto& link : adjacency[current]) {
+                    const uint32 neighbor = link.first;
+                    const int expected =
+                        flip[current] ^ (link.second ? 1 : 0);
+                    if (flip[neighbor] == -1) {
+                        flip[neighbor] = expected;
+                        queue.push_back(neighbor);
+                    } else if (flip[neighbor] != expected) {
+                        return false; // non-orientable surface
+                    }
+                }
+            }
+            bool closed = true;
+            for (uint32 face : component) {
+                const uint32 a = indices[face * 3 + 0];
+                const uint32 b = indices[face * 3 + 1];
+                const uint32 c = indices[face * 3 + 2];
+                const uint64 keys[3] = {edgeKey(a, b), edgeKey(b, c),
+                                        edgeKey(c, a)};
+                for (uint64 key : keys) {
+                    const auto it = edges.find(key);
+                    if (it == edges.end() || it->second.size() != 2u) {
+                        closed = false;
+                        break;
+                    }
+                }
+                if (!closed) break;
+            }
+            if (closed) {
+                double sixVolume = 0.0;
+                for (uint32 face : component) {
+                    uint32 a = indices[face * 3 + 0];
+                    uint32 b = indices[face * 3 + 1];
+                    uint32 c = indices[face * 3 + 2];
+                    if (flip[face] != 0) std::swap(b, c);
+                    const Vec3& p0 = vertices[a].position;
+                    const Vec3& p1 = vertices[b].position;
+                    const Vec3& p2 = vertices[c].position;
+                    const double cx = static_cast<double>(p1.y) * p2.z -
+                                      static_cast<double>(p1.z) * p2.y;
+                    const double cy = static_cast<double>(p1.z) * p2.x -
+                                      static_cast<double>(p1.x) * p2.z;
+                    const double cz = static_cast<double>(p1.x) * p2.y -
+                                      static_cast<double>(p1.y) * p2.x;
+                    sixVolume += static_cast<double>(p0.x) * cx +
+                                 static_cast<double>(p0.y) * cy +
+                                 static_cast<double>(p0.z) * cz;
+                }
+                if (!std::isfinite(sixVolume)) return false;
+                if (sixVolume < -1e-9) {
+                    for (uint32 face : component)
+                        flip[face] = flip[face] ^ 1;
+                }
+            }
+            for (uint32 face : component)
+                if (flip[face] != 0) ++flippedCount;
+        }
+        std::vector<uint32> updated = indices;
+        for (size_t face = 0; face < faceCount; ++face) {
+            if (flip[face] != 0)
+                std::swap(updated[face * 3 + 1], updated[face * 3 + 2]);
+        }
+        Mesh working = mesh;
+        working.SetIndices(std::move(updated));
+        if (!RecalculateMeshNormals(working)) return false;
+        if (!ValidateMeshIndices(working)) return false;
+        mesh = std::move(working);
+        if (outFlippedFaces) *outFlippedFaces = flippedCount;
+        return true;
+    }
+
     /// Snaps the selected vertices to a uniform grid: each position component
     /// is rounded to the nearest multiple of @p grid. Non-finite or
     /// non-positive grid, empty selection or out-of-range indices reject.

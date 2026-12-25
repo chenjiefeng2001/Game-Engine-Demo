@@ -10,6 +10,7 @@
  */
 
 #include "Engine/Editor/EditorMeshEdit.h"
+#include "Engine/Editor/EditorMeshSelectionTools.h"
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,7 @@ namespace Engine {
         float weldThreshold = 0.001f;
         bool removeDegenerateFaces = true;
         bool removeDuplicateFaces = true;
+        bool removeInteriorFaces = true;
         bool removeLooseVertices = true;
     };
 
@@ -36,6 +38,7 @@ namespace Engine {
         size_t facesAfter = 0;
         size_t removedDegenerateFaces = 0;
         size_t removedDuplicateFaces = 0;
+        size_t removedInteriorFaces = 0;
     };
 
     namespace MeshCleanupDetail {
@@ -142,11 +145,42 @@ namespace Engine {
         return true;
     }
 
+    /// Removes interior faces (every edge used by at least three faces, as
+    /// defined by FindMeshInteriorFaces), compacts unreferenced vertices and
+    /// preserves spans/materials. Returns false on invalid/empty mesh or when
+    /// no interior face exists; @p outRemoved optionally reports the count.
+    inline bool RemoveMeshInteriorFaces(Mesh& mesh,
+                                        size_t* outRemoved = nullptr) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const size_t faceCount = mesh.GetIndices().size() / 3u;
+        if (faceCount == 0u) return false;
+        MeshSelectionElements interior;
+        if (!FindMeshInteriorFaces(mesh, interior) || interior.faces.empty())
+            return false;
+        std::vector<uint32> keep(faceCount, 1u);
+        size_t removed = 0;
+        for (uint32 face : interior.faces) {
+            if (face >= faceCount) return false;
+            if (keep[face] == 1u) {
+                keep[face] = 0u;
+                ++removed;
+            }
+        }
+        if (removed == 0u) return false;
+        Mesh working = mesh;
+        MeshCleanupDetail::ApplyFaceRemoval(working, keep);
+        if (!ValidateMeshIndices(working) || working.GetIndices().empty())
+            return false;
+        mesh = std::move(working);
+        if (outRemoved) *outRemoved = removed;
+        return true;
+    }
+
     /// Full cleanup pipeline on a scratch copy (all-or-nothing): weld
-    /// vertices by distance, remove degenerate faces, remove duplicate faces
-    /// and delete loose vertices in that order. Invalid options/mesh return
-    /// false without mutating @p mesh; otherwise returns true and fills
-    /// @p outReport when supplied.
+    /// vertices by distance, remove degenerate faces, remove duplicate faces,
+    /// remove interior faces (when enabled) and delete loose vertices in that
+    /// order. Invalid options/mesh return false without mutating @p mesh;
+    /// otherwise returns true and fills @p outReport when supplied.
     inline bool CleanupMesh(Mesh& mesh, const MeshCleanupOptions& options,
                             MeshCleanupReport* outReport = nullptr) {
         if (!ValidateMeshIndices(mesh) || mesh.GetVertices().empty()) return false;
@@ -178,6 +212,11 @@ namespace Engine {
             size_t removed = 0;
             if (RemoveDuplicateMeshFaces(working, &removed))
                 report.removedDuplicateFaces = removed;
+        }
+        if (options.removeInteriorFaces) {
+            size_t removed = 0;
+            if (RemoveMeshInteriorFaces(working, &removed))
+                report.removedInteriorFaces = removed;
         }
         if (options.removeLooseVertices) RemoveLooseMeshVertices(working);
         if (!ValidateMeshIndices(working)) return false;

@@ -3748,4 +3748,170 @@ TEST(ViewportPanelMeshEdit, MainstreamMeshOperationsUpdateSelectedObject) {
     EXPECT_TRUE(ValidateMeshIndices(*mesh));
 }
 
+TEST(EditorMeshEdit, RecalculatesFacesOutsideAndFailsClosed) {
+    using namespace Engine;
+    // Open quad with one flipped triangle becomes consistently wound.
+    Mesh quad = MakeUnitOpenQuad();
+    Mesh flippedQuad = quad;
+    ASSERT_TRUE(FlipMeshFaces(flippedQuad, {1u}));
+    size_t flipped = 99;
+    ASSERT_TRUE(RecalculateMeshFacesOutside(flippedQuad, &flipped));
+    EXPECT_EQ(flipped, 1u);
+    for (uint32 face = 0; face < 2u; ++face) {
+        Vec3 normal;
+        Vec3 reference;
+        ASSERT_TRUE(ComputeMeshFaceNormal(flippedQuad, face, normal));
+        ASSERT_TRUE(ComputeMeshFaceNormal(quad, face, reference));
+        EXPECT_GT(Vec3::Dot(normal, reference), 0.99f);
+    }
+    const uint64 hashAfterFix = flippedQuad.GetContentHash();
+    flipped = 99;
+    ASSERT_TRUE(RecalculateMeshFacesOutside(flippedQuad, &flipped));
+    EXPECT_EQ(flipped, 0u);
+    EXPECT_EQ(flippedQuad.GetContentHash(), hashAfterFix);
+
+    // Closed box wound entirely inward is flipped outward.
+    Mesh box = MakeWeldedBox();
+    std::vector<uint32> allFaces(12u);
+    for (uint32 face = 0; face < 12u; ++face) allFaces[face] = face;
+    Mesh inward = box;
+    ASSERT_TRUE(FlipMeshFaces(inward, allFaces));
+    flipped = 0;
+    ASSERT_TRUE(RecalculateMeshFacesOutside(inward, &flipped));
+    EXPECT_EQ(flipped, 12u);
+    for (uint32 face = 0; face < 12u; ++face) {
+        Vec3 normal;
+        Vec3 reference;
+        ASSERT_TRUE(ComputeMeshFaceNormal(inward, face, normal));
+        ASSERT_TRUE(ComputeMeshFaceNormal(box, face, reference));
+        EXPECT_GT(Vec3::Dot(normal, reference), 0.99f);
+    }
+    // A single flipped face on an outward box only reverses that face.
+    Mesh oneWrong = box;
+    ASSERT_TRUE(FlipMeshFaces(oneWrong, {0u}));
+    flipped = 0;
+    ASSERT_TRUE(RecalculateMeshFacesOutside(oneWrong, &flipped));
+    EXPECT_EQ(flipped, 1u);
+    for (uint32 face = 0; face < 12u; ++face) {
+        Vec3 normal;
+        Vec3 reference;
+        ASSERT_TRUE(ComputeMeshFaceNormal(oneWrong, face, normal));
+        ASSERT_TRUE(ComputeMeshFaceNormal(box, face, reference));
+        EXPECT_GT(Vec3::Dot(normal, reference), 0.99f);
+    }
+    // Vertex normals are recalculated consistently with the repaired winding.
+    for (const Vertex3D& vertex : oneWrong.GetVertices()) {
+        EXPECT_NEAR(Vec3::Length(vertex.normal), 1.0f, 1e-4f);
+    }
+
+    // Non-manifold edge (three incident faces) fails closed and untouched.
+    std::vector<Vertex3D> nmVerts(5);
+    nmVerts[0].position = Vec3(0, 0, 0);
+    nmVerts[1].position = Vec3(1, 0, 0);
+    nmVerts[2].position = Vec3(0, 1, 0);
+    nmVerts[3].position = Vec3(0, -1, 0);
+    nmVerts[4].position = Vec3(0, 0, 1);
+    Mesh nonManifold(nmVerts, std::vector<uint32>{0, 1, 2, 0, 1, 3, 0, 1, 4});
+    const auto nmIndices = nonManifold.GetIndices();
+    flipped = 7;
+    EXPECT_FALSE(RecalculateMeshFacesOutside(nonManifold, &flipped));
+    EXPECT_EQ(flipped, 7u);
+    EXPECT_EQ(nonManifold.GetIndices(), nmIndices);
+
+    Mesh degenerate = box;
+    auto degenerateIndices = degenerate.GetIndices();
+    degenerateIndices[0] = degenerateIndices[1];
+    degenerate.SetIndices(degenerateIndices);
+    const auto degenerateBefore = degenerate.GetIndices();
+    EXPECT_FALSE(RecalculateMeshFacesOutside(degenerate));
+    EXPECT_EQ(degenerate.GetIndices(), degenerateBefore);
+    Mesh empty;
+    EXPECT_FALSE(RecalculateMeshFacesOutside(empty));
+    Mesh badPosition = box;
+    auto badVertices = badPosition.GetVertices();
+    badVertices[0].position.x = std::numeric_limits<float>::quiet_NaN();
+    badPosition.SetVertices(badVertices);
+    const auto badBefore = badPosition.GetIndices();
+    EXPECT_FALSE(RecalculateMeshFacesOutside(badPosition));
+    EXPECT_EQ(badPosition.GetIndices(), badBefore);
+    Mesh badIndices(box.GetVertices(), std::vector<uint32>{0, 1, 99});
+    EXPECT_FALSE(RecalculateMeshFacesOutside(badIndices));
+}
+
+TEST(EditorMeshCleanup, RemovesInteriorFacesAndViewportIntegration) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    size_t removed = 99;
+    EXPECT_FALSE(RemoveMeshInteriorFaces(box, &removed));
+    EXPECT_EQ(removed, 99u);
+    EXPECT_EQ(box.GetIndexCount(), 36u);
+
+    // Duplicating face 6 (3,6,2) makes both copies interior; removal drops
+    // both, compacts nothing else and leaves a valid 11-face mesh.
+    std::vector<uint32> doubled = box.GetIndices();
+    doubled.push_back(3);
+    doubled.push_back(6);
+    doubled.push_back(2);
+    Mesh doubledMesh(box.GetVertices(), doubled);
+    removed = 0;
+    ASSERT_TRUE(RemoveMeshInteriorFaces(doubledMesh, &removed));
+    EXPECT_EQ(removed, 2u);
+    EXPECT_EQ(doubledMesh.GetIndexCount(), 33u);
+    EXPECT_TRUE(ValidateMeshIndices(doubledMesh));
+    MeshSelectionElements remaining;
+    EXPECT_FALSE(FindMeshInteriorFaces(doubledMesh, remaining));
+    EXPECT_FALSE(RemoveMeshInteriorFaces(doubledMesh));
+    Mesh invalid(box.GetVertices(), std::vector<uint32>{0, 1, 99});
+    EXPECT_FALSE(RemoveMeshInteriorFaces(invalid));
+    Mesh empty(box.GetVertices(), {});
+    EXPECT_FALSE(RemoveMeshInteriorFaces(empty));
+
+    // CleanupMesh: interior removal is opt-in per flag and no duplicate pass.
+    Mesh cleanupMesh(box.GetVertices(), doubled);
+    MeshCleanupOptions noInterior;
+    noInterior.weldByDistance = false;
+    noInterior.removeDegenerateFaces = false;
+    noInterior.removeDuplicateFaces = false;
+    noInterior.removeInteriorFaces = false;
+    noInterior.removeLooseVertices = false;
+    ASSERT_TRUE(CleanupMesh(cleanupMesh, noInterior));
+    EXPECT_EQ(cleanupMesh.GetIndexCount(), 39u);
+    MeshCleanupOptions interiorOnly = noInterior;
+    interiorOnly.removeInteriorFaces = true;
+    MeshCleanupReport report;
+    ASSERT_TRUE(CleanupMesh(cleanupMesh, interiorOnly, &report));
+    EXPECT_EQ(report.removedInteriorFaces, 2u);
+    EXPECT_EQ(cleanupMesh.GetIndexCount(), 33u);
+    EXPECT_EQ(report.facesAfter, 11u);
+
+    // Viewport wrappers update the selected object and respect failure.
+    auto obj = std::make_shared<GameObject>("InteriorCleanupObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(box.GetVertices(), doubled));
+    ViewportPanel vp("interior-cleanup");
+    vp.SetSelectedObject(obj);
+    ASSERT_TRUE(vp.RemoveSelectedMeshInteriorFaces());
+    EXPECT_EQ(mc->GetMesh()->GetIndexCount(), 33u);
+    EXPECT_FALSE(vp.RemoveSelectedMeshInteriorFaces());
+
+    // Recalculate Outside wrapper on a fully inverted box.
+    Mesh inward = box;
+    std::vector<uint32> allFaces(12u);
+    for (uint32 face = 0; face < 12u; ++face) allFaces[face] = face;
+    ASSERT_TRUE(FlipMeshFaces(inward, allFaces));
+    mc->SetMesh(std::make_shared<Mesh>(inward));
+    ASSERT_TRUE(vp.RecalculateSelectedMeshFacesOutside());
+    for (uint32 face = 0; face < 12u; ++face) {
+        Vec3 normal;
+        Vec3 reference;
+        ASSERT_TRUE(ComputeMeshFaceNormal(*mc->GetMesh(), face, normal));
+        ASSERT_TRUE(ComputeMeshFaceNormal(box, face, reference));
+        EXPECT_GT(Vec3::Dot(normal, reference), 0.99f);
+    }
+    const uint64 hashFixed = mc->GetMesh()->GetContentHash();
+    ASSERT_TRUE(vp.RecalculateSelectedMeshFacesOutside());
+    EXPECT_EQ(mc->GetMesh()->GetContentHash(), hashFixed);
+}
+
 } // namespace
