@@ -4,6 +4,7 @@
 #include "Engine/Editor/EditorMeshModifierSerialization.h"
 #include "Engine/Editor/EditorMeshBoxSelect.h"
 #include "Engine/Editor/EditorMeshCircleSelect.h"
+#include "Engine/Editor/EditorMeshLassoSelect.h"
 #include "Engine/Editor/EditorMeshOrigin.h"
 #include "Engine/Editor/EditorMeshSnap.h"
 
@@ -689,8 +690,57 @@ void ViewportPanel::OnImGui() {
       !ImGuizmo::IsOver()) {
     m_LeftPressInViewport = true;
     m_LeftPressPos = ImGui::GetIO().MousePos;
+    const bool lassoModifiers =
+        m_SelectionMode != SelectionMode::Object &&
+        ImGui::GetIO().KeyAlt && ImGui::GetIO().KeyShift;
+    if (lassoModifiers) {
+      const float scaleX =
+          m_DisplayWidth > 0
+              ? static_cast<float>(m_Width) / static_cast<float>(m_DisplayWidth)
+              : 1.0f;
+      const float scaleY = m_DisplayHeight > 0
+                               ? static_cast<float>(m_Height) /
+                                     static_cast<float>(m_DisplayHeight)
+                               : 1.0f;
+      m_LassoDragging = true;
+      m_LassoPoints.clear();
+      m_LassoPoints.push_back(Vec2(
+          (m_LeftPressPos.x - m_ViewportBounds[0].x) * scaleX,
+          (m_LeftPressPos.y - m_ViewportBounds[0].y) * scaleY));
+    }
   }
   if (m_LeftPressInViewport && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    if (m_LassoDragging) {
+      m_LassoDragging = false;
+      const bool additive = ImGui::GetIO().KeyCtrl;
+      bool handledLasso = false;
+      if (m_Hovered && m_LassoPoints.size() >= 3u &&
+          m_SelectedObject.lock() && m_Camera) {
+        const float scaleX =
+            m_DisplayWidth > 0
+                ? static_cast<float>(m_Width) /
+                      static_cast<float>(m_DisplayWidth)
+                : 1.0f;
+        const float scaleY = m_DisplayHeight > 0
+                                 ? static_cast<float>(m_Height) /
+                                       static_cast<float>(m_DisplayHeight)
+                                 : 1.0f;
+        const float maxX = static_cast<float>(m_Width);
+        const float maxY = static_cast<float>(m_Height);
+        for (Vec2& point : m_LassoPoints) {
+          point.x = (std::max)(0.0f, (std::min)(maxX, point.x));
+          point.y = (std::max)(0.0f, (std::min)(maxY, point.y));
+        }
+        const Mat4 viewProjection = *reinterpret_cast<const Mat4*>(
+            m_Camera->GetViewProjectionMatrixPtr());
+        handledLasso = SelectMeshSubElementsInScreenLasso(
+            viewProjection, static_cast<float>(m_Width),
+            static_cast<float>(m_Height), m_LassoPoints, additive, false);
+      }
+      if (!handledLasso && !additive) ClearSelectedSubElement();
+      m_LassoPoints.clear();
+      m_LeftPressInViewport = false;
+    } else {
     const ImVec2 release = ImGui::GetIO().MousePos;
     const float dx = release.x - m_LeftPressPos.x;
     const float dy = release.y - m_LeftPressPos.y;
@@ -753,10 +803,53 @@ void ViewportPanel::OnImGui() {
                          (int)(release.y - m_ViewportBounds[0].y));
     }
     m_LeftPressInViewport = false;
+    }
   }
 
   // 6. 选择工具：抗锯齿框选矩形 + 实时尺寸气泡
-  if (m_CurrentTool == ViewportTool::Select && m_Hovered &&
+  if (m_LassoDragging && m_Hovered &&
+      ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+    const float scaleX =
+        m_DisplayWidth > 0
+            ? static_cast<float>(m_Width) / static_cast<float>(m_DisplayWidth)
+            : 1.0f;
+    const float scaleY = m_DisplayHeight > 0
+                             ? static_cast<float>(m_Height) /
+                                   static_cast<float>(m_DisplayHeight)
+                             : 1.0f;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const Vec2 sample((mouse.x - m_ViewportBounds[0].x) * scaleX,
+                      (mouse.y - m_ViewportBounds[0].y) * scaleY);
+    const bool duplicate =
+        !m_LassoPoints.empty() &&
+        std::fabs(m_LassoPoints.back().x - sample.x) < 0.5f &&
+        std::fabs(m_LassoPoints.back().y - sample.y) < 0.5f;
+    if (!duplicate) m_LassoPoints.push_back(sample);
+    if (m_LassoPoints.size() >= 2u) {
+      const float invScaleX = scaleX > 0.0f ? 1.0f / scaleX : 1.0f;
+      const float invScaleY = scaleY > 0.0f ? 1.0f / scaleY : 1.0f;
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      for (size_t i = 0; i + 1 < m_LassoPoints.size(); ++i) {
+        const ImVec2 p1(m_ViewportBounds[0].x +
+                            m_LassoPoints[i].x * invScaleX,
+                        m_ViewportBounds[0].y +
+                            m_LassoPoints[i].y * invScaleY);
+        const ImVec2 p2(m_ViewportBounds[0].x +
+                            m_LassoPoints[i + 1].x * invScaleX,
+                        m_ViewportBounds[0].y +
+                            m_LassoPoints[i + 1].y * invScaleY);
+        dl->AddLine(p1, p2, IM_COL32(120, 180, 255, 235), 1.5f);
+      }
+      char bubble[64];
+      std::snprintf(bubble, sizeof(bubble), "%zu pts", m_LassoPoints.size());
+      const ImVec2 text = ImGui::CalcTextSize(bubble);
+      const ImVec2 bp(mouse.x + 14.0f, mouse.y + 14.0f);
+      dl->AddRectFilled(ImVec2(bp.x - 6.0f, bp.y - 4.0f),
+                        ImVec2(bp.x + text.x + 6.0f, bp.y + text.y + 4.0f),
+                        IM_COL32(18, 20, 26, 220), 4.0f);
+      dl->AddText(bp, IM_COL32(232, 237, 247, 255), bubble);
+    }
+  } else if (m_CurrentTool == ViewportTool::Select && m_Hovered &&
       !m_Measurement.IsEnabled() &&
       ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f) && !ImGuizmo::IsOver()) {
     const ImVec2 a = ImGui::GetIO().MouseClickedPos[0];
@@ -3259,6 +3352,33 @@ bool ViewportPanel::SelectMeshSubElementsInScreenCircle(
           *mesh, selected->GetTransform().GetWorldMatrix(), viewProjection,
           viewportWidth, viewportHeight, centerX, centerY, radius,
           m_SelectionMode, ids, fullyInside))
+    return false;
+  if (!additive) ClearSelectedSubElement();
+  for (uint32 id : ids) {
+    if (m_SelectionMode == SelectionMode::Vertex)
+      AddSelectedSubElement({SelectionMode::Vertex, id, 0, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Edge)
+      AddSelectedSubElement({SelectionMode::Edge, id, id / 3u, 0.0f});
+    else if (m_SelectionMode == SelectionMode::Face)
+      AddSelectedSubElement({SelectionMode::Face, id, id, 0.0f});
+  }
+  return !m_SubElementSelection.empty();
+}
+
+bool ViewportPanel::SelectMeshSubElementsInScreenLasso(
+    const Mat4& viewProjection, float viewportWidth, float viewportHeight,
+    const std::vector<Vec2>& lassoPoints, bool additive, bool fullyInside) {
+  if (m_SelectionMode == SelectionMode::Object) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  std::vector<uint32> ids;
+  if (!Engine::SelectMeshSubElementsInScreenLasso(
+          *mesh, selected->GetTransform().GetWorldMatrix(), viewProjection,
+          viewportWidth, viewportHeight, lassoPoints, m_SelectionMode, ids,
+          fullyInside))
     return false;
   if (!additive) ClearSelectedSubElement();
   for (uint32 id : ids) {
