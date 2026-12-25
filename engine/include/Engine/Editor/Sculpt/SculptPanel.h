@@ -122,6 +122,12 @@ namespace Sculpt {
         /// Locks or unlocks every vertex of the sculpt mesh (records undo
         /// only when a flag changed).
         bool SetAllVerticesLocked(bool locked);
+        /// Paints the mask value (clamped 0..1) for every unlocked vertex
+        /// within @p radius of @p center; locked vertices keep their mask.
+        /// Rejects non-finite inputs, radius <= 0 and invalid meshes;
+        /// records undo only when a mask value changed.
+        bool PaintMaskInRadius(const Vec3& center, float32 radius,
+                               float32 value);
 
         /// Writes the sculpt mesh back into the bound scene mesh. When the
         /// target has the same vertex count and identical triangle indices
@@ -158,6 +164,7 @@ namespace Sculpt {
         bool m_InvertBrush = false;
         SculptStroke m_Stroke;
         float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};
+        float m_MaskValue = 1.0f;
         std::deque<EditorSculptMesh> m_UndoStack;
         std::deque<EditorSculptMesh> m_RedoStack;
         char m_FilePath[260] = "sculpt_mesh.json";

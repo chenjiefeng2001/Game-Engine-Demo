@@ -45,10 +45,17 @@ namespace Sculpt {
 
     inline bool PaintSculptMask(EditorSculptMesh& mesh, const Vec3& center,
                                 float32 radius, float32 value) {
-        if (radius <= 0.0f) return false;
+        if (!std::isfinite(center.x) || !std::isfinite(center.y) ||
+            !std::isfinite(center.z))
+            return false;
+        if (!std::isfinite(radius) || radius <= 0.0f) return false;
+        if (!std::isfinite(value)) return false;
+        const float32 clamped = (std::max)(0.0f, (std::min)(1.0f, value));
         for (SculptVertex& v : mesh.vertices) {
-            if (Vec3::Length(v.position - center) <= radius)
-                v.mask = (std::max)(0.0f, (std::min)(1.0f, value));
+            // Locked vertices keep their mask (consistent with the sculpt
+            // brushes and BlurSculptMask).
+            if (v.locked) continue;
+            if (Vec3::Length(v.position - center) <= radius) v.mask = clamped;
         }
         return true;
     }

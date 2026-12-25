@@ -13973,6 +13973,90 @@ TEST(SculptPanel, LockVerticesInRadiusAndAll) {
         Engine::Vec3(0, 0, 0), 5.0f, true));
 }
 
+TEST(SculptPanel, PaintMaskInRadiusRespectsLocks) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+
+    // Direct helper: locked vertices keep their mask; the rest get the
+    // clamped value inside the radius.
+    S::EditorSculptMesh helperMesh;
+    helperMesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.25f,
+                        true},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(5, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false}};
+    EXPECT_TRUE(
+        S::PaintSculptMask(helperMesh, Engine::Vec3(0, 0, 0), 2.0f, 2.0f));
+    EXPECT_FLOAT_EQ(helperMesh.vertices[0].mask, 0.25f); // locked: untouched
+    EXPECT_FLOAT_EQ(helperMesh.vertices[1].mask, 1.0f);  // clamped to 1
+    EXPECT_FLOAT_EQ(helperMesh.vertices[2].mask, 0.0f);  // outside radius
+    // Invalid inputs reject.
+    EXPECT_FALSE(
+        S::PaintSculptMask(helperMesh, Engine::Vec3(0, 0, 0), 0.0f, 0.5f));
+    EXPECT_FALSE(S::PaintSculptMask(
+        helperMesh, Engine::Vec3(0, 0, 0),
+        std::numeric_limits<float>::quiet_NaN(), 0.5f));
+    EXPECT_FALSE(S::PaintSculptMask(
+        helperMesh, Engine::Vec3(0, 0, 0), 1.0f,
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(S::PaintSculptMask(
+        helperMesh, Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0),
+        1.0f, 0.5f));
+
+    // Panel: lock vertex 0; paint radius 2.5 at (-1,0,-1) -> only v1 (dist 2)
+    // and v2 (dist sqrt(5)) receive 0.5.
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, true));
+    const size_t undoBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 2.5f, 0.5f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 0.5f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[2].mask, 0.5f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // Painting the same values again changes nothing -> no extra undo step.
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 2.5f, 0.5f));
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // A locked vertex stays untouched even with value 1.0 in a tight radius.
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, 1.0f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // After unlocking, the same call paints the clamped value 1.0.
+    ASSERT_TRUE(panel.SetAllVerticesLocked(false));
+    const size_t undoAfterUnlock = panel.UndoDepth();
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, 2.0f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoAfterUnlock + 1u);
+
+    // Undo reverts the mask paint.
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+
+    // Invalid inputs reject without touching the mesh.
+    const size_t undoInvalid = panel.UndoDepth();
+    EXPECT_FALSE(
+        panel.PaintMaskInRadius(Engine::Vec3(-1, 0, -1), 0.0f, 0.5f));
+    EXPECT_FALSE(panel.PaintMaskInRadius(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 1.0f,
+        0.5f));
+    EXPECT_FALSE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 1.0f,
+        std::numeric_limits<float>::quiet_NaN()));
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(
+        panel.PaintMaskInRadius(Engine::Vec3(-1, 0, -1), 1.0f, 0.5f));
+    EXPECT_EQ(panel.UndoDepth(), undoInvalid);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

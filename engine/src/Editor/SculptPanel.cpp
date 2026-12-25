@@ -170,6 +170,15 @@ namespace Sculpt {
         return true;
     }
 
+    bool SculptPanel::PaintMaskInRadius(const Vec3& center, float32 radius,
+                                        float32 value) {
+        if (!m_Mesh.IsValid()) return false;
+        EditorSculptMesh before = m_Mesh;
+        if (!PaintSculptMask(m_Mesh, center, radius, value)) return false;
+        RecordUndoIfChanged(before);
+        return true;
+    }
+
     bool SculptPanel::ApplyToSelectedMesh() {
         std::shared_ptr<Engine::Mesh> target = m_SelectedMesh;
         if (!target || !target->IsValid()) return false;
@@ -506,6 +515,16 @@ namespace Sculpt {
                 SetStatus(true, "All vertices unlocked.", "");
             else
                 SetStatus(false, "", "Unlock all failed.");
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(96.0f);
+        ImGui::InputFloat("Mask Value", &m_MaskValue, 0.05f, 0.0f, "%.2f");
+        ImGui::SameLine();
+        if (ImGui::Button("Mask In Radius")) {
+            if (PaintMaskInRadius(dabCenter, m_Brush.radius, m_MaskValue))
+                SetStatus(true, "Mask painted in radius.", "");
+            else
+                SetStatus(false, "", "Paint mask failed.");
         }
     }
 
