@@ -420,6 +420,55 @@ namespace Engine {
         return true;
     }
 
+    /// Finds interior faces: faces whose every edge is used by at least
+    /// three faces (fully surrounded geometry such as duplicated walls or
+    /// hidden internal sheets). Outputs faces ascending; vertices are the
+    /// unique corners and edges the unique member edges of those faces.
+    /// Rejects invalid/empty meshes and meshes without interior faces;
+    /// @p out is untouched on failure.
+    inline bool FindMeshInteriorFaces(const Mesh& mesh,
+                                       MeshSelectionElements& out) {
+        if (!ValidateMeshIndices(mesh)) return false;
+        const std::vector<uint32>& indices = mesh.GetIndices();
+        if (indices.empty()) return false;
+        const size_t faceCount = indices.size() / 3u;
+        std::map<uint64, uint32> edgeUses;
+        for (size_t face = 0; face < faceCount; ++face) {
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3u + e];
+                const uint32 b = indices[face * 3u + (e + 1u) % 3u];
+                if (a == b) return false;
+                ++edgeUses[MeshSelectionDetail::EdgeKey(a, b)];
+            }
+        }
+        MeshSelectionElements result;
+        for (size_t face = 0; face < faceCount; ++face) {
+            bool interior = true;
+            for (uint32 e = 0; e < 3u && interior; ++e) {
+                const uint32 a = indices[face * 3u + e];
+                const uint32 b = indices[face * 3u + (e + 1u) % 3u];
+                auto it = edgeUses.find(MeshSelectionDetail::EdgeKey(a, b));
+                if (it == edgeUses.end() || it->second < 3u) interior = false;
+            }
+            if (!interior) continue;
+            const uint32 f = static_cast<uint32>(face);
+            result.faces.push_back(f);
+            for (uint32 e = 0; e < 3u; ++e) {
+                const uint32 a = indices[face * 3u + e];
+                const uint32 b = indices[face * 3u + (e + 1u) % 3u];
+                result.vertices.push_back(a);
+                result.vertices.push_back(b);
+                result.edges.push_back(f * 3u + e);
+            }
+        }
+        if (result.faces.empty()) return false;
+        MeshSelectionDetail::SortUnique(result.vertices);
+        MeshSelectionDetail::SortUnique(result.edges);
+        MeshSelectionDetail::SortUnique(result.faces);
+        out = std::move(result);
+        return true;
+    }
+
     /// Finds the geometrically shortest edge path between two vertices
     /// (weighted by Euclidean edge length) using deterministic Dijkstra.
     /// Returns false for invalid mesh/indices, non-finite vertex positions,

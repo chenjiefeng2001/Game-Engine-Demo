@@ -11368,6 +11368,63 @@ TEST(EditorMeshSeparation, SeparateByMaterialAndViewportCallback) {
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
 }
 
+TEST(EditorMeshSelectionTools, InteriorFacesSelection) {
+    using namespace Engine;
+    // Plain welded box: no face has all edges with three or more users.
+    Mesh box = MakeWeldedBox();
+    MeshSelectionElements elements;
+    EXPECT_FALSE(FindMeshInteriorFaces(box, elements));
+
+    // Duplicate face 6 (3,6,2): its edges now have three users each, so
+    // both the original and the duplicate count as interior.
+    std::vector<uint32> doubled = box.GetIndices();
+    doubled.push_back(3);
+    doubled.push_back(6);
+    doubled.push_back(2);
+    Mesh doubledMesh(box.GetVertices(), doubled);
+    ASSERT_TRUE(FindMeshInteriorFaces(doubledMesh, elements));
+    EXPECT_EQ(elements.faces, (std::vector<uint32>{6u, 12u}));
+    EXPECT_EQ(elements.vertices,
+              (std::vector<uint32>{2u, 3u, 6u}));
+    EXPECT_EQ(elements.edges, (std::vector<uint32>{18u, 19u, 20u, 36u, 37u, 38u}));
+
+    // The output argument is untouched on failure.
+    MeshSelectionElements sentinel;
+    sentinel.faces = {99u};
+    EXPECT_FALSE(FindMeshInteriorFaces(box, sentinel));
+    EXPECT_EQ(sentinel.faces, (std::vector<uint32>{99u}));
+    Mesh invalid(box.GetVertices(), {0, 1, 9});
+    EXPECT_FALSE(FindMeshInteriorFaces(invalid, sentinel));
+    Mesh empty(box.GetVertices(), {});
+    EXPECT_FALSE(FindMeshInteriorFaces(empty, sentinel));
+
+    // Viewport wrappers: face mode selects both faces, vertex mode the
+    // three corners, and the plain box rejects.
+    auto obj = std::make_shared<GameObject>("InteriorObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(doubledMesh));
+    ViewportPanel vp("interior-faces");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    ASSERT_TRUE(vp.SelectMeshInteriorFaces());
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 2u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].triangle, 6u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[1].triangle, 12u);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    ASSERT_TRUE(vp.SelectMeshInteriorFaces());
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 3u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].index, 2u);
+    vp.SetSelectionMode(SelectionMode::Edge);
+    ASSERT_TRUE(vp.SelectMeshInteriorFaces());
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 6u);
+    EXPECT_EQ(vp.GetSelectedSubElements()[0].index, 18u);
+    mc->SetMesh(std::make_shared<Mesh>(box));
+    EXPECT_FALSE(vp.SelectMeshInteriorFaces());
+    vp.SetSelectionMode(SelectionMode::Object);
+    EXPECT_FALSE(vp.SelectMeshInteriorFaces());
+}
+
 TEST(EditorMeshSelectionTools, ShortestVertexPathAndViewportSelection) {
     using namespace Engine;
     std::vector<Vertex3D> vertices(6);
