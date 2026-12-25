@@ -44,6 +44,10 @@ namespace Rig {
         /// rotation and clears stale pose evaluation. Rejects non-finite
         /// deltas, unknown bones and invalid results (rig restored).
         bool OffsetBoneRotation(uint32 boneId, const Vec3& rotationDelta);
+        /// Rotates the selected bone (or the root when no bone is selected)
+        /// by @p degrees about the Y axis (quick pose preset). Rejects
+        /// non-finite angles and empty rigs.
+        bool RotateSelectedBoneYDegrees(float32 degrees);
         bool CopyPose();
         bool PastePose();
         bool MirrorPoseX();

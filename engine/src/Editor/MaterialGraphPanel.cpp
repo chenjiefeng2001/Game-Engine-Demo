@@ -111,6 +111,19 @@ void MaterialGraphPanel::SetStatus(bool ok, const char* okText,
     const char* text = ok ? okText : failText;
     m_Status = (text && text[0]) ? text
                                  : (ok ? "Done." : "Operation failed.");
+    if (ok) {
+        m_LastStateError.clear();
+        return;
+    }
+    // Surface the editor state's concrete failure reason in the status bar.
+    // The error is consumed so unrelated later failures never repeat a stale
+    // message; it is cached for the Validation panel display.
+    std::string error = m_State.TakeLastError();
+    if (!error.empty()) {
+        m_LastStateError = error;
+        if (m_Status.find(m_LastStateError) == std::string::npos)
+            m_Status += " (" + m_LastStateError + ")";
+    }
 }
 
 void MaterialGraphPanel::InvalidatePreview() { m_PreviewDirty = true; }
@@ -203,7 +216,7 @@ bool MaterialGraphPanel::ApplyComputedPositions(
     return true;
 }
 
-void MaterialGraphPanel::AddPaletteNode(
+bool MaterialGraphPanel::AddNodeAtCanvasCenter(
     MaterialGraph::MaterialNodeKind kind) {
     const Vec2 size = MaterialGraph::GetMaterialNodeSize(kind);
     const uint32 count =
@@ -214,10 +227,16 @@ void MaterialGraphPanel::AddPaletteNode(
     const uint32 id = m_State.AddNode(kind, position);
     if (id == 0) {
         SetStatus(false, "", "Add node failed.");
-        return;
+        return false;
     }
     MarkGraphEdited();
     SetStatus(true, "Node added.", "");
+    return true;
+}
+
+void MaterialGraphPanel::AddPaletteNode(
+    MaterialGraph::MaterialNodeKind kind) {
+    AddNodeAtCanvasCenter(kind);
 }
 
 bool MaterialGraphPanel::SyncTarget(const std::shared_ptr<Mesh>& mesh,
@@ -1189,9 +1208,11 @@ void MaterialGraphPanel::DrawIssues() {
             ImGui::TextDisabled("... %zu more", issues.size() - 16);
         }
     }
-    if (!m_State.LastError().empty()) {
+    const std::string& lastError =
+        !m_LastStateError.empty() ? m_LastStateError : m_State.LastError();
+    if (!lastError.empty()) {
         ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f),
-                           "Last error: %s", m_State.LastError().c_str());
+                           "Last error: %s", lastError.c_str());
     }
 }
 

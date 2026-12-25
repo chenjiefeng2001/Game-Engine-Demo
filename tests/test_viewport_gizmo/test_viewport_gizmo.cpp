@@ -7008,6 +7008,34 @@ TEST(MaterialGraphPanel, ClearHistoryAndLastError) {
     EXPECT_FALSE(panel.ClearHistory());
 }
 
+TEST(MaterialGraphPanel, StatusSurfacesStateLastError) {
+    namespace MG = Engine::MaterialGraph;
+    Engine::MaterialGraphPanel panel;
+    EXPECT_TRUE(panel.IsStatusOk());
+
+    // Direct state call records the error and TakeLastError consumes it.
+    EXPECT_EQ(panel.State().AddNode(MG::MaterialNodeKind::Output,
+                                    Engine::Vec2(0, 0)),
+              0u);
+    EXPECT_EQ(panel.State().LastError(), "Add node failed.");
+    EXPECT_EQ(panel.State().TakeLastError(), "Add node failed.");
+    EXPECT_TRUE(panel.State().LastError().empty());
+
+    // Panel failure surfaces the concrete state error in the status text
+    // and consumes it so later unrelated failures do not repeat it.
+    EXPECT_FALSE(panel.AddNodeAtCanvasCenter(MG::MaterialNodeKind::Output));
+    EXPECT_FALSE(panel.IsStatusOk());
+    EXPECT_NE(panel.Status().find("Add node failed."), std::string::npos);
+    EXPECT_TRUE(panel.State().LastError().empty());
+    // A successful add replaces the status with the success text.
+    EXPECT_TRUE(panel.AddNodeAtCanvasCenter(MG::MaterialNodeKind::Color));
+    EXPECT_TRUE(panel.IsStatusOk());
+    EXPECT_EQ(panel.Status(), "Node added.");
+    // Failing again surfaces the error again.
+    EXPECT_FALSE(panel.AddNodeAtCanvasCenter(MG::MaterialNodeKind::Output));
+    EXPECT_NE(panel.Status().find("Add node failed."), std::string::npos);
+}
+
 TEST(EditorAnimationTimeline, ModelValidatesSortsAndRecalculatesDuration) {
     namespace A = Engine::Animation;
     A::EditorAnimationTimeline timeline;
@@ -9659,6 +9687,45 @@ TEST(RigSkinPanel, OffsetBoneRotation) {
     EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.rotation.y, before.y);
     EXPECT_FLOAT_EQ(panel.Rig().bones[0].localPose.rotation.z, before.z);
     EXPECT_TRUE(panel.Rig().IsValid());
+}
+
+TEST(RigSkinPanel, RotateSelectedBoneYDegrees) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    const uint32 rootId = panel.Rig().bones.front().id;
+    ASSERT_NE(rootId, 0u);
+    const float k15 = 15.0f * 3.14159265358979323846f / 180.0f;
+
+    // No selected bone: rotates the root.
+    ASSERT_TRUE(panel.RotateSelectedBoneYDegrees(15.0f));
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.y, k15, 1e-5f);
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(panel.Rig().bones[0].localPose.rotation.z, 0.0f, 1e-6f);
+
+    // With a selected child bone, only that bone rotates.
+    const uint32 child = panel.AddChildBoneToSelected("Child");
+    ASSERT_NE(child, 0u);
+    ASSERT_TRUE(panel.SelectBone(child));
+    ASSERT_TRUE(panel.RotateSelectedBoneYDegrees(-15.0f));
+    const int32 childIndex = R::FindRigBoneIndex(panel.Rig(), child);
+    const int32 rootIndex = R::FindRigBoneIndex(panel.Rig(), rootId);
+    ASSERT_GE(childIndex, 0);
+    ASSERT_GE(rootIndex, 0);
+    EXPECT_NEAR(panel.Rig().bones[childIndex].localPose.rotation.y, -k15,
+                1e-5f);
+    EXPECT_NEAR(panel.Rig().bones[rootIndex].localPose.rotation.y, k15,
+                1e-5f);
+
+    // Non-finite degrees reject.
+    EXPECT_FALSE(panel.RotateSelectedBoneYDegrees(
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(panel.RotateSelectedBoneYDegrees(
+        std::numeric_limits<float>::infinity()));
+
+    // Empty rig rejects.
+    R::RigSkinPanel empty;
+    empty.Rig().bones.clear();
+    EXPECT_FALSE(empty.RotateSelectedBoneYDegrees(15.0f));
 }
 
 TEST(EditorSculptMesh, ValidatesAndComputesNormals) {
@@ -14408,6 +14475,56 @@ TEST(SculptPanel, MaskGlobalOperationsSkipLockedVertices) {
     // Empty mesh still rejects InvertSculptMask.
     S::EditorSculptMesh empty;
     EXPECT_FALSE(S::InvertSculptMask(empty));
+}
+
+TEST(SculptPanel, SmoothAndBlurIterationCounts) {
+    namespace S = Engine::Sculpt;
+    auto makeLine = []() {
+        S::EditorSculptMesh mesh;
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0.0f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.2f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.4f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.6f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false}};
+        return mesh;
+    };
+    S::SculptPanel panel;
+    panel.Mesh() = makeLine();
+    ASSERT_TRUE(panel.SmoothMesh(1));
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, 0.2f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.x, 0.3f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[3].position.x, 0.4f, 1e-5f);
+    // Two iterations converge further: all four vertices average to 0.3.
+    panel.Mesh() = makeLine();
+    ASSERT_TRUE(panel.SmoothMesh(2));
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, 0.3f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[3].position.x, 0.3f, 1e-5f);
+
+    // Triangle mask [0, 1, 0]: 1 blur vs 2 blur iterations differ.
+    auto makeMasked = []() {
+        S::EditorSculptMesh mesh;
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0),
+                            1.0f, false},
+            S::SculptVertex{Engine::Vec3(0, 1, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false}};
+        mesh.triangles = {0, 1, 2};
+        return mesh;
+    };
+    panel.Mesh() = makeMasked();
+    ASSERT_TRUE(panel.BlurMask(1));
+    EXPECT_NEAR(panel.Mesh().vertices[0].mask, 0.25f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].mask, 0.5f, 1e-5f);
+    panel.Mesh() = makeMasked();
+    ASSERT_TRUE(panel.BlurMask(2));
+    EXPECT_NEAR(panel.Mesh().vertices[0].mask, 0.3125f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].mask, 0.375f, 1e-5f);
 }
 
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
