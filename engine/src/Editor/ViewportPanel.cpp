@@ -2954,6 +2954,77 @@ bool ViewportPanel::JoinSelectedMeshObjects() {
   return m_SceneJoinCallback();
 }
 
+bool ViewportPanel::CanApplySelectedMeshTransform() const {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  if (!mc || !mc->HasMesh()) return false;
+  auto mesh = mc->GetMesh();
+  if (!mesh || !ValidateMeshIndices(*mesh) ||
+      mesh->GetVertices().empty())
+    return false;
+  const Mat4 local = selected->GetTransform().GetLocalMatrix();
+  return !IsIdentityMat4(local);
+}
+
+bool ViewportPanel::ApplySelectedMeshTransform() {
+  if (!CanApplySelectedMeshTransform()) return false;
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  auto* mc = selected->GetComponent<MeshComponent>();
+  auto mesh = mc ? mc->GetMesh() : nullptr;
+  if (!mesh) return false;
+  const Mat4 local = selected->GetTransform().GetLocalMatrix();
+  Mesh baked = *mesh;
+  if (!BakeTransformIntoMesh(baked, local)) return false;
+
+  TransformChangeCommand::Entry transformEntry =
+      TransformChangeCommand::Capture(*selected);
+  MeshGeometryData beforeMesh = CaptureMeshGeometry(*mesh);
+  MeshGeometryData afterMesh = CaptureMeshGeometry(baked);
+  selected->GetTransform().SetPosition(0.0f, 0.0f, 0.0f);
+  selected->GetTransform().SetRotationQuat(Quat(0.0f, 0.0f, 0.0f, 1.0f));
+  selected->GetTransform().SetScale(Vec3(1.0f, 1.0f, 1.0f));
+  TransformChangeCommand::Entry afterTransform =
+      TransformChangeCommand::Capture(*selected);
+  transformEntry.newValue = afterTransform.newValue;
+  *mesh = std::move(baked);
+
+  auto& stack = UndoManager::Get().GetGlobalStack();
+  stack.PushCommand(std::make_unique<TransformChangeCommand>(
+      std::vector<TransformChangeCommand::Entry>{transformEntry}));
+  stack.PushCommand(std::make_unique<MeshGeometryChangeCommand>(
+      static_cast<uint64>(selected->GetID()), selected->GetName(),
+      std::move(beforeMesh), std::move(afterMesh)));
+  ClearSelectedSubElement();
+  return true;
+}
+
+bool ViewportPanel::ResetSelectedObjectTransform() {
+  auto selected = m_SelectedObject.lock();
+  if (!selected) return false;
+  const Vec3 position = selected->GetTransform().GetPosition();
+  const Vec3 scale = selected->GetTransform().GetScale();
+  const bool isIdentity =
+      position.x == 0.0f && position.y == 0.0f && position.z == 0.0f &&
+      scale.x == 1.0f && scale.y == 1.0f && scale.z == 1.0f &&
+      selected->GetTransform().GetRotationQuat() ==
+          Quat(0.0f, 0.0f, 0.0f, 1.0f);
+  if (isIdentity) return false;
+  TransformChangeCommand::Entry entry =
+      TransformChangeCommand::Capture(*selected);
+  selected->GetTransform().SetPosition(0.0f, 0.0f, 0.0f);
+  selected->GetTransform().SetRotationQuat(Quat(0.0f, 0.0f, 0.0f, 1.0f));
+  selected->GetTransform().SetScale(Vec3(1.0f, 1.0f, 1.0f));
+  TransformChangeCommand::Entry after =
+      TransformChangeCommand::Capture(*selected);
+  entry.newValue = after.newValue;
+  UndoManager::Get().GetGlobalStack().PushCommand(
+      std::make_unique<TransformChangeCommand>(
+          std::vector<TransformChangeCommand::Entry>{entry}));
+  return true;
+}
+
 bool ViewportPanel::CanSetSelectedMeshOrigin() const {
   auto selected = m_SelectedObject.lock();
   if (!selected) return false;
@@ -3961,6 +4032,13 @@ void ViewportPanel::HandleViewportContextMenu() {
     if (ImGui::MenuItem("Origin to 3D Cursor", nullptr, false,
                         CanSetSelectedMeshOrigin()))
       SetSelectedMeshOriginToCursor();
+    if (ImGui::MenuItem("Apply Transform to Mesh", nullptr, false,
+                        CanApplySelectedMeshTransform()))
+      ApplySelectedMeshTransform();
+    if (ImGui::MenuItem("Reset Transform", nullptr, false,
+                        m_SelectedObject.lock() != nullptr)) {
+      ResetSelectedObjectTransform();
+    }
     if (m_SelectionMode != SelectionMode::Object &&
         ImGui::BeginMenu("Mesh Edit")) {
       const bool canEdit = CanEditSelectedMeshElement();
@@ -4646,6 +4724,13 @@ void ViewportPanel::HandleViewportContextMenu() {
     if (ImGui::MenuItem("Origin to 3D Cursor", nullptr, false,
                         CanSetSelectedMeshOrigin()))
       SetSelectedMeshOriginToCursor();
+    if (ImGui::MenuItem("Apply Transform to Mesh", nullptr, false,
+                        CanApplySelectedMeshTransform()))
+      ApplySelectedMeshTransform();
+    if (ImGui::MenuItem("Reset Transform", nullptr, false,
+                        m_SelectedObject.lock() != nullptr)) {
+      ResetSelectedObjectTransform();
+    }
   }
 
   ImGui::Separator();

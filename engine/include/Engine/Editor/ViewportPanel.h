@@ -630,6 +630,16 @@ namespace Engine {
         void SetSceneDeleteCallback(SceneDeleteCallback cb) { m_SceneDeleteCallback = std::move(cb); }
         void SetSceneDuplicateCallback(SceneDuplicateCallback cb) { m_SceneDuplicateCallback = std::move(cb); }
         void SetSceneJoinCallback(SceneJoinCallback cb) { m_SceneJoinCallback = std::move(cb); }
+        /// True when the selected object owns a valid non-empty mesh and its
+        /// local transform is not already the identity.
+        bool CanApplySelectedMeshTransform() const;
+        /// Bakes the selected object's local transform into its mesh
+        /// vertices (positions, normals, tangents) and resets the transform
+        /// to identity, keeping the world-space geometry unchanged.
+        bool ApplySelectedMeshTransform();
+        /// Resets the selected object's local translation/rotation/scale to
+        /// identity (undoable).
+        bool ResetSelectedObjectTransform();
         /// True when the active selected object owns a valid non-empty mesh.
         bool CanSetSelectedMeshOrigin() const;
         /// Moves the selected mesh's local origin to its bounds center while
