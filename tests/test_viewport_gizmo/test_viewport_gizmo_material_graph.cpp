@@ -694,6 +694,94 @@ TEST(MaterialGraphCompiler, EvaluatesAbsSaturateAndStepNodes) {
     EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Step), "Step");
 }
 
+TEST(MaterialGraphCompiler, EvaluatesComponentMaskAndSwizzleNodes) {
+    using namespace Engine::MaterialGraph;
+    using Engine::Vec2;
+    using Engine::Vec4;
+    MaterialGraph graph;
+    const uint32 out = AddMaterialNode(graph, MaterialNodeKind::Output,
+                                       Vec2(600, 0));
+    const uint32 vec = AddMaterialNode(graph, MaterialNodeKind::VectorParameter,
+                                       Vec2(0, 0));
+    const uint32 mask = AddMaterialNode(
+        graph, MaterialNodeKind::ComponentMask, Vec2(150, 0));
+    const uint32 swizzle = AddMaterialNode(graph, MaterialNodeKind::Swizzle,
+                                           Vec2(150, 200));
+    ASSERT_NE(out, 0u);
+    ASSERT_NE(vec, 0u);
+    ASSERT_NE(mask, 0u);
+    ASSERT_NE(swizzle, 0u);
+    const MaterialNode* maskNode = FindMaterialNode(graph, mask);
+    const MaterialNode* swizzleNode = FindMaterialNode(graph, swizzle);
+    for (uint32 channel = 0; channel < 4; ++channel)
+        EXPECT_FLOAT_EQ(maskNode->values[channel], 1.0f);
+    EXPECT_FLOAT_EQ(swizzleNode->values[0], 0.0f);
+    EXPECT_FLOAT_EQ(swizzleNode->values[1], 1.0f);
+    EXPECT_FLOAT_EQ(swizzleNode->values[2], 2.0f);
+    EXPECT_FLOAT_EQ(swizzleNode->values[3], 3.0f);
+
+    const float values[4] = {-1.0f, 2.0f, 3.0f, 4.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, vec, values));
+    const float maskValues[4] = {1.0f, 0.0f, 1.0f, 0.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, mask, maskValues));
+    const float swizzleValues[4] = {3.0f, 2.0f, 1.0f, 0.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, swizzle, swizzleValues));
+    ASSERT_NE(AddMaterialLink(graph, vec, 0, mask, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, mask, 0, out, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, vec, 0, swizzle, 0), 0u);
+    ASSERT_NE(AddMaterialLink(graph, swizzle, 0, out, 4), 0u);
+
+    MaterialEvaluationContext ctx;
+    MaterialSurface surface;
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.baseColor.x, -1.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.y, 0.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.z, 3.0f);
+    EXPECT_FLOAT_EQ(surface.baseColor.w, 0.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.x, 4.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.y, 3.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.z, 2.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.w, -1.0f);
+
+    // Out-of-range/negative swizzle selectors clamp into 0..3.
+    const float clampedValues[4] = {-5.0f, 99.0f, 2.0f, 1.0f};
+    ASSERT_TRUE(SetMaterialNodeValues(graph, swizzle, clampedValues));
+    ASSERT_TRUE(EvaluateMaterialGraph(graph, ctx, surface));
+    EXPECT_FLOAT_EQ(surface.emissive.x, -1.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.y, 4.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.z, 3.0f);
+    EXPECT_FLOAT_EQ(surface.emissive.w, 2.0f);
+    ASSERT_TRUE(SetMaterialNodeValues(graph, swizzle, swizzleValues));
+
+    MaterialCompiledShader shader;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, shader));
+    EXPECT_NE(shader.glsl.find(
+                  "vec4(1.0000000, 0.0000000, 1.0000000, 0.0000000)"),
+              std::string::npos);
+    EXPECT_NE(shader.glsl.find(").wzyx"), std::string::npos);
+    MaterialCompiledShader again;
+    ASSERT_TRUE(CompileMaterialGraphToGlsl(graph, again));
+    EXPECT_EQ(again.glsl, shader.glsl);
+
+    nlohmann::json json;
+    ASSERT_TRUE(SerializeMaterialGraphToJson(graph, json));
+    MaterialGraph loaded;
+    ASSERT_TRUE(DeserializeMaterialGraphFromJson(json, loaded));
+    const MaterialNode* loadedMask = FindMaterialNode(loaded, mask);
+    const MaterialNode* loadedSwizzle = FindMaterialNode(loaded, swizzle);
+    ASSERT_NE(loadedMask, nullptr);
+    ASSERT_NE(loadedSwizzle, nullptr);
+    EXPECT_EQ(loadedMask->kind, MaterialNodeKind::ComponentMask);
+    EXPECT_FLOAT_EQ(loadedMask->values[1], 0.0f);
+    EXPECT_EQ(loadedSwizzle->kind, MaterialNodeKind::Swizzle);
+    for (uint32 channel = 0; channel < 4; ++channel)
+        EXPECT_FLOAT_EQ(loadedSwizzle->values[channel],
+                        swizzleValues[channel]);
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::ComponentMask),
+                 "ComponentMask");
+    EXPECT_STREQ(MaterialNodeKindName(MaterialNodeKind::Swizzle), "Swizzle");
+}
+
 TEST(MaterialGraphSerialization, RoundTripsJsonTextAndFileDeterministically) {
     using namespace Engine::MaterialGraph;
     MaterialGraph graph;
@@ -1377,9 +1465,9 @@ TEST(MaterialGraphLayout, CatalogSearchIsCaseInsensitiveAndDeterministic) {
     EXPECT_EQ(sample[0].kind, MaterialNodeKind::TextureSample);
 
     const auto math = SearchMaterialNodeCatalog("MATH");
-    EXPECT_EQ(math.size(), 15u)
+    EXPECT_EQ(math.size(), 17u)
         << "Add/Subtract/Multiply/Divide/Lerp/Clamp/OneMinus/Power/Sine/Dot/"
-           "Normalize/Fract/Abs/Saturate/Step";
+           "Normalize/Fract/Abs/Saturate/Step/ComponentMask/Swizzle";
     const auto procedural = SearchMaterialNodeCatalog("noise");
     ASSERT_EQ(procedural.size(), 1u);
     EXPECT_EQ(procedural[0].kind, MaterialNodeKind::Noise);

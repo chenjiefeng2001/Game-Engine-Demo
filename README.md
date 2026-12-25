@@ -645,6 +645,19 @@ cmake --build build --target AudioPhysicsSandbox
 
 - 测试：`test_viewport_gizmo` 新增 2 个测试（`EditorUvUnwrap.PackRotationReorientsTallIslands`、`SculptPanel.SymmetrizeMeshReflectsKeepsMaskAndUndo`），总数 316→318；318/318 通过。
 
+#### 新一轮审计对齐（9.562）
+
+审计发现两点：材质图缺少主流的通道筛选与重排节点（Component Mask / Swizzle）；`EditorCamera::SetStandardView` 未清除既有 Roll，导致带滚转的相机切到标准轴视图时画面倾斜：
+
+| 组件 | 说明 |
+|------|------|
+| `MaterialGraph/MaterialGraph.h` · `ComponentMask` / `Swizzle` 节点 | 新增 2 类 Math 节点（共 28 类）：`ComponentMask`（In Vec4 → Result Vec4，values[0..3] 为 X/Y/Z/W 开关默认全 1，未勾选通道置零）与 `Swizzle`（In Vec4 → Result Vec4，values[0..3] 为输出通道选择器 0=X..3=W 默认 0/1/2/3）；目录搜索、布局与序列化 `"ComponentMask"`/`"Swizzle"` 自动纳入 |
+| `MaterialGraph/MaterialGraphCompiler.h` · CPU/GLSL 同步 | ComponentMask CPU 逐分量乘 0/1 掩码、GLSL 输出 `(in) * vec4(mask...)`；Swizzle CPU 按选择器取源分量（非有限回退默认，越界/负值钳 0..3）、GLSL 输出 `(in).<xxxx>`；输出确定性可重复 |
+| `MaterialGraphPanel.cpp` · 节点检查器 | ComponentMask 显示 X/Y/Z/W 复选框，Swizzle 显示四通道下拉（经 `SetNodeValue` 校验并标记图编辑，成功/失败状态反馈） |
+| `EditorCamera.cpp` · 标准视图清除 Roll | `SetStandardView` 在设置轴向前/右/顶等方向后显式 `m_Roll = 0`，保证 Top/Bottom 及四向标准视图始终正立，同时保留焦点与距离；带 Roll 的相机切换任意标准视图后 Roll 归零且视图矩阵有限 |
+
+- 测试：`test_viewport_gizmo` 新增 2 个测试（`MaterialGraphCompiler.EvaluatesComponentMaskAndSwizzleNodes`、`EditorCamera.StandardViewResetsRollAndAlignsAxes`），总数 318→320；320/320 通过。
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -727,13 +740,13 @@ cmake --build build --target AudioPhysicsSandbox
 
 | 组件 | 说明 |
 |------|------|
-| `MaterialGraph/MaterialGraph.h` | 类型化端口与值兼容、26 类节点（含 Noise / Fract / Fresnel / Checker 程序化节点与 Abs/Saturate/Step 等数学节点）、稳定节点/连线 ID、Kahn 环检测与严格校验、Fail-Closed 增删改连 |
-| `MaterialGraph/MaterialGraphCompiler.h` | CPU 求值与标量/向量/颜色广播、PBR `MaterialSurface`、`ApplyMaterialSurfaceToPbr`、确定性 GLSL 330 生成、纹理槽排序；`PreparedMaterialEvaluation` 一次校验/拓扑/索引预计算后多次求值、`MaterialNoiseHash2D`/`MaterialValueNoise2D` 确定性值噪声（整数哈希 + smoothstep，CPU 与 GLSL 一致，Noise 未连接 UV 默认 vUV；GLSL helper 仅含 Noise 节点时发射）、`Fract` 节点（CPU/GLSL `fract`）、`Fresnel`/`Checker` 节点（`MaterialFresnel3D` Schlick 式 1-N·V 幂、`MaterialCheckerValue2D` 2D 棋盘奇偶；context 新增 normal/viewDirection，CPU 与 GLSL helper 同步，GLSL 仅含对应节点时发射 `uMaterialNormal`/`uMaterialViewDir`/`MgMaterialFresnel` 与 `MgMaterialChecker`）、`Abs`/`Saturate`/`Step` 逐分量节点（CPU 与 GLSL `abs`/`clamp`/`step` 同步，Step 阈值 values[0] 默认 0.5） |
+| `MaterialGraph/MaterialGraph.h` | 类型化端口与值兼容、28 类节点（含 Noise / Fract / Fresnel / Checker 程序化节点与 Abs/Saturate/Step/ComponentMask/Swizzle 等数学节点）、稳定节点/连线 ID、Kahn 环检测与严格校验、Fail-Closed 增删改连 |
+| `MaterialGraph/MaterialGraphCompiler.h` | CPU 求值与标量/向量/颜色广播、PBR `MaterialSurface`、`ApplyMaterialSurfaceToPbr`、确定性 GLSL 330 生成、纹理槽排序；`PreparedMaterialEvaluation` 一次校验/拓扑/索引预计算后多次求值、`MaterialNoiseHash2D`/`MaterialValueNoise2D` 确定性值噪声（整数哈希 + smoothstep，CPU 与 GLSL 一致，Noise 未连接 UV 默认 vUV；GLSL helper 仅含 Noise 节点时发射）、`Fract` 节点（CPU/GLSL `fract`）、`Fresnel`/`Checker` 节点（`MaterialFresnel3D` Schlick 式 1-N·V 幂、`MaterialCheckerValue2D` 2D 棋盘奇偶；context 新增 normal/viewDirection，CPU 与 GLSL helper 同步，GLSL 仅含对应节点时发射 `uMaterialNormal`/`uMaterialViewDir`/`MgMaterialFresnel` 与 `MgMaterialChecker`）、`Abs`/`Saturate`/`Step` 逐分量节点（CPU 与 GLSL `abs`/`clamp`/`step` 同步，Step 阈值 values[0] 默认 0.5）、`ComponentMask`/`Swizzle` 节点（逐分量 0/1 掩码与 `.xyzw` 通道重排，CPU/GLSL 同步，越界选择器钳 0..3） |
 | `MaterialGraph/MaterialGraphSerialization.h` | Schema v1 确定性 JSON/文本/文件读写，严格反序列化；剪贴板子图复制/粘贴与 ID 重映射、失败回滚 |
 | `MaterialGraph/MaterialGraphEditorState.h` | 选择、有界快照撤销/重做、节点/连线命令、拖拽预览事务（`PreviewMoveSelection(delta, gridSize=0)` 支持可选网格吸附，非有限/负网格拒绝）、复制/粘贴/复制选中、批量位置命令、`SnapSelectedNodesToGrid(gridSize)`（选中节点位置按最近 `gridSize` 取整，可撤销；非法网格/空选择/无变化拒绝）、`ClearHistory`（清空撤销/重做栈）、`LastError()` 最近失败原因与 `TakeLastError()`（读取并清空，供状态栏一次性展示） |
 | `MaterialGraph/MaterialGraphPreview.h` | CPU RGBA8 球体预览：棋盘背景、等距柱状 UV、切线空间法线映射、Blinn-Phong PBR、Alpha 合成、Gamma 2.2；设置校验与纹理 provider Fail-Closed、向求值上下文提供球面几何法线与视线方向以支持 Fresnel |
 | `MaterialGraph/MaterialGraphLayout.h` | 节点尺寸/目录搜索、最长路径 DAG 自动布局与重心迭代、对齐/分布（含间距/空间校验）、原子应用 |
-| `MaterialGraphPanel.h/.cpp` | 可停靠材质图面板：工具栏（文件/历史/剪贴板/自动布局/对齐分布）、平移缩放画布、节点拖动事务、引脚拉线、搜索目录、属性检查器、校验问题列表、无 GL 上下文的 CPU 预览绘制、画布键盘快捷键（Delete 删除、Ctrl+Z/Y 撤销/重做、Ctrl+C/V/D 复制/粘贴/复制选中、Ctrl+A 经 `SelectAllNodes` 全选、方向键经 `NudgeSelectedNodes` 微移选中节点（`kNodeNudgeStep=5`，Shift 为 `kNodeNudgeLargeStep=50`），均经状态层入撤销并置预览失效）、Grid 输入与 `Snap Grid` 按钮（`SnapSelectedNodesToGrid` 对齐网格）、`Snap Drag` 复选框（`SetSnapDragToGrid`/`SnapDragGridSize`，拖拽预览传入有效网格）、`Clear History` 按钮（`ClearHistory()`，无历史拒绝）、`Status()`/`IsStatusOk()` 与 `AddNodeAtCanvasCenter(kind)`（调色板加节点：失败时消耗状态 `LastError()` 并以 `"<fallback> (<reason>)"` 追加到状态文本、缓存给 Validation 区 `Last error` 显示；成功时清空）、Noise 节点检查器 Scale 拖拽输入（`SetNodeValue` 校验并标记编辑，成功/失败状态反馈）、Fresnel 检查器 Exponent（0..32）与 Checker Scale 拖拽输入（`SetNodeValue` 校验并标记编辑，成功/失败状态反馈）、Step 检查器 Edge 拖拽输入（`SetNodeValue` 校验并标记编辑，成功/失败状态反馈） |
+| `MaterialGraphPanel.h/.cpp` | 可停靠材质图面板：工具栏（文件/历史/剪贴板/自动布局/对齐分布）、平移缩放画布、节点拖动事务、引脚拉线、搜索目录、属性检查器、校验问题列表、无 GL 上下文的 CPU 预览绘制、画布键盘快捷键（Delete 删除、Ctrl+Z/Y 撤销/重做、Ctrl+C/V/D 复制/粘贴/复制选中、Ctrl+A 经 `SelectAllNodes` 全选、方向键经 `NudgeSelectedNodes` 微移选中节点（`kNodeNudgeStep=5`，Shift 为 `kNodeNudgeLargeStep=50`），均经状态层入撤销并置预览失效）、Grid 输入与 `Snap Grid` 按钮（`SnapSelectedNodesToGrid` 对齐网格）、`Snap Drag` 复选框（`SetSnapDragToGrid`/`SnapDragGridSize`，拖拽预览传入有效网格）、`Clear History` 按钮（`ClearHistory()`，无历史拒绝）、`Status()`/`IsStatusOk()` 与 `AddNodeAtCanvasCenter(kind)`（调色板加节点：失败时消耗状态 `LastError()` 并以 `"<fallback> (<reason>)"` 追加到状态文本、缓存给 Validation 区 `Last error` 显示；成功时清空）、Noise 节点检查器 Scale 拖拽输入（`SetNodeValue` 校验并标记编辑，成功/失败状态反馈）、Fresnel 检查器 Exponent（0..32）与 Checker Scale 拖拽输入（`SetNodeValue` 校验并标记编辑，成功/失败状态反馈）、Step 检查器 Edge 拖拽输入（`SetNodeValue` 校验并标记编辑，成功/失败状态反馈）、ComponentMask X/Y/Z/W 复选框与 Swizzle 四通道下拉检查器 |
 
 #### 动画时间线（M3，9.420–9.426）
 
@@ -960,13 +973,13 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.561）
+### Native / DCC 编辑器验证（本地 Debug，9.562）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
 | 目标 | 结果 |
 |------|------|
-| `test_viewport_gizmo` | **318/318** 通过（覆盖共享基础层、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
+| `test_viewport_gizmo` | **320/320** 通过（覆盖共享基础层、材质图 ComponentMask/Swizzle、标准视图清除 Roll、UV Pack 旋转岛、雕刻 Symmetrize、比例编辑 Connected Only、VFX 编译输出 Block 属性与 Spawn/Output 上下文、蒙皮全量权重归一化、网格边吸附、VFX 全类别 Block 注册与生成、网格 Recalculate Outside 与内部面清理、相机书签全状态恢复、UV 通道拷贝/交换/清空、岛平均缩放/球面投影、More/Less 与重叠/退化/合并选择、材质图含 Fresnel/Checker/Abs/Saturate/Step、雕刻遮罩 Grow/Shrink、VFX Vortex/Collision/Trail/Light 块编译与 JSON 往返、ShaderGraph Vector4/Gradient/TexelSize 与 Clone 默认值保留、时间线含关键帧/标记跳转/播放子区间/自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
 | 全量 Debug 构建 | 通过（9.545 编译优化 + 9.546 头文件依赖收敛：全部 32 测试目标 / 36 sandbox 目标构建通过；`Scene.h`/`Config.h`/`UndoSystem.h`/`Prefab*`/`SceneSerializerV1.h`/`EngineEditor.h` 等公共头不再包含 `nlohmann/json.hpp`，`ViewportPanel.h` 已前置声明并移出网格辅助头） |

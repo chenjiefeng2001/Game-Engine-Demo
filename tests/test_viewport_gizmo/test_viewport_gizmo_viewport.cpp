@@ -1910,6 +1910,51 @@ TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
     EXPECT_FALSE(vp.GetMeasurementState().HasPendingStart());
 }
 
+TEST(EditorCamera, StandardViewResetsRollAndAlignsAxes) {
+    using namespace Engine;
+    EditorCamera camera;
+    camera.SetFocusPoint(Vec3(1.0f, 2.0f, 3.0f));
+    camera.SetDistance(7.0f);
+    camera.SetRoll(45.0f);
+    camera.SetStandardView(StandardView::Front);
+    camera.OnUpdate(0.0f);
+    EXPECT_FLOAT_EQ(camera.GetRoll(), 0.0f);
+    EXPECT_NEAR(Vec3::Dot(camera.GetForwardVector(), Vec3(0, 0, -1)), 1.0f,
+                1e-5f);
+    EXPECT_NEAR(Vec3::Dot(camera.GetUpVector(), Vec3(0, 1, 0)), 1.0f, 1e-5f);
+    EXPECT_EQ(camera.GetFocusPoint(), Vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_FLOAT_EQ(camera.GetDistance(), 7.0f);
+    for (int i = 0; i < 16; ++i)
+        EXPECT_TRUE(std::isfinite(camera.GetViewProjectionMatrixPtr()[i]));
+
+    struct ViewExpectation {
+        StandardView view;
+        Vec3 forward;
+        Vec3 up;
+    };
+    const ViewExpectation expectations[] = {
+        {StandardView::Back, Vec3(0, 0, 1), Vec3(0, 1, 0)},
+        {StandardView::Left, Vec3(1, 0, 0), Vec3(0, 1, 0)},
+        {StandardView::Right, Vec3(-1, 0, 0), Vec3(0, 1, 0)},
+        {StandardView::Top, Vec3(0, -1, 0), Vec3(0, 0, -1)},
+        {StandardView::Bottom, Vec3(0, 1, 0), Vec3(0, 0, 1)},
+    };
+    for (const ViewExpectation& entry : expectations) {
+        camera.SetRoll(-37.0f);
+        camera.SetStandardView(entry.view);
+        camera.OnUpdate(0.0f);
+        EXPECT_FLOAT_EQ(camera.GetRoll(), 0.0f);
+        EXPECT_NEAR(Vec3::Dot(camera.GetForwardVector(), entry.forward),
+                    1.0f, 1e-4f);
+        EXPECT_NEAR(Vec3::Dot(camera.GetUpVector(), entry.up), 1.0f, 1e-4f);
+        EXPECT_EQ(camera.GetFocusPoint(), Vec3(1.0f, 2.0f, 3.0f));
+        EXPECT_FLOAT_EQ(camera.GetDistance(), 7.0f);
+        for (int i = 0; i < 16; ++i)
+            EXPECT_TRUE(
+                std::isfinite(camera.GetViewProjectionMatrixPtr()[i]));
+    }
+}
+
 TEST(EditorCameraBookmark, CapturesAndRestoresFullViewState) {
     using namespace Engine;
     EditorCamera source;

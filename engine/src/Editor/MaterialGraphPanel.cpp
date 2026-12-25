@@ -1185,6 +1185,54 @@ void MaterialGraphPanel::DrawInspector() {
             }
             break;
         }
+        case MaterialNodeKind::ComponentMask: {
+            static const char* kCheckboxLabels[4] = {
+                "X##ComponentMaskX", "Y##ComponentMaskY",
+                "Z##ComponentMaskZ", "W##ComponentMaskW"};
+            bool changed = false;
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                bool enabled = node->values[channel] > 0.5f;
+                if (ImGui::Checkbox(kCheckboxLabels[channel], &enabled)) {
+                    if (m_State.SetNodeValue(
+                            nodeId, channel, enabled ? 1.0f : 0.0f)) {
+                        MarkGraphEdited();
+                        changed = true;
+                    } else {
+                        SetStatus(false, "",
+                                  "ComponentMask channel rejected.");
+                    }
+                }
+                if (channel != 3) ImGui::SameLine();
+            }
+            if (changed)
+                SetStatus(true, "ComponentMask channels updated.", "");
+            break;
+        }
+        case MaterialNodeKind::Swizzle: {
+            static const char* kChannelItems = "X\0Y\0Z\0W\0\0";
+            static const char* kChannelIds[4] = {
+                "##SwizzleChannelX", "##SwizzleChannelY",
+                "##SwizzleChannelZ", "##SwizzleChannelW"};
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const float raw = node->values[channel];
+                int selected = static_cast<int>(
+                    (std::isfinite(raw) ? raw : 0.0f) + 0.5f);
+                if (selected < 0) selected = 0;
+                if (selected > 3) selected = 3;
+                if (ImGui::Combo(kChannelIds[channel], &selected,
+                                 kChannelItems)) {
+                    if (m_State.SetNodeValue(
+                            nodeId, channel,
+                            static_cast<float>(selected))) {
+                        MarkGraphEdited();
+                        SetStatus(true, "Swizzle channel updated.", "");
+                    } else {
+                        SetStatus(false, "", "Swizzle channel rejected.");
+                    }
+                }
+            }
+            break;
+        }
         default:
             break;
     }

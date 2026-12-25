@@ -98,6 +98,8 @@ namespace MaterialGraph {
         Abs,
         Saturate,
         Step,
+        ComponentMask,
+        Swizzle,
         Count
     };
 
@@ -218,6 +220,12 @@ namespace MaterialGraph {
             set(MaterialNodeKind::Step, "Step", "Math",
                 {{"In", MaterialValueType::Vec4, false}},
                 {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::ComponentMask, "Component Mask", "Math",
+                {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
+            set(MaterialNodeKind::Swizzle, "Swizzle", "Math",
+                {{"In", MaterialValueType::Vec4, false}},
+                {{"Result", MaterialValueType::Vec4, false}});
             return d;
         }();
         const size_t index = static_cast<size_t>(kind);
@@ -245,6 +253,8 @@ namespace MaterialGraph {
         ///  Fresnel: values[0] exponent
         ///  Checker: values[0] scale (cells per UV unit)
         ///  Step: values[0] edge threshold
+        ///  ComponentMask: values[0..3] X/Y/Z/W enable (0 or 1)
+        ///  Swizzle: values[0..3] output channel selectors (0=X..3=W)
         float32 values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         std::string texturePath;
         bool enabled = true;
@@ -591,6 +601,16 @@ namespace MaterialGraph {
                 break;
             case MaterialNodeKind::Step:
                 node.values[0] = 0.5f;
+                break;
+            case MaterialNodeKind::ComponentMask:
+                node.values[0] = node.values[1] = node.values[2] =
+                    node.values[3] = 1.0f;
+                break;
+            case MaterialNodeKind::Swizzle:
+                node.values[0] = 0.0f;
+                node.values[1] = 1.0f;
+                node.values[2] = 2.0f;
+                node.values[3] = 3.0f;
                 break;
             default:
                 break;

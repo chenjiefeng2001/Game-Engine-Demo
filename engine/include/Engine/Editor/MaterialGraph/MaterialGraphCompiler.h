@@ -606,6 +606,32 @@ namespace MaterialGraph {
                                inputs[0].w >= edge ? 1.0f : 0.0f));
                     break;
                 }
+                case MaterialNodeKind::ComponentMask: {
+                    float32 mask[4];
+                    for (int c = 0; c < 4; ++c)
+                        mask[c] = node.values[c] > 0.5f ? 1.0f : 0.0f;
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(inputs[0].x * mask[0], inputs[0].y * mask[1],
+                               inputs[0].z * mask[2], inputs[0].w * mask[3]));
+                    break;
+                }
+                case MaterialNodeKind::Swizzle: {
+                    const float32 source[4] = {inputs[0].x, inputs[0].y,
+                                               inputs[0].z, inputs[0].w};
+                    float32 picked[4];
+                    for (int c = 0; c < 4; ++c) {
+                        const float32 raw = std::isfinite(node.values[c])
+                                                ? node.values[c]
+                                                : static_cast<float32>(c);
+                        int channel = static_cast<int>(raw + 0.5f);
+                        if (channel < 0) channel = 0;
+                        if (channel > 3) channel = 3;
+                        picked[c] = source[channel];
+                    }
+                    store(0, MaterialValueType::Vec4,
+                          Vec4(picked[0], picked[1], picked[2], picked[3]));
+                    break;
+                }
                 case MaterialNodeKind::Count:
                     return false;
             }
@@ -1108,6 +1134,35 @@ namespace MaterialGraph {
                     out << "    vec4 " << prefix << "_o0 = step(vec4("
                         << FloatLiteral(edge) << "), " << inputs[0]
                         << ");\n";
+                    break;
+                }
+                case MaterialNodeKind::ComponentMask: {
+                    float32 mask[4];
+                    for (int c = 0; c < 4; ++c)
+                        mask[c] = node.values[c] > 0.5f ? 1.0f : 0.0f;
+                    out << "    vec4 " << prefix << "_o0 = ("
+                        << inputs[0] << ") * vec4("
+                        << FloatLiteral(mask[0]) << ", "
+                        << FloatLiteral(mask[1]) << ", "
+                        << FloatLiteral(mask[2]) << ", "
+                        << FloatLiteral(mask[3]) << ");\n";
+                    break;
+                }
+                case MaterialNodeKind::Swizzle: {
+                    static const char kChannels[4] = {'x', 'y', 'z', 'w'};
+                    std::string swizzle;
+                    swizzle.reserve(4);
+                    for (int c = 0; c < 4; ++c) {
+                        const float32 raw = std::isfinite(node.values[c])
+                                                ? node.values[c]
+                                                : static_cast<float32>(c);
+                        int channel = static_cast<int>(raw + 0.5f);
+                        if (channel < 0) channel = 0;
+                        if (channel > 3) channel = 3;
+                        swizzle.push_back(kChannels[channel]);
+                    }
+                    out << "    vec4 " << prefix << "_o0 = ("
+                        << inputs[0] << ")." << swizzle << ";\n";
                     break;
                 }
                 case MaterialNodeKind::Output:

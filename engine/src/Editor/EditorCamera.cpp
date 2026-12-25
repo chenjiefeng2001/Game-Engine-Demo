@@ -132,6 +132,8 @@ namespace Engine {
             case StandardView::Top:    m_Pitch = -90.0f;                 break;
             case StandardView::Bottom: m_Pitch =  90.0f;                 break;
         }
+        // Canonical axis views are upright: cancel any previous camera roll.
+        m_Roll = 0.0f;
         m_Dirty = true;
         RecalculateMatrices();
     }
