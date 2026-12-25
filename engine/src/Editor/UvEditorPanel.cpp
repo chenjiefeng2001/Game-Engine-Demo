@@ -290,6 +290,16 @@ void UvEditorPanel::DrawToolbar() {
                   "Clear selection failed.");
     }
     ImGui::SameLine();
+    if (ImGui::Button("More")) {
+        SetStatus(m_State.GrowSelection(), "Selection grown.",
+                  "Grow selection failed.");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Less")) {
+        SetStatus(m_State.ShrinkSelection(), "Selection shrunk.",
+                  "Shrink selection failed.");
+    }
+    ImGui::SameLine();
     if (ImGui::Button("Pin")) {
         SetStatus(m_State.PinSelection(), "Selection pinned.",
                   "Pin requires a selection.");

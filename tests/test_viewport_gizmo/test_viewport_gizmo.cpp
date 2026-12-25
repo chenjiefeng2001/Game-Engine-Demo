@@ -4990,6 +4990,105 @@ TEST(EditorUvUnwrap, AverageIslandScaleEqualizesDensity) {
     EXPECT_FALSE(empty.AverageIslandScale());
 }
 
+TEST(EditorUvSelection, GrowShrinkSelectionAcrossModes) {
+    using namespace Engine;
+    // Triangles (0,1,2),(0,2,3),(2,3,4): faces 0/1 share edge {0,2},
+    // faces 1/2 share edge {2,3}, faces 0/2 only share vertex 2.
+    UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {Vec2(0, 0), Vec2(1, 0), Vec2(1, 1), Vec2(0, 1), Vec2(2, 1)};
+    doc.triangles = {0, 1, 2, 0, 2, 3, 2, 3, 4};
+    UvSelectionController controller(doc);
+    auto sortedCopy = [](std::vector<uint32> values) {
+        std::sort(values.begin(), values.end());
+        return values;
+    };
+
+    // Vertex mode: {1} -> {0,1,2} -> everything -> no-op.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(controller.SelectVertices({1}));
+    ASSERT_TRUE(controller.GrowSelection());
+    EXPECT_EQ(sortedCopy(controller.SelectedVertices()),
+              (std::vector<uint32>{0u, 1u, 2u}));
+    ASSERT_TRUE(controller.GrowSelection());
+    EXPECT_EQ(sortedCopy(controller.SelectedVertices()),
+              (std::vector<uint32>{0u, 1u, 2u, 3u, 4u}));
+    EXPECT_FALSE(controller.GrowSelection());
+    EXPECT_FALSE(controller.ShrinkSelection()); // everyone has a neighbor
+
+    // Working shrink: {0,1,4} drops 4 (neighbors 2,3 unselected).
+    ASSERT_TRUE(controller.SelectVertices({0, 1, 4}));
+    ASSERT_TRUE(controller.ShrinkSelection());
+    EXPECT_EQ(sortedCopy(controller.SelectedVertices()),
+              (std::vector<uint32>{0u, 1u}));
+    EXPECT_FALSE(controller.ShrinkSelection());
+    // Shrink that would empty the selection is rejected.
+    ASSERT_TRUE(controller.SelectVertices({1, 4}));
+    EXPECT_FALSE(controller.ShrinkSelection());
+    EXPECT_EQ(controller.SelectedVertices().size(), 2u);
+
+    // Edge mode: (1,2) grows to every edge through vertices 0/1/2/3/4.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Edge));
+    ASSERT_TRUE(controller.SelectEdges({MakeUvEdge(1, 2)}));
+    ASSERT_TRUE(controller.GrowSelection());
+    EXPECT_EQ(controller.SelectedEdges().size(), 5u);
+    // Working shrink: {(1,2),(0,1),(3,4)} drops the isolated (3,4).
+    ASSERT_TRUE(controller.SelectEdges(
+        {MakeUvEdge(1, 2), MakeUvEdge(0, 1), MakeUvEdge(3, 4)}));
+    ASSERT_TRUE(controller.ShrinkSelection());
+    EXPECT_EQ(controller.SelectedEdges().size(), 2u);
+    EXPECT_FALSE(controller.ShrinkSelection());
+    // Two isolated edges shrink to nothing: rejected, selection kept.
+    ASSERT_TRUE(controller.SelectEdges({MakeUvEdge(1, 2), MakeUvEdge(3, 4)}));
+    EXPECT_FALSE(controller.ShrinkSelection());
+    EXPECT_EQ(controller.SelectedEdges().size(), 2u);
+
+    // Face mode: grows across shared edges only.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Face));
+    ASSERT_TRUE(controller.SelectFaces({0}));
+    ASSERT_TRUE(controller.GrowSelection());
+    std::vector<uint32> faces = controller.SelectedFaces();
+    std::sort(faces.begin(), faces.end());
+    EXPECT_EQ(faces, (std::vector<uint32>{0u, 1u}));
+    ASSERT_TRUE(controller.GrowSelection());
+    faces = controller.SelectedFaces();
+    std::sort(faces.begin(), faces.end());
+    EXPECT_EQ(faces, (std::vector<uint32>{0u, 1u, 2u}));
+    EXPECT_FALSE(controller.GrowSelection());
+    EXPECT_FALSE(controller.ShrinkSelection()); // fully adjacent ring
+    ASSERT_TRUE(controller.SelectFaces({0, 2}));
+    EXPECT_FALSE(controller.ShrinkSelection()); // would empty
+    EXPECT_EQ(controller.SelectedFaces().size(), 2u);
+
+    // Island mode rejects both operations.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Island));
+    EXPECT_FALSE(controller.GrowSelection());
+    EXPECT_FALSE(controller.ShrinkSelection());
+
+    // Empty selection rejects.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Vertex));
+    EXPECT_FALSE(controller.GrowSelection());
+    EXPECT_FALSE(controller.ShrinkSelection());
+
+    // State controller wrapper round-trip through the panel API.
+    UvEditorState state;
+    std::vector<Vertex3D> quadVerts(4);
+    quadVerts[0].position = Vec3(0, 0, 0);
+    quadVerts[1].position = Vec3(1, 0, 0);
+    quadVerts[2].position = Vec3(1, 1, 0);
+    quadVerts[3].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : quadVerts) v.normal = Vec3(0, 0, 1);
+    auto mesh = std::make_shared<Mesh>(quadVerts,
+                                       std::vector<uint32>{0, 1, 2, 0, 2, 3});
+    ASSERT_TRUE(state.BindTarget(mesh, "GrowMesh", 0));
+    EXPECT_TRUE(state.SetSelectionMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(state.PickElement(Vec2(0.05f, 0.05f), 0.25f));
+    EXPECT_TRUE(state.GrowSelection());
+    EXPECT_EQ(state.Controller().SelectedVertices().size(), 4u);
+    EXPECT_FALSE(state.GrowSelection());
+    EXPECT_FALSE(state.ShrinkSelection());
+}
+
 TEST(EditorUvEditorState, BindsEditsUndoesAndWritesThroughMesh) {
     auto mesh = std::make_shared<Engine::Mesh>(
         Engine::Mesh::CreateCube(1.0f));

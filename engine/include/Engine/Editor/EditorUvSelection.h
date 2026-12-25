@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -275,6 +276,214 @@ namespace Engine {
                     }
                     return SelectIslands(hits, additive);
                 }
+            }
+            return false;
+        }
+
+        /// Select More: grows the current mode's selection by one step of
+        /// adjacency (vertex edge-neighbors, edges sharing a vertex, faces
+        /// sharing an edge). Islands have no adjacency and reject. A no-op
+        /// grow (nothing new) returns false and keeps the selection.
+        bool GrowSelection() {
+            if (!HasValidDocument()) return false;
+            switch (m_Mode) {
+                case UvSelectionMode::Vertex: {
+                    if (m_SelectedVertices.empty()) return false;
+                    std::vector<std::vector<uint32>> adjacency(
+                        m_Document->uvs.size());
+                    for (size_t t = 0; t + 2 < m_Document->triangles.size();
+                         t += 3) {
+                        const uint32 tri[3] = {m_Document->triangles[t],
+                                               m_Document->triangles[t + 1],
+                                               m_Document->triangles[t + 2]};
+                        for (int e = 0; e < 3; ++e) {
+                            const uint32 a = tri[e];
+                            const uint32 b = tri[(e + 1) % 3];
+                            if (a == b) continue;
+                            adjacency[a].push_back(b);
+                            adjacency[b].push_back(a);
+                        }
+                    }
+                    std::vector<uint32> grown = m_SelectedVertices;
+                    for (uint32 index : m_SelectedVertices) {
+                        if (index >= adjacency.size()) return false;
+                        for (uint32 neighbor : adjacency[index])
+                            grown.push_back(neighbor);
+                    }
+                    std::sort(grown.begin(), grown.end());
+                    grown.erase(std::unique(grown.begin(), grown.end()),
+                                grown.end());
+                    if (grown.size() == m_SelectedVertices.size())
+                        return false; // already everything adjacent
+                    m_SelectedVertices = std::move(grown);
+                    return true;
+                }
+                case UvSelectionMode::Edge: {
+                    if (m_SelectedEdges.empty()) return false;
+                    std::vector<UvEdge> topology;
+                    if (!ExtractUvEdges(*m_Document, topology)) return false;
+                    std::vector<UvEdge> grown = m_SelectedEdges;
+                    for (const UvEdge& selected : m_SelectedEdges) {
+                        for (const UvEdge& candidate : topology) {
+                            if (candidate.a == selected.a ||
+                                candidate.a == selected.b ||
+                                candidate.b == selected.a ||
+                                candidate.b == selected.b) {
+                                grown.push_back(candidate);
+                            }
+                        }
+                    }
+                    std::sort(grown.begin(), grown.end());
+                    grown.erase(std::unique(grown.begin(), grown.end()),
+                                grown.end());
+                    if (grown.size() == m_SelectedEdges.size())
+                        return false;
+                    m_SelectedEdges = std::move(grown);
+                    return true;
+                }
+                case UvSelectionMode::Face: {
+                    if (m_SelectedFaces.empty()) return false;
+                    const size_t faceCount =
+                        m_Document->triangles.size() / 3;
+                    auto shareEdge = [&](uint32 f, uint32 g) {
+                        int shared = 0;
+                        for (int i = 0; i < 3; ++i)
+                            for (int j = 0; j < 3; ++j)
+                                if (m_Document
+                                        ->triangles[f * 3 + static_cast<size_t>(i)] ==
+                                    m_Document
+                                        ->triangles[g * 3 + static_cast<size_t>(j)])
+                                    ++shared;
+                        return shared >= 2;
+                    };
+                    std::vector<uint32> grown = m_SelectedFaces;
+                    for (uint32 selected : m_SelectedFaces) {
+                        if (selected >= faceCount) return false;
+                        for (uint32 candidate = 0;
+                             candidate < static_cast<uint32>(faceCount);
+                             ++candidate) {
+                            if (candidate == selected) continue;
+                            if (shareEdge(selected, candidate))
+                                grown.push_back(candidate);
+                        }
+                    }
+                    std::sort(grown.begin(), grown.end());
+                    grown.erase(std::unique(grown.begin(), grown.end()),
+                                grown.end());
+                    if (grown.size() == m_SelectedFaces.size()) return false;
+                    m_SelectedFaces = std::move(grown);
+                    return true;
+                }
+                case UvSelectionMode::Island:
+                    return false; // islands share no UV adjacency
+            }
+            return false;
+        }
+
+        /// Select Less: shrinks the current mode's selection to elements
+        /// that still have a selected neighbor (vertex edge-neighbor, edge
+        /// sharing a vertex, face sharing an edge). A shrink that would
+        /// empty the selection returns false and keeps it unchanged.
+        bool ShrinkSelection() {
+            if (!HasValidDocument()) return false;
+            switch (m_Mode) {
+                case UvSelectionMode::Vertex: {
+                    if (m_SelectedVertices.empty()) return false;
+                    std::vector<std::vector<uint32>> adjacency(
+                        m_Document->uvs.size());
+                    for (size_t t = 0; t + 2 < m_Document->triangles.size();
+                         t += 3) {
+                        const uint32 tri[3] = {m_Document->triangles[t],
+                                               m_Document->triangles[t + 1],
+                                               m_Document->triangles[t + 2]};
+                        for (int e = 0; e < 3; ++e) {
+                            const uint32 a = tri[e];
+                            const uint32 b = tri[(e + 1) % 3];
+                            if (a == b) continue;
+                            adjacency[a].push_back(b);
+                            adjacency[b].push_back(a);
+                        }
+                    }
+                    const std::set<uint32> selected(m_SelectedVertices.begin(),
+                                                   m_SelectedVertices.end());
+                    std::vector<uint32> kept;
+                    for (uint32 index : m_SelectedVertices) {
+                        if (index >= adjacency.size()) return false;
+                        for (uint32 neighbor : adjacency[index]) {
+                            if (selected.count(neighbor) != 0) {
+                                kept.push_back(index);
+                                break;
+                            }
+                        }
+                    }
+                    if (kept.empty() || kept.size() == m_SelectedVertices.size())
+                        return false;
+                    m_SelectedVertices = std::move(kept);
+                    return true;
+                }
+                case UvSelectionMode::Edge: {
+                    if (m_SelectedEdges.empty()) return false;
+                    std::vector<uint32> endpoints;
+                    for (const UvEdge& edge : m_SelectedEdges) {
+                        endpoints.push_back(edge.a);
+                        endpoints.push_back(edge.b);
+                    }
+                    std::vector<UvEdge> kept;
+                    for (const UvEdge& edge : m_SelectedEdges) {
+                        for (uint32 endpoint : endpoints) {
+                            if (endpoint != edge.a && endpoint != edge.b)
+                                continue;
+                            // Another selected edge touches this endpoint.
+                            bool hasNeighbor = false;
+                            for (const UvEdge& other : m_SelectedEdges) {
+                                if (other == edge) continue;
+                                if (other.a == endpoint || other.b == endpoint)
+                                    hasNeighbor = true;
+                            }
+                            if (hasNeighbor) {
+                                kept.push_back(edge);
+                                break;
+                            }
+                        }
+                    }
+                    if (kept.empty() || kept.size() == m_SelectedEdges.size())
+                        return false;
+                    m_SelectedEdges = std::move(kept);
+                    return true;
+                }
+                case UvSelectionMode::Face: {
+                    if (m_SelectedFaces.empty()) return false;
+                    const size_t faceCount =
+                        m_Document->triangles.size() / 3;
+                    auto shareEdge = [&](uint32 f, uint32 g) {
+                        int shared = 0;
+                        for (int i = 0; i < 3; ++i)
+                            for (int j = 0; j < 3; ++j)
+                                if (m_Document
+                                        ->triangles[f * 3 + static_cast<size_t>(i)] ==
+                                    m_Document
+                                        ->triangles[g * 3 + static_cast<size_t>(j)])
+                                    ++shared;
+                        return shared >= 2;
+                    };
+                    std::vector<uint32> kept;
+                    for (uint32 selected : m_SelectedFaces) {
+                        if (selected >= faceCount) return false;
+                        for (uint32 other : m_SelectedFaces) {
+                            if (other == selected) continue;
+                            if (shareEdge(selected, other)) {
+                                kept.push_back(selected);
+                                break;
+                            }
+                        }
+                    }
+                    if (kept.empty() || kept.size() == m_SelectedFaces.size())
+                        return false;
+                    m_SelectedFaces = std::move(kept);
+                    return true;
+                }
+                case UvSelectionMode::Island:
+                    return false;
             }
             return false;
         }
