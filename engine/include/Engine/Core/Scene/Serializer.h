@@ -53,7 +53,7 @@
 #include "Engine/Core/GameObject/TransformComponent.h"
 #include "Engine/Types.h"
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <string>
 #include <fstream>

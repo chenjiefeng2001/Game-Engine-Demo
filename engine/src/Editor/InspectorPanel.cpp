@@ -1,4 +1,5 @@
 #include "Engine/InspectorPanel.h"
+#include <nlohmann/json.hpp>
 #include "Engine/UiHelpers.h"
 #include "Engine/Editor/UndoSystem.h"
 #include "Engine/Core/GameObject/GameObject.h"

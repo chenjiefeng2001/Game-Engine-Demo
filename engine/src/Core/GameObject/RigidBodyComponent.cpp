@@ -1,4 +1,5 @@
 #include "Engine/Core/GameObject/RigidBodyComponent.h"
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 

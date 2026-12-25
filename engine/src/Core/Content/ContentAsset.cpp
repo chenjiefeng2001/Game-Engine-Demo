@@ -8,6 +8,8 @@
 #include "Engine/Core/Content/Utf8Path.h"
 #include "Engine/Core/Log.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <fstream>
 #include <random>

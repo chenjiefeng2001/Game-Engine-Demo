@@ -1,4 +1,5 @@
 #include "TestSupport.h"
+#include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 

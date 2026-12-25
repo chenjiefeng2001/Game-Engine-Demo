@@ -9,7 +9,7 @@
  */
 
 #include "Engine/Editor/ViewportConfig.h"
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <unordered_map>
 #include <memory>

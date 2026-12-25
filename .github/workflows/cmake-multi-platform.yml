@@ -94,13 +94,47 @@ jobs:
           libgl1-mesa-dev libgl1-mesa-dri libwayland-dev wayland-protocols \
           libxkbcommon-dev xvfb pkg-config \
           libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
-          fonts-noto-cjk
+          fonts-noto-cjk ccache
 
     - name: Set reusable strings
       id: strings
       shell: bash
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
+
+    # ── 编译缓存（ccache/sccache）────────────────────────────────────────────
+    # CI 的主要耗时是 Build（上次基线 1189–2580 s，占总时长 65%–81%）。
+    # Linux runner 安装 ccache 并把缓存目录持久化到 Actions cache；任一平台
+    # 若已有 sccache （或 Windows 上存在其它已装 launcher）则优先使用它。
+    # 若 runner 两个工具都没有，则 CMAKE_LAUNCHER_ARGS 为空并正常编译，
+    # 属于 fail-open 的可选加速，不会阻塞构建。
+    - name: Cache ccache artifacts
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-${{ runner.os }}-${{ matrix.c_compiler }}-${{ matrix.build_type }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ runner.os }}-${{ matrix.c_compiler }}-${{ matrix.build_type }}-
+
+    - name: Select compiler launcher (optional cache)
+      shell: bash
+      run: |
+        LAUNCHER=""
+        if command -v sccache >/dev/null 2>&1; then
+          LAUNCHER="sccache"
+        elif command -v ccache >/dev/null 2>&1; then
+          LAUNCHER="ccache"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+        fi
+        if [ -n "$LAUNCHER" ]; then
+          echo "Compiler launcher enabled: $LAUNCHER"
+          echo "CMAKE_LAUNCHER_ARGS=-DCMAKE_C_COMPILER_LAUNCHER=$LAUNCHER -DCMAKE_CXX_COMPILER_LAUNCHER=$LAUNCHER" >> "$GITHUB_ENV"
+        else
+          echo "No sccache/ccache on runner; building without compiler launcher"
+          echo "CMAKE_LAUNCHER_ARGS=" >> "$GITHUB_ENV"
+        fi
 
 # ── 环境诊断（§8.9 归因用；非功能性，不改变任何门控）──────────────────
     # 目的：把"CI 失败归因于哪一层"从推断变成可审计证据。
@@ -394,6 +428,7 @@ jobs:
         cmake -B ${{ steps.strings.outputs.build-output-dir }}
         -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
         -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
+        ${{ env.CMAKE_LAUNCHER_ARGS }}
         -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
         -DENABLE_TESTS=ON
         -DENABLE_ASAN=${{ matrix.enable_asan }}

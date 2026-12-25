@@ -1,4 +1,5 @@
 #include "EditorDemoTest.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/Log.h"
 #include "Engine/Core/GameObject/GameObject.h"
 

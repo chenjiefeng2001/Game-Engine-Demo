@@ -1,4 +1,5 @@
 #include "Engine/Editor/UndoSystem.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/Component.h"
 #include "Engine/Core/GameObject/MeshComponent.h"

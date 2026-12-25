@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabOverrideModel.h"
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>

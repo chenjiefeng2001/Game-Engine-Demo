@@ -1,4 +1,5 @@
 #include "Engine/Core/GameObject/ColliderComponent.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 
 #include <cstring>

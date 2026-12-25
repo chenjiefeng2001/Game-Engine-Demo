@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabApplyCandidate.h"
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/Content/PrefabOverrideModel.h"
 #include "Engine/Core/Content/PrefabSerialization.h"

@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabSerialization.h"
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/Content/RevisionStore.h"
 

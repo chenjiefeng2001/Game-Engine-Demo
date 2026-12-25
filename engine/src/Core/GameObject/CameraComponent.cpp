@@ -1,4 +1,5 @@
 #include "Engine/Core/GameObject/CameraComponent.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 #include "Engine/Core/Renderer/OrthographicCamera.h"
 

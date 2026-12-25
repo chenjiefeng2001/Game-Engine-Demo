@@ -535,10 +535,21 @@ set_tests_properties(test_mesh_pixel PROPERTIES TIMEOUT 600 WORKING_DIRECTORY "$
 # 刻意不构造 Application 来验证转发：那需要 GL factory + headless 初始化，
 # 成本远高于本组用例能证明的东西。
 add_executable(test_viewport_gizmo
-    test_viewport_gizmo/test_viewport_gizmo.cpp
+    test_viewport_gizmo/test_viewport_gizmo_viewport.cpp
+    test_viewport_gizmo/test_viewport_gizmo_mesh_edit.cpp
+    test_viewport_gizmo/test_viewport_gizmo_uv.cpp
+    test_viewport_gizmo/test_viewport_gizmo_material_graph.cpp
+    test_viewport_gizmo/test_viewport_gizmo_animation.cpp
+    test_viewport_gizmo/test_viewport_gizmo_rig_sculpt.cpp
+    test_viewport_gizmo/test_viewport_gizmo_mesh_ops.cpp
+    test_viewport_gizmo/test_viewport_gizmo_panels.cpp
 )
 target_link_libraries(test_viewport_gizmo PRIVATE EngineCore EditorBridge GTest::gtest_main)
 target_include_directories(test_viewport_gizmo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bridge/include)
+# All eight split TUs share the same 80+ editor headers; precompile that
+# surface once for this target so each subsystem file only compiles its tests.
+target_precompile_headers(test_viewport_gizmo PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_viewport_gizmo/test_viewport_gizmo_common.h")
 if(MSVC)
     target_compile_options(test_viewport_gizmo PRIVATE /bigobj)
 endif()
@@ -599,6 +610,30 @@ add_executable(test_presentation_policy
 target_include_directories(test_presentation_policy PRIVATE ${CMAKE_SOURCE_DIR}/bridge/include)
 target_link_libraries(test_presentation_policy PRIVATE GTest::gtest_main)
 add_test(NAME test_presentation_policy COMMAND test_presentation_policy)
+
+# ── 共享 PCH：多源测试 target ≥3 个源文件才启用 ──
+# 用例目标共 30+ 个、大多为 1–2 个源文件；只为 PCH 可摊薄的
+# 多源 target 注入 test_pch.h（gtest + glm + nlohmann/json + STL，
+# 刻意不引入 Engine 头，避免测试里 using namespace Engine 的局部辅助名
+# 与 Engine 类型在无关 TU 中发生二义）。
+get_property(_engine_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_t IN LISTS _engine_test_targets)
+    if(TARGET ${_t} AND _t MATCHES "^test_")
+        get_target_property(_type ${_t} TYPE)
+        if(_type STREQUAL "EXECUTABLE")
+            get_target_property(_srcs ${_t} SOURCES)
+            list(LENGTH _srcs _src_count)
+            if(_src_count GREATER_EQUAL 3)
+                target_precompile_headers(${_t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test_pch.h")
+            endif()
+            unset(_srcs)
+            unset(_src_count)
+        endif()
+        unset(_type)
+    endif()
+endforeach()
+unset(_engine_test_targets)
+unset(_t)
 
 # NOTE: this block must stay at the END of the file.
 # get_property(... DIRECTORY PROPERTY TESTS) only returns the tests

@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabOverride.h"
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <limits>
