@@ -35,8 +35,13 @@ namespace Animation {
         bool any = false;
         const float32 wrappedTime = WrapEditorAnimationTime(
             time, timeline.duration, timeline.loopMode);
+        // Solo: when at least one track is soloed only solo tracks play.
+        const bool anySolo = std::any_of(
+            timeline.tracks.begin(), timeline.tracks.end(),
+            [](const EditorAnimationTrack& track) { return track.solo; });
         for (const EditorAnimationTrack& track : timeline.tracks) {
             if (track.muted) continue;
+            if (anySolo && !track.solo) continue;
             if (!targetPath.empty() && track.targetPath != targetPath) continue;
             std::array<float32, 4> values{};
             if (!SampleEditorAnimationTrack(track, wrappedTime, values))

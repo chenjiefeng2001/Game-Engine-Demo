@@ -268,6 +268,33 @@ namespace Animation {
             if (ImGui::Selectable(label.c_str(),
                                   m_State.GetSelection().trackId == track.id))
                 m_State.SelectTrack(track.id);
+            ImGui::SameLine();
+            bool muted = track.muted;
+            if (ImGui::Checkbox("Mute", &muted)) {
+                if (m_State.SetTrackMuted(track.id, muted))
+                    SetStatus(true, muted ? "Track muted." : "Track unmuted.",
+                              "");
+                else
+                    SetStatus(false, "", "Mute track failed.");
+            }
+            ImGui::SameLine();
+            bool solo = track.solo;
+            if (ImGui::Checkbox("Solo", &solo)) {
+                if (m_State.SetTrackSolo(track.id, solo))
+                    SetStatus(true, solo ? "Track solo on." : "Track solo off.",
+                              "");
+                else
+                    SetStatus(false, "", "Solo track failed.");
+            }
+            ImGui::SameLine();
+            bool locked = track.locked;
+            if (ImGui::Checkbox("Lock", &locked)) {
+                if (m_State.SetTrackLocked(track.id, locked))
+                    SetStatus(true, locked ? "Track locked." : "Track unlocked.",
+                              "");
+                else
+                    SetStatus(false, "", "Lock track failed.");
+            }
             ImGui::PopID();
         }
         ImGui::Separator();
