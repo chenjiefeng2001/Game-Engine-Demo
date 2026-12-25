@@ -1,0 +1,1912 @@
+#include "test_viewport_gizmo_common.h"
+
+namespace {
+
+using Engine::ViewportPanel;
+using Engine::ViewportTool;
+
+namespace {
+std::shared_ptr<Engine::GameObject> MakeAlignedObject(
+    const char* name, float x, float y = 0.0f, float z = 0.0f) {
+    auto obj = std::make_shared<Engine::GameObject>(name);
+    obj->GetTransform().SetPosition(x, y, z);
+    return obj;
+}
+} // namespace
+
+constexpr float kTol = 1e-6f;
+
+// ────────────────────────────────────────────────────────────────────
+// 1. ABI 协议 ↔ ViewportTool 枚举
+//
+// ABI 是 4 值协议（0=Select, 1=Translate, 2=Rotate, 3=Scale，见 capi.h:308），
+// 而 ViewportTool 有 5 个值且多一个 Hand：
+//     Select=0, Hand=1, Translate=2, Rotate=3, Scale=4
+// 两者**下标不对齐**。直接 static_cast 会把 Translate 变成 Hand、
+// 把 Scale 变成 Rotate —— 不崩溃，只是工具栏和实际 gizmo 永远差一档。
+// ────────────────────────────────────────────────────────────────────
+
+TEST(GizmoAbiMode, MapsTheFourProtocolValuesToTheRightTools) {
+    ViewportTool tool = ViewportTool::Select;
+
+    ASSERT_TRUE(ViewportPanel::TryGizmoModeFromAbi(0, tool));
+    EXPECT_EQ(tool, ViewportTool::Select);
+
+    ASSERT_TRUE(ViewportPanel::TryGizmoModeFromAbi(1, tool));
+    EXPECT_EQ(tool, ViewportTool::Translate);
+
+    ASSERT_TRUE(ViewportPanel::TryGizmoModeFromAbi(2, tool));
+    EXPECT_EQ(tool, ViewportTool::Rotate);
+
+    ASSERT_TRUE(ViewportPanel::TryGizmoModeFromAbi(3, tool));
+    EXPECT_EQ(tool, ViewportTool::Scale);
+}
+
+// 协议外值必须被拒绝，而不是被当成某个合法工具。
+TEST(GizmoAbiMode, RejectsValuesOutsideTheProtocol) {
+    ViewportTool tool = ViewportTool::Rotate;   // 预置为非默认值以确认未被写入
+    EXPECT_FALSE(ViewportPanel::TryGizmoModeFromAbi(4, tool));
+    EXPECT_EQ(tool, ViewportTool::Rotate);
+    EXPECT_FALSE(ViewportPanel::TryGizmoModeFromAbi(-1, tool));
+    EXPECT_EQ(tool, ViewportTool::Rotate);
+}
+
+TEST(GizmoAbiMode, RoundTripsEveryProtocolValue) {
+    for (int32_t abi = 0; abi <= 3; ++abi) {
+        ViewportTool tool = ViewportTool::Select;
+        ASSERT_TRUE(ViewportPanel::TryGizmoModeFromAbi(abi, tool));
+        EXPECT_EQ(ViewportPanel::GizmoModeToAbi(tool), abi);
+    }
+}
+
+// Hand 在 ABI 协议里没有对应值，映射到 Select 而不是静默落到 Translate。
+TEST(GizmoAbiMode, HandMapsToSelectBecauseTheProtocolHasNoHand) {
+    EXPECT_EQ(ViewportPanel::GizmoModeToAbi(ViewportTool::Hand), 0);
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 2. ViewportPanel gizmo 状态
+// ────────────────────────────────────────────────────────────────────
+
+// 这些 setter 此前不存在，m_GizmoLocal / m_SnapEnabled / m_SnapValue
+// 只能由本类 ImGui 浮层按钮写入，外部无法触达。
+TEST(ViewportPanelGizmoState, RoundTripsSpaceAndSnap) {
+    ViewportPanel vp("gizmo-test");
+
+    EXPECT_FALSE(vp.GetGizmoSpace());
+    EXPECT_FALSE(vp.GetGizmoSnapEnabled());
+    EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 0.5f);
+
+    vp.SetGizmoSpace(true);
+    EXPECT_TRUE(vp.GetGizmoSpace());
+    vp.SetGizmoSpace(false);
+    EXPECT_FALSE(vp.GetGizmoSpace());
+
+    vp.SetGizmoSnapEnabled(true);
+    EXPECT_TRUE(vp.GetGizmoSnapEnabled());
+
+    vp.SetGizmoSnapValue(0.25f);
+    EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 0.25f);
+    vp.SetGizmoSnapValue(45.0f);
+    EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 45.0f);
+}
+
+// 9.323: gizmo/snap/space live state is the persisted ViewportConfig itself,
+// so a layout save can never disagree with what the viewport is doing.
+TEST(ViewportPanelGizmoState, StateMirrorsIntoPersistedConfig) {
+    ViewportPanel vp("config-truth");
+    EXPECT_FALSE(vp.GetConfig().GizmoLocal);
+    EXPECT_FALSE(vp.GetConfig().SnapEnabled);
+    EXPECT_FLOAT_EQ(vp.GetConfig().SnapValue, 0.5f);
+
+    vp.SetGizmoSpace(true);
+    EXPECT_TRUE(vp.GetConfig().GizmoLocal);
+    vp.SetGizmoSnapEnabled(true);
+    EXPECT_TRUE(vp.GetConfig().SnapEnabled);
+    vp.SetGizmoSnapValue(0.25f);
+    EXPECT_FLOAT_EQ(vp.GetConfig().SnapValue, 0.25f);
+    vp.SetGizmoSnapValue(-2.0f); // invalid: rejected, previous kept
+    EXPECT_FLOAT_EQ(vp.GetGizmoSnapValue(), 0.25f);
+
+    vp.SetCameraFlySpeed(12.5f);
+    EXPECT_FLOAT_EQ(vp.GetConfig().CameraFlySpeed, 12.5f);
+    EXPECT_FLOAT_EQ(vp.GetCamera().GetFlySpeed(), 12.5f);
+    // External camera edits mirror back into the persisted snapshot.
+    vp.GetCamera().SetFlySpeed(3.25f);
+    vp.OnUpdate(0.016f, false);
+    EXPECT_FLOAT_EQ(vp.GetConfig().CameraFlySpeed, 3.25f);
+    vp.SetCameraFlySpeed(-1.0f); // rejected
+    EXPECT_FLOAT_EQ(vp.GetCameraFlySpeed(), 3.25f);
+}
+
+// F 聚焦取景：主流编辑器按对象包围盒取景。此函数是 FocusOnSelected 的
+// 唯一几何来源（距离 = 半径 * 2.5 与 FocusCameraOnObject 同规则）。
+TEST(ViewportPanelFocus, FocusSphereUsesWorldSpaceMeshBounds) {
+    Engine::GameObject object("FocusTarget");
+    object.GetTransform().SetPosition(10.0f, 0.0f, 0.0f);
+
+    Engine::Vec3 center;
+    float radius = -1.0f;
+    EXPECT_FALSE(Engine::ViewportPanel::TryComputeFocusSphere(object, center, radius))
+        << "object without a mesh has no focus sphere";
+
+    auto* meshComp = object.AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(meshComp, nullptr);
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(2);
+    vertices[0].position = Engine::Vec3(-1.0f, -1.0f, -1.0f);
+    vertices[1].position = Engine::Vec3(1.0f, 3.0f, 1.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 0});
+    meshComp->SetMesh(mesh);
+
+    ASSERT_TRUE(Engine::ViewportPanel::TryComputeFocusSphere(object, center, radius));
+    EXPECT_NEAR(center.x, 10.0f, 1e-4f) << "center follows the world transform";
+    EXPECT_NEAR(center.y, 1.0f, 1e-4f) << "center is the AABB midpoint";
+    EXPECT_NEAR(center.z, 0.0f, 1e-4f);
+    // Half diagonal of the 2x4x2 extent.
+    EXPECT_NEAR(radius, 0.5f * std::sqrt(4.0f + 16.0f + 4.0f), 1e-4f);
+}
+
+// 网格子元素拾取（9.272）：CPU 投影 + 屏幕空间距离/包含判定。
+// 四边面 (-1,-1)-(1,1) 于 XY 平面，单位视图投影，100x100 视口：
+//   v0(0,100) v1(100,100) v2(100,0) v3(0,0)（左上原点像素坐标）。
+namespace {
+
+std::shared_ptr<Engine::GameObject> MakeQuadObject() {
+    auto object = std::make_shared<Engine::GameObject>("Quad");
+    auto* meshComp = object->AddComponent<Engine::MeshComponent>();
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> vertices(4);
+    vertices[0].position = Engine::Vec3(-1.0f, -1.0f, 0.0f);
+    vertices[1].position = Engine::Vec3(1.0f, -1.0f, 0.0f);
+    vertices[2].position = Engine::Vec3(1.0f, 1.0f, 0.0f);
+    vertices[3].position = Engine::Vec3(-1.0f, 1.0f, 0.0f);
+    mesh->SetVertices(vertices);
+    mesh->SetIndices({0, 1, 2, 0, 2, 3});
+    meshComp->SetMesh(mesh);
+    return object;
+}
+
+Engine::Mat4 IdentityVP() { return Engine::Mat4(); }
+
+} // namespace
+
+TEST(ViewportPanelSubElement, VertexPicksNearestWithinRadius) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+    const Engine::Mat4 vp = IdentityVP();
+
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 0.0f, 100.0f, 100.0f, 100.0f, Engine::SelectionMode::Vertex,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Vertex);
+    EXPECT_EQ(hit.index, 0u);
+    EXPECT_NEAR(hit.distancePx, 0.0f, 1e-3f);
+
+    // Click 3px from v2 (100,0) -> vertex 2.
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 97.0f, 3.0f, 100.0f, 100.0f, Engine::SelectionMode::Vertex,
+        8.0f, hit));
+    EXPECT_EQ(hit.index, 2u);
+
+    // Centre of the quad is 50px from every vertex -> radius gate.
+    hit = Engine::ViewportPanel::SubElementHit{};
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 50.0f, 100.0f, 100.0f, Engine::SelectionMode::Vertex,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Object) << "no hit leaves out untouched";
+}
+
+TEST(ViewportPanelSubElement, EdgePicksNearestSegment) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+    const Engine::Mat4 vp = IdentityVP();
+
+    // Midpoint of v0-v1 (bottom edge of triangle 0, edge 0).
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 100.0f, 100.0f, 100.0f, Engine::SelectionMode::Edge,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Edge);
+    EXPECT_EQ(hit.index, 0u) << "triangle 0 edge 0";
+    EXPECT_EQ(hit.triangle, 0u);
+
+    // Midpoint of v2-v3 (top edge, triangle 1 edge 1: (2,3) of {0,2,3}).
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 0.0f, 100.0f, 100.0f, Engine::SelectionMode::Edge,
+        8.0f, hit));
+    EXPECT_EQ(hit.index, 4u) << "triangle 1 edge 1";
+    EXPECT_EQ(hit.triangle, 1u);
+}
+
+TEST(ViewportPanelSubElement, FacePicksContainingTriangle) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+    const Engine::Mat4 vp = IdentityVP();
+
+    // World (-0.5, 0) lies in triangle 1 {v0,v2,v3} (x < y side).
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 25.0f, 50.0f, 100.0f, 100.0f, Engine::SelectionMode::Face,
+        8.0f, hit));
+    EXPECT_EQ(hit.mode, Engine::SelectionMode::Face);
+    EXPECT_EQ(hit.index, 1u);
+
+    // World (0.5, 0) lies in triangle 0 {v0,v1,v2}.
+    EXPECT_TRUE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 75.0f, 50.0f, 100.0f, 100.0f, Engine::SelectionMode::Face,
+        8.0f, hit));
+    EXPECT_EQ(hit.index, 0u);
+
+    // Outside the quad (below the bottom edge): no face contains it.
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, vp, 50.0f, 110.0f, 100.0f, 100.0f, Engine::SelectionMode::Face,
+        8.0f, hit));
+}
+
+TEST(ViewportPanelSubElement, DegenerateAndGuardedInputs) {
+    auto object = MakeQuadObject();
+    Engine::ViewportPanel::SubElementHit hit;
+
+    // w <= 0 (behind the camera): every vertex is rejected.
+    Engine::Mat4 behind;
+    behind.data[11] = 1.0f; // clip.w = world.z ...
+    behind.data[15] = 0.0f; // ... exactly (quad z = 0) -> w = 0
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, behind, 0.0f, 100.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 8.0f, hit));
+
+    // Object mode is not a sub-element mode.
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, IdentityVP(), 0.0f, 100.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Object, 8.0f, hit));
+
+    // Zero-size viewport / non-positive radius.
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, IdentityVP(), 0.0f, 100.0f, 0.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 8.0f, hit));
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        *object, IdentityVP(), 0.0f, 100.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 0.0f, hit));
+
+    // No mesh at all.
+    Engine::GameObject bare("Bare");
+    EXPECT_FALSE(Engine::ViewportPanel::TryPickSubElement(
+        bare, IdentityVP(), 0.0f, 0.0f, 100.0f, 100.0f,
+        Engine::SelectionMode::Vertex, 8.0f, hit));
+}
+
+// 角落坐标轴指示器（9.287）：MVP = 正交 × 视图旋转（平移必须丢弃）。
+TEST(EditorOverlayAxisIndicator, MvpMapsWorldAxesAndDropsTranslation) {
+    Engine::Mat4 identity;
+    const Engine::Mat4 mvp = Engine::EditorOverlay::ComputeAxisIndicatorMvp(identity.Data());
+
+    // Identity view: +X maps to the right at 1/1.2 of the ortho half-width.
+    const auto project = [&mvp](float x, float y, float z) {
+        const float* m = mvp.data;
+        const float cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+        const float cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+        return Engine::Vec2(cx, cy);
+    };
+    const Engine::Vec2 px = project(1.0f, 0.0f, 0.0f);
+    EXPECT_NEAR(px.x, 1.0f / 1.2f, 1e-5f);
+    EXPECT_NEAR(px.y, 0.0f, 1e-5f);
+    const Engine::Vec2 py = project(0.0f, 1.0f, 0.0f);
+    EXPECT_NEAR(py.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(py.y, 1.0f / 1.2f, 1e-5f);
+
+    // A view translated far away must produce the identical mapping:
+    // only the rotation part participates.
+    Engine::Mat4 translated = identity;
+    translated.data[12] = 1000.0f;
+    translated.data[13] = -250.0f;
+    translated.data[14] = 33.0f;
+    const Engine::Mat4 mvp2 =
+        Engine::EditorOverlay::ComputeAxisIndicatorMvp(translated.Data());
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_NEAR(mvp2.data[i], mvp.data[i], 1e-6f) << "element " << i;
+    }
+
+    // 90 degrees about Y: world +X now points into the screen (x maps ~0)
+    // and world -Z becomes screen-right.
+    Engine::Mat4 yaw90;
+    yaw90.data[0] = 0.0f;
+    yaw90.data[2] = -1.0f;
+    yaw90.data[8] = 1.0f;
+    yaw90.data[10] = 0.0f;
+    const Engine::Mat4 mvp3 =
+        Engine::EditorOverlay::ComputeAxisIndicatorMvp(yaw90.Data());
+    const float* m3 = mvp3.data;
+    const float xAfter = m3[0]; // projected x of world +X
+    EXPECT_NEAR(xAfter, 0.0f, 1e-5f) << "X points into the screen";
+    const float zAfter = m3[8]; // projected x of world +Z
+    EXPECT_NEAR(zAfter, 1.0f / 1.2f, 1e-5f) << "+Z becomes screen-right";
+}
+
+// 选择过滤（9.301）：按最具体组件分类，掩码真正门控。
+TEST(EditorSelectionFilter, ClassifiesByMostSpecificComponentAndGates) {
+    Engine::GameObject plain("Plain");
+    EXPECT_EQ(Engine::ClassifySceneObject(plain),
+              Engine::SceneObjectCategory::Geometry);
+
+    Engine::GameObject mesh("Mesh");
+    mesh.AddComponent<Engine::MeshComponent>();
+    EXPECT_EQ(Engine::ClassifySceneObject(mesh),
+              Engine::SceneObjectCategory::Geometry);
+
+    Engine::GameObject light("Light");
+    light.AddComponent<Engine::LightComponent>();
+    light.AddComponent<Engine::MeshComponent>(); // icon mesh must not win
+    EXPECT_EQ(Engine::ClassifySceneObject(light),
+              Engine::SceneObjectCategory::Lights);
+
+    Engine::GameObject camera("Camera");
+    camera.AddComponent<Engine::CameraComponent>();
+    EXPECT_EQ(Engine::ClassifySceneObject(camera),
+              Engine::SceneObjectCategory::Cameras);
+
+    Engine::GameObject sensor("Trigger");
+    auto* sensorCollider = sensor.AddComponent<Engine::ColliderComponent>();
+    ASSERT_NE(sensorCollider, nullptr);
+    sensorCollider->SetIsSensor(true);
+    EXPECT_EQ(Engine::ClassifySceneObject(sensor),
+              Engine::SceneObjectCategory::Triggers);
+
+    Engine::GameObject solid("SolidCollider");
+    solid.AddComponent<Engine::ColliderComponent>();
+    EXPECT_EQ(Engine::ClassifySceneObject(solid),
+              Engine::SceneObjectCategory::Colliders);
+
+    // Default mask: colliders are blocked, geometry allowed.
+    Engine::SelectionMask mask;
+    EXPECT_FALSE(Engine::PassesSelectionFilter(solid, mask));
+    EXPECT_TRUE(Engine::PassesSelectionFilter(mesh, mask));
+    mask.allowColliders = true;
+    EXPECT_TRUE(Engine::PassesSelectionFilter(solid, mask));
+    mask.allowGeometry = false;
+    EXPECT_FALSE(Engine::PassesSelectionFilter(mesh, mask));
+}
+
+// 孤立模式（9.300）：只保留孤立子树可见，退出时按快照恢复。
+TEST(EditorIsolation, HidesNonIsolatedMeshesAndRestores) {
+    Engine::Scene scene;
+    auto a = std::make_shared<Engine::GameObject>("A");
+    auto b = std::make_shared<Engine::GameObject>("B");
+    scene.AddObject(a);
+    scene.AddObject(b);
+    auto child = std::make_shared<Engine::GameObject>("Child");
+    scene.AddObject(child);
+    ASSERT_TRUE(scene.SetEntityParent(child->GetSceneEntityId(),
+                                      a->GetSceneEntityId(),
+                                      Engine::ReparentMode::KeepLocal));
+
+    auto* aMesh = a->AddComponent<Engine::MeshComponent>();
+    auto* bMesh = b->AddComponent<Engine::MeshComponent>();
+    auto* childMesh = child->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(aMesh, nullptr);
+    ASSERT_NE(bMesh, nullptr);
+    ASSERT_NE(childMesh, nullptr);
+
+    Engine::IsolationState isolation;
+    isolation.active = true;
+    isolation.isolatedObjectId = a->GetSceneEntityId();
+    const auto hidden = Engine::ApplyIsolationToScene(scene, isolation);
+    EXPECT_EQ(hidden, 1u) << "only B is outside the isolated subtree";
+    EXPECT_TRUE(aMesh->m_Visible);
+    EXPECT_TRUE(childMesh->m_Visible) << "descendants stay visible";
+    EXPECT_FALSE(bMesh->m_Visible);
+
+    Engine::RestoreIsolationFromScene(scene, isolation);
+    EXPECT_TRUE(bMesh->m_Visible);
+    EXPECT_FALSE(isolation.active);
+    EXPECT_TRUE(isolation.savedMeshVisibility.empty());
+}
+
+TEST(EditorIsolation, StaleTargetIsRefusedAndDeletedObjectsAreSkipped) {
+    Engine::Scene scene;
+    auto object = std::make_shared<Engine::GameObject>("Obj");
+    scene.AddObject(object);
+    object->AddComponent<Engine::MeshComponent>();
+
+    Engine::IsolationState isolation;
+    isolation.active = true;
+    isolation.isolatedObjectId = 999999; // no such entity
+    EXPECT_EQ(Engine::ApplyIsolationToScene(scene, isolation), 0u);
+    EXPECT_FALSE(isolation.active) << "stale target must not hide the scene";
+
+    // Object deleted while isolated: restore skips it without crashing.
+    isolation.active = true;
+    isolation.isolatedObjectId = object->GetSceneEntityId();
+    auto other = std::make_shared<Engine::GameObject>("Other");
+    scene.AddObject(other);
+    other->AddComponent<Engine::MeshComponent>();
+    (void)Engine::ApplyIsolationToScene(scene, isolation);
+    scene.RemoveObject(other.get());
+    Engine::RestoreIsolationFromScene(scene, isolation);
+    EXPECT_FALSE(isolation.active);
+}
+
+// 框选（9.292）：ID 附件的像素块 → 唯一有效实体 ID（首见序）。
+TEST(ViewportPanelRectPick, UniqueEntityIdsFiltersAndDedupes) {
+    const int32 pixels[] = {-1, 3, 3, 70000, 0, 5, -1, 5, 3};
+    const auto ids = Engine::ViewportPanel::UniqueEntityIds(pixels, 9);
+    ASSERT_EQ(ids.size(), 2u);
+    EXPECT_EQ(ids[0], 3) << "first-seen order";
+    EXPECT_EQ(ids[1], 5) << "duplicates and invalid ids dropped";
+
+    EXPECT_TRUE(Engine::ViewportPanel::UniqueEntityIds(nullptr, 5).empty());
+    EXPECT_TRUE(Engine::ViewportPanel::UniqueEntityIds(pixels, 0).empty());
+}
+
+// 多选（9.273）：选择集为 weak_ptr 列表，主选中=最后点击。
+TEST(EditorHide, HidesSelectedSubtreeAndRestores) {
+    Engine::Scene scene;
+    auto a = std::make_shared<Engine::GameObject>("A");
+    auto b = std::make_shared<Engine::GameObject>("B");
+    scene.AddObject(a);
+    scene.AddObject(b);
+    auto child = std::make_shared<Engine::GameObject>("Child");
+    scene.AddObject(child);
+    ASSERT_TRUE(scene.SetEntityParent(child->GetSceneEntityId(),
+                                      a->GetSceneEntityId(),
+                                      Engine::ReparentMode::KeepLocal));
+
+    auto* aMesh = a->AddComponent<Engine::MeshComponent>();
+    auto* bMesh = b->AddComponent<Engine::MeshComponent>();
+    auto* childMesh = child->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(aMesh, nullptr);
+    ASSERT_NE(bMesh, nullptr);
+    ASSERT_NE(childMesh, nullptr);
+
+    Engine::HideState hide;
+    EXPECT_EQ(Engine::HideObjectsInScene(scene, {a.get()}, hide), 2u)
+        << "A and its descendant";
+    EXPECT_FALSE(aMesh->m_Visible);
+    EXPECT_FALSE(childMesh->m_Visible);
+    EXPECT_TRUE(bMesh->m_Visible);
+
+    // Hiding again records no second snapshot and hides nothing new.
+    EXPECT_EQ(Engine::HideObjectsInScene(scene, {a.get()}, hide), 0u);
+    EXPECT_EQ(hide.savedMeshVisibility.size(), 2u);
+
+    Engine::UnhideAllInScene(scene, hide);
+    EXPECT_TRUE(aMesh->m_Visible);
+    EXPECT_TRUE(childMesh->m_Visible);
+    EXPECT_TRUE(hide.savedMeshVisibility.empty());
+}
+
+TEST(EditorHide, DeletedObjectsAreSkippedOnUnhide) {
+    Engine::Scene scene;
+    auto object = std::make_shared<Engine::GameObject>("Obj");
+    scene.AddObject(object);
+    object->AddComponent<Engine::MeshComponent>();
+
+    Engine::HideState hide;
+    ASSERT_EQ(Engine::HideObjectsInScene(scene, {object.get()}, hide), 1u);
+    scene.RemoveObject(object.get());
+    Engine::UnhideAllInScene(scene, hide); // must not crash
+    EXPECT_TRUE(hide.savedMeshVisibility.empty());
+}
+
+TEST(ViewportPanelMultiSelect, SetReplacesAddDedupesRemoveFallsBack) {
+    ViewportPanel vp("gizmo-test");
+    auto a = std::make_shared<Engine::GameObject>("A");
+    auto b = std::make_shared<Engine::GameObject>("B");
+    auto c = std::make_shared<Engine::GameObject>("C");
+
+    vp.SetSelectedObject(a);
+    EXPECT_EQ(vp.GetSelection().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedObject(), a);
+    EXPECT_TRUE(vp.IsSelected(a.get()));
+
+    vp.AddToSelection(b);
+    EXPECT_EQ(vp.GetSelection().size(), 2u);
+    EXPECT_EQ(vp.GetSelectedObject(), b) << "last added is primary";
+    vp.AddToSelection(b);
+    EXPECT_EQ(vp.GetSelection().size(), 2u) << "duplicates are not added twice";
+    EXPECT_FALSE(vp.IsSelected(c.get()));
+    EXPECT_FALSE(vp.IsSelected(nullptr));
+
+    vp.RemoveFromSelection(b.get());
+    EXPECT_EQ(vp.GetSelection().size(), 1u);
+    EXPECT_EQ(vp.GetSelectedObject(), a) << "primary falls back to the last remaining";
+
+    vp.SetSelectedObject(c);
+    EXPECT_EQ(vp.GetSelection().size(), 1u) << "Set replaces the whole set";
+    EXPECT_TRUE(vp.IsSelected(c.get()));
+    EXPECT_FALSE(vp.IsSelected(a.get()));
+
+    vp.ClearSelection();
+    EXPECT_TRUE(vp.GetSelection().empty());
+    EXPECT_EQ(vp.GetSelectedObject(), nullptr);
+
+    // Expired weak entries are never reported selected and are pruned
+    // the next time the set is modified.
+    {
+        auto temp = std::make_shared<Engine::GameObject>("Temp");
+        vp.AddToSelection(temp);
+    }
+    EXPECT_EQ(vp.GetSelection().size(), 1u);
+    vp.AddToSelection(a);
+    EXPECT_EQ(vp.GetSelection().size(), 1u) << "expired entry pruned on add";
+    EXPECT_TRUE(vp.IsSelected(a.get()));
+}
+
+TEST(ViewportPanelSubElement, SelectionChangeClearsSubElementHit) {
+    ViewportPanel vp("gizmo-test");
+    ViewportPanel::SubElementHit hit;
+    hit.mode = Engine::SelectionMode::Vertex;
+    hit.index = 3;
+    vp.SetSelectedSubElement(hit);
+    EXPECT_EQ(vp.GetSelectedSubElement().index, 3u);
+    EXPECT_EQ(vp.GetSelectedSubElement().mode, Engine::SelectionMode::Vertex);
+
+    // A hit belongs to the object it was picked on: switching the
+    // selection (including to none) resets it.
+    vp.SetSelectedObject(nullptr);
+    EXPECT_EQ(vp.GetSelectedSubElement().mode, Engine::SelectionMode::Object);
+    EXPECT_EQ(vp.GetSelectedSubElement().index, 0u);
+
+    vp.SetSelectedSubElement(hit);
+    vp.ClearSelectedSubElement();
+    EXPECT_EQ(vp.GetSelectedSubElement().mode, Engine::SelectionMode::Object);
+}
+
+TEST(ViewportPanelSubElement, WorldAnchorForEachMode) {
+    auto object = MakeQuadObject();
+    object->GetTransform().SetPosition(5.0f, 0.0f, 0.0f);
+    Engine::Vec3 anchor;
+
+    Engine::ViewportPanel::SubElementHit vertexHit;
+    vertexHit.mode = Engine::SelectionMode::Vertex;
+    vertexHit.index = 2;
+    ASSERT_TRUE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, vertexHit, anchor));
+    EXPECT_NEAR(anchor.x, 6.0f, 1e-4f);
+    EXPECT_NEAR(anchor.y, 1.0f, 1e-4f);
+
+    Engine::ViewportPanel::SubElementHit edgeHit;
+    edgeHit.mode = Engine::SelectionMode::Edge;
+    edgeHit.index = 0; // triangle 0, edge 0 = v0-v1 midpoint (0,-1)
+    ASSERT_TRUE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, edgeHit, anchor));
+    EXPECT_NEAR(anchor.x, 5.0f, 1e-4f);
+    EXPECT_NEAR(anchor.y, -1.0f, 1e-4f);
+
+    Engine::ViewportPanel::SubElementHit faceHit;
+    faceHit.mode = Engine::SelectionMode::Face;
+    faceHit.index = 1; // triangle {v0,v2,v3} centroid (-1/3, 1/3)
+    ASSERT_TRUE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, faceHit, anchor));
+    EXPECT_NEAR(anchor.x, 5.0f - 1.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(anchor.y, 1.0f / 3.0f, 1e-4f);
+
+    // Out-of-range index is rejected, not read out of bounds.
+    vertexHit.index = 99;
+    EXPECT_FALSE(Engine::ViewportPanel::TryGetSubElementWorldPosition(
+        *object, vertexHit, anchor));
+}
+
+// 多选 gizmo（9.274）：世界增量应用到单个对象（经父逆变换回到局部）。
+TEST(ViewportPanelMultiGizmo, WorldDeltaAppliesThroughParentInverse) {
+    Engine::GameObject object("Delta");
+    object.GetTransform().SetPosition(1.0f, 0.0f, 0.0f);
+
+    Engine::Mat4 translation;
+    translation.data[12] = 2.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(object.GetTransform(),
+                                                      translation);
+    EXPECT_NEAR(object.GetTransform().GetPosition().x, 3.0f, 1e-4f);
+    EXPECT_NEAR(object.GetTransform().GetPosition().y, 0.0f, 1e-4f);
+
+    // Uniform scale x2 around the world origin: position doubles.
+    Engine::Mat4 scale;
+    scale.data[0] = scale.data[5] = scale.data[10] = 2.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(object.GetTransform(),
+                                                      scale);
+    EXPECT_NEAR(object.GetTransform().GetPosition().x, 6.0f, 1e-4f);
+    EXPECT_NEAR(object.GetTransform().GetScale().x, 2.0f, 1e-4f);
+
+    // Parented: the delta is world-space, the stored transform is local.
+    Engine::GameObject parent("Parent");
+    parent.GetTransform().SetPosition(10.0f, 0.0f, 0.0f);
+    Engine::GameObject child("Child");
+    child.GetTransform().SetParent(&parent.GetTransform());
+    child.GetTransform().SetPosition(1.0f, 0.0f, 0.0f); // world = 11
+
+    Engine::Mat4 shift;
+    shift.data[12] = 2.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(child.GetTransform(),
+                                                      shift);
+    EXPECT_NEAR(child.GetTransform().GetPosition().x, 3.0f, 1e-4f)
+        << "world moved by 2 -> local moved by 2 under a pure translation parent";
+    child.GetTransform().SetParent(nullptr);
+
+    // 90 deg about Y (right-handed): (1,0,0) -> (0,0,-1).
+    Engine::GameObject spun("Spun");
+    spun.GetTransform().SetPosition(1.0f, 0.0f, 0.0f);
+    constexpr float kHalfPi = 1.5707963267948966f;
+    Engine::Mat4 rotY;
+    rotY.data[0] = std::cos(kHalfPi);
+    rotY.data[2] = -std::sin(kHalfPi);
+    rotY.data[8] = std::sin(kHalfPi);
+    rotY.data[10] = std::cos(kHalfPi);
+    rotY.data[5] = rotY.data[15] = 1.0f;
+    Engine::ViewportPanel::ApplyWorldDeltaToTransform(spun.GetTransform(), rotY);
+    EXPECT_NEAR(spun.GetTransform().GetPosition().x, 0.0f, 1e-4f);
+    EXPECT_NEAR(spun.GetTransform().GetPosition().z, -1.0f, 1e-4f);
+}
+
+// 旋转捕捉角（9.308）：可配置，钳制 [1,180]，非有限值拒绝。
+TEST(ViewportPanelGizmoState, RotationSnapIsConfigurableAndClamped) {
+    ViewportPanel vp("gizmo-test");
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 45.0f);
+
+    vp.SetRotationSnapDegrees(15.0f);
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 15.0f);
+    vp.SetRotationSnapDegrees(0.0f);
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 1.0f);
+    vp.SetRotationSnapDegrees(1000.0f);
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 180.0f);
+    vp.SetRotationSnapDegrees(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(vp.GetRotationSnapDegrees(), 180.0f)
+        << "non-finite is rejected, previous value kept";
+}
+
+// 枢轴模式（9.291）：Median=平均、Active=主选中（列表末尾）。
+TEST(ViewportPanelPivot, MedianAndActivePivotModes) {
+    const std::vector<Engine::Vec3> positions = {
+        Engine::Vec3(0.0f, 0.0f, 0.0f),
+        Engine::Vec3(2.0f, 4.0f, 6.0f),
+        Engine::Vec3(4.0f, 2.0f, 0.0f),
+    };
+    const Engine::Vec3 median = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Median);
+    EXPECT_NEAR(median.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(median.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(median.z, 2.0f, 1e-5f);
+
+    const Engine::Vec3 active = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Active);
+    EXPECT_NEAR(active.x, 4.0f, 1e-5f) << "active = primary (last)";
+    EXPECT_NEAR(active.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(active.z, 0.0f, 1e-5f);
+
+    const Engine::Vec3 empty = Engine::ViewportPanel::ComputeGizmoPivot(
+        {}, Engine::ViewportPanel::PivotMode::Median);
+    EXPECT_NEAR(empty.x, 0.0f, 1e-6f);
+
+    Engine::WorldBounds bounds;
+    bounds.min = Engine::Vec3(-2.0f, -4.0f, -6.0f);
+    bounds.max = Engine::Vec3(6.0f, 8.0f, 10.0f);
+    bounds.valid = true;
+    const Engine::Vec3 boundsPivot = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Bounds,
+        Engine::Vec3(0.0f, 0.0f, 0.0f), &bounds);
+    EXPECT_NEAR(boundsPivot.x, 2.0f, 1e-5f);
+    EXPECT_NEAR(boundsPivot.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(boundsPivot.z, 2.0f, 1e-5f);
+    const Engine::Vec3 cursorPivot = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Cursor,
+        Engine::Vec3(9.0f, -3.0f, 1.5f));
+    EXPECT_NEAR(cursorPivot.x, 9.0f, 1e-5f);
+    EXPECT_NEAR(cursorPivot.y, -3.0f, 1e-5f);
+    EXPECT_NEAR(cursorPivot.z, 1.5f, 1e-5f);
+    const Engine::Vec3 individual = Engine::ViewportPanel::ComputeGizmoPivot(
+        positions, Engine::ViewportPanel::PivotMode::Individual);
+    EXPECT_NEAR(individual.x, 4.0f, 1e-5f) << "individual = primary origin";
+
+    Engine::ViewportPanel vp("pivot-test");
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Median);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Active);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Individual);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Bounds);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Cursor);
+    vp.CyclePivotMode();
+    EXPECT_EQ(vp.GetPivotMode(), Engine::ViewportPanel::PivotMode::Median);
+}
+
+// 3D cursor workflows (9.325): Cursor to Selected/Active/Median/Origin/Grid,
+// Selection to Cursor, non-finite cursor rejection.
+TEST(ViewportPanelCursor, SnapWorkflowsAndSelectionToCursor) {
+    Engine::ViewportPanel vp("cursor-test");
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f, 2.0f, 0.0f);
+    vp.SetSelectedObject(a);
+    vp.AddToSelection(b); // b is primary/active
+
+    vp.SetCursorPosition(Engine::Vec3(1.5f, 2.5f, -3.5f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.5f, 1e-5f);
+    vp.SetCursorPosition(Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f));
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.5f, 1e-5f);
+
+    ASSERT_TRUE(vp.SnapCursorToSelection());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 1.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 0.0f, 1e-4f);
+
+    ASSERT_TRUE(vp.SnapCursorToActive());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 4.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 2.0f, 1e-4f);
+
+    ASSERT_TRUE(vp.SnapCursorToMedianOrigins());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 2.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 1.0f, 1e-4f);
+
+    ASSERT_TRUE(vp.SnapCursorToWorldOrigin());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 0.0f, 1e-5f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, 0.0f, 1e-5f);
+
+    vp.GetConfig().GridCellSize = 1.0f;
+    vp.SetCursorPosition(Engine::Vec3(1.4f, -1.6f, 2.5f));
+    ASSERT_TRUE(vp.SnapCursorToGrid());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().y, -2.0f, 1e-4f);
+    EXPECT_NEAR(vp.GetCursorPosition().z, 3.0f, 1e-4f);
+    vp.GetConfig().GridCellSize = 0.0f;
+    EXPECT_FALSE(vp.SnapCursorToGrid());
+    EXPECT_NEAR(vp.GetCursorPosition().x, 1.0f, 1e-4f);
+
+    vp.SetCursorPosition(Engine::Vec3(10.0f, 2.0f, 0.0f));
+    ASSERT_TRUE(vp.SelectionToCursor());
+    EXPECT_NEAR(a->GetTransform().GetPosition().x, 8.0f, 1e-3f);
+    EXPECT_NEAR(a->GetTransform().GetPosition().y, 1.0f, 1e-3f);
+    EXPECT_NEAR(b->GetTransform().GetPosition().x, 12.0f, 1e-3f);
+    EXPECT_NEAR(b->GetTransform().GetPosition().y, 3.0f, 1e-3f);
+}
+
+// Home 全部取景（9.291）：包围盒由所有者注入；无回调时相机不动。
+TEST(ViewportPanelFrameAll, FramesInjectedBoundsAndIsInertWithoutThem) {
+    Engine::ViewportPanel vp("frame-all-test");
+    Engine::EditorCamera& camera = vp.GetCamera();
+    camera.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    camera.SetDistance(10.0f);
+
+    vp.FrameAll(); // no callback: no invented bounds
+    EXPECT_NEAR(camera.GetDistance(), 10.0f, 1e-5f);
+
+    vp.SetSceneBoundsCallback([](Engine::Vec3& center, float32& radius) {
+        center = Engine::Vec3(2.0f, 3.0f, 4.0f);
+        radius = 2.0f;
+        return true;
+    });
+    vp.FrameAll();
+    EXPECT_NEAR(camera.GetFocusPoint().x, 2.0f, 1e-5f);
+    EXPECT_NEAR(camera.GetFocusPoint().y, 3.0f, 1e-5f);
+    EXPECT_NEAR(camera.GetFocusPoint().z, 4.0f, 1e-5f);
+    EXPECT_NEAR(camera.GetDistance(), 5.0f, 1e-5f) << "radius * 2.5";
+
+    // A rejecting callback keeps the camera as-is.
+    camera.SetDistance(9.0f);
+    vp.SetSceneBoundsCallback([](Engine::Vec3&, float32&) { return false; });
+    vp.FrameAll();
+    EXPECT_NEAR(camera.GetDistance(), 9.0f, 1e-5f);
+}
+
+// X 键切换 World/Local（主流编辑器约定）：ToggleGizmoSpace 是按键处理
+// 唯一触及的状态入口，因此在此锁定其语义（ImGui 按键本身不可无头测试）。
+TEST(ViewportPanelGizmoState, ToggleGizmoSpaceFlipsWorldLocal) {
+    ViewportPanel vp("gizmo-test");
+    EXPECT_FALSE(vp.GetGizmoSpace());
+    vp.ToggleGizmoSpace();
+    EXPECT_TRUE(vp.GetGizmoSpace());
+    vp.ToggleGizmoSpace();
+    EXPECT_FALSE(vp.GetGizmoSpace());
+}
+
+TEST(ViewportPanelGizmoState, ToolRoundTripsThroughTheAbiMapping) {
+    ViewportPanel vp("gizmo-test");
+    vp.SetTool(ViewportTool::Rotate);
+    EXPECT_EQ(vp.GetTool(), ViewportTool::Rotate);
+    EXPECT_EQ(ViewportPanel::GizmoModeToAbi(vp.GetTool()), 2);
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 3. 经 C ABI 的往返（无 Application 的回退路径）
+//
+// EditorSession_Create() 走默认构造，m_Application 为 nullptr，因此这些用例
+// 走的是「无 Application 时退回成员缓存」那条分支 —— 也就是修断链之前
+// 唯一实际生效的行为。锁定它是为了保证修复没有顺手改掉 legacy 语义。
+// ────────────────────────────────────────────────────────────────────
+
+class GizmoAbiFallbackTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        // EditorSession_Create 在未注册主线程 / 未注册 GLFW owner 时直接返回
+        // nullptr（capi.cpp:187-201），不是构造失败。
+        ASSERT_EQ(EditorBridge_RegisterMainThread(), 1);
+        session_ = EditorSession_Create();
+        ASSERT_NE(session_, nullptr);
+    }
+    void TearDown() override {
+        if (session_) EditorSession_Destroy(session_);
+        session_ = nullptr;
+    }
+    EditorSessionHandle session_ = nullptr;
+};
+
+
+// ── 9.324 native selection alignment / distribution / cursor plans ──────
+TEST(SelectionAlignment, ComputesMeshAndMetadataWorldBounds) {
+    auto meshObj = MakeAlignedObject("Mesh", 10.0f);
+    auto* mc = meshObj->AddComponent<Engine::MeshComponent>();
+    auto mesh = std::make_shared<Engine::Mesh>();
+    std::vector<Engine::Vertex3D> verts(2);
+    verts[0].position = Engine::Vec3(0.0f, 0.0f, -1.0f);
+    verts[1].position = Engine::Vec3(2.0f, 4.0f, 1.0f);
+    mesh->SetVertices(verts);
+    mesh->SetIndices({0, 1, 0});
+    mc->SetMesh(mesh);
+    const auto mb = Engine::ComputeObjectWorldBounds(*meshObj);
+    ASSERT_TRUE(mb.valid);
+    EXPECT_NEAR(mb.min.x, 10.0f, 1e-4f);
+    EXPECT_NEAR(mb.max.x, 12.0f, 1e-4f);
+    EXPECT_NEAR(mb.max.y, 4.0f, 1e-4f);
+    EXPECT_NEAR(mb.min.z, -1.0f, 1e-4f);
+
+    auto sphereObj = MakeAlignedObject("Sphere", 5.0f);
+    auto* collider = sphereObj->AddComponent<Engine::ColliderComponent>();
+    collider->SetShape(Engine::ColliderShape::Sphere3D);
+    collider->SetRadius(2.0f);
+    const auto sb = Engine::ComputeObjectWorldBounds(*sphereObj);
+    ASSERT_TRUE(sb.valid);
+    EXPECT_NEAR(sb.min.x, 3.0f, 1e-4f);
+    EXPECT_NEAR(sb.max.x, 7.0f, 1e-4f);
+    EXPECT_NEAR(sb.max.y, 2.0f, 1e-4f);
+
+    auto plain = MakeAlignedObject("Plain", 0.0f);
+    const auto pb = Engine::ComputeObjectWorldBounds(*plain);
+    ASSERT_TRUE(pb.valid);
+    EXPECT_NEAR(pb.min.x, -0.5f, 1e-4f);
+    EXPECT_NEAR(pb.max.x, 0.5f, 1e-4f);
+}
+
+TEST(SelectionAlignment, PlansAlignModesAndActiveReference) {
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f);
+    auto c = MakeAlignedObject("C", 10.0f);
+    std::vector<Engine::GameObject*> objects = {a.get(), b.get(), c.get()};
+    auto checkX = [](const std::vector<Engine::AlignmentUpdate>& updates,
+                     float dx0, float dx1, float dx2) {
+        ASSERT_EQ(updates.size(), 3u);
+        EXPECT_NEAR(updates[0].worldDelta.data[12], dx0, 1e-4f);
+        EXPECT_NEAR(updates[1].worldDelta.data[12], dx1, 1e-4f);
+        EXPECT_NEAR(updates[2].worldDelta.data[12], dx2, 1e-4f);
+    };
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Min),
+           0.0f, -4.0f, -10.0f);
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Center),
+           5.0f, 1.0f, -5.0f);
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Max),
+           10.0f, 6.0f, 0.0f);
+    checkX(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                       Engine::SelectionAlignMode::Center,
+                                       b.get()),
+           4.0f, 0.0f, -6.0f);
+    auto outsider = MakeAlignedObject("Outsider", 3.0f);
+    EXPECT_TRUE(Engine::PlanSelectionAlign(objects, Engine::SelectionAlignAxis::X,
+                                           Engine::SelectionAlignMode::Min,
+                                           outsider.get()).empty());
+}
+
+TEST(SelectionAlignment, AppliesRotationAlignPreservingPositionAndScale) {
+    auto ref = MakeAlignedObject("Ref", 0.0f);
+    ref->GetTransform().SetRotationEuler(Engine::Vec3(0.0f, 90.0f, 0.0f));
+    auto target = MakeAlignedObject("Target", 2.0f);
+    target->GetTransform().SetScale(Engine::Vec3(2.0f, 3.0f, 4.0f));
+    std::vector<Engine::GameObject*> objects = {ref.get(), target.get()};
+    const auto updates = Engine::PlanSelectionRotationAlign(objects, *ref);
+    ASSERT_EQ(updates.size(), 2u);
+    for (const auto& u : updates)
+        Engine::ViewportPanel::ApplyWorldDeltaToTransform(
+            u.object->GetTransform(), u.worldDelta);
+    const auto euler = target->GetTransform().GetRotationEuler();
+    EXPECT_NEAR(euler.y, 90.0f, 0.05f);
+    EXPECT_NEAR(target->GetTransform().GetPosition().x, 2.0f, 1e-3f);
+    EXPECT_NEAR(target->GetTransform().GetScale().x, 2.0f, 1e-3f);
+    EXPECT_NEAR(target->GetTransform().GetScale().z, 4.0f, 1e-3f);
+}
+
+TEST(SelectionAlignment, DistributeCentersAndGapsDifferForFourObjects) {
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 2.0f);
+    auto c = MakeAlignedObject("C", 3.0f);
+    auto d = MakeAlignedObject("D", 10.0f);
+    std::vector<Engine::GameObject*> objects = {a.get(), b.get(), c.get(), d.get()};
+    const auto centers = Engine::PlanSelectionDistribute(
+        objects, Engine::SelectionAlignAxis::X, Engine::SelectionDistributeMode::Centers);
+    ASSERT_EQ(centers.size(), 4u);
+    // first/last fixed; middle centers at 10/3 and 20/3.
+    EXPECT_NEAR(centers[0].worldDelta.data[12], 0.0f, 1e-4f);
+    EXPECT_NEAR(centers[1].worldDelta.data[12], 10.0f / 3.0f - 2.0f, 1e-4f);
+    EXPECT_NEAR(centers[2].worldDelta.data[12], 20.0f / 3.0f - 3.0f, 1e-4f);
+    EXPECT_NEAR(centers[3].worldDelta.data[12], 0.0f, 1e-4f);
+
+    const auto gaps = Engine::PlanSelectionDistribute(
+        objects, Engine::SelectionAlignAxis::X, Engine::SelectionDistributeMode::Gaps);
+    ASSERT_EQ(gaps.size(), 4u);
+    // first/last fixed; equal empty gaps -> middle centers at 3 and 6.
+    EXPECT_NEAR(gaps[1].worldDelta.data[12], 4.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(gaps[2].worldDelta.data[12], 11.0f / 3.0f, 1e-4f);
+    EXPECT_NEAR(gaps[0].worldDelta.data[12], 0.0f, 1e-4f);
+    EXPECT_NEAR(gaps[3].worldDelta.data[12], 0.0f, 1e-4f);
+}
+
+TEST(SelectionAlignment, MovesSelectionToCursorAndSnapsCursorToGrid) {
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f);
+    std::vector<Engine::GameObject*> objects = {a.get(), b.get()};
+    const auto updates = Engine::PlanSelectionToCursor(
+        objects, Engine::Vec3(10.0f, 0.0f, 0.0f));
+    ASSERT_EQ(updates.size(), 2u);
+    for (const auto& u : updates) {
+        EXPECT_NEAR(u.worldDelta.data[12], 8.0f, 1e-4f);
+        Engine::ViewportPanel::ApplyWorldDeltaToTransform(
+            u.object->GetTransform(), u.worldDelta);
+    }
+    Engine::WorldBounds combined;
+    ASSERT_TRUE(Engine::ComputeSelectionWorldBounds(objects, combined));
+    EXPECT_NEAR(combined.Center().x, 10.0f, 1e-3f);
+
+    const auto snapped = Engine::SnapCursorToGrid(
+        Engine::Vec3(1.49f, -1.5f, 2.5f), 1.0f);
+    EXPECT_NEAR(snapped.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(snapped.y, -2.0f, 1e-4f);
+    EXPECT_NEAR(snapped.z, 3.0f, 1e-4f);
+    const auto rejected = Engine::SnapCursorToGrid(
+        Engine::Vec3(1.25f, 2.0f, 3.0f), 0.0f);
+    EXPECT_NEAR(rejected.x, 1.25f, 1e-4f);
+}
+
+TEST(SelectionAlignment, ViewportPanelAlignAppliesToSelection) {
+    Engine::ViewportPanel vp("align-test");
+    auto a = MakeAlignedObject("A", 0.0f);
+    auto b = MakeAlignedObject("B", 4.0f);
+    auto c = MakeAlignedObject("C", 10.0f);
+    vp.SetSelectedObject(a);
+    vp.AddToSelection(b);
+    vp.AddToSelection(c);
+    ASSERT_TRUE(vp.AlignSelection(Engine::SelectionAlignAxis::X,
+                                  Engine::SelectionAlignMode::Center));
+    EXPECT_NEAR(a->GetTransform().GetPosition().x, 5.0f, 1e-3f);
+    EXPECT_NEAR(b->GetTransform().GetPosition().x, 5.0f, 1e-3f);
+    EXPECT_NEAR(c->GetTransform().GetPosition().x, 5.0f, 1e-3f);
+    // Rotation align copies the primary (last added) object's rotation.
+    c->GetTransform().SetRotationEuler(Engine::Vec3(0.0f, 45.0f, 0.0f));
+    vp.SetSelectedObject(b);
+    vp.AddToSelection(a);
+    vp.AddToSelection(c);
+    EXPECT_TRUE(vp.AlignSelectionRotationToActive());
+    EXPECT_NEAR(a->GetTransform().GetRotationEuler().y, 45.0f, 0.05f);
+    EXPECT_NEAR(b->GetTransform().GetRotationEuler().y, 45.0f, 0.05f);
+}
+
+TEST_F(GizmoAbiFallbackTest, GizmoStateRoundTripsWithoutApplication) {
+    EditorSession_SetGizmoMode(session_, 2);
+    EXPECT_EQ(EditorSession_GetGizmoMode(session_), 2);
+
+    EditorSession_SetGizmoSpace(session_, 1);
+    EXPECT_EQ(EditorSession_GetGizmoSpace(session_), 1);
+    EditorSession_SetGizmoSpace(session_, 0);
+    EXPECT_EQ(EditorSession_GetGizmoSpace(session_), 0);
+
+    EditorSession_SetGizmoSnap(session_, 1, 0.25f);
+    EXPECT_EQ(EditorSession_GetGizmoSnapEnabled(session_), 1);
+    EXPECT_NEAR(EditorSession_GetGizmoSnapValue(session_), 0.25f, kTol);
+
+    EditorSession_SetGizmoSnap(session_, 0, 1.0f);
+    EXPECT_EQ(EditorSession_GetGizmoSnapEnabled(session_), 0);
+    EXPECT_NEAR(EditorSession_GetGizmoSnapValue(session_), 1.0f, kTol);
+}
+
+TEST_F(GizmoAbiFallbackTest, GridVisibilityRoundTripsWithoutApplication) {
+    EditorSession_SetViewportGridVisible(session_, 0);
+    EXPECT_EQ(EditorSession_GetViewportGridVisible(session_), 0);
+    EditorSession_SetViewportGridVisible(session_, 1);
+    EXPECT_EQ(EditorSession_GetViewportGridVisible(session_), 1);
+}
+
+// 越界的 gizmo mode 不得悄悄改成某个合法工具：缓存保留调用方的原值。
+TEST_F(GizmoAbiFallbackTest, OutOfRangeGizmoModeIsRememberedVerbatim) {
+    EditorSession_SetGizmoMode(session_, 99);
+    EXPECT_EQ(EditorSession_GetGizmoMode(session_), 99);
+    EditorSession_SetGizmoMode(session_, -3);
+    EXPECT_EQ(EditorSession_GetGizmoMode(session_), -3);
+}
+
+// 协议外的 space 值同样按 int 原样存取（0/1 之外的语义未定义，不做猜测）。
+TEST_F(GizmoAbiFallbackTest, GizmoSpaceIsStoredAsGiven) {
+    EditorSession_SetGizmoSpace(session_, 7);
+    EXPECT_EQ(EditorSession_GetGizmoSpace(session_), 7);
+}
+
+
+// 9.334: object-mode proportional editing policy + native viewport state.
+TEST(ViewportPanelProportional, WeightCurvesValidateInputs) {
+    using Engine::ProportionalFalloff;
+    const float r = 2.0f;
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Constant), 1.0f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Linear), 0.5f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Sharp), 0.25f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Smooth), 0.5f, kTol);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Sphere), 0.8660254f, 1e-4f);
+    EXPECT_NEAR(Engine::ComputeProportionalWeight(1.0f, r, ProportionalFalloff::Root), 0.7071068f, 1e-4f);
+    for (ProportionalFalloff f : {ProportionalFalloff::Constant, ProportionalFalloff::Linear,
+                                   ProportionalFalloff::Sharp, ProportionalFalloff::Sphere,
+                                   ProportionalFalloff::Root, ProportionalFalloff::Smooth}) {
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(2.0f, r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(3.0f, r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(-1.0f, r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(std::numeric_limits<float>::quiet_NaN(), r, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(0.5f, 0.0f, f), 0.0f, kTol);
+        EXPECT_NEAR(Engine::ComputeProportionalWeight(0.5f, -1.0f, f), 0.0f, kTol);
+    }
+}
+
+TEST(ViewportPanelProportional, NeighborsExcludeRelatedAndInactive) {
+    using Engine::ProportionalFalloff;
+    Engine::Scene scene;
+    auto root = MakeAlignedObject("Root", 0.0f);
+    auto child = MakeAlignedObject("Child", 0.0f);
+    auto grand = MakeAlignedObject("Grand", 0.2f);
+    auto sibling = MakeAlignedObject("Sibling", 0.5f);
+    auto far = MakeAlignedObject("Far", 2.0f);
+    auto inactive = MakeAlignedObject("Inactive", 0.25f);
+    scene.AddObject(root);
+    ASSERT_TRUE(scene.AddEntity(child, root->GetSceneEntityId()));
+    ASSERT_TRUE(scene.AddEntity(grand, child->GetSceneEntityId()));
+    scene.AddObject(sibling);
+    scene.AddObject(far);
+    scene.AddObject(inactive);
+    inactive->SetActive(false);
+
+    const auto all = scene.GetAllEntities();
+    const auto neighbors = Engine::CollectProportionalNeighbors(
+        all, {child.get()}, Engine::Vec3(0.0f, 0.0f, 0.0f), 1.0f,
+        ProportionalFalloff::Linear);
+    ASSERT_EQ(neighbors.size(), 1u);
+    EXPECT_EQ(neighbors[0].object, sibling.get());
+    EXPECT_NEAR(neighbors[0].weight, 0.5f, 1e-5f);
+}
+
+TEST(ViewportPanelProportional, NeighborDeltaWeightsTranslateRotateScale) {
+    using Engine::ProportionalTool;
+    const auto toMat = [](const glm::mat4& m) {
+        Engine::Mat4 out;
+        Engine::Mat4Copy(glm::value_ptr(m), out);
+        return out;
+    };
+    const auto apply = [](const Engine::Mat4& m, float x, float y, float z) {
+        const glm::vec4 r = glm::make_mat4(m.Data()) * glm::vec4(x, y, z, 1.0f);
+        return glm::vec3(r);
+    };
+
+    const Engine::Mat4 translateDrag = toMat(
+        glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f)));
+    Engine::Mat4 out;
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        translateDrag, ProportionalTool::Translate, Engine::Vec3(0, 0, 0),
+        0.5f, out));
+    glm::vec3 p = apply(out, 0.0f, 1.0f, 0.0f);
+    EXPECT_NEAR(p.x, 5.0f, 1e-4f);
+    EXPECT_NEAR(p.y, 1.0f, 1e-4f);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        translateDrag, ProportionalTool::Translate, Engine::Vec3(0, 0, 0),
+        2.0f, out));
+    EXPECT_NEAR(apply(out, 0.0f, 0.0f, 0.0f).x, 10.0f, 1e-4f);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        translateDrag, ProportionalTool::Translate, Engine::Vec3(0, 0, 0),
+        0.0f, out));
+    EXPECT_NEAR(apply(out, 0.0f, 0.0f, 0.0f).x, 0.0f, 1e-5f);
+
+    const glm::vec3 pivot(1.0f, 0.0f, 0.0f);
+    const glm::mat4 rotateDrag =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 1, 0)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        toMat(rotateDrag), ProportionalTool::Rotate, Engine::Vec3(1, 0, 0),
+        0.5f, out));
+    p = apply(out, 2.0f, 0.0f, 0.0f);
+    const glm::mat4 expectedRotate =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0, 1, 0)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    const glm::vec3 expectedPoint = glm::vec3(expectedRotate * glm::vec4(2, 0, 0, 1));
+    EXPECT_NEAR(p.x, expectedPoint.x, 1e-4f);
+    EXPECT_NEAR(p.z, expectedPoint.z, 1e-4f);
+
+    const glm::mat4 scaleDrag =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::scale(glm::mat4(1.0f), glm::vec3(3.0f)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        toMat(scaleDrag), ProportionalTool::Scale, Engine::Vec3(1, 0, 0),
+        0.5f, out));
+    p = apply(out, 2.0f, 0.0f, 0.0f);
+    EXPECT_NEAR(p.x, 3.0f, 1e-4f);
+    const glm::mat4 nonUniform =
+        glm::translate(glm::mat4(1.0f), pivot) *
+        glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 4.0f, 1.0f)) *
+        glm::translate(glm::mat4(1.0f), -pivot);
+    ASSERT_TRUE(Engine::BuildProportionalNeighborDelta(
+        toMat(nonUniform), ProportionalTool::Scale, Engine::Vec3(1, 0, 0),
+        0.5f, out));
+    p = apply(out, 2.0f, 1.0f, 1.0f);
+    EXPECT_NEAR(p.x, 2.5f, 1e-4f);
+    EXPECT_NEAR(p.y, 2.5f, 1e-4f);
+    EXPECT_NEAR(p.z, 1.0f, 1e-4f);
+
+    Engine::Mat4 bad = translateDrag;
+    bad.data[12] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(Engine::BuildProportionalNeighborDelta(
+        bad, ProportionalTool::Translate, Engine::Vec3(0, 0, 0), 0.5f, out));
+    EXPECT_NEAR(out.data[12], 0.0f, 1e-6f);
+}
+
+TEST(ViewportPanelProportional, ViewportStateClampsAndRejectsInvalid) {
+    using Engine::ViewportPanel;
+    using Engine::ProportionalFalloff;
+    ViewportPanel vp("proportional-state");
+    EXPECT_FALSE(vp.IsProportionalEditingEnabled());
+    EXPECT_NEAR(vp.GetProportionalRadius(), 1.0f, kTol);
+    EXPECT_EQ(vp.GetProportionalFalloff(), ProportionalFalloff::Smooth);
+    vp.ToggleProportionalEditing();
+    EXPECT_TRUE(vp.IsProportionalEditingEnabled());
+    vp.SetProportionalEditingEnabled(false);
+    EXPECT_FALSE(vp.IsProportionalEditingEnabled());
+    vp.SetProportionalRadius(0.0f);
+    vp.SetProportionalRadius(-3.0f);
+    vp.SetProportionalRadius(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_NEAR(vp.GetProportionalRadius(), 1.0f, kTol);
+    vp.SetProportionalRadius(0.001f);
+    EXPECT_NEAR(vp.GetProportionalRadius(), ViewportPanel::kMinProportionalRadius, kTol);
+    vp.SetProportionalRadius(5000.0f);
+    EXPECT_NEAR(vp.GetProportionalRadius(), ViewportPanel::kMaxProportionalRadius, kTol);
+    vp.SetProportionalFalloff(ProportionalFalloff::Linear);
+    EXPECT_EQ(vp.GetProportionalFalloff(), ProportionalFalloff::Linear);
+}
+
+
+// 9.335: native measurement state + CPU surface raycast for ruler picks.
+TEST(ViewportMeasurement, DistanceAngleLifecycleRemoveLastAndCap) {
+    using Engine::MeasurementMode;
+    using Engine::MeasurementState;
+    MeasurementState state;
+    EXPECT_FALSE(state.IsEnabled());
+    EXPECT_EQ(state.GetMode(), MeasurementMode::Distance);
+    EXPECT_FALSE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    state.SetEnabled(true);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    EXPECT_TRUE(state.HasPendingStart());
+    EXPECT_FALSE(state.HasPendingEnd());
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(3, 4, 0)));
+    EXPECT_EQ(state.GetCompletedCount(), 1u);
+    float value = 0.0f;
+    ASSERT_TRUE(state.TryGetPendingDistance(value));
+    EXPECT_NEAR(value, 5.0f, 1e-5f);
+    EXPECT_NEAR(state.GetCompleted().back().Length(), 5.0f, 1e-5f);
+
+    // Third click starts a new pending segment after the completed one.
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(10, 0, 0)));
+    EXPECT_FALSE(state.HasPendingEnd());
+    EXPECT_FALSE(state.TryGetPendingDistance(value));
+    EXPECT_TRUE(state.RemoveLast()); // drops pending start
+    EXPECT_FALSE(state.HasPendingStart());
+    EXPECT_EQ(state.GetCompletedCount(), 1u);
+
+    // Angle mode keeps completed annotations but resets pending picks.
+    state.SetMode(MeasurementMode::Angle);
+    EXPECT_FALSE(state.HasPendingStart());
+    EXPECT_EQ(state.GetCompletedCount(), 1u);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 1, 0)));
+    ASSERT_EQ(state.GetCompletedCount(), 2u);
+    const auto& angleSegment = state.GetCompleted().back();
+    EXPECT_TRUE(angleSegment.angle);
+    ASSERT_TRUE(angleSegment.TryGetAngleDegrees(value));
+    EXPECT_NEAR(value, 90.0f, 1e-3f);
+    ASSERT_TRUE(state.TryGetPendingAngle(value));
+    EXPECT_NEAR(value, 90.0f, 1e-3f);
+    // Non-finite points are rejected without altering pending state.
+    const Engine::Vec3 startBefore = *state.GetPendingStart();
+    EXPECT_FALSE(state.AddPoint(Engine::Vec3(
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f)));
+    EXPECT_EQ(state.GetPendingStart()->x, startBefore.x);
+
+    // RemoveLast on completed pending re-anchors to the previous segment.
+    state.Clear();
+    ASSERT_FALSE(state.HasAnnotations());
+    state.SetMode(MeasurementMode::Distance);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(2, 0, 0)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(5, 0, 0)));
+    ASSERT_EQ(state.GetCompletedCount(), 2u);
+    ASSERT_TRUE(state.RemoveLast());
+    ASSERT_EQ(state.GetCompletedCount(), 1u);
+    ASSERT_NE(state.GetPendingStart(), nullptr);
+    ASSERT_NE(state.GetPendingEnd(), nullptr);
+    EXPECT_NEAR(state.GetPendingStart()->x, 0.0f, 1e-5f);
+    EXPECT_NEAR(state.GetPendingEnd()->x, 1.0f, 1e-5f);
+    ASSERT_TRUE(state.RemoveLast());
+    EXPECT_EQ(state.GetCompletedCount(), 0u);
+    EXPECT_FALSE(state.HasAnnotations());
+
+    // Completed annotation cap keeps the newest 64.
+    state.Clear();
+    for (int i = 0; i < 70; ++i) {
+        ASSERT_TRUE(state.AddPoint(Engine::Vec3(static_cast<float>(i), 0, 0)));
+        ASSERT_TRUE(state.AddPoint(Engine::Vec3(static_cast<float>(i) + 0.5f, 0, 0)));
+    }
+    EXPECT_EQ(state.GetCompletedCount(), MeasurementState::kMaxCompleted);
+    EXPECT_NEAR(state.GetCompleted().back().start.x, 69.0f, 1e-4f);
+    state.SetEnabled(false);
+    EXPECT_FALSE(state.HasPendingStart());
+    EXPECT_FALSE(state.AddPoint(Engine::Vec3(0, 0, 0)));
+    EXPECT_EQ(state.GetCompletedCount(), MeasurementState::kMaxCompleted);
+}
+
+TEST(ViewportMeasurement, RaycastHitsMeshTrianglesBoundsAndRejectsInactive) {
+    auto meshObj = std::make_shared<Engine::GameObject>("Cube");
+    auto* meshComp = meshObj->AddComponent<Engine::MeshComponent>();
+    ASSERT_NE(meshComp, nullptr);
+    meshComp->SetMesh(std::make_shared<Engine::Mesh>(
+        Engine::Mesh::CreateCube(1.0f)));
+    Engine::Vec3 hit;
+    float distance = 0.0f;
+    ASSERT_TRUE(Engine::TryRaycastObject(
+        *meshObj, Engine::Vec3(0, 0, 5), Engine::Vec3(0, 0, -1), hit,
+        &distance));
+    EXPECT_NEAR(hit.z, 0.5f, 1e-4f);
+    EXPECT_NEAR(distance, 4.5f, 1e-4f);
+
+    // Scaled/translated mesh: half extent becomes 1 at x=5.
+    meshObj->GetTransform().SetPosition(5.0f, 0.0f, 0.0f);
+    meshObj->GetTransform().SetScale(Engine::Vec3(2.0f, 2.0f, 2.0f));
+    ASSERT_TRUE(Engine::TryRaycastObject(
+        *meshObj, Engine::Vec3(5, 0, 10), Engine::Vec3(0, 0, -1), hit,
+        &distance));
+    EXPECT_NEAR(hit.z, 1.0f, 1e-4f);
+    EXPECT_NEAR(distance, 9.0f, 1e-4f);
+    EXPECT_FALSE(Engine::TryRaycastObject(
+        *meshObj, Engine::Vec3(10, 0, 10), Engine::Vec3(0, 0, -1), hit));
+
+    // Metadata fallback AABB when no mesh is bound.
+    auto colliderObj = std::make_shared<Engine::GameObject>("Box");
+    auto* collider = colliderObj->AddComponent<Engine::ColliderComponent>();
+    ASSERT_NE(collider, nullptr);
+    collider->SetShape(Engine::ColliderShape::Box3D);
+    collider->SetHalfExtents(1.0f, 1.0f);
+    collider->SetHalfExtentsZ(1.0f);
+    colliderObj->GetTransform().SetPosition(0.0f, 3.0f, 0.0f);
+    ASSERT_TRUE(Engine::TryRaycastObject(
+        *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, -1), hit,
+        &distance));
+    EXPECT_NEAR(hit.z, 1.0f, 1e-4f);
+    EXPECT_NEAR(distance, 5.0f, 1e-4f);
+
+    colliderObj->SetActive(false);
+    EXPECT_FALSE(Engine::TryRaycastObject(
+        *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, -1), hit));
+    EXPECT_FALSE(Engine::TryRaycastObject(
+        *colliderObj, Engine::Vec3(0, 3, 6), Engine::Vec3(0, 0, 0), hit));
+}
+
+TEST(ViewportMeasurement, CompletedSegmentsRestoreAndSyncToViewportConfig) {
+    Engine::ViewportPanel vp("measure-persist");
+    vp.ToggleMeasure();
+    auto& state = vp.GetMeasurementState();
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(3.0f, 4.0f, 0.0f)));
+    state.SetMode(Engine::MeasurementMode::Angle);
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(1.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(state.AddPoint(Engine::Vec3(0.0f, 1.0f, 0.0f)));
+    ASSERT_EQ(state.GetCompletedCount(), 2u);
+    vp.SyncMeasurementsToConfig();
+    ASSERT_EQ(vp.GetConfig().Measurements.size(), 2u);
+
+    Engine::ViewportPanel restored("measure-restore");
+    restored.ToggleMeasure();
+    restored.ApplyMeasurements(vp.GetConfig().Measurements);
+    ASSERT_EQ(restored.CaptureMeasurements().size(), 2u);
+    EXPECT_NEAR(restored.GetMeasurementState().GetCompleted()[0].Length(),
+                5.0f, 1e-5f);
+    float angle = 0.0f;
+    ASSERT_TRUE(restored.GetMeasurementState()
+                    .GetCompleted()[1].TryGetAngleDegrees(angle));
+    EXPECT_NEAR(angle, 90.0f, 1e-4f);
+    EXPECT_FALSE(restored.GetMeasurementState().HasPendingStart())
+        << "restoring completed segments must not leave half-picked points";
+    EXPECT_TRUE(restored.GetMeasurementState().RemoveLast());
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 1u);
+
+    // Non-finite entries are dropped; capacity remains capped.
+    std::vector<Engine::MeasurementSegment> mixed;
+    mixed.push_back(vp.GetConfig().Measurements[0]);
+    mixed.push_back(vp.GetConfig().Measurements[1]);
+    mixed.push_back(Engine::MeasurementSegment{});
+    mixed.back().start.x = std::numeric_limits<float>::quiet_NaN();
+    restored.ApplyMeasurements(mixed);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 2u);
+    std::vector<Engine::MeasurementSegment> tooMany(
+        Engine::MeasurementState::kMaxCompleted + 5,
+        vp.GetConfig().Measurements[0]);
+    restored.ApplyMeasurements(tooMany);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(),
+              Engine::MeasurementState::kMaxCompleted);
+}
+
+TEST(ViewportConfigPersistence, CaptureApplyRestoresCameraToolAndMeasurements) {
+    Engine::ViewportPanel source("config-source");
+    auto& cam = source.GetCamera();
+    cam.SetFieldOfView(72.0f);
+    cam.SetClipPlanes(0.2f, 2500.0f);
+    cam.SetProjectionType(Engine::CameraProjectionType::Perspective);
+    cam.SetFocusPoint(Engine::Vec3(1.0f, 2.0f, 3.0f));
+    cam.SetDistance(14.0f);
+    cam.SetPitch(-25.0f);
+    cam.SetYaw(35.0f);
+    cam.SetRoll(12.0f);
+    cam.SetFlySpeed(9.5f);
+    cam.OnUpdate(0.0f);
+    source.SetShowGrid(false);
+    source.GetConfig().ShowGizmos = false;
+    source.GetConfig().ShowGridAxis = false;
+    source.GetConfig().SnapEnabled = true;
+    source.GetConfig().SnapValue = 0.25f;
+    source.GetConfig().GridCellSize = 2.0f;
+    source.SetViewMode(Engine::ViewMode::Wireframe);
+    source.SetTool(Engine::ViewportTool::Rotate);
+    source.ToggleMeasure();
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(6, 8, 0)));
+    source.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 1, 0)));
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_FLOAT_EQ(captured.Camera.FOV, 72.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.NearClip, 0.2f);
+    EXPECT_FLOAT_EQ(captured.Camera.FarClip, 2500.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Distance, 14.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Pitch, -25.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Yaw, 35.0f);
+    EXPECT_FLOAT_EQ(captured.Camera.Roll, 12.0f);
+    EXPECT_FLOAT_EQ(captured.CameraFlySpeed, 9.5f);
+    EXPECT_FLOAT_EQ(captured.Camera.PositionX, cam.GetPosition().x);
+    EXPECT_FLOAT_EQ(captured.Camera.PositionY, cam.GetPosition().y);
+    EXPECT_FLOAT_EQ(captured.Camera.PositionZ, cam.GetPosition().z);
+    EXPECT_EQ(captured.CurrentMode, Engine::ViewMode::Wireframe);
+    EXPECT_EQ(captured.GizmoMode, 1);
+    EXPECT_TRUE(captured.SnapEnabled);
+    EXPECT_FLOAT_EQ(captured.SnapValue, 0.25f);
+    EXPECT_FLOAT_EQ(captured.GridCellSize, 2.0f);
+    EXPECT_FALSE(captured.ShowGrid);
+    EXPECT_EQ(captured.Measurements.size(), 2u);
+
+    Engine::ViewportPanel restored("config-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    const auto& rcam = restored.GetCamera();
+    EXPECT_NEAR(rcam.GetFieldOfView(), 72.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetNearPlane(), 0.2f, 1e-5f);
+    EXPECT_NEAR(rcam.GetFarPlane(), 2500.0f, 1e-3f);
+    EXPECT_NEAR(rcam.GetDistance(), 14.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetPitch(), -25.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetYaw(), 35.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetRoll(), 12.0f, 1e-4f);
+    EXPECT_NEAR(rcam.GetFlySpeed(), 9.5f, 1e-4f);
+    EXPECT_NEAR(rcam.GetPosition().x, cam.GetPosition().x, 1e-3f);
+    EXPECT_NEAR(rcam.GetPosition().y, cam.GetPosition().y, 1e-3f);
+    EXPECT_NEAR(rcam.GetPosition().z, cam.GetPosition().z, 1e-3f);
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Rotate);
+    EXPECT_EQ(restored.GetViewMode(), Engine::ViewMode::Wireframe);
+    EXPECT_TRUE(restored.GetConfig().SnapEnabled);
+    EXPECT_FLOAT_EQ(restored.GetConfig().GridCellSize, 2.0f);
+    EXPECT_FALSE(restored.GetConfig().ShowGrid);
+    EXPECT_EQ(restored.CaptureMeasurements().size(), 2u);
+    EXPECT_EQ(restored.GetConfig().Measurements.size(), 2u);
+
+    // Invalid persisted values reject atomically and leave live state intact.
+    Engine::ViewportConfig bad = captured;
+    bad.Camera.PositionX = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_NEAR(restored.GetCamera().GetFieldOfView(), 72.0f, 1e-4f);
+    bad = captured;
+    bad.Camera.FOV = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.Camera.Distance = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.CameraFlySpeed = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.GizmoMode = 7;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Rotate);
+    bad = captured;
+    bad.Camera.Type = static_cast<Engine::ProjectionType>(9);
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.CurrentMode = static_cast<Engine::ViewMode>(65000);
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.GridCellSize = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_NEAR(restored.GetCamera().GetFieldOfView(), 72.0f, 1e-4f);
+}
+
+TEST(ViewportConfigPersistence, EngineEditorFileRoundTripAndInvalidReject) {
+    const auto dir =
+        std::filesystem::temp_directory_path() / "engine_viewport_tests";
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "engine_editor_viewport.json").string();
+    const std::string badPath = (dir / "engine_editor_viewport_bad.json").string();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(badPath, ec);
+
+    Engine::EngineEditor source;
+    auto& vp = source.GetViewport();
+    vp.GetCamera().SetFieldOfView(66.0f);
+    vp.GetCamera().SetClipPlanes(0.3f, 900.0f);
+    vp.GetCamera().SetFocusPoint(Engine::Vec3(2.0f, 1.0f, -3.0f));
+    vp.GetCamera().SetDistance(11.0f);
+    vp.GetCamera().SetPitch(-15.0f);
+    vp.GetCamera().SetYaw(20.0f);
+    vp.GetCamera().SetRoll(-8.0f);
+    vp.GetCamera().OnUpdate(0.0f);
+    vp.SetTool(Engine::ViewportTool::Scale);
+    vp.SetViewMode(Engine::ViewMode::ShadedWireframe);
+    const Engine::Vec3 eye = vp.GetCamera().GetPosition();
+    vp.ToggleMeasure();
+    ASSERT_TRUE(vp.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(vp.GetMeasurementState().AddPoint(Engine::Vec3(3, 4, 0)));
+
+    EXPECT_FALSE(source.SaveViewportConfigFile(""));
+    ASSERT_TRUE(source.SaveViewportConfigFile(path))
+        << "failed to save viewport config to " << path;
+
+    Engine::EngineEditor restored;
+    restored.GetViewport().SetTool(Engine::ViewportTool::Translate);
+    EXPECT_FALSE(restored.LoadViewportConfigFile(badPath));
+    EXPECT_EQ(restored.GetViewport().GetTool(), Engine::ViewportTool::Translate);
+    ASSERT_TRUE(restored.LoadViewportConfigFile(path));
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetFieldOfView(), 66.0f, 1e-4f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetRoll(), -8.0f, 1e-4f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetPosition().x, eye.x, 1e-3f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetPosition().y, eye.y, 1e-3f);
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetPosition().z, eye.z, 1e-3f);
+    EXPECT_EQ(restored.GetViewport().GetTool(), Engine::ViewportTool::Scale);
+    EXPECT_EQ(restored.GetViewport().CaptureMeasurements().size(), 1u);
+
+    {
+        std::ofstream bad(badPath, std::ios::binary | std::ios::trunc);
+        bad << R"({"Camera":{"FOV":"wide"}})";
+    }
+    EXPECT_FALSE(restored.LoadViewportConfigFile(badPath));
+    EXPECT_NEAR(restored.GetViewport().GetCamera().GetFieldOfView(), 66.0f, 1e-4f);
+    EXPECT_FALSE(restored.LoadViewportConfigFile(""));
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(badPath, ec);
+}
+
+TEST(ViewportConfigPersistence, SceneProjectionHonorsFovClipsAndRoll) {
+    Engine::ViewportPanel vp("scene-projection");
+    auto& cam = vp.GetCamera();
+    cam.SetProjectionType(Engine::CameraProjectionType::Perspective);
+    cam.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    cam.SetDistance(10.0f);
+    cam.SetPitch(0.0f);
+    cam.SetYaw(0.0f); // forward +X, right +Z, up +Y
+    cam.SetRoll(0.0f);
+    cam.SetFieldOfView(90.0f);
+    cam.SetClipPlanes(0.5f, 50.0f);
+    cam.OnUpdate(0.0f);
+    const Engine::Vec3 eye = cam.GetPosition();
+    const Engine::Vec3 fwd = cam.GetForwardVector();
+    const Engine::Vec3 right = cam.GetRightVector();
+
+    Engine::Mat4 view;
+    const Engine::Mat4 viewProj = vp.ComputeSceneViewProjection(1.0f, &view);
+    const glm::mat4 vpGlm = glm::make_mat4(viewProj.data);
+    auto project = [&](float along, float side) {
+        const glm::vec3 p(eye.x + fwd.x * along + right.x * side,
+                          eye.y + fwd.y * along + right.y * side,
+                          eye.z + fwd.z * along + right.z * side);
+        const glm::vec4 clip = vpGlm * glm::vec4(p, 1.0f);
+        return glm::vec3(clip) / clip.w;
+    };
+
+    // FOV 90° at aspect 1: one unit forward and one unit right maps to the
+    // right NDC edge (the old fixed 60° projection produced ~0.577).
+    const glm::vec3 edge = project(1.0f, 1.0f);
+    EXPECT_NEAR(edge.x, 1.0f, 1e-3f);
+    EXPECT_NEAR(edge.y, 0.0f, 1e-3f);
+
+    // Persisted near/far clip planes clip depth in NDC.
+    EXPECT_LT(project(0.25f, 0.0f).z, -1.0f);
+    EXPECT_GT(project(100.0f, 0.0f).z, 1.0f);
+    const float insideZ = project(5.0f, 0.0f).z;
+    EXPECT_GE(insideZ, -1.0f);
+    EXPECT_LE(insideZ, 1.0f);
+
+    // Roll rotates the camera basis used by the scene view matrix.
+    cam.SetRoll(45.0f);
+    cam.OnUpdate(0.0f);
+    Engine::Mat4 rolledView;
+    (void)vp.ComputeSceneViewProjection(1.0f, &rolledView);
+    const glm::mat4 rolled = glm::make_mat4(rolledView.data);
+    const glm::vec3 rolledUp = glm::vec3(rolled * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(rolledUp.x, 0.70710678f, 1e-3f);
+    EXPECT_NEAR(rolledUp.y, 0.70710678f, 1e-3f);
+
+    // Degenerate straight-up view still yields finite matrices (camera basis
+    // falls back away from world up) and invalid aspect is sanitized.
+    cam.SetPitch(90.0f);
+    cam.SetRoll(30.0f);
+    cam.OnUpdate(0.0f);
+    Engine::Mat4 extremeView;
+    const Engine::Mat4 extremeVp =
+        vp.ComputeSceneViewProjection(0.0f, &extremeView);
+    for (float v : extremeVp.data) EXPECT_TRUE(std::isfinite(v));
+    for (float v : extremeView.data) EXPECT_TRUE(std::isfinite(v));
+}
+
+TEST(ViewportConfigPersistence, OrthographicSizeRoundTripAndSceneProjection) {
+    Engine::ViewportPanel source("ortho-source");
+    auto& cam = source.GetCamera();
+    cam.SetProjectionType(Engine::CameraProjectionType::Orthographic);
+    cam.SetOrthographicSize(12.5f);
+    cam.SetFocusPoint(Engine::Vec3(0.0f, 0.0f, 0.0f));
+    cam.SetDistance(20.0f);
+    cam.SetPitch(0.0f);
+    cam.SetYaw(0.0f);
+    cam.SetRoll(0.0f);
+    cam.SetClipPlanes(0.5f, 50.0f);
+    cam.OnUpdate(0.0f);
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_EQ(captured.Camera.Type, Engine::ProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(captured.Camera.OrthoSize, 12.5f);
+
+    Engine::ViewportPanel restored("ortho-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_EQ(restored.GetCamera().GetProjectionType(),
+              Engine::CameraProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(restored.GetCamera().GetOrthographicSize(), 12.5f);
+
+    // The legacy FBO scene projection uses the camera's ortho half-height
+    // (12.5), not half the orbit distance (10).
+    Engine::Mat4 view;
+    const Engine::Mat4 viewProj =
+        restored.ComputeSceneViewProjection(1.0f, &view);
+    const glm::mat4 vpGlm = glm::make_mat4(viewProj.data);
+    const Engine::Vec3 eye = restored.GetCamera().GetPosition();
+    const Engine::Vec3 fwd = restored.GetCamera().GetForwardVector();
+    const Engine::Vec3 right = restored.GetCamera().GetRightVector();
+    auto ndcX = [&](float side) {
+        const glm::vec3 p(eye.x + fwd.x * 1.0f + right.x * side,
+                          eye.y + fwd.y * 1.0f + right.y * side,
+                          eye.z + fwd.z * 1.0f + right.z * side);
+        const glm::vec4 clip = vpGlm * glm::vec4(p, 1.0f);
+        return clip.x / clip.w;
+    };
+    EXPECT_NEAR(ndcX(12.5f), 1.0f, 1e-3f);
+    EXPECT_GT(ndcX(15.0f), 1.0f);
+    EXPECT_LT(ndcX(11.0f), 1.0f);
+
+    // OrthoSize is validated atomically with the rest of the config.
+    Engine::ViewportConfig bad = captured;
+    bad.Camera.OrthoSize = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad.Camera.OrthoSize = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad.Camera.OrthoSize = 10001.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_FLOAT_EQ(restored.GetCamera().GetOrthographicSize(), 12.5f);
+    EXPECT_EQ(restored.GetCamera().GetProjectionType(),
+              Engine::CameraProjectionType::Orthographic);
+}
+
+TEST(ViewportConfigPersistence, ActiveToolRoundTripAndLegacyFallback) {
+    struct ToolCase {
+        Engine::ViewportTool tool;
+        const char* name;
+        int legacyMode;
+    };
+    const ToolCase cases[] = {
+        {Engine::ViewportTool::Select, "Select", 0},
+        {Engine::ViewportTool::Hand, "Hand", 0},
+        {Engine::ViewportTool::Translate, "Translate", 0},
+        {Engine::ViewportTool::Rotate, "Rotate", 1},
+        {Engine::ViewportTool::Scale, "Scale", 2},
+    };
+    for (const ToolCase& tc : cases) {
+        Engine::ViewportPanel source("tool-source");
+        source.SetTool(tc.tool);
+        EXPECT_EQ(source.GetConfig().ActiveTool, tc.name);
+        EXPECT_EQ(source.GetConfig().GizmoMode, tc.legacyMode);
+        const Engine::ViewportConfig captured = source.CaptureConfig();
+        EXPECT_EQ(captured.ActiveTool, tc.name);
+        EXPECT_EQ(captured.GizmoMode, tc.legacyMode);
+
+        Engine::ViewportPanel restored("tool-restored");
+        ASSERT_TRUE(restored.ApplyConfig(captured));
+        EXPECT_EQ(restored.GetTool(), tc.tool);
+        EXPECT_EQ(restored.GetConfig().ActiveTool, tc.name);
+        EXPECT_EQ(restored.GetConfig().GizmoMode, tc.legacyMode);
+    }
+
+    // The default panel tool is Select; capture/apply must not downgrade it
+    // to legacy GizmoMode 0 -> Translate.
+    Engine::ViewportPanel fresh("fresh");
+    EXPECT_EQ(fresh.GetTool(), Engine::ViewportTool::Select);
+    Engine::ViewportPanel restored("restored");
+    ASSERT_TRUE(restored.ApplyConfig(fresh.CaptureConfig()));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Select);
+
+    // Legacy configs without ActiveTool keep the GizmoMode mapping.
+    Engine::ViewportConfig legacy;
+    legacy.GizmoMode = 0;
+    ASSERT_TRUE(restored.ApplyConfig(legacy));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Translate);
+    EXPECT_EQ(restored.GetConfig().ActiveTool, "Translate");
+    legacy.GizmoMode = 1;
+    ASSERT_TRUE(restored.ApplyConfig(legacy));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Rotate);
+    legacy.GizmoMode = 2;
+    ASSERT_TRUE(restored.ApplyConfig(legacy));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Scale);
+
+    // Unknown tool names reject atomically without changing live state.
+    Engine::ViewportConfig bad = fresh.CaptureConfig();
+    bad.ActiveTool = "Knife";
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_EQ(restored.GetTool(), Engine::ViewportTool::Scale);
+    EXPECT_EQ(restored.GetConfig().ActiveTool, "Scale");
+
+    // OnUpdate mirrors direct UI tool changes into persisted config fields.
+    restored.CycleGizmoTool(); // Scale -> Translate
+    restored.OnUpdate(0.0f, false);
+    EXPECT_EQ(restored.GetConfig().ActiveTool, "Translate");
+    EXPECT_EQ(restored.GetConfig().GizmoMode, 0);
+}
+
+TEST(ViewportConfigPersistence, ObjectModeStateRoundTripAndAtomicValidation) {
+    Engine::ViewportPanel defaults("object-state-defaults");
+    const Engine::ViewportConfig defaultConfig = defaults.CaptureConfig();
+    EXPECT_EQ(defaultConfig.PivotMode, 0);
+    EXPECT_FLOAT_EQ(defaultConfig.CursorPosition.x, 0.0f);
+    EXPECT_FLOAT_EQ(defaultConfig.CursorPosition.y, 0.0f);
+    EXPECT_FLOAT_EQ(defaultConfig.CursorPosition.z, 0.0f);
+    EXPECT_FLOAT_EQ(defaultConfig.RotationSnapDegrees, 45.0f);
+    EXPECT_FALSE(defaultConfig.ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(defaultConfig.ProportionalRadius, 1.0f);
+    EXPECT_EQ(defaultConfig.ProportionalFalloff, 5);
+
+    Engine::ViewportPanel source("object-state");
+    source.SetPivotMode(Engine::ViewportPanel::PivotMode::Cursor);
+    source.SetCursorPosition(Engine::Vec3(1.5f, -2.25f, 3.0f));
+    source.SetRotationSnapDegrees(15.0f);
+    source.SetProportionalEditingEnabled(true);
+    source.SetProportionalRadius(4.5f);
+    source.SetProportionalFalloff(Engine::ProportionalFalloff::Linear);
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_EQ(captured.PivotMode,
+              static_cast<int>(Engine::ViewportPanel::PivotMode::Cursor));
+    EXPECT_FLOAT_EQ(captured.CursorPosition.x, 1.5f);
+    EXPECT_FLOAT_EQ(captured.CursorPosition.y, -2.25f);
+    EXPECT_FLOAT_EQ(captured.CursorPosition.z, 3.0f);
+    EXPECT_FLOAT_EQ(captured.RotationSnapDegrees, 15.0f);
+    EXPECT_TRUE(captured.ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(captured.ProportionalRadius, 4.5f);
+    EXPECT_EQ(captured.ProportionalFalloff,
+              static_cast<int>(Engine::ProportionalFalloff::Linear));
+
+    Engine::ViewportPanel restored("object-state-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_EQ(restored.GetPivotMode(), Engine::ViewportPanel::PivotMode::Cursor);
+    EXPECT_NEAR(restored.GetCursorPosition().x, 1.5f, 1e-6f);
+    EXPECT_NEAR(restored.GetCursorPosition().y, -2.25f, 1e-6f);
+    EXPECT_NEAR(restored.GetCursorPosition().z, 3.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.GetRotationSnapDegrees(), 15.0f);
+    EXPECT_TRUE(restored.IsProportionalEditingEnabled());
+    EXPECT_FLOAT_EQ(restored.GetProportionalRadius(), 4.5f);
+    EXPECT_EQ(restored.GetProportionalFalloff(),
+              Engine::ProportionalFalloff::Linear);
+
+    Engine::ViewportConfig bad = captured;
+    bad.PivotMode = 5;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.CursorPosition =
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.RotationSnapDegrees = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.RotationSnapDegrees = 181.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.ProportionalRadius = 0.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.ProportionalRadius = 1001.0f;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    bad = captured;
+    bad.ProportionalFalloff = 6;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_EQ(restored.GetPivotMode(), Engine::ViewportPanel::PivotMode::Cursor);
+    EXPECT_NEAR(restored.GetCursorPosition().z, 3.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.GetRotationSnapDegrees(), 15.0f);
+    EXPECT_TRUE(restored.IsProportionalEditingEnabled());
+    EXPECT_FLOAT_EQ(restored.GetProportionalRadius(), 4.5f);
+    EXPECT_EQ(restored.GetProportionalFalloff(),
+              Engine::ProportionalFalloff::Linear);
+
+    // OnUpdate mirrors live setters into GetConfig() directly.
+    restored.SetPivotMode(Engine::ViewportPanel::PivotMode::Bounds);
+    restored.SetCursorPosition(Engine::Vec3(4.0f, 5.0f, 6.0f));
+    restored.SetRotationSnapDegrees(30.0f);
+    restored.SetProportionalEditingEnabled(false);
+    restored.SetProportionalRadius(2.5f);
+    restored.SetProportionalFalloff(Engine::ProportionalFalloff::Sharp);
+    restored.OnUpdate(0.0f, false);
+    EXPECT_EQ(restored.GetConfig().PivotMode,
+              static_cast<int>(Engine::ViewportPanel::PivotMode::Bounds));
+    EXPECT_NEAR(restored.GetConfig().CursorPosition.x, 4.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(restored.GetConfig().RotationSnapDegrees, 30.0f);
+    EXPECT_FALSE(restored.GetConfig().ProportionalEditingEnabled);
+    EXPECT_FLOAT_EQ(restored.GetConfig().ProportionalRadius, 2.5f);
+    EXPECT_EQ(restored.GetConfig().ProportionalFalloff,
+              static_cast<int>(Engine::ProportionalFalloff::Sharp));
+}
+
+TEST(ViewportConfigPersistence, SelectionFilterAndMeasurementStateRoundTrip) {
+    Engine::ViewportPanel source("filter-measure");
+    source.GetSelectionMask().allowGeometry = false;
+    source.GetSelectionMask().allowLights = false;
+    source.GetSelectionMask().allowColliders = true;
+    source.ToggleMeasure();
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(3, 4, 0)));
+    source.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(1, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(source.GetMeasurementState().AddPoint(Engine::Vec3(0, 1, 0)));
+
+    const Engine::ViewportConfig captured = source.CaptureConfig();
+    EXPECT_FALSE(captured.SelectionFilter.allowGeometry);
+    EXPECT_FALSE(captured.SelectionFilter.allowLights);
+    EXPECT_TRUE(captured.SelectionFilter.allowAudio);
+    EXPECT_TRUE(captured.SelectionFilter.allowColliders);
+    EXPECT_TRUE(captured.MeasureEnabled);
+    EXPECT_EQ(captured.MeasureMode, 1);
+    EXPECT_EQ(captured.Measurements.size(), 2u);
+
+    Engine::ViewportPanel restored("filter-measure-restored");
+    ASSERT_TRUE(restored.ApplyConfig(captured));
+    EXPECT_FALSE(restored.GetSelectionMask().allowGeometry);
+    EXPECT_FALSE(restored.GetSelectionMask().allowLights);
+    EXPECT_TRUE(restored.GetSelectionMask().allowAudio);
+    EXPECT_TRUE(restored.GetSelectionMask().allowColliders);
+    EXPECT_TRUE(restored.IsMeasureActive());
+    EXPECT_EQ(restored.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Angle);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 2u);
+
+    // Invalid measure mode rejects atomically without changing live state.
+    Engine::ViewportConfig bad = captured;
+    bad.MeasureMode = 2;
+    EXPECT_FALSE(restored.ApplyConfig(bad));
+    EXPECT_TRUE(restored.IsMeasureActive());
+    EXPECT_EQ(restored.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Angle);
+    EXPECT_FALSE(restored.GetSelectionMask().allowGeometry);
+
+    // Default config restores the documented mask/measurement defaults.
+    Engine::ViewportConfig defaults;
+    ASSERT_TRUE(restored.ApplyConfig(defaults));
+    EXPECT_TRUE(restored.GetSelectionMask().allowGeometry);
+    EXPECT_FALSE(restored.GetSelectionMask().allowColliders);
+    EXPECT_FALSE(restored.IsMeasureActive());
+    EXPECT_EQ(restored.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Distance);
+    EXPECT_EQ(restored.GetMeasurementState().GetCompletedCount(), 0u);
+
+    // OnUpdate mirrors direct UI/session changes into GetConfig().
+    restored.GetSelectionMask().allowColliders = true;
+    restored.ToggleMeasure();
+    restored.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    restored.OnUpdate(0.0f, false);
+    EXPECT_TRUE(restored.GetConfig().SelectionFilter.allowColliders);
+    EXPECT_TRUE(restored.GetConfig().MeasureEnabled);
+    EXPECT_EQ(restored.GetConfig().MeasureMode, 1);
+}
+
+TEST(ViewportConfigPersistence, EngineEditorSettingsSidecarLifecycle) {
+    const auto dir =
+        std::filesystem::temp_directory_path() / "engine_viewport_tests";
+    std::filesystem::create_directories(dir);
+    const std::string path =
+        (dir / "engine_editor_settings_sidecar.json").string();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    Engine::ViewportSerializer::EditorSettings seed;
+    seed.viewports.push_back(Engine::ViewportConfig{});
+    Engine::ViewportConfig second;
+    second.Name = "second";
+    second.GridSize = 33.0f;
+    seed.viewports.push_back(second);
+    seed.activePreset = "Minimap";
+    seed.uiScale = 1.25f;
+    ASSERT_TRUE(Engine::ViewportSerializer::SaveEditorSettings(seed, path));
+
+    {
+        Engine::EngineEditor editor;
+        editor.SetViewportSettingsPath(path);
+        EXPECT_EQ(editor.GetViewportSettingsPath(), path);
+        ASSERT_TRUE(editor.LoadViewportSettings());
+        editor.GetViewport().SetTool(Engine::ViewportTool::Hand);
+        editor.GetViewport().SetPivotMode(
+            Engine::ViewportPanel::PivotMode::Bounds);
+        editor.GetViewport().SetViewMode(Engine::ViewMode::ShadedWireframe);
+        editor.GetViewport().GetConfig().ShowGrid = false;
+    } // destructor auto-saves live viewport and preserves other entries
+
+    const auto loaded = Engine::ViewportSerializer::LoadEditorSettings(path);
+    ASSERT_EQ(loaded.viewports.size(), 2u);
+    EXPECT_EQ(loaded.viewports[0].ActiveTool, "Hand");
+    EXPECT_EQ(loaded.viewports[0].PivotMode,
+              static_cast<int>(Engine::ViewportPanel::PivotMode::Bounds));
+    EXPECT_EQ(loaded.viewports[0].CurrentMode,
+              Engine::ViewMode::ShadedWireframe);
+    EXPECT_FALSE(loaded.viewports[0].ShowGrid);
+    EXPECT_EQ(loaded.viewports[1].Name, "second");
+    EXPECT_FLOAT_EQ(loaded.viewports[1].GridSize, 33.0f);
+    EXPECT_EQ(loaded.activePreset, "Minimap");
+    EXPECT_FLOAT_EQ(loaded.uiScale, 1.25f);
+
+    Engine::EngineEditor restored;
+    EXPECT_FALSE(restored.SaveViewportSettings());
+    EXPECT_FALSE(restored.LoadViewportSettings());
+    restored.SetViewportSettingsPath(path);
+    ASSERT_TRUE(restored.LoadViewportSettings());
+    EXPECT_EQ(restored.GetViewport().GetTool(), Engine::ViewportTool::Hand);
+    EXPECT_EQ(restored.GetViewport().GetPivotMode(),
+              Engine::ViewportPanel::PivotMode::Bounds);
+    ASSERT_TRUE(restored.SaveViewportSettingsFile(path));
+    EXPECT_FALSE(restored.SaveViewportSettingsFile(""));
+    EXPECT_FALSE(restored.LoadViewportSettingsFile(""));
+    std::filesystem::remove(path, ec);
+}
+
+TEST(ViewportMeasurement, ViewportPanelTogglesRulerState) {
+    Engine::ViewportPanel vp("measure-state");
+    EXPECT_FALSE(vp.IsMeasureActive());
+    vp.ToggleMeasure();
+    EXPECT_TRUE(vp.IsMeasureActive());
+    EXPECT_TRUE(vp.GetMeasurementState().IsEnabled());
+    vp.GetMeasurementState().SetMode(Engine::MeasurementMode::Angle);
+    EXPECT_EQ(vp.GetMeasurementState().GetMode(),
+              Engine::MeasurementMode::Angle);
+    vp.ToggleMeasure();
+    EXPECT_FALSE(vp.IsMeasureActive());
+    EXPECT_FALSE(vp.GetMeasurementState().HasPendingStart());
+}
+
+} // namespace

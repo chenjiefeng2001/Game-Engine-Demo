@@ -22,8 +22,6 @@
 #include "Engine/Core/Resources/ResourceGUID.h"
 #include "Engine/Core/Content/ProjectPaths.h"
 
-#include <nlohmann/json.hpp>
-
 #include <string>
 #include <unordered_map>
 #include <vector>

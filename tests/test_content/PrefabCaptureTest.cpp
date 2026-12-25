@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "Engine/Animation/SkinningComponent.h"
 #include "Engine/Core/Content/PrefabAsset.h"

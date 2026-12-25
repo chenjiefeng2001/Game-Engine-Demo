@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabAsset.h"
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/GameObject/Component.h"
 #include "Engine/Core/GameObject/GameObject.h"

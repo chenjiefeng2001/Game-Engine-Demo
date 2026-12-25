@@ -1,4 +1,5 @@
 #include "Engine/Core/Config.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/Log.h"
 #include <fstream>
 #include <sstream>

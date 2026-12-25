@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabApplyRecord.h"
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/Content/AtomicFile.h"
 #include "Engine/Core/Content/RevisionStore.h"

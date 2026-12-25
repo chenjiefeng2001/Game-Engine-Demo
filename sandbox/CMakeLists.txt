@@ -13,9 +13,14 @@ macro(add_sandbox_asan targetName)
 endmacro()
 
 macro(add_sandbox_executable targetName)
+    list(LENGTH ARGN _sandbox_src_count)
     add_executable(${targetName} ${ARGN})
     target_link_libraries(${targetName} PRIVATE EngineCore)
     add_dependencies(${targetName} SyncSandboxResources)
+    if(_sandbox_src_count GREATER_EQUAL 3)
+        target_precompile_headers(${targetName} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/PCH.h")
+    endif()
+    unset(_sandbox_src_count)
     set_target_properties(${targetName} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${targetName}"
     )

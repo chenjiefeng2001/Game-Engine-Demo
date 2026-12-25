@@ -171,62 +171,9 @@ namespace Engine {
 
         const char* GetComponentTypeName() const override { return "Mesh"; }
 
-        void Serialize(nlohmann::json& json) const override {
-            if (!m_MeshGuid.IsNull()) json["meshGuid"] = m_MeshGuid.ToHex();
-            if (!m_MaterialGuid.IsNull())
-                json["materialGuid"] = m_MaterialGuid.ToHex();
-            json["visible"] = m_Visible;
-            json["roughness"] = m_Roughness;
-            json["metallic"] = m_Metallic;
-        }
+        void Serialize(nlohmann::json& json) const override;
 
-        bool Deserialize(const nlohmann::json& json) override {
-            m_MeshGuid = ResourceGUID::Null;
-            m_MaterialGuid = ResourceGUID::Null;
-            m_Visible = true; // legacy component data had no visible field
-            m_Roughness = 0.5f;
-            m_Metallic = 0.0f;
-            bool visible = true;
-            if (json.contains("visible")) {
-                if (!json["visible"].is_boolean()) return false;
-                visible = json["visible"].get<bool>();
-            }
-            // PBR factors are authored per mesh; absent keys mean legacy data
-            // and keep the documented defaults.
-            auto readFactor = [&](const char* key, float* out) {
-                if (!json.contains(key)) return true;
-                if (!json[key].is_number()) return false;
-                const double parsed = json[key].get<double>();
-                if (!std::isfinite(parsed) || parsed < 0.0 || parsed > 1.0)
-                    return false;
-                *out = static_cast<float>(parsed);
-                return true;
-            };
-            if (!readFactor("roughness", &m_Roughness) ||
-                !readFactor("metallic", &m_Metallic))
-                return false;
-            auto readGuid = [&](const char* key, ResourceGUID* out) {
-                if (!json.contains(key)) return true;
-                if (!json[key].is_string()) return false;
-                const std::string hex = json[key].get<std::string>();
-                if (hex.size() != 32) return false;
-                for (const char c : hex) {
-                    const unsigned char u = static_cast<unsigned char>(c);
-                    if (!std::isxdigit(u)) return false;
-                }
-                const ResourceGUID parsed = ResourceGUID::FromHex(hex);
-                if (parsed.IsNull() &&
-                    hex.find_first_not_of('0') != std::string::npos)
-                    return false;
-                *out = parsed;
-                return true;
-            };
-            if (!readGuid("meshGuid", &m_MeshGuid) ||
-                !readGuid("materialGuid", &m_MaterialGuid))
-                return false;
-            m_Visible = visible;
-            return true;
-        }
+        bool Deserialize(const nlohmann::json& json) override;
 
         // ── 材质属性（简化版，未来可拆为 Material 类） ──
         Vec4 m_Color      = {1.0f, 1.0f, 1.0f, 1.0f};

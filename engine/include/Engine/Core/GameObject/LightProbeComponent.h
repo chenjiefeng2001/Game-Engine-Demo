@@ -70,22 +70,9 @@ namespace Engine {
             }
         }
 
-        void Serialize(nlohmann::json& json) const override {
-            json["enabled"] = Enabled;
-            json["range"] = Range;
-        }
+        void Serialize(nlohmann::json& json) const override;
 
-        bool Deserialize(const nlohmann::json& json) override {
-            if (!json.is_object()) return false;
-            if (json.contains("enabled") && json["enabled"].is_boolean())
-                Enabled = json["enabled"].get<bool>();
-            if (json.contains("range") && json["range"].is_number()) {
-                const float range = json["range"].get<float>();
-                if (std::isfinite(range) && range > 0.0f)
-                    Range = range;
-            }
-            return true;
-        }
+        bool Deserialize(const nlohmann::json& json) override;
     };
 
 } // namespace Engine

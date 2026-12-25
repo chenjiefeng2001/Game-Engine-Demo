@@ -1,4 +1,5 @@
 #include "Engine/Editor/ViewportSerializer.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/Log.h"
 #include <cmath>
 #include <fstream>

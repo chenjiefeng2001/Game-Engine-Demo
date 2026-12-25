@@ -1,4 +1,5 @@
 #include "Engine/Core/Content/PrefabReconciliation.h"
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/Content/PrefabOverrideModel.h"
 

@@ -64,20 +64,9 @@ namespace Engine {
         void SetMeshPath(const std::string& path) { m_MeshPath = path; }
         const std::string& GetMeshPath() const { return m_MeshPath; }
 
-        void Serialize(nlohmann::json& json) const override {
-            json["type"] = "MeshRendererComponent";
-            auto& data = json["data"];
-            data["meshPath"] = m_MeshPath;
-            data["visible"] = m_Visible;
-        }
+        void Serialize(nlohmann::json& json) const override;
 
-        bool Deserialize(const nlohmann::json& json) override {
-            if (!json.contains("data")) return true;
-            const auto& data = json["data"];
-            if (data.contains("meshPath")) m_MeshPath = data["meshPath"].get<std::string>();
-            if (data.contains("visible")) m_Visible = data["visible"];
-            return true;
-        }
+        bool Deserialize(const nlohmann::json& json) override;
 
     private:
         std::string m_MeshPath;

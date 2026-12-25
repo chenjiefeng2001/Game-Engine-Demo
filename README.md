@@ -420,6 +420,22 @@ cmake --build build --target AudioPhysicsSandbox
 
 全部创作能力以“纯逻辑头文件优先 + 可停靠 ImGui 面板”的方式实现：核心算法、数据模型、校验、序列化与撤销均位于引擎层，面板只负责交互与绘制。所有失败路径保持 Fail-Closed（不修改已有状态/输出、错误提示可见），UI 标签使用纯 ASCII、显式表格布局，且面板接入 `PanelVisibility`、`MainMenuBar`、`EditorLayoutSpec` 与 `EngineEditor::SyncPanelVisibility` 双向可见性同步；支持与视口选中对象联动（UV / Material Graph / Animation Timeline / Rig and Skin / Sculpt），并暴露只读 `SelectedName()` 供测试与外部查询。
 
+#### 编译期优化（9.545）
+
+面向 CI `Build` 耗时（占 job 65%–81%）的结构性优化，不改变编辑器行为：
+
+| 优化 | 说明 |
+|------|------|
+| `nlohmann/json_fwd.hpp` | 随仓库提供的自包含前向声明头（与 json.hpp 3.11.3 的 ABI 宏/命名空间完全一致），无需解析 944 KB 的 json.hpp |
+| `Component.h` 去 json 重依赖 | 组件基类仅前向声明 `nlohmann::json`；`LightComponent` / `LightProbeComponent` / `MeshComponent` / `MeshRendererComponent` 的内联序列化实现移入 `ComponentSerialization.cpp`，公共组件头不再拉入 json.hpp |
+| 显式包含清理 | `ContentAsset.h` 删除未使用的 json 包含，`Serializer.h` / `ViewportSerializer.h` 改用 json_fwd，所有真正使用 json 的 .cpp 补上显式 `#include <nlohmann/json.hpp>` |
+| EngineCore PCH 扩容 | `Engine/PCH.h` 预热 `Types.h`、`Log.h`、`MathTypes.h`、`ResourceGUID.h`、`Component.h`、`GameObject.h`、`Scene.h`、json、glm，约 315 个 EngineCore TU 不再逐个解析公共头图 |
+| `EngineVendor` 独立目标 | SPIRV-Cross 10 个源 + D3D12MA 移出 EngineCore 到独立静态库：不加载 EngineCore PCH，非 Debug 构建以 `/O1`（GCC/Clang `-O1`）且静默警告编译 |
+| EditorBridge PCH | `bridge/PCH.h` 预热 json/Scene/GameObject + STL，6 个 bridge TU 共享一次解析 |
+| 测试 PCH | `tests/test_pch.h`（gtest + glm + json + STL，刻意保持 engine-free 避免名字二义）自动注入到 ≥3 个源文件的测试目标；单/双源 target 不摊薄 PCH，不启用 |
+| `test_viewport_gizmo` 拆分 | 14,610 行单体源拆成 8 个子系统 TU（viewport / mesh_edit / uv / material_graph / animation / rig_sculpt / mesh_ops / panels）+ 共享 `test_viewport_gizmo_common.h`，并为该 target 预编译共享头；测试总数仍为 285 |
+| CI 编译缓存 | Linux 构建 job 安装 `ccache` 并用 `actions/cache@v4` 持久化 `~/.cache/ccache`，通过 `CMAKE_C/CXX_COMPILER_LAUNCHER` 接入；平台已带 `sccache` 时优先使用，缺失时 fail-open 普通编译 |
+
 #### 网格编辑增强（9.445–9.544 对象级延伸）
 
 | 组件 | 说明 |
@@ -735,7 +751,7 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 （过滤口径另含 DockLayoutHistory 单独补跑 6/6）。
 真实进程套件需要无并发负载的干净环境；CI 默认跑 Release 全量、native 矩阵与格式门禁。
 
-### Native / DCC 编辑器验证（本地 Debug，9.544）
+### Native / DCC 编辑器验证（本地 Debug，9.545）
 
 当前 `master` 上的 C++ 原生编辑器与 3D 创作工具链回归结果：
 
@@ -744,7 +760,7 @@ dotnet run --project samples/Nova.UI.Playground/Nova.UI.Playground.csproj
 | `test_viewport_gizmo` | **285/285** 通过（覆盖共享基础层、UV 岛平均缩放/球面投影与 More/Less 选择、材质图、时间线含自动切线/采样/帧网格步进吸附/逐关键帧切线模式与自由手柄/可撤销预设/关键帧与轨道剪贴板/轨道排序/裁剪拆分/重定时反转量化精简/标记范围事件含移动重命名改写、绑定蒙皮/权重平滑/矩阵姿势求值/面板姿势与文件往返/姿势剪贴板与 X 镜像/运行时 Skeleton 桥接、雕刻含 Clay/Scrape/Mask/Crease/镜像/遮罩、网格编辑增强、网格比例编辑、平面裁剪/二分切割、区域挤出/内插/Loop 细分/Spin/Screw、顶点 Rip/Split 与合并到活动顶点、面区域分离、翻转三角边、锐边边分离 Edge Split、凸包 Convex Hull、平滑/平直着色、顶点色填充/反转（RGB/RGBA）、高级选择过滤含锐边/关联共面片/内部面/最短路径选择、屏幕矩形/圆形/套索子元素框选、表面/顶点吸附、网格清理/聚类减面/松散部件拆分与分离/按材质分离、网格统计/流形/绕序分析、元素排序、多对象 Join 合并、Twist/Taper/Bend/Displace/径向阵列变形、对象落地/场景表面落地/网格吸附/缩放对齐/选中吸附到活动对象、枢轴感知变换/To Sphere/吸附、Origin to Geometry/3D Cursor、变换烘焙/重置、修改器栈含细分曲面/Cast/Shear/Displace/Screw/EdgeSplit/ConvexHull 持久化、选中绑定与面板状态） |
 | `test_editor_layout` | **11/11** 通过（面板标题唯一性、停靠项、默认可见性与双向可见性同步扫描） |
 | `EditorDemo` | 构建通过 |
-| 全量 Debug 构建 | 通过 |
+| 全量 Debug 构建 | 通过（9.545 编译优化后：EngineVendor 独立目标、EngineCore/EditorBridge/测试/多源 sandbox PCH 生效，`test_viewport_gizmo` 8 TU 并行增量） |
 
 复现命令：
 

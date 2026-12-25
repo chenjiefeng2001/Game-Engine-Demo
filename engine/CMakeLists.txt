@@ -166,9 +166,6 @@ endif()
 if(WIN32)
     target_link_libraries(EngineCore PRIVATE dbghelp.lib d3d12.lib dxgi.lib dxguid.lib)
     target_compile_definitions(EngineCore PUBLIC ENGINE_HAS_D3D12)
-    
-    # D3D12MA 实现文件（INTERFACE 库不编译源码，需要显示添加）
-    target_sources(EngineCore PRIVATE "${PROJECT_SOURCE_DIR}/third_party/d3d12ma/src/D3D12MemAlloc.cpp")
 endif()
 
 # ════════════════════════════════════════════════════════
@@ -197,6 +194,10 @@ else()
 endif()
 
 # ── 预编译头文件加速 ──
+# PCH.h now precompiles both the STL surface and the hot engine header core
+# (Types / Log / MathTypes / GameObject / Scene including nlohmann/json) so the
+# ~315 EngineCore TUs stop re-parsing the same header graph individually.
+# Vendored third-party sources live in EngineVendor and never load this PCH.
 target_precompile_headers(EngineCore PRIVATE include/Engine/PCH.h)
 
 # 确保第三方 include 路径可用（仅添加实际需要的子目录）
@@ -208,12 +209,17 @@ target_include_directories(EngineCore PUBLIC
 )
 
 # ════════════════════════════════════════════════════════
-# SPIRV-Cross 库 — 着色器反射（直接纳入 EngineCore 统一编译）
+# Vendored third-party implementations (SPIRV-Cross + D3D12MA)
 # ════════════════════════════════════════════════════════
-# 将 SPIRV-Cross 源文件直接加入 EngineCore，而非独立静态库。
-# 这样避免了 MSVC 单独库目标不继承根项目 /MDd 运行时的问题。
+# Compiled into their own static library instead of being inline sources of
+# EngineCore so they:
+#   1. do not pull the EngineCore PCH into every third-party TU;
+#   2. compile at reduced optimization in non-Debug builds (they dominate
+#      clean Release builds and are not hot during engine iteration);
+#   3. stay out of EngineCore's incremental rebuild surface.
+set(ENGINE_VENDOR_SOURCES "")
 if(EXISTS "${PROJECT_SOURCE_DIR}/third_party/spirv-cross/spirv_cross.cpp")
-    target_sources(EngineCore PRIVATE
+    list(APPEND ENGINE_VENDOR_SOURCES
         "${PROJECT_SOURCE_DIR}/third_party/spirv-cross/spirv_cross.cpp"
         "${PROJECT_SOURCE_DIR}/third_party/spirv-cross/spirv_cross_parsed_ir.cpp"
         "${PROJECT_SOURCE_DIR}/third_party/spirv-cross/spirv_glsl.cpp"
@@ -227,7 +233,36 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/third_party/spirv-cross/spirv_cross.cpp")
     )
     target_include_directories(EngineCore PUBLIC "${PROJECT_SOURCE_DIR}/third_party/spirv-cross")
     target_compile_definitions(EngineCore PUBLIC ENGINE_HAS_SPIRV_CROSS)
-    message(STATUS "SPIRV-Cross sources: integrated directly into EngineCore")
+    message(STATUS "SPIRV-Cross sources: integrated via EngineVendor")
+endif()
+if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/third_party/d3d12ma/src/D3D12MemAlloc.cpp")
+    list(APPEND ENGINE_VENDOR_SOURCES
+        "${PROJECT_SOURCE_DIR}/third_party/d3d12ma/src/D3D12MemAlloc.cpp"
+    )
+endif()
+
+if(ENGINE_VENDOR_SOURCES)
+    add_library(EngineVendor STATIC ${ENGINE_VENDOR_SOURCES})
+    target_include_directories(EngineVendor PRIVATE
+        "${PROJECT_SOURCE_DIR}/third_party"
+        "${PROJECT_SOURCE_DIR}/third_party/spirv-cross"
+    )
+    if(WIN32 AND TARGET d3d12ma)
+        target_link_libraries(EngineVendor PRIVATE d3d12ma)
+    endif()
+    if(MSVC)
+        target_compile_options(EngineVendor PRIVATE
+            /w
+            "$<$<NOT:$<CONFIG:Debug>>:/O1>"
+        )
+    else()
+        target_compile_options(EngineVendor PRIVATE
+            -w
+            "$<$<NOT:$<CONFIG:Debug>>:-O1>"
+        )
+    endif()
+    target_link_libraries(EngineCore PRIVATE EngineVendor)
+    message(STATUS "EngineVendor sources: ${ENGINE_VENDOR_SOURCES}")
 endif()
 
 # ════════════════════════════════════════════════════════

@@ -1,4 +1,5 @@
 #include "EngineHost.h"
+#include <nlohmann/json.hpp>
 #include "EditorScriptHost.h"
 #include "PresentationSurfaceD3D12.h"
 #include "SharedTextureProducerD3D11.h"

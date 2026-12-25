@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "Engine/Core/Content/PrefabSerialization.h"
 
@@ -17,7 +18,7 @@ ResourceGUID Guid(const char* hex) {
     return ResourceGUID::FromHex(hex);
 }
 
-PrefabComponentData Component(const std::string& type,
+PrefabComponentData MakePrefabComponent(const std::string& type,
                               nlohmann::json data) {
     return PrefabComponentData{type, std::move(data)};
 }
@@ -32,7 +33,7 @@ PrefabModel BasicModel() {
     root.name = "Root";
     root.localTransform.position = Vec3(1.f, 2.f, 3.f);
     root.localTransform.scale = Vec3(2.f, 2.f, 2.f);
-    root.components.push_back(Component(
+    root.components.push_back(MakePrefabComponent(
         "Mesh", {{"meshGuid", "fedcba9876543210fedcba9876543210"}}));
     model.entities.push_back(std::move(root));
 
@@ -48,11 +49,11 @@ PrefabModel BasicModel() {
 PrefabModel AllComponentsModel() {
     PrefabModel model = BasicModel();
     model.entities[0].components = {
-        Component("Camera", {{"enabled", true},
+        MakePrefabComponent("Camera", {{"enabled", true},
                              {"zoom", 1.0},
                              {"viewport", ""},
                              {"bounds", ""}}),
-        Component("Collider", {{"enabled", true},
+        MakePrefabComponent("Collider", {{"enabled", true},
                                {"shape", "Circle"},
                                {"radius", 0.5},
                                {"halfX", 0.5},
@@ -60,12 +61,12 @@ PrefabModel AllComponentsModel() {
                                {"isSensor", false},
                                {"category", 1},
                                {"mask", 65535}}),
-        Component("Mesh", {{"meshGuid",
+        MakePrefabComponent("Mesh", {{"meshGuid",
                             "fedcba9876543210fedcba9876543210"}}),
-        Component("RigidBody", {{"motionType", "Dynamic"},
+        MakePrefabComponent("RigidBody", {{"motionType", "Dynamic"},
                                 {"linearDamping", 0.0},
                                 {"angularDamping", 0.0}}),
-        Component("Skinning", {{"visible", true}}),
+        MakePrefabComponent("Skinning", {{"visible", true}}),
     };
     return model;
 }
@@ -96,7 +97,7 @@ TEST(PrefabSerialization, WriterIsDeterministicAndDigestIsStable) {
 
 TEST(PrefabSerialization, RoundTripPreservesAllPersistedFields) {
     PrefabModel model = AllComponentsModel();
-    model.entities[0].components.push_back(Component(
+    model.entities[0].components.push_back(MakePrefabComponent(
         "Mesh", {{"meshGuid", "11111111111111111111111111111111"}}));
     // Duplicate Mesh type is invalid; remove the earlier Mesh before writing.
     model.entities[0].components.erase(
@@ -104,7 +105,7 @@ TEST(PrefabSerialization, RoundTripPreservesAllPersistedFields) {
                        model.entities[0].components.end(),
                        [](const PrefabComponentData& c) { return c.type == "Mesh"; }),
         model.entities[0].components.end());
-    model.entities[0].components.push_back(Component(
+    model.entities[0].components.push_back(MakePrefabComponent(
         "Mesh", {{"meshGuid", "11111111111111111111111111111111"}}));
     std::sort(model.entities[0].components.begin(),
               model.entities[0].components.end(),
@@ -321,7 +322,7 @@ TEST(PrefabSerialization, ReaderRejectsInvalidComponentSchemas) {
 
     auto duplicate = AllComponentsModel();
     duplicate.entities[0].components.push_back(
-        Component("Camera", {{"enabled", true},
+        MakePrefabComponent("Camera", {{"enabled", true},
                              {"zoom", 1.0},
                              {"viewport", ""},
                              {"bounds", ""}}));
@@ -342,7 +343,7 @@ TEST(PrefabSerialization, ReaderRejectsNestedSkinningViolations) {
                            {"indices", nlohmann::json::array()}};
     skin["animation"] = {{"duration", 0}, {"localTime", 0}, {"playing", false},
                          {"timeScale", 1}, {"tracks", nlohmann::json::array()}};
-    model.entities[0].components = {Component("Skinning", skin)};
+    model.entities[0].components = {MakePrefabComponent("Skinning", skin)};
     auto written = WritePrefab(model);
     ASSERT_TRUE(written.ok) << written.error;
     auto doc = nlohmann::json::parse(written.bytes);

@@ -1,0 +1,942 @@
+#include "test_viewport_gizmo_common.h"
+
+namespace {
+
+TEST(SculptPanel, InitializesAndHidesByDefault) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    EXPECT_FALSE(panel.IsVisible());
+    panel.SetVisible(true);
+    EXPECT_TRUE(panel.IsVisible());
+    EXPECT_FALSE(panel.Mesh().vertices.empty());
+    EXPECT_TRUE(panel.SelectedName().empty());
+}
+
+TEST(SculptPanel, BrushDabStrokeAndBounds) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    // Default brush: Draw, radius 1, strength 0.5, falloff 2, no mirror.
+    EXPECT_EQ(panel.Brush().type, S::SculptBrushType::Draw);
+    EXPECT_FLOAT_EQ(panel.Brush().radius, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Brush().strength, 0.5f);
+    EXPECT_FLOAT_EQ(panel.Brush().falloff, 2.0f);
+    ASSERT_TRUE(panel.Mesh().IsValid());
+
+    // Default triangle normals are (0,-1,0): a Draw dab at vertex 0 pushes
+    // it 0.5 along -Y; vertices 1 and 2 are outside the radius.
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[2].position.y, 0.0f, 1e-5f);
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-5f);
+
+    // Invalid brush parameters / centres / mesh reject and restore.
+    const S::EditorSculptMesh painted = panel.Mesh();
+    EXPECT_FALSE(panel.ApplySculptDab(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    panel.Brush().radius = 0.0f;
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().radius = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().radius = 1.0f;
+    panel.Brush().strength = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().strength = 0.5f;
+    panel.Brush().falloff = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Brush().falloff = 2.0f;
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    panel.Mesh() = painted;
+    EXPECT_EQ(panel.Mesh().vertices[0].position.y, painted.vertices[0].position.y);
+
+    // Stroke lifecycle on a single-vertex mesh with a +Z normal.
+    S::EditorSculptMesh single;
+    single.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                       Engine::Vec3(0, 0, 1), 0.0f, false}};
+    single.triangles = {};
+    ASSERT_TRUE(single.IsValid());
+    panel.Mesh() = single;
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_FALSE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_FALSE(panel.EndStroke());
+    EXPECT_FALSE(panel.CancelStroke());
+    // Invalid arguments never start a stroke.
+    EXPECT_FALSE(panel.BeginStrokeAt(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0)));
+    EXPECT_FALSE(panel.IsStrokeActive());
+    panel.Brush().radius = 0.0f;
+    EXPECT_FALSE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_FALSE(panel.IsStrokeActive());
+    panel.Brush().radius = 1.0f;
+
+    ASSERT_TRUE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    EXPECT_TRUE(panel.IsStrokeActive());
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+    ASSERT_TRUE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    ASSERT_TRUE(panel.EndStroke());
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_TRUE(panel.Stroke().points.empty());
+    // Dab 1: z = 0.5; dab 2 at distance 0.5 -> falloff 0.25 -> +0.125.
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.z, 0.625f, 1e-5f);
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.EndStroke());
+
+    // Cancel discards pending points and leaves the mesh untouched.
+    panel.Mesh() = single;
+    ASSERT_TRUE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    EXPECT_TRUE(panel.CancelStroke());
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_TRUE(panel.Stroke().points.empty());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.z, 0.0f);
+    EXPECT_FALSE(panel.CancelStroke());
+
+    // RecomputeSculptBounds: single point, extent, empty mesh.
+    Engine::Vec3 boundsMin(9, 9, 9);
+    Engine::Vec3 boundsMax(9, 9, 9);
+    S::RecomputeSculptBounds(single, boundsMin, boundsMax);
+    EXPECT_FLOAT_EQ(boundsMin.x, 0.0f);
+    EXPECT_FLOAT_EQ(boundsMax.z, 0.0f);
+    S::EditorSculptMesh spread;
+    spread.vertices = {
+        S::SculptVertex{Engine::Vec3(-2, 1, -3), Engine::Vec3(0, 1, 0), 0, false},
+        S::SculptVertex{Engine::Vec3(4, -5, 6), Engine::Vec3(0, 1, 0), 0, false}};
+    S::RecomputeSculptBounds(spread, boundsMin, boundsMax);
+    EXPECT_FLOAT_EQ(boundsMin.x, -2.0f);
+    EXPECT_FLOAT_EQ(boundsMin.y, -5.0f);
+    EXPECT_FLOAT_EQ(boundsMin.z, -3.0f);
+    EXPECT_FLOAT_EQ(boundsMax.x, 4.0f);
+    EXPECT_FLOAT_EQ(boundsMax.y, 1.0f);
+    EXPECT_FLOAT_EQ(boundsMax.z, 6.0f);
+    S::EditorSculptMesh emptySculpt;
+    S::RecomputeSculptBounds(emptySculpt, boundsMin, boundsMax);
+    EXPECT_FLOAT_EQ(boundsMin.x, 0.0f);
+    EXPECT_FLOAT_EQ(boundsMax.x, 0.0f);
+}
+
+TEST(SculptPanel, ViewportPickingMapsToBrushCenter) {
+    namespace S = Engine::Sculpt;
+    Engine::Vec3 center(99, 99, 99);
+    // Center of a 400x200 viewport maps to sculpt origin.
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        200.0f, 100.0f, 400.0f, 200.0f, center));
+    EXPECT_FLOAT_EQ(center.x, 0.0f);
+    EXPECT_FLOAT_EQ(center.y, 0.0f);
+    EXPECT_FLOAT_EQ(center.z, 0.0f);
+    // Top-left corner: (-5, 0, -2.5) at 40 px/unit.
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        0.0f, 0.0f, 400.0f, 200.0f, center));
+    EXPECT_FLOAT_EQ(center.x, -5.0f);
+    EXPECT_FLOAT_EQ(center.y, 0.0f);
+    EXPECT_FLOAT_EQ(center.z, -2.5f);
+    // Bottom-right corner: (+5, 0, +2.5).
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        400.0f, 200.0f, 400.0f, 200.0f, center));
+    EXPECT_FLOAT_EQ(center.x, 5.0f);
+    EXPECT_FLOAT_EQ(center.z, 2.5f);
+    // Custom pixelsPerUnit: 20 px right / 40 px up at 20 px/unit.
+    ASSERT_TRUE(S::SculptPanel::ViewportPointToBrushCenter(
+        220.0f, 60.0f, 400.0f, 200.0f, center, 20.0f));
+    EXPECT_FLOAT_EQ(center.x, 1.0f);
+    EXPECT_FLOAT_EQ(center.z, -2.0f);
+
+    // Rejections leave the output untouched.
+    center = Engine::Vec3(7, 8, 9);
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        -1.0f, 10.0f, 400.0f, 200.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 201.0f, 400.0f, 200.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, 0.0f, 200.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, 400.0f, -1.0f, center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, 400.0f, 200.0f, center, 0.0f));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        std::numeric_limits<float>::quiet_NaN(), 10.0f, 400.0f, 200.0f,
+        center));
+    EXPECT_FALSE(S::SculptPanel::ViewportPointToBrushCenter(
+        10.0f, 10.0f, std::numeric_limits<float>::infinity(), 200.0f,
+        center));
+    EXPECT_FLOAT_EQ(center.x, 7.0f);
+    EXPECT_FLOAT_EQ(center.y, 8.0f);
+    EXPECT_FLOAT_EQ(center.z, 9.0f);
+
+    // PickBrushCenterAt updates the panel's BrushCenter; invalid picks leave
+    // it unchanged.
+    S::SculptPanel panel;
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, 0.0f);
+    ASSERT_TRUE(panel.PickBrushCenterAt(240.0f, 60.0f, 400.0f, 200.0f));
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().y, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+    EXPECT_FALSE(panel.PickBrushCenterAt(-5.0f, 10.0f, 400.0f, 200.0f));
+    EXPECT_FALSE(panel.PickBrushCenterAt(10.0f, 10.0f, 0.0f, 200.0f));
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+}
+
+TEST(SculptPanel, ViewportDragStroke) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    // Invalid viewport points reject without starting a stroke.
+    EXPECT_FALSE(panel.BeginViewportStrokeAt(-1.0f, 10.0f, 400.0f, 200.0f));
+    EXPECT_FALSE(panel.BeginViewportStrokeAt(10.0f, 10.0f, 0.0f, 200.0f));
+    EXPECT_FALSE(panel.IsStrokeActive());
+    // Appending before a stroke has begun rejects.
+    EXPECT_FALSE(
+        panel.AppendViewportStrokePointAt(240.0f, 60.0f, 400.0f, 200.0f));
+
+    // Begin at local (240,60) -> brush center (1, 0, -1) = vertex 1.
+    ASSERT_TRUE(panel.BeginViewportStrokeAt(240.0f, 60.0f, 400.0f, 200.0f));
+    EXPECT_TRUE(panel.IsStrokeActive());
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().y, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].position.z, -1.0f);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].brush.center.x, 1.0f);
+    EXPECT_EQ(panel.Stroke().points[0].brush.type, S::SculptBrushType::Draw);
+
+    // Repeated point at the same spot is skipped (no duplicate stroke point).
+    EXPECT_FALSE(
+        panel.AppendViewportStrokePointAt(240.0f, 60.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+
+    // Append at local (200,140) -> brush center (0, 0, 1) = vertex 2.
+    ASSERT_TRUE(
+        panel.AppendViewportStrokePointAt(200.0f, 140.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, 1.0f);
+
+    // Invalid append rejects but keeps the stroke intact.
+    EXPECT_FALSE(
+        panel.AppendViewportStrokePointAt(500.0f, 10.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+
+    // End applies both dabs along the ctor (0,-1,0) normals and recomputes.
+    ASSERT_TRUE(panel.EndStroke());
+    EXPECT_FALSE(panel.IsStrokeActive());
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.y, -0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[2].position.y, -0.5f, 1e-5f);
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-5f);
+}
+
+TEST(SculptPanel, UndoRedoStack) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    EXPECT_FALSE(panel.CanUndo());
+    EXPECT_FALSE(panel.CanRedo());
+    EXPECT_FALSE(panel.Undo());
+    EXPECT_FALSE(panel.Redo());
+    EXPECT_EQ(panel.UndoDepth(), 0u);
+    EXPECT_EQ(panel.RedoDepth(), 0u);
+
+    // First dab records one undo step.
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_TRUE(panel.CanUndo());
+    EXPECT_FALSE(panel.CanRedo());
+    EXPECT_EQ(panel.UndoDepth(), 1u);
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+
+    // Undo restores the pre-dab mesh; redo re-applies it.
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 0.0f);
+    EXPECT_FALSE(panel.CanUndo());
+    EXPECT_TRUE(panel.CanRedo());
+    EXPECT_EQ(panel.RedoDepth(), 1u);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+    EXPECT_TRUE(panel.CanUndo());
+    EXPECT_FALSE(panel.CanRedo());
+
+    // A new edit clears the redo stack.
+    ASSERT_TRUE(panel.Undo());
+    ASSERT_TRUE(panel.CanRedo());
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_FALSE(panel.CanRedo());
+    EXPECT_EQ(panel.UndoDepth(), 1u);
+
+    // A whole stroke (Begin + Append + End) records a single undo step.
+    S::EditorSculptMesh single;
+    single.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                       Engine::Vec3(0, 0, 1), 0.0f, false}};
+    single.triangles = {};
+    panel.Mesh() = single;
+    const size_t undoBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(panel.AppendStrokePointAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(panel.EndStroke());
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.z, 0.625f, 1e-5f);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.z, 0.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.z, 0.625f, 1e-5f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // ClearMask on an all-zero mask changes nothing and records no history;
+    // InvertMask changes the mask and records undo.
+    const size_t maskBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.ClearMask());
+    EXPECT_EQ(panel.UndoDepth(), maskBefore);
+    ASSERT_TRUE(panel.InvertMask());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), maskBefore + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_EQ(panel.UndoDepth(), maskBefore);
+    EXPECT_FALSE(panel.BlurMask(0));
+    EXPECT_FALSE(panel.SmoothMesh(0));
+    EXPECT_EQ(panel.UndoDepth(), maskBefore);
+
+    // Undo history is bounded at kMaxUndoDepth.
+    S::SculptPanel capped;
+    S::EditorSculptMesh cappedSingle;
+    cappedSingle.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                             Engine::Vec3(0, 0, 1), 0.0f,
+                                             false}};
+    cappedSingle.triangles = {};
+    capped.Mesh() = cappedSingle;
+    EXPECT_EQ(S::SculptPanel::kMaxUndoDepth, size_t{32});
+    for (int i = 0; i < 40; ++i) ASSERT_TRUE(capped.InvertMask());
+    EXPECT_EQ(capped.UndoDepth(), S::SculptPanel::kMaxUndoDepth);
+    for (size_t i = 0; i < S::SculptPanel::kMaxUndoDepth; ++i)
+        ASSERT_TRUE(capped.Undo());
+    EXPECT_FALSE(capped.CanUndo());
+    EXPECT_FALSE(capped.Undo());
+    // 40 toggles (mask 0) and 32 undos land on the state after 8 toggles.
+    EXPECT_FLOAT_EQ(capped.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_EQ(capped.RedoDepth(), S::SculptPanel::kMaxUndoDepth);
+    ASSERT_TRUE(capped.Redo());
+    EXPECT_FLOAT_EQ(capped.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_EQ(capped.UndoDepth(), 1u);
+    EXPECT_EQ(capped.RedoDepth(), S::SculptPanel::kMaxUndoDepth - 1u);
+}
+
+TEST(SculptPanel, ApplyToSelectedMesh) {
+    namespace S = Engine::Sculpt;
+    using Engine::Vertex3D;
+    using Engine::Vec2;
+    using Engine::Vec3;
+    using Engine::Vec4;
+
+    // Target triangle with attributes that must survive a topology match.
+    std::vector<Vertex3D> verts(3);
+    verts[0].position = Vec3(0, 0, 0);
+    verts[1].position = Vec3(1, 0, 0);
+    verts[2].position = Vec3(0, 1, 0);
+    for (Vertex3D& v : verts) {
+        v.normal = Vec3(0, 0, 1);
+        v.texCoord = Vec2(0.25f, 0.75f);
+        v.color = Vec4(0.1f, 0.2f, 0.3f, 1.0f);
+    }
+    auto mesh = std::make_shared<Engine::Mesh>(verts,
+                                               std::vector<uint32>{0, 1, 2});
+    ASSERT_TRUE(mesh->IsValid());
+
+    S::SculptPanel panel;
+    // No bound target mesh -> reject.
+    EXPECT_FALSE(panel.ApplyToSelectedMesh());
+
+    ASSERT_TRUE(panel.SyncTarget(mesh, "Tri"));
+    // Default sculpt mesh: 3 vertices with identical indices {0,1,2}.
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+    ASSERT_EQ(panel.Mesh().triangles, (std::vector<uint32>{0, 1, 2}));
+    ASSERT_TRUE(panel.ApplyToSelectedMesh());
+    ASSERT_EQ(mesh->GetVertexCount(), 3u);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.x, -1.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.y, 0.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].position.z, -1.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[1].position.x, 1.0f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[2].position.z, 1.0f);
+    // Sculpt normals (winding gives -Y) and preserved per-vertex attributes.
+    EXPECT_NEAR(mesh->GetVertices()[0].normal.y, -1.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].texCoord.x, 0.25f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].texCoord.y, 0.75f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].color.z, 0.3f);
+    EXPECT_TRUE(mesh->IsValid());
+
+    // A sculpt dab on vertex 0 flows back through ApplyToSelectedMesh.
+    ASSERT_TRUE(panel.ApplySculptDab(Vec3(-1, 0, -1)));
+    ASSERT_TRUE(panel.ApplyToSelectedMesh());
+    EXPECT_NEAR(mesh->GetVertices()[0].position.y, -0.5f, 1e-5f);
+    EXPECT_FLOAT_EQ(mesh->GetVertices()[0].texCoord.y, 0.75f);
+
+    // Topology mismatch: target is replaced and stale spans/flags are cleared.
+    std::vector<Vertex3D> quadVerts(4);
+    quadVerts[0].position = Vec3(0, 0, 0);
+    quadVerts[1].position = Vec3(1, 0, 0);
+    quadVerts[2].position = Vec3(1, 1, 0);
+    quadVerts[3].position = Vec3(0, 1, 0);
+    auto quad = std::make_shared<Engine::Mesh>(
+        quadVerts, std::vector<uint32>{0, 1, 2, 0, 2, 3});
+    quad->SetVertexFlags({1, 2, 3, 4});
+    Engine::MeshSpan span;
+    span.firstIndex = 0;
+    span.indexCount = 6;
+    quad->SetSpans({span});
+    ASSERT_TRUE(quad->IsValid());
+    ASSERT_TRUE(panel.SyncTarget(quad, "Quad"));
+    ASSERT_TRUE(panel.ApplyToSelectedMesh());
+    EXPECT_EQ(quad->GetVertexCount(), 3u);
+    EXPECT_EQ(quad->GetIndices(), (std::vector<uint32>{0, 1, 2}));
+    EXPECT_TRUE(quad->GetSpans().empty());
+    EXPECT_TRUE(quad->GetVertexFlags().empty());
+    EXPECT_TRUE(quad->IsValid());
+
+    // Invalid sculpt mesh or empty triangle list reject without touching the
+    // target mesh.
+    const auto before = quad->GetVertices();
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.ApplyToSelectedMesh());
+    panel.Mesh().triangles = {};
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_FALSE(panel.ApplyToSelectedMesh());
+    EXPECT_FLOAT_EQ(quad->GetVertices()[0].position.x,
+                    before[0].position.x);
+
+    // Pure conversion helper.
+    S::EditorSculptMesh sculpture;
+    sculpture.vertices = {
+        S::SculptVertex{Vec3(1, 2, 3), Vec3(0, 0, 1), 0.25f, false},
+        S::SculptVertex{Vec3(4, 5, 6), Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Vec3(7, 8, 9), Vec3(1, 0, 0), 0.0f, false}};
+    sculpture.triangles = {0, 2, 1};
+    Engine::Mesh converted;
+    ASSERT_TRUE(S::ConvertSculptMeshToEngineMesh(sculpture, converted));
+    ASSERT_EQ(converted.GetVertexCount(), 3u);
+    EXPECT_FLOAT_EQ(converted.GetVertices()[0].position.y, 2.0f);
+    EXPECT_FLOAT_EQ(converted.GetVertices()[0].normal.z, 1.0f);
+    EXPECT_FLOAT_EQ(converted.GetVertices()[1].normal.y, 1.0f);
+    EXPECT_EQ(converted.GetIndices(), (std::vector<uint32>{0, 2, 1}));
+    EXPECT_TRUE(converted.IsValid());
+    S::EditorSculptMesh emptySculpt;
+    Engine::Mesh untouched;
+    EXPECT_FALSE(S::ConvertSculptMeshToEngineMesh(emptySculpt, untouched));
+    EXPECT_FALSE(untouched.IsValid());
+}
+
+TEST(SculptPanel, ImportSelectedMeshAndLoadFileUndo) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    // No bound scene mesh -> reject.
+    EXPECT_FALSE(panel.ImportSelectedMesh());
+
+    std::vector<Engine::Vertex3D> verts(3);
+    verts[0].position = Engine::Vec3(0, 1, 2);
+    verts[1].position = Engine::Vec3(3, 4, 5);
+    verts[2].position = Engine::Vec3(6, 7, 8);
+    for (Engine::Vertex3D& v : verts) v.normal = Engine::Vec3(0, 0, 1);
+    auto scene = std::make_shared<Engine::Mesh>(verts,
+                                                std::vector<uint32>{0, 1, 2});
+    ASSERT_TRUE(scene->IsValid());
+    ASSERT_TRUE(panel.SyncTarget(scene, "TriObj"));
+
+    // Import replaces the sculpt mesh and records one undo step.
+    const size_t undoBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.ImportSelectedMesh());
+    EXPECT_EQ(panel.Mesh().name, "TriObj");
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.x, 0.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].position.y, 4.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[2].position.z, 8.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_FALSE(panel.Mesh().vertices[0].locked);
+    EXPECT_TRUE(panel.Mesh().IsValid());
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+    // Undo restores the default sculpt triangle; redo re-imports.
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.x, -1.0f);
+    EXPECT_EQ(panel.Mesh().name, "SculptMesh");
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.x, 0.0f);
+
+    // Importing the same mesh again leaves the undo history untouched.
+    ASSERT_TRUE(panel.ImportSelectedMesh());
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // File load: save the current sculpt mesh, perturb it, load it back.
+    const std::string path = "sculpt_panel_load_test.json";
+    ASSERT_TRUE(S::SaveSculptMeshToFile(panel.Mesh(), path));
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(0, 1, 2)));
+    const Engine::Vec3 moved = panel.Mesh().vertices[0].position;
+    EXPECT_NE(moved.y, 1.0f);
+    // Invalid path rejects without changing the mesh.
+    EXPECT_FALSE(panel.LoadMeshFile("sculpt_missing_file_xyz.json"));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, moved.y);
+    // Valid file restores the saved mesh and records one undo step.
+    const size_t undoBeforeLoad = panel.UndoDepth();
+    ASSERT_TRUE(panel.LoadMeshFile(path));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoBeforeLoad + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, moved.y);
+}
+
+TEST(SculptPanel, GrabBrushUsesExplicitAndStrokeDelta) {
+    namespace S = Engine::Sculpt;
+    // Explicit grabDelta via the brush parameters drives Grab dabs.
+    S::SculptPanel dabPanel;
+    S::EditorSculptMesh single;
+    single.vertices = {S::SculptVertex{Engine::Vec3(0, 0, 0),
+                                       Engine::Vec3(0, 0, 1), 0.0f, false}};
+    single.triangles = {};
+    dabPanel.Mesh() = single;
+    dabPanel.Brush().type = S::SculptBrushType::Grab;
+    dabPanel.Brush().radius = 1.0f;
+    dabPanel.Brush().strength = 1.0f;
+    dabPanel.Brush().falloff = 2.0f;
+    dabPanel.Brush().grabDelta = Engine::Vec3(0.5f, 0.0f, 0.0f);
+    ASSERT_TRUE(dabPanel.ApplySculptDab(Engine::Vec3(0, 0, 0)));
+    EXPECT_NEAR(dabPanel.Mesh().vertices[0].position.x, 0.5f, 1e-5f);
+
+    // Viewport drag: appended stroke points carry the drag delta from the
+    // previous point as grabDelta.
+    S::SculptPanel panel;
+    panel.Brush().type = S::SculptBrushType::Grab;
+    panel.Brush().radius = 2.0f;
+    panel.Brush().strength = 1.0f;
+    panel.Brush().falloff = 2.0f;
+    panel.Brush().grabDelta = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    // Local px (160,60) -> world (-1,0,-1) = vertex 0.
+    ASSERT_TRUE(panel.BeginViewportStrokeAt(160.0f, 60.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 1u);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[0].brush.grabDelta.x, 0.0f);
+    // Local px (180,60) -> world (-0.5,0,-1): drag delta (+0.5, 0, 0).
+    ASSERT_TRUE(
+        panel.AppendViewportStrokePointAt(180.0f, 60.0f, 400.0f, 200.0f));
+    ASSERT_EQ(panel.Stroke().points.size(), 2u);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[1].brush.grabDelta.x, 0.5f);
+    EXPECT_FLOAT_EQ(panel.Stroke().points[1].brush.grabDelta.y, 0.0f);
+    ASSERT_TRUE(panel.EndStroke());
+    // v0 dist 0.5 from (-0.5,0,-1): falloff (1-0.25)^2 = 0.5625 ->
+    // x = -1 + 0.5*0.5625 = -0.71875.
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, -0.71875f, 1e-5f);
+    // v1 dist 1.5: falloff (1-0.75)^2 = 0.0625 -> x = 1 + 0.03125.
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.x, 1.03125f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[2].position.x, 0.0f, 1e-5f);
+
+    // Non-viewport stroke points behave the same way.
+    S::SculptPanel strokePanel;
+    strokePanel.Mesh() = single;
+    strokePanel.Brush().type = S::SculptBrushType::Grab;
+    strokePanel.Brush().radius = 1.0f;
+    strokePanel.Brush().strength = 1.0f;
+    strokePanel.Brush().falloff = 2.0f;
+    strokePanel.Brush().grabDelta = Engine::Vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(strokePanel.BeginStrokeAt(Engine::Vec3(0, 0, 0)));
+    ASSERT_TRUE(strokePanel.AppendStrokePointAt(Engine::Vec3(0.5f, 0, 0)));
+    ASSERT_EQ(strokePanel.Stroke().points.size(), 2u);
+    EXPECT_FLOAT_EQ(strokePanel.Stroke().points[1].brush.grabDelta.x, 0.5f);
+    ASSERT_TRUE(strokePanel.EndStroke());
+    // Vertex (0,0,0), centre (0.5,0,0), radius 1 -> falloff 0.25 -> 0.125.
+    EXPECT_NEAR(strokePanel.Mesh().vertices[0].position.x, 0.125f, 1e-5f);
+}
+
+TEST(SculptPanel, LockVerticesInRadiusAndAll) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+    const size_t undoStart = panel.UndoDepth();
+
+    // Lock only vertex 0 (within 0.5 of (-1,0,-1)).
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, true));
+    EXPECT_TRUE(panel.Mesh().vertices[0].locked);
+    EXPECT_FALSE(panel.Mesh().vertices[1].locked);
+    EXPECT_FALSE(panel.Mesh().vertices[2].locked);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+
+    // Re-locking the same vertex changes nothing -> no extra undo step.
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, true));
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+
+    // Locked vertices are skipped by sculpt brushes.
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 0.0f);
+
+    // Unlock restores sculpting; undo brings the lock back.
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, false));
+    EXPECT_FALSE(panel.Mesh().vertices[0].locked);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 2u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_TRUE(panel.Mesh().vertices[0].locked);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_FALSE(panel.Mesh().vertices[0].locked);
+
+    // Lock all, then unlock all.
+    ASSERT_TRUE(panel.SetAllVerticesLocked(true));
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_TRUE(v.locked);
+    const size_t undoAllLocked = panel.UndoDepth();
+    ASSERT_TRUE(panel.SetAllVerticesLocked(true)); // no change
+    EXPECT_EQ(panel.UndoDepth(), undoAllLocked);
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].position.y, 0.0f);
+
+    ASSERT_TRUE(panel.SetAllVerticesLocked(false));
+    for (const S::SculptVertex& v : panel.Mesh().vertices)
+        EXPECT_FALSE(v.locked);
+    ASSERT_TRUE(panel.ApplySculptDab(Engine::Vec3(-1, 0, -1)));
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.y, -0.5f, 1e-5f);
+
+    // Invalid inputs reject.
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 1.0f,
+        true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), 0.0f, true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), -1.0f, true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), std::numeric_limits<float>::quiet_NaN(),
+        true));
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(panel.SetAllVerticesLocked(true));
+    EXPECT_FALSE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(0, 0, 0), 5.0f, true));
+}
+
+TEST(SculptPanel, PaintMaskInRadiusRespectsLocks) {
+    namespace S = Engine::Sculpt;
+    S::SculptPanel panel;
+    ASSERT_EQ(panel.Mesh().vertices.size(), 3u);
+
+    // Direct helper: locked vertices keep their mask; the rest get the
+    // clamped value inside the radius.
+    S::EditorSculptMesh helperMesh;
+    helperMesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.25f,
+                        true},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(5, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false}};
+    EXPECT_TRUE(
+        S::PaintSculptMask(helperMesh, Engine::Vec3(0, 0, 0), 2.0f, 2.0f));
+    EXPECT_FLOAT_EQ(helperMesh.vertices[0].mask, 0.25f); // locked: untouched
+    EXPECT_FLOAT_EQ(helperMesh.vertices[1].mask, 1.0f);  // clamped to 1
+    EXPECT_FLOAT_EQ(helperMesh.vertices[2].mask, 0.0f);  // outside radius
+    // Invalid inputs reject.
+    EXPECT_FALSE(
+        S::PaintSculptMask(helperMesh, Engine::Vec3(0, 0, 0), 0.0f, 0.5f));
+    EXPECT_FALSE(S::PaintSculptMask(
+        helperMesh, Engine::Vec3(0, 0, 0),
+        std::numeric_limits<float>::quiet_NaN(), 0.5f));
+    EXPECT_FALSE(S::PaintSculptMask(
+        helperMesh, Engine::Vec3(0, 0, 0), 1.0f,
+        std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(S::PaintSculptMask(
+        helperMesh, Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0),
+        1.0f, 0.5f));
+
+    // Panel: lock vertex 0; paint radius 2.5 at (-1,0,-1) -> only v1 (dist 2)
+    // and v2 (dist sqrt(5)) receive 0.5.
+    ASSERT_TRUE(panel.SetVerticesLockedInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, true));
+    const size_t undoBefore = panel.UndoDepth();
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 2.5f, 0.5f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 0.5f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[2].mask, 0.5f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // Painting the same values again changes nothing -> no extra undo step.
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 2.5f, 0.5f));
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // A locked vertex stays untouched even with value 1.0 in a tight radius.
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, 1.0f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoBefore + 1u);
+
+    // After unlocking, the same call paints the clamped value 1.0.
+    ASSERT_TRUE(panel.SetAllVerticesLocked(false));
+    const size_t undoAfterUnlock = panel.UndoDepth();
+    ASSERT_TRUE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 0.5f, 2.0f));
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 1.0f);
+    EXPECT_EQ(panel.UndoDepth(), undoAfterUnlock + 1u);
+
+    // Undo reverts the mask paint.
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.0f);
+
+    // Invalid inputs reject without touching the mesh.
+    const size_t undoInvalid = panel.UndoDepth();
+    EXPECT_FALSE(
+        panel.PaintMaskInRadius(Engine::Vec3(-1, 0, -1), 0.0f, 0.5f));
+    EXPECT_FALSE(panel.PaintMaskInRadius(
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0), 1.0f,
+        0.5f));
+    EXPECT_FALSE(panel.PaintMaskInRadius(
+        Engine::Vec3(-1, 0, -1), 1.0f,
+        std::numeric_limits<float>::quiet_NaN()));
+    panel.Mesh().triangles = {0, 1, 9};
+    EXPECT_FALSE(
+        panel.PaintMaskInRadius(Engine::Vec3(-1, 0, -1), 1.0f, 0.5f));
+    EXPECT_EQ(panel.UndoDepth(), undoInvalid);
+}
+
+TEST(SculptPanel, BrushOutlineCentersAndMirrorAxes) {
+    namespace S = Engine::Sculpt;
+    // Pure helper: mirrors on enabled axes in mask order with dedupe.
+    S::SculptBrushParams params;
+    params.center = Engine::Vec3(1, 2, 3);
+    Engine::Vec3 centers[8];
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, centers), 1);
+    EXPECT_FLOAT_EQ(centers[0].x, 1.0f);
+    EXPECT_FLOAT_EQ(centers[0].y, 2.0f);
+    EXPECT_FLOAT_EQ(centers[0].z, 3.0f);
+
+    params.mirrorMask = 1u; // X
+    ASSERT_EQ(S::CollectSculptBrushCenters(params, centers), 2);
+    EXPECT_FLOAT_EQ(centers[0].x, 1.0f);
+    EXPECT_FLOAT_EQ(centers[1].x, -1.0f);
+    EXPECT_FLOAT_EQ(centers[1].y, 2.0f);
+
+    params.mirrorMask = 3u; // X + Y -> four quadrants
+    ASSERT_EQ(S::CollectSculptBrushCenters(params, centers), 4);
+    EXPECT_FLOAT_EQ(centers[2].x, 1.0f);
+    EXPECT_FLOAT_EQ(centers[2].y, -2.0f);
+    EXPECT_FLOAT_EQ(centers[3].x, -1.0f);
+    EXPECT_FLOAT_EQ(centers[3].y, -2.0f);
+
+    // Center on a mirror plane dedupes the mirrored copies:
+    // (0,2,3), (0,-2,3), (0,2,-3), (0,-2,-3).
+    params.center = Engine::Vec3(0, 2, 3);
+    params.mirrorMask = 7u;
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, centers), 4);
+
+    // Non-finite centres / null output yield zero centers.
+    params.center =
+        Engine::Vec3(std::numeric_limits<float>::quiet_NaN(), 0, 0);
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, centers), 0);
+    params.center = Engine::Vec3(1, 2, 3);
+    EXPECT_EQ(S::CollectSculptBrushCenters(params, nullptr), 0);
+
+    // Panel outline centers follow BrushCenter() and mirrorMask.
+    S::SculptPanel panel;
+    ASSERT_TRUE(panel.PickBrushCenterAt(240.0f, 60.0f, 400.0f, 200.0f));
+    EXPECT_FLOAT_EQ(panel.BrushCenter().x, 1.0f);
+    EXPECT_FLOAT_EQ(panel.BrushCenter().z, -1.0f);
+    panel.Brush().mirrorMask = 0u;
+    auto outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 1u);
+    EXPECT_FLOAT_EQ(outline[0].x, 1.0f);
+    EXPECT_FLOAT_EQ(outline[0].z, -1.0f);
+
+    panel.Brush().mirrorMask = 1u; // X mirror -> two rings
+    outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 2u);
+    EXPECT_FLOAT_EQ(outline[1].x, -1.0f);
+    EXPECT_FLOAT_EQ(outline[1].z, -1.0f);
+
+    // Y mirror of a y = 0 center coincides with the base center (dedupe).
+    panel.Brush().mirrorMask = 3u;
+    outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 2u);
+
+    // X+Y+Z on (1,0,-1): 4 distinct centers.
+    panel.Brush().mirrorMask = 7u;
+    outline = panel.BrushOutlineCenters();
+    ASSERT_EQ(outline.size(), 4u);
+}
+
+TEST(SculptPanel, MaskGlobalOperationsSkipLockedVertices) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.25f,
+                        true}, // locked
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(2, 0, 0), Engine::Vec3(0, 1, 0), 1.0f,
+                        false}};
+    mesh.triangles = {0, 1, 2};
+
+    // Invert skips the locked vertex.
+    ASSERT_TRUE(S::InvertSculptMask(mesh));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.25f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+
+    // Blur keeps the locked vertex mask untouched.
+    ASSERT_TRUE(S::BlurSculptMask(mesh, 1));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.25f);
+    EXPECT_GT(mesh.vertices[1].mask, 0.0f);
+    EXPECT_LT(mesh.vertices[1].mask, 1.0f);
+
+    // Clear skips the locked vertex.
+    ASSERT_TRUE(S::ClearSculptMask(mesh));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.25f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+
+    // Panel wrapper: InvertMask respects lock and records undo.
+    S::SculptPanel panel;
+    panel.Mesh() = mesh;
+    ASSERT_TRUE(panel.InvertMask());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.25f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[2].mask, 1.0f);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 0.0f);
+
+    // Empty mesh still rejects InvertSculptMask.
+    S::EditorSculptMesh empty;
+    EXPECT_FALSE(S::InvertSculptMask(empty));
+}
+
+TEST(SculptPanel, SmoothAndBlurIterationCounts) {
+    namespace S = Engine::Sculpt;
+    auto makeLine = []() {
+        S::EditorSculptMesh mesh;
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0.0f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.2f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.4f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(0.6f, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false}};
+        return mesh;
+    };
+    S::SculptPanel panel;
+    panel.Mesh() = makeLine();
+    ASSERT_TRUE(panel.SmoothMesh(1));
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, 0.2f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].position.x, 0.3f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[3].position.x, 0.4f, 1e-5f);
+    // Two iterations converge further: all four vertices average to 0.3.
+    panel.Mesh() = makeLine();
+    ASSERT_TRUE(panel.SmoothMesh(2));
+    EXPECT_NEAR(panel.Mesh().vertices[0].position.x, 0.3f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[3].position.x, 0.3f, 1e-5f);
+
+    // Triangle mask [0, 1, 0]: 1 blur vs 2 blur iterations differ.
+    auto makeMasked = []() {
+        S::EditorSculptMesh mesh;
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false},
+            S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0),
+                            1.0f, false},
+            S::SculptVertex{Engine::Vec3(0, 1, 0), Engine::Vec3(0, 1, 0),
+                            0.0f, false}};
+        mesh.triangles = {0, 1, 2};
+        return mesh;
+    };
+    panel.Mesh() = makeMasked();
+    ASSERT_TRUE(panel.BlurMask(1));
+    EXPECT_NEAR(panel.Mesh().vertices[0].mask, 0.25f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].mask, 0.5f, 1e-5f);
+    panel.Mesh() = makeMasked();
+    ASSERT_TRUE(panel.BlurMask(2));
+    EXPECT_NEAR(panel.Mesh().vertices[0].mask, 0.3125f, 1e-5f);
+    EXPECT_NEAR(panel.Mesh().vertices[1].mask, 0.375f, 1e-5f);
+}
+
+TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
+    using Engine::Mesh;
+    Engine::MaterialGraphPanel materialPanel;
+    EXPECT_TRUE(materialPanel.SelectedName().empty());
+    auto mesh = std::make_shared<Mesh>();
+    mesh->SetVertices({Engine::Vertex3D{Engine::Vec3(0,0,0), Engine::Vec3(0,1,0), Engine::Vec2(0,0)},
+                       Engine::Vertex3D{Engine::Vec3(1,0,0), Engine::Vec3(0,1,0), Engine::Vec2(1,0)},
+                       Engine::Vertex3D{Engine::Vec3(0,1,0), Engine::Vec3(0,1,0), Engine::Vec2(0,1)}});
+    mesh->SetIndices({0,1,2});
+    EXPECT_TRUE(materialPanel.SyncTarget(mesh, "Cube"));
+    EXPECT_EQ(materialPanel.SelectedName(), "Cube");
+    Engine::Sculpt::SculptPanel sculptPanel;
+    EXPECT_TRUE(sculptPanel.SyncTarget(mesh, "Sculpted"));
+    EXPECT_EQ(sculptPanel.SelectedName(), "Sculpted");
+    Engine::Rig::RigSkinPanel rigPanel;
+    EXPECT_TRUE(rigPanel.SyncTarget(mesh, "Rigged"));
+    EXPECT_EQ(rigPanel.SelectedName(), "Rigged");
+}
+
+TEST(EditorPropertyAttributes, HasFlagChecksBits) {
+    using Engine::HasFlag;
+    using Engine::PropertyFlag;
+    const PropertyFlag readOnly = PropertyFlag::ReadOnly;
+    const PropertyFlag hidden = PropertyFlag::Hidden;
+    const PropertyFlag combined = readOnly | hidden;
+    EXPECT_TRUE(HasFlag(readOnly, readOnly));
+    EXPECT_FALSE(HasFlag(readOnly, hidden));
+    EXPECT_TRUE(HasFlag(combined, readOnly));
+    EXPECT_TRUE(HasFlag(combined, hidden));
+    EXPECT_FALSE(HasFlag(PropertyFlag::None, readOnly));
+    EXPECT_FALSE(HasFlag(readOnly, PropertyFlag::None));
+    EXPECT_EQ(static_cast<uint32>(combined & readOnly),
+              static_cast<uint32>(PropertyFlag::ReadOnly));
+    EXPECT_EQ(static_cast<uint32>(readOnly & hidden), 0u);
+}
+
+TEST(EditorShaderGraph, PinTypeDimensionCoversPinTypes) {
+    namespace SG = Engine::ShaderGraph;
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float2), 2);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float3), 3);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float4), 4);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Color), 4);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Texture2D), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::SamplerState), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Boolean), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::DynamicVector), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Count), 1);
+}
+
+TEST(EditorVFXGraph, DefaultGraphFactoryAndBlockRegistration) {
+    namespace VFX = Engine::VFX;
+    // CreateDefaultVFXGraph returns a graph with the 8 sample blocks.
+    std::unique_ptr<VFX::VFXGraph> graph = VFX::CreateDefaultVFXGraph();
+    ASSERT_NE(graph, nullptr);
+    EXPECT_EQ(graph->GetBlocks().size(), 8u);
+    for (const auto& entry : graph->GetBlocks()) {
+        ASSERT_NE(entry.second, nullptr);
+        EXPECT_NE(entry.first, 0u);
+        EXPECT_EQ(entry.second->GetId(), entry.first);
+        EXPECT_FALSE(entry.second->GetName().empty());
+    }
+
+    // RegisterVFXBlock appends a custom factory entry usable to create blocks.
+    auto& factoryList = VFX::GetVFXBlockFactoryList();
+    const size_t before = factoryList.size();
+    VFX::VFXBlockFactoryEntry entry{
+        "Test Block", VFX::BlockCategory::Utility_Random, "Test",
+        [](uint32 id) { return std::make_unique<VFX::RandomBlock>(id); }};
+    VFX::RegisterVFXBlock(entry);
+    ASSERT_EQ(factoryList.size(), before + 1u);
+    EXPECT_STREQ(factoryList.back().name, "Test Block");
+    EXPECT_STREQ(factoryList.back().group, "Test");
+    auto created = factoryList.back().factory(7u);
+    ASSERT_NE(created, nullptr);
+    EXPECT_EQ(created->GetId(), 7u);
+    factoryList.pop_back(); // restore the global registry
+    EXPECT_EQ(factoryList.size(), before);
+}
+
+} // namespace

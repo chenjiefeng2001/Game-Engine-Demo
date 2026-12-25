@@ -1,4 +1,5 @@
 #include "Engine/Core/UserSettings.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/Log.h"
 
 namespace {

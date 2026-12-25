@@ -20,6 +20,8 @@ add_library(EditorBridge SHARED
 target_include_directories(EditorBridge PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # P6-1B B3: AssetImport headers live under engine/src (bridge-only private surface)
 target_include_directories(EditorBridge PRIVATE ${CMAKE_SOURCE_DIR}/engine/src)
+# Shared private PCH: json/glm/STL/core surface parsed once for all six TUs.
+target_precompile_headers(EditorBridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/PCH.h")
 target_compile_definitions(EditorBridge PRIVATE EDITOR_BRIDGE_EXPORTS)
 if(WIN32 AND TARGET EngineCore)
   target_compile_definitions(EditorBridge PRIVATE ENGINE_HAS_D3D12)

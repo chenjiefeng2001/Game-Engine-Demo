@@ -11,6 +11,7 @@
  */
 
 #include "Engine/Animation/SkinningComponent.h"
+#include <nlohmann/json.hpp>
 #include "Engine/Core/GameObject/GameObject.h"
 #include "Engine/Core/GameObject/ComponentRegistry_Go.h"
 
