@@ -66,6 +66,10 @@ namespace Animation {
         /// Both go through the timeline state undo history.
         bool SetFrameRate(float32 frameRate);
         bool SetLoopMode(AnimationLoopMode mode);
+        /// Adds a keyframe {value, 0, 0, 1} at @p time on the selected track,
+        /// or on the first track when no track is selected. Rejects empty
+        /// timelines, non-finite times and locked/invalid results.
+        bool AddKeyToSelectedTrack(float32 time, float32 value);
 
     private:
         void DrawToolbar();
