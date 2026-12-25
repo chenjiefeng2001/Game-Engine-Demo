@@ -256,6 +256,12 @@ bool MaterialGraphPanel::SnapSelectedNodesToGrid(float32 gridSize) {
     return true;
 }
 
+bool MaterialGraphPanel::ClearHistory() {
+    if (!m_State.CanUndo() && !m_State.CanRedo()) return false;
+    m_State.ClearHistory();
+    return true;
+}
+
 void MaterialGraphPanel::OnImGui() {
     if (!m_Visible) return;
     ImGui::SetNextWindowSize(ImVec2(1280.0f, 780.0f), ImGuiCond_FirstUseEver);
@@ -319,6 +325,15 @@ void MaterialGraphPanel::DrawToolbar() {
     ImGui::BeginDisabled(!m_State.CanRedo());
     if (ImGui::Button("Redo")) {
         reportEdit(m_State.Redo(), "Redo applied.", "Redo failed.");
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!m_State.CanUndo() && !m_State.CanRedo());
+    if (ImGui::Button("Clear History")) {
+        if (ClearHistory())
+            SetStatus(true, "History cleared.", "");
+        else
+            SetStatus(false, "", "No history to clear.");
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -1157,22 +1172,26 @@ void MaterialGraphPanel::DrawIssues() {
     if (valid && issues.empty()) {
         ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.55f, 1.0f),
                            "Graph valid.");
-        return;
+    } else {
+        for (size_t i = 0; i < issues.size() && i < 16; ++i) {
+            const MaterialGraph::MaterialGraphIssue& issue = issues[i];
+            const ImVec4 color =
+                issue.severity == MaterialGraph::MaterialIssueSeverity::Error
+                    ? ImVec4(0.95f, 0.45f, 0.40f, 1.0f)
+                    : ImVec4(0.92f, 0.78f, 0.40f, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::TextWrapped("[%s] %s (node %u, link %u)",
+                               issue.code.c_str(), issue.message.c_str(),
+                               issue.nodeId, issue.linkId);
+            ImGui::PopStyleColor();
+        }
+        if (issues.size() > 16) {
+            ImGui::TextDisabled("... %zu more", issues.size() - 16);
+        }
     }
-    for (size_t i = 0; i < issues.size() && i < 16; ++i) {
-        const MaterialGraph::MaterialGraphIssue& issue = issues[i];
-        const ImVec4 color =
-            issue.severity == MaterialGraph::MaterialIssueSeverity::Error
-                ? ImVec4(0.95f, 0.45f, 0.40f, 1.0f)
-                : ImVec4(0.92f, 0.78f, 0.40f, 1.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, color);
-        ImGui::TextWrapped("[%s] %s (node %u, link %u)",
-                           issue.code.c_str(), issue.message.c_str(),
-                           issue.nodeId, issue.linkId);
-        ImGui::PopStyleColor();
-    }
-    if (issues.size() > 16) {
-        ImGui::TextDisabled("... %zu more", issues.size() - 16);
+    if (!m_State.LastError().empty()) {
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f),
+                           "Last error: %s", m_State.LastError().c_str());
     }
 }
 

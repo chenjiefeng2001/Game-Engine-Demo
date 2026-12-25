@@ -55,6 +55,9 @@ namespace Engine {
         /// (undoable). Rejects invalid grids, empty selections and no-op
         /// snaps. Invalidates the preview on success.
         bool SnapSelectedNodesToGrid(float32 gridSize);
+        /// Clears the undo/redo history. Returns true only when there was
+        /// history to clear (no history -> false, no-op).
+        bool ClearHistory();
         /// Drag snapping: when enabled the node drag preview snaps the moved
         /// positions to the current grid size; SnapDragGridSize() returns the
         /// effective grid (0 when disabled), fed into PreviewMoveSelection.

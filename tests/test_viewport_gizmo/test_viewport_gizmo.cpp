@@ -82,6 +82,9 @@ extern "C" {
 #include "Engine/Editor/Sculpt/EditorSculptCompositing.h"
 #include "Engine/Editor/Sculpt/EditorSculptSerialization.h"
 #include "Engine/Editor/Sculpt/SculptPanel.h"
+#include "Engine/Editor/PropertyAttributes.h"
+#include "Engine/Editor/ShaderGraph/ShaderGraphCore.h"
+#include "Engine/Editor/VFXGraph/VFXNodeFactory.h"
 #include "Engine/Editor/ViewportPanel.h"
 #include "Engine/Editor/ViewportSerializer.h"
 #include "Engine/Editor/EditorTools.h"
@@ -6964,6 +6967,45 @@ TEST(MaterialGraphPanel, SnapSelectedNodesToGrid) {
     EXPECT_FLOAT_EQ(
         MG::FindMaterialNode(panel.State().Graph(), colorId)->position.y,
         120.0f);
+}
+
+TEST(MaterialGraphPanel, ClearHistoryAndLastError) {
+    namespace MG = Engine::MaterialGraph;
+    Engine::MaterialGraphPanel panel;
+    // Fresh panel has no undo/redo history.
+    EXPECT_FALSE(panel.State().CanUndo());
+    EXPECT_FALSE(panel.State().CanRedo());
+    EXPECT_FALSE(panel.ClearHistory());
+
+    // A failed add records LastError; the next successful op clears it.
+    EXPECT_EQ(panel.State().AddNode(MG::MaterialNodeKind::Output,
+                                    Engine::Vec2(0, 0)),
+              0u);
+    EXPECT_EQ(panel.State().LastError(), "Add node failed.");
+    ASSERT_NE(panel.State().AddNode(MG::MaterialNodeKind::Color,
+                                    Engine::Vec2(20, 20)),
+              0u);
+    EXPECT_TRUE(panel.State().LastError().empty());
+    EXPECT_EQ(panel.State().UndoDepth(), 1u);
+    // Second edit so that one undo leaves both undo and redo non-empty.
+    ASSERT_NE(panel.State().AddNode(MG::MaterialNodeKind::Color,
+                                    Engine::Vec2(40, 40)),
+              0u);
+    EXPECT_EQ(panel.State().UndoDepth(), 2u);
+
+    // Build both undo and redo history, then clear it.
+    ASSERT_TRUE(panel.State().Undo());
+    EXPECT_TRUE(panel.State().CanUndo());
+    EXPECT_TRUE(panel.State().CanRedo());
+    EXPECT_TRUE(panel.ClearHistory());
+    EXPECT_FALSE(panel.State().CanUndo());
+    EXPECT_FALSE(panel.State().CanRedo());
+    EXPECT_EQ(panel.State().UndoDepth(), 0u);
+    EXPECT_EQ(panel.State().RedoDepth(), 0u);
+    EXPECT_FALSE(panel.State().Undo());
+    EXPECT_FALSE(panel.State().Redo());
+    // Clearing again is a no-op reject.
+    EXPECT_FALSE(panel.ClearHistory());
 }
 
 TEST(EditorAnimationTimeline, ModelValidatesSortsAndRecalculatesDuration) {
@@ -14225,6 +14267,51 @@ TEST(SculptPanel, BrushOutlineCentersAndMirrorAxes) {
     ASSERT_EQ(outline.size(), 4u);
 }
 
+TEST(SculptPanel, MaskGlobalOperationsSkipLockedVertices) {
+    namespace S = Engine::Sculpt;
+    S::EditorSculptMesh mesh;
+    mesh.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.25f,
+                        true}, // locked
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0), 0.0f,
+                        false},
+        S::SculptVertex{Engine::Vec3(2, 0, 0), Engine::Vec3(0, 1, 0), 1.0f,
+                        false}};
+    mesh.triangles = {0, 1, 2};
+
+    // Invert skips the locked vertex.
+    ASSERT_TRUE(S::InvertSculptMask(mesh));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.25f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 1.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+
+    // Blur keeps the locked vertex mask untouched.
+    ASSERT_TRUE(S::BlurSculptMask(mesh, 1));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.25f);
+    EXPECT_GT(mesh.vertices[1].mask, 0.0f);
+    EXPECT_LT(mesh.vertices[1].mask, 1.0f);
+
+    // Clear skips the locked vertex.
+    ASSERT_TRUE(S::ClearSculptMask(mesh));
+    EXPECT_FLOAT_EQ(mesh.vertices[0].mask, 0.25f);
+    EXPECT_FLOAT_EQ(mesh.vertices[1].mask, 0.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[2].mask, 0.0f);
+
+    // Panel wrapper: InvertMask respects lock and records undo.
+    S::SculptPanel panel;
+    panel.Mesh() = mesh;
+    ASSERT_TRUE(panel.InvertMask());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[0].mask, 0.25f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 1.0f);
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[2].mask, 1.0f);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_FLOAT_EQ(panel.Mesh().vertices[1].mask, 0.0f);
+
+    // Empty mesh still rejects InvertSculptMask.
+    S::EditorSculptMesh empty;
+    EXPECT_FALSE(S::InvertSculptMask(empty));
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;
@@ -14242,6 +14329,67 @@ TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     Engine::Rig::RigSkinPanel rigPanel;
     EXPECT_TRUE(rigPanel.SyncTarget(mesh, "Rigged"));
     EXPECT_EQ(rigPanel.SelectedName(), "Rigged");
+}
+
+TEST(EditorPropertyAttributes, HasFlagChecksBits) {
+    using Engine::HasFlag;
+    using Engine::PropertyFlag;
+    const PropertyFlag readOnly = PropertyFlag::ReadOnly;
+    const PropertyFlag hidden = PropertyFlag::Hidden;
+    const PropertyFlag combined = readOnly | hidden;
+    EXPECT_TRUE(HasFlag(readOnly, readOnly));
+    EXPECT_FALSE(HasFlag(readOnly, hidden));
+    EXPECT_TRUE(HasFlag(combined, readOnly));
+    EXPECT_TRUE(HasFlag(combined, hidden));
+    EXPECT_FALSE(HasFlag(PropertyFlag::None, readOnly));
+    EXPECT_FALSE(HasFlag(readOnly, PropertyFlag::None));
+    EXPECT_EQ(static_cast<uint32>(combined & readOnly),
+              static_cast<uint32>(PropertyFlag::ReadOnly));
+    EXPECT_EQ(static_cast<uint32>(readOnly & hidden), 0u);
+}
+
+TEST(EditorShaderGraph, PinTypeDimensionCoversPinTypes) {
+    namespace SG = Engine::ShaderGraph;
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float2), 2);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float3), 3);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Float4), 4);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Color), 4);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Texture2D), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::SamplerState), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Boolean), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::DynamicVector), 1);
+    EXPECT_EQ(SG::PinTypeDimension(SG::PinType::Count), 1);
+}
+
+TEST(EditorVFXGraph, DefaultGraphFactoryAndBlockRegistration) {
+    namespace VFX = Engine::VFX;
+    // CreateDefaultVFXGraph returns a graph with the 8 sample blocks.
+    std::unique_ptr<VFX::VFXGraph> graph = VFX::CreateDefaultVFXGraph();
+    ASSERT_NE(graph, nullptr);
+    EXPECT_EQ(graph->GetBlocks().size(), 8u);
+    for (const auto& entry : graph->GetBlocks()) {
+        ASSERT_NE(entry.second, nullptr);
+        EXPECT_NE(entry.first, 0u);
+        EXPECT_EQ(entry.second->GetId(), entry.first);
+        EXPECT_FALSE(entry.second->GetName().empty());
+    }
+
+    // RegisterVFXBlock appends a custom factory entry usable to create blocks.
+    auto& factoryList = VFX::GetVFXBlockFactoryList();
+    const size_t before = factoryList.size();
+    VFX::VFXBlockFactoryEntry entry{
+        "Test Block", VFX::BlockCategory::Utility_Random, "Test",
+        [](uint32 id) { return std::make_unique<VFX::RandomBlock>(id); }};
+    VFX::RegisterVFXBlock(entry);
+    ASSERT_EQ(factoryList.size(), before + 1u);
+    EXPECT_STREQ(factoryList.back().name, "Test Block");
+    EXPECT_STREQ(factoryList.back().group, "Test");
+    auto created = factoryList.back().factory(7u);
+    ASSERT_NE(created, nullptr);
+    EXPECT_EQ(created->GetId(), 7u);
+    factoryList.pop_back(); // restore the global registry
+    EXPECT_EQ(factoryList.size(), before);
 }
 
 }  // namespace

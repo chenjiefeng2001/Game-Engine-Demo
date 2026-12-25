@@ -61,13 +61,17 @@ namespace Sculpt {
     }
 
     inline bool ClearSculptMask(EditorSculptMesh& mesh) {
-        for (SculptVertex& v : mesh.vertices) v.mask = 0.0f;
+        for (SculptVertex& v : mesh.vertices) {
+            if (v.locked) continue; // locked vertices keep their mask
+            v.mask = 0.0f;
+        }
         return true;
     }
 
     inline bool InvertSculptMask(EditorSculptMesh& mesh) {
         if (mesh.vertices.empty()) return false;
         for (SculptVertex& v : mesh.vertices) {
+            if (v.locked) continue; // locked vertices keep their mask
             const float clamped =
                 (std::max)(0.0f, (std::min)(1.0f, v.mask));
             v.mask = 1.0f - clamped;
