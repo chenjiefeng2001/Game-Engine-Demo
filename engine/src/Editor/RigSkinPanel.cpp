@@ -273,6 +273,16 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::NormalizeWeights() {
+        if (m_Skin.vertexPositions.empty()) return false;
+        EditorSkinWeightDocument normalized = m_Skin;
+        if (!NormalizeAllSkinWeights(normalized)) return false;
+        m_Skin = std::move(normalized);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::MirrorWeights(int axis, float32 tolerance) {
         if (m_Skin.vertexPositions.empty() || !m_Skin.IsValid()) return false;
         std::vector<int32> mirrorMap;
@@ -473,6 +483,13 @@ namespace Rig {
                 SetStatus(true, "Weights smoothed.", "");
             else
                 SetStatus(false, "", "Smooth weights failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Normalize Weights")) {
+            if (NormalizeWeights())
+                SetStatus(true, "Weights normalized.", "");
+            else
+                SetStatus(false, "", "Normalize failed (invalid or already normalized).");
         }
         ImGui::SameLine();
         if (ImGui::Button("Load Selected Mesh")) {

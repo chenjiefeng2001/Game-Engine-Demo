@@ -1419,6 +1419,97 @@ TEST(RigSkinPanel, ScaleBonePoseAndResetSelectedBone) {
     EXPECT_FALSE(emptyRig.ScaleBonePose(1u, Engine::Vec3(2, 2, 2)));
 }
 
+TEST(RigSkinPanel, NormalizeAllSkinWeightsAndPoseInvalidation) {
+    namespace R = Engine::Rig;
+    R::EditorSkinWeightDocument doc;
+    doc.boneCount = 2;
+    doc.vertexPositions = {Engine::Vec3(0, 0, 0), Engine::Vec3(1, 0, 0),
+                           Engine::Vec3(2, 0, 0)};
+    doc.boneIndices = {std::array<uint32, 4>{0, 1, 0, 0},
+                       std::array<uint32, 4>{0, 1, 0, 0},
+                       std::array<uint32, 4>{0, 0, 0, 0}};
+    doc.weights = {std::array<float32, 4>{2.0f, 2.0f, 0.0f, 0.0f},
+                   std::array<float32, 4>{0.6f, 0.2f, 0.0f, 0.0f},
+                   std::array<float32, 4>{0.0f, 0.0f, 0.0f, 0.0f}};
+    EXPECT_FALSE(doc.IsValid());
+    size_t normalized = 0;
+    ASSERT_TRUE(R::NormalizeAllSkinWeights(doc, &normalized));
+    EXPECT_EQ(normalized, 2u);
+    EXPECT_TRUE(doc.IsValid());
+    EXPECT_FLOAT_EQ(doc.weights[0][0], 0.5f);
+    EXPECT_FLOAT_EQ(doc.weights[0][1], 0.5f);
+    EXPECT_FLOAT_EQ(doc.weights[1][0], 0.75f);
+    EXPECT_FLOAT_EQ(doc.weights[1][1], 0.25f);
+    EXPECT_FLOAT_EQ(doc.weights[2][0], 0.0f);
+    EXPECT_FLOAT_EQ(doc.weights[2][1], 0.0f);
+
+    // Already normalized (no-op) fails closed and leaves the sentinel/count.
+    const auto normalizedWeights = doc.weights;
+    normalized = 77;
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(doc, &normalized));
+    EXPECT_EQ(normalized, 77u);
+    EXPECT_EQ(doc.weights, normalizedWeights);
+
+    // Invalid structures/values reject without mutating the document.
+    R::EditorSkinWeightDocument bad = doc;
+    bad.weights[0][0] = -0.1f;
+    const auto negativeBefore = bad.weights;
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(bad));
+    EXPECT_EQ(bad.weights, negativeBefore);
+    bad = doc;
+    bad.weights[0][0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(bad));
+    EXPECT_TRUE(std::isnan(bad.weights[0][0]));
+    EXPECT_FLOAT_EQ(bad.weights[0][1], normalizedWeights[0][1]);
+    EXPECT_EQ(bad.weights[1], normalizedWeights[1]);
+    bad = doc;
+    bad.weights[0][0] = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(bad));
+    EXPECT_TRUE(std::isinf(bad.weights[0][0]));
+    EXPECT_FLOAT_EQ(bad.weights[0][1], normalizedWeights[0][1]);
+    EXPECT_EQ(bad.weights[1], normalizedWeights[1]);
+    bad = doc;
+    bad.boneIndices[0][0] = 9u;
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(bad));
+    bad = doc;
+    bad.weights.pop_back();
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(bad));
+    bad = doc;
+    bad.vertexPositions[0].x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(bad));
+    R::EditorSkinWeightDocument empty;
+    EXPECT_FALSE(R::NormalizeAllSkinWeights(empty));
+
+    // Panel wrapper: success clears stale pose evaluation and only records
+    // changes; invalid/already-normalized states reject unchanged.
+    R::RigSkinPanel panel;
+    panel.Skin().weights = {
+        std::array<float32, 4>{2.0f, 0.0f, 0.0f, 0.0f},
+        std::array<float32, 4>{1.0f, 0.0f, 0.0f, 0.0f}};
+    EXPECT_FALSE(panel.Skin().IsValid());
+    ASSERT_TRUE(panel.NormalizeWeights());
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_FLOAT_EQ(panel.Skin().weights[0][0], 1.0f);
+    EXPECT_FALSE(panel.NormalizeWeights());
+    const auto panelWeights = panel.Skin().weights;
+    panel.Skin().weights[0][0] = -1.0f;
+    EXPECT_FALSE(panel.NormalizeWeights());
+    EXPECT_EQ(panel.Skin().weights[0][0], -1.0f);
+    panel.Skin().weights = panelWeights;
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    panel.Skin().weights[1] = {0.25f, 0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(panel.NormalizeWeights());
+    EXPECT_FLOAT_EQ(panel.Skin().weights[1][0], 1.0f);
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+    R::RigSkinPanel emptyPanel;
+    emptyPanel.Skin().vertexPositions.clear();
+    emptyPanel.Skin().boneIndices.clear();
+    emptyPanel.Skin().weights.clear();
+    EXPECT_FALSE(emptyPanel.NormalizeWeights());
+}
+
 TEST(RigSkinPanel, CleanupWeightsThresholdAndLimit) {
     namespace R = Engine::Rig;
     R::RigSkinPanel panel;

@@ -72,6 +72,10 @@ namespace Rig {
         /// documents without touching the skin; clears stale pose evaluation
         /// on success.
         bool CleanupWeights(float32 minWeight, uint32 maxInfluences);
+        /// Normalizes all weighted vertices (sum>0) to sum to 1; rejects
+        /// invalid documents, unweighted-only no-ops and non-finite inputs
+        /// without touching the skin. Success clears stale pose evaluation.
+        bool NormalizeWeights();
         /// Mirrors skin weights across world axis (0=X, 1=Y, 2=Z) using a
         /// geometry symmetry map within @p tolerance. Rejects invalid/empty
         /// documents, invalid axis/tolerance and meshes with no non-self
