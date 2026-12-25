@@ -8800,6 +8800,104 @@ TEST(RigSkinPanel, PaintSelectedBoneWeights) {
     EXPECT_TRUE(panel.DeformedPositions().empty());
 }
 
+TEST(RigSkinPanel, HeatmapAndVertexInfluence) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    const uint32 rootId = panel.Rig().bones.front().id;
+    R::EditorRigTransform childTransform;
+    childTransform.translation = Engine::Vec3(2, 0, 0);
+    childTransform.scale = Engine::Vec3(1, 1, 1);
+    const uint32 childId =
+        R::AddRigBone(panel.Rig(), "Child", 0, childTransform);
+    ASSERT_NE(childId, 0u);
+    ASSERT_EQ(R::FindRigBoneIndex(panel.Rig(), childId), 1);
+
+    panel.Skin().boneCount = 2;
+    panel.Skin().vertexPositions = {Engine::Vec3(0, 0, 0),
+                                     Engine::Vec3(1, 0, 0),
+                                     Engine::Vec3(2, 0, 0)};
+    panel.Skin().boneIndices.assign(3, std::array<uint32, 4>{0, 0, 0, 0});
+    panel.Skin().weights.assign(3, std::array<float32, 4>{1, 0, 0, 0});
+    ASSERT_TRUE(panel.Skin().IsValid());
+
+    // No selected bone: empty heatmap.
+    EXPECT_TRUE(panel.SelectedBoneWeightHeatmap().empty());
+
+    // Root (index 0): every vertex fully weighted -> [1, 1, 1].
+    ASSERT_TRUE(panel.SelectBone(rootId));
+    auto heat = panel.SelectedBoneWeightHeatmap();
+    ASSERT_EQ(heat.size(), 3u);
+    EXPECT_FLOAT_EQ(heat[0], 1.0f);
+    EXPECT_FLOAT_EQ(heat[1], 1.0f);
+    EXPECT_FLOAT_EQ(heat[2], 1.0f);
+
+    // Child (index 1): no weights yet -> zeros.
+    ASSERT_TRUE(panel.SelectBone(childId));
+    heat = panel.SelectedBoneWeightHeatmap();
+    ASSERT_EQ(heat.size(), 3u);
+    EXPECT_FLOAT_EQ(heat[0], 0.0f);
+    EXPECT_FLOAT_EQ(heat[1], 0.0f);
+    EXPECT_FLOAT_EQ(heat[2], 0.0f);
+
+    // Set child influence on vertex 1 slot 1 weight 0.5:
+    // {1, 0.5} normalizes to {2/3, 1/3}; heatmap scales the max to 1.
+    ASSERT_TRUE(panel.SetSkinVertexInfluence(1, 1, 1, 0.5f));
+    EXPECT_EQ(panel.Skin().boneIndices[1][1], 1u);
+    EXPECT_NEAR(panel.Skin().weights[1][0], 2.0f / 3.0f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[1][1], 1.0f / 3.0f, 1e-5f);
+    EXPECT_TRUE(panel.Skin().IsValid());
+    heat = panel.SelectedBoneWeightHeatmap();
+    ASSERT_EQ(heat.size(), 3u);
+    EXPECT_FLOAT_EQ(heat[0], 0.0f);
+    EXPECT_FLOAT_EQ(heat[1], 1.0f);
+    EXPECT_FLOAT_EQ(heat[2], 0.0f);
+
+    // Vertex 0 slot 1 child weight 1.0 -> {0.5, 0.5}; max child weight is
+    // 0.5 so the heatmap becomes [1, 2/3, 0].
+    ASSERT_TRUE(panel.SetSkinVertexInfluence(0, 1, 1, 1.0f));
+    EXPECT_NEAR(panel.Skin().weights[0][0], 0.5f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[0][1], 0.5f, 1e-5f);
+    heat = panel.SelectedBoneWeightHeatmap();
+    EXPECT_FLOAT_EQ(heat[0], 1.0f);
+    EXPECT_NEAR(heat[1], 2.0f / 3.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(heat[2], 0.0f);
+
+    // Rejections leave the skin untouched.
+    const auto before = panel.Skin();
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(9, 0, 1, 0.5f));
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(0, 4, 1, 0.5f));
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(0, 0, 2, 0.5f));
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(0, 0, 1, -0.5f));
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(
+        0, 0, 1, std::numeric_limits<float>::quiet_NaN()));
+    panel.Skin().weights[0][0] = 0.3f; // sum 0.8 -> invalid document
+    ASSERT_FALSE(panel.Skin().IsValid());
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(0, 0, 1, 0.5f));
+    EXPECT_TRUE(panel.SelectedBoneWeightHeatmap().empty());
+    panel.Skin() = before;
+    ASSERT_TRUE(panel.Skin().IsValid());
+    EXPECT_EQ(panel.Skin().weights, before.weights);
+    EXPECT_EQ(panel.Skin().boneIndices, before.boneIndices);
+
+    // Setting an influence clears stale pose evaluation state.
+    ASSERT_TRUE(panel.EvaluatePoseSkinning());
+    ASSERT_TRUE(panel.HasPoseEvaluation());
+    ASSERT_TRUE(panel.SetSkinVertexInfluence(2, 1, 1, 0.5f));
+    EXPECT_FALSE(panel.HasPoseEvaluation());
+    EXPECT_TRUE(panel.DeformedPositions().empty());
+
+    // Selected bone index outside the document's bone count: empty heatmap.
+    R::EditorSkinWeightDocument oneBone;
+    oneBone.boneCount = 1;
+    oneBone.vertexPositions = {Engine::Vec3(0, 0, 0)};
+    oneBone.boneIndices = {std::array<uint32, 4>{0, 0, 0, 0}};
+    oneBone.weights = {std::array<float32, 4>{1, 0, 0, 0}};
+    ASSERT_TRUE(oneBone.IsValid());
+    panel.Skin() = oneBone;
+    EXPECT_TRUE(panel.SelectedBoneWeightHeatmap().empty());
+    EXPECT_FALSE(panel.SetSkinVertexInfluence(0, 1, 1, 0.5f));
+}
+
 TEST(EditorSculptMesh, ValidatesAndComputesNormals) {
     namespace S = Engine::Sculpt;
     S::EditorSculptMesh mesh;
