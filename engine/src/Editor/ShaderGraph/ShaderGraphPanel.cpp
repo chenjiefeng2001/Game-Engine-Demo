@@ -56,6 +56,10 @@ namespace ShaderGraph {
             case NodeCategory::Art:     return ColorNodeArt;
             case NodeCategory::Texture: return ColorNodeTex;
             case NodeCategory::Master:  return ColorNodeMaster;
+            case NodeCategory::Utility: return ColorFromInt(110, 150, 110, 255);
+            case NodeCategory::Reroute: return ColorFromInt(130, 130, 130, 255);
+            case NodeCategory::CustomHLSL: return ColorFromInt(80, 55, 110, 255);
+            case NodeCategory::SubgraphRef: return ColorFromInt(55, 95, 135, 255);
             default:                    return ColorFromInt(80, 80, 80);
         }
     }

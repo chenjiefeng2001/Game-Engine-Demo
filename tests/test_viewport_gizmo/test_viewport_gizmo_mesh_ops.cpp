@@ -3428,6 +3428,58 @@ TEST(EditorMeshSeparation, SeparateByMaterialAndViewportCallback) {
     EXPECT_EQ(mc->GetMesh()->GetVertexCount(), 4u);
 }
 
+TEST(EditorMeshSelectionTools, SelectsFacesByMaterialSpans) {
+    using namespace Engine;
+    Mesh box = MakeWeldedBox();
+    MeshSpan slotA;
+    slotA.firstIndex = 0;
+    slotA.indexCount = 18;
+    slotA.materialIndex = 2;
+    MeshSpan slotB;
+    slotB.firstIndex = 18;
+    slotB.indexCount = 18;
+    slotB.materialIndex = 5;
+    box.SetSpans({slotA, slotB});
+    std::vector<uint32> faces{99u};
+    ASSERT_TRUE(FindMeshFacesByMaterial(box, 2, faces));
+    EXPECT_EQ(faces, (std::vector<uint32>{0u, 1u, 2u, 3u, 4u, 5u}));
+    ASSERT_TRUE(FindMeshFacesByMaterial(box, 5, faces));
+    EXPECT_EQ(faces, (std::vector<uint32>{6u, 7u, 8u, 9u, 10u, 11u}));
+    faces = {77u};
+    EXPECT_FALSE(FindMeshFacesByMaterial(box, 9, faces));
+    EXPECT_EQ(faces, std::vector<uint32>{77u});
+    Mesh noSpans = MakeWeldedBox();
+    EXPECT_FALSE(FindMeshFacesByMaterial(noSpans, 0, faces));
+    EXPECT_EQ(faces, std::vector<uint32>{77u});
+    Mesh invalid(box.GetVertices(), std::vector<uint32>{0, 1, 9});
+    EXPECT_FALSE(FindMeshFacesByMaterial(invalid, 0, faces));
+    EXPECT_EQ(faces, std::vector<uint32>{77u});
+    Mesh clamped = MakeWeldedBox();
+    MeshSpan tail;
+    tail.firstIndex = 30;
+    tail.indexCount = 100;
+    tail.materialIndex = 3;
+    clamped.SetSpans({tail});
+    ASSERT_TRUE(FindMeshFacesByMaterial(clamped, 3, faces));
+    EXPECT_EQ(faces, (std::vector<uint32>{10u, 11u}));
+
+    auto obj = std::make_shared<GameObject>("MaterialFacesObject");
+    auto* mc = obj->AddComponent<MeshComponent>();
+    ASSERT_NE(mc, nullptr);
+    mc->SetMesh(std::make_shared<Mesh>(box));
+    ViewportPanel vp("material-face-selection");
+    vp.SetSelectedObject(obj);
+    vp.SetSelectionMode(SelectionMode::Face);
+    ASSERT_TRUE(vp.SelectMeshFacesByMaterial(5));
+    ASSERT_EQ(vp.GetSelectedSubElements().size(), 6u);
+    EXPECT_EQ(vp.GetSelectedSubElements().front().triangle, 6u);
+    EXPECT_EQ(vp.GetSelectedSubElements().back().triangle, 11u);
+    EXPECT_FALSE(vp.SelectMeshFacesByMaterial(9));
+    EXPECT_EQ(vp.GetSelectedSubElements().size(), 6u);
+    vp.SetSelectionMode(SelectionMode::Vertex);
+    EXPECT_FALSE(vp.SelectMeshFacesByMaterial(2));
+}
+
 TEST(EditorMeshSelectionTools, InteriorFacesSelection) {
     using namespace Engine;
     // Plain welded box: no face has all edges with three or more users.

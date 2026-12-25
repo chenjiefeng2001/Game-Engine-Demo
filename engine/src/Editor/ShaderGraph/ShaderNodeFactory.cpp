@@ -1,7 +1,12 @@
 #include "Engine/Editor/ShaderGraph/ShaderNodes.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <sstream>
+#include <imgui.h>
 
 namespace Engine {
 namespace ShaderGraph {
@@ -370,6 +375,14 @@ namespace ShaderGraph {
                         ? 0
                         : static_cast<int>(node->GetOutputPins()[0].type);
             }
+            if (const auto* customNode =
+                    dynamic_cast<const CustomHLSLNode*>(node.get())) {
+                entry["hlslCode"] = customNode->GetHLSLCode();
+            }
+            if (const auto* subgraphNode =
+                    dynamic_cast<const SubgraphRefNode*>(node.get())) {
+                entry["subgraphPath"] = subgraphNode->GetSubgraphPath();
+            }
             const auto writePins = [&](const std::vector<Pin>& pins) {
                 nlohmann::json arr = nlohmann::json::array();
                 for (const auto& pin : pins) {
@@ -470,6 +483,13 @@ namespace ShaderGraph {
                 if (entry.contains("name") &&
                     entry["name"].is_string())
                     node->SetName(entry["name"].get<std::string>());
+                if (entry.contains("hlslCode") &&
+                    entry["hlslCode"].is_string())
+                    node->SetHLSLCode(entry["hlslCode"].get<std::string>());
+                if (entry.contains("subgraphPath") &&
+                    entry["subgraphPath"].is_string())
+                    node->SetSubgraphPath(
+                        entry["subgraphPath"].get<std::string>());
                 const auto readFloat = [&](const char* key, float& out) {
                     if (entry.contains(key) && entry[key].is_number())
                         out = entry[key].get<float>();
@@ -952,6 +972,176 @@ namespace ShaderGraph {
         std::stringstream ss;
         ss << "((sin(" << u << ".x * " << s << " * 12.9898 + " << u << ".y * " << s << " * 78.233) * 43758.5453 - floor(sin(" << u << ".x * " << s << " * 12.9898 + " << u << ".y * " << s << " * 78.233) * 43758.5453))";
         return ss.str();
+    }
+
+    // ── Reroute: single pass-through input/output ──
+    RerouteNode::RerouteNode(uint32 id)
+        : ShaderNode(id, "Reroute", NodeCategory::Reroute) {
+        AddInputPin("In", PinType::DynamicVector);
+        AddOutputPin("Out", PinType::DynamicVector);
+        m_SizeX = 80.0f;
+        m_SizeY = 60.0f;
+    }
+    std::string RerouteNode::GenerateHLSL(
+        const std::unordered_map<uint32, std::string>& pinOutputs) const {
+        if (m_InputPins.empty()) return "0";
+        auto it = pinOutputs.find(m_InputPins[0].id);
+        return it != pinOutputs.end() ? it->second : "0";
+    }
+    std::unique_ptr<ShaderNode> RerouteNode::Clone(uint32 newId) const {
+        auto copy = std::make_unique<RerouteNode>(newId);
+        CopyShaderPinDefaults(*this, *copy);
+        return copy;
+    }
+
+    // ── Custom HLSL: comment-declared pins + return expression body ──
+    namespace {
+        std::string TrimShaderCodeLine(const std::string& line) {
+            const size_t begin = line.find_first_not_of(" \t\r\n");
+            if (begin == std::string::npos) return {};
+            const size_t end = line.find_last_not_of(" \t\r\n");
+            return line.substr(begin, end - begin + 1);
+        }
+
+        PinType ShaderPinTypeFromName(const std::string& token) {
+            std::string lower = token;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) {
+                               return static_cast<char>(std::tolower(c));
+                           });
+            if (lower == "float") return PinType::Float;
+            if (lower == "float2" || lower == "vec2") return PinType::Float2;
+            if (lower == "float3" || lower == "vec3") return PinType::Float3;
+            if (lower == "float4" || lower == "vec4") return PinType::Float4;
+            if (lower == "color") return PinType::Color;
+            if (lower == "texture2d") return PinType::Texture2D;
+            if (lower == "samplerstate") return PinType::SamplerState;
+            if (lower == "bool" || lower == "boolean") return PinType::Boolean;
+            return PinType::DynamicVector;
+        }
+    } // namespace
+
+    CustomHLSLNode::CustomHLSLNode(uint32 id)
+        : ShaderNode(id, "Custom HLSL", NodeCategory::CustomHLSL) {
+        m_SizeX = 220.0f;
+        m_SizeY = 160.0f;
+        ParsePins();
+    }
+    void CustomHLSLNode::ParsePins() {
+        m_InputPins.clear();
+        m_OutputPins.clear();
+        std::istringstream stream(m_HLSLCode);
+        std::string line;
+        while (std::getline(stream, line)) {
+            const std::string trimmed = TrimShaderCodeLine(line);
+            if (trimmed.rfind("//", 0) != 0) continue;
+            const std::string body = TrimShaderCodeLine(trimmed.substr(2));
+            const bool isInput = body.rfind("@input", 0) == 0;
+            const bool isOutput = body.rfind("@output", 0) == 0;
+            if (!isInput && !isOutput) continue;
+            std::istringstream directive(body);
+            std::string tag, typeToken, name;
+            if (!(directive >> tag >> typeToken >> name)) continue;
+            if (name.empty()) continue;
+            const PinType type = ShaderPinTypeFromName(typeToken);
+            if (isInput)
+                AddInputPin(name, type);
+            else
+                AddOutputPin(name, type);
+        }
+    }
+    std::string CustomHLSLNode::GenerateHLSL(
+        const std::unordered_map<uint32, std::string>& pinOutputs) const {
+        std::string expression;
+        std::istringstream stream(m_HLSLCode);
+        std::string line;
+        while (std::getline(stream, line)) {
+            const std::string trimmed = TrimShaderCodeLine(line);
+            if (trimmed.empty() || trimmed.rfind("//", 0) == 0) continue;
+            if (trimmed.rfind("return", 0) == 0 &&
+                (trimmed.size() == 6 || std::isspace(
+                                            static_cast<unsigned char>(
+                                                trimmed[6])))) {
+                expression = TrimShaderCodeLine(trimmed.substr(6));
+                while (!expression.empty() && expression.back() == ';')
+                    expression.pop_back();
+                expression = TrimShaderCodeLine(expression);
+            }
+        }
+        if (expression.empty()) return "0";
+        std::unordered_map<std::string, std::string> substitutions;
+        for (const Pin& pin : m_InputPins) {
+            auto it = pinOutputs.find(pin.id);
+            substitutions[pin.name] =
+                it != pinOutputs.end() ? it->second : "0";
+        }
+        if (substitutions.empty()) return expression;
+        std::string result;
+        result.reserve(expression.size());
+        size_t i = 0;
+        while (i < expression.size()) {
+            const unsigned char ch =
+                static_cast<unsigned char>(expression[i]);
+            if (std::isalpha(ch) || ch == '_') {
+                size_t j = i + 1;
+                while (j < expression.size()) {
+                    const unsigned char next =
+                        static_cast<unsigned char>(expression[j]);
+                    if (!std::isalnum(next) && next != '_') break;
+                    ++j;
+                }
+                const std::string token = expression.substr(i, j - i);
+                auto sub = substitutions.find(token);
+                result += sub != substitutions.end() ? sub->second : token;
+                i = j;
+            } else {
+                result.push_back(expression[i]);
+                ++i;
+            }
+        }
+        return result;
+    }
+    std::string CustomHLSLNode::GeneratePropertyDecl() const { return ""; }
+    std::unique_ptr<ShaderNode> CustomHLSLNode::Clone(uint32 newId) const {
+        auto copy = std::make_unique<CustomHLSLNode>(newId);
+        copy->SetHLSLCode(m_HLSLCode);
+        CopyShaderPinDefaults(*this, *copy);
+        return copy;
+    }
+    void CustomHLSLNode::DrawInlineContent() {
+        static char buffer[4096] = {};
+        static std::string lastCode;
+        if (lastCode != m_HLSLCode) {
+            std::strncpy(buffer, m_HLSLCode.c_str(), sizeof(buffer) - 1);
+            buffer[sizeof(buffer) - 1] = '\0';
+            lastCode = m_HLSLCode;
+        }
+        if (ImGui::InputTextMultiline("##CustomHLSLCode", buffer,
+                                      sizeof(buffer), ImVec2(200.0f, 100.0f))) {
+            SetHLSLCode(buffer);
+            lastCode = m_HLSLCode;
+        }
+    }
+
+    // ── Subgraph reference: pass-through with referenced graph path ──
+    SubgraphRefNode::SubgraphRefNode(uint32 id)
+        : ShaderNode(id, "Subgraph", NodeCategory::SubgraphRef) {
+        AddInputPin("In", PinType::DynamicVector);
+        AddOutputPin("Out", PinType::DynamicVector);
+        m_SizeX = 140.0f;
+        m_SizeY = 70.0f;
+    }
+    std::string SubgraphRefNode::GenerateHLSL(
+        const std::unordered_map<uint32, std::string>& pinOutputs) const {
+        if (m_InputPins.empty()) return "0";
+        auto it = pinOutputs.find(m_InputPins[0].id);
+        return it != pinOutputs.end() ? it->second : "0";
+    }
+    std::unique_ptr<ShaderNode> SubgraphRefNode::Clone(uint32 newId) const {
+        auto copy = std::make_unique<SubgraphRefNode>(newId);
+        copy->SetSubgraphPath(m_SubgraphPath);
+        CopyShaderPinDefaults(*this, *copy);
+        return copy;
     }
 
 }} // namespace Engine::ShaderGraph
