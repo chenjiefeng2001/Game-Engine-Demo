@@ -337,7 +337,13 @@ namespace Animation {
             const EditorAnimationMarker& marker =
                 m_State.Timeline().markers[i];
             ImGui::PushID(static_cast<int>(i));
-            ImGui::Text("%s @ %.2f", marker.name.c_str(), marker.time);
+            char label[96];
+            std::snprintf(label, sizeof(label), "%s @ %.2f",
+                         marker.name.c_str(), marker.time);
+            if (ImGui::Selectable(
+                    label,
+                    m_State.GetSelection().markerId == marker.id))
+                m_State.SelectMarker(marker.id);
             ImGui::SameLine();
             if (ImGui::SmallButton("x")) {
                 m_State.RemoveMarker(marker.id);
@@ -346,11 +352,33 @@ namespace Animation {
             }
             ImGui::PopID();
         }
+        if (m_State.GetSelection().markerId != 0) {
+            if (ImGui::Button("Move Marker to Playhead")) {
+                if (m_State.MoveMarker(m_State.GetSelection().markerId,
+                                       m_Playhead))
+                    SetStatus(true, "Marker moved.", "");
+                else
+                    SetStatus(false, "", "Move marker failed.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Rename Marker")) {
+                if (m_State.SetMarkerName(m_State.GetSelection().markerId,
+                                          m_MarkerName))
+                    SetStatus(true, "Marker renamed.", "");
+                else
+                    SetStatus(false, "", "Rename marker failed.");
+            }
+        }
         for (size_t i = 0; i < m_State.Timeline().ranges.size(); ++i) {
             const EditorAnimationRange& range = m_State.Timeline().ranges[i];
             ImGui::PushID(static_cast<int>(1000 + i));
-            ImGui::Text("%s [%.2f, %.2f]", range.name.c_str(),
-                        range.startTime, range.endTime);
+            char label[96];
+            std::snprintf(label, sizeof(label), "%s [%.2f, %.2f]",
+                          range.name.c_str(), range.startTime,
+                          range.endTime);
+            if (ImGui::Selectable(
+                    label, m_State.GetSelection().rangeId == range.id))
+                m_State.SelectRange(range.id);
             ImGui::SameLine();
             if (ImGui::SmallButton("x")) {
                 m_State.RemoveRange(range.id);
@@ -358,6 +386,15 @@ namespace Animation {
                 break;
             }
             ImGui::PopID();
+        }
+        if (m_State.GetSelection().rangeId != 0) {
+            if (ImGui::Button("Range to Playhead Span")) {
+                if (m_State.SetRange(m_State.GetSelection().rangeId,
+                                     0.0f, m_Playhead))
+                    SetStatus(true, "Range updated.", "");
+                else
+                    SetStatus(false, "", "Update range failed.");
+            }
         }
         for (size_t i = 0; i < m_State.Timeline().events.size(); ++i) {
             const EditorAnimationEvent& event = m_State.Timeline().events[i];
