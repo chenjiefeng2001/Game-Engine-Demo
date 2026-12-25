@@ -1678,4 +1678,201 @@ TEST(EditorUvLayoutTools, AlignDistributeStraightenAndPinnedRespect) {
     EXPECT_EQ(state.Document().uvs, beforeRotate);
 }
 
+TEST(EditorUvLayoutTools, WeldsSelectionByDistanceAndUndo) {
+    using namespace Engine;
+    UvDocument doc;
+    doc.channel = 0;
+    doc.uvs = {Vec2(0.0f, 0.0f),     Vec2(0.0005f, 0.0f),
+               Vec2(0.0009f, 0.0002f), Vec2(0.5f, 0.0f),
+               Vec2(0.5004f, 0.0f),    Vec2(1.0f, 1.0f)};
+    doc.triangles = {0, 1, 2, 3, 4, 5};
+    UvSelectionController controller(doc);
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Vertex));
+    // Invalid tolerance values fail closed without touching UVs/history.
+    const auto original = doc.uvs;
+    ASSERT_TRUE(controller.SelectVertices({0, 1, 2, 3, 4}));
+    EXPECT_FALSE(WeldUvSelectionByDistance(controller, 0.0f));
+    EXPECT_FALSE(WeldUvSelectionByDistance(controller, -0.1f));
+    EXPECT_FALSE(WeldUvSelectionByDistance(
+        controller, std::numeric_limits<float32>::quiet_NaN()));
+    EXPECT_FALSE(WeldUvSelectionByDistance(
+        controller, std::numeric_limits<float32>::infinity()));
+    EXPECT_EQ(doc.uvs, original);
+    EXPECT_FALSE(controller.CanUndo());
+    // No pair within tolerance (tiny tolerance) -> fail closed.
+    EXPECT_FALSE(WeldUvSelectionByDistance(controller, 1e-7f));
+    EXPECT_EQ(doc.uvs, original);
+    EXPECT_FALSE(controller.CanUndo());
+
+    // Single-linkage clusters {0,1,2} and {3,4} weld to their averages;
+    // unselected vertex 5 stays untouched. One sparse undo step.
+    ASSERT_TRUE(WeldUvSelectionByDistance(controller, 0.001f));
+    EXPECT_NEAR(doc.uvs[0].x, (0.0f + 0.0005f + 0.0009f) / 3.0f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[1].y, (0.0f + 0.0f + 0.0002f) / 3.0f, 1e-6f);
+    EXPECT_EQ(doc.uvs[0], doc.uvs[1]);
+    EXPECT_EQ(doc.uvs[1], doc.uvs[2]);
+    EXPECT_NEAR(doc.uvs[3].x, 0.5002f, 1e-6f);
+    EXPECT_EQ(doc.uvs[3], doc.uvs[4]);
+    EXPECT_EQ(doc.uvs[5], original[5]);
+    ASSERT_TRUE(controller.CanUndo());
+    ASSERT_TRUE(controller.Undo());
+    EXPECT_EQ(doc.uvs, original);
+    ASSERT_TRUE(controller.Redo());
+    EXPECT_EQ(doc.uvs[0], doc.uvs[2]);
+
+    // Pinned vertices stay fixed and are excluded from weld clusters.
+    ASSERT_TRUE(controller.Undo());
+    ASSERT_TRUE(controller.SelectVertices({0}));
+    ASSERT_TRUE(controller.PinSelectedVertices());
+    ASSERT_TRUE(controller.SelectVertices({0, 1, 2}));
+    ASSERT_TRUE(WeldUvSelectionByDistance(controller, 0.001f));
+    EXPECT_EQ(doc.uvs[0], original[0]);
+    EXPECT_NEAR(doc.uvs[1].x, 0.0007f, 1e-6f);
+    EXPECT_NEAR(doc.uvs[1].y, 0.0001f, 1e-6f);
+    EXPECT_EQ(doc.uvs[1], doc.uvs[2]);
+
+    // Fewer than two unpinned affected vertices rejects; empty selection too.
+    ASSERT_TRUE(controller.SelectVertices({0}));
+    EXPECT_FALSE(WeldUvSelectionByDistance(controller, 0.001f));
+    controller.ClearSelection();
+    EXPECT_FALSE(WeldUvSelectionByDistance(controller, 0.001f));
+}
+
+TEST(EditorUvLayoutTools, MergesSelectionAtCenterAndWritesThroughState) {
+    using namespace Engine;
+    std::vector<Vertex3D> vertices(4);
+    vertices[0].position = Vec3(0.0f, 0.0f, 0.0f);
+    vertices[1].position = Vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = Vec3(0.0f, 1.0f, 0.0f);
+    vertices[3].position = Vec3(1.0f, 1.0f, 0.0f);
+    vertices[0].texCoord = Vec2(0.0f, 0.0f);
+    vertices[1].texCoord = Vec2(0.2f, 0.0f);
+    vertices[2].texCoord = Vec2(0.0f, 0.4f);
+    vertices[3].texCoord = Vec2(0.6f, 0.8f);
+    auto mesh = std::make_shared<Mesh>(vertices,
+                                       std::vector<uint32>{0, 1, 2, 1, 2, 3});
+    UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(mesh, "MergeQuad", 0));
+    ASSERT_TRUE(state.SetSelectionMode(UvSelectionMode::Vertex));
+    // Single vertex / empty selection reject and leave mesh untouched.
+    ASSERT_TRUE(state.SelectAll());
+    ASSERT_TRUE(state.ClearSelection());
+    EXPECT_FALSE(state.MergeSelectionUvAtCenter());
+    ASSERT_TRUE(state.PickElement(Vec2(0.0f, 0.0f), 0.05f, false));
+    EXPECT_FALSE(state.MergeSelectionUvAtCenter());
+
+    // Pin vertex 0, select all: unpinned 1..3 merge at their centroid.
+    ASSERT_TRUE(state.PinSelection());
+    ASSERT_TRUE(state.SelectAll());
+    const uint64 beforeHash = mesh->GetContentHash();
+    const auto beforeUvs = state.Document().uvs;
+    ASSERT_TRUE(state.MergeSelectionUvAtCenter());
+    const float expectedU = (0.2f + 0.0f + 0.6f) / 3.0f;
+    const float expectedV = (0.0f + 0.4f + 0.8f) / 3.0f;
+    EXPECT_EQ(state.Document().uvs[0], beforeUvs[0]);
+    EXPECT_NEAR(state.Document().uvs[1].x, expectedU, 1e-5f);
+    EXPECT_NEAR(state.Document().uvs[1].y, expectedV, 1e-5f);
+    EXPECT_EQ(state.Document().uvs[1], state.Document().uvs[3]);
+    const auto written = mesh->GetVertices();
+    EXPECT_NEAR(written[0].texCoord.x, beforeUvs[0].x, 1e-5f);
+    EXPECT_NEAR(written[1].texCoord.x, expectedU, 1e-5f);
+    EXPECT_NEAR(written[3].texCoord.y, expectedV, 1e-5f);
+    EXPECT_NE(mesh->GetContentHash(), beforeHash);
+    // Single undo restores document and mesh writeback.
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(state.Document().uvs, beforeUvs);
+    EXPECT_EQ(mesh->GetContentHash(), beforeHash);
+
+    // Weld wrapper writes through to mesh and fails closed on bad tolerance.
+    ASSERT_TRUE(state.UnpinSelection());
+    ASSERT_TRUE(state.SelectAll());
+    EXPECT_FALSE(state.WeldSelectionUv(0.0f));
+    EXPECT_EQ(state.Document().uvs, beforeUvs);
+    ASSERT_TRUE(state.WeldSelectionUv(0.25f));
+    EXPECT_EQ(state.Document().uvs[0], state.Document().uvs[1])
+        << "vertices 0 and 1 are within 0.25 and should weld";
+    EXPECT_NEAR(state.Document().uvs[0].x, 0.1f, 1e-5f);
+    EXPECT_NEAR(mesh->GetVertices()[0].texCoord.x, 0.1f, 1e-5f);
+    ASSERT_TRUE(state.Undo());
+    EXPECT_EQ(state.Document().uvs, beforeUvs);
+    EXPECT_EQ(mesh->GetContentHash(), beforeHash);
+}
+
+TEST(EditorUvSelection, SelectsOverlappingAndDegenerateElements) {
+    using namespace Engine;
+    UvDocument doc;
+    doc.channel = 0;
+    // Faces 0 and 1 overlap; face 2 is disjoint; face 3 is degenerate.
+    doc.uvs = {Vec2(0.0f, 0.0f),   Vec2(1.0f, 0.0f),   Vec2(0.0f, 1.0f),
+               Vec2(0.2f, 0.2f),   Vec2(1.2f, 0.2f),   Vec2(0.2f, 1.2f),
+               Vec2(2.0f, 2.0f),   Vec2(3.0f, 2.0f),   Vec2(2.0f, 3.0f),
+               Vec2(4.0f, 4.0f),   Vec2(5.0f, 4.0f),   Vec2(6.0f, 4.0f)};
+    doc.triangles = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    UvSelectionController controller(doc);
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Face));
+    ASSERT_TRUE(controller.SelectFaces({2}));
+    // Additive overlap selection keeps face 2.
+    ASSERT_TRUE(controller.SelectOverlapping(true));
+    EXPECT_EQ(controller.SelectedFaces(), (std::vector<uint32>{0u, 1u, 2u}));
+    // Non-additive replaces the selection with just overlapping faces.
+    ASSERT_TRUE(controller.SelectOverlapping(false));
+    EXPECT_EQ(controller.SelectedFaces(), (std::vector<uint32>{0u, 1u}));
+    // Degenerate selection picks face 3 only.
+    ASSERT_TRUE(controller.SelectDegenerate(false));
+    EXPECT_EQ(controller.SelectedFaces(), std::vector<uint32>{3u});
+
+    // Vertex mode maps both overlapping faces to their 6 vertices.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Vertex));
+    ASSERT_TRUE(controller.SelectOverlapping(false));
+    EXPECT_EQ(controller.SelectedVertices(),
+              (std::vector<uint32>{0u, 1u, 2u, 3u, 4u, 5u}));
+    // Edge mode maps to the 6 unique edges of the two triangles.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Edge));
+    ASSERT_TRUE(controller.SelectOverlapping(false));
+    ASSERT_EQ(controller.SelectedEdges().size(), 6u);
+    // Island mode picks one island per overlapping/degenerate face.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Island));
+    ASSERT_TRUE(controller.SelectOverlapping(false));
+    EXPECT_EQ(controller.SelectedIslands(), (std::vector<uint32>{0u, 1u}));
+    ASSERT_TRUE(controller.SelectDegenerate(false));
+    EXPECT_EQ(controller.SelectedIslands(), std::vector<uint32>{3u});
+
+    // No overlaps / no degenerate faces fail closed and keep selection.
+    ASSERT_TRUE(controller.SetMode(UvSelectionMode::Face));
+    ASSERT_TRUE(controller.SelectFaces({0}));
+    doc.triangles = {0, 1, 2, 6, 7, 8};
+    // Controller still bound to doc; face count is now 2 and no overlaps.
+    EXPECT_FALSE(controller.SelectOverlapping(false));
+    EXPECT_EQ(controller.SelectedFaces(), std::vector<uint32>{0u});
+    EXPECT_FALSE(controller.SelectDegenerate(false));
+    EXPECT_EQ(controller.SelectedFaces(), std::vector<uint32>{0u});
+    // Invalid document fails closed.
+    doc.triangles = {0, 1, 99};
+    EXPECT_FALSE(controller.SelectOverlapping(false));
+    EXPECT_FALSE(controller.SelectDegenerate(false));
+
+    // State wrapper over a 2-triangle mesh.
+    std::vector<Vertex3D> vertices(6);
+    for (int i = 0; i < 6; ++i)
+        vertices[static_cast<size_t>(i)].position =
+            Vec3(static_cast<float>(i), 0.0f, 0.0f);
+    vertices[0].texCoord = Vec2(0.0f, 0.0f);
+    vertices[1].texCoord = Vec2(1.0f, 0.0f);
+    vertices[2].texCoord = Vec2(0.0f, 1.0f);
+    vertices[3].texCoord = Vec2(0.2f, 0.2f);
+    vertices[4].texCoord = Vec2(1.2f, 0.2f);
+    vertices[5].texCoord = Vec2(0.2f, 1.2f);
+    auto mesh = std::make_shared<Mesh>(
+        vertices, std::vector<uint32>{0, 1, 2, 3, 4, 5});
+    UvEditorState state;
+    ASSERT_TRUE(state.BindTarget(mesh, "OverlapMesh", 0));
+    ASSERT_TRUE(state.SetSelectionMode(UvSelectionMode::Face));
+    ASSERT_TRUE(state.SelectUvOverlaps(false));
+    EXPECT_EQ(state.Controller().SelectedFaces(),
+              (std::vector<uint32>{0u, 1u}));
+    EXPECT_FALSE(state.SelectUvDegenerate(false));
+    EXPECT_EQ(state.Controller().SelectedFaces(),
+              (std::vector<uint32>{0u, 1u}));
+}
+
 } // namespace

@@ -255,6 +255,34 @@ namespace Engine {
             return m_Controller.ShrinkSelection();
         }
 
+        // ── Issue selection + weld/merge (9.551) ─────────────────────
+        /// Selects elements involved in overlapping UV faces (active mode).
+        bool SelectUvOverlaps(bool additive = false) {
+            if (!HasDocument()) return false;
+            return m_Controller.SelectOverlapping(additive);
+        }
+
+        /// Selects elements belonging to degenerate UV faces (active mode).
+        bool SelectUvDegenerate(bool additive = false) {
+            if (!HasDocument()) return false;
+            return m_Controller.SelectDegenerate(additive);
+        }
+
+        /// Welds the current selection by UV distance and writes through to
+        /// the bound mesh channel on success.
+        bool WeldSelectionUv(float32 tolerance) {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(
+                WeldUvSelectionByDistance(m_Controller, tolerance));
+        }
+
+        /// Merges the current selection at its centroid and writes through to
+        /// the bound mesh channel on success.
+        bool MergeSelectionUvAtCenter() {
+            if (!HasDocument()) return false;
+            return CommitSelectionEdit(MergeUvSelectionAtCenter(m_Controller));
+        }
+
         /// Picks the element under @p uv according to the active mode.
         /// @p radius (UV units) is used for vertex/edge/island proximity.
         /// Misses clear the selection unless @p additive is set.
