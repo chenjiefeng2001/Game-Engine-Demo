@@ -1728,4 +1728,46 @@ TEST(AnimationTimelinePanel, PlaybackTransport) {
     EXPECT_FALSE(empty.AdvancePlayback(0.1f));
 }
 
+TEST(AnimationTimelinePanel, TimelineBarScrubbing) {
+    namespace A = Engine::Animation;
+    A::AnimationTimelinePanel panel;
+    panel.State().Timeline().duration = 4.0f;
+    EXPECT_FLOAT_EQ(panel.Playhead(), 0.0f);
+
+    // Click mapping: quarter/edge positions clamp to [0, width] -> [0, duration].
+    ASSERT_TRUE(panel.SetPlayheadFromTimelineBar(50.0f, 200.0f));
+    EXPECT_NEAR(panel.Playhead(), 1.0f, 1e-6f);
+    ASSERT_TRUE(panel.SetPlayheadFromTimelineBar(-10.0f, 200.0f));
+    EXPECT_NEAR(panel.Playhead(), 0.0f, 1e-6f);
+    ASSERT_TRUE(panel.SetPlayheadFromTimelineBar(500.0f, 200.0f));
+    EXPECT_NEAR(panel.Playhead(), 4.0f, 1e-6f);
+
+    // Invalid geometry/duration rejects and leaves the playhead untouched.
+    const float32 before = panel.Playhead();
+    EXPECT_FALSE(panel.SetPlayheadFromTimelineBar(
+        std::numeric_limits<float>::quiet_NaN(), 200.0f));
+    EXPECT_FALSE(panel.SetPlayheadFromTimelineBar(10.0f, 0.0f));
+    EXPECT_FALSE(panel.SetPlayheadFromTimelineBar(10.0f, -5.0f));
+    EXPECT_FALSE(panel.SetPlayheadFromTimelineBar(
+        10.0f, std::numeric_limits<float>::infinity()));
+    EXPECT_FLOAT_EQ(panel.Playhead(), before);
+    A::AnimationTimelinePanel empty;
+    empty.State().Timeline().duration = 0.0f;
+    EXPECT_FALSE(empty.SetPlayheadFromTimelineBar(10.0f, 100.0f));
+    EXPECT_FLOAT_EQ(empty.Playhead(), 0.0f);
+
+    // Scrubbing while Once playback is active keeps playing mid-bar and stops
+    // playback when the scrub lands at the end.
+    panel.State().Timeline().loopMode = Engine::AnimationLoopMode::Once;
+    ASSERT_TRUE(panel.SetPlayhead(0.5f));
+    ASSERT_TRUE(panel.TogglePlayback());
+    ASSERT_TRUE(panel.IsPlaying());
+    ASSERT_TRUE(panel.SetPlayheadFromTimelineBar(100.0f, 200.0f));
+    EXPECT_NEAR(panel.Playhead(), 2.0f, 1e-6f);
+    EXPECT_TRUE(panel.IsPlaying());
+    ASSERT_TRUE(panel.SetPlayheadFromTimelineBar(200.0f, 200.0f));
+    EXPECT_NEAR(panel.Playhead(), 4.0f, 1e-6f);
+    EXPECT_FALSE(panel.IsPlaying());
+}
+
 } // namespace

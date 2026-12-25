@@ -236,6 +236,48 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::MirrorWeights(int axis, float32 tolerance) {
+        if (m_Skin.vertexPositions.empty() || !m_Skin.IsValid()) return false;
+        std::vector<int32> mirrorMap;
+        if (!BuildSkinWeightMirrorMap(m_Skin, axis, tolerance, mirrorMap))
+            return false;
+        bool hasNonSelfPair = false;
+        for (size_t i = 0; i < mirrorMap.size(); ++i) {
+            if (mirrorMap[i] >= 0 &&
+                mirrorMap[i] != static_cast<int32>(i)) {
+                hasNonSelfPair = true;
+                break;
+            }
+        }
+        if (!hasNonSelfPair) return false;
+        EditorSkinWeightDocument mirrored = m_Skin;
+        if (!MirrorSkinWeights(mirrored, mirrorMap)) return false;
+        m_Skin = std::move(mirrored);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::CopyWeights() {
+        if (m_Skin.vertexPositions.empty() || !m_Skin.IsValid()) return false;
+        m_WeightClipboard = m_Skin;
+        return true;
+    }
+
+    bool RigSkinPanel::PasteWeights() {
+        if (!HasWeightClipboard()) return false;
+        if (m_Skin.vertexPositions.empty() || !m_Skin.IsValid()) return false;
+        if (m_Skin.vertexPositions.size() !=
+            m_WeightClipboard.vertexPositions.size())
+            return false;
+        EditorSkinWeightDocument target = m_Skin;
+        if (!TransferSkinWeights(m_WeightClipboard, target)) return false;
+        m_Skin = std::move(target);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::PaintSelectedBoneWeightsAt(const Vec3& center) {
         if (m_SelectedBoneId == 0u) return false;
         if (!std::isfinite(center.x) || !std::isfinite(center.y) ||
@@ -606,6 +648,43 @@ namespace Rig {
         else
             ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f),
                                "Issues: %zu", issues.size());
+        ImGui::Separator();
+        ImGui::Text("Skin Weight Tools");
+        if (ImGui::Button("Mirror Weights X")) {
+            if (MirrorWeights(0))
+                SetStatus(true, "Weights mirrored on X.", "");
+            else
+                SetStatus(false, "", "Mirror weights failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror Weights Y")) {
+            if (MirrorWeights(1))
+                SetStatus(true, "Weights mirrored on Y.", "");
+            else
+                SetStatus(false, "", "Mirror weights failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror Weights Z")) {
+            if (MirrorWeights(2))
+                SetStatus(true, "Weights mirrored on Z.", "");
+            else
+                SetStatus(false, "", "Mirror weights failed.");
+        }
+        if (ImGui::Button("Copy Weights")) {
+            if (CopyWeights())
+                SetStatus(true, "Weights copied.", "");
+            else
+                SetStatus(false, "", "Copy weights failed.");
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!HasWeightClipboard());
+        if (ImGui::Button("Paste Weights")) {
+            if (PasteWeights())
+                SetStatus(true, "Weights pasted.", "");
+            else
+                SetStatus(false, "", "Paste weights failed.");
+        }
+        ImGui::EndDisabled();
         ImGui::Separator();
         ImGui::Text("Weight Paint");
         ImGui::SliderFloat("Radius##WeightBrush", &m_WeightBrush.radius,

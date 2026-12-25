@@ -64,6 +64,20 @@ namespace Rig {
         /// documents without touching the skin; clears stale pose evaluation
         /// on success.
         bool CleanupWeights(float32 minWeight, uint32 maxInfluences);
+        /// Mirrors skin weights across world axis (0=X, 1=Y, 2=Z) using a
+        /// geometry symmetry map within @p tolerance. Rejects invalid/empty
+        /// documents, invalid axis/tolerance and meshes with no non-self
+        /// mirror pair; clears stale pose evaluation on success.
+        bool MirrorWeights(int axis, float32 tolerance = 1e-4f);
+        /// Copies the current skin weight document to the weight clipboard.
+        bool CopyWeights();
+        /// Transfers clipboard weights onto the current skin document when
+        /// vertex counts match (Fail-Closed, clears stale pose evaluation).
+        bool PasteWeights();
+        bool HasWeightClipboard() const {
+            return m_WeightClipboard.vertexPositions.size() > 0u &&
+                   m_WeightClipboard.IsValid();
+        }
         SkinWeightBrushParams& WeightBrush() { return m_WeightBrush; }
         const SkinWeightBrushParams& WeightBrush() const {
             return m_WeightBrush;
@@ -128,6 +142,7 @@ namespace Rig {
         std::vector<Vec3> m_DeformedPositions;
         bool m_HasPoseEvaluation = false;
         EditorRigPoseSnapshot m_PoseClipboard;
+        EditorSkinWeightDocument m_WeightClipboard;
         uint32 m_SelectedBoneId = 0;
         SkinWeightBrushParams m_WeightBrush;
         float m_BrushCenter[3] = {0.0f, 0.0f, 0.0f};

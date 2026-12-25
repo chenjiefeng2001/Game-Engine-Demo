@@ -41,6 +41,11 @@ namespace Animation {
         /// headless-testable; invalid input rejects without mutating state.
         float Playhead() const { return m_Playhead; }
         bool SetPlayhead(float32 time);
+        /// Maps a timeline bar local X coordinate in [0, width] to playhead
+        /// time `duration * clamp(localX, 0, width) / width` (click/drag
+        /// scrubbing). Rejects non-finite inputs, width <= 0 and non-positive
+        /// duration; leaves the playhead untouched on failure.
+        bool SetPlayheadFromTimelineBar(float32 localX, float32 width);
         bool IsPlaying() const { return m_Playing; }
         bool TogglePlayback();
         bool AdvancePlayback(float32 deltaSeconds);
