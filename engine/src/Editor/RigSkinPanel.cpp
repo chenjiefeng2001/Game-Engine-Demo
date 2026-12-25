@@ -95,6 +95,20 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::MirrorPoseY() {
+        if (!MirrorRigPoseY(m_Rig)) return false;
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
+    bool RigSkinPanel::MirrorPoseZ() {
+        if (!MirrorRigPoseZ(m_Rig)) return false;
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::SelectBone(uint32 boneId) {
         if (!FindRigBone(m_Rig, boneId)) return false;
         m_SelectedBoneId = boneId;
@@ -293,6 +307,20 @@ namespace Rig {
         if (ImGui::Button("Mirror Pose X")) {
             if (MirrorPoseX())
                 SetStatus(true, "Pose mirrored on X.", "");
+            else
+                SetStatus(false, "", "Mirror pose failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror Pose Y")) {
+            if (MirrorPoseY())
+                SetStatus(true, "Pose mirrored on Y.", "");
+            else
+                SetStatus(false, "", "Mirror pose failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror Pose Z")) {
+            if (MirrorPoseZ())
+                SetStatus(true, "Pose mirrored on Z.", "");
             else
                 SetStatus(false, "", "Mirror pose failed.");
         }

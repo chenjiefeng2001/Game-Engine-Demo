@@ -312,5 +312,33 @@ namespace Rig {
         return true;
     }
 
+    inline bool MirrorRigPoseY(EditorRigHierarchy& rig) {
+        if (!rig.IsValid() || rig.bones.empty()) return false;
+        EditorRigHierarchy working = rig;
+        for (EditorRigBone& bone : working.bones) {
+            bone.localPose.translation.y = -bone.localPose.translation.y;
+            bone.localPose.rotation.x = -bone.localPose.rotation.x;
+            bone.localPose.rotation.z = -bone.localPose.rotation.z;
+            if (!bone.localPose.IsValid()) return false;
+        }
+        if (!working.IsValid()) return false;
+        rig = std::move(working);
+        return true;
+    }
+
+    inline bool MirrorRigPoseZ(EditorRigHierarchy& rig) {
+        if (!rig.IsValid() || rig.bones.empty()) return false;
+        EditorRigHierarchy working = rig;
+        for (EditorRigBone& bone : working.bones) {
+            bone.localPose.translation.z = -bone.localPose.translation.z;
+            bone.localPose.rotation.x = -bone.localPose.rotation.x;
+            bone.localPose.rotation.y = -bone.localPose.rotation.y;
+            if (!bone.localPose.IsValid()) return false;
+        }
+        if (!working.IsValid()) return false;
+        rig = std::move(working);
+        return true;
+    }
+
 } // namespace Rig
 } // namespace Engine
