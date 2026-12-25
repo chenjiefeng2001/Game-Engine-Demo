@@ -859,6 +859,126 @@ TEST(SculptPanel, SmoothAndBlurIterationCounts) {
     EXPECT_NEAR(panel.Mesh().vertices[1].mask, 0.375f, 1e-5f);
 }
 
+TEST(SculptPanel, SubdivideMeshAddsResolutionAndUndo) {
+    namespace S = Engine::Sculpt;
+    auto makeTri = []() {
+        S::EditorSculptMesh mesh;
+        mesh.name = "SculptTri";
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.2f, false},
+            S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0),
+                            0.8f, true},
+            S::SculptVertex{Engine::Vec3(0, 1, 0), Engine::Vec3(0, 1, 0),
+                            0.4f, false}};
+        mesh.triangles = {0, 1, 2};
+        return mesh;
+    };
+
+    // One Loop subdivision of a boundary triangle: 4 faces / 6 vertices with
+    // deterministic midpoint order by sorted edge key ((0,1),(0,2),(1,2)).
+    S::EditorSculptMesh mesh = makeTri();
+    ASSERT_TRUE(S::SubdivideSculptMesh(mesh, 1));
+    ASSERT_EQ(mesh.vertices.size(), 6u);
+    ASSERT_EQ(mesh.triangles.size(), 12u);
+    EXPECT_EQ(mesh.name, "SculptTri");
+    EXPECT_TRUE(mesh.IsValid());
+    EXPECT_NEAR(mesh.vertices[0].position.x, 0.125f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[0].position.y, 0.125f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[1].position.x, 0.75f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[1].position.y, 0.125f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[2].position.x, 0.125f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[2].position.y, 0.75f, 1e-5f);
+    // Edge midpoints: positions are averages; mask averages; lock is OR.
+    EXPECT_NEAR(mesh.vertices[3].position.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[3].position.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[3].mask, 0.5f, 1e-5f);
+    EXPECT_TRUE(mesh.vertices[3].locked);
+    EXPECT_NEAR(mesh.vertices[4].position.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[4].position.y, 0.5f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[4].mask, 0.3f, 1e-5f);
+    EXPECT_FALSE(mesh.vertices[4].locked);
+    EXPECT_NEAR(mesh.vertices[5].position.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[5].position.y, 0.5f, 1e-5f);
+    EXPECT_NEAR(mesh.vertices[5].mask, 0.6f, 1e-5f);
+    EXPECT_TRUE(mesh.vertices[5].locked);
+    for (const S::SculptVertex& v : mesh.vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-4f);
+    for (uint32 idx : mesh.triangles) EXPECT_LT(idx, 6u);
+
+    // Two iterations quadruple faces twice (16 triangles, 15 vertices).
+    S::EditorSculptMesh twice = makeTri();
+    ASSERT_TRUE(S::SubdivideSculptMesh(twice, 2));
+    EXPECT_EQ(twice.TriangleCount(), 16u);
+    EXPECT_EQ(twice.vertices.size(), 15u);
+    EXPECT_TRUE(twice.IsValid());
+
+    // Closed tetrahedron uses the interior Loop weight (n=3 -> beta=3/16):
+    // vertex 0 starts at origin with neighbors (1,0,0),(0,1,0),(0,0,1).
+    S::EditorSculptMesh tetra;
+    tetra.vertices = {
+        S::SculptVertex{Engine::Vec3(0, 0, 0), Engine::Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Engine::Vec3(1, 0, 0), Engine::Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Engine::Vec3(0, 1, 0), Engine::Vec3(0, 1, 0), 0.0f, false},
+        S::SculptVertex{Engine::Vec3(0, 0, 1), Engine::Vec3(0, 1, 0), 0.0f, false}};
+    tetra.triangles = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+    ASSERT_TRUE(S::SubdivideSculptMesh(tetra, 1));
+    ASSERT_EQ(tetra.TriangleCount(), 16u);
+    EXPECT_NEAR(tetra.vertices[0].position.x, 0.1875f, 1e-5f);
+    EXPECT_NEAR(tetra.vertices[0].position.y, 0.1875f, 1e-5f);
+    EXPECT_NEAR(tetra.vertices[0].position.z, 0.1875f, 1e-5f);
+    EXPECT_TRUE(tetra.IsValid());
+
+    // Fail-closed: invalid iterations, empty/untriangulated meshes and broken
+    // indices leave the mesh untouched.
+    S::EditorSculptMesh bad = makeTri();
+    EXPECT_FALSE(S::SubdivideSculptMesh(bad, 0));
+    EXPECT_FALSE(S::SubdivideSculptMesh(bad, 4));
+    EXPECT_EQ(bad.vertices.size(), 3u);
+    EXPECT_EQ(bad.triangles.size(), 3u);
+    S::EditorSculptMesh empty;
+    EXPECT_FALSE(S::SubdivideSculptMesh(empty, 1));
+    S::EditorSculptMesh untriangulated;
+    untriangulated.vertices = makeTri().vertices;
+    EXPECT_FALSE(S::SubdivideSculptMesh(untriangulated, 1));
+    S::EditorSculptMesh broken = makeTri();
+    broken.triangles = {0, 1, 9};
+    EXPECT_FALSE(S::SubdivideSculptMesh(broken, 1));
+    EXPECT_EQ(broken.vertices.size(), 3u);
+    EXPECT_EQ(broken.triangles, std::vector<uint32>({0, 1, 9}));
+
+    // Panel wrapper records undo only on success and restores on undo/redo.
+    S::SculptPanel panel;
+    panel.Mesh() = makeTri();
+    const size_t undoStart = panel.UndoDepth();
+    EXPECT_FALSE(panel.SubdivideMesh(0));
+    EXPECT_FALSE(panel.SubdivideMesh(4));
+    EXPECT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_EQ(panel.UndoDepth(), undoStart);
+    ASSERT_TRUE(panel.SubdivideMesh(1));
+    EXPECT_EQ(panel.Mesh().vertices.size(), 6u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 4u);
+    EXPECT_EQ(panel.Mesh().name, "SculptTri");
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+    EXPECT_TRUE(panel.CanUndo());
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
+    EXPECT_EQ(panel.Mesh().vertices[1].mask, 0.8f);
+    EXPECT_TRUE(panel.CanRedo());
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_EQ(panel.Mesh().vertices.size(), 6u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 4u);
+    EXPECT_FALSE(panel.CanRedo());
+    // A broken panel mesh rejects without recording history.
+    S::SculptPanel brokenPanel;
+    brokenPanel.Mesh() = broken;
+    const size_t brokenUndo = brokenPanel.UndoDepth();
+    EXPECT_FALSE(brokenPanel.SubdivideMesh(1));
+    EXPECT_EQ(brokenPanel.Mesh().vertices.size(), 3u);
+    EXPECT_EQ(brokenPanel.UndoDepth(), brokenUndo);
+}
+
 TEST(EditorPanelSelectionBinding, SyncTargetTracksSelection) {
     using Engine::Mesh;
     Engine::MaterialGraphPanel materialPanel;

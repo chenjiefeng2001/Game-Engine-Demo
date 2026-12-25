@@ -221,6 +221,21 @@ namespace Rig {
         return true;
     }
 
+    bool RigSkinPanel::CleanupWeights(float32 minWeight,
+                                      uint32 maxInfluences) {
+        if (!std::isfinite(minWeight) || minWeight < 0.0f ||
+            maxInfluences == 0u || maxInfluences > 4u)
+            return false;
+        if (m_Skin.vertexPositions.empty() || !m_Skin.IsValid()) return false;
+        EditorSkinWeightDocument cleaned = m_Skin;
+        if (!CleanupSkinWeights(cleaned, minWeight, maxInfluences))
+            return false;
+        m_Skin = std::move(cleaned);
+        m_HasPoseEvaluation = false;
+        m_DeformedPositions.clear();
+        return true;
+    }
+
     bool RigSkinPanel::PaintSelectedBoneWeightsAt(const Vec3& center) {
         if (m_SelectedBoneId == 0u) return false;
         if (!std::isfinite(center.x) || !std::isfinite(center.y) ||
@@ -356,8 +371,19 @@ namespace Rig {
                 SetStatus(false, "", "Auto bind failed.");
         }
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(70.0f);
+        ImGui::InputFloat("##CleanMinWeight", &m_CleanMinWeight, 0.0f, 0.0f,
+                          "%.3f");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(55.0f);
+        ImGui::InputInt("##CleanMaxInfluences", &m_CleanMaxInfluences);
+        ImGui::SameLine();
         if (ImGui::Button("Clean Weights")) {
-            if (CleanupSkinWeights(m_Skin, 0.01f, 4))
+            const bool validLimit =
+                m_CleanMaxInfluences > 0 && m_CleanMaxInfluences <= 4;
+            if (validLimit &&
+                CleanupWeights(m_CleanMinWeight,
+                               static_cast<uint32>(m_CleanMaxInfluences)))
                 SetStatus(true, "Weights cleaned.", "");
             else
                 SetStatus(false, "", "Cleanup failed.");

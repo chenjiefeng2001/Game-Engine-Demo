@@ -1346,4 +1346,61 @@ TEST(EditorSculptSerialization, RoundTripsMesh) {
     EXPECT_EQ(fileLoaded.triangles.size(), 3u);
 }
 
+TEST(RigSkinPanel, CleanupWeightsThresholdAndLimit) {
+    namespace R = Engine::Rig;
+    R::RigSkinPanel panel;
+    panel.Skin().boneCount = 3;
+    panel.Skin().boneIndices = {
+        std::array<uint32, 4>{0, 1, 2, 0},
+        std::array<uint32, 4>{0, 1, 2, 0}};
+    panel.Skin().weights = {
+        std::array<float32, 4>{0.5f, 0.2f, 0.15f, 0.15f},
+        std::array<float32, 4>{0.1f, 0.05f, 0.8f, 0.05f}};
+    ASSERT_TRUE(panel.Skin().IsValid());
+    const R::EditorSkinWeightDocument original = panel.Skin();
+
+    // Invalid thresholds/influence limits reject without touching the skin.
+    EXPECT_FALSE(panel.CleanupWeights(
+        std::numeric_limits<float>::quiet_NaN(), 4));
+    EXPECT_FALSE(panel.CleanupWeights(-0.1f, 4));
+    EXPECT_FALSE(panel.CleanupWeights(0.01f, 0));
+    EXPECT_FALSE(panel.CleanupWeights(0.01f, 5));
+    EXPECT_EQ(panel.Skin().weights, original.weights);
+    EXPECT_EQ(panel.Skin().boneIndices, original.boneIndices);
+
+    // Min 0.2 / limit 1: vertex 0 keeps the strongest 0.5 bone 0 influence
+    // (0.2 threshold is inclusive), vertex 1 keeps bone 2; both normalize to 1.
+    ASSERT_TRUE(panel.CleanupWeights(0.2f, 1));
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 0u);
+    EXPECT_FLOAT_EQ(panel.Skin().weights[0][0], 1.0f);
+    EXPECT_EQ(panel.Skin().weights[0][1], 0.0f);
+    EXPECT_EQ(panel.Skin().boneIndices[1][0], 2u);
+    EXPECT_FLOAT_EQ(panel.Skin().weights[1][0], 1.0f);
+    EXPECT_EQ(panel.Skin().weights[1][1], 0.0f);
+
+    // Limit 2 / min 0.05 keeps the top two sorted influences and normalizes.
+    panel.Skin() = original;
+    ASSERT_TRUE(panel.CleanupWeights(0.05f, 2));
+    EXPECT_TRUE(panel.Skin().IsValid());
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 0u);
+    EXPECT_EQ(panel.Skin().boneIndices[0][1], 1u);
+    EXPECT_NEAR(panel.Skin().weights[0][0], 5.0f / 7.0f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[0][1], 2.0f / 7.0f, 1e-5f);
+    EXPECT_EQ(panel.Skin().weights[0][2], 0.0f);
+    EXPECT_EQ(panel.Skin().boneIndices[1][0], 2u);
+    EXPECT_EQ(panel.Skin().boneIndices[1][1], 0u);
+    EXPECT_NEAR(panel.Skin().weights[1][0], 8.0f / 9.0f, 1e-5f);
+    EXPECT_NEAR(panel.Skin().weights[1][1], 1.0f / 9.0f, 1e-5f);
+
+    // Invalid document fails closed without mutating skin data.
+    panel.Skin() = original;
+    panel.Skin().boneIndices[0][0] = 9; // >= boneCount
+    const auto invalidWeights = panel.Skin().weights;
+    ASSERT_FALSE(panel.Skin().IsValid());
+    EXPECT_FALSE(panel.CleanupWeights(0.0f, 4));
+    EXPECT_EQ(panel.Skin().weights, invalidWeights);
+    EXPECT_EQ(panel.Skin().boneIndices[0][0], 9u);
+}
+
 } // namespace
