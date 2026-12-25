@@ -1059,6 +1059,112 @@ TEST(SculptPanel, DecimateMeshByClusteringAndUndo) {
     EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
 }
 
+TEST(SculptPanel, SymmetrizeMeshReflectsKeepsMaskAndUndo) {
+    namespace S = Engine::Sculpt;
+    auto makeSideTri = [](float32 xBase) {
+        S::EditorSculptMesh mesh;
+        mesh.name = "SymTri";
+        mesh.vertices = {
+            S::SculptVertex{Engine::Vec3(xBase, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.2f, false},
+            S::SculptVertex{Engine::Vec3(xBase, 1.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.6f, true},
+            S::SculptVertex{Engine::Vec3(xBase + 1.0f, 0.0f, 0.0f),
+                            Engine::Vec3(0, 1, 0), 0.8f, false}};
+        mesh.triangles = {0, 1, 2};
+        return mesh;
+    };
+
+    // Positive-side triangle mirrors across X preserving masks/locks.
+    S::EditorSculptMesh mesh = makeSideTri(1.0f);
+    ASSERT_TRUE(S::SymmetrizeSculptMesh(mesh, 0, true, 1e-4f));
+    ASSERT_EQ(mesh.TriangleCount(), 2u);
+    ASSERT_EQ(mesh.vertices.size(), 6u);
+    EXPECT_TRUE(mesh.IsValid());
+    EXPECT_EQ(mesh.name, "SymTri");
+    EXPECT_EQ(mesh.vertices[3].position, Engine::Vec3(-1.0f, 0.0f, 0.0f));
+    EXPECT_EQ(mesh.vertices[4].position, Engine::Vec3(-1.0f, 1.0f, 0.0f));
+    EXPECT_EQ(mesh.vertices[5].position, Engine::Vec3(-2.0f, 0.0f, 0.0f));
+    EXPECT_FLOAT_EQ(mesh.vertices[3].mask, 0.2f);
+    EXPECT_FLOAT_EQ(mesh.vertices[4].mask, 0.6f);
+    EXPECT_FALSE(mesh.vertices[3].locked);
+    EXPECT_TRUE(mesh.vertices[4].locked);
+    EXPECT_FLOAT_EQ(mesh.vertices[5].mask, 0.8f);
+    for (const S::SculptVertex& v : mesh.vertices)
+        EXPECT_NEAR(Engine::Vec3::Length(v.normal), 1.0f, 1e-4f);
+
+    // Seam vertices on the plane snap and are shared (welded).
+    S::EditorSculptMesh seam;
+    seam.name = "Seam";
+    seam.vertices = {
+        S::SculptVertex{Engine::Vec3(5e-5f, 0.0f, 0.0f),
+                        Engine::Vec3(0, 1, 0), 0.1f, false},
+        S::SculptVertex{Engine::Vec3(0.0f, 1.0f, 0.0f),
+                        Engine::Vec3(0, 1, 0), 0.3f, false},
+        S::SculptVertex{Engine::Vec3(1.0f, 0.0f, 0.0f),
+                        Engine::Vec3(0, 1, 0), 0.7f, true}};
+    seam.triangles = {0, 1, 2};
+    ASSERT_TRUE(S::SymmetrizeSculptMesh(seam, 0, true, 1e-4f));
+    EXPECT_EQ(seam.TriangleCount(), 2u);
+    EXPECT_EQ(seam.vertices.size(), 4u);
+    EXPECT_FLOAT_EQ(seam.vertices[0].position.x, 0.0f);
+    EXPECT_EQ(seam.vertices[3].position, Engine::Vec3(-1.0f, 0.0f, 0.0f));
+    EXPECT_TRUE(seam.vertices[3].locked);
+    EXPECT_FLOAT_EQ(seam.vertices[3].mask, 0.7f);
+    EXPECT_TRUE(seam.IsValid());
+
+    // Negative-side input rejects for +side and mirrors for -side.
+    S::EditorSculptMesh negative = makeSideTri(-2.0f);
+    const S::EditorSculptMesh negativeBefore = negative;
+    EXPECT_FALSE(S::SymmetrizeSculptMesh(negative, 0, true, 1e-4f));
+    EXPECT_EQ(negative.vertices.size(), negativeBefore.vertices.size());
+    EXPECT_EQ(negative.triangles, negativeBefore.triangles);
+    ASSERT_TRUE(S::SymmetrizeSculptMesh(negative, 0, false, 1e-4f));
+    ASSERT_EQ(negative.TriangleCount(), 2u);
+    ASSERT_EQ(negative.vertices.size(), 6u);
+    EXPECT_EQ(negative.vertices[3].position,
+              Engine::Vec3(2.0f, 0.0f, 0.0f));
+
+    // Axis Y works on the same symmetric logic.
+    S::EditorSculptMesh yMesh = makeSideTri(1.0f);
+    for (S::SculptVertex& v : yMesh.vertices) {
+        std::swap(v.position.x, v.position.y);
+        std::swap(v.normal.x, v.normal.y);
+    }
+    ASSERT_TRUE(S::SymmetrizeSculptMesh(yMesh, 1, true, 1e-4f));
+    EXPECT_EQ(yMesh.TriangleCount(), 2u);
+    EXPECT_EQ(yMesh.vertices.size(), 6u);
+
+    // Invalid meshes/parameters reject without mutation.
+    S::EditorSculptMesh invalid = makeSideTri(1.0f);
+    const S::EditorSculptMesh invalidBefore = invalid;
+    EXPECT_FALSE(S::SymmetrizeSculptMesh(invalid, -1, true));
+    EXPECT_FALSE(S::SymmetrizeSculptMesh(invalid, 3, true));
+    EXPECT_FALSE(S::SymmetrizeSculptMesh(invalid, 0, true, 0.0f));
+    EXPECT_FALSE(S::SymmetrizeSculptMesh(
+        invalid, 0, true, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_EQ(invalid.vertices.size(), invalidBefore.vertices.size());
+    S::EditorSculptMesh empty;
+    EXPECT_FALSE(S::SymmetrizeSculptMesh(empty, 0, true));
+
+    // Panel wrapper records one undo step only on success.
+    S::SculptPanel panel;
+    panel.Mesh() = makeSideTri(1.0f);
+    const size_t undoStart = panel.UndoDepth();
+    ASSERT_TRUE(panel.SymmetrizeMesh(0, true));
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 2u);
+    EXPECT_EQ(panel.Mesh().vertices.size(), 6u);
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+    ASSERT_TRUE(panel.Undo());
+    EXPECT_EQ(panel.Mesh().vertices.size(), 3u);
+    EXPECT_EQ(panel.Mesh().TriangleCount(), 1u);
+    ASSERT_TRUE(panel.Redo());
+    EXPECT_EQ(panel.Mesh().vertices.size(), 6u);
+    EXPECT_FALSE(panel.SymmetrizeMesh(5, true));
+    EXPECT_FALSE(panel.SymmetrizeMesh(0, true, 0.0f));
+    EXPECT_EQ(panel.UndoDepth(), undoStart + 1u);
+}
+
 TEST(SculptPanel, GrowsAndShrinksMaskWithLockedVerticesAndUndo) {
     namespace S = Engine::Sculpt;
     auto makeTri = []() {

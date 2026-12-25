@@ -122,6 +122,12 @@ namespace Sculpt {
         /// faces and records undo on success; invalid/no-merge results reject
         /// without touching the mesh.
         bool DecimateMesh(float32 cellSize);
+        /// Mirrors the kept side of the sculpt mesh across @p axis (0=X,1=Y,
+        /// 2=Z; positive side when @p keepPositive) welding seam vertices
+        /// within @p epsilon and preserving mask/locked; records undo only on
+        /// change, rejects invalid input without touching the mesh.
+        bool SymmetrizeMesh(int axis, bool keepPositive = true,
+                            float32 epsilon = 1e-4f);
         bool ClearMask();
         bool InvertMask();
         bool BlurMask(int iterations = 1);
@@ -190,6 +196,8 @@ namespace Sculpt {
         float m_MaskGrowStrength = 1.0f;
         int m_SubdivideIterations = 1;
         float m_DecimateCellSize = 0.25f;
+        int m_SymmetrizeAxis = 0;
+        bool m_SymmetrizePositive = true;
         std::deque<EditorSculptMesh> m_UndoStack;
         std::deque<EditorSculptMesh> m_RedoStack;
         char m_FilePath[260] = "sculpt_mesh.json";

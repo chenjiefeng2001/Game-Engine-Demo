@@ -361,6 +361,97 @@ namespace Sculpt {
         return true;
     }
 
+    /// Symmetrizes a sculpt mesh across the plane perpendicular to @p axis
+    /// (0=X,1=Y,2=Z). Faces fully on the kept side (positive when
+    /// @p keepPositive) survive, vertices within @p epsilon of the plane snap
+    /// onto it and are shared by original and mirrored faces, and an off-plane
+    /// mirrored vertex copy (preserving mask/locked and negating the axis
+    /// normal) is appended for the reversed-winding mirrored faces. Normals are
+    /// recomputed. Invalid input, no kept face or invalid output leaves the
+    /// mesh untouched.
+    inline bool SymmetrizeSculptMesh(EditorSculptMesh& mesh, int axis,
+                                     bool keepPositive = true,
+                                     float32 epsilon = 1e-4f) {
+        if (!mesh.IsValid() || mesh.triangles.empty() || axis < 0 || axis > 2 ||
+            !std::isfinite(epsilon) || epsilon <= 0.0f)
+            return false;
+        const auto getCoord = [axis](const Vec3& p) {
+            return axis == 0 ? p.x : (axis == 1 ? p.y : p.z);
+        };
+        const auto setCoord = [axis](Vec3& p, float32 value) {
+            if (axis == 0) p.x = value;
+            else if (axis == 1) p.y = value;
+            else p.z = value;
+        };
+        std::vector<SculptVertex> vertices = mesh.vertices;
+        for (SculptVertex& vertex : vertices) {
+            if (std::fabs(getCoord(vertex.position)) <= epsilon)
+                setCoord(vertex.position, 0.0f);
+        }
+        const float32 sign = keepPositive ? 1.0f : -1.0f;
+        const size_t sourceVertexCount = vertices.size();
+        std::vector<uint32> keptTriangles;
+        std::vector<uint8> used(sourceVertexCount, 0u);
+        for (size_t i = 0; i + 2 < mesh.triangles.size(); i += 3) {
+            const uint32 a = mesh.triangles[i];
+            const uint32 b = mesh.triangles[i + 1];
+            const uint32 c = mesh.triangles[i + 2];
+            if (a >= sourceVertexCount || b >= sourceVertexCount ||
+                c >= sourceVertexCount)
+                return false;
+            bool keep = true;
+            for (uint32 corner : {a, b, c}) {
+                if (getCoord(vertices[corner].position) * sign < -epsilon) {
+                    keep = false;
+                    break;
+                }
+            }
+            if (!keep) continue;
+            keptTriangles.push_back(a);
+            keptTriangles.push_back(b);
+            keptTriangles.push_back(c);
+            used[a] = used[b] = used[c] = 1u;
+        }
+        if (keptTriangles.empty()) return false;
+        EditorSculptMesh result;
+        result.name = mesh.name;
+        std::vector<int32> mapped(sourceVertexCount, -1);
+        std::vector<int32> mirrored(sourceVertexCount, -1);
+        for (size_t i = 0; i < sourceVertexCount; ++i) {
+            if (used[i] == 0u) continue;
+            mapped[i] = static_cast<int32>(result.vertices.size());
+            result.vertices.push_back(vertices[i]);
+        }
+        for (size_t i = 0; i < sourceVertexCount; ++i) {
+            if (used[i] == 0u) continue;
+            SculptVertex vertex = vertices[i];
+            const float32 coord = getCoord(vertex.position);
+            if (std::fabs(coord) <= epsilon) {
+                mirrored[i] = mapped[i];
+                continue;
+            }
+            setCoord(vertex.position, -coord);
+            setCoord(vertex.normal, -getCoord(vertex.normal));
+            mirrored[i] = static_cast<int32>(result.vertices.size());
+            result.vertices.push_back(vertex);
+        }
+        for (size_t i = 0; i + 2 < keptTriangles.size(); i += 3) {
+            const uint32 a = keptTriangles[i];
+            const uint32 b = keptTriangles[i + 1];
+            const uint32 c = keptTriangles[i + 2];
+            result.triangles.push_back(static_cast<uint32>(mapped[a]));
+            result.triangles.push_back(static_cast<uint32>(mapped[b]));
+            result.triangles.push_back(static_cast<uint32>(mapped[c]));
+            result.triangles.push_back(static_cast<uint32>(mirrored[a]));
+            result.triangles.push_back(static_cast<uint32>(mirrored[c]));
+            result.triangles.push_back(static_cast<uint32>(mirrored[b]));
+        }
+        ComputeSculptNormals(result);
+        if (!result.IsValid()) return false;
+        mesh = std::move(result);
+        return true;
+    }
+
     /// Converts a sculpt mesh into an engine mesh: positions and normals are
     /// copied from the sculpt vertices, indices from the sculpt triangles and
     /// all other per-vertex attributes take their engine defaults. Rejects
