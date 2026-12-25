@@ -319,6 +319,9 @@ namespace Engine {
         bool SnapSelectedMeshVerticesToCursor();
         /// Recomputes the selected mesh's vertex normals from its faces.
         bool RecalculateSelectedMeshNormals();
+        /// Makes selected mesh face winding consistent and closed shells
+        /// outward, then recalculates normals.
+        bool RecalculateSelectedMeshFacesOutside();
         bool ShadeSelectedMeshFlat();
         bool ShadeSelectedMeshSmooth();
         bool EdgeSplitSelectedMesh(float thresholdDegrees);
@@ -553,6 +556,9 @@ namespace Engine {
             bool additive = false, bool fullyInside = false);
         // ── Mesh cleanup (9.453) ──
         bool RemoveSelectedMeshDegenerateFaces();
+        /// Removes interior faces (all edges used by >= 3 faces) from the
+        /// selected mesh.
+        bool RemoveSelectedMeshInteriorFaces();
         bool RemoveSelectedMeshDuplicateFaces();
         bool CleanupSelectedMesh(const MeshCleanupOptions& options);
         bool DecimateSelectedMesh(float cellSize);
