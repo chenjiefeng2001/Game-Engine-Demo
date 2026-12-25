@@ -195,6 +195,20 @@ namespace Animation {
             else
                 SetStatus(false, "", "Delete track failed.");
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Track Up")) {
+            if (m_State.MoveSelectedTrack(-1))
+                SetStatus(true, "Track moved up.", "");
+            else
+                SetStatus(false, "", "Move track up failed.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Track Down")) {
+            if (m_State.MoveSelectedTrack(1))
+                SetStatus(true, "Track moved down.", "");
+            else
+                SetStatus(false, "", "Move track down failed.");
+        }
     }
 
     void AnimationTimelinePanel::DrawTrackList() {

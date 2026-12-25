@@ -662,6 +662,47 @@ namespace Animation {
             if (m_Selection.trackId == 0) return false;
             return RemoveTrack(m_Selection.trackId);
         }
+        bool MoveSelectedTrack(int delta) {
+            if (m_Selection.trackId == 0 || delta == 0) return false;
+            size_t index = 0;
+            bool found = false;
+            for (size_t i = 0; i < m_Timeline.tracks.size(); ++i) {
+                if (m_Timeline.tracks[i].id == m_Selection.trackId) {
+                    index = i;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return false;
+            const size_t newIndex = delta < 0
+                                         ? (index > 0 ? index - 1 : index)
+                                         : (index + 1 < m_Timeline.tracks.size()
+                                                ? index + 1
+                                                : index);
+            if (newIndex == index) return false; // already at the edge
+            EditorAnimationTimeline before = m_Timeline;
+            if (delta < 0)
+                std::rotate(m_Timeline.tracks.begin() +
+                                static_cast<std::ptrdiff_t>(index - 1),
+                            m_Timeline.tracks.begin() +
+                                static_cast<std::ptrdiff_t>(index),
+                            m_Timeline.tracks.begin() +
+                                static_cast<std::ptrdiff_t>(index + 1));
+            else
+                std::rotate(m_Timeline.tracks.begin() +
+                                static_cast<std::ptrdiff_t>(index),
+                            m_Timeline.tracks.begin() +
+                                static_cast<std::ptrdiff_t>(index + 1),
+                            m_Timeline.tracks.begin() +
+                                static_cast<std::ptrdiff_t>(index + 2));
+            if (!m_Timeline.IsValid()) {
+                m_Timeline = before;
+                return false;
+            }
+            PushUndo(before);
+            m_Redo.clear();
+            return true;
+        }
 
         // ── Duration ──
         float32 RecalculateDuration() {
