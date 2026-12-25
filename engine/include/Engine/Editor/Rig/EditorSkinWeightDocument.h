@@ -59,6 +59,57 @@ namespace Rig {
         }
     }
 
+    /// Normalizes every weighted vertex (sum > 0) to sum to 1 in one
+    /// all-or-nothing pass; unweighted vertices (sum == 0) keep their zero
+    /// influences. Validates sizes, finite positions/weights, non-negative
+    /// weights and bone bounds before mutating. Returns false without touching
+    /// @p doc (or @p outNormalized) when invalid or when all weighted vertices
+    /// are already normalized; otherwise reports the changed vertex count.
+    inline bool NormalizeAllSkinWeights(EditorSkinWeightDocument& doc,
+                                        size_t* outNormalized = nullptr) {
+        if (doc.boneIndices.size() != doc.vertexPositions.size() ||
+            doc.weights.size() != doc.vertexPositions.size())
+            return false;
+        for (size_t v = 0; v < doc.vertexPositions.size(); ++v) {
+            const Vec3& p = doc.vertexPositions[v];
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
+                !std::isfinite(p.z))
+                return false;
+            for (int j = 0; j < 4; ++j) {
+                if (doc.boneIndices[v][static_cast<size_t>(j)] >= doc.boneCount &&
+                    doc.boneCount != 0)
+                    return false;
+                if (!std::isfinite(doc.weights[v][static_cast<size_t>(j)]) ||
+                    doc.weights[v][static_cast<size_t>(j)] < 0.0f)
+                    return false;
+            }
+        }
+        std::vector<std::array<float32, 4>> normalized = doc.weights;
+        size_t changed = 0;
+        for (size_t v = 0; v < normalized.size(); ++v) {
+            float32 sum = 0.0f;
+            for (int j = 0; j < 4; ++j)
+                sum += normalized[v][static_cast<size_t>(j)];
+            if (!std::isfinite(sum)) return false;
+            if (sum <= 0.0f) continue; // unweighted vertex keeps zeros
+            if (std::fabs(sum - 1.0f) <= 1e-6f) continue;
+            for (int j = 0; j < 4; ++j) {
+                normalized[v][static_cast<size_t>(j)] /= sum;
+                if (!std::isfinite(
+                        normalized[v][static_cast<size_t>(j)]))
+                    return false;
+            }
+            ++changed;
+        }
+        if (changed == 0) return false;
+        EditorSkinWeightDocument result = doc;
+        result.weights = std::move(normalized);
+        if (!result.IsValid()) return false;
+        doc = std::move(result);
+        if (outNormalized) *outNormalized = changed;
+        return true;
+    }
+
     inline bool SetSkinInfluence(EditorSkinWeightDocument& doc, size_t vertexIndex,
                                  uint32 slot, uint32 boneId, float32 weight) {
         if (vertexIndex >= doc.vertexPositions.size() || slot >= 4 ||
